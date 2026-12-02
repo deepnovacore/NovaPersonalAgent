@@ -73,7 +73,7 @@ class PromptFeatures {
 /// the original single prompt, sentence for sentence and in the same order;
 /// fewer features only leave sentences out. Safety and authorization
 /// sentences are never gated.
-String buildSystemPrompt(PromptFeatures f) => [
+String buildSystemPrompt(PromptFeatures f, {String skillCatalog = ''}) => [
   _core1,
   if (f.workspace) _workspace1,
   if (f.shell) _documents1,
@@ -92,7 +92,26 @@ String buildSystemPrompt(PromptFeatures f) => [
   _core4,
   if (f.deviceTask) _deviceTask2,
   _core5,
+  skillCatalog,
 ].join();
+
+/// What `skill_read('workspace')` returns: the workspace and document
+/// guidance, word for word, for the rest of the turn in which the skill is
+/// loaded. From the next turn the same sentences sit at their usual places
+/// in the prompt, because the tools are offered from the start.
+const workspaceSkillBody =
+    _workspace1 + _documents1 + _documents2 + _workspace2;
+
+/// What `skill_read` returns for a remote MCP server: the maps guidance.
+const mcpSkillBody = _maps1;
+
+/// The one-line-per-skill catalog appended to the prompt. Stays the same
+/// while the available skills do, so the prefix cache holds across turns.
+String skillCatalogBlock(Iterable<({String id, String description})> skills) {
+  final lines = [for (final s in skills) '- ${s.id}: ${s.description}'];
+  if (lines.isEmpty) return '';
+  return '\n\nSome tools are loaded on demand. Before using one of these, call skill_read with its name; its instructions come back and its tools are offered from the next step:\n${lines.join('\n')}';
+}
 
 // The iPhone's device_run_task only changes Calendar and Reminders, so the
 // Android app-control guidance is replaced by the parts that still apply.

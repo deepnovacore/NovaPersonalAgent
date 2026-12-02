@@ -8,6 +8,7 @@ import '../protocol/request_id.dart';
 import 'tool_registry.dart';
 import 'tool_owner.dart';
 import 'system_prompt.dart';
+import 'skills.dart' show loadedSkills;
 import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
@@ -653,7 +654,7 @@ class AgentCoreHost extends ChangeNotifier {
         backgroundExpired = true;
         cancel();
       });
-      var advertised = approve == null || noTools
+      final offerable = approve == null || noTools
           ? <Map<String, dynamic>>[]
           : tools?.registry.definitions
                     .where(
@@ -665,12 +666,40 @@ class AgentCoreHost extends ChangeNotifier {
                     .map((e) => e.wire)
                     .toList() ??
                 [];
+      // Rarely used tool groups wait behind a skill until the model loads
+      // it. A skill loaded earlier in this conversation stays loaded, and
+      // attached files need the workspace, so both start this turn loaded.
+      final loaded = loadedSkills(
+        store.conversation(conversationId)['messages'] as List,
+      );
+      if (text.contains(localAttachmentHeader)) loaded.add('workspace');
+      // Set once a personal read lands; see personalReads below.
+      var fenced = false;
+      List<Map<String, dynamic>> offer() {
+        final locked = tools?.registry.lockedTools(loaded) ?? const {};
+        return [
+          for (final e in offerable)
+            if (!locked.contains(e['function']['name']) &&
+                !(fenced && _fencedTool(e['function']['name'] as String)))
+              e,
+        ];
+      }
+
+      var advertised = offer();
       // Read once from the tools first offered: the prompt and the time stay
       // the same for every round, so the request prefix can be cached. A
       // tool withdrawn later in the turn keeps its guidance; it is simply no
-      // longer offered.
+      // longer offered, and a skill loaded mid-turn brings its guidance in
+      // the skill_read result instead.
       final systemPrompt = buildSystemPrompt(
         PromptFeatures.fromTools(advertised),
+        skillCatalog:
+            advertised.any((e) => e['function']['name'] == 'skill_read')
+            ? skillCatalogBlock([
+                for (final s in tools!.registry.availableSkills)
+                  (id: s.id, description: s.description),
+              ])
+            : '',
       );
       final turnTime = _localMinute(DateTime.now());
       // Personal reads that are new to a lane remove web_search and web_fetch
@@ -1084,8 +1113,14 @@ class AgentCoreHost extends ChangeNotifier {
                     'available_tools': [
                       for (final tool in requestTools) tool['function']['name'],
                     ],
-                    'message':
+                    'message': switch (tools?.registry.skillFor(
+                      call['function']['name'] as String,
+                    )) {
+                      final skill? when !loaded.contains(skill.id) =>
+                        'This tool is not loaded yet, so nothing ran. Call skill_read with name "${skill.id}" first, then use it from the next step.',
+                      _ =>
                         'No tool with this name is available in this step, so nothing ran. Continue the task with one of available_tools.',
+                    },
                   }
                 : {'untrusted': true, 'status': 'rejected'};
           } finally {
@@ -1114,25 +1149,16 @@ class AgentCoreHost extends ChangeNotifier {
           }
           if (personalReads.contains(call['function']['name']) &&
               result['status'] == 'completed') {
-            advertised = advertised
-                .where(
-                  (e) =>
-                      e['function']['name'] != 'web_search' &&
-                      e['function']['name'] != 'web_fetch' &&
-                      !(e['function']['name'] as String).startsWith(
-                        'browser_',
-                      ) &&
-                      // Remote MCP servers take free-form arguments, so the
-                      // same fence keeps personal context from leaving here.
-                      !(e['function']['name'] as String).startsWith('mcp_') &&
-                      // So do the user's own accounts: a search query is
-                      // free text sent to GitHub or Notion.
-                      !(e['function']['name'] as String).startsWith(
-                        'github_',
-                      ) &&
-                      !(e['function']['name'] as String).startsWith('notion_'),
-                )
-                .toList();
+            fenced = true;
+            advertised = offer();
+          }
+          // A loaded skill offers its tools from the next request; the
+          // fence above still applies to them.
+          if (result['data'] case {'name': final String id}
+              when call['function']['name'] == 'skill_read' &&
+                  result['status'] == 'completed') {
+            loaded.add(id);
+            advertised = offer();
           }
           await store.append(conversationId, toolMessage);
           ranTools = true;
@@ -1272,3 +1298,14 @@ class AgentCoreHost extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// Tools that could carry personal context off the phone, withdrawn for the
+/// rest of a turn after a personal read: web lookups and the browser, and
+/// remote MCP servers and the user's own accounts, which take free text.
+bool _fencedTool(String name) =>
+    name == 'web_search' ||
+    name == 'web_fetch' ||
+    name.startsWith('browser_') ||
+    name.startsWith('mcp_') ||
+    name.startsWith('github_') ||
+    name.startsWith('notion_');

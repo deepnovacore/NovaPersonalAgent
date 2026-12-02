@@ -132,6 +132,7 @@ import '../local_models/offline_voice_auto_enable.dart';
 import 'local_chat_models_page.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
+import '../agent_core/skill_store.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../agent_core/web_search.dart';
@@ -1131,6 +1132,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 : ToolRegistry(
                     spaceMode: spaceMode,
                     localMemory: localMemory,
+                    skills: SkillStore.shared.catalog,
                     snapshot: lifeHost.snapshot,
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
