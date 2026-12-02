@@ -34,7 +34,15 @@ class PhoneVoicePanel extends StatefulWidget {
     this.phoneRun,
     this.callClips,
     this.onDevice = false,
+    this.onLook,
+    this.lookDot = false,
   });
+
+  /// Opens the call look sheet; null hides the button (no avatar on offer).
+  final VoidCallback? onLook;
+
+  /// The one-time dot on the look button.
+  final bool lookDot;
 
   /// Resolves the character's call loops; asked again when the portrait
   /// changes. Null plays the portrait alone.
@@ -415,10 +423,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
   bool get _reduced => MediaQuery.disableAnimationsOf(context);
 
   Widget _round({
+    Key? key,
     required String tooltip,
     required IconData icon,
     required VoidCallback? onPressed,
   }) => IconButton(
+    key: key,
     tooltip: tooltip,
     onPressed: onPressed,
     style: IconButton.styleFrom(
@@ -500,6 +510,38 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
               ),
             ],
             const Expanded(child: SizedBox(height: 44)),
+            if (widget.onLook != null) ...[
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _round(
+                    key: const ValueKey('call-look-button'),
+                    tooltip: t('形象', 'Look'),
+                    icon: LucideIcons.squareUser,
+                    onPressed: widget.onLook,
+                  ),
+                  if (widget.lookDot)
+                    Positioned(
+                      key: const ValueKey('call-look-dot'),
+                      top: 2,
+                      right: 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: _callHangUp,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: _palette.mid, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (!session.active && !session.connecting)
+                const SizedBox(width: 8),
+            ],
             // Voice settings cannot change a running call, so they only show
             // between calls.
             if (!session.active && !session.connecting)
@@ -508,7 +550,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                 icon: LucideIcons.slidersHorizontal,
                 onPressed: widget.onSettings,
               )
-            else
+            else if (widget.onLook == null)
               const SizedBox(width: 44),
           ],
         ),

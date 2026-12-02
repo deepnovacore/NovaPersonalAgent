@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1040" viewBox="0 0 1720 1040" font-family="-apple-system, 'PingFang SC', sans-serif">
+  <defs>
+    <linearGradient id="room" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dce6ff"/><stop offset=".5" stop-color="#eef2fa"/><stop offset="1" stop-color="#f7f8fb"/>
+    </linearGradient>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2937"/><stop offset="1" stop-color="#0b1018"/>
+    </linearGradient>
+    <g id="pet"><circle r="62" fill="#c9d6f7"/><circle r="46" fill="#fff"/><circle cx="-14" cy="-6" r="5" fill="#1b2027"/><circle cx="14" cy="-6" r="5" fill="#1b2027"/><path d="M-10 14 q10 8 20 0" stroke="#1b2027" stroke-width="3" fill="none" stroke-linecap="round"/></g>
+    <g id="keys">
+      <circle cx="-90" r="33" fill="#1b20271f"/><text x="-90" y="52" font-size="12" text-anchor="middle" fill="#4f5863">静音</text>
+      <circle cx="0" r="33" fill="#e5484d"/><text x="0" y="52" font-size="12" text-anchor="middle" fill="#4f5863">挂断</text>
+      <circle cx="90" r="33" fill="#1b20271f"/><text x="90" y="52" font-size="12" text-anchor="middle" fill="#4f5863">扬声器</text>
+    </g>
+    <g id="chev"><circle r="20" fill="#1b20271a"/><path d="M-6 -2 l6 6 6 -6" stroke="#1b2027" stroke-width="2" fill="none" stroke-linecap="round"/></g>
+    <!-- 形象 button: a person-in-frame glyph -->
+    <g id="look"><circle r="20" fill="#1b20271a"/><rect x="-8" y="-8" width="16" height="16" rx="3" stroke="#1b2027" stroke-width="1.8" fill="none"/><circle cy="-2" r="3" stroke="#1b2027" stroke-width="1.6" fill="none"/><path d="M-5 7 q5 -6 10 0" stroke="#1b2027" stroke-width="1.6" fill="none"/></g>
+    <g id="portrait"><rect width="72" height="96" rx="12" fill="#d7dbe3"/><circle cx="36" cy="38" r="16" fill="#b9c0cc"/><path d="M12 92 q24 -36 48 0" fill="#b9c0cc"/></g>
+  </defs>
+  <rect width="1720" height="1040" fill="#eef1f5"/>
+  <text x="40" y="52" font-size="26" font-weight="700" fill="#1b2027">数字人通话 · 界面 board（12-02）</text>
+  <text x="40" y="82" font-size="15" fill="#4f5863">只对兑换了体验码、且服务端下发了至少一个形象的用户出现。手机宽 375pt，下图按 0.8 缩放。角色均为占位，真实形象全部由服务端 manifest 下发。</text>
+
+  <!-- ① 通话界面 + 引导 -->
+  <text x="40" y="128" font-size="18" font-weight="600" fill="#1b2027">① 通话界面：形象按钮 + 一次性引导</text>
+  <g transform="translate(40,145)">
+    <rect width="300" height="620" rx="34" fill="url(#room)" stroke="#d0d6df"/>
+    <use href="#chev" x="34" y="44"/>
+    <use href="#look" x="266" y="44"/>
+    <circle cx="281" cy="30" r="5" fill="#e5484d" stroke="#eef2fa" stroke-width="2"/>
+    <!-- notice -->
+    <rect x="14" y="76" width="272" height="64" rx="16" fill="#fff" stroke="#e3e7ee"/>
+    <circle cx="38" cy="108" r="10" fill="#2f62de22"/><text x="38" y="113" font-size="12" text-anchor="middle" fill="#2f62de">i</text>
+    <text x="56" y="102" font-size="13" font-weight="600" fill="#1b2027">可以换成数字人视频通话</text>
+    <text x="56" y="122" font-size="11.5" fill="#656e79">点右上角形象按钮随时切换</text>
+    <rect x="226" y="94" width="48" height="28" rx="14" fill="#2f62de"/><text x="250" y="113" font-size="13" text-anchor="middle" fill="#fff">试试</text>
+    <use href="#pet" x="150" y="300"/>
+    <text x="150" y="400" font-size="17" font-weight="600" text-anchor="middle" fill="#1b2027">Nova</text>
+    <text x="150" y="422" font-size="13" text-anchor="middle" fill="#656e79">00:12 · 在听</text>
+    <use href="#keys" x="150" y="540"/>
+  </g>
+  <g font-size="13" fill="#3b4450">
+    <text x="40" y="792">• 形象按钮放在顶栏右侧（通话中原设置位空着）。</text>
+    <text x="40" y="812">• 首次进入：顶部轻提示 6 秒自动收起，</text>
+    <text x="52" y="830">点「试试」直接打开形象 sheet。</text>
+    <text x="40" y="850">• 红点在点过一次形象按钮后消失；</text>
+    <text x="52" y="868">两者共用 avatarHintSeen，只出现一次。</text>
+  </g>
+
+  <!-- ② 形象 sheet -->
+  <text x="380" y="128" font-size="18" font-weight="600" fill="#1b2027">② 形象 sheet：点即生效</text>
+  <g transform="translate(380,145)">
+    <rect width="300" height="620" rx="34" fill="url(#room)" stroke="#d0d6df"/>
+    <rect width="300" height="620" rx="34" fill="#0b101855"/>
+    <rect x="0" y="300" width="300" height="320" rx="24" fill="#fff"/>
+    <rect x="130" y="310" width="40" height="5" rx="2.5" fill="#d0d6df"/>
+    <text x="20" y="346" font-size="16" font-weight="600" fill="#1b2027">通话形象</text>
+    <!-- voice tile (selected) -->
+    <g transform="translate(20,366)">
+      <rect width="80" height="132" rx="14" fill="#f4f6fa" stroke="#2f62de" stroke-width="2"/>
+      <g transform="translate(40,48) scale(.42)"><use href="#pet"/></g>
+      <text x="40" y="108" font-size="12.5" text-anchor="middle" fill="#1b2027">语音</text>
+      <text x="40" y="124" font-size="10.5" text-anchor="middle" fill="#656e79">当前人设</text>
+      <circle cx="68" cy="12" r="9" fill="#2f62de"/><path d="M63 12 l3 3 6 -6" stroke="#fff" stroke-width="2" fill="none"/>
+    </g>
+    <g transform="translate(110,366)">
+      <rect width="80" height="132" rx="14" fill="#f4f6fa"/>
+      <use href="#portrait" x="4" y="4"/>
+      <text x="40" y="118" font-size="12.5" text-anchor="middle" fill="#1b2027">形象 A</text>
+    </g>
+    <g transform="translate(200,366)">
+      <rect width="80" height="132" rx="14" fill="#f4f6fa"/>
+      <use href="#portrait" x="4" y="4"/>
+      <text x="40" y="118" font-size="12.5" text-anchor="middle" fill="#1b2027">形象 B</text>
+    </g>
+    <text x="20" y="532" font-size="11.5" fill="#656e79">数字人需要网络，可能比纯语音多一点延迟</text>
+  </g>
+  <g font-size="13" fill="#3b4450">
+    <text x="380" y="792">• 第一格永远是「语音」，显示当前人设头像。</text>
+    <text x="380" y="812">• 其余为服务端下发的形象：立绘网络图 + 本地缓存，</text>
+    <text x="392" y="830">加载前/失败显示中性剪影。</text>
+    <text x="380" y="850">• 点一下就关 sheet 并切换，不需要「确定」；</text>
+    <text x="392" y="868">记住上次选择，下次通话直接用。</text>
+    <text x="380" y="888">• 通话中切换：同一会话内重连，对话不丢。</text>
+  </g>
+
+  <!-- ③ 数字人通话页 -->
+  <text x="720" y="128" font-size="18" font-weight="600" fill="#1b2027">③ 数字人通话页（沿用原通话页，精简）</text>
+  <g transform="translate(720,145)">
+    <rect width="300" height="620" rx="34" fill="url(#night)"/>
+    <rect x="40" y="110" width="220" height="300" rx="20" fill="#2a3444"/>
+    <circle cx="150" cy="220" r="46" fill="#3b475a"/><path d="M80 410 q70 -120 140 0" fill="#3b475a"/>
+    <text x="150" y="80" font-size="15" font-weight="600" text-anchor="middle" fill="#fff">形象 A</text>
+    <text x="150" y="100" font-size="12" text-anchor="middle" fill="#ffffffa0">数字人准备中…</text>
+    <circle cx="34" cy="44" r="20" fill="#ffffff22"/><path d="M28 42 l6 6 6 -6" stroke="#fff" stroke-width="2" fill="none"/>
+    <circle cx="266" cy="44" r="20" fill="#ffffff22"/><rect x="258" y="36" width="16" height="16" rx="3" stroke="#fff" stroke-width="1.8" fill="none"/>
+    <rect x="30" y="430" width="240" height="40" rx="12" fill="#ffffff14"/>
+    <text x="44" y="455" font-size="12" fill="#ffffffc0">字幕：随语音逐字出现，上滑看记录</text>
+    <g transform="translate(150,540)">
+      <circle cx="-90" r="33" fill="#ffffff22"/><text x="-90" y="52" font-size="12" text-anchor="middle" fill="#ffffffb0">静音</text>
+      <circle cx="0" r="33" fill="#e5484d"/><text x="0" y="52" font-size="12" text-anchor="middle" fill="#ffffffb0">挂断</text>
+      <circle cx="90" r="33" fill="#ffffff22"/><text x="90" y="52" font-size="12" text-anchor="middle" fill="#ffffffb0">数字人视频</text>
+    </g>
+  </g>
+  <g font-size="13" fill="#3b4450">
+    <text x="720" y="792">• 首帧到达前显示立绘；视频断开时提示</text>
+    <text x="732" y="810">「视频正在重新连接 · 语音继续」。</text>
+    <text x="720" y="830">• 右上角同一个形象按钮，可切回语音或换形象。</text>
+    <text x="720" y="850">• 去掉：性能诊断、路由标签、录制、去背景、</text>
+    <text x="732" y="868">上行摄像头（公开版首版不需要）。</text>
+  </g>
+
+  <!-- ④ 回落 -->
+  <text x="1060" y="128" font-size="18" font-weight="600" fill="#1b2027">④ 数字人起不来：自动回落语音</text>
+  <g transform="translate(1060,145)">
+    <rect width="300" height="620" rx="34" fill="url(#room)" stroke="#d0d6df"/>
+    <use href="#chev" x="34" y="44"/>
+    <use href="#look" x="266" y="44"/>
+    <rect x="14" y="76" width="272" height="64" rx="16" fill="#fff" stroke="#f5d08a"/>
+    <circle cx="38" cy="108" r="10" fill="#f5a52422"/><text x="38" y="113" font-size="12" text-anchor="middle" fill="#b7791f">!</text>
+    <text x="56" y="102" font-size="13" font-weight="600" fill="#1b2027">数字人正忙，已切回语音</text>
+    <text x="56" y="122" font-size="11.5" fill="#656e79">通话照常进行，稍后可再换回</text>
+    <use href="#pet" x="150" y="300"/>
+    <text x="150" y="400" font-size="17" font-weight="600" text-anchor="middle" fill="#1b2027">Nova</text>
+    <text x="150" y="422" font-size="13" text-anchor="middle" fill="#656e79">00:03 · 在听</text>
+    <use href="#keys" x="150" y="540"/>
+  </g>
+  <g font-size="13" fill="#3b4450">
+    <text x="1060" y="792">• 繁忙/容量不足：「数字人正忙，已切回语音」</text>
+    <text x="1060" y="812">• 时长用完：「数字人体验时长已用完，已切回语音」</text>
+    <text x="1060" y="832">• 其他（网络、服务不可用、体验码失效）：</text>
+    <text x="1072" y="850">「数字人暂不可用，已切回语音」</text>
+    <text x="1060" y="870">• 不弹窗、不打断：通话先接通，提示 4 秒自收。</text>
+    <text x="1060" y="890">• 选择保留，下次通话仍先试数字人。</text>
+  </g>
+
+  <!-- ⑤ 对照 -->
+  <text x="1400" y="128" font-size="18" font-weight="600" fill="#1b2027">⑤ 未兑换体验码：不变</text>
+  <g transform="translate(1400,145)">
+    <rect width="300" height="620" rx="34" fill="url(#room)" stroke="#d0d6df"/>
+    <use href="#chev" x="34" y="44"/>
+    <use href="#pet" x="150" y="300"/>
+    <text x="150" y="400" font-size="17" font-weight="600" text-anchor="middle" fill="#1b2027">Nova</text>
+    <text x="150" y="422" font-size="13" text-anchor="middle" fill="#656e79">00:12 · 在听</text>
+    <use href="#keys" x="150" y="540"/>
+  </g>
+  <g font-size="13" fill="#3b4450">
+    <text x="1400" y="792">• 没有形象按钮、没有提示、没有红点。</text>
+    <text x="1400" y="812">• 体验码用户但 manifest 为空/拉取失败：</text>
+    <text x="1412" y="830">同样不显示入口。</text>
+  </g>
+
+  <!-- UX self-check -->
+  <rect x="40" y="910" width="1640" height="110" rx="14" fill="#fff"/>
+  <text x="60" y="940" font-size="15" font-weight="600" fill="#1b2027">UX 八条自查</text>
+  <g font-size="12.5" fill="#3b4450">
+    <text x="60" y="964">系统能判断的不留给用户：资格和可用形象由系统判断，不给用户看开关  ·  此刻没用的不出现：无资格/无形象时不显示入口  ·  能替人做的直接做：失败自动回落语音，不问</text>
+    <text x="60" y="986">同一件事处处一样：切换只有一个入口（顶栏形象按钮），提示都用 NovaFloatingNotice  ·  按下有回应、再按能收回：点形象即切，再点「语音」即回</text>
+    <text x="60" y="1008">不打断手上的事：引导和回落都是自收的轻提示，通话中切换不丢对话  ·  会丢东西的难误碰：sheet 里没有破坏性操作  ·  界面自己说明自己：按钮带 tooltip/标签「形象」</text>
+  </g>
+</svg>
