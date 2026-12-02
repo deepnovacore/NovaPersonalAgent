@@ -1,0 +1,1093 @@
+import 'ledger_life.dart';
+import 'primitives.dart';
+
+// §3-§6 of 09-ledger-spec.md. Mirrors runtime/src/ledger-v2/replay.ts.
+// replay() is pure and never throws; LedgerReplayer is its incremental form.
+
+typedef Json = Map<String, dynamic>;
+
+Json emptyState(String space) => {
+  'space': space,
+  'entries': <String, dynamic>{},
+  'forgotten': <String, dynamic>{},
+  'receipts': <String, dynamic>{},
+  'life': <String, dynamic>{
+    'todos': <dynamic>[],
+    'ideas': <dynamic>[],
+    'goals': <dynamic>[],
+    'profile': <String, dynamic>{'about': '', 'version': 0},
+  },
+  'life_receipts': <String, dynamic>{},
+  'diary': <String, dynamic>{
+    'entries': <String, dynamic>{},
+    'closed': <String, dynamic>{},
+  },
+  'dropped': 0,
+};
+
+// ---- JSON value domain (§2) ----
+
+class _Invalid implements Exception {}
+
+/// §2: at most 32 levels; the envelope is level 1.
+const maxDepth = 32;
+
+/// §2: no unpaired UTF-16 surrogate.
+bool isWellFormed(String s) {
+  for (var i = 0; i < s.length; i += 1) {
+    final unit = s.codeUnitAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      final next = i + 1 < s.length ? s.codeUnitAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return false;
+      i += 1;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// §2 value domain, as a fresh deep copy: every number an int with
+/// |n| <= 2^53-1 (an integral double becomes that int), well-formed strings
+/// (keys too), maps and lists at most [maxDepth] levels deep, where [depth] is
+/// the level of [value] itself. The depth check precedes any recursion, so a
+/// cycle or a very deep value is refused cheaply. Throws [_Invalid] otherwise.
+Object? _normalize(Object? value, int depth) {
+  if (value == null || value is bool) return value;
+  if (value is String) {
+    if (!isWellFormed(value)) throw _Invalid();
+    return value;
+  }
+  if (value is int) {
+    if (!isSafeInt(value)) throw _Invalid();
+    return value;
+  }
+  if (value is double) {
+    if (!value.isFinite ||
+        value != value.truncateToDouble() ||
+        value.abs() > maxSafe) {
+      throw _Invalid();
+    }
+    return value.toInt();
+  }
+  if ((value is! Map && value is! List) || depth > maxDepth) throw _Invalid();
+  if (value is Map) {
+    final map = <String, dynamic>{};
+    for (final entry in value.entries) {
+      final key = entry.key;
+      if (key is! String || !isWellFormed(key)) throw _Invalid();
+      map[key] = _normalize(entry.value, depth + 1);
+    }
+    return map;
+  }
+  return <dynamic>[
+    for (final item in value as List) _normalize(item, depth + 1),
+  ];
+}
+
+/// Plain deep copy of already-valid ledger data (state may nest one level
+/// deeper than an op, so it is not re-validated).
+Object? _clone(Object? value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final e in value.entries) e.key as String: _clone(e.value),
+    };
+  }
+  if (value is List) return <dynamic>[for (final item in value) _clone(item)];
+  return value;
+}
+
+bool _isObject(Object? value) => value is Map<String, dynamic>;
+
+bool _keysWithin(
+  Json value,
+  List<String> required, [
+  List<String> optional = const [],
+]) =>
+    required.every(value.containsKey) &&
+    value.keys.every((key) => required.contains(key) || optional.contains(key));
+
+bool _nonEmpty(Object? value) => value is String && value.isNotEmpty;
+final _hash = RegExp(r'^[0-9a-f]{64}$');
+bool _isHash(Object? value) => value is String && _hash.hasMatch(value);
+const _by = ['user', 'model', 'system'];
+final _device = RegExp(r'^[A-Za-z0-9_-]{1,200}$');
+
+// ---- §3 envelope ----
+
+Json? _envelope(Object? raw) {
+  if (raw is! Map) return null;
+  final Json op;
+  try {
+    op = _normalize(raw, 1) as Json;
+  } on _Invalid {
+    return null;
+  }
+  if (!_keysWithin(op, ['id', 'device', 'n', 'at', 'by', 'type', 'body'])) {
+    return null;
+  }
+  final device = op['device'], n = op['n'], by = op['by'];
+  if (device is! String || !_device.hasMatch(device)) return null;
+  if (n is! int || n < 1) return null;
+  if (op['id'] != '$device:$n' ||
+      !isTimestamp(op['at']) ||
+      by is! String ||
+      !_by.contains(by) ||
+      op['type'] is! String) {
+    return null;
+  }
+  return op;
+}
+
+// ---- body shapes ----
+
+bool _isEvidence(Object? value, bool fromCommit) {
+  if (!_isObject(value) ||
+      !_keysWithin(value as Json, [], ['ref', 'quote', 'hash'])) {
+    return false;
+  }
+  if (value.containsKey('ref') && !_nonEmpty(value['ref'])) return false;
+  if (value.containsKey('quote') && value['quote'] is! String) return false;
+  if (value.containsKey('hash') && !_isHash(value['hash'])) return false;
+  // §5.4: commit evidence names a source and never carries its own hash.
+  if (fromCommit) return value.containsKey('ref') && !value.containsKey('hash');
+  // §4: at least one of ref/hash; a quote alone would not survive §6 redaction.
+  return value.containsKey('ref') || value.containsKey('hash');
+}
+
+bool _isPutBody(Object? value, bool fromCommit) {
+  if (!_isObject(value)) return false;
+  final v = value as Json;
+  if (!_keysWithin(
+    v,
+    ['entry', 'kind', 'origin', 'content', 'evidence'],
+    ['valid_until', 'base'],
+  )) {
+    return false;
+  }
+  if (!_nonEmpty(v['entry']) || !isKind(v['kind'])) return false;
+  if (v['origin'] != 'stated' && v['origin'] != 'inferred') return false;
+  final evidence = v['evidence'];
+  if (!_isObject(v['content']) || evidence is! List) return false;
+  if (!evidence.every((item) => _isEvidence(item, fromCommit))) return false;
+  if (fromCommit && evidence.isEmpty) return false;
+  if (v.containsKey('valid_until') &&
+      v['valid_until'] != null &&
+      !isTimestamp(v['valid_until'])) {
+    return false;
+  }
+  return !v.containsKey('base') || _nonEmpty(v['base']);
+}
+
+bool _isCommitBody(Object? value) {
+  if (!_isObject(value) || !_keysWithin(value as Json, ['sources', 'puts'])) {
+    return false;
+  }
+  final sources = value['sources'], puts = value['puts'];
+  if (sources is! List || sources.isEmpty || puts is! List) return false;
+  final refs = <String>{};
+  for (final source in sources) {
+    if (!_isObject(source)) return false;
+    final s = source as Json;
+    if (!_keysWithin(s, ['ref', 'hash']) ||
+        !_nonEmpty(s['ref']) ||
+        !_isHash(s['hash'])) {
+      return false;
+    }
+    if (!refs.add(s['ref'] as String)) return false;
+  }
+  final entries = <String>{};
+  for (final item in puts) {
+    if (!_isPutBody(item, true)) return false;
+    final put = item as Json;
+    if (!entries.add(put['entry'] as String)) return false;
+    if (!(put['evidence'] as List).every(
+      (e) => refs.contains((e as Json)['ref']),
+    )) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _isMemoryEntry(Object? value) {
+  if (!_isObject(value)) return false;
+  final v = value as Json;
+  const fields = [
+    'id',
+    'kind',
+    'origin',
+    'written_by',
+    'deleted',
+    'content',
+    'evidence',
+    'hashes',
+    'valid_until',
+    'created_at',
+    'updated_at',
+  ];
+  if (!_keysWithin(v, fields, ['op'])) return false;
+  if (!_nonEmpty(v['id']) || !isKind(v['kind'])) return false;
+  if (v['origin'] != 'stated' && v['origin'] != 'inferred') return false;
+  if (v['written_by'] != 'user' && v['written_by'] != 'model') return false;
+  if (v['deleted'] != null &&
+      v['deleted'] != 'user' &&
+      v['deleted'] != 'system') {
+    return false;
+  }
+  final content = v['content'], evidence = v['evidence'], hashes = v['hashes'];
+  if (!_isObject(content) ||
+      evidence is! List ||
+      !evidence.every((item) => _isEvidence(item, false))) {
+    return false;
+  }
+  if (hashes is! List || !hashes.every(_isHash)) return false;
+  // Strictly increasing; hashes are lowercase hex, so plain string order is
+  // code point order.
+  for (var i = 1; i < hashes.length; i += 1) {
+    if ((hashes[i - 1] as String).compareTo(hashes[i] as String) >= 0) {
+      return false;
+    }
+  }
+  // §5.7: every evidence hash must already be among the entry's hashes.
+  if (!evidence.every(
+    (item) =>
+        !_isObject(item) ||
+        !(item as Json).containsKey('hash') ||
+        hashes.contains(item['hash']),
+  )) {
+    return false;
+  }
+  if (v['valid_until'] != null && !isTimestamp(v['valid_until'])) return false;
+  if (!isTimestamp(v['created_at']) || !isTimestamp(v['updated_at'])) {
+    return false;
+  }
+  if (v.containsKey('op') && !_nonEmpty(v['op'])) return false;
+  // A forgotten entry must already hold no text, or §6 redaction would change the replay.
+  if (v['deleted'] == 'user' &&
+      ((content as Json).isNotEmpty || evidence.isNotEmpty)) {
+    return false;
+  }
+  return true;
+}
+
+bool _isDiaryFields(Json value) {
+  if (!isDay(value['day']) || value['text'] is! String) return false;
+  if (value.containsKey('mood') && value['mood'] is! String) return false;
+  final sources = value['sources'];
+  return sources is List && sources.every(_nonEmpty);
+}
+
+bool _isDiaryEntry(Object? value) {
+  if (!_isObject(value) ||
+      !_keysWithin(
+        value as Json,
+        ['id', 'day', 'text', 'sources'],
+        ['mood', 'generated_at', 'op'],
+      )) {
+    return false;
+  }
+  if (!_nonEmpty(value['id']) || !_isDiaryFields(value)) return false;
+  if (value.containsKey('generated_at') &&
+      !isTimestamp(value['generated_at'])) {
+    return false;
+  }
+  return !value.containsKey('op') || _nonEmpty(value['op']);
+}
+
+bool _isLifeRows(Object? value) =>
+    value is List &&
+    value.every((row) {
+      if (!_isObject(row)) return false;
+      final version = (row as Json)['version'];
+      return _nonEmpty(row['id']) && version is int && version >= 1;
+    });
+
+bool _isLifeImport(Object? value) {
+  if (!_isObject(value) || !_keysWithin(value as Json, ['state', 'receipts'])) {
+    return false;
+  }
+  final state = value['state'], receipts = value['receipts'];
+  if (!_isObject(state) ||
+      !_keysWithin(state as Json, ['todos', 'ideas', 'goals', 'profile'])) {
+    return false;
+  }
+  if (!_isLifeRows(state['todos']) ||
+      !_isLifeRows(state['ideas']) ||
+      !_isLifeRows(state['goals'])) {
+    return false;
+  }
+  final profile = state['profile'];
+  if (!_isObject(profile) ||
+      !_keysWithin(profile as Json, ['about', 'version'])) {
+    return false;
+  }
+  final version = profile['version'];
+  if (profile['about'] is! String || version is! int || version < 0) {
+    return false;
+  }
+  return _isObject(receipts) &&
+      (receipts as Json).values.every(
+        (receipt) =>
+            _isObject(receipt) &&
+            _keysWithin(receipt as Json, ['hash', 'result']) &&
+            _isHash(receipt['hash']) &&
+            _isObject(receipt['result']),
+      );
+}
+
+bool _isImportBody(Object? value) {
+  if (!_isObject(value) ||
+      !_keysWithin(value as Json, [], ['memory', 'life', 'diary']) ||
+      value.isEmpty) {
+    return false;
+  }
+  if (value.containsKey('memory')) {
+    final memory = value['memory'];
+    if (!(memory is List && memory.every(_isMemoryEntry))) return false;
+  }
+  if (value.containsKey('life') && !_isLifeImport(value['life'])) return false;
+  if (value.containsKey('diary')) {
+    final diary = value['diary'];
+    if (!_isObject(diary) ||
+        !_keysWithin(diary as Json, ['entries', 'closed'])) {
+      return false;
+    }
+    final entries = diary['entries'], closed = diary['closed'];
+    if (entries is! List || !entries.every(_isDiaryEntry)) return false;
+    if (!_isObject(closed) ||
+        !(closed as Json).entries.every(
+          (e) => isDay(e.key) && e.value == true,
+        )) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// ---- incremental application ----
+
+/// Key-level writes to the live state, recorded so the last op can be undone.
+/// Commits only assign or remove map keys; they never mutate a nested value in
+/// place, so restoring the old references restores the old state exactly.
+class _Tx {
+  final _undo = <void Function()>[];
+
+  void set(Json map, String key, Object? value) {
+    final had = map.containsKey(key);
+    final old = map[key];
+    _undo.add(() => had ? map[key] = old : map.remove(key));
+    map[key] = value;
+  }
+
+  void remove(Json map, String key) {
+    if (!map.containsKey(key)) return;
+    final old = map[key];
+    final order = map.keys.toList();
+    _undo.add(() {
+      // Re-insert in the original key order.
+      final current = Map<String, dynamic>.of(map);
+      map.clear();
+      for (final k in order) {
+        map[k] = k == key ? old : current[k];
+      }
+    });
+    map.remove(key);
+  }
+
+  void rollback() {
+    for (final undo in _undo.reversed) {
+      undo();
+    }
+    _undo.clear();
+  }
+}
+
+/// What a rule will do, decided against the current state. Running it only
+/// assigns through [_Tx] and does not fail.
+typedef _Commit = void Function(_Tx tx);
+
+typedef _Rule = ({
+  List<String> by,
+  bool Function(Object? body) body,
+
+  /// Throws [Rejected] (or anything) to refuse, returns null for an accepted
+  /// op with no effect, else the commit. Never mutates [state].
+  _Commit? Function(Json state, Json op) plan,
+});
+
+/// What [LedgerReplayer.apply] did with one op (§3).
+enum LedgerOutcome {
+  /// Accepted; the state changed.
+  applied,
+
+  /// Accepted with no effect: a repeated life.apply request with the same
+  /// input (§5.5 step 1), a forget of a forgotten entry, a delete of a day
+  /// already closed with no entry.
+  unchanged,
+
+  /// Not counted: a repeated id or an unknown type (§3 steps 2 and 4).
+  skipped,
+
+  /// Counted in `dropped` (§3 steps 1, 5 and 6).
+  dropped,
+}
+
+enum _Verdict { stale, rejected, unchanged, write }
+
+Json _entries(Json state) => state['entries'] as Json;
+
+/// §5.1 decision table, rows 1-9 in order.
+_Verdict _judge(
+  Json state,
+  Json body,
+  String by,
+  List<String> sourceHashes,
+  List<dynamic> evidence,
+) {
+  final id = body['entry'] as String;
+  final cur = _entries(state)[id] as Json?;
+  final guarded = by != 'user';
+  final live = cur != null && cur['deleted'] == null;
+  final writer = by == 'user' ? 'user' : 'model';
+  final forgotten = state['forgotten'] as Json;
+  if (by == 'user' && body['origin'] != 'stated') return _Verdict.rejected;
+  if (cur != null && cur['kind'] != body['kind']) return _Verdict.rejected;
+  if (guarded && body['base'] != cur?['op']) return _Verdict.stale;
+  if (guarded && sourceHashes.any(forgotten.containsKey)) {
+    return _Verdict.rejected;
+  }
+  if (guarded && cur != null && cur['deleted'] == 'user') {
+    return _Verdict.rejected;
+  }
+  if (guarded && live && cur['written_by'] == 'user') return _Verdict.rejected;
+  if (guarded &&
+      live &&
+      cur['origin'] == 'stated' &&
+      body['origin'] == 'inferred') {
+    return _Verdict.rejected;
+  }
+  if (live &&
+      same(cur['content'], body['content']) &&
+      cur['origin'] == body['origin'] &&
+      equalJson(cur['valid_until'], body['valid_until']) &&
+      equalJson(cur['evidence'], evidence) &&
+      cur['written_by'] == writer) {
+    return _Verdict.unchanged;
+  }
+  return _Verdict.write;
+}
+
+List<String> _mergeHashes(Object? existing, List<String> added) {
+  // Hashes are lowercase hex, so code unit order is the §4 code point order.
+  final all = <String>{
+    ...((existing as List?) ?? const []).cast<String>(),
+    ...added,
+  };
+  return all.toList()..sort();
+}
+
+/// The entry a §5.1 write (or row-8 no-op) leaves behind.
+Json _written(
+  Json state,
+  Json op,
+  Json body,
+  _Verdict verdict,
+  List<String> sourceHashes,
+  List<dynamic> evidence,
+) {
+  final id = body['entry'] as String;
+  final cur = _entries(state)[id] as Json?;
+  final hashes = _mergeHashes(cur?['hashes'], sourceHashes);
+  if (verdict == _Verdict.unchanged) {
+    return <String, dynamic>{...cur!, 'hashes': hashes, 'op': op['id']};
+  }
+  return <String, dynamic>{
+    'id': id,
+    'kind': body['kind'],
+    'origin': body['origin'],
+    'written_by': op['by'] == 'user' ? 'user' : 'model',
+    'deleted': null,
+    'content': body['content'],
+    'evidence': evidence,
+    'hashes': hashes,
+    'valid_until': body['valid_until'],
+    'created_at': cur == null ? op['at'] : cur['created_at'],
+    'updated_at': op['at'],
+    'op': op['id'],
+  };
+}
+
+List<String> _sourceHashesOf(List<dynamic> evidence) => [
+  for (final item in evidence)
+    if (_isObject(item) && _isHash((item as Json)['hash']))
+      item['hash'] as String,
+];
+
+Json _existing(Json state, Object? id) {
+  final cur = _entries(state)[id];
+  if (cur == null) fail('not_found');
+  return cur as Json;
+}
+
+final Map<String, _Rule> _rules = {
+  'entry.put': (
+    by: _by,
+    body: (body) => _isPutBody(body, false),
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final evidence = body['evidence'] as List<dynamic>;
+      final hashes = _sourceHashesOf(evidence);
+      final verdict = _judge(state, body, op['by'] as String, hashes, evidence);
+      if (verdict == _Verdict.stale || verdict == _Verdict.rejected) {
+        fail(verdict.name);
+      }
+      final entry = _written(state, op, body, verdict, hashes, evidence);
+      return (tx) => tx.set(_entries(state), body['entry'] as String, entry);
+    },
+  ),
+  'entry.forget': (
+    by: const ['user'],
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(body as Json, ['entry']) &&
+        _nonEmpty(body['entry']),
+    plan: (state, op) {
+      final id = (op['body'] as Json)['entry'] as String;
+      final cur = _existing(state, id);
+      if (cur['deleted'] == 'user') return null;
+      final hashes = (cur['hashes'] as List).cast<String>();
+      final entry = <String, dynamic>{
+        ...cur,
+        'content': <String, dynamic>{},
+        'evidence': <dynamic>[],
+        'deleted': 'user',
+        'written_by': 'user',
+        'updated_at': op['at'],
+        'op': op['id'],
+      };
+      return (tx) {
+        final forgotten = state['forgotten'] as Json;
+        for (final hash in hashes) {
+          tx.set(forgotten, hash, true);
+        }
+        tx.set(_entries(state), id, entry);
+      };
+    },
+  ),
+  'entry.retire': (
+    by: const ['model', 'system'],
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(body as Json, ['entry', 'base']) &&
+        _nonEmpty(body['entry']) &&
+        _nonEmpty(body['base']),
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final id = body['entry'] as String;
+      final cur = _existing(state, id);
+      if (cur['deleted'] != null ||
+          cur['written_by'] == 'user' ||
+          cur['op'] != body['base']) {
+        fail('rejected');
+      }
+      final entry = <String, dynamic>{
+        ...cur,
+        'content': <String, dynamic>{},
+        'evidence': <dynamic>[],
+        'deleted': 'system',
+        'updated_at': op['at'],
+        'op': op['id'],
+      };
+      return (tx) => tx.set(_entries(state), id, entry);
+    },
+  ),
+  'extract.commit': (
+    by: const ['model'],
+    body: _isCommitBody,
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final sources = (body['sources'] as List).cast<Json>();
+      final receipts = state['receipts'] as Json;
+      // §5.4 rule 1: any receipted source rejects the whole batch.
+      if (sources.any((source) => receipts.containsKey(source['ref']))) {
+        fail('receipted');
+      }
+      final hashOf = {
+        for (final source in sources)
+          source['ref'] as String: source['hash'] as String,
+      };
+      // Puts name distinct entries (§5.4), so each is judged against the same
+      // pre-op state, then all are written.
+      final judged = [
+        for (final item in (body['puts'] as List).cast<Json>())
+          () {
+            // §5.4: stored evidence takes its hash from the named source.
+            final evidence = <dynamic>[
+              for (final e in (item['evidence'] as List).cast<Json>())
+                <String, dynamic>{...e, 'hash': hashOf[e['ref']]},
+            ];
+            final hashes = _sourceHashesOf(evidence);
+            return (
+              item: item,
+              evidence: evidence,
+              hashes: hashes,
+              verdict: _judge(state, item, 'model', hashes, evidence),
+            );
+          }(),
+      ];
+      // §5.4 rule 3: one stale put rejects the batch and leaves no receipts.
+      if (judged.any((j) => j.verdict == _Verdict.stale)) fail('stale');
+      final writes = [
+        for (final j in judged)
+          if (j.verdict == _Verdict.unchanged || j.verdict == _Verdict.write)
+            _written(state, op, j.item, j.verdict, j.hashes, j.evidence),
+      ];
+      return (tx) {
+        for (final entry in writes) {
+          tx.set(_entries(state), entry['id'] as String, entry);
+        }
+        for (final source in sources) {
+          tx.set(receipts, source['ref'] as String, op['id']);
+        }
+      };
+    },
+  ),
+  'life.apply': (
+    by: _by,
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(body as Json, ['request', 'input']) &&
+        _nonEmpty(body['request']) &&
+        _isObject(body['input']),
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final request = body['request'] as String;
+      final input = body['input'] as Json;
+      final hash = fingerprint(input);
+      final lifeReceipts = state['life_receipts'] as Json;
+      if (lifeReceipts.containsKey(request)) {
+        if ((lifeReceipts[request] as Json)['hash'] != hash) {
+          fail('op_id_conflict');
+        }
+        return null;
+      }
+      // Only the life section is copied; reduceLife mutates the copy.
+      final life = _clone(state['life']) as Json;
+      final result = reduceLife(
+        life,
+        input,
+        LifeContext(
+          request: request,
+          at: op['at'] as String,
+          byUser: op['by'] == 'user',
+        ),
+      );
+      return (tx) {
+        tx.set(state, 'life', life);
+        tx.set(lifeReceipts, request, <String, dynamic>{
+          'hash': hash,
+          'result': result,
+        });
+      };
+    },
+  ),
+  'diary.write': (
+    by: const ['model'],
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(
+          body as Json,
+          ['day', 'text', 'sources', 'generated_at'],
+          ['mood'],
+        ) &&
+        _isDiaryFields(body) &&
+        isTimestamp(body['generated_at']),
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final day = body['day'] as String;
+      final diary = state['diary'] as Json;
+      final entries = diary['entries'] as Json;
+      if ((diary['closed'] as Json).containsKey(day) ||
+          entries.containsKey(day)) {
+        fail('day_taken');
+      }
+      final entry = <String, dynamic>{
+        'id': 'diary:$day',
+        ...body,
+        'op': op['id'],
+      };
+      return (tx) => tx.set(entries, day, entry);
+    },
+  ),
+  'diary.delete': (
+    by: const ['user'],
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(body as Json, ['day']) &&
+        isDay(body['day']),
+    plan: (state, op) {
+      final day = (op['body'] as Json)['day'] as String;
+      final diary = state['diary'] as Json;
+      final entries = diary['entries'] as Json;
+      final closed = diary['closed'] as Json;
+      if (!entries.containsKey(day) && closed.containsKey(day)) return null;
+      return (tx) {
+        tx.remove(entries, day);
+        tx.set(closed, day, true);
+      };
+    },
+  ),
+  'diary.drop': (
+    by: const ['system'],
+    body: (body) =>
+        _isObject(body) &&
+        _keysWithin(body as Json, ['day', 'write']) &&
+        isDay(body['day']) &&
+        _nonEmpty(body['write']),
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final day = body['day'] as String;
+      final entries = (state['diary'] as Json)['entries'] as Json;
+      final entry = entries[day] as Json?;
+      if (entry == null || entry['op'] != body['write']) fail('not_that_write');
+      return (tx) => tx.remove(entries, day);
+    },
+  ),
+  'import': (
+    by: const ['system'],
+    body: _isImportBody,
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      final memory = ((body['memory'] as List?) ?? const []).cast<Json>();
+      final entries = _entries(state);
+      final ids = [for (final entry in memory) entry['id'] as String];
+      if (ids.toSet().length != ids.length || ids.any(entries.containsKey)) {
+        fail('memory_conflict');
+      }
+      final life = body['life'] as Json?;
+      final lifeReceipts = state['life_receipts'] as Json;
+      if (life != null) {
+        final current = state['life'] as Json;
+        final count =
+            (current['todos'] as List).length +
+            (current['ideas'] as List).length +
+            (current['goals'] as List).length;
+        if (count > 0 ||
+            (current['profile'] as Json)['version'] != 0 ||
+            lifeReceipts.isNotEmpty) {
+          fail('life_not_empty');
+        }
+      }
+      final diary = body['diary'] as Json?;
+      final diaryState = state['diary'] as Json;
+      final diaryEntries = diaryState['entries'] as Json,
+          closed = diaryState['closed'] as Json;
+      final diaryRows = ((diary?['entries'] as List?) ?? const []).cast<Json>();
+      final closedDays = ((diary?['closed'] as Json?) ?? const {}).keys;
+      if (diary != null) {
+        final days = [
+          for (final entry in diaryRows) entry['day'] as String,
+          ...closedDays,
+        ];
+        if (days.toSet().length != days.length) fail('diary_overlap');
+        if (days.any(
+          (day) => diaryEntries.containsKey(day) || closed.containsKey(day),
+        )) {
+          fail('diary_conflict');
+        }
+      }
+      final forgottenHashes = [
+        for (final entry in memory)
+          if (entry['deleted'] == 'user')
+            ...(entry['hashes'] as List).cast<String>(),
+      ];
+      return (tx) {
+        final forgotten = state['forgotten'] as Json;
+        for (final entry in memory) {
+          tx.set(entries, entry['id'] as String, <String, dynamic>{
+            ...entry,
+            'op': op['id'],
+          });
+        }
+        for (final hash in forgottenHashes) {
+          tx.set(forgotten, hash, true);
+        }
+        if (life != null) {
+          tx.set(state, 'life', life['state']);
+          for (final e in (life['receipts'] as Json).entries) {
+            tx.set(lifeReceipts, e.key, e.value);
+          }
+        }
+        for (final entry in diaryRows) {
+          tx.set(diaryEntries, entry['day'] as String, <String, dynamic>{
+            ...entry,
+            'op': op['id'],
+          });
+        }
+        for (final day in closedDays) {
+          tx.set(closed, day, true);
+        }
+      };
+    },
+  ),
+};
+
+/// §3 applied one op at a time to a live [state]. Each op costs what it
+/// touches (life.apply also copies the life section); a refused op leaves
+/// [state] exactly as it was. The state never aliases an op passed in, since
+/// the envelope check normalizes into a private copy.
+class LedgerReplayer {
+  LedgerReplayer(String space) : state = emptyState(space), _seen = {};
+
+  /// The live state. Owned by the replayer; it changes in place.
+  final Json state;
+  final Set<String> _seen;
+  _Tx? _last;
+  String? _lastId;
+
+  /// Why the last [apply] dropped its op: `envelope`, `by`, `body`, a
+  /// [Rejected] reason, or `invalid`. Null otherwise.
+  String? lastReason;
+
+  /// For the last [apply] of an applied `extract.commit`: the indices of the
+  /// puts it applied (written or unchanged, §5.4 step 4). The rest were
+  /// rejected as final and contributed nothing. Null otherwise.
+  List<int>? lastAppliedPuts;
+
+  /// Ops applied since [begin], oldest first, except the most recent.
+  List<(_Tx, String?)>? _batch;
+
+  /// Starts a batch: every [apply] until [commit] can be reverted together
+  /// by [rollback].
+  void begin() {
+    _last = null;
+    _lastId = null;
+    _batch = [];
+  }
+
+  /// Reverts every op applied since [begin] and ends the batch.
+  void rollback() {
+    undo();
+    for (final (tx, id) in (_batch ?? const <(_Tx, String?)>[]).reversed) {
+      tx.rollback();
+      if (id != null) _seen.remove(id);
+    }
+    _batch = null;
+  }
+
+  /// §3 steps 1-6 for one op. Never throws.
+  LedgerOutcome apply(Object? raw) {
+    if (_last case final last? when _batch != null) {
+      _batch!.add((last, _lastId));
+    }
+    final tx = _last = _Tx();
+    _lastId = null;
+    lastReason = null;
+    lastAppliedPuts = null;
+    try {
+      final op = _envelope(raw);
+      if (op == null) return _drop(tx, 'envelope');
+      final id = op['id'] as String;
+      if (!_seen.add(id)) return LedgerOutcome.skipped;
+      _lastId = id;
+      final rule = _rules[op['type']];
+      if (rule == null) return LedgerOutcome.skipped;
+      if (!rule.by.contains(op['by'])) return _drop(tx, 'by');
+      if (!rule.body(op['body'])) return _drop(tx, 'body');
+      final commit = rule.plan(state, op);
+      if (commit == null) return LedgerOutcome.unchanged;
+      try {
+        commit(tx);
+      } catch (_) {
+        tx.rollback();
+        rethrow;
+      }
+      if (op['type'] == 'extract.commit') {
+        // Only this op sets an entry's `op` to its id, and puts name
+        // distinct entries.
+        final entries = _entries(state);
+        final puts = ((op['body'] as Json)['puts'] as List).cast<Json>();
+        lastAppliedPuts = [
+          for (final (i, put) in puts.indexed)
+            if ((entries[put['entry']] as Json?)?['op'] == id) i,
+        ];
+      }
+      return LedgerOutcome.applied;
+    } on Rejected catch (e) {
+      return _drop(tx, e.reason);
+    } catch (_) {
+      // A cast that does not hold: replay never throws.
+      return _drop(tx, 'invalid');
+    }
+  }
+
+  LedgerOutcome _drop(_Tx tx, String reason) {
+    lastReason = reason;
+    tx.set(state, 'dropped', (state['dropped'] as int) + 1);
+    return LedgerOutcome.dropped;
+  }
+
+  /// Reverts the most recent [apply] (one level), including its id and any
+  /// `dropped` count, as if the op had never been seen.
+  void undo() {
+    _last?.rollback();
+    if (_lastId != null) _seen.remove(_lastId);
+    _last = null;
+    _lastId = null;
+    lastReason = null;
+    lastAppliedPuts = null;
+  }
+
+  /// Makes the last [apply], or the batch, final: drops the undo log, which
+  /// holds the values it replaced (plaintext an entry.forget removed, say).
+  void commit() {
+    _last = null;
+    _lastId = null;
+    _batch = null;
+  }
+}
+
+/// §3 + §5: fold [ops] in the order given. Never throws.
+Json replay(String space, Object? ops) {
+  final replayer = LedgerReplayer(space);
+  for (final raw in ops is List ? ops : const []) {
+    replayer.apply(raw);
+  }
+  return replayer.state;
+}
+
+List<dynamic> _redactEvidence(Object? evidence) => [
+  for (final item in (evidence as List).cast<Json>())
+    <String, dynamic>{...item}..remove('quote'),
+];
+
+Json _redactPut(Json item) => {
+  ...item,
+  'content': <String, dynamic>{},
+  'evidence': _redactEvidence(item['evidence']),
+};
+
+/// §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped body.
+Json? _validOp(Object? raw) {
+  try {
+    final op = _envelope(raw);
+    final rule = op == null ? null : _rules[op['type']];
+    if (op == null || rule == null) return null;
+    return rule.by.contains(op['by']) && rule.body(op['body']) ? op : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+String? _envelopeId(Object? raw) {
+  try {
+    return _envelope(raw)?['id'] as String?;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// §6: a pure log -> log function. Every valid op that wrote an entry (or
+/// diary day) before a later effective entry.forget (or diary.delete) of it
+/// loses its text, and an effective diary.drop blanks that day's text in the
+/// earlier op its `write` names. Invalid ops are returned untouched. Never
+/// throws; idempotent.
+List<Object?> redact(Object? ops) {
+  if (ops is! List) return [];
+  final list = List<Object?>.of(ops);
+  final valid = [for (final raw in list) _validOp(raw)];
+  // A forget/delete only triggers redaction when replay would apply it: its id
+  // must not have been taken by an earlier envelope-valid op (§3 step 2).
+  final seen = <String>{};
+  final triggers = <bool>[];
+  for (var i = 0; i < list.length; i += 1) {
+    final id = _envelopeId(list[i]);
+    if (id == null) {
+      triggers.add(false);
+      continue;
+    }
+    final first = seen.add(id);
+    final type = valid[i]?['type'];
+    triggers.add(
+      first &&
+          (type == 'entry.forget' ||
+              type == 'diary.delete' ||
+              type == 'diary.drop'),
+    );
+  }
+  final forgotten = <String>{};
+  final closed = <String>{};
+  // "<op id> <day>" pairs named by an effective diary.drop.
+  final dropped = <String>{};
+  bool named(Json op, Object? day) => dropped.contains('${op['id']} $day');
+  final out = List<Object?>.of(list);
+  for (var i = list.length - 1; i >= 0; i -= 1) {
+    final op = valid[i];
+    if (op == null) continue;
+    final body = op['body'] as Json;
+    final type = op['type'];
+    if (triggers[i]) {
+      if (type == 'entry.forget') {
+        forgotten.add(body['entry'] as String);
+      } else if (type == 'diary.delete') {
+        closed.add(body['day'] as String);
+      } else {
+        dropped.add('${body['write']} ${body['day']}');
+      }
+      continue;
+    }
+    bool blank(Object? day) => closed.contains(day) || named(op, day);
+    if (type == 'entry.put' && forgotten.contains(body['entry'])) {
+      out[i] = {...op, 'body': _redactPut(body)};
+    } else if (type == 'extract.commit' &&
+        (body['puts'] as List).cast<Json>().any(
+          (item) => forgotten.contains(item['entry']),
+        )) {
+      out[i] = {
+        ...op,
+        'body': {
+          ...body,
+          'puts': [
+            for (final item in (body['puts'] as List).cast<Json>())
+              forgotten.contains(item['entry']) ? _redactPut(item) : item,
+          ],
+        },
+      };
+    } else if (type == 'diary.write' && blank(body['day'])) {
+      out[i] = {
+        ...op,
+        'body': {...body, 'text': ''},
+      };
+    } else if (type == 'import') {
+      final memory = (body['memory'] as List?)?.cast<Json>();
+      final diary = body['diary'] as Json?;
+      final diaryEntries = (diary?['entries'] as List?)?.cast<Json>();
+      final touchesMemory =
+          memory?.any((entry) => forgotten.contains(entry['id'])) ?? false;
+      final touchesDiary =
+          diaryEntries?.any((entry) => blank(entry['day'])) ?? false;
+      if (!touchesMemory && !touchesDiary) continue;
+      final next = <String, dynamic>{...body};
+      if (memory != null) {
+        next['memory'] = [
+          for (final entry in memory)
+            forgotten.contains(entry['id']) ? _redactPut(entry) : entry,
+        ];
+      }
+      if (diary != null) {
+        next['diary'] = {
+          ...diary,
+          'entries': [
+            for (final entry in diaryEntries!)
+              blank(entry['day'])
+                  ? <String, dynamic>{...entry, 'text': ''}
+                  : entry,
+          ],
+        };
+      }
+      out[i] = {...op, 'body': next};
+    }
+  }
+  return out;
+}

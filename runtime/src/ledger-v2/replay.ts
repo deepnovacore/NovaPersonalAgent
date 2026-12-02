@@ -1,0 +1,560 @@
+import {fail, reduceLife, type LifeState} from './life.js'
+import {equalJson, fingerprint, isDay, isKind, isTimestamp, same, type Json, type JsonObject} from './primitives.js'
+
+// §3-§6 of 09-ledger-spec.md. replay() is pure and never throws.
+
+export type By = 'user' | 'model' | 'system'
+
+export interface Op {
+  id: string
+  device: string
+  n: number
+  at: string
+  by: By
+  type: string
+  body: Json
+}
+
+export interface LedgerState {
+  space: string
+  entries: Record<string, JsonObject>
+  forgotten: Record<string, true>
+  receipts: Record<string, string>
+  life: LifeState
+  life_receipts: Record<string, JsonObject>
+  diary: {entries: Record<string, JsonObject>, closed: Record<string, true>}
+  dropped: number
+}
+
+export function emptyState(space: string): LedgerState {
+  return {
+    space,
+    entries: {},
+    forgotten: {},
+    receipts: {},
+    life: {todos: [], ideas: [], goals: [], profile: {about: '', version: 0}},
+    life_receipts: {},
+    diary: {entries: {}, closed: {}},
+    dropped: 0,
+  }
+}
+
+// ---- JSON value domain (§2) ----
+
+function isObject(value: unknown): value is JsonObject {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+const MAX_DEPTH = 32
+
+/** §2: no unpaired UTF-16 surrogate. */
+function isWellFormed(s: string): boolean {
+  for (let index = 0; index < s.length; index += 1) {
+    const unit = s.charCodeAt(index)
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = index + 1 < s.length ? s.charCodeAt(index + 1) : 0
+      if (next < 0xdc00 || next > 0xdfff) return false
+      index += 1
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * §2 value domain: integers with |n| <= 2^53-1, well-formed strings (keys too),
+ * plain objects and arrays at most MAX_DEPTH levels deep, where `depth` is the
+ * level of `value` itself. The depth check comes before any recursion.
+ */
+function isJson(value: unknown, depth: number): value is Json {
+  if (value === null || typeof value === 'boolean') return true
+  if (typeof value === 'string') return isWellFormed(value)
+  if (typeof value === 'number') return Number.isSafeInteger(value)
+  if (typeof value !== 'object' || depth > MAX_DEPTH) return false
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      if (!isJson((value as unknown[])[index], depth + 1)) return false
+    }
+    return true
+  }
+  if (!isObject(value)) return false
+  for (const [key, child] of Object.entries(value)) {
+    if (!isWellFormed(key) || !isJson(child, depth + 1)) return false
+  }
+  return true
+}
+
+function copy<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+/** Own-property write that is safe for keys such as "__proto__". */
+function put<T>(map: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(map, key, {value, writable: true, enumerable: true, configurable: true})
+}
+
+function has(map: object, key: string): boolean {
+  return Object.hasOwn(map, key)
+}
+
+function keysWithin(value: JsonObject, required: readonly string[], optional: readonly string[] = []): boolean {
+  return required.every(key => has(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key))
+}
+
+const nonEmpty = (value: Json | undefined): value is string => typeof value === 'string' && value !== ''
+const isHash = (value: Json | undefined): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+const BY: Record<string, true> = {user: true, model: true, system: true}
+
+// ---- §3 envelope ----
+
+function envelope(raw: unknown): Op | null {
+  if (!isObject(raw) || !isJson(raw, 1)) return null
+  if (!keysWithin(raw, ['id', 'device', 'n', 'at', 'by', 'type', 'body'])) return null
+  const {id, device, n, at, by, type} = raw
+  if (typeof device !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(device)) return null
+  if (typeof n !== 'number' || n < 1) return null
+  if (id !== `${device}:${n}` || !isTimestamp(at) || typeof by !== 'string' || !has(BY, by) || typeof type !== 'string') return null
+  return copy(raw) as unknown as Op
+}
+
+// ---- body shapes ----
+
+function isEvidence(value: Json | undefined, fromCommit: boolean): boolean {
+  if (!isObject(value) || !keysWithin(value, [], ['ref', 'quote', 'hash'])) return false
+  if (has(value, 'ref') && !nonEmpty(value.ref)) return false
+  if (has(value, 'quote') && typeof value.quote !== 'string') return false
+  if (has(value, 'hash') && !isHash(value.hash)) return false
+  // §5.4: commit evidence names a source and never carries its own hash.
+  if (fromCommit) return has(value, 'ref') && !has(value, 'hash')
+  // §4 asks for at least one field; a quote alone would not survive §6 redaction.
+  return has(value, 'ref') || has(value, 'hash')
+}
+
+function isPutBody(value: Json | undefined, fromCommit: boolean): value is JsonObject {
+  if (!isObject(value)) return false
+  if (!keysWithin(value, ['entry', 'kind', 'origin', 'content', 'evidence'], ['valid_until', 'base'])) return false
+  if (!nonEmpty(value.entry) || !isKind(value.kind)) return false
+  if (value.origin !== 'stated' && value.origin !== 'inferred') return false
+  if (!isObject(value.content) || !Array.isArray(value.evidence)) return false
+  if (!value.evidence.every(item => isEvidence(item, fromCommit))) return false
+  if (fromCommit && value.evidence.length === 0) return false
+  if (has(value, 'valid_until') && value.valid_until !== null && !isTimestamp(value.valid_until)) return false
+  return !has(value, 'base') || nonEmpty(value.base)
+}
+
+function isCommitBody(value: Json): value is JsonObject {
+  if (!isObject(value) || !keysWithin(value, ['sources', 'puts'])) return false
+  const {sources, puts} = value
+  if (!Array.isArray(sources) || sources.length === 0 || !Array.isArray(puts)) return false
+  const refs = new Set<string>()
+  for (const source of sources) {
+    if (!isObject(source) || !keysWithin(source, ['ref', 'hash']) || !nonEmpty(source.ref) || !isHash(source.hash)) return false
+    if (refs.has(source.ref)) return false
+    refs.add(source.ref)
+  }
+  const entries = new Set<string>()
+  for (const item of puts) {
+    if (!isPutBody(item, true)) return false
+    const entry = item.entry as string
+    if (entries.has(entry)) return false
+    entries.add(entry)
+    if (!(item.evidence as JsonObject[]).every(evidence => refs.has(evidence.ref as string))) return false
+  }
+  return true
+}
+
+function isMemoryEntry(value: Json): value is JsonObject {
+  if (!isObject(value)) return false
+  const fields = ['id', 'kind', 'origin', 'written_by', 'deleted', 'content', 'evidence', 'hashes', 'valid_until', 'created_at', 'updated_at']
+  if (!keysWithin(value, fields, ['op'])) return false
+  if (!nonEmpty(value.id) || !isKind(value.kind)) return false
+  if (value.origin !== 'stated' && value.origin !== 'inferred') return false
+  if (value.written_by !== 'user' && value.written_by !== 'model') return false
+  if (value.deleted !== null && value.deleted !== 'user' && value.deleted !== 'system') return false
+  if (!isObject(value.content) || !Array.isArray(value.evidence) || !value.evidence.every(item => isEvidence(item, false))) return false
+  const hashes = value.hashes
+  if (!Array.isArray(hashes) || !hashes.every(isHash)) return false
+  // Hashes are lowercase hex, so plain string order is code-point order.
+  if (!hashes.every((hash, index) => index === 0 || hashes[index - 1]! < hash)) return false
+  // §5.7: every evidence hash must already be among the entry's hashes.
+  if (!value.evidence.every(item => !isObject(item) || !has(item, 'hash') || (hashes as Json[]).includes(item.hash!))) return false
+  if (value.valid_until !== null && !isTimestamp(value.valid_until)) return false
+  if (!isTimestamp(value.created_at) || !isTimestamp(value.updated_at)) return false
+  if (has(value, 'op') && !nonEmpty(value.op)) return false
+  // A forgotten entry must already hold no text, or §6 redaction would change the replay.
+  if (value.deleted === 'user' && (Object.keys(value.content).length > 0 || value.evidence.length > 0)) return false
+  return true
+}
+
+function isDiaryFields(value: JsonObject): boolean {
+  if (!isDay(value.day) || typeof value.text !== 'string') return false
+  if (has(value, 'mood') && typeof value.mood !== 'string') return false
+  return Array.isArray(value.sources) && value.sources.every(nonEmpty)
+}
+
+function isDiaryEntry(value: Json): value is JsonObject {
+  if (!isObject(value) || !keysWithin(value, ['id', 'day', 'text', 'sources'], ['mood', 'generated_at', 'op'])) return false
+  if (!nonEmpty(value.id) || !isDiaryFields(value)) return false
+  if (has(value, 'generated_at') && !isTimestamp(value.generated_at)) return false
+  return !has(value, 'op') || nonEmpty(value.op)
+}
+
+function isLifeRows(value: Json | undefined): value is JsonObject[] {
+  return Array.isArray(value) && value.every(row =>
+    isObject(row) && nonEmpty(row.id) && typeof row.version === 'number' && row.version >= 1)
+}
+
+function isLifeImport(value: Json | undefined): value is JsonObject {
+  if (!isObject(value) || !keysWithin(value, ['state', 'receipts'])) return false
+  const {state, receipts} = value
+  if (!isObject(state) || !keysWithin(state, ['todos', 'ideas', 'goals', 'profile'])) return false
+  if (!isLifeRows(state.todos) || !isLifeRows(state.ideas) || !isLifeRows(state.goals)) return false
+  const profile = state.profile
+  if (!isObject(profile) || !keysWithin(profile, ['about', 'version'])) return false
+  if (typeof profile.about !== 'string' || typeof profile.version !== 'number' || profile.version < 0) return false
+  return isObject(receipts) && Object.values(receipts).every(receipt =>
+    isObject(receipt) && keysWithin(receipt, ['hash', 'result']) && isHash(receipt.hash) && isObject(receipt.result))
+}
+
+function isImportBody(value: Json): value is JsonObject {
+  if (!isObject(value) || !keysWithin(value, [], ['memory', 'life', 'diary']) || Object.keys(value).length === 0) return false
+  if (has(value, 'memory') && !(Array.isArray(value.memory) && value.memory.every(isMemoryEntry))) return false
+  if (has(value, 'life') && !isLifeImport(value.life)) return false
+  if (has(value, 'diary')) {
+    const diary = value.diary
+    if (!isObject(diary) || !keysWithin(diary, ['entries', 'closed'])) return false
+    if (!Array.isArray(diary.entries) || !diary.entries.every(isDiaryEntry)) return false
+    if (!isObject(diary.closed) || !Object.entries(diary.closed).every(([day, flag]) => isDay(day) && flag === true)) return false
+  }
+  return true
+}
+
+// ---- §5 rules ----
+
+interface Rule {
+  by: readonly By[]
+  body: (body: Json) => boolean
+  apply: (state: LedgerState, op: Op) => void
+}
+
+type Verdict = 'stale' | 'rejected' | 'unchanged' | 'write'
+
+/** §5.1 decision table, rows 1-9 in order. */
+function judge(state: LedgerState, body: JsonObject, by: By, sourceHashes: readonly string[], evidence: Json[]): Verdict {
+  const id = body.entry as string
+  const cur = has(state.entries, id) ? state.entries[id]! : null
+  const guarded = by !== 'user'
+  const live = cur !== null && cur.deleted === null
+  const writer = by === 'user' ? 'user' : 'model'
+  if (by === 'user' && body.origin !== 'stated') return 'rejected'
+  if (cur !== null && cur.kind !== body.kind) return 'rejected'
+  if (guarded && (body.base ?? null) !== (cur === null ? null : cur.op)) return 'stale'
+  if (guarded && sourceHashes.some(hash => has(state.forgotten, hash))) return 'rejected'
+  if (guarded && cur !== null && cur.deleted === 'user') return 'rejected'
+  if (guarded && live && cur.written_by === 'user') return 'rejected'
+  if (guarded && live && cur.origin === 'stated' && body.origin === 'inferred') return 'rejected'
+  if (live && same(cur.content!, body.content!) && cur.origin === body.origin &&
+    equalJson(cur.valid_until!, body.valid_until ?? null) && equalJson(cur.evidence!, evidence) && cur.written_by === writer) {
+    return 'unchanged'
+  }
+  return 'write'
+}
+
+function mergeHashes(existing: Json | undefined, added: readonly string[]): string[] {
+  const all = new Set([...(existing as string[] | undefined ?? []), ...added])
+  return [...all].sort()
+}
+
+function write(state: LedgerState, op: Op, body: JsonObject, verdict: 'unchanged' | 'write', sourceHashes: readonly string[], evidence: Json[]): void {
+  const id = body.entry as string
+  const cur = has(state.entries, id) ? state.entries[id]! : null
+  const hashes = mergeHashes(cur?.hashes, sourceHashes)
+  if (verdict === 'unchanged') {
+    Object.assign(cur!, {hashes, op: op.id})
+    return
+  }
+  put(state.entries, id, {
+    id,
+    kind: body.kind!,
+    origin: body.origin!,
+    written_by: op.by === 'user' ? 'user' : 'model',
+    deleted: null,
+    content: body.content!,
+    evidence,
+    hashes,
+    valid_until: body.valid_until ?? null,
+    created_at: cur === null ? op.at : cur.created_at!,
+    updated_at: op.at,
+    op: op.id,
+  })
+}
+
+function sourceHashesOf(evidence: Json[]): string[] {
+  return evidence.flatMap(item => isObject(item) && isHash(item.hash) ? [item.hash] : [])
+}
+
+const RULES: Record<string, Rule> = {
+  'entry.put': {
+    by: ['user', 'model', 'system'],
+    body: body => isPutBody(body, false),
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const evidence = body.evidence as Json[]
+      const hashes = sourceHashesOf(evidence)
+      const verdict = judge(state, body, op.by, hashes, evidence)
+      if (verdict === 'stale' || verdict === 'rejected') fail(verdict)
+      write(state, op, body, verdict, hashes, evidence)
+    },
+  },
+  'entry.forget': {
+    by: ['user'],
+    body: body => isObject(body) && keysWithin(body, ['entry']) && nonEmpty(body.entry),
+    apply(state, op) {
+      const id = (op.body as JsonObject).entry as string
+      const cur = has(state.entries, id) ? state.entries[id]! : fail('not_found')
+      if (cur.deleted === 'user') return
+      for (const hash of cur.hashes as string[]) put(state.forgotten, hash, true)
+      Object.assign(cur, {content: {}, evidence: [], deleted: 'user', written_by: 'user', updated_at: op.at, op: op.id})
+    },
+  },
+  'entry.retire': {
+    by: ['model', 'system'],
+    body: body => isObject(body) && keysWithin(body, ['entry', 'base']) && nonEmpty(body.entry) && nonEmpty(body.base),
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const id = body.entry as string
+      const cur = has(state.entries, id) ? state.entries[id]! : fail('not_found')
+      if (cur.deleted !== null || cur.written_by === 'user' || cur.op !== body.base) fail('rejected')
+      Object.assign(cur, {content: {}, evidence: [], deleted: 'system', updated_at: op.at, op: op.id})
+    },
+  },
+  'extract.commit': {
+    by: ['model'],
+    body: isCommitBody,
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const sources = body.sources as JsonObject[]
+      // §5.4 rule 1: any receipted source rejects the whole batch.
+      if (sources.some(source => has(state.receipts, source.ref as string))) fail('receipted')
+      const hashOf = new Map(sources.map(source => [source.ref as string, source.hash as string]))
+      const judged = (body.puts as JsonObject[]).map(item => {
+        // §5.4: stored evidence takes its hash from the named source.
+        const evidence: Json[] = (item.evidence as JsonObject[]).map(e => ({...e, hash: hashOf.get(e.ref as string)!}))
+        const hashes = sourceHashesOf(evidence)
+        return {item, evidence, hashes, verdict: judge(state, item, 'model', hashes, evidence)}
+      })
+      // §5.4 rule 3: one stale put rejects the batch and leaves no receipts.
+      if (judged.some(entry => entry.verdict === 'stale')) fail('stale')
+      for (const {item, evidence, hashes, verdict} of judged) {
+        if (verdict === 'unchanged' || verdict === 'write') write(state, op, item, verdict, hashes, evidence)
+      }
+      for (const source of sources) put(state.receipts, source.ref as string, op.id)
+    },
+  },
+  'life.apply': {
+    by: ['user', 'model', 'system'],
+    body: body => isObject(body) && keysWithin(body, ['request', 'input']) && nonEmpty(body.request) && isObject(body.input),
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const request = body.request as string
+      const input = body.input as JsonObject
+      const hash = fingerprint(input)
+      if (has(state.life_receipts, request)) {
+        if (state.life_receipts[request]!.hash !== hash) fail('op_id_conflict')
+        return
+      }
+      const result = reduceLife(state.life, input, {request, at: op.at, byUser: op.by === 'user'})
+      put(state.life_receipts, request, {hash, result})
+    },
+  },
+  'diary.write': {
+    by: ['model'],
+    body: body => isObject(body) && keysWithin(body, ['day', 'text', 'sources', 'generated_at'], ['mood']) &&
+      isDiaryFields(body) && isTimestamp(body.generated_at),
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const day = body.day as string
+      if (has(state.diary.closed, day) || has(state.diary.entries, day)) fail('day_taken')
+      put(state.diary.entries, day, {id: `diary:${day}`, ...body, op: op.id})
+    },
+  },
+  'diary.delete': {
+    by: ['user'],
+    body: body => isObject(body) && keysWithin(body, ['day']) && isDay(body.day),
+    apply(state, op) {
+      const day = (op.body as JsonObject).day as string
+      delete state.diary.entries[day]
+      put(state.diary.closed, day, true)
+    },
+  },
+  'diary.drop': {
+    by: ['system'],
+    body: body => isObject(body) && keysWithin(body, ['day', 'write']) && isDay(body.day) && nonEmpty(body.write),
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const day = body.day as string
+      if (!has(state.diary.entries, day) || state.diary.entries[day]!.op !== body.write) fail('not_that_write')
+      delete state.diary.entries[day]
+    },
+  },
+  import: {
+    by: ['system'],
+    body: isImportBody,
+    apply(state, op) {
+      const body = op.body as JsonObject
+      const memory = (body.memory ?? []) as JsonObject[]
+      const ids = memory.map(entry => entry.id as string)
+      if (new Set(ids).size !== ids.length || ids.some(id => has(state.entries, id))) fail('memory_conflict')
+      const life = body.life as JsonObject | undefined
+      if (life !== undefined) {
+        const current = state.life
+        if (current.todos.length + current.ideas.length + current.goals.length > 0 || current.profile.version !== 0 ||
+          Object.keys(state.life_receipts).length > 0) {
+          fail('life_not_empty')
+        }
+      }
+      const diary = body.diary as {entries: JsonObject[], closed: Record<string, true>} | undefined
+      if (diary !== undefined) {
+        const days = [...diary.entries.map(entry => entry.day as string), ...Object.keys(diary.closed)]
+        if (new Set(days).size !== days.length) fail('diary_overlap')
+        if (days.some(day => has(state.diary.entries, day) || has(state.diary.closed, day))) fail('diary_conflict')
+      }
+      for (const entry of memory) {
+        put(state.entries, entry.id as string, {...entry, op: op.id})
+        if (entry.deleted === 'user') for (const hash of entry.hashes as string[]) put(state.forgotten, hash, true)
+      }
+      if (life !== undefined) {
+        state.life = life.state as unknown as LifeState
+        for (const [request, receipt] of Object.entries(life.receipts as JsonObject)) put(state.life_receipts, request, receipt as JsonObject)
+      }
+      if (diary !== undefined) {
+        for (const entry of diary.entries) put(state.diary.entries, entry.day as string, {...entry, op: op.id})
+        for (const day of Object.keys(diary.closed)) put(state.diary.closed, day, true)
+      }
+    },
+  },
+}
+
+/** §3 + §5: fold `ops` in the order given. Never throws. */
+export function replay(space: string, ops: unknown): LedgerState {
+  let state = emptyState(space)
+  let dropped = 0
+  const seen = new Set<string>()
+  for (const raw of Array.isArray(ops) ? ops as unknown[] : []) {
+    try {
+      const op = envelope(raw)
+      if (op === null) {
+        dropped += 1
+        continue
+      }
+      if (seen.has(op.id)) continue
+      seen.add(op.id)
+      const rule = has(RULES, op.type) ? RULES[op.type]! : null
+      if (rule === null) continue
+      if (!rule.by.includes(op.by) || !rule.body(op.body)) {
+        dropped += 1
+        continue
+      }
+      const next = copy(state)
+      rule.apply(next, op)
+      state = next
+    } catch {
+      // A §3 step-6 refusal (Rejected) or a value too deep to inspect: replay never throws.
+      dropped += 1
+    }
+  }
+  state.dropped = dropped
+  return state
+}
+
+function redactEvidence(evidence: Json | undefined): Json[] {
+  return (evidence as JsonObject[]).map(item => {
+    const {quote: _quote, ...rest} = item
+    return rest
+  })
+}
+
+function redactPut(item: JsonObject): JsonObject {
+  return {...item, content: {}, evidence: redactEvidence(item.evidence)}
+}
+
+/** §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped body. */
+function validOp(raw: unknown): Op | null {
+  try {
+    const op = envelope(raw)
+    if (op === null || !has(RULES, op.type)) return null
+    const rule = RULES[op.type]!
+    return rule.by.includes(op.by) && rule.body(op.body) ? op : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * §6: a pure log -> log function. Every valid op that wrote an entry (or diary
+ * day) before a later effective entry.forget (or diary.delete) of it loses its
+ * text, and an effective diary.drop blanks that day's text in the earlier op its
+ * `write` names. Invalid ops are returned untouched. Never throws; idempotent.
+ */
+export function redact(ops: unknown): unknown[] {
+  if (!Array.isArray(ops)) return []
+  const list = ops as unknown[]
+  const valid = list.map(validOp)
+  // A forget/delete only triggers redaction when replay would apply it: its id
+  // must not have been taken by an earlier envelope-valid op (§3 step 2).
+  const seen = new Set<string>()
+  const triggers = list.map((raw, index) => {
+    let id: string | null = null
+    try {
+      id = envelope(raw)?.id ?? null
+    } catch {
+      id = null
+    }
+    if (id === null) return false
+    const first = !seen.has(id)
+    seen.add(id)
+    const op = valid[index] ?? null
+    return first && op !== null && (op.type === 'entry.forget' || op.type === 'diary.delete' || op.type === 'diary.drop')
+  })
+  const forgotten = new Set<string>()
+  const closed = new Set<string>()
+  // "<op id> <day>" pairs named by an effective diary.drop.
+  const dropped = new Set<string>()
+  const named = (op: Op, day: Json | undefined): boolean => dropped.has(`${op.id} ${day as string}`)
+  const out = list.slice()
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const op = valid[index]
+    if (op === null || op === undefined) continue
+    const body = op.body as JsonObject
+    if (triggers[index]) {
+      if (op.type === 'entry.forget') forgotten.add(body.entry as string)
+      else if (op.type === 'diary.delete') closed.add(body.day as string)
+      else dropped.add(`${body.write as string} ${body.day as string}`)
+      continue
+    }
+    if (op.type === 'entry.put' && forgotten.has(body.entry as string)) {
+      out[index] = {...op, body: redactPut(body)}
+    } else if (op.type === 'extract.commit' && (body.puts as JsonObject[]).some(item => forgotten.has(item.entry as string))) {
+      out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => forgotten.has(item.entry as string) ? redactPut(item) : item)}}
+    } else if (op.type === 'diary.write' && (closed.has(body.day as string) || named(op, body.day))) {
+      out[index] = {...op, body: {...body, text: ''}}
+    } else if (op.type === 'import') {
+      const memory = body.memory as JsonObject[] | undefined
+      const diary = body.diary as {entries: JsonObject[], closed: JsonObject} | undefined
+      const touchesMemory = memory?.some(entry => forgotten.has(entry.id as string)) ?? false
+      const blank = (day: Json | undefined): boolean => closed.has(day as string) || named(op, day)
+      const touchesDiary = diary?.entries.some(entry => blank(entry.day)) ?? false
+      if (!touchesMemory && !touchesDiary) continue
+      const next: JsonObject = {...body}
+      if (memory !== undefined) next.memory = memory.map(entry => forgotten.has(entry.id as string) ? redactPut(entry) : entry)
+      if (diary !== undefined) {
+        next.diary = {...diary, entries: diary.entries.map(entry => blank(entry.day) ? {...entry, text: ''} : entry)}
+      }
+      out[index] = {...op, body: next}
+    }
+  }
+  return out
+}

@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show TargetPlatform;
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
@@ -17,7 +18,11 @@ import 'package:nova_mobile/dev/demo_seed.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/personal/diary_material.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
+import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/personal/local_news.dart';
+import 'package:nova_mobile/space/space_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nova_mobile/ui/artifacts_page.dart' show artifactSources;
 
 class _FakeCalendarAgent implements LocalAgent {
@@ -845,4 +850,73 @@ void main() {
     final out = DemoSeed.compile(seed, DateTime(2026, 11, 26, 23, 59, 5));
     expect(out.skipped, 1);
   });
+
+  test(
+    'a seeded Space migrates its three legacy files into one ledger',
+    () async {
+      final root = await Directory.systemTemp.createTemp('demo-seed-ledger-');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => root.path,
+      );
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      const space = SpaceRecord(
+        id: 'demo-ledger',
+        name: 'Demo',
+        mode: SpaceMode.standalone,
+      );
+      addTearDown(() async {
+        SpaceStorage.active = null;
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        await root.delete(recursive: true);
+      });
+      final seed = DemoSeed.compile({
+        ..._seed(),
+        'diary': [
+          {'days_ago': -2, 'text': '扛了一袋猫砂上楼。'},
+        ],
+      }, now);
+      await seed.writeInto(space);
+      SpaceStorage.active = space;
+      final host = LifeHost(
+        newsRepository: LocalNews(_Memory(), sources: const []),
+      );
+      await host.open();
+      final ledger = host.ledger!;
+      expect(ledger.available, isTrue);
+      final names = {
+        for (final e in Directory('${root.path}/spaces/${space.id}').listSync())
+          e.uri.pathSegments.last,
+      };
+      for (final legacy in [
+        'local_memory.json',
+        'local-life-v2.json',
+        'local-diary.json',
+      ]) {
+        // Imported, then deleted (§8).
+        expect(names, isNot(contains(legacy)));
+      }
+      expect(names, contains('ledger-v1.json'));
+      expect((host.snapshot()['todos'] as List).single['title'], '寄网卡');
+      final memory = LocalMemoryStore.onLedger(ledger);
+      await memory.open();
+      expect(memory.active.single.text, '不吃香菜');
+      final diary = LocalDiary.onLedger(
+        ledger,
+        material: () => null,
+        model: (_, _) => throw StateError('unexpected_model_call'),
+      );
+      await diary.open();
+      expect(diary.writtenEntries.single.text, '扛了一袋猫砂上楼。');
+      diary.dispose();
+      await memory.close();
+      host.dispose();
+    },
+  );
 }

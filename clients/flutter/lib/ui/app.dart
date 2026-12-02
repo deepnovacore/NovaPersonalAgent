@@ -992,10 +992,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (!mounted) return;
       final spaceMode = SpaceStorage.scope?.mode;
       if (spaceMode == SpaceMode.standalone) {
+        // The Space ledger, unless a test injected the life repository.
+        final shared = await lifeHost.openLedger();
+        if (!mounted) return;
         final directory = await SpaceStorage.directory();
-        localMemory = LocalMemoryStore(
-          FileLifePersistence(File('${directory.path}/local_memory.json')),
-        );
+        localMemory = shared != null
+            ? LocalMemoryStore.onLedger(shared)
+            : LocalMemoryStore(
+                FileLifePersistence(
+                  File('${directory.path}/local_memory.json'),
+                ),
+              );
         await localMemory.open();
         if (!mounted) return;
       }
@@ -1997,27 +2004,50 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final complete = settingsDiaryModel(host.settings);
     final request = settingsDiaryStreamModel(host.settings);
 
-    final diary = LocalDiary(
-      persistence: FileLifePersistence(
-        File('${directory.path}/local-diary.json'),
-      ),
-      enabled: preferences?.dailyDiary ?? true,
-      material: () =>
-          lifeHost.repo == null || (memory != null && !memory.available)
-          ? null
-          : diaryMaterial(
-              conversations: host.store,
-              life: lifeHost.snapshot(),
-              memory: memory,
+    DiaryMaterial? material() =>
+        lifeHost.repo == null || (memory != null && !memory.available)
+        ? null
+        : diaryMaterial(
+            conversations: host.store,
+            life: lifeHost.snapshot(),
+            memory: memory,
+          );
+    final shared = await lifeHost.openLedger();
+    if (!mounted) return;
+    final diary = shared != null
+        ? LocalDiary.onLedger(
+            shared,
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          )
+        : LocalDiary(
+            persistence: FileLifePersistence(
+              File('${directory.path}/local-diary.json'),
             ),
-      model: complete,
-      streamModel: request,
-    );
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          );
     try {
       await lifeHost.open();
       await diary.open();
     } catch (_) {
       diary.dispose();
+      // An unavailable ledger: open again once it opens (a retry or a reset).
+      if (shared != null && !shared.available) {
+        void retry() {
+          if (!shared.available) return;
+          shared.removeListener(retry);
+          if (mounted && _diary == null) {
+            unawaited(_openDiary(host, memory).catchError((Object _) {}));
+          }
+        }
+
+        shared.addListener(retry);
+      }
       rethrow;
     }
     if (!mounted) {

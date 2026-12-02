@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../agent_core/model_client.dart';
+import '../ledger/ledger.dart';
+import '../ledger/private_ledger.dart';
 import '../agent_core/model_settings.dart';
 import '../persona/persona.dart';
 import '../persona/stage_directions.dart';
@@ -156,7 +158,13 @@ String diaryDay(DateTime time) {
 /// The diary Nova writes on this phone for a standalone Space: at most one
 /// entry per day, about the last three finished days, from what the user said
 /// and kept here. It is display only and never becomes model memory.
+///
+/// Stored in the diary section of a Space ledger (09-ledger-spec.md §5.6);
+/// attempts and the latest state are the ledger's local `diary` record (§7).
 class LocalDiary extends ChangeNotifier {
+  /// A private ledger in [persistence], which may still hold a legacy
+  /// `local-diary.json`: the first open migrates it in place. Live diaries on
+  /// the same persistence share that ledger.
   LocalDiary({
     required this.persistence,
     required this.material,
@@ -167,7 +175,24 @@ class LocalDiary extends ChangeNotifier {
     this.timeout = const Duration(seconds: 60),
   });
 
+  /// A diary on a ledger owned by someone else, who opens and closes it.
+  LocalDiary.onLedger(
+    Ledger ledger, {
+    required this.material,
+    required this.model,
+    this.streamModel,
+    this.enabled = true,
+    this.now = DateTime.now,
+    this.timeout = const Duration(seconds: 60),
+  }) : persistence = ledger.persistence,
+       _ledger = ledger;
+
+  /// The space id of a private ledger, as LocalMemoryStore.privateSpace.
+  static const _space = 'local';
+
   final LifePersistence persistence;
+  Ledger? _ledger;
+  bool _acquired = false;
 
   /// Null while a store the diary depends on is not readable: nothing is
   /// written and nothing is judged gone.
@@ -232,45 +257,96 @@ class LocalDiary extends ChangeNotifier {
     ),
   );
 
-  Future<void> open() async {
-    final raw = await persistence.read();
-    if (raw != null) {
-      try {
-        final data = jsonDecode(raw) as Map<String, dynamic>;
-        if (data['schema_version'] != 1) throw const FormatException();
-        _entries = [
-          for (final row in data['entries'] as List)
-            if (row is Map &&
-                row['id'] is String &&
-                row['day'] is String &&
-                DateTime.tryParse(row['day'] as String) != null &&
-                row['text'] is String &&
-                row['sources'] is List)
-              Map<String, dynamic>.from(row),
-        ];
-        _deleted.addAll((data['deleted'] as List? ?? const []).cast<String>());
-        (data['attempts'] as Map? ?? const {}).forEach((day, value) {
+  Future<void>? _opening;
+
+  /// Concurrent calls share one open, which takes one ledger reference.
+  Future<void> open() {
+    final opening = _opening ??= _open();
+    // A failed open may be tried again.
+    opening.catchError((Object _) {
+      if (identical(_opening, opening)) _opening = null;
+    });
+    return opening;
+  }
+
+  Future<void> _open() async {
+    var ledger = _ledger;
+    if (ledger == null) {
+      ledger = _ledger = await PrivateLedgers.acquire(
+        persistence,
+        LedgerLegacyKind.diary,
+        space: _space,
+      );
+      _acquired = true;
+    }
+    try {
+      // A damaged file is never read as an empty diary and overwritten.
+      if (!ledger.available) throw StateError('diary_unreadable');
+      final diary = ledger.diary;
+      _entries = [
+        for (final row in (diary['entries'] as Map).values)
+          (jsonDecode(jsonEncode(row)) as Map).cast<String, dynamic>(),
+      ];
+      _deleted.addAll((diary['closed'] as Map).keys.cast<String>());
+      final local = ledger.local('diary');
+      if (local is Map) {
+        (local['attempts'] as Map? ?? const {}).forEach((day, value) {
           final at = DateTime.tryParse('${(value as Map)['at']}');
           if (at != null && value['count'] is int) {
             _attempts[day as String] = (count: value['count'] as int, at: at);
           }
         });
-        _state = data['state'] as String?;
-      } catch (_) {
-        // A damaged file is never read as an empty diary and overwritten.
-        throw StateError('diary_unreadable');
+        _state = local['state'] as String?;
       }
+      // The entry and the local record are two writes: an entry in the
+      // ledger means its day was written, whatever the record says.
+      final written = {for (final row in _entries) row['day']};
+      final latest = _attempts.entries
+          .fold<MapEntry<String, ({int count, DateTime at})>?>(
+            null,
+            (best, e) =>
+                best == null || e.value.at.isAfter(best.value.at) ? e : best,
+          );
+      if (latest != null && written.contains(latest.key)) _state = 'written';
+      _attempts.removeWhere((day, _) => written.contains(day));
+    } catch (_) {
+      _release();
+      throw StateError('diary_unreadable');
     }
+    if (_disposed) _release();
     _opened = true;
     if (!_disposed) notifyListeners();
     await reconcile();
   }
 
+  void _release() {
+    final ledger = _ledger;
+    if (!_acquired || ledger == null) return;
+    _acquired = false;
+    // A later open acquires afresh.
+    _ledger = null;
+    PrivateLedgers.release(ledger);
+  }
+
+  /// One ledger write after the ones before it, never once closed.
+  Future<T> _persist<T>(Future<T> Function(Ledger ledger) work) {
+    final result = _tail.then((_) async {
+      // The file may already belong to the diary that came after this one.
+      final ledger = _ledger;
+      if (_disposed || ledger == null) throw StateError('diary_closed');
+      try {
+        return await work(ledger);
+      } on LedgerFailure catch (failure) {
+        throw StateError(failure.code);
+      }
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  /// The attempts and latest state (§7 local, not synced).
   Future<void> _save() {
-    final value = jsonEncode({
-      'schema_version': 1,
-      'entries': _entries,
-      'deleted': _deleted.toList(),
+    final value = {
       'attempts': {
         for (final entry in _attempts.entries)
           entry.key: {
@@ -279,13 +355,15 @@ class LocalDiary extends ChangeNotifier {
           },
       },
       'state': _state,
-    });
-    return _tail = _tail.then<void>((_) {}, onError: (Object _) {}).then((_) {
-      // The file may already belong to the diary that came after this one.
-      if (_disposed) throw StateError('diary_closed');
-      return persistence.write(value);
-    });
+    };
+    return _persist((ledger) => ledger.setLocal('diary', value));
   }
+
+  Future<LedgerAppend> _append(
+    String type,
+    String by,
+    Map<String, dynamic> body,
+  ) => _persist((ledger) => ledger.append(type: type, by: by, body: body));
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -313,13 +391,16 @@ class LocalDiary extends ChangeNotifier {
   Future<void> delete(String id) async {
     final row = _entries.where((row) => row['id'] == id).firstOrNull;
     if (row == null) return;
-    _deleted.add(row['day'] as String);
+    final day = row['day'] as String;
+    _deleted.add(day);
     _entries = [
       for (final other in _entries)
         if (other['id'] != id) other,
     ];
     try {
-      await _save();
+      // The ledger closes the day and redacts the text in the same write (§6).
+      final deleted = await _append('diary.delete', 'user', {'day': day});
+      if (!deleted.accepted) throw StateError(deleted.reason ?? 'invalid');
     } catch (_) {
       // Only this deletion is undone: other entries may have gone meanwhile.
       _entries = [..._entries, row];
@@ -335,7 +416,12 @@ class LocalDiary extends ChangeNotifier {
   /// stops a generation that is reading it.
   Future<void> reconcile() async {
     if (!_opened || _disposed) return;
-    if (_entries.isEmpty && _reading.isEmpty) return;
+    final ledger = _ledger;
+    // The stored entries count too: a drop that failed before is retried.
+    final stored = ledger != null && ledger.available
+        ? (ledger.diary['entries'] as Map).values.toList()
+        : const [];
+    if (_entries.isEmpty && _reading.isEmpty && stored.isEmpty) return;
     final ids = material()?.ids;
     if (ids == null) return;
     bool gone(Iterable sources) => sources.any((id) => !ids.contains(id));
@@ -344,12 +430,28 @@ class LocalDiary extends ChangeNotifier {
       for (final row in _entries)
         if (!gone(row['sources'] as List)) row,
     ];
-    if (kept.length == _entries.length) return;
+    // Stored entries that go, including any whose drop failed before.
+    final drops = [
+      for (final row in stored)
+        if (gone(row['sources'] as List))
+          {'day': row['day'] as String, 'write': row['op'] as String},
+    ];
+    if (kept.length == _entries.length && drops.isEmpty) return;
     // Only the entry goes: the day is not blocked, so a later run may write
     // it again from what is left. Deleting the entry itself blocks the day.
-    _entries = kept;
-    _notify();
-    await _save();
+    if (kept.length != _entries.length) {
+      _entries = kept;
+      _notify();
+    }
+    if (drops.isEmpty) return;
+    // One write for all, as before the ledger. A drop the ledger refuses
+    // found its entry already gone.
+    await _persist(
+      (ledger) => ledger.appendAll([
+        for (final drop in drops)
+          (type: 'diary.drop', by: 'system', body: drop, at: null),
+      ]),
+    );
   }
 
   Iterable<String> _reading = const [];
@@ -531,29 +633,45 @@ class LocalDiary extends ChangeNotifier {
         return await _finish(text == null ? failure! : 'stale');
       }
       _preview = null;
+      final write = {
+        'day': day,
+        'text': text,
+        'mood': ?mood?.name,
+        'sources': _reading.toList(),
+        'generated_at': formatTimestamp(now()),
+      };
       _entries = [
         for (final row in _entries)
           if (row['id'] != id) row,
-        {
-          'id': id,
-          'day': day,
-          'text': text,
-          'mood': ?mood?.name,
-          'generated_at': now().toUtc().toIso8601String(),
-          'sources': _reading.toList(),
-        },
+        {'id': id, ...write},
       ];
+      void withdraw() => _entries = [
+        for (final row in _entries)
+          if (row['id'] != id) row,
+      ];
+      final LedgerAppend written;
       try {
-        await _finish('written');
+        written = await _append('diary.write', 'model', write);
       } catch (_) {
         if (_disposed) return;
         // What is shown is what is kept; the day is written again later.
-        _entries = [
-          for (final row in _entries)
-            if (row['id'] != id) row,
-        ];
-        await _finish('store_failed');
+        withdraw();
+        return await _finish('store_failed');
       }
+      if (!written.accepted) {
+        // First writer wins (§5.6): the day was closed or written meanwhile.
+        withdraw();
+        return await _finish('stale');
+      }
+      // A source removed while the write was in flight: drop it now.
+      try {
+        await reconcile();
+      } catch (_) {
+        // The next reconcile retries the drop from the stored entry.
+      }
+      await _finish(
+        _entries.any((row) => row['id'] == id) ? 'written' : 'stale',
+      );
     } finally {
       _preview = null;
       _reading = const [];
@@ -699,6 +817,7 @@ class LocalDiary extends ChangeNotifier {
     _abort();
     _next?.cancel();
     _disposed = true;
+    _release();
     super.dispose();
   }
 }

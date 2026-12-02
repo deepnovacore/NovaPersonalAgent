@@ -162,6 +162,11 @@ class LocalMemoryObserver {
       final saved = await _through();
       if (_disposed || !memory.available) return;
       var through = saved ?? now().subtract(backlog).millisecondsSinceEpoch;
+      // Source hashes are taken over the full text, before any cut (§8).
+      final fullText = {
+        for (final message in all)
+          message['evidence_id'] as String: '${message['text']}',
+      };
       final pending = [
         for (final message in all)
           if ((message['created_at'] as int) > through)
@@ -195,32 +200,44 @@ class LocalMemoryObserver {
         }
         if (_disposed || !memory.available) return;
         // A malformed answer is read as nothing to remember: the batch is not
-        // worth holding every later message back for.
-        var added = false;
-        for (final item in ProfileWriter.batchCandidates(
-          observed,
-          batch,
-        ).items) {
-          final source = (item['refs'] as List).cast<String>().firstWhere(
-            (ref) => batch.any(
-              (message) =>
-                  message['evidence_id'] == ref &&
-                  message['relation'] == 'self',
-            ),
-          );
-          final result = await memory.observe(
-            text: item['label'] as String,
-            quote: item['detail'] as String,
-            source: source,
-          );
-          // Lost to a full, closed or failing store: leave this batch (and
-          // everything after it) unread rather than skip it for good.
-          if (result == ObservedSave.failed) {
-            if (added) onChanged?.call();
-            return;
-          }
-          added = added || result == ObservedSave.saved;
-        }
+        // worth holding every later message back for. Every message read is
+        // committed as a source, with or without items.
+        final results = await memory.observeBatch(
+          sources: [
+            for (final message in batch)
+              (
+                ref: message['evidence_id'] as String,
+                text: fullText[message['evidence_id']]!,
+              ),
+          ],
+          // A candidate cites each of the user's own messages it names; its
+          // quote goes on the first of them only.
+          items: [
+            for (final item in ProfileWriter.batchCandidates(
+              observed,
+              batch,
+            ).items)
+              (
+                text: item['label'] as String,
+                quote: item['detail'] as String,
+                sources: [
+                  for (final ref
+                      in (item['refs'] as List).cast<String>().toSet())
+                    if (batch.any(
+                      (message) =>
+                          message['evidence_id'] == ref &&
+                          message['relation'] == 'self',
+                    ))
+                      ref,
+                ],
+              ),
+          ],
+        );
+        // Nothing committed (a closed or failing store, even for a batch
+        // with no items): leave this batch and everything after it unread
+        // rather than skip it for good.
+        if (results == null) return;
+        final added = results.contains(ObservedSave.saved);
         if (_disposed || !memory.available) return;
         // Messages of one millisecond may span two batches (another chat, or
         // the size limit): until the next batch has begun, stay just before

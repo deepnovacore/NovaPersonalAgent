@@ -144,6 +144,9 @@ final class DemoSeed {
 
   static const _replyDelay = Duration(seconds: 40);
 
+  /// The demo's own bound on observed memories; the store has none (§8).
+  static const _observedLimit = 50;
+
   static const _weekdays = [
     'monday',
     'tuesday',
@@ -503,7 +506,7 @@ final class DemoSeed {
         explicitCount++;
       }
       if (explicitCount > LocalMemoryStore.explicitLimit ||
-          observedCount > LocalMemoryStore.observedLimit) {
+          observedCount > _observedLimit) {
         throw const FormatException('too_many_memories');
       }
       final quote = row['quote'];

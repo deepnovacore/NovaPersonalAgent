@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../personal/life_host.dart';
 import '../personal/local_life.dart';
 import '../space/space_storage.dart';
 import '../ui/timeline_page.dart';
@@ -180,13 +180,16 @@ class ExperiencePersona {
     final id = space.personaId;
     if (id == null) return;
     final directory = await SpaceStorage.directory(space: space);
-    final life = LocalLife(
-      FileLifePersistence(File('${directory.path}/local-life-v2.json')),
-    );
+    // The same ledger file the app opens for this Space (§7).
+    final ledger = LifeHost.spaceLedger(directory, space.id);
+    final life = LocalLife.onLedger(ledger);
     try {
+      await ledger.open();
       await seedInto(life, id, space.experienceSeededAt!);
     } finally {
       life.dispose();
+      await ledger.close();
+      ledger.dispose();
     }
   }
 

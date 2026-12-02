@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ledger/ledger.dart';
+import 'package:nova_mobile/ledger/primitives.dart' show textHash;
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/memory/local_memory_tools.dart';
 import 'package:nova_mobile/personal/local_life.dart';
@@ -43,11 +45,17 @@ void main() {
       await store.forget(entry.id);
       expect(store.recall('tea'), isEmpty);
       expect(store.summary(), isEmpty);
-      final data = jsonDecode(await file.readAsString());
-      expect(data['schema_version'], 1);
-      expect(data['entries'].single['text'], '');
-      expect(data['entries'].single['quote'], '');
-      expect(data['entries'].single['forgottenAt'], isNotNull);
+      // The ledger file: the forget redacted the earlier put (§6).
+      final raw = await file.readAsString();
+      expect(raw, isNot(contains('green tea')));
+      final data = jsonDecode(raw);
+      // The put, its forget, and the forgotten fence on the name's key (§8).
+      expect(data['ops'].map((op) => op['type']), [
+        'entry.put',
+        'entry.forget',
+        'entry.put',
+        'entry.forget',
+      ]);
       await store.close();
       store = LocalMemoryStore(FileLifePersistence(file));
       await store.open();
@@ -650,8 +658,49 @@ void main() {
     expect(reopened.recall('entry', limit: 50), hasLength(20));
   });
 
+  test('a seeded persona keeps its own createdAt across reopen', () async {
+    final directory = await Directory.systemTemp.createTemp('local-persona-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/local_memory.json');
+    await store.close();
+    store = LocalMemoryStore(FileLifePersistence(file));
+    await store.open();
+    final anchor = DateTime.parse('2026-10-01T08:30:00+08:00');
+    final precise = DateTime.utc(2026, 9, 30, 1, 2, 3, 4, 5);
+    await store.seedPersona([
+      LocalMemoryEntry(
+        id: 'persona:nova:rain',
+        kind: 'fact',
+        text: 'Nova likes rain',
+        quote: 'I like rain',
+        createdAt: anchor,
+      ),
+      LocalMemoryEntry(
+        id: 'persona:nova:tea',
+        kind: 'preference',
+        text: 'Nova likes tea',
+        quote: 'I like tea',
+        createdAt: precise,
+      ),
+    ]);
+    await store.close();
+    store = LocalMemoryStore(FileLifePersistence(file));
+    await store.open();
+    final seeded = {for (final e in store.active) e.id: e.createdAt};
+    expect(seeded['persona:nova:rain'], anchor.toUtc());
+    expect(seeded['persona:nova:tea'], precise);
+  });
+
   group('observed memories', () {
     const observed = LocalMemoryEntry.observedOrigin;
+
+    /// Whether an extraction commit in the private ledger receipted [ref].
+    bool receipted(String ref) =>
+        (jsonDecode(persistence.value!)['ops'] as List).any(
+          (op) =>
+              op['type'] == 'extract.commit' &&
+              (op['body']['sources'] as List).any((s) => s['ref'] == ref),
+        );
 
     Map<String, dynamic> json({Map<String, dynamic> extra = const {}}) => {
       'id': 'a',
@@ -800,7 +849,8 @@ void main() {
       );
     });
 
-    test('observed entries have their own cap of 50, oldest evicted', () async {
+    // §8: model-written memories are no longer capped or evicted.
+    test('observed entries are not capped and nothing is evicted', () async {
       final retired = <int>[];
       store.addRetireListener(() => retired.add(1));
       for (var i = 0; i < 50; i++) {
@@ -812,10 +862,10 @@ void main() {
         await store.observe(text: 'item 50', quote: 'q', source: 's50'),
         ObservedSave.saved,
       );
-      expect(store.active, hasLength(50));
-      expect(store.active.first.text, 'item 1');
+      expect(store.active, hasLength(51));
+      expect(store.active.first.text, 'item 0');
       expect(store.active.last.text, 'item 50');
-      expect(retired, hasLength(1));
+      expect(retired, isEmpty);
     });
 
     test('explicit saves ignore how many observed memories exist', () async {
@@ -840,7 +890,7 @@ void main() {
         await store.observe(text: 'still fine', quote: 'q', source: 'x'),
         ObservedSave.saved,
       );
-      expect(store.active.where((e) => e.origin == observed), hasLength(50));
+      expect(store.active.where((e) => e.origin == observed), hasLength(51));
     });
 
     test('recall and summary put explicit memories before observed', () async {
@@ -955,7 +1005,7 @@ void main() {
       },
     );
 
-    test('retired and evicted observed entries leave no tombstone', () async {
+    test('retired observed entries stay invisible; none are evicted', () async {
       final directory = await Directory.systemTemp.createTemp(
         'local-observed-',
       );
@@ -964,16 +1014,31 @@ void main() {
       await store.close();
       store = LocalMemoryStore(FileLifePersistence(file));
       await store.open();
-      await store.saveObserved(text: 'alpha', quote: 'quote', source: 's1');
+      final alpha = await store.saveObserved(
+        text: 'alpha',
+        quote: 'quote',
+        source: 's1',
+      );
       expect(await store.retireObserved({'s1'}), 1);
-      expect(jsonDecode(await file.readAsString())['entries'], isEmpty);
       for (var i = 0; i < 51; i++) {
         await store.saveObserved(text: 'item $i', quote: 'q', source: 'e$i');
       }
-      expect(jsonDecode(await file.readAsString())['entries'], hasLength(50));
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      expect(store.active, hasLength(51));
+      expect(store.active.any((e) => e.text == 'alpha'), isFalse);
+      expect(store.recall('alpha'), isEmpty);
+      await expectLater(store.forget(alpha!.id), throwsA(anything));
+      // A retired entry may be written again.
+      expect(
+        await store.observe(text: 'alpha', quote: 'again', source: 's9'),
+        ObservedSave.saved,
+      );
+      expect(store.active.singleWhere((e) => e.id == alpha.id).quote, 'again');
     });
 
-    test('existing observed tombstones are dropped on load', () async {
+    test('a legacy v1 file migrates with every row, tombstones too', () async {
       final directory = await Directory.systemTemp.createTemp(
         'local-observed-',
       );
@@ -1008,8 +1073,398 @@ void main() {
       store = LocalMemoryStore(FileLifePersistence(file));
       await store.open();
       expect(store.available, isTrue);
-      await expectLater(store.forget('old'), throwsA(anything));
+      expect(store.active, isEmpty);
+      final data = jsonDecode(await file.readAsString());
+      expect(data['ops'].single['type'], 'import');
+      final rows = data['ops'].single['body']['memory'] as List;
+      expect(rows.map((e) => e['id']), ['old', 'mine']);
+      expect(rows.map((e) => e['deleted']), ['user', 'user']);
+      // Both tombstones are kept: forgetting them again is idempotent.
+      await store.forget('old');
       await store.forget('mine');
+    });
+    test('a forgotten observed memory stays refused after restart', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'local-observed-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/local_memory.json');
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      final entry = await store.saveObserved(
+        text: '手冲咖啡',
+        quote: '周末练手冲咖啡',
+        source: 's1',
+      );
+      await store.forget(entry!.id);
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      expect(await file.readAsString(), isNot(contains('手冲咖啡')));
+      expect(
+        await store.observe(text: '手冲咖啡', quote: 'again', source: 's2'),
+        ObservedSave.duplicate,
+      );
+      expect(store.active, isEmpty);
+      await store.forget(entry.id); // The tombstone is still there.
+    });
+
+    test('a re-observation under the same key writes nothing', () async {
+      final first = await store.saveObserved(
+        text: 'rust dev',
+        quote: 'q1',
+        source: 's1',
+      );
+      final ops = (jsonDecode(persistence.value!)['ops'] as List).length;
+      // Differs from every live text after normalisation, same §2 fold key.
+      expect(
+        await store.observe(text: 'Rust  Dev', quote: 'q2', source: 's2'),
+        ObservedSave.duplicate,
+      );
+      expect(jsonDecode(persistence.value!)['ops'], hasLength(ops));
+      final entry = store.active.single;
+      expect(entry.id, first!.id);
+      expect(entry.text, 'rust dev');
+      expect(entry.quote, 'q1');
+      expect(entry.source, 's1');
+    });
+
+    test(
+      'observeBatch commits one extraction with a receipt per source',
+      () async {
+        final long = '我周末都在家练手冲咖啡${'。' * 700}';
+        final results = await store.observeBatch(
+          sources: [(ref: 'm1', text: long), (ref: 'm2', text: '没什么')],
+          items: [
+            (text: '手冲咖啡', quote: '周末都在家练手冲咖啡', sources: ['m1']),
+            (text: '手冲 咖啡', quote: 'q', sources: ['m1']),
+            (text: '手冲咖啡 ', quote: 'q', sources: ['m2']),
+            (text: 'x', quote: 'q', sources: ['elsewhere']),
+            (text: ' ', quote: 'q', sources: ['m2']),
+          ],
+        );
+        expect(results, [
+          ObservedSave.saved,
+          ObservedSave.saved,
+          ObservedSave.duplicate,
+          ObservedSave.invalid,
+          ObservedSave.invalid,
+        ]);
+        expect(receipted('m1'), isTrue);
+        expect(receipted('m2'), isTrue);
+        expect(receipted('elsewhere'), isFalse);
+        final ops = jsonDecode(persistence.value!)['ops'] as List;
+        final commit = ops.single;
+        expect(commit['type'], 'extract.commit');
+        expect(commit['by'], 'model');
+        expect(commit['body']['sources'], [
+          {'ref': 'm1', 'hash': textHash(LocalMemoryStore.privateSpace, long)},
+          {'ref': 'm2', 'hash': textHash(LocalMemoryStore.privateSpace, '没什么')},
+        ]);
+        expect(commit['body']['puts'], hasLength(2));
+        final saved = store.active.first;
+        expect(saved.origin, observed);
+        expect(saved.source, 'm1');
+        expect(saved.quote, '周末都在家练手冲咖啡');
+        // Receipted sources are done: their items are duplicates, the rest
+        // is committed.
+        final again = await store.observeBatch(
+          sources: [(ref: 'm1', text: long), (ref: 'm3', text: '学古诗词朗诵')],
+          items: [
+            (text: '早起', quote: 'q', sources: ['m1']),
+            (text: '古诗词', quote: '学古诗词朗诵', sources: ['m3']),
+          ],
+        );
+        expect(again, [ObservedSave.duplicate, ObservedSave.saved]);
+        final next = jsonDecode(persistence.value!)['ops'] as List;
+        expect(next.last['body']['sources'], [
+          {
+            'ref': 'm3',
+            'hash': textHash(LocalMemoryStore.privateSpace, '学古诗词朗诵'),
+          },
+        ]);
+        // A re-read batch whose sources are all receipted: every item is a
+        // duplicate and no op is appended.
+        expect(
+          await store.observeBatch(
+            sources: [(ref: 'm3', text: '学古诗词朗诵'), (ref: 'm1', text: long)],
+            items: [
+              (text: '朗诵', quote: '学古诗词朗诵', sources: ['m3']),
+              (text: '新名字', quote: 'q', sources: ['m1']),
+            ],
+          ),
+          [ObservedSave.duplicate, ObservedSave.duplicate],
+        );
+        expect(jsonDecode(persistence.value!)['ops'], hasLength(2));
+      },
+    );
+
+    test('observeBatch with no items still leaves receipts', () async {
+      expect(
+        await store.observeBatch(
+          sources: [(ref: 'm1', text: '帮我翻成英文')],
+          items: const [],
+        ),
+        isEmpty,
+      );
+      expect(receipted('m1'), isTrue);
+    });
+
+    test('a forgotten message text blocks a new name for it', () async {
+      const said = '我住在杭州西湖边';
+      await store.observeBatch(
+        sources: [(ref: 'm1', text: said)],
+        items: [
+          (text: '住在杭州', quote: said, sources: ['m1']),
+        ],
+      );
+      await store.forget(store.active.single.id);
+      // The same sentence again, in another message, under another name.
+      final results = await store.observeBatch(
+        sources: [(ref: 'm2', text: ' $said ')],
+        items: [
+          (text: '杭州人', quote: said, sources: ['m2']),
+        ],
+      );
+      expect(results, [ObservedSave.duplicate]);
+      expect(store.active, isEmpty);
+      expect(receipted('m2'), isTrue);
+    });
+
+    test(
+      'observeBatch is null (nothing committed) when the write fails',
+      () async {
+        final failing = _FailingPersistence(readable: true);
+        final flaky = LocalMemoryStore(failing);
+        await flaky.open();
+        addTearDown(flaky.close);
+        expect(
+          await flaky.observeBatch(
+            sources: [(ref: 'm1', text: 't')],
+            items: [
+              (text: 'a', quote: 'q', sources: ['m1']),
+              (text: ' ', quote: 'q', sources: ['m1']),
+            ],
+          ),
+          isNull,
+        );
+        await flaky.close();
+        expect(
+          await flaky.observeBatch(
+            sources: [(ref: 'm1', text: 't')],
+            items: [
+              (text: 'a', quote: 'q', sources: ['m1']),
+            ],
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test('onLedger shares a ledger it neither opens nor closes', () async {
+      final shared = Ledger(MemoryPersistence(), space: 's1');
+      await shared.open();
+      addTearDown(shared.close);
+      final onShared = LocalMemoryStore.onLedger(shared);
+      await onShared.open();
+      expect(onShared.available, isTrue);
+      final entry = await onShared.save(
+        kind: 'fact',
+        text: 'tea',
+        quote: 'tea',
+        userUtterance: 'tea',
+      );
+      expect(shared.entries.containsKey(entry.id), isTrue);
+      await expectLater(
+        onShared.resetUnavailable(),
+        throwsA(isA<LocalMemoryFailure>()),
+      );
+      await onShared.close();
+      expect(onShared.available, isFalse);
+      expect(shared.available, isTrue);
+      final other = LocalMemoryStore.onLedger(shared);
+      await other.open();
+      expect(other.recall('tea').single.id, entry.id);
+      await shared.close();
+      expect(other.available, isFalse);
+    });
+  });
+
+  group('§8 one dedup rule: same kind, fold-equal text', () {
+    test('a preference never makes an observed fact a duplicate', () async {
+      await save('rust dev', kind: 'preference');
+      expect(
+        await store.observe(text: 'Rust Dev', quote: 'q', source: 's1'),
+        ObservedSave.saved,
+      );
+      await save('green tea', kind: 'preference');
+      expect(
+        await store.observeBatch(
+          sources: [(ref: 's2', text: 'green tea')],
+          items: [
+            (text: 'green tea', quote: 'green tea', sources: ['s2']),
+          ],
+        ),
+        [ObservedSave.saved],
+      );
+      expect(
+        store.active.map((e) => (e.kind, e.text)),
+        unorderedEquals([
+          ('preference', 'rust dev'),
+          ('fact', 'Rust Dev'),
+          ('preference', 'green tea'),
+          ('fact', 'green tea'),
+        ]),
+      );
+    });
+
+    test('a non-ASCII case difference is a distinct entry', () async {
+      expect(
+        await store.observe(text: 'Äpfel', quote: 'q', source: 's1'),
+        ObservedSave.saved,
+      );
+      expect(
+        await store.observe(text: 'äpfel', quote: 'q', source: 's2'),
+        ObservedSave.saved,
+      );
+      expect(store.active.map((e) => e.text), ['Äpfel', 'äpfel']);
+    });
+  });
+
+  group('§8 a forgotten name stays forgotten', () {
+    List<dynamic> opsOf() => jsonDecode(persistence.value!)['ops'] as List;
+
+    Future<void> expectRefused(String label, int round) async {
+      expect(
+        await store.observeBatch(
+          sources: [(ref: 'b$round', text: '又说了一遍 $round')],
+          items: [
+            (text: label, quote: '又说了一遍 $round', sources: ['b$round']),
+          ],
+        ),
+        [ObservedSave.duplicate],
+      );
+      expect(
+        await store.observe(text: ' $label ', quote: 'q', source: 'o$round'),
+        ObservedSave.duplicate,
+      );
+      expect(
+        await store.saveObserved(text: label, quote: 'q', source: 'v$round'),
+        isNull,
+      );
+      expect(store.active, isEmpty);
+      expect(store.recall(label), isEmpty);
+      expect(store.summary(), isEmpty);
+    }
+
+    test('an explicit memory, forgotten, blocks its label', () async {
+      final directory = await Directory.systemTemp.createTemp('local-fence-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/local_memory.json');
+      await store.close();
+      store = LocalMemoryStore(FileLifePersistence(file));
+      await store.open();
+      final saved = await store.save(
+        kind: 'fact',
+        text: 'Allergic to Peanuts',
+        quote: 'peanuts',
+        userUtterance: 'Remember: peanuts',
+      );
+      await store.forget(saved.id);
+      expect(await file.readAsString(), isNot(contains('Peanuts')));
+      for (var round = 0; round < 2; round++) {
+        await store.close();
+        store = LocalMemoryStore(FileLifePersistence(file));
+        await store.open();
+        await expectRefused('allergic to peanuts', round);
+        expect(await file.readAsString(), isNot(contains('eanuts')));
+      }
+      // The fence is no explicit memory: the full limit is still free.
+      await store.seedPersona([
+        for (var i = 0; i < LocalMemoryStore.explicitLimit; i++)
+          LocalMemoryEntry(
+            id: 'persona:p:$i',
+            kind: 'fact',
+            text: 'p $i',
+            quote: 'p $i',
+            createdAt: DateTime.utc(2026),
+          ),
+      ]);
+      expect(store.active, hasLength(LocalMemoryStore.explicitLimit));
+    });
+
+    test('an imported legacy explicit row is fenced the same', () async {
+      await store.close();
+      persistence = MemoryPersistence()
+        ..value = jsonEncode({
+          'schema_version': 1,
+          'entries': [
+            {
+              'id': 'legacy-1',
+              'kind': 'fact',
+              'text': 'likes jazz',
+              'quote': 'I like jazz',
+              'createdAt': '2026-11-01T00:00:00Z',
+              'forgottenAt': null,
+            },
+          ],
+        });
+      store = LocalMemoryStore(persistence);
+      await store.open();
+      expect(store.active.single.id, 'legacy-1');
+      await store.forget('legacy-1');
+      expect(persistence.value, isNot(contains('jazz')));
+      await store.close();
+      store = LocalMemoryStore(MemoryPersistence()..value = persistence.value);
+      await store.open();
+      await expectRefused('Likes  Jazz', 0);
+    });
+
+    test('a keyed entry needs no fence', () async {
+      final entry = await store.saveObserved(
+        text: 'tea lover',
+        quote: 'q',
+        source: 's1',
+      );
+      final ops = opsOf().length;
+      await store.forget(entry!.id);
+      expect(opsOf(), hasLength(ops + 1));
+    });
+
+    test('a live entry on the keyed id is left alone', () async {
+      final model = await store.saveObserved(
+        text: 'tea lover',
+        quote: 'q',
+        source: 's1',
+      );
+      final explicit = await save('Tea Lover');
+      final before = (jsonDecode(persistence.value!)['ops'] as List).length;
+      await store.forget(explicit.id);
+      expect(opsOf(), hasLength(before + 1));
+      expect(store.active.single.id, model!.id);
+      expect(store.active.single.text, 'tea lover');
+      expect(store.active.single.quote, 'q');
+    });
+
+    test('an existing fence is not written again', () async {
+      await store.forget((await save('night owl')).id);
+      final again = await save('Night  Owl');
+      final before = opsOf().length;
+      await store.forget(again.id);
+      expect(opsOf(), hasLength(before + 1));
+      await expectRefused('night owl', 0);
+    });
+
+    test('a retired entry on the keyed id becomes the fence', () async {
+      await store.saveObserved(text: 'night owl', quote: 'q', source: 's1');
+      expect(await store.retireObserved({'s1'}), 1);
+      final explicit = await save('night owl');
+      final before = opsOf().length;
+      await store.forget(explicit.id);
+      expect(opsOf(), hasLength(before + 3));
+      expect(persistence.value, isNot(contains('night owl')));
+      await expectRefused('night owl', 0);
     });
   });
 }

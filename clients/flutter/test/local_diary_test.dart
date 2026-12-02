@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/ledger/replay.dart' show replay;
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/personal/diary_material.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
@@ -24,6 +25,11 @@ String _reply(List<(String, List<String>)> paragraphs) => jsonEncode({
     for (final (text, refs) in paragraphs) {'text': text, 'refs': refs},
   ],
 });
+
+/// The diary section the stored ops replay to.
+Map<String, dynamic> _storedDiary(MemoryLifePersistence disk) =>
+    replay('local', (jsonDecode(disk.value!) as Map)['ops'])['diary']
+        as Map<String, dynamic>;
 
 class _Disk extends MemoryLifePersistence {
   Completer<void>? hold;
@@ -315,7 +321,9 @@ void main() {
       f.sources.removeWhere((row) => row.id == 'a');
       await diary.reconcile();
       expect(diary.entries.map((row) => row.day), ['2026-11-23']);
-      expect(f.disk.value, isNot(contains('diary:2026-11-24')));
+      // Gone from the stored diary, and its day is not blocked.
+      expect((_storedDiary(f.disk)['entries'] as Map).keys, ['2026-11-23']);
+      expect(_storedDiary(f.disk)['closed'], isEmpty);
       f.sources.clear();
       expect((await f.open()).entries, isEmpty);
     },
@@ -381,7 +389,9 @@ void main() {
     f.now = _now;
     await (await f.open()).check();
     expect(f.prompts, hasLength(2));
-    expect(f.disk.value, isNot(contains('"diary:2026-11-24"')));
+    final stored = _storedDiary(f.disk);
+    expect(stored['entries'], isNot(contains('2026-11-24')));
+    expect(stored['closed'], contains('2026-11-24'));
   });
 
   test('nothing is sent once it is withdrawn while preparing', () async {
