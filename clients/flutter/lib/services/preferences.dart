@@ -86,6 +86,22 @@ final class Preferences {
     await storage.setBool('composer_voice', value);
   }
 
+  /// The call look last chosen: a manifest character id, or absent for voice.
+  String? get avatarCharacter => storage.getString('avatar_character');
+  Future<void> saveAvatarCharacter(String? id) async {
+    if (id == null) {
+      await storage.remove('avatar_character');
+    } else {
+      await _saveString('avatar_character', id);
+    }
+  }
+
+  /// The one-time avatar hint (notice and button dot) has been seen.
+  bool get avatarHintSeen => storage.getBool('avatarHintSeen') ?? false;
+  Future<void> saveAvatarHintSeen() async {
+    await storage.setBool('avatarHintSeen', true);
+  }
+
   /// Old credentials and snapshots are deliberately left untouched for recovery.
   /// This client never reads them or reconnects to a Runtime.
   Future<void> retireRuntimeConnection() async {

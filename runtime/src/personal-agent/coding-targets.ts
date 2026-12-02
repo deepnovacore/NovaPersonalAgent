@@ -1,4 +1,5 @@
 import type {TaskDispatchContext} from '../core/task-tools.js'
+import type {WorkspaceRecord} from '../projects/project-state.js'
 import {ProjectResolutionError, type CoordinatorDecision, type IntakeTarget} from '../executors/coding-executor.js'
 
 export interface CodingTargetSelection {
@@ -30,6 +31,11 @@ export interface ManagedWorkspacePort {
 }
 
 export interface CodingTargetPort {
+  readonly orchestration?: {
+    register(name:string,directory:string):Promise<WorkspaceRecord>
+    claim(workspaceId:string,workerId:string):void
+    release(workspaceId:string,workerId:string):void
+  }
   readonly workspaces?: ManagedWorkspacePort
   /** Directory is picker-only display metadata; validate returns a path-free persistent target. */
   list(): Promise<readonly (CodingTarget & {readonly directory?: string; readonly group_workspace_id?: string; readonly group_project?: string; readonly group_directory?: string})[]>

@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     artifactThumbnail: preview => ipcRenderer.invoke('nova:artifact:thumbnail', preview),
     openArticle: url => ipcRenderer.invoke('nova:personal:article', url),
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
+    chooseWorkspaceDirectory: () => ipcRenderer.invoke('nova:orch:workspace-directory'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
     wake: () => ipcRenderer.invoke('nova:personal:wake'),

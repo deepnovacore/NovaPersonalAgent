@@ -103,6 +103,12 @@ class VoiceHostBusy extends StateError {
   VoiceHostBusy(super.message);
 }
 
+/// A provider that wraps another, e.g. to add a video layer. The session
+/// configures transport details on [inner].
+abstract interface class VoiceProviderDecorator {
+  VoiceProvider get inner;
+}
+
 abstract interface class VoiceProvider {
   VoiceCapabilities get capabilities;
   Stream<VoiceEvent> get events;

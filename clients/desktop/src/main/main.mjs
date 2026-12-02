@@ -1887,6 +1887,11 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== mainWindow.webContents) throw new Error('thumbnail request rejected')
     return artifactThumbnail(preview)
   })
+  ipcMain.handle('nova:orch:workspace-directory',async event=>{
+    if(event.sender!==mainWindow.webContents)throw new Error('directory request rejected')
+    const result=await dialog.showOpenDialog(mainWindow,{title:t('选择工作区目录'),properties:['openDirectory']})
+    return result.canceled?null:result.filePaths[0]??null
+  })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')
     const result = await dialog.showOpenDialog(event.sender === settingsWindow?.webContents ? settingsWindow : mainWindow, {title:'选择允许 Nova 读取的目录', properties:['openDirectory']})
