@@ -213,6 +213,7 @@ const rows: readonly Row[] = [
   ['MOBILE_WDA_URL', 'mobile', false, true, 'http://127.0.0.1:8100', 'WebDriverAgent endpoint for the configured iOS device.', '配置的 iOS 设备 WebDriverAgent 地址。'],
   ['CODING_BACKEND', 'core', false, true, 'codex', 'Backend for new coding sessions: codex, opencode, codebuddy, pi or deepseek. Existing sessions keep theirs.', '新编程会话使用的执行器：codex、opencode、codebuddy、pi 或 deepseek；已有会话保持原执行器。'],
   ['CODING_PROFILES', 'host_private', false, false, null, 'Desktop-supplied registry of immutable ACP configuration-source profiles.', '桌面端提供的不可变 ACP 配置来源档案。'],
+  ['CODEX_PATH', 'core', false, true, 'codex on PATH', 'Absolute path to the Codex executable that codex-acp drives for workspace workers.', '工作区 worker 经 codex-acp 调用的 Codex 可执行文件绝对路径。'],
   ['OPENCODE_ACP_BIN', 'core', false, true, 'opencode on PATH', 'Absolute path to the OpenCode executable used for ACP.', '用于 ACP 的 OpenCode 可执行文件绝对路径。'],
   ['CODEBUDDY_ACP_BIN', 'core', false, true, 'codebuddy on PATH', 'Absolute path to the CodeBuddy executable used for ACP.', '用于 ACP 的 CodeBuddy 可执行文件绝对路径。'],
   ['PI_ACP_BIN', 'core', false, true, 'pi-acp on PATH', 'Absolute path to the pi-acp adapter executable.', 'pi-acp 适配器可执行文件绝对路径。'],

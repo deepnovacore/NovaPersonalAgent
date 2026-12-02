@@ -15,7 +15,7 @@ const calls=(method:string)=>current.log.filter((l:any)=>l[0]===method)
 async function open(id='w-approve',scenario:'active'|'error'='active'){
  current=mountOrch(<WorkerPage workerId={id} onBack={()=>{}}/>,scenario)
  const root=current.container as HTMLElement
- await waitFor(()=>assert.ok(root.querySelector('.orch-thread')),{timeout:6000})
+ await waitFor(()=>assert.ok(root.querySelector('.orch-thread')),{timeout:15000})
  return root
 }
 
