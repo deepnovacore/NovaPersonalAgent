@@ -16,9 +16,9 @@
 [![Website](https://img.shields.io/badge/Website-Project-222222?logo=github)](https://deepnovacore.github.io/NovaPersonalAgent/)
 [![YouTube](https://img.shields.io/badge/YouTube-Video-FF0000?logo=youtube&logoColor=white)](https://youtu.be/3qyZupBgOEs)
 
-**NearSide App: possibly the first fully on-device Personal Agent on a phone — and perhaps the most capable local Personal Agent on iOS.**
+**NearSide App Updates: the first fully on-device Personal Agent on a phone.**
 
-Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (talks while it works), and personal over time (timeline & long-term memory). No cloud computer or remote sandbox required, with optional cross-device handoff.
+Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (talks while it works), and personal over time (timeline & long-term memory). No cloud computer required, with optional cross-device handoff.
 
 **[Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Documentation](docs/en/README.md) · [Product film](https://youtu.be/3qyZupBgOEs)**
 
