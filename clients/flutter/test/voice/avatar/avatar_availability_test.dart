@@ -183,6 +183,9 @@ void main() {
           avatarFallbackCopy('avatar_unavailable', 'en').title,
           'Avatar unavailable, using voice',
         );
+        for (final code in ['enrollment_inactive', 'unauthorized']) {
+          expect(avatarFallbackCopy(code, 'zh').title, '体验码已失效，已切回语音');
+        }
       },
     );
 

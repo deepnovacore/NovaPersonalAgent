@@ -115,6 +115,13 @@ Future<PreparedCall> prepareAvatarCall({
   }
 }
 
+/// Lease refusals that mean the experience code no longer counts.
+const avatarAuthCodes = {
+  'enrollment_inactive',
+  'unauthorized',
+  'invalid_token',
+};
+
 /// The notice for a call that fell back to voice.
 ({String title, String detail}) avatarFallbackCopy(String code, String lang) {
   String t(String zh, String en) => lang == 'zh' ? zh : en;
@@ -126,6 +133,10 @@ Future<PreparedCall> prepareAvatarCall({
     'avatar_busy' || 'avatar_capacity' => (
       title: t('数字人正忙，已切回语音', 'Avatar is busy, using voice'),
       detail: detail,
+    ),
+    final String code when avatarAuthCodes.contains(code) => (
+      title: t('体验码已失效，已切回语音', 'Experience code expired, using voice'),
+      detail: t('通话照常进行', 'Your call continues'),
     ),
     'avatar_quota' || 'avatar_quota_exceeded' => (
       title: t('数字人体验时长已用完，已切回语音', 'Avatar time is used up, using voice'),

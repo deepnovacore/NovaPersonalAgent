@@ -2547,7 +2547,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (call.active || call.connecting) {
         prewarmVoiceModel(voice, language: language);
         if (prepared.fallback case final code? when mounted) {
-          if (code == 'enrollment_inactive') _avatarAvailability.clear();
+          if (avatarAuthCodes.contains(code)) _avatarAvailability.clear();
           final copy = avatarFallbackCopy(code, language);
           NovaFloatingNotice.show(
             context,
