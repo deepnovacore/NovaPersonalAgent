@@ -460,9 +460,12 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     final epoch = ++_epoch;
     final capture = ++_capture;
     _provider = provider;
-    if (provider is RealtimeSocketProvider) {
+    final transport = provider is VoiceProviderDecorator
+        ? (provider as VoiceProviderDecorator).inner
+        : provider;
+    if (transport is RealtimeSocketProvider) {
       // A running task will still narrate its result on this call.
-      provider.holdOpen = () => delegates?.busy == true;
+      transport.holdOpen = () => delegates?.busy == true;
     }
     _changed();
     var startupStage = 'microphone';
