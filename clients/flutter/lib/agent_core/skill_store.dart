@@ -7,7 +7,25 @@ import 'package:path_provider/path_provider.dart';
 import 'skills.dart';
 
 /// Why a custom skill was not saved.
-enum SkillProblem { emptyName, emptyBody, tooLong, tooMany, duplicate }
+enum SkillProblem {
+  emptyName,
+  nameTooLong,
+  emptyBody,
+  tooLong,
+  tooMany,
+  duplicate,
+}
+
+/// Longest name a skill takes: short enough for a catalog line and a
+/// folder name on any phone's file system.
+const skillNameLimit = 40;
+
+/// Longest one line a skill keeps; it goes into every main-chat prompt.
+const skillDescriptionLimit = 120;
+
+String _clipLine(String text) => text.length <= skillDescriptionLimit
+    ? text
+    : '${text.substring(0, skillDescriptionLimit - 1)}…';
 
 class SkillRejected implements Exception {
   const SkillRejected(this.problem);
@@ -134,6 +152,7 @@ class SkillStore extends ChangeNotifier {
   SkillProblem? check(String name, String body, {String? replacing}) {
     final id = skillId(name);
     if (id.isEmpty) return SkillProblem.emptyName;
+    if (name.trim().length > skillNameLimit) return SkillProblem.nameTooLong;
     if (builtInSkills.any((s) => s.id == id) ||
         id.startsWith('mcp-') ||
         _custom.any((s) => s.id == id && s.id != replacing)) {
@@ -220,7 +239,9 @@ class SkillStore extends ChangeNotifier {
     return Skill(
       id: id,
       name: name.isEmpty ? id : name,
-      description: description.isEmpty ? firstSentence(body) : description,
+      description: _clipLine(
+        description.isEmpty ? firstSentence(body) : description,
+      ),
       body: body,
       custom: true,
     );
@@ -243,17 +264,20 @@ class SkillStore extends ChangeNotifier {
     body = body.trim();
     description = description.trim().replaceAll('\n', ' ');
     if (description.isEmpty) description = firstSentence(body);
+    description = _clipLine(description);
     final id = skillId(name);
     final root = await _root();
-    if (replacing != null && replacing != id) {
-      final old = Directory('${root.path}/$replacing');
-      if (await old.exists()) await old.delete(recursive: true);
-    }
     final folder = Directory('${root.path}/$id');
     await folder.create(recursive: true);
     await File(
       '${folder.path}/SKILL.md',
     ).writeAsString(skillMarkdown(name, description, body));
+    // Only once the new copy is written does a renamed one lose its old
+    // folder, so a failed write never loses the instructions.
+    if (replacing != null && replacing != id) {
+      final old = Directory('${root.path}/$replacing');
+      if (await old.exists()) await old.delete(recursive: true);
+    }
     final skill = _skill(id, {'name': name, 'description': description}, body);
     final list = [..._custom];
     final index = replacing == null
@@ -292,12 +316,21 @@ class SkillStore extends ChangeNotifier {
   });
 
   Future<void> setEnabled(String id, bool enabled) => _serial(() async {
+    final before = _disabled;
     _disabled = Set.unmodifiable(
       enabled ? ({..._disabled}..remove(id)) : {..._disabled, id},
     );
-    // The switch answers at once; the file follows.
+    // The switch answers at once; the file follows. If it cannot be
+    // written the switch goes back, so it never shows a state that a
+    // restart would undo.
     notifyListeners();
-    await _writeState();
+    try {
+      await _writeState();
+    } catch (error) {
+      debugPrint('[NovaSkills] switch not saved: ${error.runtimeType}');
+      _disabled = before;
+      notifyListeners();
+    }
   });
 
   Future<T> _serial<T>(Future<T> Function() action) {

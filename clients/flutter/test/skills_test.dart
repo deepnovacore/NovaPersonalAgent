@@ -429,5 +429,26 @@ void main() {
       await again.setEnabled('browser', true);
       expect(again.isEnabled('browser'), isTrue);
     });
+
+    test('long one lines are clipped; long names are refused', () async {
+      final skill = await store.save(
+        name: 'Long',
+        description: 'x' * 500,
+        body: 'b',
+      );
+      expect(skill.description.length, skillDescriptionLimit);
+      expect(
+        store.check('n' * (skillNameLimit + 1), 'b'),
+        SkillProblem.nameTooLong,
+      );
+    });
+
+    test('a switch that cannot be saved goes back', () async {
+      // A file where the folder should be: the state file cannot be written.
+      final blocked = File('${dir.path}/blocked')..writeAsStringSync('');
+      final broken = SkillStore(root: () async => Directory(blocked.path));
+      await broken.setEnabled('browser', false);
+      expect(broken.isEnabled('browser'), isTrue);
+    });
   });
 }

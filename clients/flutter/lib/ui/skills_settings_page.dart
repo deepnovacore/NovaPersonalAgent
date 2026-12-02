@@ -296,7 +296,7 @@ class _Note extends StatelessWidget {
 /// One skill: what it is and its switch. Built-in skills keep their
 /// instructions to themselves; a custom one shows them, can be edited and
 /// deleted (popping with the deleted skill and its place, for undo).
-class SkillDetailPage extends StatelessWidget {
+class SkillDetailPage extends StatefulWidget {
   const SkillDetailPage({
     super.key,
     required this.store,
@@ -306,6 +306,16 @@ class SkillDetailPage extends StatelessWidget {
   final SkillStore store;
   final String language;
   final String id;
+
+  @override
+  State<SkillDetailPage> createState() => _SkillDetailPageState();
+}
+
+class _SkillDetailPageState extends State<SkillDetailPage> {
+  // Follows a rename made from this page.
+  late String id = widget.id;
+  SkillStore get store => widget.store;
+  String get language => widget.language;
 
   @override
   Widget build(BuildContext context) {
@@ -330,19 +340,24 @@ class SkillDetailPage extends StatelessWidget {
               if (custom != null)
                 TextButton(
                   key: const ValueKey('skill.edit'),
-                  onPressed: () => Navigator.of(context).push<void>(
-                    CupertinoPageRoute(
-                      fullscreenDialog: true,
-                      builder: (_) => SkillEditorPage(
-                        store: store,
-                        language: language,
-                        name: custom.name,
-                        description: custom.description,
-                        body: custom.body,
-                        replacing: custom.id,
+                  onPressed: () async {
+                    final saved = await Navigator.of(context).push<Skill>(
+                      CupertinoPageRoute(
+                        fullscreenDialog: true,
+                        builder: (_) => SkillEditorPage(
+                          store: store,
+                          language: language,
+                          name: custom.name,
+                          description: custom.description,
+                          body: custom.body,
+                          replacing: custom.id,
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                    if (saved != null && mounted) {
+                      setState(() => id = saved.id);
+                    }
+                  },
                   child: Text(t('编辑', 'Edit')),
                 ),
             ],
@@ -482,15 +497,24 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      await widget.store.save(
+      final skill = await widget.store.save(
         name: _name.text,
         description: _description.text,
         body: _body.text,
         replacing: widget.replacing,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop(skill);
     } on SkillRejected {
       if (mounted) setState(() => _saving = false);
+    } catch (error) {
+      debugPrint('[NovaSkills] not saved: ${error.runtimeType}');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      NovaFloatingNotice.show(
+        context,
+        title: _t('没存上，再试一次', 'Couldn’t save. Try again.'),
+        tone: NovaNoticeTone.warning,
+      );
     }
   }
 
@@ -505,6 +529,7 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
     final showCount = bytes >= 12 * 1024;
     final over = bytes - customSkillBodyLimit;
     final duplicate = problem == SkillProblem.duplicate;
+    final nameTooLong = problem == SkillProblem.nameTooLong;
     final tooLong = problem == SkillProblem.tooLong;
     String kb(int b) => (b / 1024).toStringAsFixed(1);
     final fieldStyle = TextStyle(color: Nova.text, fontSize: 16);
@@ -595,7 +620,7 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
             ),
           label(_t('名称', 'Name')),
           Container(
-            decoration: box(duplicate),
+            decoration: box(duplicate || nameTooLong),
             child: CupertinoTextField.borderless(
               key: const ValueKey('skill.name'),
               controller: _name,
@@ -604,6 +629,13 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
               placeholder: _t('比如：论文速读', 'e.g. Paper digest'),
             ),
           ),
+          if (nameTooLong)
+            error(
+              _t(
+                '名称最多 $skillNameLimit 个字',
+                'Names are up to $skillNameLimit characters',
+              ),
+            ),
           if (duplicate)
             error(
               _t(
