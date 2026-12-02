@@ -11,6 +11,8 @@ export const HOST_REFUSALS=Object.freeze({
  build_stop_required:'请先停止正在进行的 Build，再进行这个操作。',
  voice_context_unavailable:'当前语音模型无法带入这段对话的上下文，请先在文字模式继续。',
  project_busy:'这个工作区正被另一项任务占用，请稍后再试或换一个工作区。',
+ workspace_unavailable:'这个工作区的本地目录已不存在或无法访问，请重新绑定。',
+ workspace_boundary_changed:'这个工作区的本地目录已发生变化，请重新绑定。',
  conversation_busy:'这段对话正在处理上一件事，请稍后再试。',
  local_build_unavailable:'当前平台暂不支持本地 Build。',
  project_directory_required:'请先选择工作区。',
