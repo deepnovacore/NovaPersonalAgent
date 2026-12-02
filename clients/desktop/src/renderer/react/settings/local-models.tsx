@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Pause, RefreshCw, Trash2 } from 'lucide-react';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 
 const GIB = 1024 ** 3;
 const gb = (bytes: number) => bytes >= GIB ? `${(bytes / GIB).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
@@ -56,7 +56,7 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
     // An event that arrives during a read may postdate it, so one more read follows.
     const refresh = (): Promise<void> => {
         if (refreshing.current) { refreshAgain.current = true; return refreshing.current; }
-        refreshing.current = Promise.resolve(api?.localModels?.('view')).then((next: any) => { if (next) setLocal(next); }).catch(() => setNote(t('本地模型状态暂时无法读取'))).finally(() => {
+        refreshing.current = Promise.resolve(api?.localModels?.('view')).then((next: any) => { if (next) setLocal(next); }).catch(() => setNote(message('本地模型状态暂时无法读取'))).finally(() => {
             refreshing.current = null;
             if (refreshAgain.current) { refreshAgain.current = false; void refresh(); }
         });
@@ -75,8 +75,8 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
         try {
             const next = await api.localModels(name, id);
             if (next) setLocal(next);
-            if (next?.error) setNote(t(ERRORS[next.error] ?? next.message ?? '操作失败'));
-        } catch { setNote(t('操作失败，请重试')); } finally { setBusy(false); }
+            if (next?.error) setNote(message(ERRORS[next.error] ?? next.message ?? '操作失败'));
+        } catch { setNote(message('操作失败，请重试')); } finally { setBusy(false); }
     }
     const service = view.modelService ?? 'cloud';
     const selection = view.localModels ?? { llm: '', stages: {} };
@@ -124,7 +124,7 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
             </div>)}
             <p className="hint">{t('手机操作和语音管线的本地模型将在后续版本开放；目前它们继续使用云端配置。')}</p>
         </details>
-        {note && <p role="status" className="warning">{note}</p>}
+        {note && <p role="status" className="warning">{shown(note)}</p>}
         <p className="hint">{t('保存后点击重启生效。')}</p>
     </div>;
 }

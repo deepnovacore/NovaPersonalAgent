@@ -16,18 +16,18 @@ export function VisorPanel({ api }: any) { const [p, setP] = useState<any>({}), 
     return; let live = true; const refresh = () => { if (!lock.current)
     void api.snapshot().then((v: any) => { if (live)
         setP(v.preferences); }).catch(() => { if (live)
-        setStatus(t('无法读取 Visor 设置')); }); }; refresh(); window.addEventListener('focus', refresh); return () => { live = false; window.removeEventListener('focus', refresh); }; }, [api]); const change = async (key: string, value: any) => { if (lock.current)
+        setStatus(message('无法读取 Visor 设置')); }); }; refresh(); window.addEventListener('focus', refresh); return () => { live = false; window.removeEventListener('focus', refresh); }; }, [api]); const change = async (key: string, value: any) => { if (lock.current)
     return; lock.current = true; setBusy(true); try {
     setP(await api.configure({ [key]: value }));
-    setStatus(t('已即时保存'));
+    setStatus(message('已即时保存'));
 }
 catch {
-    setStatus(t('保存失败，请重试'));
+    setStatus(message('保存失败，请重试'));
 }
 finally {
     lock.current = false;
     setBusy(false);
-} }; return <section className="setting-section" id="visor-section"><h2>Nova Visor · {t('桌面驾驶舱')}</h2>{[['enabled', '启用桌面 HUD'], ['mode', '显示模式'], ['opacity', '界面亮度 / 不透明度'], ['motion', '动态效果（跟随系统的减弱动态设置）'], ['hardware', '显示电脑硬件数据'], ['ai', '显示 Nova 状态与用量']].map(([k, label]) => <Field key={k} id={'visor-' + k} label={label} value={p[k]} type={k === 'opacity' ? 'range' : k === 'mode' ? 'text' : 'checkbox'} options={k === 'mode' ? [{ value: 'focus', label: '专注 · 低动态' }, { value: 'showcase', label: '展示 · 完整动画' }] : undefined} min={k === 'opacity' ? 0.3 : undefined} max={1} step={0.05} disabled={busy || !api} onChange={(v: any) => void change(k, v)}/>)}<p className="hint">{t('修改即时生效。⌘ / Ctrl + Shift + J 展开或收起。')}</p><p role="status">{status}</p></section>; }
+} }; return <section className="setting-section" id="visor-section"><h2>Nova Visor · {t('桌面驾驶舱')}</h2>{[['enabled', '启用桌面 HUD'], ['mode', '显示模式'], ['opacity', '界面亮度 / 不透明度'], ['motion', '动态效果（跟随系统的减弱动态设置）'], ['hardware', '显示电脑硬件数据'], ['ai', '显示 Nova 状态与用量']].map(([k, label]) => <Field key={k} id={'visor-' + k} label={label} value={p[k]} type={k === 'opacity' ? 'range' : k === 'mode' ? 'text' : 'checkbox'} options={k === 'mode' ? [{ value: 'focus', label: '专注 · 低动态' }, { value: 'showcase', label: '展示 · 完整动画' }] : undefined} min={k === 'opacity' ? 0.3 : undefined} max={1} step={0.05} disabled={busy || !api} onChange={(v: any) => void change(k, v)}/>)}<p className="hint">{t('修改即时生效。⌘ / Ctrl + Shift + J 展开或收起。')}</p><p role="status">{shown(status)}</p></section>; }
 export function SkinPanel({ view, stage, discard, busy }: any) { const canvas = useRef<HTMLCanvasElement>(null), visual = useRef<any>(null), alive = useRef(true); const [reading, setReading] = useState(false), [status, setStatus] = useState(''); useEffect(() => { alive.current = true; try {
     visual.current = createSkinVisual(canvas.current, { reducedMotion: true, staticPreview: true });
     visual.current.setState('idle');
@@ -40,18 +40,18 @@ catch { /* Canvas may not be available in a renderer test. */ } return () => { a
     const text = await file.text();
     if (alive.current) {
         stage(importSkin(view, text));
-        setStatus(t('已导入并选中，保存后生效。'));
+        setStatus(message('已导入并选中，保存后生效。'));
     }
 }
 catch (e: any) {
     if (alive.current)
-        setStatus(t(({ skin_size: '皮肤文件不能超过 8 KB。', skin_duplicate: '此皮肤已存在，请先移除旧版本。', skin_limit: '最多保存 16 个导入皮肤。', skin_version: '不支持此皮肤版本。' } as any)[e.message] ?? '皮肤文件无效或使用了不支持的参数。'));
+        setStatus(message(({ skin_size: '皮肤文件不能超过 8 KB。', skin_duplicate: '此皮肤已存在，请先移除旧版本。', skin_limit: '最多保存 16 个导入皮肤。', skin_version: '不支持此皮肤版本。' } as any)[e.message] ?? '皮肤文件无效或使用了不支持的参数。'));
 }
 finally {
     input.value = '';
     if (alive.current)
         setReading(false);
-} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(t('已移除，保存后生效。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入皮肤后点击保存即可应用。')}</p><p role="status">{status}</p></section>; }
+} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(message('已移除，保存后生效。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入皮肤后点击保存即可应用。')}</p><p role="status">{shown(status)}</p></section>; }
 export function PermissionsPanel({ api }: any) { const [p, setP] = useState<any>({}); useEffect(() => { if (!api)
     return; let alive = true; const update = (v: any) => { if (alive)
     setP(v.permissions ?? {}); }; const refresh = () => void api.get().then(update).catch(() => { }); const off = api.onChanged?.(update); refresh(); window.addEventListener('focus', refresh); return () => { alive = false; off?.(); window.removeEventListener('focus', refresh); }; }, [api]); return api?<PermissionCards api={api} value={p} onChange={(value:any)=>setP(value.permissions??{})}/>:<p>{t('暂时无法读取系统权限。')}</p>; }
@@ -63,8 +63,8 @@ export function SkillsPanel({ skills, api }: any) { const [query, setQuery] = us
     setError('');
 }
 catch {
-    setError(t('暂时无法读取技能，请稍后刷新。'));
-} }}>{t('刷新')}</Action><p role="status">{error}</p>{!Array.isArray(list) ? <p>{t('暂时无法读取技能，请稍后刷新。')}</p> : list.filter((s: any) => JSON.stringify(s).toLowerCase().includes(query.toLowerCase())).map((s: any, i: number) => <Card key={s.name ?? i} icon={s.id === 'computer-use' ? Monitor : undefined} title={s.name ?? s.title ?? 'Skill'} description={s.description}><span className="skill-state" data-state={s.id==='computer-use'?'session':'on'}>{t(s.id==='computer-use'?'按会话':'已启用')}</span><p>{s.source ?? s.path}</p>{s.error && <p role="alert">{s.error}</p>}</Card>)}</>; }
+    setError(message('暂时无法读取技能，请稍后刷新。'));
+} }}>{t('刷新')}</Action><p role="status">{shown(error)}</p>{!Array.isArray(list) ? <p>{t('暂时无法读取技能，请稍后刷新。')}</p> : list.filter((s: any) => JSON.stringify(s).toLowerCase().includes(query.toLowerCase())).map((s: any, i: number) => <Card key={s.name ?? i} icon={s.id === 'computer-use' ? Monitor : undefined} title={s.name ?? s.title ?? 'Skill'} description={s.description}><span className="skill-state" data-state={s.id==='computer-use'?'session':'on'}>{t(s.id==='computer-use'?'按会话':'已启用')}</span><p>{s.source ?? s.path}</p>{s.error && <p role="alert">{s.error}</p>}</Card>)}</>; }
 /**
  * Knowledge sources keep the ids and commands the main process already binds
  * (#knowledge-files / -folder / -refresh / -add-url). The page is a toolbar,

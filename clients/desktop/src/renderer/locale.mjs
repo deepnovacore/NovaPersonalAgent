@@ -18,29 +18,20 @@ export function subscribeLanguage(listener) {
   return () => { listeners.delete(listener) }
 }
 
-let sources = null
-/**
- * A message that was translated before a language switch and kept as text (a save status,
- * say) is shown again in the current language. Text that is not a whole message from the
- * table (user content, composed sentences) comes back unchanged.
- */
-export function relocalize(text) {
-  if (typeof text !== 'string' || text === '') return text
-  if (Object.hasOwn(ENGLISH_MESSAGES, text)) return t(text)
-  sources ??= new Map(Object.entries(ENGLISH_MESSAGES).map(([source, english]) => [english, source]))
-  return sources.has(text) ? t(sources.get(text)) : text
-}
-
 /**
  * A message kept in state as its source and values rather than as translated text, so it
  * reads in whatever language is current when shown. Values may be messages too, or lists
  * of them; render with shown().
  */
-export function message(source, ...values) { return Object.freeze({source, values}) }
+const MESSAGE = Symbol('nova.message')
+/** A translatable message kept as data; render it with shown(). Typed `any` so it can live in string state. @returns {any} */
+export function message(source, ...values) { return Object.freeze({[MESSAGE]: true, source, values}) }
+export function isMessage(value) { return Boolean(value?.[MESSAGE]) }
+/** Text for display: messages are translated now; anything else (backend or user text) is shown as it is. */
 export function shown(value) {
   if (Array.isArray(value)) return value.map(shown).join(language === 'en' ? ', ' : '、')
-  if (value && typeof value === 'object' && typeof value.source === 'string') return t(value.source, ...value.values.map(shown))
-  return relocalize(value)
+  if (isMessage(value)) return t(value.source, ...value.values.map(shown))
+  return value == null ? '' : String(value)
 }
 
 /** Window titles are "page · product"; each part is translated on its own. */

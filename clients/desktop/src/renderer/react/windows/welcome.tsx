@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {ShieldCheck, Mic, Monitor, Accessibility, ExternalLink} from 'lucide-react'
-import {t} from '../../locale.mjs'
+import {t,message,shown} from '../../locale.mjs'
 import {startupMessage} from '../../startup-notice.mjs'
 import {OrbDragGesture} from '../../drag-gesture.mjs'
 import {CLIP_IDLE,CLIP_STAR} from '../pet-clips'
@@ -17,7 +17,7 @@ const permissions: any[] = [['microphone','麦克风','用于语音对话；不�
 const labels: any={granted:'已授权',denied:'未授权',restricted:'受系统限制',unknown:'暂时无法确认','not-determined':'尚未设置',unsupported:'当前系统不支持',not_required:'无需此系统授权'}
 export function PermissionCards({api, value, onChange}:any) {
  const [busy,setBusy]=useState(''),[error,setError]=useState('')
- const run=async(kind:string)=>{if(busy)return;setBusy(kind);setError('');try{const next=kind==='refresh'?await api.get():await api.permission(kind);onChange(next)}catch{setError(t('无法打开系统设置，请手动前往隐私与安全性。'))}finally{setBusy('')}}
+ const run=async(kind:string)=>{if(busy)return;setBusy(kind);setError('');try{const next=kind==='refresh'?await api.get():await api.permission(kind);onChange(next)}catch{setError(message('无法打开系统设置，请手动前往隐私与安全性。'))}finally{setBusy('')}}
  // Permission rows keep the shared icon tile + copy + status aside shape. The
  // settings window adds page-scoped polish in settings.css; the welcome flow
  // keeps its own welcome.css treatment for the same markup.
@@ -34,7 +34,7 @@ export function PermissionCards({api, value, onChange}:any) {
    <p className="permission-note">{t(['granted','not_required'].includes(value?.screen)&&['granted','not_required'].includes(value?.accessibility)?'系统权限已就绪。在 Build 中打开 Computer Use 即可使用，执行前仍会请求批准。':'授权后可在 Build 中使用电脑操作；默认使用主屏幕和当前对话模型。')}</p>
    <button type="button" className="permission-refresh" aria-busy={busy==='refresh'} disabled={!!busy} onClick={()=>void run('refresh')}>{t('重新检查权限')}</button>
   </div>
-  <p className="welcome-error" role="alert" hidden={!error}>{error}</p>
+  <p className="welcome-error" role="alert" hidden={!error}>{shown(error)}</p>
  </>
 }
 // The chest star lights at ~1.3 s and peaks at ~1.8 s; the screen fades from 1.4 s.

@@ -1,7 +1,7 @@
 import React,{useRef,useState} from 'react'
 import {Button,Tooltip} from '@radix-ui/themes'
 import {ExternalLink,Eye,Loader2,CheckCircle2,Bot,MessageSquare,GitPullRequest,FolderGit2,ChevronRight,Send} from 'lucide-react'
-import {t,currentLanguage} from '../../locale.mjs'
+import {t,currentLanguage,message,shown} from '../../locale.mjs'
 import {safeURL} from '../pages/shared'
 import {useOrch} from './context'
 import {COPY,FEISHU_MODES,TIER,type CardAction,type OrchCard} from './types'
@@ -39,7 +39,7 @@ export function OrchCardView({card}:{card:OrchCard}){
    else if(action==='run'&&result?.task_id)await openTask?.(result.task_id,result.worker_id)}
   catch(e){
    const message=errorText(e),code=Object.keys(FEISHU_ERROR).find(code=>message.includes(code))
-   setError(/revision/i.test(message)?t('卡片已更新，请查看最新内容后再操作。'):feishu&&code?t(FEISHU_ERROR[code]):message)
+   setError(/revision/i.test(message)?message('卡片已更新，请查看最新内容后再操作。'):feishu&&code?message(FEISHU_ERROR[code]):message)
   }
   finally{inFlight.current=false;setBusy(null)}
  }
@@ -73,7 +73,7 @@ export function OrchCardView({card}:{card:OrchCard}){
   {!feishu&&card.next_steps.length>0&&<ul className="orch-facts orch-next">{card.next_steps.map((step,i)=><li key={i}>{step}</li>)}</ul>}
   {!feishu&&s.observe_note&&<p className="orch-observe-note"><Eye size={14} aria-hidden="true"/>{s.observe_note}</p>}
   {!feishu&&card.steps_text&&<div className="orch-steps" role="region" aria-label={t(COPY.steps)}><pre>{card.steps_text}</pre></div>}
-  {error&&<p className="orch-inline-error" role="alert">{error}</p>}
+  {error&&<p className="orch-inline-error" role="alert">{shown(error)}</p>}
   <footer className="orch-card-actions">
    {!feishu&&s.disposition==='running'&&card.worker_id&&<Button variant="soft" size="2" onClick={()=>taskId&&openTask?void openTask(taskId,card.worker_id!):openWorker(card.worker_id!)}><Loader2 size={14} className="orch-spin" aria-hidden="true"/>{t(taskId?'正在执行 · 查看任务':'正在执行 · 查看智能体')}</Button>}
    {!feishu&&s.disposition==='done'&&<span className="orch-done"><CheckCircle2 size={14} aria-hidden="true"/>{t('已处理')}</span>}

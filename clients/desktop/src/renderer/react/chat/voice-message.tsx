@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Play,Square} from 'lucide-react'
-import {t} from '../../locale.mjs'
+import {t,message,shown} from '../../locale.mjs'
 import {ContextMenu,useContextMenu} from '../pages/shared'
 import {pcmPeaks,playPcm,type PcmPlayback} from '../pcm-player'
 
@@ -64,7 +64,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
  const stop=()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle');setProgress(0)}
  const play=async()=>{
   // Said where it was asked for, not under every bubble at once.
-  if(live){setNote(t('通话或听写进行中，暂时无法播放'));return}
+  if(live){setNote(message('通话或听写进行中，暂时无法播放'));return}
   stopLatest?.();stopLatest=stop
   const token=++generation.current
   const controller=request.current=new AbortController()
@@ -90,7 +90,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
  useEffect(()=>{if(live&&status!=='idle')stop()},[live])
  useEffect(()=>()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle')},[c.selectedId,key])
  useEffect(()=>{if(!note)return;const timer=setTimeout(()=>setNote(''),2500);return()=>clearTimeout(timer)},[note])
- const copy=async()=>{try{await navigator.clipboard.writeText(voice.script);setNote(t('已复制'))}catch{setNote(t('复制失败'))}}
+ const copy=async()=>{try{await navigator.clipboard.writeText(voice.script);setNote(message('已复制'))}catch{setNote(message('复制失败'))}}
  const open=(event:any)=>{if(event.defaultPrevented)return;menu.show(event)}
  const label=status==='idle'?t('播放语音'):status==='loading'?t('取消加载'):t('停止播放')
  const scriptId=`voice-script-${id.replace(/[^A-Za-z0-9_-]/gu,'-')}`
@@ -104,7 +104,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
    {!heard&&<span className="voice-unheard" role="img" aria-label={t('未听')}/>}
   </div>
   {error&&<p className="voice-error" role="alert">{error}</p>}
-  {note&&<p className="voice-hint" role="status">{note}</p>}
+  {note&&<p className="voice-hint" role="status">{shown(note)}</p>}
   {expanded&&<div className="voice-transcript"><p className="voice-script" id={scriptId}>{voice.script}</p>{children&&<div className="voice-original">{children}</div>}</div>}
   {footer}
   {menu.menu&&<ContextMenu menu={menu.menu} close={menu.close} origin={menu.origin} label={t('语音消息')} items={[

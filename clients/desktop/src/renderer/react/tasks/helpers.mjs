@@ -1,5 +1,5 @@
 // DOM-free task and schedule policies shared by the declarative React views.
-import {t,currentLanguage} from '../../locale.mjs'
+import {t,currentLanguage,message,shown} from '../../locale.mjs'
 export const TASK_PHASE_LABEL={queued:'已排队',running:'进行中',verifying:'验证中',waiting:'等待处理',started:'已开始',working:'进行中',completed:'已完成',cancelled:'已停止',failed:'失败',refused:'已拒绝',unknown:'待确认'}
 export const WAITING_LABEL={task_check_unavailable:'暂时无法验证任务结果，请稍后重试',correction_limit:'自动修正次数已用完，请决定是否继续',task_effect_unknown:'操作结果待确认，请核对后继续',uncertain_recovery:'恢复结果待确认，请核对已有操作',task_delivery_uncertain:'上次交付状态待确认',delivery_interrupted:'交付已中断，请决定是否继续',task_executor_unavailable:'执行器暂不可用',task_runtime_unavailable:'任务执行服务暂不可用',task_runtime_recovery_unavailable:'任务执行服务尚未恢复',task_session_recovery_unavailable:'执行器会话尚未恢复',task_work_recovery_unavailable:'执行状态尚未恢复',task_recovery_blocked:'任务恢复待处理',task_execution_rejected:'本次执行未获接收，请核对任务状态',task_execution_unconfirmed:'执行是否开始仍待确认',task_initial_pending:'正在确认任务启动',executor_admission_pending:'正在等待执行器接收',execution_route_required:'请选择任务的执行方式',user_reconciled:'已核对执行结果，可以继续任务'}
 export const taskWaitingLabel=reason=>reason?t(Object.hasOwn(WAITING_LABEL,reason)?WAITING_LABEL[reason]:'任务需要你处理'):''
@@ -85,7 +85,7 @@ export class ScheduleDraft{
  /** An existing rule whose calendar is untouched keeps its slots, so it saves without a future occurrence (a finished one-off rule). */
  get keepsRule(){return this.savedRule!==null&&this.savedRule===ruleKey(this.value.rule)}
  set(key,value){if(this.pending||this.busy)return false;this.value[key]=structuredClone(value);this.error='';if(key==='rule'){this.sequence++;this.next=null}this.onChange();return true}
- async preview(){const sequence=++this.sequence,rule=structuredClone(this.value.rule);this.next=null;this.onChange();try{const result=await this.command('schedules.preview',{rule});if(sequence===this.sequence){this.next=result.next_slot;this.previewKey=JSON.stringify(rule);this.error=this.next||this.keepsRule?'':t('请选择未来的执行时间。')}}catch(error){if(sequence===this.sequence)this.error=scheduleError(error)}finally{if(sequence===this.sequence)this.onChange()}}
+ async preview(){const sequence=++this.sequence,rule=structuredClone(this.value.rule);this.next=null;this.onChange();try{const result=await this.command('schedules.preview',{rule});if(sequence===this.sequence){this.next=result.next_slot;this.previewKey=JSON.stringify(rule);this.error=this.next||this.keepsRule?'':message('请选择未来的执行时间。')}}catch(error){if(sequence===this.sequence)this.error=scheduleError(error)}finally{if(sequence===this.sequence)this.onChange()}}
  async save(){
   if(this.busy)return null
   if(this.conflict)throw Error('stale_schedule')
@@ -97,7 +97,7 @@ export class ScheduleDraft{
   }
   this.busy=true;this.error='';this.onChange()
   try{const result=await this.command(this.pending.method,this.pending.params,{request_id:this.pending.request_id});this.pending=null;return result}
-  catch(error){this.error=scheduleError(error);const code=errorCode(error);if(['stale_schedule','invalid_params','schedule_in_past','context_not_authorized'].includes(code)){this.pending=null;this.conflict=code==='stale_schedule'}else{this.error=t('尚未确认保存结果，草稿已保留。重试会核对同一请求。');await this.command('schedules.list',{}).catch(()=>{})}throw error}
+  catch(error){this.error=scheduleError(error);const code=errorCode(error);if(['stale_schedule','invalid_params','schedule_in_past','context_not_authorized'].includes(code)){this.pending=null;this.conflict=code==='stale_schedule'}else{this.error=message('尚未确认保存结果，草稿已保留。重试会核对同一请求。');await this.command('schedules.list',{}).catch(()=>{})}throw error}
   finally{this.busy=false;this.onChange()}
  }
 }

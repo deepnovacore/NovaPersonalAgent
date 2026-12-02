@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { t, currentLanguage } from '../../locale.mjs'
+import { t, currentLanguage, shown } from '../../locale.mjs'
 import { scheduleError } from './helpers.mjs'
 export function ScheduleEditor({model,onSaved,onCancel,onReload,connected=true}:any) {
   const first=useRef<HTMLInputElement>(null),[acceptance,setAcceptance]=useState(model.value.acceptance.join('\n'))
@@ -23,7 +23,7 @@ export function ScheduleEditor({model,onSaved,onCancel,onReload,connected=true}:
     <div className="schedule-weekdays" role="group" aria-label={t('运行星期')} hidden={rule.kind!=='weekly'}>{['周一','周二','周三','周四','周五','周六','周日'].map((text,i)=><button key={i} type="button" data-day={i+1} disabled={locked} aria-pressed={rule.weekdays?.includes(i+1)??false} onClick={()=>{const current=model.value.rule,days=new Set<number>(current.weekdays??[]);days.has(i+1)?days.delete(i+1):days.add(i+1);setRule({...current,weekdays:[...days].sort((a,b)=>a-b)})}}>{t(text)}</button>)}</div>
     <p className="schedule-preview" aria-live="polite">{preview}</p>
     <details><summary>{t('完成标准与读取范围')}</summary>{label('完成标准（每行一条）',<textarea aria-label={t('完成标准（每行一条）')} rows={3} value={acceptance} disabled={locked} onChange={e=>{setAcceptance(e.target.value);model.set('acceptance',e.target.value.split('\n').map((s:string)=>s.trim()).filter(Boolean))}}/>)}<p className="schedule-muted">{t('只读取你勾选的数据；整理结果后，由你决定是否转为事项。')}</p><div className="schedule-scopes">{[['todos','待办'],['goals','目标'],['tasks','Agent 任务'],['memory','记忆'],['knowledge','已授权资料'],['search','联网搜索']].map(([id,text])=><label key={id}><input type="checkbox" aria-label={t(text)} checked={value.context[id]===true} disabled={locked} onChange={e=>model.set('context',{...value.context,[id]:e.target.checked})}/><span>{t(text)}</span></label>)}</div></details>
-    <p className="schedule-error" role="alert">{model.error}</p>
+    <p className="schedule-error" role="alert">{shown(model.error)}</p>
     <div className="schedule-actions"><button type="button" disabled={model.busy} onClick={onCancel}>{t('返回')}</button><button type="button" hidden={!model.conflict} disabled={model.busy||!connected} onClick={onReload}>{t('载入最新版本')}</button><button className="primary" type="submit" disabled={!connected||model.busy||model.conflict||!model.pending&&!model.next&&!model.keepsRule}>{t(model.busy?'正在保存…':model.pending?'重试确认保存':'保存定时任务')}</button></div>
   </form>
 }

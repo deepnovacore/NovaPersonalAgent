@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 import {cardIcons,Plug} from './icons';
 export type AnyRecord = Record<string, any>;
 export function Action({ children, action, disabled = false, ...props }: any) {
@@ -11,12 +11,12 @@ export function Action({ children, action, disabled = false, ...props }: any) {
         await action();
     }
     catch (e: any) {
-        setError(e?.message || t('操作未完成'));
+        setError(e?.message || message('操作未完成'));
     }
     finally {
         lock.current = false;
         setBusy(false);
-    } }}>{children}</Button>{error && <p role="alert">{error}</p>}</>;
+    } }}>{children}</Button>{error && <p role="alert">{shown(error)}</p>}</>;
 }
 export function Field({ label, value, onChange, type = 'text', options, icon:Icon, ...props }: any) {
     const inputProps = { ...props, 'aria-label': label, onChange: (e: any) => onChange(type === 'checkbox' ? e.target.checked : type === 'number' || type === 'range' ? Number(e.target.value) : e.target.value) };
@@ -42,7 +42,7 @@ export function useCommand(api: any, method = 'personalCommand', initial = 'stat
     }
     catch (e: any) {
         if (active.current)
-            setError(e.message || t('连接暂时不可用'));
+            setError(e.message || message('连接暂时不可用'));
         throw e;
     }
     finally {
@@ -51,5 +51,5 @@ export function useCommand(api: any, method = 'personalCommand', initial = 'stat
             setBusy(false);
     } }, [api, method, initial]);
     useEffect(() => { void command().catch(() => { }); }, [command]);
-    return { state, busy, error, command, setState };
+    return { state, busy, error: shown(error), command, setState };
 }

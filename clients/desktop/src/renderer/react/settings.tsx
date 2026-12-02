@@ -48,10 +48,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         setCategory(resolveCategory(focus)); };
     useEffect(() => { mounted.current = true; const off = api?.onChanged?.((view: any) => { applyFocus(view?.focusCategory); controller.syncView(view); }); void api?.get?.().then((view: any) => { if (!mounted.current)
         return; applyFocus(view?.focusCategory); controller.setView(view); }).catch(() => { if (mounted.current)
-        setStatus(t('读取设置失败')); }); const activity = () => bridge?.wakeWord?.activity?.(); document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity); return () => { mounted.current = false; off?.(); document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity); for (const input of Object.values(secretInputs.current))
+        setStatus(message('读取设置失败')); }); const activity = () => bridge?.wakeWord?.activity?.(); document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity); return () => { mounted.current = false; off?.(); document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity); for (const input of Object.values(secretInputs.current))
         if (input)
             input.value = ''; secretWrites.current = null; }; }, [api, controller, bridge]);
-    const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: string) => setNotes((n: any) => ({ ...n, [id]: value }));
+    const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: any) => setNotes((n: any) => ({ ...n, [id]: value }));
     // The preview tests what is on screen, including a key that was typed but not saved: undefined keeps the saved key, '' means it was cleared.
     const ttsPreviewDraft = () => { const draft: any = {}; for (const field of TTS_DRAFT_FIELDS) if (view[field] !== undefined) draft[field] = view[field]; const name = ttsSecretName(view.cascadedTtsProvider), typed = secretInputs.current[name]?.value?.trim(); if (typed) draft.key = typed; else if (secretClears[name]) draft.key = ''; return draft; };
     const ttsPreview = useVoicePreview(api, ttsPreviewDraft);
@@ -117,20 +117,20 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     } }
     async function maintain(action: () => Promise<any>, kind = 'settings') { if (maintenanceLock.current || controller.busy)
         return; maintenanceLock.current = true; setMaintenance(true); if (kind === 'workspace')
-        setWorkspaceNote(t('正在处理…')); try {
+        setWorkspaceNote(message('正在处理…')); try {
         const result = await action();
         if (kind === 'workspace') {
-            setWorkspaceNote(t(WORKSPACE_TEXT[result?.status] ?? '操作未完成'));
+            setWorkspaceNote(message(WORKSPACE_TEXT[result?.status] ?? '操作未完成'));
             if (result.view)
                 controller.syncView(result.view, { trackRestart: false });
         }
         else if (result) {
             controller.syncView(result, { trackRestart: false });
-            setStatus(t(result.operationStatus === 'busy' ? '另一项操作进行中，请稍后重试' : result.operationStatus === 'applied' ? '后台已重启' : kind === 'restore' ? result.settingsRecoveryAvailable === false && result.settingsApplyStatus === 'applied' ? '上次设置已恢复并生效；草稿尚未保存' : '恢复未完成，请重试' : kind === 'rescan' ? (result.operationStatus === 'recovery_pending' ? 'Codex 未刷新：请先恢复上次可用设置' : result.operationStatus == null ? 'Codex 刷新完成' : 'Codex 刷新未完成') : '操作已完成'));
+            setStatus(message(result.operationStatus === 'busy' ? '另一项操作进行中，请稍后重试' : result.operationStatus === 'applied' ? '后台已重启' : kind === 'restore' ? result.settingsRecoveryAvailable === false && result.settingsApplyStatus === 'applied' ? '上次设置已恢复并生效；草稿尚未保存' : '恢复未完成，请重试' : kind === 'rescan' ? (result.operationStatus === 'recovery_pending' ? 'Codex 未刷新：请先恢复上次可用设置' : result.operationStatus == null ? 'Codex 刷新完成' : 'Codex 刷新未完成') : '操作已完成'));
         }
     }
     catch {
-        kind === 'workspace' ? setWorkspaceNote(t('操作未完成')) : setStatus(t('操作未完成，请重试'));
+        kind === 'workspace' ? setWorkspaceNote(message('操作未完成')) : setStatus(message('操作未完成，请重试'));
     }
     finally {
         maintenanceLock.current = false;
@@ -157,7 +157,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 await personal('news.configure', { enabled: edit.enabled, explore: edit.explore, interests, expected_version: edit.version });
                 setNewsLocal((prior: any) => prior.interestEdit === edit ? { ...prior, interestEdit: undefined } : prior);
             }
-        } catch (error: any) { setCategory('diary'); setStatus(error?.message || t('保存失败')); return false; }
+        } catch (error: any) { setCategory('diary'); setStatus(error?.message || message('保存失败')); return false; }
         return true;
     };
     // Anything edited while that save ran is saved too before the window may close.
@@ -297,7 +297,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id === 'tts-preview')
             return <Button key={key} id={id} type="button" aria-busy={ttsPreview.state === 'loading'} aria-label={t(ttsPreview.state === 'idle' ? '试听' : '停止')} onClick={ttsPreview.toggle}>{t(ttsPreview.state === 'idle' ? '试听' : ttsPreview.state === 'loading' ? '合成中…' : '停止')}</Button>;
         if (id === 'tts-preview-status')
-            return <p key={key} id={id} className="hint" role="status" aria-live="polite" data-tone={ttsPreview.message ? 'warning' : undefined}>{ttsPreview.message}</p>;
+            return <p key={key} id={id} className="hint" role="status" aria-live="polite" data-tone={ttsPreview.message ? 'warning' : undefined}>{shown(ttsPreview.message)}</p>;
         const p: any = { key };
         const names: any = { class: 'className', for: 'htmlFor', tabindex: 'tabIndex', maxlength: 'maxLength', autocomplete: 'autoComplete', spellcheck: 'spellCheck', 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', viewbox: 'viewBox' };
         for (const [k, v] of Object.entries(props)) {
@@ -425,7 +425,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             if (id === 'integratedModel')
                 return createElement('select', p, ...integratedModels.map(v => <option key={v.value} value={v.value}>{v.label}</option>));
         }
-        const actions: any = { 'coding-executor-configure': () => { setCategory('capabilities'); setExecutorPane('coding'); }, 'wake-word-retry': () => bridge?.wakeWord?.retry?.(), 'codex-rescan': () => maintain(() => api.rescanCodex(), 'rescan'), 'projects-repair': async () => { const results = await Promise.all(['state', 'managed', 'workspace'].map(root => api.repairProjects(root))); setStatus(t(results.every(r => r?.status === 'ok') ? 'Projects 目录权限已修复' : '部分 Projects 目录无法修复，请检查路径是否存在')); }, 'workspace-open-current': () => maintain(() => api.openCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-current': () => maintain(() => api.clearCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-all': () => maintain(() => api.clearAllManagedWorkspaces(), 'workspace'), 'workspace-retry-recovery': () => maintain(async () => { const v = await api.retryBackend(); return { view: v, status: v?.managedWorkspaces?.recoveryStatus === 'idle' ? 'recovered' : 'recovery_failed' }; }, 'workspace') };
+        const actions: any = { 'coding-executor-configure': () => { setCategory('capabilities'); setExecutorPane('coding'); }, 'wake-word-retry': () => bridge?.wakeWord?.retry?.(), 'codex-rescan': () => maintain(() => api.rescanCodex(), 'rescan'), 'projects-repair': async () => { const results = await Promise.all(['state', 'managed', 'workspace'].map(root => api.repairProjects(root))); setStatus(message(results.every(r => r?.status === 'ok') ? 'Projects 目录权限已修复' : '部分 Projects 目录无法修复，请检查路径是否存在')); }, 'workspace-open-current': () => maintain(() => api.openCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-current': () => maintain(() => api.clearCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-all': () => maintain(() => api.clearAllManagedWorkspaces(), 'workspace'), 'workspace-retry-recovery': () => maintain(async () => { const v = await api.retryBackend(); return { view: v, status: v?.managedWorkspaces?.recoveryStatus === 'idle' ? 'recovered' : 'recovery_failed' }; }, 'workspace') };
         if (id.startsWith('voice-preset-') && ['import', 'export'].includes(id.slice(13)))
             actions[id] = async () => { const action = id.slice(13); try {
                 const r = await api.voicePreset(action, action === 'export' ? controller.snapshot().view : undefined);
@@ -436,27 +436,27 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 if (r.patch)
                     endpointPatch(r.patch);
                 const hosts = [...new Set(SELF_HOSTED_STAGES.filter(({ endpoint }: any) => r.patch?.[endpoint]).map(({ endpoint }: any) => new URL(r.patch[endpoint]).host))];
-                setNote('voice-preset-status', t(action === 'import' ? '预设已导入，请保存。' : '语音预设已导出（不含密钥）。') + (hosts.length ? ' → ' + hosts.join(', ') : ''));
+                setNote('voice-preset-status', message('{0}{1}', message(action === 'import' ? '预设已导入，请保存。' : '语音预设已导出（不含密钥）。'), hosts.length ? ' → ' + hosts.join(', ') : ''));
             }
             catch {
-                setNote('voice-preset-status', t('预设操作失败：请检查 JSON 版本、地址和模型；至少选择一个支持的完整阶段。'));
+                setNote('voice-preset-status', message('预设操作失败：请检查 JSON 版本、地址和模型；至少选择一个支持的完整阶段。'));
             } };
         if (id.startsWith('probe-') && !id.startsWith('probe-status-'))
-            actions[id] = async () => { const provider = id.slice(6); setNote('probe-status-' + provider, t('正在检查服务…')); try {
+            actions[id] = async () => { const provider = id.slice(6); setNote('probe-status-' + provider, message('正在检查服务…')); try {
                 const r = await api.nativeVoiceCapabilities(provider);
                 if (provider === 'personaplex')
                     setNativeVoices((v: any) => ({ ...v, [r.endpoint]: r.voices }));
-                setNote('probe-status-' + provider, t('服务已就绪'));
+                setNote('probe-status-' + provider, message('服务已就绪'));
             }
             catch {
-                setNote('probe-status-' + provider, t('无法确认服务能力，请先保存设置，并检查服务地址、连接和密钥。'));
+                setNote('probe-status-' + provider, message('无法确认服务能力，请先保存设置，并检查服务地址、连接和密钥。'));
             } };
         if (actions[id]) {
             const disabled = id === 'workspace-clear-all' ? buttons.workspaceDisabled : ['workspace-open-current', 'workspace-clear-current'].includes(id) ? buttons.currentDisabled : id === 'workspace-retry-recovery' ? buttons.recoveryDisabled  : snapshot.busy || maintenance;
             return <Action {...p} disabled={disabled} action={actions[id]}>{id === 'codex-rescan' ? <RefreshCw size={15} aria-hidden="true"/> : children.map(renderNode)}</Action>;
         }
         if (Object.hasOwn(text, id))
-            return createElement(tag, p, text[id]);
+            return createElement(tag, p, shown(text[id]));
         if (tag === 'main' && category === 'experience') {
             const experienceSection = <section className="setting-section experience-section" id="experience-section" key="experience-section">
                 <h2>{t('体验码')}</h2>
