@@ -1,10 +1,10 @@
-<!-- Keep in sync with README.zh-CN.md -->
+<!-- Keep in sync with README.en.md -->
 
 <div align="center">
 
 <img src="assets/brand/npa-header.svg" alt="Nova Personal Agent — Understands you. Interacts in real time." width="100%">
 
-<a href="README.md"><ins>English</ins></a> | <a href="README.zh-CN.md"><ins>简体中文</ins></a>
+<a href="README.md"><ins>简体中文</ins></a> | <a href="README.en.md"><ins>English</ins></a>
 
 [![CI](https://github.com/deepnovacore/NovaPersonalAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/deepnovacore/NovaPersonalAgent/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-GPL-blue.svg)](LICENSE)
@@ -13,185 +13,186 @@
 [![Android](https://img.shields.io/badge/Android-arm64%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)<br>
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](package.json)
 [![NPM](https://img.shields.io/npm/d18m/nova-personal-agent?logo=npm&label=NPM)](https://npm-stat.com/charts.html?package=nova-personal-agent)
-[![Website](https://img.shields.io/badge/Website-Project-222222?logo=github)](https://deepnovacore.github.io/NovaPersonalAgent/)
-[![YouTube](https://img.shields.io/badge/YouTube-Video-FF0000?logo=youtube&logoColor=white)](https://youtu.be/3qyZupBgOEs)
+[![Website](https://img.shields.io/badge/Website-项目主页-222222?logo=github)](https://deepnovacore.github.io/NovaPersonalAgent/)
+[![YouTube](https://img.shields.io/badge/YouTube-宣传片-FF0000?logo=youtube&logoColor=white)](https://youtu.be/YHziCK_cKbQ)
 
-**NearSide App: possibly the first fully on-device Personal Agent on a phone — and perhaps the most capable local Personal Agent on iOS.**
 
-Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (talks while it works), and personal over time (timeline & long-term memory). No cloud computer or remote sandbox required, with optional cross-device handoff.
+**NearSide APP：这可能是第一个纯手机本地闭环的 Personal Agent，也可能是 iOS 上最硬核的本地 Personal Agent。**
 
-**[Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Documentation](docs/en/README.md) · [Product film](https://youtu.be/3qyZupBgOEs)**
+本地优先（全能力端侧支持）、能打电话（实时语音对话）、边干活边聊（前后脑架构）、越聊越懂你（时间线抽取、长期记忆）。无需云电脑或远程沙箱，支持设备接力。
 
-[Quickstart](#3-quickstart) · [Highlights](#1-highlights) · [Gallery](#2-gallery) · [iOS (TestFlight)](https://testflight.apple.com/join/eQrtvXYJ) | [Android](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) | [macOS](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg)
+**[官网](https://deepnovacore.github.io/NovaPersonalAgent/) · [文档](docs/zh-CN/README.md) · [宣传片](https://youtu.be/YHziCK_cKbQ)**
+
+[快速开始](#3-快速开始) · [核心特性](#1-核心特性) · [画廊](#2-gallery) · [iOS（TestFlight）](https://testflight.apple.com/join/eQrtvXYJ) | [Android](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) | [macOS](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg)
 
 </div>
 
+<img src="assets/brand/teaser-zh.webp" alt="NearSide：纯手机本地闭环的 Personal Agent" width="100%">
 
-| Capability | NearSide · iOS | NearSide · Android | NPA · PC | Phone AI apps | Cloud agents |
+| 能力 | NearSide · iOS | NearSide · Android | NPA · 电脑 | 手机 AI App | 云 Agent |
 |---|---|---|---|---|---|
-| **On-device LLM** | ✅ Native Apple MLX: Qwen3.5, MiniCPM-V (offline vision) | ✅ Native llama.cpp: Qwen3.5, MiniCPM-V, Gemma (offline vision) | ✅ Local stack on Mac (Docker) | ☁️ Mostly flagship cloud models (some local-only apps run on device) | ☁️ Flagship cloud models with higher reasoning ceiling |
-| **Offline voice call** | ✅ 100% on-device ASR + LLM + TTS (SenseVoice + MLX + Kokoro), barge-in ready in airplane mode | ✅ Same fully offline pipeline | ✅ Local Mac ASR + LLM + TTS | ☁️ Polished realtime voice, online only | ⚠️ Mostly text & async tasks; rarely voice calls |
-| **Linux in your phone** | ✅ Embedded Alpine (iSH) with `/workspace` & Python — runs shell, builds pages & PDFs locally | ✅ Embedded PRoot Linux sandbox | ✅ Native shell & coding agents | ☁️ Some offer cloud code interpreters, no local Linux | ☁️ High-compute cloud containers / VMs (online) |
-| **Browser-use** | ✅ Persistent WKWebView: keeps your logins on device, live PiP, hands sensitive steps back to you | ✅ Native persistent WebView with human takeover | ✅ Native computer use | ☁️ Mostly web search & page summaries | ☁️ Cloud browser automation (isolated sessions, no local logins) |
-| **Drive the phone** | 🔗 **Native to iOS:** Share Extension, App Intents, Shortcuts & Action Button | ✅ **Native to Android:** Accessibility + self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ✅ Supervised mobile use | 🔗 Some integrate with Shortcuts & system entrypoints | ☁️ Cloud-hosted (needs a cloud phone or local bridge) |
-| **Memory and profile** | ✅ 100% on-device with local memory extraction; every entry cited, editable & forgettable | ✅ Same local memory engine | ✅ Stored on your own Host | ☁️ Long-term memory widely supported, stored in the cloud | ☁️ Persistent cloud memory & workspaces |
-| **Photos and vision** | ✅ On-device Apple Vision tagging + local VLM reading; zero pixels leave your phone | ✅ On-device VLM vision | ✅ VLM (local or cloud) | ☁️ Strong camera & vision quality, uploaded to cloud | ☁️ Cloud vision on uploaded files & images |
-| **Connectors & MCP** | ✅ Amap, web search, GitHub, Notion, Feishu, Calendar, Weather + custom remote MCP | ✅ Same connectors & remote MCP (Amap, web search, GitHub, Notion, Feishu, Calendar, Weather) | ✅ Local folders, Apple Mail/Calendar, Feishu, Google (Composio), standard MCP | ✅ Very rich ecosystem (broad official plugins, connectors & remote MCP) | ✅ Very rich ecosystem (broad native SaaS & MCP integrations) |
+| **端侧大模型** | ✅ 原生 Apple MLX：Qwen3.5、MiniCPM-V（支持离线读图） | ✅ 原生 llama.cpp：Qwen3.5、MiniCPM-V、Gemma（支持离线读图） | ✅ Mac 本机推理栈（Docker） | ☁️ 主流以云端旗舰模型为主（部分本地工具支持端侧推理） | ☁️ 云端旗舰大模型，推理上限更高 |
+| **离线通话** | ✅ 全端侧 ASR + LLM + TTS，原生前后脑，边聊边干活；随时打断，飞行模式可用 | ✅ 同套全离线语音管线 | ✅ Mac 本机 ASR + LLM + TTS | ☁️ 实时语音体验成熟，需联网 | ⚠️ 偏文字与异步任务，少见语音通话 |
+| **本地 Agent Loop** | ✅ 完整 Agent Loop 跑在本机：内置 Alpine Linux（iSH）+ Python，本地写代码、跑脚本、出网页/PDF | ✅ 内置 PRoot Linux 沙箱 | ✅ 本机 Shell + 编码 Agent | ☁️ 部分提供云端代码解释器，无本机 Linux | ☁️ 高算力云端容器 / 虚拟机（资源更强，需联网） |
+| **Browser-Use** | ✅ 持久化 WKWebView：本机登录态不丢，画中画实时可见，登录/支付/提交交你接管 | ✅ 原生持久化 WebView，同样支持人工接管 | ✅ 原生桌面操控 | ☁️ 以联网搜索与页面摘要为主 | ☁️ 云端浏览器自动化（独立会话，不含本机登录态） |
+| **操控手机** | 🔗 **顺应 iOS**：分享、快捷指令、操作按钮直达 | ✅ **顺应 Android**：无障碍服务 + 自 ADB 虚拟屏受监督 GUI-use；AI 代接电话 🧪 | ✅ 受监督的跨端手机操控 | 🔗 部分支持快捷指令与系统入口 | ☁️ 运行在云端（需云手机或桥接端） |
+| **长期记忆与画像** | ✅ 100% 留在本机，端侧自动沉淀记忆；每条带出处、可编辑、可一键遗忘 | ✅ 同套本地记忆引擎 | ✅ 留存在你的 Host 本机 | ☁️ 主流均支持长期记忆，数据存云端 | ☁️ 云端持久化记忆与工作区 |
+| **连接器与 MCP** | ✅ 高德地图、联网搜索、GitHub、Notion、飞书、日历、天气，支持自定义远程 MCP | ✅ 同套连接器与远程 MCP（高德、搜索、GitHub、Notion、飞书、日历、天气） | ✅ 本地文件夹、Apple 邮件/日历、飞书、Google（Composio）、标准 MCP | ✅ 生态非常丰富（大量官方插件、连接器与远程 MCP） | ✅ 生态非常丰富（原生集成大量 SaaS 与 MCP 服务） |
 
 
 ## News
 
-- **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide: native on-device runtime for mobile.** A standalone iPhone Space with embedded Alpine Linux (Python included), a persistent browser with picture-in-picture, fully offline voice calls (SenseVoice + MLX + Kokoro), three on-device models that read images offline, local memory extraction, and Apple Vision photo insight. Android runs the same runtime via PRoot, llama.cpp, and accessibility-driven GUI use. [Release notes](docs/releases/v1.1.0.md).
-- **2026-11 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **Talks while it works, understands you over time, stays on your devices:** Space / Host / Client with end-to-end encrypted sync, a unified iOS and Android companion, a rebuilt Workbench, and specialist executors (coding, computer use, supervised mobile use). [Release notes](docs/releases/v1.0.0.md).
-- **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **Always-on voice assistant with dual brains:** responsive frontend conversation and background agent execution, with live steering.
+- **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide：手机端原生实现。** iPhone 独立 Space 原生内置 Alpine Linux（含 Python）、带画中画的持久化浏览器、全离线语音通话（SenseVoice + MLX + Kokoro）、三款可离线读图的端侧模型、端侧记忆抽取与 Apple Vision 相册洞察；Android 同步通过 PRoot、llama.cpp 与无障碍虚拟屏跑通同套端侧运行时。[发布说明](docs/releases/v1.1.0.md)。
+- **2026-11-19 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **端侧原生闭环，边干活边聊天，越聊越懂你：** 支持单设备多空间、手机电脑互联、手机原生任务执行、重写 Workbench、加入更多执行器（coding、computer-use、mobile-use）。[发布说明](docs/releases/v1.0.0.md)。
+- **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **常驻语音助手，前后双脑协作：** 前台持续对话，后台 Agent 执行，途中随时补充需求。
 
-## 1. Highlights
+## 1. 核心特性
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.en.dark.svg">
-  <img src="assets/architecture/nova-overview.en.light.svg" alt="Nova architecture: devices, Space, conversation, task coordination and specialist executors" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.zh-CN.dark.svg">
+  <img src="assets/architecture/nova-overview.zh-CN.light.svg" alt="Nova 架构：设备、Space、对话、任务协调与专长执行器" width="100%">
 </picture>
 
-Your context shapes the conversation; the front brain talks with you in real time while the back brain executes in the background. Nova speaks up only when it matters.
+你的上下文驱动对话，前脑负责实时陪你聊，后脑在后台默默把活干完。Nova 主动但克制，只在真正值得开口时提醒你。
 
-- **Proactive, never pushy.** Surfaces what deserves attention and saves replies to Drafts — it never sends without you.
-- **Auditable personal memory.** A source-backed Timeline, Profile, and Diary grow as you talk; every memory is traceable, editable, and forgettable.
-- **Voice-first, dual-brain.** Full-duplex voice interaction with live steering: keep talking while background work runs.
-- **Local-first across phone and desktop.** Run completely standalone on mobile (NearSide), or host your Space on a desktop/headless Host synced over an end-to-end encrypted relay (self-hosted or auto-configured via Tailscale). Mac also supports a one-command Docker local voice stack for ASR, LLM, and TTS ([guide](docs/en/deployment/mac-local-voice.md)).
+- **主动而克制。** 识别真正重要的信号并主动开口，邮件与回复只落草稿箱，绝不越权代发。
+- **可审计的长期记忆。** 时间线、个人画像与日记随对话持续生长；每条记忆自带原文出处，随时可查、可改、可一键遗忘。
+- **全双工语音优先。** 前后双脑解耦：边打电话聊天、边在后台推进复杂任务，途中随时插话改需求。
+- **真正的本地优先。** 手机端（NearSide）即可独立完成运行时闭环；需要更重算力时，可将 Space 托管在自己的桌面或无头 Host 上，经端到端加密 Relay（自托管或 Tailscale 自动配置）跨端同步。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
 
 
 ## 2. Gallery
 
-<a href="assets/gallery/launch/en/poster.webp"><img src="assets/gallery/launch/en/poster.webp" alt="NearSide on iPhone: meet a companion, chat with tools, browse for you, offline call, profile with sources, artifacts, schedules, timeline, diary and your models" width="100%"></a>
+<a href="assets/gallery/launch/zh/poster.webp"><img src="assets/gallery/launch/zh/poster.webp" alt="手机上的 NearSide：定制伙伴、边聊边干活、替你上网、离线通话、有出处的画像、作品、定时任务、时间线、日记和你的模型" width="100%"></a>
 
-**Desktop (NPA):**
+**桌面端（NPA）：**
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova searching a video and liking it on a Mac" width="100%"></a><br><b>Works your computer</b><br><sub>Searches and likes a video in plain view — stop anytime.</sub></td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="An answer with citations from the Timeline" width="100%"></a><br><b>Source-backed memory</b><br><sub>Answers cite your Timeline directly; edit or forget anytime.</sub></td>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="A reply saved to Drafts and not sent" width="100%"></a><br><b>Drafts, never sends</b><br><sub>Replies land in Drafts — sending is always your call.</sub></td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova 在 Mac 上搜索视频并点赞" width="100%"></a><br><b>操作你的电脑</b><br><sub>搜索视频并点赞，全程可见、随时接管。</sub></td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="带 Timeline 出处的回答" width="100%"></a><br><b>有出处的长期记忆</b><br><sub>回答直接关联时间线证据，可溯源、可遗忘。</sub></td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="回复存入草稿箱，未发送" width="100%"></a><br><b>只起草，不替你发</b><br><sub>邮件回复落进草稿箱，发不发由你拍板。</sub></td>
   </tr>
 </table>
 
-## 3. Quickstart
 
-### 3.1 Install and run
+## 3. 快速开始
 
-**v1.1.0 downloads** — [Release notes and SHA-256 checksums](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0) · [All releases](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
+### 3.1 安装与启动
 
-| Platform | Download |
+**v1.1.0 下载** — [发布说明与 SHA-256 校验文件](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0) · [全部版本](https://github.com/deepnovacore/NovaPersonalAgent/releases/latest)
+
+| 平台 | 下载 |
 | --- | --- |
-| macOS · Apple Silicon (arm64) | [DMG (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg) |
-| Windows · x64 | [EXE (unsigned)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-windows-x64.exe) |
-| Linux · x64 (Ubuntu 22.04+) | [AppImage](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.AppImage) · [deb](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.deb) (unsigned) |
+| macOS · Apple Silicon（arm64） | [DMG（未签名）](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-macos-arm64.dmg) |
+| Windows · x64 | [EXE（未签名）](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-windows-x64.exe) |
+| Linux · x64（Ubuntu 22.04+） | [AppImage](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.AppImage) · [deb](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-linux-x64.deb)（未签名） |
 | iOS 17+ · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
 | Android · arm64 · NearSide | [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0/nova-personal-agent-1.1.0-android-arm64.apk) |
 
-**On mobile:** Join the iOS TestFlight (or install the Android APK), create a standalone Space, and pick your brain — download the zero-key on-device pack, or connect ChatGPT, OpenRouter, or your own API key. Android GUI automation walks you through enabling Accessibility and in-app helper pairing.
+**手机端上手：** 加入 TestFlight（iOS）或安装 APK（Android），新建独立 Space 后选一个大脑即可开聊——支持零配置端侧模型包，或直接接入 ChatGPT、OpenRouter 与你自己的 API Key。Android 如需开启 GUI 手机操控，按应用内引导打开无障碍服务并完成配对即可。
 
-**Or install the desktop CLI via npm** (1.1.0; Node.js 22.13+ · command `npa`; `novapersonal` also works):
+**桌面端 CLI（npm 安装）**（1.1.0，需要 Node.js 22.13+；主命令 `npa`，`novapersonal` 兼容保留）：
 
 ```bash
+# 全局安装
 npm install --global nova-personal-agent@latest
-# open the shipped app; configure a provider to enable voice
+# 启动客户端；语音功能需在设置中配置服务商
 npa
-# open the settings panel in the app
+# 打开设置面板
 npa config
-# list the keys your voice pipeline needs; --online tests them
+# 查看当前语音管线需要哪些密钥；加 --online 在线验证
 npa doctor
 ```
 
-For desktop coding tasks, install and sign in to your preferred coding agent (Codex by default — only needed when using the Codex backend).
+如需运行桌面端编码任务，请提前安装并登录所选编码 Agent（默认 Codex；仅在使用 Codex 后端时需要安装）。
 
-**Upgrading & data directory:** Quit Nova and rerun the install command; settings and data carry over. Fresh installs store data in `~/.nova-personal-agent`; an existing `~/.nova-audio-agent` continues to work, with optional migration via `npa migrate-data [--dry-run]` ([details](docs/en/configuration.md#local-data-location)). Pin a specific release with `nova-personal-agent@1.1.0`. State files are versioned, so back up and run `npa reset-state` before downgrading.
+**跨设备 Space：** 手机与电脑默认各自独立运行，无需中继。如需多端接力，可在桌面或无头服务器启动 Host，其他设备经端到端加密 Relay（自托管或 Tailscale 自动配置，仅转发密文）接入。详见 [Space 指南](docs/zh-CN/space-host-client.md) 与 [Relay 说明](relay/README.md)。
 
-**Multi-device Space:** Phone and desktop run standalone out of the box, no relay required. To hand off across devices, run a desktop or headless Host and pair other devices through an end-to-end encrypted relay (self-hosted or auto-configured over Tailscale; ciphertext only). See the [Space guide](docs/en/space-host-client.md) and [relay docs](relay/README.md).
+### 3.2 从源码开发
 
-### 3.2 Develop from source
-
-**Desktop & Runtime (from source):**
+**桌面端与 Runtime（源码运行）：**
 
 ```bash
 git clone https://github.com/deepnovacore/NovaPersonalAgent.git nova-personal-agent
 cd nova-personal-agent
 npm ci && cp .env.example .env
+# 在 .env 中填入 DASHSCOPE_API_KEY
 ```
 
-Grab a [DashScope](https://platform.qianwenai.com) API key and set `DASHSCOPE_API_KEY` — one key powers voice, memory, and web search out of the box (search defaults to Bailian until you add a [Tavily](https://docs.tavily.com) `TAVILY_API_KEY`).
+获取 [DashScope](https://platform.qianwenai.com) API Key 并填入 `DASHSCOPE_API_KEY`——这一把 Key 即可跑通语音、记忆与联网搜索（默认走百炼搜索，配置 [Tavily](https://docs.tavily.com) 的 `TAVILY_API_KEY` 后可切换至 Tavily）。
 
+启动桌面应用：
 ```bash
 npm run start:client
-# Open Workbench for this launch, overriding the saved startup preference
+# 本次直接打开 Workbench，覆盖已保存的启动偏好
 npm run start:workbench
-# Build, diagnose or run the local demos
+# 构建、诊断或运行本地演示
 npm run build --workspace @nova-personal-agent/runtime
 node runtime/dist/src/cli.js diagnose --json
 node runtime/dist/src/cli.js demo all
 ```
 
-The desktop client includes microphone, audio, settings, and external MCP controls.
+桌面客户端内置麦克风、音频、设置与外部 MCP 面板。
 
-**NearSide for iPhone (from source):**
+**iPhone 版 NearSide（源码编译）：**
 
 ```bash
 git clone https://github.com/deepnovacore/NovaPersonalAgent.git
 cd NovaPersonalAgent
-xcodebuild -downloadComponent MetalToolchain        # MLX needs the Metal toolchain
-export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # keep build outputs on internal storage
+xcodebuild -downloadComponent MetalToolchain        # MLX 需要 Metal 工具链
+export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # 构建产物放在本机内置存储
 python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
 cd clients/flutter && flutter pub get
-open ios/Runner.xcworkspace                         # set your team, pass NOVA_LINUX_ROOT, run on an iOS 17+ device
+open ios/Runner.xcworkspace                         # 选你的 team，传入 NOVA_LINUX_ROOT，装到 iOS 17+ 真机
 ```
 
-Building the iSH runtime requires Meson, Ninja, `ld.lld`, and libarchive ([details](clients/flutter/tool/linux/ios/README.md)). TestFlight Release archives use `tool/ios/archive_testflight.sh`. See [mobile docs](docs/en/iphone.md) for signing, Android builds, and device tests.
+编译 iSH 运行时需要预先准备 Meson、Ninja、`ld.lld` 与 libarchive（[详情](clients/flutter/tool/linux/ios/README.md)）。TestFlight 发布归档脚本位于 `tool/ios/archive_testflight.sh`。真机签名、Android 构建与测试流程见[移动端文档](docs/zh-CN/iphone.md)。
 
-### 3.3 Support matrix
+### 3.3 支持矩阵
 
-| Platform | Desktop app (Host or standalone) | Headless server | Mobile Client |
+| 平台 | 桌面应用（Host 或独立） | 无头服务 | 手机 Client |
 |---|---|---|---|
-| macOS arm64 | ✅ Native echo cancellation | ✅ From source | Pairs to a Host via relay, or runs standalone |
-| Windows x64 | ✅ | ❌ | Pairs to a Host via relay, or runs standalone |
-| Ubuntu 22.04+ x64 | ✅ | ✅ npm package | Pairs to a Host via relay, or runs standalone |
+| macOS arm64 | ✅ 原生回声消除 | ✅ 源码运行 | 通过 relay 配对 Host，或独立运行 |
+| Windows x64 | ✅ | ❌ | 通过 relay 配对 Host，或独立运行 |
+| Ubuntu 22.04+ x64 | ✅ | ✅ npm 包 | 通过 relay 配对 Host，或独立运行 |
 
-| Layer | Providers |
+| 层 | 可选服务 |
 |---|---|
-| Integrated voice | Qwen realtime, OpenAI realtime, Gemini Live, StepFun (preview) |
-| Cascaded ASR / TTS | Volcengine Speech, Gemini, self-hosted (reference: Whisper / Breeze); [Mac local stack (Docker)](docs/en/deployment/mac-local-voice.md) |
-| Cascaded LLM | DeepSeek, Qwen / DashScope, Volcengine Ark, OpenAI, Gemini, self-hosted |
-| Vision | Qwen-VL family, Doubao Seed |
-| Coding agent | Codex, OpenCode, CodeBuddy, Pi, DeepSeek Harness |
-| Sources | Local folders, Google via Composio, Apple Mail and Calendar (macOS), Feishu |
+| 集成语音 | Qwen realtime、OpenAI realtime、Gemini Live、StepFun（预览） |
+| 级联 ASR / TTS | 火山语音、Gemini、自托管（参考实现：Whisper / Breeze）；[Mac 本地推理栈（Docker）](docs/zh-CN/deployment/mac-local-voice.md) |
+| 级联 LLM | DeepSeek、Qwen / DashScope、火山方舟、OpenAI、Gemini、自托管 |
+| 视觉 | Qwen-VL 系列、Doubao Seed |
+| 编码 Agent | Codex、OpenCode、CodeBuddy、Pi、DeepSeek Harness |
+| 数据源 | 本地文件夹、Google（经 Composio）、Apple 邮件与日历（macOS）、飞书 |
 
-Models, credentials and per-provider limits: [support matrix](docs/en/support-matrix.md).
+各模型、凭据与服务商限制见[支持矩阵](docs/zh-CN/support-matrix.md)。
 
-## 4. Documentation
+## 4. 文档
 
-| Read this | For |
+| 读这篇 | 目的 |
 |---|---|
-| [Documentation home](docs/en/README.md) | The full documentation map |
-| [Getting started](docs/en/getting-started.md) | Install, credentials and running from source |
-| [Space / Host / Client](docs/en/space-host-client.md) · [Relay](relay/README.md) · [NearSide mobile](docs/en/iphone.md) | Pairing devices and running a Host |
-| [Workbench](docs/en/workbench.md) · [Tasks](docs/en/tasks.md) · [Personal memory](docs/en/personal-memory.md) | The main window, delegated work and memory controls |
-| [Executors](docs/en/executors/overview.md) · [Coding agents](docs/en/executors/coding.md) · [Sources and connectors](docs/en/sources-and-connectors.md) | What Nova can do and what it may read |
-| [Support matrix](docs/en/support-matrix.md) · [Settings](docs/en/settings.md) | Providers, models and configuration |
-| [Architecture](docs/en/architecture.md) · [Security and privacy](docs/en/security.md) · [Glossary](docs/en/glossary.md) | How Nova works and what it guarantees |
-| [When should a voice agent speak?](docs/en/blog/2026-08-proactive-voice-agent-design-space.md) | Voice interaction design |
+| [文档首页](docs/zh-CN/README.md) | 完整文档地图 |
+| [上手指南](docs/zh-CN/getting-started.md) | 安装、凭据配置与源码运行 |
+| [Space / Host / Client](docs/zh-CN/space-host-client.md) · [Relay](relay/README.md) · [NearSide 手机端](docs/zh-CN/iphone.md) | 设备配对与 Host 部署 |
+| [Workbench](docs/zh-CN/workbench.md) · [任务](docs/zh-CN/tasks.md) · [个人记忆](docs/zh-CN/personal-memory.md) | 主窗口、交办的任务与记忆管理 |
+| [执行器](docs/zh-CN/executors/overview.md) · [编码 Agent](docs/zh-CN/executors/coding.md) · [资料来源与连接器](docs/zh-CN/sources-and-connectors.md) | Nova 能做什么、能读取哪些资料 |
+| [支持矩阵](docs/zh-CN/support-matrix.md) · [设置](docs/zh-CN/settings.md) | 服务商、模型与配置 |
+| [架构](docs/zh-CN/architecture.md) · [安全与隐私](docs/zh-CN/security.md) · [术语表](docs/zh-CN/glossary.md) | 工作原理与系统保证 |
+| [语音助手什么时候该开口？](docs/zh-CN/blog/2026-08-proactive-voice-agent-design-space.md) | 语音交互设计 |
 
-## 5. Contribution
+## 5. 贡献
 
 ```bash
 npm ci && npm run check && npm run build && npm test
 ```
 
-Live integrations are credential- and hardware-dependent and never substitute for the
-deterministic tests. Security reports: [SECURITY.md](SECURITY.md); contribution rules and
-invariants: [CONTRIBUTING.md](CONTRIBUTING.md).
+安全问题见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## 6. License
+## 6. 许可证
 
-Copyright 2026 DeepNovaCore, [GNU GPL v3 or later](LICENSE).
+版权所有 2026 DeepNovaCore，[GNU GPL v3 或更高版本](LICENSE)。
 
-## 7. Acknowledgements
+## 7. 致谢
 
-Nova builds on open-source work including OpenMinis (GPL-3.0) and Mika (Apache-2.0). See [LICENSES](LICENSES) for third-party notices.
+Nova 建立在多个开源项目之上，包括 OpenMinis（GPL-3.0）与 Mika（Apache-2.0）。第三方声明见 [LICENSES](LICENSES)。
