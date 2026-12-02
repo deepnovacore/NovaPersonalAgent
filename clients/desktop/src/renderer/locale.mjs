@@ -18,7 +18,25 @@ export function subscribeLanguage(listener) {
   return () => { listeners.delete(listener) }
 }
 
-let following = false
+let sources = null
+/**
+ * A message that was translated before a language switch and kept as text (a save status,
+ * say) is shown again in the current language. Text that is not a whole message from the
+ * table (user content, composed sentences) comes back unchanged.
+ */
+export function relocalize(text) {
+  if (typeof text !== 'string' || text === '') return text
+  if (Object.hasOwn(ENGLISH_MESSAGES, text)) return t(text)
+  sources ??= new Map(Object.entries(ENGLISH_MESSAGES).map(([source, english]) => [english, source]))
+  return sources.has(text) ? t(sources.get(text)) : text
+}
+
+/** Window titles are "page · product"; each part is translated on its own. */
+export function translateTitle(source) {
+  return String(source).split(' · ').map(part => t(part)).join(' · ')
+}
+
+const followed = new WeakSet()
 /**
  * Keeps this renderer in the language main last saved, switching in place: no reload,
  * so drafts, unsaved edits and the window's presentation stay as they are. Besides the
@@ -26,10 +44,17 @@ let following = false
  * window that missed the push (its preload not listening yet, say) still catches up.
  */
 export function followInterfaceLanguage(target = bridge(), win = globalThis.window) {
-  if (following || typeof target?.onLanguageChanged !== 'function') return
-  following = true
-  const ask = () => { void Promise.resolve(target.interfaceLanguage?.()).then(value => { if (value === 'en' || value === 'zh-CN') setLanguage(value) }, () => {}) }
-  target.onLanguageChanged(setLanguage)
+  if (typeof target?.onLanguageChanged !== 'function' || followed.has(target)) return
+  followed.add(target)
+  // Only the newest word counts: a push, or a later question, outdates any answer still in flight.
+  let latest = 0
+  const ask = () => {
+    const asked = ++latest
+    void Promise.resolve(target.interfaceLanguage?.()).then(value => {
+      if (asked === latest && (value === 'en' || value === 'zh-CN')) setLanguage(value)
+    }, () => {})
+  }
+  target.onLanguageChanged(value => { latest += 1; setLanguage(value) })
   win?.addEventListener?.('focus', ask)
   ask()
 }

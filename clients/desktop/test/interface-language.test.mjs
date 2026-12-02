@@ -98,6 +98,29 @@ test('a renderer follows pushed changes and catches up on start and on focus', a
   assert.equal(SETTINGS_CATEGORIES[0].label, '通用')
 })
 
+test('an answer to an earlier question never overrides a newer push', async () => {
+  setLanguage('zh-CN')
+  const pushed = [], answers = []
+  const target = {
+    interfaceLanguage: () => new Promise(resolve => answers.push(resolve)),
+    onLanguageChanged: callback => { pushed.push(callback); return () => {} },
+  }
+  const focus = new EventEmitter()
+  followInterfaceLanguage(target, {addEventListener: (name, listener) => focus.on(name, listener)})
+  // The start-up question is still in flight when the user's save is pushed.
+  assert.equal(answers.length, 1)
+  pushed[0]('en')
+  answers[0]('zh-CN')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(currentLanguage(), 'en')
+  // Two focus questions: only the later answer may apply, whichever arrives last.
+  focus.emit('focus'); focus.emit('focus')
+  answers[2]('en'); answers[1]('zh-CN')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(currentLanguage(), 'en')
+  setLanguage('zh-CN')
+})
+
 test('no renderer module translates a string at load time, where a language switch could not reach it', async () => {
   const ts = createRequire(import.meta.url)('typescript')
   const root = new URL('../src/renderer/', import.meta.url)

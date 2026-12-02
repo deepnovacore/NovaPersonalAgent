@@ -52,8 +52,8 @@ const cleanups = []
 const track = value => {if(typeof value === 'function')cleanups.push(value);return value}
 const listen = (target, name, handler) => { target.addEventListener(name, handler); cleanups.push(() => target.removeEventListener(name, handler)) }
 let disposed = false
-// The orb's status lines are composed here, not in React: recompose them after a language switch.
-track(subscribeLanguage(() => render()))
+// The orb's status lines and tooltips are composed here, not in React: recompose them after a language switch.
+track(subscribeLanguage(() => { updateResultButton(); updateSleepTitle(); render() }))
 let wakeTimer = null
 let caption = {text:'', role:''}
 let bubbleLayout = null
@@ -74,6 +74,11 @@ let welcomeFlow = null
 let savedNarrationMode = 'smart'
 let bubbleMode = 'milestones'
 let pendingNarrationMode = null
+let wakeSnapshot = null
+function updateSleepTitle() {
+ if (wakeSnapshot === null) return
+ ui.set({sleepTitle:wakeSnapshot?.status === 'ready' && !axes.muted ? t("休眠（Ctrl+L）；点击或说“你好星核 / Hi Nova”唤醒") : t("休眠；唤醒词不可用时请点击恢复")})
+}
 function updateResultButton() {
  const tasks = taskBanner?.state()
  ui.set({resultVisible:retainedResults.size > 0 || !!tasks?.tasks.length,
@@ -633,7 +638,8 @@ function applyWakeState(value) {
   if (!wasSleeping && axes.wakeState === 'sleeping') axes.hovered = false
   taskBanner.setSuspended(axes.wakeState === 'sleeping')
   if (axes.wakeState === 'sleeping') void progressBubbles.clear()
-  ui.set({sleepTitle:value?.status === 'ready' && !axes.muted ? t("休眠（Ctrl+L）；点击或说“你好星核 / Hi Nova”唤醒") : t("休眠；唤醒词不可用时请点击恢复")})
+  wakeSnapshot = value ?? {}
+  updateSleepTitle()
   if (value?.state === 'blocked') {
     axes.muted = true
   }

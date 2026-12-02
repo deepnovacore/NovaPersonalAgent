@@ -72,3 +72,18 @@ test('committed approval waits through inert and modal blockers and acknowledges
  f.engine.dispose();host.querySelector('article')!.setAttribute('data-approval-id','c');await settle();assert.equal(commands.length,2,'disposed engine releases its observer');
  }finally{f.engine.dispose();f.dom.window.close()}
 })
+test('orb tooltips composed before a language switch are recomposed in the new language',async()=>{
+ const {setLanguage}=await import('../src/renderer/locale.mjs')
+ const f=fixture()
+ try{
+  await settle()
+  f.listeners.get('wake')?.({status:'ready',state:'active'})
+  await settle()
+  assert.equal(f.ui.get().sleepTitle,'休眠（Ctrl+L）；点击或说“你好星核 / Hi Nova”唤醒')
+  setLanguage('en')
+  assert.equal(f.ui.get().sleepTitle,'Sleep (Ctrl+L); click or say "你好星核 / Hi Nova" to wake')
+  assert.equal(f.ui.get().resultTitle,'View task result')
+  setLanguage('zh-CN')
+  assert.equal(f.ui.get().resultTitle,'查看任务结果')
+ }finally{setLanguage('zh-CN');f.engine.dispose();f.dom.window.close()}
+})
