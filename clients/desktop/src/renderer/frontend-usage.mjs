@@ -1,6 +1,6 @@
 import {t} from './locale.mjs'
-const services = {realtime:t("实时语音"),llm:t("文本模型"),asr:t("语音识别"),tts:t("语音合成"),embedding:t("向量化"),agent:t("外部 Agent")}
-const fields = {inputTokens:t("输入词元"),outputTokens:t("输出词元"),inputTextTokens:t("输入文本"),inputAudioTokens:t("输入音频"),outputTextTokens:t("输出文本"),outputAudioTokens:t("输出音频"),cachedTokens:t("缓存命中"),reasoningTokens:t("推理词元"),characters:t("计费字符")}
+const services = {get realtime() { return t("实时语音") },get llm() { return t("文本模型") },get asr() { return t("语音识别") },get tts() { return t("语音合成") },get embedding() { return t("向量化") },get agent() { return t("外部 Agent") }}
+const fields = {get inputTokens() { return t("输入词元") },get outputTokens() { return t("输出词元") },get inputTextTokens() { return t("输入文本") },get inputAudioTokens() { return t("输入音频") },get outputTextTokens() { return t("输出文本") },get outputAudioTokens() { return t("输出音频") },get cachedTokens() { return t("缓存命中") },get reasoningTokens() { return t("推理词元") },get characters() { return t("计费字符") }}
 const money = (value,symbol='¥') => value > 0 && value < 0.0001 ? `< ${symbol}0.0001` : `${symbol}${value.toFixed(4)}`
 const CURRENCY_SYMBOLS = {CNY: '¥', USD: '$'}
 /**
@@ -26,7 +26,7 @@ export function formatUsageCount(value) {
   const amount = Number(value)
   return Number.isFinite(amount) ? amount.toLocaleString('zh-CN') : '0'
 }
-export const usageFeatureLabels={conversation:t("对话"),voice:t("语音对话"),profile:t("画像生成"),timeline:t("时间线生成"),context:t("上下文生成"),digest:t("摘要与简报"),embedding:t("向量化"),recall:t("记忆检索"),memory:t("记忆处理"),compression:t("上下文压缩"),verification:t("任务验收"),proactivity:t("主动建议"),news:t("新闻筛选"),understanding:t("个人理解"),scheduled:t("定时任务"),source_processing:t("资料处理 Agent"),vision:t("视觉理解"),agent:t("外部 Agent"),other:t("未分类"),legacy:t("历史未分类")}
+export const usageFeatureLabels={get conversation() { return t("对话") },get voice() { return t("语音对话") },get profile() { return t("画像生成") },get timeline() { return t("时间线生成") },get context() { return t("上下文生成") },get digest() { return t("摘要与简报") },get embedding() { return t("向量化") },get recall() { return t("记忆检索") },get memory() { return t("记忆处理") },get compression() { return t("上下文压缩") },get verification() { return t("任务验收") },get proactivity() { return t("主动建议") },get news() { return t("新闻筛选") },get understanding() { return t("个人理解") },get scheduled() { return t("定时任务") },get source_processing() { return t("资料处理 Agent") },get vision() { return t("视觉理解") },get agent() { return t("外部 Agent") },get other() { return t("未分类") },get legacy() { return t("历史未分类") }}
 export function usageCostText(view) {
  const costs=[]
  if(view.costCny>0||((view.estimatedCostReports??view.pricedReports??0)>0&&!(view.reportedCostReports>0)))costs.push(money(view.costCny??0))

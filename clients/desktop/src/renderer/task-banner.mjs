@@ -9,7 +9,7 @@ export const taskBackendLabel = task => task.backend_id === undefined ? null : B
 const RUNNING = new Set(['started', 'working'])
 const AUTO_HIDE = new Set(['completed', 'cancelled'])
 const PHASES = new Set([...RUNNING, ...AUTO_HIDE, 'failed', 'refused', 'unknown'])
-const STATUS = {started: t("已开始"), working: t("进行中"), completed: t("已完成"), cancelled: t("已停止"), failed: t("执行失败"), refused: t("未执行"), unknown: t("结果待确认")}
+const STATUS = {get started() { return t("已开始") }, get working() { return t("进行中") }, get completed() { return t("已完成") }, get cancelled() { return t("已停止") }, get failed() { return t("执行失败") }, get refused() { return t("未执行") }, get unknown() { return t("结果待确认") }}
 
 export function parseTaskSnapshot(frame) {
   if (!frame || frame.type !== EXECUTOR_TASKS || !Number.isSafeInteger(frame.revision) || frame.revision < 0

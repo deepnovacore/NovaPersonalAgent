@@ -4,27 +4,27 @@ import {t} from './locale.mjs'
 // never as markup attributes: the section tags themselves carry contract-pinned
 // text that additive attributes would disturb.
 export const SETTINGS_CATEGORIES = Object.freeze([
-  Object.freeze({id: 'general', label: t("通用"), sections: Object.freeze([
+  Object.freeze({id: 'general', get label() { return t("通用") }, sections: Object.freeze([
     'language-section', 'startup-view-section', 'wake-word-section', 'notifications-section',
     'intent-section', 'proactivity-section', 'display-section',
   ])}),
   // Shown only when this build ships experience Spaces (see react/settings.tsx).
-  Object.freeze({id: 'experience', label: t('体验码'), sections: Object.freeze([])}),
-  Object.freeze({id: 'diary', label: t('简报'), sections: Object.freeze(['diary-section'])}),
-  Object.freeze({id: 'themes', label: t("主题"), sections: Object.freeze(['visor-section','orb-skin-section'])}),
-  Object.freeze({id: 'usage', label: t("用量"), sections: Object.freeze(['frontend-usage-section'])}),
-  Object.freeze({id: 'secrets', label: t("API 密钥"), sections: Object.freeze(['chatgpt-settings','secrets'])}),
-  Object.freeze({id: 'models', label: t("模型"), sections: Object.freeze(['models-section','pipeline'])}),
-  Object.freeze({id: 'skills', label: t('技能'), sections: Object.freeze(['skills-section'])}),
+  Object.freeze({id: 'experience', get label() { return t('体验码') }, sections: Object.freeze([])}),
+  Object.freeze({id: 'diary', get label() { return t('简报') }, sections: Object.freeze(['diary-section'])}),
+  Object.freeze({id: 'themes', get label() { return t("主题") }, sections: Object.freeze(['visor-section','orb-skin-section'])}),
+  Object.freeze({id: 'usage', get label() { return t("用量") }, sections: Object.freeze(['frontend-usage-section'])}),
+  Object.freeze({id: 'secrets', get label() { return t("API 密钥") }, sections: Object.freeze(['chatgpt-settings','secrets'])}),
+  Object.freeze({id: 'models', get label() { return t("模型") }, sections: Object.freeze(['models-section','pipeline'])}),
+  Object.freeze({id: 'skills', get label() { return t('技能') }, sections: Object.freeze(['skills-section'])}),
   // 执行器 owns the vision and coding sub-tabs; the coding page keeps the executor
   // configuration and workspace cards, so both sections belong to this category.
-  Object.freeze({id: 'capabilities', label: t("执行器"), sections: Object.freeze(['capabilities-section','codex-projects'])}),
-  Object.freeze({id: 'mcp', label: t("MCP"), sections: Object.freeze(['mcp-section'])}),
-  Object.freeze({id: 'connectors', label: t("连接器"), sections: Object.freeze(['im-section','connections-section'])}),
-  Object.freeze({id: 'space', label: t("设备"), sections: Object.freeze([])}),
-  Object.freeze({id: 'permissions', label: t("权限"), sections: Object.freeze(['desktop-permissions-section','codex-approval-section'])}),
-  Object.freeze({id: 'privacy', label: t("隐私与数据"), sections: Object.freeze(['privacy-section'])}),
-  Object.freeze({id: 'knowledge', label: t("知识库"), sections: Object.freeze(['knowledge-section'])}),
+  Object.freeze({id: 'capabilities', get label() { return t("执行器") }, sections: Object.freeze(['capabilities-section','codex-projects'])}),
+  Object.freeze({id: 'mcp', get label() { return t("MCP") }, sections: Object.freeze(['mcp-section'])}),
+  Object.freeze({id: 'connectors', get label() { return t("连接器") }, sections: Object.freeze(['im-section','connections-section'])}),
+  Object.freeze({id: 'space', get label() { return t("设备") }, sections: Object.freeze([])}),
+  Object.freeze({id: 'permissions', get label() { return t("权限") }, sections: Object.freeze(['desktop-permissions-section','codex-approval-section'])}),
+  Object.freeze({id: 'privacy', get label() { return t("隐私与数据") }, sections: Object.freeze(['privacy-section'])}),
+  Object.freeze({id: 'knowledge', get label() { return t("知识库") }, sections: Object.freeze(['knowledge-section'])}),
 ])
 
 /** Old deep links keep working after the settings categories were split. */

@@ -5,12 +5,12 @@ import {t} from './locale.mjs'
 // translated: renaming an executor in the UI alone would desync it from the
 // runtime and the docs.
 const CHANNEL_LABELS = Object.freeze({
-  conversation: t("对话"),
+  get conversation() { return t("对话") },
   watch: 'Watch',
   guard: 'Guard',
   codex: 'Codex',
-  search: t("搜索"),
-  mcp__nova_knowledge: t("知识库"),
+  get search() { return t("搜索") },
+  get mcp__nova_knowledge() { return t("知识库") },
 })
 const MCP_PREFIX = /^mcp__/
 /** A dynamic external server's manifest display_name is the bare server name. */

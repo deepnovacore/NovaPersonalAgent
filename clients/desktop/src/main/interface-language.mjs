@@ -1,7 +1,7 @@
-// Renderers read the interface language once, when their preload runs, and the launch
-// argument a window was created with never changes. A saved language therefore reaches
-// an open window as `nova:language:changed`: its preload keeps the value in the tab's
-// session storage and reloads, and the next load reads it from there.
+// Renderers apply the interface language in place (see followInterfaceLanguage in
+// renderer/locale.mjs): main pushes `nova:language:changed` to every open window, and each
+// window also asks `nova:language:get` on start and on focus. The launch argument only
+// seeds a window's first render.
 
 export const LANGUAGE_CHANGED_CHANNEL = 'nova:language:changed'
 
@@ -12,7 +12,7 @@ export function languageArgument(language) {
 }
 
 /**
- * Applies `language` to main and tells every live renderer to reload in it when it differs
+ * Applies `language` to main and tells every live renderer to switch to it when it differs
  * from the language main is using. Returns whether anything changed; a repeat is a no-op.
  */
 export function syncInterfaceLanguage({language, current, setLanguage, contents = [], onChanged = () => {}}) {

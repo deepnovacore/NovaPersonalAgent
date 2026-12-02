@@ -1,18 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron')
-// The launch argument is fixed for the life of the window, so a saved language change is
-// kept in this tab's session storage across the reload it triggers.
-function interfaceLanguage() {
-  try {
-    const saved = globalThis.sessionStorage?.getItem('nova-language')
-    if (saved === 'en' || saved === 'zh-CN') return saved
-  } catch { /* storage unavailable: the launch argument decides */ }
-  return process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN'
+// The language the window was launched in; later saved changes arrive through
+// onLanguageChanged and are applied in place by the renderer, never by reloading.
+const launchLanguage = process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN'
+const languageBridge = {
+  interfaceLanguage: () => ipcRenderer.invoke('nova:language:get'),
+  onLanguageChanged: callback => {
+    const listener = (_event, value) => { if (value === 'en' || value === 'zh-CN') callback(value) }
+    ipcRenderer.on('nova:language:changed', listener)
+    return () => ipcRenderer.removeListener('nova:language:changed', listener)
+  },
 }
-ipcRenderer.on('nova:language:changed', (_event, value) => {
-  if (value !== 'en' && value !== 'zh-CN') return
-  try { globalThis.sessionStorage.setItem('nova-language', value) } catch { return }
-  globalThis.location.reload()
-})
 
 let lastVisorState = null
 
@@ -82,7 +79,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('nova:computer-overlay:stop-request', listener)
     },
   }),
-  language: interfaceLanguage(),
+  language: launchLanguage,
+  ...languageBridge,
   wakeWord: Object.freeze({
     sleep: () => ipcRenderer.send('nova:wake-word:sleep'),
     wake: () => ipcRenderer.send('nova:wake-word:wake'),

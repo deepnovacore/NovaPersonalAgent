@@ -1,13 +1,24 @@
-import React,{Component,useEffect,useState,type ReactNode} from 'react'
+import React,{Component,cloneElement,isValidElement,useEffect,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {Theme,Button,Callout} from '@radix-ui/themes'
 import {TriangleAlert,RotateCcw} from 'lucide-react'
-import {currentLanguage} from '../locale.mjs'
+import {currentLanguage,followInterfaceLanguage,subscribeLanguage} from '../locale.mjs'
 
+// The entry trees are static elements, so re-rendering this component alone would let React
+// reuse them untouched. Fresh copies (same type, key and props) make every component below
+// render again with the new strings while keeping its state, refs and DOM.
+function refreshed(node:ReactNode):ReactNode{
+ if(Array.isArray(node))return node.map(refreshed)
+ if(!isValidElement(node))return node
+ const props=node.props as {children?:ReactNode}
+ return props.children===undefined?cloneElement(node):cloneElement(node,undefined,refreshed(props.children))
+}
 export function DesktopTheme({children,transparent=false}:{children:ReactNode,transparent?:boolean}){
- useEffect(()=>{document.documentElement.lang=currentLanguage()},[])
+ const language=useSyncExternalStore(subscribeLanguage,currentLanguage)
+ useEffect(()=>{followInterfaceLanguage()},[])
+ useEffect(()=>{document.documentElement.lang=language},[language])
  const [dark,setDark]=useState(()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches??false)
  useEffect(()=>{const query=globalThis.matchMedia?.('(prefers-color-scheme: dark)');if(!query)return;const update=()=>setDark(query.matches);query.addEventListener('change',update);return()=>query.removeEventListener('change',update)},[])
- return <Theme appearance={dark?'dark':'light'} accentColor="blue" grayColor="slate" radius="large" scaling="95%" hasBackground={!transparent} className={transparent?'nova-theme nova-transparent':'nova-theme'}>{children}</Theme>
+ return <Theme appearance={dark?'dark':'light'} accentColor="blue" grayColor="slate" radius="large" scaling="95%" hasBackground={!transparent} className={transparent?'nova-theme nova-transparent':'nova-theme'}>{refreshed(children)}</Theme>
 }
 export class ErrorBoundary extends Component<{children:ReactNode},{error:Error|null}>{
  state={error:null as Error|null}

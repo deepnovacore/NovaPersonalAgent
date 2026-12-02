@@ -72,7 +72,7 @@ catch {
  */
 export function KnowledgePanel({ api, view }: any) {
     const enabled = view.capabilities?.runtime?.modules?.knowledge?.enabled === true;
-    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState(t('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<string | null>(null), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
     const epoch = useRef(0), lock = useRef(false);
     // Capture the new configuration before the toolbar can dispatch its first request.
     useLayoutEffect(() => {
@@ -134,7 +134,7 @@ export function KnowledgePanel({ api, view }: any) {
             <input id="knowledge-url" type="url" maxLength={2048} aria-label={t('公开网页 URL')} placeholder={t('粘贴网页链接')} value={url} disabled={!enabled || busy} onChange={(event: any) => setUrl(event.target.value)}/>
             <Action id="knowledge-add-url" className="knowledge-action" disabled={!enabled || busy || !url.trim()} action={async () => { if (await run({ action: 'url', url })) setUrl(''); }}>{t('导入网页')}</Action>
         </div>
-        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{note}</p>
+        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{note ?? t('点击刷新查看知识库。')}</p>
         {sources.length ? <ul id="knowledge-sources">
             {sources.map((source: any) => {
                 const status = source.status === 'ready' ? 'ready' : source.status === 'failed' ? 'failed' : 'unknown';

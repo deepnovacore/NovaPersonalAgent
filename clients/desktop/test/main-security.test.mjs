@@ -85,6 +85,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:experience:send',
     'nova:knowledge:action',
     'nova:language:changed',
+    'nova:language:get',
     'nova:local-models:command',
     'nova:local-models:event',
     'nova:memory-board:clear',

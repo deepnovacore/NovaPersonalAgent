@@ -687,8 +687,7 @@ async function loadMemoryBoardExport() {
 function publishSettingsApplyStatus(status) {
   settingsApplyStatus = status
   sendToSettings('nova:settings:changed', settingsView())
-  // Every save, rollback or recovery ends on a settled status. Deferred so the settings
-  // window that asked hears its reply first: it is one of the renderers that reload.
+  // Every save, rollback or recovery ends on a settled status; renderers then switch in place.
   if (!['saving', 'refreshing', 'restarting'].includes(status)) setTimeout(applySavedInterfaceLanguage)
 }
 
@@ -1041,9 +1040,7 @@ async function applyDesktopSettings(payload, restart = false) {
 
 /** A saved language reaches main, the tray and every open renderer without restarting the app. */
 function applySavedInterfaceLanguage() {
-  const windows = [mainWindow, boardWindow, setupWindow, ...(visor?.windows() ?? []), ...(computerOverlay?.windows() ?? [])]
-  // A settings window closing on the back of this save is not reloaded under its close guard.
-  if (!settingsGuard.asking) windows.push(settingsWindow)
+  const windows = [mainWindow, boardWindow, setupWindow, settingsWindow, ...(visor?.windows() ?? []), ...(computerOverlay?.windows() ?? [])]
   syncInterfaceLanguage({
     language: currentSettings.language, current: currentLanguage, setLanguage,
     contents: windows.filter(window => window && !window.isDestroyed()).map(window => window.webContents),
@@ -2533,6 +2530,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     }
     return applyDesktopSettings(payload, restart)
   })
+  // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
+  ipcMain.handle('nova:language:get', () => currentLanguage())
   installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadSpaceHostRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
