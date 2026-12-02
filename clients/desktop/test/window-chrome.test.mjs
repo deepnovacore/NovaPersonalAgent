@@ -86,7 +86,7 @@ for(const platform of ['darwin','linux'])test(`${platform} preload keeps pointer
   process:{platform,argv:[]},
   require:name=>{
    assert.equal(name,'electron')
-   return {contextBridge:{exposeInMainWorld:(_name,value)=>{api=value}},ipcRenderer:{send:(...args)=>calls.push(args)}}
+   return {contextBridge:{exposeInMainWorld:(_name,value)=>{api=value}},ipcRenderer:{send:(...args)=>calls.push(args),on(){}}}
   },
  })
  assert.equal(api.windowDrag.native,false)

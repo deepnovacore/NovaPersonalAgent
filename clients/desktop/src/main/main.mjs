@@ -19,6 +19,7 @@ import {updateTrayUnread, resetTrayUnreadForBackend, trayClickAction} from './tr
 import {createSystemNotifier} from './system-notifier.mjs'
 import {createFeishuSetupOwner} from './feishu-setup.mjs'
 import {setLanguage, currentLanguage, preferredLanguage, t} from '../renderer/locale.mjs'
+import {languageArgument, syncInterfaceLanguage} from './interface-language.mjs'
 import {createBackendControl, classifyBackendFailure, configWarnings, startupErrors, createBackendDiagnosticCollector, createBackendSupervisor} from './backend-supervisor.mjs'
 import {codingBackendStatus, codingBlockedByCodex} from './coding-settings.mjs'
 import {ensureBuiltInSkills, listSkills} from './skills-dir.mjs'
@@ -686,6 +687,9 @@ async function loadMemoryBoardExport() {
 function publishSettingsApplyStatus(status) {
   settingsApplyStatus = status
   sendToSettings('nova:settings:changed', settingsView())
+  // Every save, rollback or recovery ends on a settled status. Deferred so the settings
+  // window that asked hears its reply first: it is one of the renderers that reload.
+  if (!['saving', 'refreshing', 'restarting'].includes(status)) setTimeout(applySavedInterfaceLanguage)
 }
 
 // One writer for the whole process, so overlapping panel changes queue instead
@@ -781,7 +785,7 @@ function wait(ms, schedule = setTimeout) {
 }
 
 function localizedWindowOptions(options) {
-  return {...options, ...(options.title ? {title: t(options.title)} : {}), webPreferences: {...options.webPreferences, additionalArguments: [`--nova-language=${currentLanguage()}`]}}
+  return {...options, ...(options.title ? {title: t(options.title)} : {}), webPreferences: {...options.webPreferences, additionalArguments: [languageArgument(currentLanguage())]}}
 }
 
 async function createWindow(launchId) {
@@ -1035,6 +1039,18 @@ async function applyDesktopSettings(payload, restart = false) {
   return {...settingsView(), ...applied}
 }
 
+/** A saved language reaches main, the tray and every open renderer without restarting the app. */
+function applySavedInterfaceLanguage() {
+  const windows = [mainWindow, boardWindow, setupWindow, ...(visor?.windows() ?? []), ...(computerOverlay?.windows() ?? [])]
+  // A settings window closing on the back of this save is not reloaded under its close guard.
+  if (!settingsGuard.asking) windows.push(settingsWindow)
+  syncInterfaceLanguage({
+    language: currentSettings.language, current: currentLanguage, setLanguage,
+    contents: windows.filter(window => window && !window.isDestroyed()).map(window => window.webContents),
+    onChanged: () => tray?.setContextMenu(trayMenu()),
+  })
+}
+
 function visorUsage() {
   const usage = frontendUsage.snapshot()
   return {requests:usage.requests,costCny:usage.costCny,costUsd:usage.costUsd,reportedCostReports:usage.reportedCostReports,estimatedCostReports:usage.estimatedCostReports,pricedReports:usage.pricedReports,
@@ -1177,14 +1193,18 @@ const systemNotifier = createSystemNotifier({
   log: message => console.warn(`[nova-personal-agent-desktop] ${message}`),
 })
 
-function createTray() {
-  const next = new Tray(trayImage())
-  next.setToolTip(DESKTOP_PRODUCT_NAME)
-  next.setContextMenu(Menu.buildFromTemplate([
+function trayMenu() {
+  return Menu.buildFromTemplate([
     ...[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([mode,label]) => ({label:t(label),click:()=>requestPresentation(mode)})),
     { type: 'separator' },
     { label: t("退出"), click: () => app.quit() },
-  ]))
+  ])
+}
+
+function createTray() {
+  const next = new Tray(trayImage())
+  next.setToolTip(DESKTOP_PRODUCT_NAME)
+  next.setContextMenu(trayMenu())
   next.on('click', () => {
     const action = trayClickAction(backendStatus.state === 'connected' ? trayUnread : 0, Boolean(mainWindow?.isVisible()))
     if (action === 'hide') hideOrb()
