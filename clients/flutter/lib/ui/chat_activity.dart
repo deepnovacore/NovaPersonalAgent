@@ -105,10 +105,42 @@ class _ChatActivityState extends State<ChatActivity>
       style: TextStyle(color: Nova.secondary, fontSize: 13),
     );
     final animate = !MediaQuery.disableAnimationsOf(context);
+    void toggle() => setState(() => expanded = !expanded);
+    // While a reply streams the list stays pinned to its end, so the header
+    // can scroll out of reach; the open panel carries its own fold key.
     final details = expanded && widget.details != null
         ? Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: widget.details,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                widget.details!,
+                GestureDetector(
+                  key: const ValueKey('chat-activity-fold'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: toggle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.chevronUp,
+                          size: 12,
+                          color: Nova.tertiary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          widget.language == 'zh' ? '收起' : 'Hide',
+                          style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           )
         : const SizedBox(width: 0);
     return Align(
@@ -134,9 +166,7 @@ class _ChatActivityState extends State<ChatActivity>
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: widget.details == null
-                    ? null
-                    : () => setState(() => expanded = !expanded),
+                onTap: widget.details == null ? null : toggle,
                 child: Tooltip(
                   message: widget.language == 'zh'
                       ? (expanded ? '收起执行过程' : '查看执行过程')
