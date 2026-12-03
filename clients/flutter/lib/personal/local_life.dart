@@ -102,6 +102,20 @@ class FileLifePersistence implements LifePersistence {
     }
   }
 
+  /// The same atomic replacement, synchronously (the sync engine's saves).
+  void writeSync(String value) {
+    final temporary = File('$_pendingPath.sync');
+    file.parent.createSync(recursive: true);
+    final handle = temporary.openSync(mode: FileMode.write);
+    try {
+      handle.writeStringSync(value);
+      handle.flushSync();
+    } finally {
+      handle.closeSync();
+    }
+    temporary.renameSync(file.path);
+  }
+
   @protected
   Future<void> replacePending(File temporary) async {
     await temporary.rename(file.path);

@@ -1,0 +1,205 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ledger/ledger.dart';
+import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/hub_client.dart';
+import 'package:nova_mobile/sync/space_sync.dart';
+
+// Against a real relay: NOVA_TEST_HUB=http://127.0.0.1:<port>, started with
+// relay/scripts/serve-dev.mjs (open chain-Space creation). Skipped otherwise.
+
+class _MemoryBindings implements BindingStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String? value) async =>
+      value == null ? values.remove(key) : values[key] = value;
+}
+
+Map<String, dynamic> _put(String entry, String text) => {
+  'entry': entry,
+  'kind': 'fact',
+  'origin': 'stated',
+  'content': {'text': text},
+  'evidence': <dynamic>[],
+};
+
+Map<String, dynamic> _todo(String title) => {
+  'request': 'req-$title',
+  'input': {'op': 'create', 'kind': 'todo', 'title': title},
+};
+
+class _Device {
+  _Device(this.name)
+    : dir = Directory.systemTemp.createTempSync('nova-sync-$name-');
+  final String name;
+  final Directory dir;
+  final bindings = _MemoryBindings();
+  Ledger? ledger;
+  SpaceSync? sync;
+
+  Future<Ledger> open() async {
+    final l = Ledger(
+      FileLifePersistence(File('${dir.path}/ledger-v1.json')),
+      space: name,
+      syncSetup: sync,
+    );
+    await l.open();
+    expect(l.available, isTrue, reason: '$name ledger');
+    return ledger = l;
+  }
+
+  Future<void> reopen() async {
+    await ledger?.close();
+    await open();
+  }
+
+  List<String> texts() => [
+    for (final e in ledger!.entries.values)
+      ((e as Map)['content'] as Map)['text'] as String,
+  ]..sort();
+
+  List<String> todos() => [
+    for (final t in (ledger!.life['todos'] as List))
+      (t as Map)['title'] as String,
+  ]..sort();
+}
+
+void main() {
+  final hub = Platform.environment['NOVA_TEST_HUB'];
+
+  test(
+    'create, invite, admit, join with merge, remove and recover over a real hub',
+    () async {
+      final a = _Device('a'), b = _Device('b');
+      // A has local data before turning sync on: it becomes the genesis.
+      await a.open();
+      await a.ledger!.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e1', 'tea'),
+      );
+      await a.ledger!.append(
+        type: 'life.apply',
+        by: 'user',
+        body: _todo('milk'),
+      );
+      final (syncA, code) = await SpaceSync.create(
+        localSpace: 'a',
+        hubUrl: hub!,
+        store: a.bindings,
+        directory: a.dir,
+      );
+      a.sync = syncA;
+      await a.reopen();
+      await a.ledger!.startSync();
+      await syncA.syncLedger(a.ledger!);
+      expect(syncA.lastError, isNull);
+      expect(a.ledger!.syncLedger!.reachedGenesis, isTrue);
+      expect(a.texts(), ['tea']);
+
+      // B has its own memory: it is merged into the Space it joins.
+      await b.open();
+      await b.ledger!.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('b1', 'coffee'),
+      );
+      final invitation = JoinInvitation.decode(
+        (await syncA.invite()).encode(),
+      )!;
+      final pending = await SpaceSync.requestJoin(invitation);
+      final requests = await syncA.joinRequests();
+      expect(requests, hasLength(1));
+      final request = requests.single;
+      final codeOnA = joinCode(
+        invitation.secret,
+        Map<String, dynamic>.from(request['signingPublicKey'] as Map),
+        Map<String, dynamic>.from(request['encryptionPublicKey'] as Map),
+      );
+      expect(codeOnA, pending.code);
+      expect(
+        await pending.poll(
+          localSpace: 'b',
+          store: b.bindings,
+          directory: b.dir,
+        ),
+        isNull,
+      );
+      await syncA.admit(request);
+      final syncB = (await pending.poll(
+        localSpace: 'b',
+        store: b.bindings,
+        directory: b.dir,
+      ))!;
+      b.sync = syncB;
+      await b.reopen();
+      await b.ledger!.startSync(join: true);
+      await syncB.syncLedger(b.ledger!);
+      expect(syncB.lastError, isNull);
+      expect(b.texts(), ['coffee', 'tea']);
+      expect(b.todos(), ['milk']);
+      await b.ledger!.append(
+        type: 'life.apply',
+        by: 'user',
+        body: _todo('bread'),
+      );
+      await syncB.syncLedger(b.ledger!);
+
+      await syncA.syncLedger(a.ledger!);
+      expect(a.texts(), ['coffee', 'tea']);
+      expect(a.todos(), ['bread', 'milk']);
+
+      // A binding survives a restart.
+      final reloaded = (await SpaceSync.load(
+        'a',
+        store: a.bindings,
+        directory: a.dir,
+      ))!;
+      a.sync = reloaded;
+      await a.reopen();
+      expect(a.texts(), ['coffee', 'tea']);
+      await reloaded.syncLedger(a.ledger!);
+      expect(reloaded.lastError, isNull);
+
+      // A removes B: B's next round fails and its session is gone.
+      await reloaded.remove(syncB.device);
+      expect(reloaded.chain.epoch, 2);
+      await syncB.syncLedger(b.ledger!);
+      expect(syncB.lastError, 'device_removed');
+      await expectLater(
+        syncB.session.log('ledger').status(),
+        throwsA(isA<HubFailure>()),
+      );
+
+      // After the rekey A still writes and reads.
+      await a.ledger!.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e2', 'after rekey'),
+      );
+      await reloaded.syncLedger(a.ledger!);
+      expect(reloaded.lastError, isNull);
+
+      // A new phone recovers the Space with the recovery code.
+      final c = _Device('c');
+      c.sync = await SpaceSync.recover(
+        localSpace: 'c',
+        hubUrl: hub,
+        hubSpace: syncA.hubSpace,
+        code: code,
+        store: c.bindings,
+        directory: c.dir,
+      );
+      await c.open();
+      await c.ledger!.startSync(join: true);
+      await c.sync!.syncLedger(c.ledger!);
+      expect(c.sync!.lastError, isNull);
+      expect(c.texts(), ['after rekey', 'coffee', 'tea']);
+    },
+    skip: hub == null ? 'set NOVA_TEST_HUB' : false,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+}

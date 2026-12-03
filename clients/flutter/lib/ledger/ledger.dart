@@ -8,6 +8,7 @@ import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 import 'legacy_import.dart';
 import 'replay.dart';
+import 'sync.dart';
 
 export 'legacy_import.dart'
     show LedgerLegacy, LegacySource, FileLegacySource, formatTimestamp;
@@ -68,6 +69,14 @@ class LedgerFailure implements Exception {
   String toString() => 'LedgerFailure($code)';
 }
 
+/// How a synced Space's ledger reaches the engine (11 §2): the hub's Space id
+/// written into the v3 file, and the engine options for a save callback.
+abstract interface class LedgerSyncSetup {
+  String get hubSpace;
+  String get device;
+  SyncOptions options(void Function(Json file) save);
+}
+
 /// Which legacy file a ledger's own persistence may still hold (see
 /// [Ledger.inlineLegacy]).
 enum LedgerLegacyKind { memory, life, diary }
@@ -85,6 +94,7 @@ class Ledger extends ChangeNotifier {
     this.legacy,
     this.inlineLegacy,
     this.readOnly = false,
+    this.syncSetup,
     DateTime Function()? now,
     String Function()? newDevice,
   }) : _now = now ?? DateTime.now,
@@ -103,6 +113,13 @@ class Ledger extends ChangeNotifier {
 
   /// Reads one snapshot at [open]; never writes, migrates or owns the file.
   final bool readOnly;
+
+  /// Set for a Space that syncs: a v3 file opens through the engine.
+  LedgerSyncSetup? syncSetup;
+  SyncLedger? _sync;
+
+  /// The sync engine of a synced Space; null for a local-only ledger.
+  SyncLedger? get syncLedger => _sync;
   final DateTime Function() _now;
   final String Function() _newDevice;
 
@@ -226,6 +243,12 @@ class Ledger extends ChangeNotifier {
     } catch (_) {
       return _Opened.failed; // Not known to be damaged.
     }
+    if (raw != null && _isV3(raw)) {
+      if (readOnly) return _loadSyncedView(raw) ? _Opened.ok : _Opened.failed;
+      // A synced file without its setup (keys not loaded yet): not damage.
+      if (syncSetup == null) return _Opened.failed;
+      return _loadSynced(raw) ? _Opened.ok : _Opened.damaged;
+    }
     final inline = raw == null ? null : _inlineLegacyOf(raw);
     if (inline != null) return _migrateInline(inline);
     if (raw == null) return _migrate();
@@ -348,7 +371,8 @@ class Ledger extends ChangeNotifier {
     final results = <LedgerAppend>[];
     final stored = <_Json>[];
     final applied = <int>[];
-    var n = _maxN;
+    final sync = _sync;
+    var n = sync == null ? _maxN : sync.nextN - 1;
     final List<Object?> next;
     final String encoded;
     String? folded;
@@ -413,7 +437,10 @@ class Ledger extends ChangeNotifier {
       }
       if (stored.isEmpty) return results;
       final redacting = stored.any((op) => _redacting.contains(op['type']));
-      if (_ops.length + stored.length >= foldAt ||
+      if (sync != null) {
+        // The engine keeps its own file (11 §2).
+        next = const [];
+      } else if (_ops.length + stored.length >= foldAt ||
           (redacting && _checkpoint != jsonEncode(emptyCheckpoint(space)))) {
         // §7.1: the whole log folds into the checkpoint. The state is the
         // replay of exactly the persisted ops, and a forgotten entry or a
@@ -430,9 +457,34 @@ class Ledger extends ChangeNotifier {
             ? redact([..._ops, ...stored], seen: _replayer.checkpointSeen)
             : [..._ops, ...stored];
       }
-      encoded = _encode(_device!, n, folded ?? _checkpoint, next, _local);
+      encoded = sync == null
+          ? _encode(_device!, n, folded ?? _checkpoint, next, _local)
+          : '';
     } finally {
       _replayer.rollback();
+    }
+    if (sync != null) {
+      for (final op in stored) {
+        final written = sync.write(
+          by: op['by'] as String,
+          type: op['type'] as String,
+          body: op['body'],
+          at: op['at'] as String,
+        );
+        if (written['id'] != op['id']) throw StateError('ledger_sync_id');
+      }
+      _replayer = LedgerReplayer.resume(sync.head());
+      for (final (i, index) in applied.indexed) {
+        final result = results[index];
+        results[index] = LedgerAppend(
+          id: result.id,
+          outcome: result.outcome,
+          at: result.at,
+          lifeReceipt: _lifeReceiptOf(stored[i]),
+        );
+      }
+      _notify();
+      return results;
     }
     await persistence.write(encoded);
     for (final op in stored) {
@@ -479,6 +531,11 @@ class Ledger extends ChangeNotifier {
   /// Sets one §7 `local` value (JSON; null removes it) in the same file.
   Future<void> setLocal(String key, Object? value) => _serial(() async {
     _requireWritable();
+    if (_sync case final sync?) {
+      sync.setLocal(key, value);
+      _local = Map<String, dynamic>.from(sync.local);
+      return;
+    }
     final next = {..._local};
     if (value == null) {
       next.remove(key);
@@ -541,6 +598,137 @@ class Ledger extends ChangeNotifier {
     'ops',
     'local',
   };
+
+  // ---- sync (11 §2) ----
+
+  /// The engine's file (11 §2); anything else with version 3 is not ours.
+  static bool _isV3(String raw) {
+    if (!raw.contains('"genesis"')) return false;
+    try {
+      final data = jsonDecode(raw);
+      return data is Map &&
+          data['schema_version'] == 3 &&
+          data['genesis'] is Map &&
+          data['confirmed'] is List &&
+          data['cursor'] is int;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Saves the engine's file. Synchronous for a file: the engine sends only
+  /// what is on disk (11 §4).
+  void _saveSynced(Json file) {
+    final text = jsonEncode(file);
+    final target = persistence;
+    if (target is FileLifePersistence) {
+      target.writeSync(text);
+    } else {
+      _syncWrites = _syncWrites.then((_) => target.write(text));
+    }
+  }
+
+  Future<void> _syncWrites = Future.value();
+
+  bool _loadSynced(String raw) {
+    final setup = syncSetup!;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic> || data['space'] != setup.hubSpace)
+        return false;
+      final sync = SyncLedger.open(data, setup.options(_saveSynced));
+      _adoptEngine(sync);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// A read-only view of a synced file: the shown state (11 §2) without the
+  /// engine or its keys.
+  bool _loadSyncedView(String raw) {
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final hub = data['space'] as String;
+      final head = replayFrom(
+        hub,
+        replayFrom(hub, data['checkpoint'], data['confirmed']),
+        data['pending'],
+      );
+      _replayer = LedgerReplayer.resume(head);
+      _local = Map<String, dynamic>.from(data['local'] as Map);
+      _device = data['device'] as String;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _adoptEngine(SyncLedger sync) {
+    _sync = sync;
+    _replayer = LedgerReplayer.resume(sync.head());
+    _local = Map<String, dynamic>.from(sync.local);
+    _device = syncSetup!.device;
+    _ops = [];
+  }
+
+  /// Turns this local ledger into a synced one (11 §2): the whole state goes
+  /// into the engine's checkpoint and is sent as the genesis on the first
+  /// connection. [join]: start from the hub instead and merge this device's
+  /// own decisions and diary into the Space joined once it has been read
+  /// (11 §10, D18).
+  Future<void> startSync({LedgerSyncSetup? setup, bool join = false}) =>
+      _serial(() async {
+        _requireWritable();
+        if (_sync != null) return;
+        if (setup != null) syncSetup = setup;
+        final setupNow =
+            syncSetup ?? (throw const LedgerFailure('ledger_unavailable'));
+        final checkpoint = jsonDecode(_encodeCheckpoint()) as Json;
+        final SyncLedger sync;
+        if (join) {
+          final merge = mergeBodyOf(checkpoint['state'] as Json);
+          sync = SyncLedger.join(
+            setupNow.hubSpace,
+            setupNow.options(_saveSynced),
+          );
+          final local = {..._local, if (merge != null) 'pending_merge': merge};
+          for (final e in local.entries) {
+            sync.setLocal(e.key, e.value);
+          }
+        } else {
+          sync = SyncLedger.adopt(
+            setupNow.hubSpace,
+            checkpoint,
+            _local,
+            setupNow.options(_saveSynced),
+          );
+        }
+        await _syncWrites;
+        _adoptEngine(sync);
+        _notify();
+      });
+
+  /// Runs one engine task (a sync round or a pull) in the write queue, then
+  /// shows its result.
+  ///
+  /// Not in the write queue: a round may wait on the network, and the engine
+  /// takes local writes while it runs (11 §4). An append runs without a
+  /// suspension point once it starts, so the two never interleave.
+  Future<void> runSync(Future<void> Function(SyncLedger sync) task) async {
+    final sync = _sync;
+    if (sync == null || !available || _closeRequested) return;
+    try {
+      await task(sync);
+    } finally {
+      await _syncWrites;
+      if (!_closed) {
+        _replayer = LedgerReplayer.resume(sync.head());
+        _local = Map<String, dynamic>.from(sync.local);
+        _notify();
+      }
+    }
+  }
 
   /// Parses a ledger file and rebuilds the state; false when it is invalid.
   bool _load(String raw) {

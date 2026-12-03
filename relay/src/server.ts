@@ -15,6 +15,8 @@ export interface RelayServerOptions {
   mailboxPath: string;
   spaceLogPath?: string;
   bootstrapToken: string;
+  /** Anyone may create a chain Space (12 §1.3); otherwise the bootstrap token is required. */
+  openSpaceCreation?: boolean;
   bind?: string;
   port?: number;
   /** Direct TLS, or an explicitly configured HTTPS reverse proxy. */
@@ -76,7 +78,7 @@ export class RelayServer {
       !(options.externalTls && options.publicUrl && new URL(options.publicUrl).protocol === 'https:')) throw new RelayError('tls_required');
     if (this.options.maxResponseBytes < (options.mailbox?.maxMessageBytes ?? 512*1024) + 256) throw new RelayError('invalid_response_budget');
     this.trustedProxies=trustedAddresses(options.trustedProxyAddresses);
-    this.security = new SecurityStore(options.securityPath,{bootstrapToken:options.bootstrapToken,...(options.clock===undefined?{}:{now:options.clock}),...(options.maxControlOperationsPerSpace===undefined?{}:{maxControlOperations:options.maxControlOperationsPerSpace})});
+    this.security = new SecurityStore(options.securityPath,{bootstrapToken:options.bootstrapToken,...(options.openSpaceCreation?{openSpaceCreation:true}:{}),...(options.clock===undefined?{}:{now:options.clock}),...(options.maxControlOperationsPerSpace===undefined?{}:{maxControlOperations:options.maxControlOperationsPerSpace})});
     this.mailbox = new MailboxStore(options.mailboxPath,this.security,{maxMessageBytes:512*1024,...options.mailbox});
     const logPath = options.spaceLogPath ?? (options.mailboxPath === ':memory:' ? ':memory:' : `${options.mailboxPath}.log.sqlite`);
     this.spaceLog = new SpaceLogStore(logPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
@@ -207,8 +209,8 @@ export class RelayServer {
       let result: unknown;
       // Source-limited bootstrap endpoints require proof of key possession; no caller-supplied principal.
       if (route === 'GET /v1/chain') {
-        // Public keys only; a recovering device has no session yet.
-        this.rate(req,true);
+        // Public keys only; a recovering device has no session yet. Every sync round reads it, so it counts
+        // against the normal source rate, not the bootstrap one.
         const after = this.integer(url.searchParams.get('after'));const limit = this.integer(url.searchParams.get('limit'));
         result = this.security.readChain(url.searchParams.get('space') ?? '',after ?? 0,limit ?? 64);
       } else if (['POST /v1/spaces','POST /v1/auth/challenge','POST /v1/auth/session','POST /v1/pairing/requests','POST /v1/chain/spaces','POST /v1/chain','POST /v1/chain/requests'].includes(route)) {

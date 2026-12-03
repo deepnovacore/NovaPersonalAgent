@@ -11,7 +11,7 @@ export interface LoginChallenge {id:string;nonce:string;space:string;device:stri
 export interface PairingRequest extends DeviceRecord {id:string;space:string;expiresAt:number;fingerprint:string}
 export interface Invitation {id:string;space:string;secret:string;expiresAt:number;host:string;hostSigningPublicKey:JWK;business_versions:number[]}
 export interface PairingInput extends DevicePublicIdentity {invitationId:string;secret:string;proof:string;business_versions:number[]}
-interface SecurityOptions {bootstrapToken:string;now?:()=>number;maxSpaces?:number;maxDevicesPerSpace?:number;maxPendingPerSpace?:number;maxSessionsPerSpace?:number;maxControlOperations?:number}
+interface SecurityOptions {bootstrapToken:string;openSpaceCreation?:boolean;now?:()=>number;maxSpaces?:number;maxDevicesPerSpace?:number;maxPendingPerSpace?:number;maxSessionsPerSpace?:number;maxControlOperations?:number}
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 function equal(left:string,right:string):boolean {const a=Buffer.from(left);const b=Buffer.from(right);return a.length===b.length&&timingSafeEqual(a,b);}
 function deviceInput(input:DevicePublicIdentity):DevicePublicIdentity {
@@ -117,7 +117,8 @@ export class SecurityStore implements MediaAuthority, SpaceLogAuthority {
  }
  /** New chain Space from its genesis record (12-hub-spec §1.3). The id is the hash of the genesis payload. */
  createChainSpace(genesis:string,bootstrapToken:string):{space:string;length:number;head:string;epoch:number} {
-  if(typeof bootstrapToken!=='string'||!equal(hash(bootstrapToken),hash(this.options.bootstrapToken)))throw new RelayError('bootstrap_denied');
+  // A deployment may let anyone create a chain Space (12 §1.3); source rate limits and maxSpaces still apply.
+  if(!this.options.openSpaceCreation&&(typeof bootstrapToken!=='string'||!equal(hash(bootstrapToken),hash(this.options.bootstrapToken))))throw new RelayError('bootstrap_denied');
   const {state,hash:head}=applyChainRecord(null,genesis);
   return this.transaction(()=>{
    if(this.db.prepare('SELECT 1 FROM security_spaces WHERE space=?').get(state.space))throw new RelayError('space_exists');

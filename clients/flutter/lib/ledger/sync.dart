@@ -233,6 +233,45 @@ Json preErase(Json checkpoint, Json op) {
   return next;
 }
 
+/// 11 §10, D18: what a joining device brings into the Space it joins: the
+/// user's own memories and forgets, life rows, the profile and the diary. The
+/// joined Space wins every collision (replay `merge`). null when nothing.
+Json? mergeBodyOf(Json state) {
+  Json strip(Object? value) =>
+      {...(value as Map).cast<String, dynamic>()}..remove('op');
+  final memory = [
+    for (final e in (state['entries'] as Map).values)
+      if ((e as Map)['written_by'] == 'user' && e['deleted'] == null) strip(e),
+  ];
+  final forgotten = [...(state['forgotten'] as Map).keys.cast<String>()];
+  final life = state['life'] as Json;
+  final lifeBody = <String, dynamic>{
+    for (final key in const ['todos', 'ideas', 'goals'])
+      if ((life[key] as List).isNotEmpty) key: _clone(life[key]),
+  };
+  final profile = life['profile'] as Json;
+  if ((profile['version'] as int) > 0) {
+    lifeBody['about'] = {
+      'about': profile['about'],
+      'version': profile['version'],
+    };
+  }
+  final diary = state['diary'] as Json;
+  final days = [for (final e in (diary['entries'] as Map).values) strip(e)];
+  final closed = (diary['closed'] as Map).cast<String, dynamic>();
+  final body = <String, dynamic>{
+    if (memory.isNotEmpty) 'memory': memory,
+    if (forgotten.isNotEmpty) 'forgotten': forgotten,
+    if (lifeBody.isNotEmpty) 'life': lifeBody,
+    if (days.isNotEmpty || closed.isNotEmpty)
+      'diary': {
+        if (days.isNotEmpty) 'entries': days,
+        if (closed.isNotEmpty) 'closed': _clone(closed),
+      },
+  };
+  return body.isEmpty ? null : body;
+}
+
 // ---- record plaintext (11 §1) ----
 
 class _Plain {
@@ -565,6 +604,27 @@ class SyncLedger {
   static SyncLedger join(String space, SyncOptions options) =>
       SyncLedger._(_blank(space, options.identity.device, 'pre'), options);
 
+  /// 11 §2 "upgrade from v2": an existing single-device ledger, its whole
+  /// state folded into the checkpoint (seen keeps every old id), local only
+  /// until the first connection sends it as the genesis.
+  static SyncLedger adopt(
+    String space,
+    Json checkpoint,
+    Map<String, dynamic> local,
+    SyncOptions options,
+  ) {
+    if (options.counters.read() == null) options.counters.write((n: 0, t: 0));
+    final file = _blank(space, options.identity.device, 'none');
+    final next = _clone(checkpoint);
+    (next['state'] as Json)['space'] = space;
+    file['checkpoint'] = next;
+    file['n'] = _opMaxN(next, options.identity.device);
+    file['local'] = _clone(local);
+    final ledger = SyncLedger._(file, options);
+    ledger._save();
+    return ledger;
+  }
+
   static SyncLedger open(Json file, SyncOptions options) {
     final ledger = SyncLedger._(_clone(file), options);
     // 11 §8: a hub-connected file whose device id is not this key's was
@@ -638,6 +698,36 @@ class SyncLedger {
   String? get broken => _file['broken'] as String?;
 
   bool get connected => _genesisState != 'none';
+
+  /// Own ops or records not on the hub yet.
+  bool get hasUnsent =>
+      _pending.isNotEmpty ||
+      _outbox.isNotEmpty ||
+      (_genesisState != 'done' && _genesisState != 'pre');
+
+  /// The Space's genesis has been sent (or read) and closed.
+  bool get reachedGenesis => _genesisState == 'done';
+
+  /// The n the next own op will get.
+  int get nextN => (_file['n'] as int) + 1;
+
+  Map<String, dynamic> get local => _file['local'] as Json;
+
+  /// One file-local value (not synced); null removes it.
+  void setLocal(String key, Object? value) {
+    final next = {...local};
+    if (value == null) {
+      next.remove(key);
+    } else {
+      next[key] = _clone(value);
+    }
+    _file['local'] = next;
+    _save();
+  }
+
+  /// The shown state with its seen ids, as a checkpoint.
+  Json head() =>
+      replayFrom(_space, replayFrom(_space, _checkpoint, _confirmed), _pending);
 
   /// 11 §2: the state shown = checkpoint, then confirmed, then pending.
   Json state() => _cached ??=

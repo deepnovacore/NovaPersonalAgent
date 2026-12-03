@@ -14,6 +14,8 @@ export interface RelayDeploymentConfig {
   externalTls?: boolean;
   trustedProxyAddresses?: string[];
   maxControlOperationsPerSpace?: number;
+  /** Anyone may create a unified Space (12 §1.3). */
+  openSpaceCreation?: boolean;
   tlsCertificateFile?: string;
   tlsKeyFile?: string;
   maxBodyBytes?: number;
@@ -42,6 +44,7 @@ export function loadDeploymentConfig(path: string): RelayServerOptions {
     ...(config.externalTls===undefined?{}:{externalTls:config.externalTls}),
     ...(config.trustedProxyAddresses===undefined?{}:{trustedProxyAddresses:config.trustedProxyAddresses}),
     ...(config.maxControlOperationsPerSpace===undefined?{}:{maxControlOperationsPerSpace:config.maxControlOperationsPerSpace}),
+    ...(config.openSpaceCreation?{openSpaceCreation:true}:{}),
     ...(config.tlsCertificateFile && config.tlsKeyFile ? {tls:{cert:readFileSync(config.tlsCertificateFile),key:readFileSync(config.tlsKeyFile)}} : {}),
     ...(config.maxBodyBytes===undefined?{}:{maxBodyBytes:config.maxBodyBytes}),
     ...(config.maxResponseBytes===undefined?{}:{maxResponseBytes:config.maxResponseBytes}),

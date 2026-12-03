@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import '../agent/life_tool_bridge.dart';
 import 'local_life.dart';
+import '../sync/space_sync.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
 
@@ -42,6 +43,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   /// and diary. Null when a repository is injected.
   Ledger? ledger;
   Future<Ledger?>? _ledgerCreating;
+
+  /// The Space's hub link (11, 12); null while it is local only.
+  SpaceSync? sync;
 
   /// Life failed to open on an unavailable ledger: reopen once it opens.
   bool _awaitingLedger = false;
@@ -104,6 +108,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     if (ledger == null) return null;
     await ledger.open();
     _checkActive();
+    final link = sync;
+    if (link != null && ledger.available && ledger.syncLedger != null) {
+      link.attach(ledger);
+    }
     return ledger;
   }
 
@@ -113,12 +121,28 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     // Null means "injected repository" to callers, which then fall back to
     // the private per-file stores; a disposed host must not look like that.
     _checkActive();
-    return ledger = spaceLedger(
-      directory,
-      _spaceScope?.id,
-      // The headless engine reads beside the app's writer (§7).
-      readOnly: backgroundReader,
-    )..addListener(_ledgerChanged);
+    if (!backgroundReader && _spaceScope != null) {
+      try {
+        sync = await SpaceSync.load(
+          _spaceScope.id,
+          store: const KeychainBindingStore(),
+          directory: directory,
+        );
+      } catch (_) {
+        // Keys unreadable now (locked device): a synced file stays closed
+        // until the next open, never treated as damage.
+      }
+      _checkActive();
+    }
+    return ledger =
+        spaceLedger(
+            directory,
+            _spaceScope?.id,
+            // The headless engine reads beside the app's writer (§7).
+            readOnly: backgroundReader,
+          )
+          ..syncSetup = sync
+          ..addListener(_ledgerChanged);
   }
 
   /// Once the ledger becomes available (a retried open, an explicit reset)
@@ -231,6 +255,38 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     unawaited(news?.setForeground(state == AppLifecycleState.resumed));
+    sync?.foreground(state == AppLifecycleState.resumed);
+  }
+
+  /// Turns sync on for this Space on [hubUrl] (S2 board A): this device's
+  /// data becomes the new Space's genesis. Returns the recovery code, shown
+  /// once.
+  Future<String> createSyncedSpace(String hubUrl) async {
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available)
+      throw StateError('ledger_unavailable');
+    final directory = await SpaceStorage.directory(space: _spaceScope);
+    final (link, code) = await SpaceSync.create(
+      localSpace: _spaceScope?.id ?? 'local',
+      hubUrl: hubUrl,
+      store: const KeychainBindingStore(),
+      directory: directory,
+    );
+    await ledger.startSync(setup: link);
+    sync = link..attach(ledger);
+    _notify();
+    return code;
+  }
+
+  /// Finishes a join or a recovery (S2 board A): the Space joined is read
+  /// from the hub and this device's own data is merged into it.
+  Future<void> joinSyncedSpace(SpaceSync link) async {
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available)
+      throw StateError('ledger_unavailable');
+    await ledger.startSync(setup: link, join: true);
+    sync = link..attach(ledger);
+    _notify();
   }
 
   LocalLife get _ready {
@@ -276,6 +332,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     publication.removeListener(_notify);
     publication.dispose();
     repo?.dispose();
+    sync?.dispose();
     // After the views on it.
     ledger?.removeListener(_ledgerChanged);
     ledger?.dispose();
