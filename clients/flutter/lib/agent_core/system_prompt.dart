@@ -14,7 +14,6 @@ class PromptFeatures {
     this.deviceTask = false,
     this.web = false,
     this.maps = false,
-    this.appleMaps = false,
   });
 
   /// Everything on: the prompt as it was before it was split.
@@ -26,9 +25,7 @@ class PromptFeatures {
       phoneApps = true,
       deviceTask = true,
       web = true,
-      maps = true,
-      // Not part of the prompt as it was before it was split.
-      appleMaps = false;
+      maps = true;
 
   factory PromptFeatures.fromTools(Iterable<Map<String, dynamic>> wire) {
     final functions = [
@@ -58,8 +55,12 @@ class PromptFeatures {
       phoneApps: phoneApps,
       deviceTask: names.contains('device_run_task'),
       web: names.contains('web_search') || names.contains('browser_navigate'),
-      maps: names.any((n) => n is String && n.startsWith('mcp_')),
-      appleMaps: names.contains('maps_search'),
+      // The built-in Amap server belongs to the Map skill, whose body
+      // carries its guidance; other remote servers use this one.
+      maps: names.any(
+        (n) =>
+            n is String && n.startsWith('mcp_') && !n.startsWith('mcp_amap_'),
+      ),
     );
   }
 
@@ -70,8 +71,7 @@ class PromptFeatures {
       phoneApps,
       deviceTask,
       web,
-      maps,
-      appleMaps;
+      maps;
 }
 
 /// The system prompt for a turn with tools. With [PromptFeatures.all] it is
@@ -93,7 +93,6 @@ String buildSystemPrompt(PromptFeatures f, {String skillCatalog = ''}) => [
   _core3,
   if (f.web) _web1,
   if (f.maps) _maps1,
-  if (f.appleMaps) _appleMaps1,
   if (f.calendarWrite) _calendarWrite1,
   _core4,
   if (f.deviceTask) _deviceTask2,
@@ -110,6 +109,19 @@ const workspaceSkillBody =
 
 /// What `skill_read` returns for a remote MCP server: the maps guidance.
 const mcpSkillBody = _maps1;
+
+/// The Map skill: Apple Maps (maps_*) and the built-in Amap lookups
+/// (mcp_amap_*) share it, each present only while it is connected.
+const mapSkillBody =
+    'Places, addresses, routes and travel lookups. The maps_* tools are the user\'s Apple Maps and exist only while Maps is connected; the mcp_amap_* tools are Amap lookups and exist only while Amap is set up. Use whichever are offered. Prefer Apple Maps for places, addresses and routes (maps_search, maps_geocode, maps_directions). Use Amap only for what Apple Maps cannot answer (weather, transit times, or a place it did not find), and say so when you fall back. To take the user somewhere, call maps_open instead of writing a link. A lookup that fails changed nothing; say what could not be looked up. If only Amap is available and a lookup gave a place the user will go to, end the reply with one link on its own line, built only from the returned name and coordinates: https://uri.amap.com/navigation?to=<longitude>,<latitude>,<url-encoded name>&mode=car&callnative=1 (or https://uri.amap.com/marker?position=<longitude>,<latitude>&name=<url-encoded name>&callnative=1 to just show it); never invent coordinates. ';
+
+/// The Music skill: Apple Music through the system player.
+const musicSkillBody =
+    'The music_* tools play Apple Music on this phone. Look in the user\'s own library first (music_library); music_catalog_search finds songs in the Apple Music catalogue, which only play with a subscription, and a library id and a catalogue id are different things, so pass an id exactly as returned. music_play asks the user to confirm on screen, so do not ask in chat; started false means nothing is playing yet (for example no subscription), so say so. music_pause and music_seek act at once. ';
+
+/// The Alarms skill: one-time alarms through AlarmKit.
+const alarmsSkillBody =
+    'The alarms_* tools set one-time alarms that ring even when the phone is silent. Work out fire_date from the current date and time you were given, with the UTC offset, and ask if the time is unclear. Only alarms Nova set can be listed or cancelled; alarms from the Clock app cannot. Creating and cancelling ask the user to confirm on screen, so do not ask in chat. ';
 
 /// Third-party text reduced to one plain label: no control characters,
 /// markup or list/heading leaders, one space between words, capped at
@@ -209,10 +221,6 @@ const _web1 =
 
 const _maps1 =
     'When registered, tools whose names start with mcp_ are remote lookups such as maps: use them for places, routes, travel time and weather, before opening the browser. A lookup that fails changed nothing; say what could not be looked up. When a maps lookup gave a place the user will go to, end the reply with one link on its own line, built only from the returned name and coordinates: https://uri.amap.com/navigation?to=<longitude>,<latitude>,<url-encoded name>&mode=car&callnative=1 (or https://uri.amap.com/marker?position=<longitude>,<latitude>&name=<url-encoded name>&callnative=1 to just show it); never invent coordinates. ';
-
-// After _maps1, so where both are registered this one decides.
-const _appleMaps1 =
-    'When maps_search is registered, Apple Maps is the first choice for places, addresses and routes (maps_search, maps_geocode, maps_directions). Use mcp_ lookups only for what Apple Maps cannot answer (weather, transit times, or a place it did not find), and say so if you fall back. To take the user somewhere, call maps_open instead of writing an Amap link. ';
 
 const _calendarWrite1 =
     'When the user asks for a calendar event with a place or a reminder time, pass them as location and alarm_minutes. ';

@@ -1201,6 +1201,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     appleMaps: _appleTool(AppleConnectorKind.maps),
                     appleMusic: _appleTool(AppleConnectorKind.music),
                     appleAlarms: _appleTool(AppleConnectorKind.alarms),
+                    connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
@@ -3734,6 +3735,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         _weather == null || _weather!.connected
                                         ? null
                                         : _connectWeather,
+                                    onConnectSkill: _connectForSkill,
+                                    canConnectSkill: _canConnectForSkill,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==

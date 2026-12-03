@@ -96,6 +96,55 @@ class _Source implements ExternalToolSource {
   ) async => {'ok': true};
 }
 
+class _Tools implements ExternalToolSource {
+  _Tools(this.names);
+  final List<String> names;
+  @override
+  List<ToolDefinition> get definitions => [
+    for (final n in names)
+      ToolDefinition(n, 'read', false, {
+        'type': 'object',
+        'properties': <String, dynamic>{},
+        'required': <String>[],
+      }, description: n),
+  ];
+  @override
+  Future<Map<String, dynamic>> execute(
+    String name,
+    Map<String, dynamic> a,
+  ) async => {'ok': true};
+}
+
+/// A registry with the Apple connectors wired the way the app does: the
+/// callbacks always exist, [connectors] says which are connected.
+ToolRegistry _connectorRegistry(
+  Map<String, bool> Function() connectors, {
+  List<String> external = const [],
+  Set<String> disabled = const {},
+}) => ToolRegistry(
+  snapshot: () => {},
+  mutate: (_, {required operationId}) async => {},
+  hasConflict: () => false,
+  fetch: (_) async => {},
+  automaticExecution: true,
+  appleMaps: (tool, args) async => {'tool': tool},
+  appleMusic: (tool, args) async => {'tool': tool},
+  appleAlarms: (tool, args) async => {'tool': tool},
+  connectors: connectors,
+  external: [_Tools(external)],
+  skills: SkillCatalog(disabled: () => disabled),
+);
+
+Future<Map<String, dynamic>> _readSkill(
+  ToolRegistry registry,
+  String name,
+) async {
+  final tool = registry.resolve('skill_read', {'name': name});
+  return Map<String, dynamic>.from(
+    await registry.execute(tool, {'name': name}, 'op-$name'),
+  );
+}
+
 ToolRegistry _registry({
   SkillCatalog? skills,
   Set<String>? allowedNames,
@@ -148,6 +197,233 @@ Map<String, dynamic> _result(ConversationStore store, String id, String call) =>
         as Map<String, dynamic>;
 
 void main() {
+  group('connector skills', () {
+    test('an unconnected connector is listed but offers no tools', () {
+      final registry = _connectorRegistry(() => {'maps': false, 'music': true});
+      final ids = registry.availableSkills.map((s) => s.id);
+      expect(ids, containsAll(['map', 'music']));
+      // Alarms does not exist on this phone (iOS below 26): not shown.
+      expect(ids, isNot(contains('alarms')));
+      final names = registry.definitions.map((t) => t.wireName).toSet();
+      expect(names.where((n) => n.startsWith('maps_')), isEmpty);
+      expect(names, contains('music_play'));
+      // A connected skill's tools still wait for skill_read.
+      expect(registry.lockedTools({}), contains('music_play'));
+      expect(registry.lockedTools({'music'}), isNot(contains('music_play')));
+      expect(registry.skillAccessOf('map').ready, isFalse);
+      expect(registry.skillAccessOf('music').ready, isTrue);
+    });
+
+    test('connectors follow the choice made after the registry is built', () {
+      var maps = false;
+      final registry = _connectorRegistry(() => {'maps': maps});
+      expect(
+        registry.definitions.map((t) => t.wireName),
+        isNot(contains('maps_search')),
+      );
+      maps = true;
+      expect(
+        registry.definitions.map((t) => t.wireName),
+        contains('maps_search'),
+      );
+    });
+
+    test('a switched-off connector skill is hidden with its tools', () {
+      final registry = _connectorRegistry(
+        () => {'maps': true},
+        disabled: {'map'},
+      );
+      expect(registry.availableSkills.map((s) => s.id), isNot(contains('map')));
+      expect(
+        registry.definitions.map((t) => t.wireName),
+        isNot(contains('maps_search')),
+      );
+    });
+
+    test('skill_read of an unconnected skill needs a connection', () async {
+      final model = _Model([
+        ('skill_read', {'name': 'map'}),
+        ('maps_search', {'query': 'cafe'}),
+      ]);
+      final (host, store, id) = await _host(
+        model,
+        _connectorRegistry(() => {'maps': false, 'music': true}),
+      );
+      await host.send(id, 'Find a cafe', approve: (_) async => true);
+      expect(model.systems[0], contains('- map: '));
+      expect(model.systems[0], contains('(not connected)'));
+      // A connected skill carries no marker.
+      final music = model.systems[0]
+          .split('\n')
+          .firstWhere((l) => l.startsWith('- music: '));
+      expect(music, isNot(contains('(not connected)')));
+      final read = _result(store, id, 'call-1');
+      expect(read['status'], 'completed');
+      expect(read['data']['reason'], 'needs_connection');
+      expect(read['data']['connector'], 'maps');
+      expect(read['data'], isNot(contains('instructions')));
+      expect(read['data'], isNot(contains('tools_from_next_step')));
+      // Nothing was loaded: no maps tools next step, and the chat does not
+      // count the skill as loaded.
+      expect(model.offered[1].where((n) => n.startsWith('maps_')), isEmpty);
+      expect(loadedSkills(store.conversation(id)['messages'] as List), isEmpty);
+    });
+
+    test('a connected skill loads and offers its tools next request', () async {
+      final model = _Model([
+        ('skill_read', {'name': 'music'}),
+      ]);
+      final (host, store, id) = await _host(
+        model,
+        _connectorRegistry(() => {'music': true}),
+      );
+      await host.send(id, 'Play something', approve: (_) async => true);
+      expect(model.offered[0], contains('skill_read'));
+      expect(model.offered[0].where((n) => n.startsWith('music_')), isEmpty);
+      expect(model.offered[1], contains('music_play'));
+      final read = _result(store, id, 'call-1');
+      expect(read['data']['instructions'], contains('music_library'));
+      expect(read['data']['tools_from_next_step'], contains('music_play'));
+      expect(loadedSkills(store.conversation(id)['messages'] as List), {
+        'music',
+      });
+      // The next turn starts with the tools.
+      final turns = model.offered.length;
+      await host.send(id, 'And again', approve: (_) async => true);
+      expect(model.offered[turns], contains('music_play'));
+      expect(model.systems[turns], isNot(contains('(not connected)')));
+    });
+
+    test('a receipt that needs a connection is not a loaded skill', () {
+      List<Map<String, dynamic>> turn(String content) => [
+        {
+          'role': 'assistant',
+          'tool_calls': [
+            {
+              'id': 'a',
+              'function': {'name': 'skill_read', 'arguments': '{"name":"map"}'},
+            },
+          ],
+        },
+        {
+          'role': 'tool',
+          'tool_call_id': 'a',
+          'tool_name': 'skill_read',
+          'content': content,
+        },
+      ];
+      expect(
+        loadedSkills(
+          turn(
+            jsonEncode({
+              'status': 'completed',
+              'data': {
+                'name': 'map',
+                'available': false,
+                'reason': 'needs_connection',
+                'connector': 'maps',
+              },
+            }),
+          ),
+        ),
+        isEmpty,
+      );
+      expect(
+        loadedSkills(
+          turn(
+            jsonEncode({
+              'status': 'completed',
+              'data': {'name': 'map', 'instructions': 'x'},
+            }),
+          ),
+        ),
+        {'map'},
+      );
+    });
+
+    test('GitHub and Notion show unconnected with the same answer', () async {
+      final registry = _connectorRegistry(
+        () => {'github': false, 'notion': false},
+      );
+      expect(
+        registry.availableSkills.map((s) => s.id),
+        containsAll(['github', 'notion']),
+      );
+      for (final id in ['github', 'notion']) {
+        final read = await _readSkill(registry, id);
+        expect(read['reason'], 'needs_connection');
+        expect(read['connector'], id);
+        expect(read, isNot(contains('instructions')));
+      }
+      // Connected: their tools exist and the skill loads.
+      final on = _connectorRegistry(
+        () => {'github': true},
+        external: ['github.search'],
+      );
+      expect((await _readSkill(on, 'github'))['instructions'], isNotNull);
+    });
+
+    group('the Map skill is per provider', () {
+      Future<Map<String, dynamic>> read({
+        required bool apple,
+        required bool amap,
+      }) => _readSkill(
+        _connectorRegistry(
+          () => {'maps': apple},
+          external: [if (amap) 'mcp.amap.maps_weather'],
+        ),
+        'map',
+      );
+
+      test('both', () async {
+        final r = await read(apple: true, amap: true);
+        expect(r['instructions'], contains('Prefer Apple Maps'));
+        expect(r, isNot(contains('reason')));
+        expect(r, isNot(contains('partly_connected')));
+      });
+
+      test('only Amap', () async {
+        final r = await read(apple: false, amap: true);
+        expect(r['instructions'], isNotNull);
+        expect(r['partly_connected']['not_connected'], 'Apple Maps');
+        expect(r['partly_connected']['connector'], 'maps');
+        expect(r, isNot(contains('reason')));
+      });
+
+      test('only Apple', () async {
+        final r = await read(apple: true, amap: false);
+        expect(r['instructions'], isNotNull);
+        expect(r['partly_connected']['not_connected'], 'Amap');
+        // Amap is set up with a Bailian key, not connected from the chat.
+        expect(r['partly_connected'], isNot(contains('connector')));
+      });
+
+      test('neither', () async {
+        final r = await read(apple: false, amap: false);
+        expect(r['reason'], 'needs_connection');
+        expect(r['connector'], 'maps');
+        expect(r, isNot(contains('instructions')));
+      });
+
+      test('the built-in Amap server has no skill of its own', () {
+        final registry = _connectorRegistry(
+          () => {'maps': false},
+          external: ['mcp.amap.maps_weather', 'mcp.other.lookup'],
+        );
+        final ids = registry.availableSkills.map((s) => s.id);
+        expect(ids, isNot(contains('mcp-amap')));
+        expect(ids, contains('mcp-other'));
+        expect(ids, contains('map'));
+        // Its tools wait behind Map.
+        expect(registry.lockedTools({}), contains('mcp_amap_maps_weather'));
+        expect(
+          registry.lockedTools({'map'}),
+          isNot(contains('mcp_amap_maps_weather')),
+        );
+      });
+    });
+  });
+
   test('skill tools wait until skill_read loads them', () async {
     final model = _Model([
       ('skill_read', {'name': 'browser'}),
@@ -170,7 +446,10 @@ void main() {
     expect(_result(store, id, 'call-2')['status'], 'completed');
     // The catalog is in the prompt; the browser guidance came in the result.
     expect(model.systems[0], contains('- browser: '));
-    expect(model.systems[0], contains('- mcp-amap: '));
+    // The built-in Amap server belongs to the Map skill, not to a skill of
+    // its own.
+    expect(model.systems[0], contains('- map: '));
+    expect(model.systems[0], isNot(contains('mcp-amap')));
     expect(model.systems[0], isNot(contains('mcp_ are remote lookups')));
   });
 
