@@ -90,5 +90,9 @@
 	<string>Weather uses your approximate location while NearSide is open. It goes to Apple Weather, rounded to about a kilometer.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to send in chat, or scan a computer&apos;s pairing code.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>When you ask in a conversation, NearSide searches your music library and Apple Music and plays what you choose. It asks you before playing.</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>When you ask NearSide to set an alarm, it asks you first, then schedules a one-time alarm that rings even when the phone is silent.</string>
 </dict>
 </plist>

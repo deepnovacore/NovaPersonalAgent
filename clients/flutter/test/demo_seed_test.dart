@@ -455,7 +455,9 @@ void main() {
       diary.dispose();
 
       final brief =
-          seed.profileEntries!.singleWhere((e) => e['kind'] == 'timeline')['brief']
+          seed.profileEntries!.singleWhere(
+                (e) => e['kind'] == 'timeline',
+              )['brief']
               as Map;
       expect((brief['actions'] as List).length, 2);
       expect((brief['question'] as Map)['options'], hasLength(2));
@@ -693,7 +695,9 @@ void main() {
         }
         final convs = jsonDecode(seed.conversations)['conversations'] as List;
         final mainMsgs =
-            (convs.firstWhere((c) => c['id'] == ConversationStore.mainId)['messages']
+            (convs.firstWhere(
+                  (c) => c['id'] == ConversationStore.mainId,
+                )['messages']
                 as List);
         expect(
           mainMsgs.where((m) => m['role'] == 'tool').length,

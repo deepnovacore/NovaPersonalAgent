@@ -80,12 +80,9 @@ void main() {
         'about:blank',
         'https://user:pass@example.com/',
         'https://user@example.com/',
-        'http://localhost/',
-        'http://localhost:8080/admin',
         'http://LOCALHOST./',
         'http://app.localhost/',
         'http://printer.local/',
-        'http://127.0.0.1/',
         'http://10.0.0.8/',
         'http://10.255.255.255:8443/',
         'http://172.16.0.1/',
@@ -93,7 +90,6 @@ void main() {
         'http://169.254.169.254/latest/meta-data/',
         'http://100.64.0.1/',
         'http://0.0.0.0/',
-        'http://[::1]/',
         'http://[fe80::1]/',
         'http://[fd00::1]/',
         'http://[::ffff:10.0.0.1]/',
@@ -101,6 +97,10 @@ void main() {
         'http://0x7f.0.0.1/',
         'http://127.1/',
         'https:///path',
+        'nova-file:///etc/passwd',
+        'nova-file:///workspace/../etc/passwd',
+        'nova-file://host/workspace/index.html',
+        'nova-file:///workspace/index.html?x=1',
       ];
       for (final url in urls) {
         // Known to the turn, so only the URL itself can be the reason.
@@ -109,6 +109,47 @@ void main() {
         expect(decision.verdict, BrowserVerdict.refuse, reason: url);
         expect(decision.code, 'unsafe_url', reason: url);
       }
+    });
+
+    test(
+      'opens Nova\'s own pages without asking: workspace and this device',
+      () {
+        for (final url in [
+          'nova-file:///workspace/index.html',
+          'nova-file:///workspace/site/about.html',
+          'http://localhost/',
+          'http://localhost:8080/admin',
+          'http://127.0.0.1:8000/',
+          'http://[::1]/',
+        ]) {
+          expect(
+            go(url, BrowserTaskContext()).verdict,
+            BrowserVerdict.allow,
+            reason: url,
+          );
+        }
+      },
+    );
+
+    test('refuses own pages where the host cannot open them', () {
+      const noOwn = BrowserPolicy(ownPages: false);
+      for (final url in [
+        'nova-file:///workspace/index.html',
+        'http://localhost:8080/',
+        'http://127.0.0.1:8000/',
+      ]) {
+        final decision = noOwn.navigation(Uri.parse(url), BrowserTaskContext());
+        expect(decision.verdict, BrowserVerdict.refuse, reason: url);
+      }
+      expect(
+        noOwn
+            .navigation(
+              Uri.parse('https://example.com/'),
+              BrowserTaskContext()..noteUserText('https://example.com/'),
+            )
+            .verdict,
+        BrowserVerdict.allow,
+      );
     });
 
     test('allows public http and https, including literal addresses', () {

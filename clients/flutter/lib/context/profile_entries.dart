@@ -90,7 +90,9 @@ Map<String, dynamic>? profileCandidate(String section, Object? raw) {
 }
 
 /// Newest first, by `added_at`, then by position (later is newer).
-List<Map<String, dynamic>> newestProfileItems(List<Map<String, dynamic>> items) {
+List<Map<String, dynamic>> newestProfileItems(
+  List<Map<String, dynamic>> items,
+) {
   final indexed = items.indexed.toList()
     ..sort((a, b) {
       final time = '${b.$2['added_at'] ?? ''}'.compareTo(

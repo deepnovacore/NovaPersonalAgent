@@ -43,7 +43,7 @@ final class NovaScheduleBridge {
         headless = engine
         GeneratedPluginRegistrant.register(with: engine)
         install(messenger: engine.binaryMessenger)
-        workspace = NovaWorkspaceBridge(messenger: engine.binaryMessenger)
+        workspace = NovaWorkspaceBridge(messenger: engine.binaryMessenger, keepsJobs: false)
         artifactHost = ArtifactWebHost(messenger: engine.binaryMessenger)
         NovaBackgroundExecution.install(with: engine.binaryMessenger)
         if !engine.run(withEntrypoint: "novaScheduleMain") { finish(false) }

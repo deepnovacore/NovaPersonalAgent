@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 
+import '../apple/apple_connector.dart';
 import '../connectors/account_connector.dart';
 import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
@@ -79,6 +80,8 @@ List<ConnectorItem> systemConnectorItems(
   VoidCallback? onOpenPhotos,
   WeatherConnector? weather,
   VoidCallback? onConnectWeather,
+  Map<AppleConnectorKind, AppleConnector> apple = const {},
+  void Function(AppleConnectorKind)? onConnectApple,
   DateTime? now,
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -202,7 +205,57 @@ List<ConnectorItem> systemConnectorItems(
     );
   }
 
-  return [?calendar(), ?photoRow(), ?notifications(), ?weatherRow()];
+  // Maps, Music and Alarms (iOS standalone). Alarms need iOS 26: below it
+  // there is no row at all, so there is no switch to turn on.
+  ConnectorItem? appleRow(AppleConnectorKind kind) {
+    final connector = apple[kind];
+    if (connector == null || !connector.supported) return null;
+    final access = !connector.wanted
+        ? ConnectorAccess.notRequested
+        : switch (connector.permission) {
+            PermissionStatus.denied => ConnectorAccess.turnedOff,
+            PermissionStatus.restricted => ConnectorAccess.restricted,
+            PermissionStatus.granted => ConnectorAccess.connected,
+            _ => ConnectorAccess.notRequested,
+          };
+    final name = switch (kind) {
+      AppleConnectorKind.maps => t('地图', 'Maps'),
+      AppleConnectorKind.music => t('音乐', 'Music'),
+      AppleConnectorKind.alarms => t('闹钟', 'Alarms'),
+    };
+    return ConnectorItem(
+      id: kind.name,
+      title: name,
+      icon: switch (kind) {
+        AppleConnectorKind.maps => AppIconTile.maps(),
+        AppleConnectorKind.music => AppIconTile.music(),
+        AppleConnectorKind.alarms => AppIconTile.alarms(),
+      },
+      access: access,
+      end: switch (access) {
+        ConnectorAccess.connected => connected,
+        ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
+        ConnectorAccess.restricted => restricted,
+        _ => ConnectorConnect(
+          onConnectApple == null ? null : () => onConnectApple(kind),
+        ),
+      },
+      disconnect: !connector.wanted
+          ? null
+          : (
+              label: t('断开$name', 'Disconnect $name'),
+              run: () => unawaited(connector.disconnect()),
+            ),
+    );
+  }
+
+  return [
+    ?calendar(),
+    ?photoRow(),
+    ?notifications(),
+    ?weatherRow(),
+    for (final kind in AppleConnectorKind.values) ?appleRow(kind),
+  ];
 }
 
 ConnectorAccess _access(PermissionStatus status) => switch (status) {

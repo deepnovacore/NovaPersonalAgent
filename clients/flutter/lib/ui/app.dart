@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
+import '../memory/memory_page.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
@@ -68,6 +69,7 @@ import '../agent/phone_run.dart';
 import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
+import '../agent_core/shell_jobs.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -83,6 +85,7 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
@@ -136,10 +139,13 @@ import '../local_models/offline_voice_auto_enable.dart';
 import 'local_chat_models_page.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
+import '../agent_core/skill_store.dart';
+import 'skills_settings_page.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../agent_core/web_search.dart';
 import '../browser/browser_overlay.dart';
+import '../browser/browser_policy.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
@@ -147,6 +153,7 @@ import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
 import '../experience/get_started.dart';
 import '../conversation/task_titles.dart';
+import '../conversation/message_tags.dart';
 import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
@@ -235,12 +242,14 @@ class NovaApp extends StatelessWidget {
   static final _sharedIdeas = SharedIdeas();
 
   /// The palette chosen in Settings, laid over [child] (the navigator).
-  Widget _appearance(Widget? child) => ValueListenableBuilder<ThemeMode>(
-    valueListenable: NovaAppearance.theme,
-    builder: (context, mode, _) {
-      final forced = NovaAppearance.brightnessFor(mode);
+  Widget _appearance(Widget? child) => ListenableBuilder(
+    listenable: Listenable.merge([NovaAppearance.theme, NovaAppearance.accent]),
+    builder: (context, _) {
+      final forced = NovaAppearance.brightnessFor(NovaAppearance.theme.value);
+      final tint = NovaAppearance.accent.value;
       final app = NovaBrightness(
         brightness: forced,
+        tint: tint,
         child: SharedIdeasScope(
           notifier: _sharedIdeas,
           // A Builder so the background re-reads the palette when it flips.
@@ -252,7 +261,12 @@ class NovaApp extends StatelessWidget {
       );
       // Always wrapped, so switching modes never remounts the navigator.
       return Theme(
-        data: forced == null ? Theme.of(context) : novaTheme(forced),
+        data: forced == null && tint == NovaTint.nova
+            ? Theme.of(context)
+            : novaTheme(
+                forced ?? MediaQuery.platformBrightnessOf(context),
+                tint,
+              ),
         child: app,
       );
     },
@@ -460,6 +474,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
   TaskTitler? _taskTitler;
+  MessageTagger? _messageTagger;
   AgentCoreHost? _hintHost;
   LocalMemoryStore? _localMemory;
 
@@ -470,6 +485,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+
+  /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
+  final Map<AppleConnectorKind, AppleConnector> _apple = {};
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -788,9 +806,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
     if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-      browser = BrowserSession(port: ChannelBrowserPort())
-        ..onUserStop = _stopBrowserTurn;
+      browser = BrowserSession(
+        port: ChannelBrowserPort(
+          // Android has no guard yet that keeps websites off this device.
+          allowLoopback: Platform.isIOS,
+          workspaceRoot: () => agentCore?.tools?.registry.workspace?.root.path,
+        ),
+        // Android's host opens neither workspace files nor local servers.
+        policy: BrowserPolicy(ownPages: Platform.isIOS),
+      )..onUserStop = _stopBrowserTurn;
     }
+    // Native tells the chat when the command Nova keeps running changes.
+    if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     // At once, so the Space this one replaces never lends it its sources.
@@ -1159,6 +1186,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 : ToolRegistry(
                     spaceMode: spaceMode,
                     localMemory: localMemory,
+                    skills: SkillStore.shared.catalog,
                     snapshot: lifeHost.snapshot,
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
@@ -1183,6 +1211,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    appleMaps: _appleTool(AppleConnectorKind.maps),
+                    appleMusic: _appleTool(AppleConnectorKind.music),
+                    appleAlarms: _appleTool(AppleConnectorKind.alarms),
+                    connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
@@ -1199,9 +1231,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             userUtterance: utterance,
                             turnId: turnId,
                           ),
+                    browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
-                    shell: workspace == null ? null : WorkspaceShell(workspace),
+                    shell: workspace == null
+                        ? null
+                        : WorkspaceShell(
+                            workspace,
+                            keepRunning: Platform.isIOS,
+                          ),
                     queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
@@ -1273,10 +1311,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _hintHost?.removeListener(_hintToolsOnDevice);
         _hintHost = host..addListener(_hintToolsOnDevice);
         _taskTitler?.dispose();
+        _messageTagger?.dispose();
         _taskTitler = TaskTitler(
           host,
           model: settingsDiaryModel(host.settings),
           language: () => language,
+        );
+        _messageTagger?.dispose();
+        _messageTagger = MessageTagger(
+          host,
+          model: settingsDiaryModel(host.settings),
         );
         _taskNotifier = TaskOutcomeNotifier(
           host,
@@ -1296,6 +1340,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
+          _openApple();
           // A failed open leaves Photos on Connect, which opens it again.
           unawaited(
             _openPhotos().catchError((Object error) {
@@ -2281,6 +2326,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onNova: () => unawaited(_openNova()),
+      onMemory: switch (_localMemory) {
+        final memory? when memory.available && !_experience => () => unawaited(
+          _openMemory(memory),
+        ),
+        _ => null,
+      },
+      memoryCount: _localMemory?.active.length,
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -2547,7 +2599,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (call.active || call.connecting) {
         prewarmVoiceModel(voice, language: language);
         if (prepared.fallback case final code? when mounted) {
-          if (code == 'enrollment_inactive') _avatarAvailability.clear();
+          if (avatarAuthCodes.contains(code)) _avatarAvailability.clear();
           final copy = avatarFallbackCopy(code, language);
           NovaFloatingNotice.show(
             context,
@@ -2794,6 +2846,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  Future<void> _openMemory(LocalMemoryStore memory) async {
+    await openMemoryPage(
+      context,
+      store: memory,
+      language: language,
+      assistantName: _assistantName,
+    );
+    if (!mounted) return;
+    _profileChanges.value++;
+    setState(() => _profileRevision++);
+  }
+
   /// The empty profile's way in: Nova opens the conversation in the main
   /// chat, so the user answers a question instead of writing an essay.
   Future<void> _chatAboutYou() async {
@@ -2917,6 +2981,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
       : localConversation.currentState?.dictating == true
       ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : !kIsWeb && Platform.isIOS
+      ? ShellJobs.instance.leaveLoss(language)
       : null;
 
   @override
@@ -2947,6 +3013,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _photos?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
+    for (final connector in _apple.values) {
+      connector.removeListener(_weatherChanged);
+      connector.dispose();
+    }
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
@@ -2987,6 +3057,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _petAvatarStore?.dispose();
     _taskNotifier?.dispose();
     _taskTitler?.dispose();
+    _messageTagger?.dispose();
     _hintHost?.removeListener(_hintToolsOnDevice);
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());
@@ -3182,6 +3253,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Where Nova runs, as the drawer's header and Settings' identity card
+  /// both say it.
+  String get _whereNovaRuns =>
+      widget.space?.name ?? _t('在这台手机上', 'On this phone');
+
   Widget _drawer() {
     final host = agentCore;
     final space = widget.space;
@@ -3197,7 +3273,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       avatar: petAvatarStore,
       language: language,
       title: _assistantName,
-      subtitle: space == null ? _t('在这台手机上', 'On this phone') : space.name,
+      subtitle: _whereNovaRuns,
+      onDevice: _chatOnDevice.value,
       mode: space == null
           ? null
           : NovaDrawerMode(
@@ -3216,6 +3293,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       items: [
         NovaDrawerItem(
           id: 'call',
+          hue: NovaHue.conversation,
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
           label: _t('电话', 'Call'),
@@ -3228,6 +3306,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (diary != null)
           NovaDrawerItem(
             id: 'diary',
+            hue: NovaHue.conversation,
             icon: LucideIcons.notebookPen,
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
@@ -3244,18 +3323,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         NovaDrawerItem(
           id: 'about_you',
+          hue: NovaHue.conversation,
           icon: LucideIcons.userRound,
           label: aboutUserTitle(language),
           onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
           id: 'news',
+          hue: NovaHue.outside,
           icon: LucideIcons.newspaper,
           label: _t('资讯', 'News'),
           onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
           id: 'abilities',
+          hue: NovaHue.models,
           icon: LucideIcons.sparkles,
           label: _t('能力', 'Abilities'),
           onTap: null,
@@ -3302,6 +3384,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       trailingItems: [
         NovaDrawerItem(
           id: 'new_task',
+          primary: true,
           icon: LucideIcons.squarePen,
           label: _t('开个新话题', 'New chat'),
           onTap: host == null ? null : () => unawaited(_newChat()),
@@ -3683,6 +3766,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    shellJobs: Platform.isIOS
+                                        ? ShellJobs.instance
+                                        : null,
+                                    onOpenLocalUrl: (url) =>
+                                        unawaited(browser?.openForUser(url)),
                                     onLocalModels:
                                         !kIsWeb &&
                                             (Platform.isIOS ||
@@ -3710,6 +3798,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         _weather == null || _weather!.connected
                                         ? null
                                         : _connectWeather,
+                                    onConnectSkill: _connectForSkill,
+                                    canConnectSkill: _canConnectForSkill,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==
@@ -3881,18 +3971,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ),
           if (browser != null)
             Positioned.fill(
-              child: BrowserOverlay(
-                key: const ValueKey('browser-overlay'),
-                state: browser!.view,
-                reserve: _chatReserve,
-                webView: (_) => browserPlatformView(),
-                language: language,
-                topInset: MediaQuery.paddingOf(context).top + 64,
-                // Clear of the call controls, or the tab bar and composer.
-                bottomInset: fullCall
-                    ? MediaQuery.paddingOf(context).bottom + 150
-                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                          (chatShown ? 78 : 8),
+              child: ValueListenableBuilder<double>(
+                valueListenable: ShellJobs.instance.pillExtent,
+                builder: (context, pill, _) => BrowserOverlay(
+                  key: const ValueKey('browser-overlay'),
+                  state: browser!.view,
+                  reserve: _chatReserve,
+                  webView: (_) => browserPlatformView(),
+                  language: language,
+                  topInset: MediaQuery.paddingOf(context).top + 64,
+                  // Clear of the call controls, or the tab bar, the composer
+                  // and the strip of a kept server above it (its × and
+                  // Restart sit where the picture would).
+                  bottomInset: fullCall
+                      ? MediaQuery.paddingOf(context).bottom + 150
+                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                            (chatShown ? 78 + pill : 8),
+                ),
               ),
             ),
         ],

@@ -60,13 +60,17 @@ void redactMemoryToolHistory(List messages) {
       result = jsonDecode(message['content'] as String) as Map;
     } catch (_) {}
     final data = result['data'] is Map ? result['data'] as Map : result;
-    final state = data['state'] ?? data['status'];
+    final state = data['state'] ?? data['status'] ?? result['status'];
     final entry = data['entry'];
+    // The outer status is what the timeline reads; a receipt without it
+    // shows a finished read as unfinished.
+    final status = result['status'] is String ? result['status'] : null;
     message['content'] = jsonEncode({
       'state':
           const ['committed', 'ok', 'rejected', 'completed'].contains(state)
           ? state
           : 'redacted',
+      'status': ?status,
       if (data['id'] is String) 'id': data['id'],
       if (entry is Map && entry['id'] is String) 'id': entry['id'],
       if (data['entries'] is List) 'count': (data['entries'] as List).length,
@@ -75,3 +79,13 @@ void redactMemoryToolHistory(List messages) {
     message.remove('_nova_response_items');
   }
 }
+
+/// The step status of a redacted receipt that kept only `state`. A receipt whose original
+/// outcome was lost (`redacted`, written for results that were neither committed nor ok,
+/// failures included) is `unrecorded`, never assumed to have completed.
+String receiptStatus(Object? state) => switch (state) {
+  'completed' || 'ok' || 'committed' => 'completed',
+  'rejected' => 'rejected',
+  'redacted' => 'unrecorded',
+  _ => '',
+};

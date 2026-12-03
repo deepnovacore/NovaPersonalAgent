@@ -206,7 +206,7 @@ void main() {
     expect(find.text('Note an idea'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('goals.goals')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Talk it over with Nova'));
+    await tester.tap(find.text('Health'));
     await tester.pumpAndSettle();
     // Prefilled in the Nova chat, not sent.
     expect(find.byType(NovaHomeHeader), findsOneWidget);
@@ -218,7 +218,7 @@ void main() {
           )
           .controller!
           .text,
-      contains('I want to set a goal: '),
+      contains('I want to set a goal for Health: '),
     );
     expect(
       tester
@@ -252,6 +252,8 @@ void main() {
     final kept = composer();
     expect(kept, isNotEmpty);
     await tab(tester, 'Goals');
+    await tester.ensureVisible(find.text('Write one myself'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Write one myself'));
     await tester.pumpAndSettle();
     final first = composer();

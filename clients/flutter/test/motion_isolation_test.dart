@@ -28,7 +28,9 @@ void main() {
     expect(find.text('step one'), findsNothing);
     await tester.tap(find.text('Working'));
     await tester.pump();
-    expect(find.byIcon(LucideIcons.chevronUp), findsOneWidget);
+    // The header arrow turns, and the open panel carries its own fold key.
+    expect(find.byIcon(LucideIcons.chevronUp), findsNWidgets(2));
+    expect(find.text('Hide'), findsOneWidget);
     expect(find.text('step one'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Working'));

@@ -123,6 +123,7 @@ class ToolStep extends StatelessWidget {
       'denied' => t('你未允许，未执行', 'Not executed because you did not allow it'),
       'rejected' => named(t('Nova 未执行', 'Nova did not execute this')),
       'outcome_unknown' => t('无法确认结果', 'Unable to confirm the result'),
+      'unrecorded' => t('结果未保存', 'Result not saved'),
       'failed' || 'error' => t('未完成', 'Failed'),
       _ => t('未完成', 'Incomplete'),
     };
@@ -221,6 +222,7 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'file_write' => t('写入文件', 'Write file'),
     'file_edit' => t('修改文件', 'Edit file'),
     'shell_execute' => t('执行命令', 'Run command'),
+    'shell_jobs' => t('管理本地服务', 'Manage local server'),
     'web_fetch' => t('读取网页', 'Read webpage'),
     'browser' || 'browser_open' => t('检查网页', 'Check webpage'),
     'browser_navigate' => t('打开网页', 'Open webpage'),

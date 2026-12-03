@@ -162,51 +162,54 @@ void main() {
       }
     },
   );
-  test('restores fact and temporal citations; resolved time passes through', () {
-    final evidence = ProfileEvidence([source('a'), source('b')]);
-    final date = {
-      'role': 'scheduled',
-      'date': '2026-10-30',
-      'ref': 'e2',
-      'quote': 'Scheduled for 2026-10-30',
-    };
-    final restored =
-        jsonDecode(
-              evidence.restoreCitations(
-                jsonEncode([
-                  {
-                    'evidence_ids': ['e1', 'e2'],
-                    'brief': {
-                      'facts': [
-                        {'ref': 'e1', 'text': 'Message a'},
-                      ],
-                      'temporal': {
+  test(
+    'restores fact and temporal citations; resolved time passes through',
+    () {
+      final evidence = ProfileEvidence([source('a'), source('b')]);
+      final date = {
+        'role': 'scheduled',
+        'date': '2026-10-30',
+        'ref': 'e2',
+        'quote': 'Scheduled for 2026-10-30',
+      };
+      final restored =
+          jsonDecode(
+                evidence.restoreCitations(
+                  jsonEncode([
+                    {
+                      'evidence_ids': ['e1', 'e2'],
+                      'brief': {
+                        'facts': [
+                          {'ref': 'e1', 'text': 'Message a'},
+                        ],
+                        'temporal': {
+                          'kind': 'scheduled',
+                          'dates': [date],
+                        },
+                      },
+                      'time': {
                         'kind': 'scheduled',
-                        'dates': [date],
+                        'anchor_date': '2026-10-30',
+                        'anchor_basis': 'scheduled',
                       },
                     },
-                    'time': {
-                      'kind': 'scheduled',
-                      'anchor_date': '2026-10-30',
-                      'anchor_basis': 'scheduled',
-                    },
-                  },
-                ]),
-              ),
-            )
-            as List;
-    expect(restored.single['evidence_ids'], ['original-a', 'original-b']);
-    expect(restored.single['brief']['facts'].single['ref'], 'original-a');
-    expect(restored.single['brief']['temporal']['dates'].single, {
-      ...date,
-      'ref': 'original-b',
-    });
-    expect(restored.single['time'], {
-      'kind': 'scheduled',
-      'anchor_date': '2026-10-30',
-      'anchor_basis': 'scheduled',
-    });
-  });
+                  ]),
+                ),
+              )
+              as List;
+      expect(restored.single['evidence_ids'], ['original-a', 'original-b']);
+      expect(restored.single['brief']['facts'].single['ref'], 'original-a');
+      expect(restored.single['brief']['temporal']['dates'].single, {
+        ...date,
+        'ref': 'original-b',
+      });
+      expect(restored.single['time'], {
+        'kind': 'scheduled',
+        'anchor_date': '2026-10-30',
+        'anchor_basis': 'scheduled',
+      });
+    },
+  );
   test('temporal citations must be known and belong to the card', () {
     final evidence = ProfileEvidence([source('a'), source('b')]);
     for (final location in ['temporal']) {

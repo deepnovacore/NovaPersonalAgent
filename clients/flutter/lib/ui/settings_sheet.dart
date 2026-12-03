@@ -71,13 +71,25 @@ class SettingsGroup extends StatelessWidget {
     required this.title,
     required this.rows,
     this.subtitles = const {},
+    this.details = const {},
     this.selected,
     this.onSelected,
     this.disabled = const {},
+    this.hue,
+    this.raised = false,
   });
   final String? title;
+
+  /// The group's [NovaHue], tinting every row's icon; null keeps them ink.
+  final Color? hue;
+
+  /// See [NovaSection.raised].
+  final bool raised;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
+
+  /// Short state shown after a row's label on the same line.
+  final Map<String, String> details;
   final String? selected;
   final ValueChanged<String>? onSelected;
   final Set<String> disabled;
@@ -85,12 +97,14 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) => NovaSection(
     header: title,
     surface: Nova.sheetCell,
+    raised: raised,
     children: [
       for (final row in rows)
         NovaTile(
           surface: Nova.sheetCell,
-          leading: NovaIconTile(row.$3),
+          leading: NovaIconTile(row.$3, color: hue),
           title: row.$2,
+          titleDetail: details[row.$1],
           subtitle: subtitles[row.$1] == null ? null : Text(subtitles[row.$1]!),
           trailing: selected == null
               ? const CupertinoListTileChevron()
