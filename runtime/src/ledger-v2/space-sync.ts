@@ -1,7 +1,7 @@
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
-import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE, type BackgroundWork} from './background-owner.js'
+import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE, type BackgroundWork, type SeenDevice} from './background-owner.js'
 import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
@@ -201,6 +201,8 @@ export class SpaceSync implements LedgerSyncSetup {
   ownerPreference = 'auto'
   private readonly owners = new Map<BackgroundWork, string | null>()
   private decidedAt: number | null = null
+  /** Each member's last contact with the hub, on this device's clock, from the latest owner election. */
+  lastSeen = new Map<string, SeenDevice>()
 
   /**
    * Whether this device does `work`. A sole member always does; otherwise only after a round decided so while online.
@@ -243,6 +245,8 @@ export class SpaceSync implements LedgerSyncSetup {
     }
     // Freshness by the hub's clock: a device's clock may be off.
     const {devices, now} = seen
+    const skew = Date.now() - now
+    this.lastSeen = new Map([...devices].map(([d, v]) => [d, {at: v.at + skew, kind: v.kind}]))
     for (const work of BACKGROUND_WORKS) {
       this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work}))
     }

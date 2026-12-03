@@ -81,6 +81,13 @@ test('settings notification controls invoke the same bounded channels as the mai
   ])
 })
 
+test('preload exposes one Space action channel for the Devices page', async () => {
+  const {exposed, invokes} = await loadPreload()
+  assert.deepEqual(Object.keys(exposed.space), ['action'])
+  await exposed.space.action({action: 'status'})
+  assert.deepEqual(invokes, [{channel: 'nova:space:action', payload: {action: 'status'}}])
+})
+
 test('preload exposes the settings bridge as invoke/invoke/removable listener', async () => {
   const { exposed, ipcRenderer, invokes } = await loadPreload()
 

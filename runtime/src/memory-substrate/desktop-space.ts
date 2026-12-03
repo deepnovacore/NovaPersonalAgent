@@ -133,6 +133,7 @@ export class DesktopSpace {
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
       owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
+      seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
     }
   }
 

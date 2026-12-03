@@ -150,6 +150,13 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.deepEqual([...new Set(textsOf(a.db()))].sort(), ['Allergic to peanuts', 'Plays the cello'])
   const status = await a.store.space({action: 'status'})
   assert.equal((status.members as string[]).length, 2)
+  // The devices page's last-online times: each member's last hub contact, on this device's clock.
+  const seen = status.seen as Record<string, {at: string, kind: string | null}>
+  assert.deepEqual(Object.keys(seen).sort(), [...status.members as string[]].sort())
+  for (const {at, kind} of Object.values(seen)) {
+    assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000, at)
+    assert.equal(kind, 'desktop')
+  }
 })
 
 test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {

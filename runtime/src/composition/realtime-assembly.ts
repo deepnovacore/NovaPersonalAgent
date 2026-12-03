@@ -1,4 +1,5 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
+import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
@@ -524,6 +525,23 @@ export class RealtimeAssembly {
       },
     )
     return operation
+  }
+
+  /**
+   * 13 §6: one of the desktop's Space actions, for the settings page. A change the settings log carries (this
+   * device's name after binding, the background owner) goes out with a round right after.
+   */
+  async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    const memory = this.#personalMemory
+    if (!(memory instanceof SubstrateMemoryResource)) return {error: 'memory_unavailable'}
+    const result = await memory.space(input)
+    if (!['status', 'invite', 'requests', 'join'].includes(String(input.action)) && result.error === undefined) void this.#spaceLogs?.round()
+    return result
+  }
+
+  /** Members' names and models from the settings log (14 §3.1). */
+  spaceDeviceNames(): Record<string, DeviceInfo> {
+    return this.#spaceLogs?.settings?.deviceNames ?? {}
   }
 
   /** Replace the audible conversation and its durable blackboard while preserving external work. */
