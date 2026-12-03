@@ -30,7 +30,7 @@ let cancelled=false,turn=0;
  const current=++turn;trace({prompt:params.prompt[0].text,session:params.sessionId});
  if(current===1&&mode!=='idle'){
   for(const kind of ['read','edit']){
-   const response=await client.request('session/request_permission',{sessionId:params.sessionId,toolCall:{toolCallId:kind,kind,title:kind,rawInput:{}},options:[{optionId:${JSON.stringify(once)},kind:'allow_once',name:'once'},{optionId:'agent-always',kind:'allow_always',name:'always'},...(mode==='decline'?[{optionId:'cancel',kind:'reject_once',name:'cancel turn'},{optionId:'decline',kind:'reject_once',name:'deny operation'}]:[{optionId:'agent-no',kind:'reject_once',name:'deny'}])]});
+   const response=await client.request('session/request_permission',{sessionId:params.sessionId,toolCall:{toolCallId:kind,kind,title:kind,rawInput:{path:'read.html'}},options:[{optionId:${JSON.stringify(once)},kind:'allow_once',name:'once'},{optionId:'agent-always',kind:'allow_always',name:'always'},...(mode==='decline'?[{optionId:'cancel',kind:'reject_once',name:'cancel turn'},{optionId:'decline',kind:'reject_once',name:'deny operation'}]:[{optionId:'agent-no',kind:'reject_once',name:'deny'}])]});
    trace({kind,outcome:response.outcome});
   }
  }

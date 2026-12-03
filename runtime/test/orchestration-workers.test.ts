@@ -280,3 +280,21 @@ test('Feishu dispatch uses current bindings, keeps manual work out of the main t
   }
   assert.equal(tasks.list().length,3)
 })
+
+test('a run that fails to start removes the worktree it created',async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'orch-leak-'))),repo=join(dir,'repo')
+  execFileSync('git',['init','-q',repo])
+  const git=(...args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim()
+  git('-c','user.name=Nova Test','-c','user.email=fixture@example.com','commit','-qm','fixture','--allow-empty')
+  git('remote','add','origin','https://github.com/a/b')
+  const original=await stat(repo),store=new OrchestrationStore(join(dir,'orch.sqlite')),tasks=new TaskService(join(dir,'tasks.json'))
+  await tasks.open()
+  store.bind({workspace_id:'w',name:'Test',repo:{owner:'a',name:'b',url:'https://github.com/a/b'},directory_label:'repo',backend:'codex',default_branch:null,busy_worker_id:null,canonical_path:repo,identity:{dev:original.dev,ino:original.ino}})
+  const root=join(dir,'worktrees')
+  const manager=new WorkerManager(store,tasks,undefined,()=>{throw Error('transport_failed')},undefined,undefined,root)
+  t.after(async()=>{await manager.close();store.close();await tasks.close();await rm(dir,{recursive:true,force:true})})
+  const card=eventCard('github','https://github.com/a/b/issues/9','9','1','Review','A real task','w')
+  store.admit({provider:'github',account:'test',event_id:'x',payload:'{}'},card)
+  await assert.rejects(manager.run(card.id,card.source.revision),/transport_failed/u)
+  assert.equal(git('worktree','list').split('\n').length,1)
+})
