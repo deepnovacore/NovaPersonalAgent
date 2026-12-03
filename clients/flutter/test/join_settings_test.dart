@@ -59,6 +59,16 @@ void main() {
     );
     expect(same.single.space, 'Nova · Mallow');
     expect(same.single.phone, 'Nova · Sprig');
+    // Unset is the default assistant, named in the language on screen.
+    final zh = joinSettingDifferences(
+      {'assistant_name': '芽芽'},
+      {
+        'assistant_name': null,
+        'persona': {'style': 'x'},
+      },
+      'zh',
+    );
+    expect(zh.single.phone, '诺诺');
   });
 
   const rows = <JoinSettingRow>[

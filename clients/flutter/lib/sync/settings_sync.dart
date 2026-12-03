@@ -129,7 +129,7 @@ class SettingsSyncModel implements LogModel {
 
   bool _unsent(Map<String, Object?> local, String key) =>
       local.containsKey(key) &&
-      (pushPending && pushedKey(key) ||
+      (pushPending && pushedKey(key) && local[key] != null ||
           _base.containsKey(key) && _canon(local[key]) != _base[key]);
 
   /// Whether "use this device's settings" asked for the next round to write
@@ -193,7 +193,8 @@ class SettingsSyncModel implements LogModel {
         return;
       }
       final canon = _canon(value);
-      final forced = push && pushedKey(key);
+      // An unset value is not pushed: it would clear what the Space has.
+      final forced = push && pushedKey(key) && value != null;
       if (_base[key] == canon && !forced) return;
       _base[key] = canon;
       if (canon == _canon(_formal[key]) && !forced) return;
@@ -278,16 +279,23 @@ class PhoneSettingsBinding implements SettingsBinding {
   Future<void> write(Map<String, Object?> values) async {
     if (values.containsKey('user_name')) {
       final name = values['user_name'];
-      if (name is String && name.isNotEmpty) {
-        await userName.set(name);
-      } else if (name == null) {
-        await userName.set('');
+      try {
+        if (name is String && name.trim().isNotEmpty) {
+          await userName.set(name);
+        } else if (name == null || name is String) {
+          await userName.set('');
+        }
+      } on ArgumentError {
+        // A name another device allows but this one cannot hold (longer,
+        // other characters) stays in the formal state only.
       }
     }
     if (!values.containsKey('assistant_name') &&
         !values.containsKey('persona')) {
       return;
     }
+    // What is not written keeps this device's value, so it must be read.
+    if (!persona.loaded) await persona.load();
     final current = persona.persona;
     final name = values.containsKey('assistant_name')
         ? values['assistant_name']
@@ -300,9 +308,11 @@ class PhoneSettingsBinding implements SettingsBinding {
     final summary = shape?['summary'];
     try {
       await persona.apply(
-        name: name is String && personaNameValid(name)
+        name: name == null
+            ? defaultAssistantName
+            : name is String && personaNameValid(name)
             ? name
-            : defaultAssistantName,
+            : current.name,
         style: style is String ? style : '',
         summary: summary is String ? summary : null,
         preset: preset is String ? preset : null,

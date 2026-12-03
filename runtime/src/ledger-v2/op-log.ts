@@ -34,6 +34,8 @@ export interface OpLogOptions {
   maxEntryBytes?: number
   /** Background-work owner: writes the periodic snapshot. */
   owner?: boolean
+  /** The owner as of now (S7), read each round; wins over `owner`. */
+  ownerNow?: (() => boolean) | undefined
   snapshotEvery?: number
   snapshotBytes?: number
   pageSize?: number
@@ -128,7 +130,8 @@ export class OpLog {
     for (;;) {
       const page = await hub.read(after, this.options.pageSize ?? 100)
       if (page === 'cursor_expired') {
-        await this.#restore(hub)
+        // The hub compacted past the cursor, so its snapshot must be newer than it (as in SyncLedger).
+        await this.#restore(hub, after)
         after = this.f.cursor
         continue
       }
@@ -140,6 +143,7 @@ export class OpLog {
       let reached = after
       try {
         for (const item of page.entries) {
+          if (item.seq <= reached) throw new OpLogStop('hub_reset')
           batch.push(...this.#expand(item.entry, applied, readBack))
           reached = item.seq
         }
@@ -277,10 +281,10 @@ export class OpLog {
 
   async #maybeSnapshot(hub: Hub): Promise<void> {
     if (this.hasUnsent) return
-    const compact = this.f.compact
-    if (!compact && !this.options.owner) return
+    const compact = this.f.compact, owner = this.options.ownerNow?.() ?? this.options.owner === true
+    if (!compact && !owner) return
     const status = await hub.status()
-    const periodic = this.options.owner === true &&
+    const periodic = owner &&
       (status.lastSeq - status.snapshotSeq > (this.options.snapshotEvery ?? 512) || status.tailBytes > (this.options.snapshotBytes ?? 1024 * 1024))
     if (!compact && !periodic) return
     if (status.lastSeq !== this.f.cursor) return
@@ -302,9 +306,11 @@ export class OpLog {
     this.#save()
   }
 
-  async #restore(hub: Hub): Promise<void> {
+  /** With `past`, the cursor the hub said had expired: a snapshot not past it would roll this device back. */
+  async #restore(hub: Hub, past?: number): Promise<void> {
     const snapshot: HubSnapshot | null = await hub.getSnapshot()
     if (!snapshot || snapshot.space !== this.space || !this.#identity.verifySnapshot(snapshot)) throw new OpLogStop('bad_snapshot')
+    if (past !== undefined && snapshot.snapshotSeq <= past) throw new OpLogStop('hub_reset')
     let text = ''
     for (let k = 0; k < snapshot.parts.length; k++) {
       let plain: string | null

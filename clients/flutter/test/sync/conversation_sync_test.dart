@@ -55,7 +55,7 @@ class _Device {
   late final OpLog log, settingsLog;
   Map<String, dynamic>? file;
 
-  Future<_Device> open({bool owner = false}) async {
+  Future<_Device> open({bool owner = false, int snapshotEvery = 512}) async {
     await store.open();
     await store.ensureMain();
     final identity = FakeIdentity(name, keys);
@@ -64,6 +64,7 @@ class _Device {
       save: (f) => file = jsonDecode(jsonEncode(f)) as Map<String, dynamic>,
       maxEntryBytes: maxEntryBytes,
       owner: owner,
+      snapshotEvery: snapshotEvery,
     );
     log = OpLog.open(
       name: 'conversations',
@@ -525,8 +526,11 @@ void main() {
       a.settings.values['user_name'] = 'Yu';
       a.settings.values['persona'] = {'style': 'calm'};
       a.settings.values[backgroundOwnerKey] = 'a';
+      a.settings.values['quiet_hours'] = {'start': '22:00', 'end': '07:00'};
       await a.round();
       final c = _Device('c', hub, a.keys);
+      // Unset here: pushing it would clear the Space's.
+      c.settings.values['quiet_hours'] = null;
       c.settings.values['user_name'] = 'Mine';
       // Equal to the Space's: written again all the same.
       c.settings.values['persona'] = {'style': 'calm'};
@@ -564,8 +568,41 @@ void main() {
       ];
       expect(sent, containsAll(['user_name', 'persona']));
       expect(sent, isNot(contains(backgroundOwnerKey)));
+      // Unset here, it took the Space's value first: nothing is cleared.
+      expect(a.settings.values['quiet_hours'], isNotNull);
+      expect(c.settings.values['quiet_hours'], isNotNull);
     },
   );
+
+  test('cursor_expired answered with a snapshot not past the cursor is a '
+      'reset, not a loop or a rollback', () async {
+    final hub = FakeHub('space-2');
+    final keys = Keyring();
+    final a = await _Device('a', hub, keys).open(owner: true, snapshotEvery: 1);
+    final b = await _Device('b', hub, keys).open();
+    Future<void> say(String text) => a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': text,
+    });
+    await say('one');
+    await a.round();
+    await say('two');
+    await a.round();
+    await b.round();
+    final old = jsonDecode(jsonEncode(hub.snapshot)) as Map<String, dynamic>;
+    expect(old['snapshotSeq'], b.log.cursor);
+    for (final text in ['three', 'four', 'five']) {
+      await say(text);
+      await a.round();
+    }
+    expect(hub.floorSeq, greaterThan(b.log.cursor));
+    hub.snapshot = old;
+    await expectLater(
+      b.log.sync(hub.as('b')),
+      throwsA(isA<OpLogStop>().having((e) => e.reason, 'reason', 'hub_reset')),
+    );
+    expect(b.log.cursor, old['snapshotSeq']);
+  });
 
   test(
     'the phone keeps the assistant name and persona in its own stores',
@@ -611,4 +648,29 @@ void main() {
       expect(binding.read()['persona'], isNull);
     },
   );
+
+  test('the phone tolerates what a desktop allows and keeps what it is '
+      'not sent', () async {
+    SharedPreferences.setMockInitialValues({});
+    final names = UserNameStore();
+    await names.load();
+    final saved = PersonaStore();
+    await saved.load();
+    await saved.apply(name: '芽芽', style: 'warm', preset: 'sprig');
+    // Not loaded yet when the Space's name arrives.
+    final persona = PersonaStore();
+    final binding = PhoneSettingsBinding(names, persona);
+    await names.set('小雨');
+    await binding.write({
+      'user_name': '${'很长的名字' * 6}🙂',
+      'assistant_name': 'Mo',
+    });
+    expect(names.name, '小雨');
+    expect(persona.persona.name, 'Mo');
+    expect(persona.persona.style, 'warm');
+    expect(persona.persona.preset, 'sprig');
+    // A name this phone cannot hold keeps the one it has.
+    await binding.write({'assistant_name': '${'x' * 60}!'});
+    expect(persona.persona.name, 'Mo');
+  });
 }

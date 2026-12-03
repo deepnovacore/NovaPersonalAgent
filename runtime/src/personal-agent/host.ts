@@ -1518,7 +1518,7 @@ export class PersonalAgentHost {
     /** 14: the conversations the Space's `conversations` log keeps in step; edits commit like any other. */
     syncConversations():DesktopConversations{return {state:()=>this.#state.conversations,edit:change=>this.#serial(async()=>{const next=structuredClone(this.#state);change(next.conversations);await this.#commit(next)})}}
     /** 14 §3.1: the personal settings as synced keys. */
-    syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);next.settings=personalSettingsSchema.parse(applyPersonalSettings(next.settings,values));await this.#commit(next)})}}
+    syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);/* Key by key: a value another device holds but this one cannot (an empty name, a malformed preset) stays in the formal state only, and the rest still applies. */for(const [key,value] of Object.entries(values)){const parsed=personalSettingsSchema.safeParse(applyPersonalSettings(next.settings,{[key]:value}));if(parsed.success)next.settings=parsed.data}await this.#commit(next)})}}
     #now(): Date { return this.options.now?.() ?? new Date(); }
     #serial<T>(fn: () => Promise<T>): Promise<T> { const run = this.#tail.then(fn); this.#tail = run.catch(() => { /* optional observer or cleanup already reported */ }); return run; }
     open({deferBackground=false}:{deferBackground?:boolean}={}): Promise<void> {

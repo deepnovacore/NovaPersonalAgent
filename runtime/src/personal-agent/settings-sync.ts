@@ -44,7 +44,7 @@ export class SettingsSyncModel implements LogModel {
   }
 
   #unsent(local: Record<string, unknown>, key: string): boolean {
-    return key in local && ((this.pushPending && pushedKey(key)) || (key in this.#state.base && canon(local[key]) !== this.#state.base[key]))
+    return key in local && ((this.pushPending && pushedKey(key) && local[key] != null) || (key in this.#state.base && canon(local[key]) !== this.#state.base[key]))
   }
 
   /** Whether "use this device's settings" asked the next round to write all of this device's values (14 §3.3). */
@@ -98,7 +98,8 @@ export class SettingsSyncModel implements LogModel {
       if (!syncedKey(key)) continue
       // Only this device writes its own entry.
       if (key.startsWith(DEVICE_KEY_PREFIX) && key !== DEVICE_KEY_PREFIX + this.device) continue
-      const now = canon(value), forced = push && pushedKey(key)
+      // An unset value is not pushed: it would clear what the Space has.
+      const now = canon(value), forced = push && pushedKey(key) && value != null
       if (this.#state.base[key] === now && !forced) continue
       this.#state.base[key] = now
       if (now === canon(this.#state.settings[key]) && !forced) continue

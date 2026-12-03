@@ -1,7 +1,7 @@
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
-import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile} from '../ledger-v2/op-log.js'
+import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
@@ -23,6 +23,8 @@ export interface SpaceLogsLink {
   identity: SyncIdentity
   /** Writes the periodic snapshots. */
   isOwner: boolean
+  /** The owner as of now (S7); wins over `isOwner`. */
+  ownerNow?: () => boolean
   log(name: string): Hub
 }
 
@@ -36,7 +38,7 @@ export interface SpaceLogsHost {
 export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
-  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, log: name => sync.session.log(name)}
+  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), log: name => sync.session.log(name)}
 }
 
 const PUSH_MARKER = 'settings-push'
@@ -146,18 +148,30 @@ export class SpaceLogs {
     const logs = this.#open(link)
     const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
     if (existsSync(marker)) settings.pushLocal()
-    try {
-      await logs.conversations.sync(link.log('conversations'))
-      await logs.settings.sync(link.log('settings'))
-      if (!settings.pushPending) rmSync(marker, {force: true})
-      this.lastError = null
-    } catch (error) {
-      this.lastError = error instanceof OpLogStop ? error.reason : error instanceof Error ? error.message : String(error)
+    // One log stopping (capacity, a key not fetched yet) does not hold back the other.
+    let failure: unknown = null
+    for (const [name, log] of [['conversations', logs.conversations], ['settings', logs.settings]] as const) {
+      try {
+        await log.sync(link.log(name))
+      } catch (error) {
+        failure ??= error
+      }
     }
+    if (!settings.pushPending) rmSync(marker, {force: true})
+    this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
   }
 
   #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog} {
-    if (this.#logs?.space === link.hubSpace) return this.#logs
+    if (this.#logs?.space === link.hubSpace) {
+      // The binding is read again every round: after an add, remove, recover or rekey the identity (epoch, content
+      // keys, chain) and the owner are new, and the logs must use them.
+      for (const log of [this.#logs.conversations, this.#logs.settings]) {
+        log.options.identity = link.identity
+        log.options.owner = link.isOwner
+        log.options.ownerNow = link.ownerNow
+      }
+      return this.#logs
+    }
     const {directory, host} = this.options
     const open = (name: string, file: string, model: (state: Obj | null) => LogModel): OpLog => {
       const path = join(directory, file)
@@ -168,7 +182,7 @@ export class SpaceLogs {
       } catch {
         saved = null
       }
-      const options = {identity: link.identity, owner: link.isOwner, save: (value: OpLogFile) => writeFileAtomic(path, JSON.stringify(value), 0o600)}
+      const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow, save: (value: OpLogFile) => writeFileAtomic(path, JSON.stringify(value), 0o600)}
       return OpLog.open({name, space: link.hubSpace, model: model(saved?.model ?? null), options, file: saved})
     }
     this.#logs = {

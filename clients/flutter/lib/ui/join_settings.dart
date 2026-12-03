@@ -45,9 +45,12 @@ List<JoinSettingRow> joinSettingDifferences(
   // both kinds of device keep).
   Object? portable(Object? p) =>
       p is Map ? {'style': p['style'], 'preset': p['preset']} : null;
+  // Unset is the default assistant, named in the language on screen.
+  final fallback = t(defaultAssistantNameZh, defaultAssistantName);
+  String nameOf(Object? v) => v is String && v.isNotEmpty ? v : fallback;
   final names = (
-    space['assistant_name'] as String? ?? defaultAssistantName,
-    phone['assistant_name'] as String? ?? defaultAssistantName,
+    nameOf(space['assistant_name']),
+    nameOf(phone['assistant_name']),
   );
   final personas = (portable(space['persona']), portable(phone['persona']));
   final spaceSet = space['assistant_name'] != null || space['persona'] != null;

@@ -140,8 +140,19 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       }
       if (sync != null) {
         _poll?.cancel();
-        await _settleSettings(sync);
-        if (mounted) Navigator.pop(context, sync);
+        // A fresh Space has no settings of its own: the stores on hand are
+        // another Space's, so there is nothing to compare.
+        if (widget.hasContent) await _settleSettings(sync);
+        if (!mounted || pending != current) {
+          // Cancelled while the settings were read.
+          await SpaceSync.unbind(
+            localSpace,
+            const KeychainBindingStore(),
+            directory: directory,
+          );
+          return;
+        }
+        Navigator.pop(context, sync);
       } else if (DateTime.now().difference(_since!) >
           const Duration(minutes: 10)) {
         _poll?.cancel();
