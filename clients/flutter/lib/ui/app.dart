@@ -2946,6 +2946,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
       : localConversation.currentState?.dictating == true
       ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : !kIsWeb && Platform.isIOS
+      ? ShellJobs.instance.leaveLoss(language)
       : null;
 
   @override

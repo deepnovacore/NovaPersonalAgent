@@ -70,6 +70,19 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
     Map<String, dynamic> args,
   ) => (_native ?? WorkspaceShell.nativeCall)(method, args);
 
+  /// What leaving the Space would cut short, for its "leave?" question:
+  /// the kept job stops with the Space. Null when nothing runs.
+  String? leaveLoss(String language) {
+    final job = value;
+    if (job == null) return null;
+    final zh = language == 'zh';
+    return job.url != null
+        ? (zh ? '正在运行的本地服务会停止。' : 'The local server that is running will stop.')
+        : (zh
+              ? '正在后台运行的命令会停止。'
+              : 'The command running in the background will stop.');
+  }
+
   /// Starts listening on the real channel and syncs once.
   void attach() {
     if (_attached) return;

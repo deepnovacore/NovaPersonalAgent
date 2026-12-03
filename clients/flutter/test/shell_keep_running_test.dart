@@ -249,6 +249,18 @@ void main() {
       jobs.update(const []);
       expect(jobs.value, isNull);
     });
+
+    test('says what leaving the Space would stop', () {
+      final jobs = ShellJobs(native);
+      expect(jobs.leaveLoss('zh'), isNull);
+      jobs.update([_job]);
+      expect(jobs.leaveLoss('zh'), '正在运行的本地服务会停止。');
+      expect(jobs.leaveLoss('en'), contains('local server'));
+      jobs.update([
+        {'job_id': 'job-2', 'command': 'python3 worker.py'},
+      ]);
+      expect(jobs.leaveLoss('en'), contains('command'));
+    });
   });
 
   group('ShellJobPill', () {
