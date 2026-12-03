@@ -534,10 +534,7 @@ class LocalProfileResults extends StatelessWidget
         (value['incomplete_batches'] as int? ?? 0) > 0;
     final note = [
       if (historical)
-        t(
-          '其中有些是之前整理的结果',
-          'Some of this comes from an earlier run',
-        ),
+        t('其中有些是之前整理的结果', 'Some of this comes from an earlier run'),
       if (partial) t('有部分消息还没整理进来', 'Some messages are not included yet'),
     ].join(t('；', '; '));
     return Row(

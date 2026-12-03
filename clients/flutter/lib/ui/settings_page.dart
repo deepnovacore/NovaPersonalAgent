@@ -11,11 +11,13 @@ class SettingsSection {
     this.title,
     this.rows, {
     this.subtitles = const {},
+    this.details = const {},
     this.disabled = const {},
   });
   final String? title;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
+  final Map<String, String> details;
   final Set<String> disabled;
 }
 
@@ -100,6 +102,7 @@ class _SettingsPageState extends State<SettingsPage> {
               title: section.title,
               rows: section.rows,
               subtitles: section.subtitles,
+              details: section.details,
               disabled: section.disabled,
               onSelected: (id) => _open(id),
             ),

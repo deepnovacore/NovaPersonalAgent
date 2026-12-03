@@ -79,8 +79,21 @@ class NovaTile extends StatelessWidget {
     this.titleLines = 3,
     this.surface,
     this.leadingSize = 26,
+    this.titleDetail,
+    this.titleTag,
+    this.muted = false,
   });
   final String title;
+
+  /// Short state after the title on the same line, in the secondary ink
+  /// (「技能 · 2 个已启用」).
+  final String? titleDetail;
+
+  /// A small label after the title, such as 「自定义」.
+  final String? titleTag;
+
+  /// Greys the title out, for something switched off.
+  final bool muted;
   final Widget? subtitle, leading, trailing;
   final VoidCallback? onTap;
   final int titleLines;
@@ -97,11 +110,40 @@ class NovaTile extends StatelessWidget {
     leadingSize: leadingSize,
     leadingToTitle: 12,
     leading: leading,
-    title: Text(
-      title,
+    title: Text.rich(
+      TextSpan(
+        text: title,
+        children: [
+          if (titleDetail != null)
+            TextSpan(
+              text: ' · $titleDetail',
+              style: TextStyle(color: Nova.secondary),
+            ),
+          if (titleTag != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                margin: const EdgeInsets.only(left: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Nova.inset,
+                  borderRadius: BorderRadius.circular(NovaRadius.control),
+                ),
+                child: Text(
+                  titleTag!,
+                  style: TextStyle(color: Nova.secondary, fontSize: 11),
+                ),
+              ),
+            ),
+        ],
+      ),
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
+      style: TextStyle(
+        color: muted ? Nova.tertiary : Nova.text,
+        fontSize: 16,
+        height: 1.3,
+      ),
     ),
     subtitle: subtitle == null
         ? null
