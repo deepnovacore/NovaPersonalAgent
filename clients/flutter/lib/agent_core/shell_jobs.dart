@@ -65,6 +65,10 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
   final WorkspaceNativeCall? _native;
   bool _attached = false;
 
+  /// Whether the chat shows its strip for a job (running, or just stopped
+  /// with Restart), so floating things above the composer keep clear of it.
+  final pillShown = ValueNotifier<bool>(false);
+
   Future<Map<String, dynamic>> _call(
     String method,
     Map<String, dynamic> args,

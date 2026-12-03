@@ -9,6 +9,9 @@ import '../ui/theme.dart';
 /// How long "stopped · restart" stays after the user stops a job.
 const shellJobUndoWindow = Duration(seconds: 4);
 
+/// The height the strip adds above the composer: its top gap and one row.
+const shellJobPillExtent = 6.0 + 36.0;
+
 /// The strip above the composer while Nova keeps a command running: a dot,
 /// what runs and an ×. Tapping opens a server in Nova's browser, or shows a
 /// command in full; × stops it at once and offers a restart for a few
@@ -62,7 +65,19 @@ class _ShellJobPillState extends State<ShellJobPill> {
   void dispose() {
     widget.jobs.removeListener(_changed);
     _undo?.cancel();
+    final jobs = widget.jobs;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => jobs.pillShown.value = false,
+    );
     super.dispose();
+  }
+
+  /// Tells others whether the strip shows, after the frame that drew it.
+  void _report(bool shown) {
+    if (widget.jobs.pillShown.value == shown) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.jobs.pillShown.value = shown;
+    });
   }
 
   void _changed() {
@@ -125,6 +140,7 @@ class _ShellJobPillState extends State<ShellJobPill> {
     } else {
       child = const SizedBox.shrink(key: ValueKey('shellJob.none'));
     }
+    _report(job != null || _stopped != null);
     return AnimatedSize(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,

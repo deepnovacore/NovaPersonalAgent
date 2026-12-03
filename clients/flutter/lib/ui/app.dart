@@ -69,6 +69,7 @@ import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/shell_jobs.dart';
+import '../conversation/shell_job_pill.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -3935,18 +3936,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ),
           if (browser != null)
             Positioned.fill(
-              child: BrowserOverlay(
-                key: const ValueKey('browser-overlay'),
-                state: browser!.view,
-                reserve: _chatReserve,
-                webView: (_) => browserPlatformView(),
-                language: language,
-                topInset: MediaQuery.paddingOf(context).top + 64,
-                // Clear of the call controls, or the tab bar and composer.
-                bottomInset: fullCall
-                    ? MediaQuery.paddingOf(context).bottom + 150
-                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                          (chatShown ? 78 : 8),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: ShellJobs.instance.pillShown,
+                builder: (context, pill, _) => BrowserOverlay(
+                  key: const ValueKey('browser-overlay'),
+                  state: browser!.view,
+                  reserve: _chatReserve,
+                  webView: (_) => browserPlatformView(),
+                  language: language,
+                  topInset: MediaQuery.paddingOf(context).top + 64,
+                  // Clear of the call controls, or the tab bar, the composer
+                  // and the strip of a kept server above it (its × and
+                  // Restart sit where the picture would).
+                  bottomInset: fullCall
+                      ? MediaQuery.paddingOf(context).bottom + 150
+                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                            (chatShown
+                                ? 78 + (pill ? shellJobPillExtent : 0)
+                                : 8),
+                ),
               ),
             ),
         ],

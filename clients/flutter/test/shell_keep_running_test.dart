@@ -521,6 +521,25 @@ void main() {
       await tester.pump(shellJobUndoWindow);
     });
 
+    testWidgets('says while it shows, so the browser picture keeps clear', (
+      tester,
+    ) async {
+      final jobs = ShellJobs(native);
+      await tester.pumpWidget(app(jobs));
+      await tester.pump();
+      expect(jobs.pillShown.value, isFalse);
+      jobs.update([_job]);
+      await tester.pumpAndSettle();
+      expect(jobs.pillShown.value, isTrue);
+      await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
+      await tester.pumpAndSettle();
+      // Restart sits where the picture would; it stays clear until it goes.
+      expect(jobs.pillShown.value, isTrue);
+      await tester.pump(shellJobUndoWindow);
+      await tester.pumpAndSettle();
+      expect(jobs.pillShown.value, isFalse);
+    });
+
     testWidgets('a job ending on its own just leaves', (tester) async {
       final jobs = ShellJobs(native)..update([_job]);
       await tester.pumpWidget(app(jobs));
