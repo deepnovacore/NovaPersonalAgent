@@ -17,7 +17,7 @@
 [![YouTube](https://img.shields.io/badge/YouTube-宣传片-FF0000?logo=youtube&logoColor=white)](https://youtu.be/YHziCK_cKbQ)
 
 
-**NearSide APP：这可能是第一个纯手机本地闭环的 Personal Agent，也可能是 iOS 上最硬核的本地 Personal Agent。**
+**NearSide APP 更新：首个纯手机本地闭环的 Personal Agent。**
 
 本地优先（全能力端侧支持）、能打电话（实时语音对话）、边干活边聊（前后脑架构）、越聊越懂你（时间线抽取、长期记忆）。无需云电脑或远程沙箱，支持设备接力。
 

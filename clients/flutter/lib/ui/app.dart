@@ -68,6 +68,7 @@ import '../agent/phone_run.dart';
 import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
+import '../agent_core/shell_jobs.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -805,6 +806,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         policy: BrowserPolicy(ownPages: Platform.isIOS),
       )..onUserStop = _stopBrowserTurn;
     }
+    // Native tells the chat when the command Nova keeps running changes.
+    if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     // At once, so the Space this one replaces never lends it its sources.
@@ -1221,7 +1224,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
-                    shell: workspace == null ? null : WorkspaceShell(workspace),
+                    shell: workspace == null
+                        ? null
+                        : WorkspaceShell(
+                            workspace,
+                            keepRunning: Platform.isIOS,
+                          ),
                     queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
@@ -2938,6 +2946,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
       : localConversation.currentState?.dictating == true
       ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : !kIsWeb && Platform.isIOS
+      ? ShellJobs.instance.leaveLoss(language)
       : null;
 
   @override
@@ -3720,6 +3730,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    shellJobs: Platform.isIOS
+                                        ? ShellJobs.instance
+                                        : null,
+                                    onOpenLocalUrl: (url) =>
+                                        unawaited(browser?.openForUser(url)),
                                     onLocalModels:
                                         !kIsWeb &&
                                             (Platform.isIOS ||
@@ -3920,18 +3935,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ),
           if (browser != null)
             Positioned.fill(
-              child: BrowserOverlay(
-                key: const ValueKey('browser-overlay'),
-                state: browser!.view,
-                reserve: _chatReserve,
-                webView: (_) => browserPlatformView(),
-                language: language,
-                topInset: MediaQuery.paddingOf(context).top + 64,
-                // Clear of the call controls, or the tab bar and composer.
-                bottomInset: fullCall
-                    ? MediaQuery.paddingOf(context).bottom + 150
-                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                          (chatShown ? 78 : 8),
+              child: ValueListenableBuilder<double>(
+                valueListenable: ShellJobs.instance.pillExtent,
+                builder: (context, pill, _) => BrowserOverlay(
+                  key: const ValueKey('browser-overlay'),
+                  state: browser!.view,
+                  reserve: _chatReserve,
+                  webView: (_) => browserPlatformView(),
+                  language: language,
+                  topInset: MediaQuery.paddingOf(context).top + 64,
+                  // Clear of the call controls, or the tab bar, the composer
+                  // and the strip of a kept server above it (its × and
+                  // Restart sit where the picture would).
+                  bottomInset: fullCall
+                      ? MediaQuery.paddingOf(context).bottom + 150
+                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                            (chatShown ? 78 + pill : 8),
+                ),
               ),
             ),
         ],

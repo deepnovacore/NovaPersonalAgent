@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'agent_workspace.dart';
 import 'model_client.dart';
+import 'shell_jobs.dart';
 import 'workspace_browser.dart';
 
 typedef WorkspaceNativeCall =
@@ -14,10 +15,21 @@ typedef WorkspaceNativeCall =
 /// The interpreter is native Linux. Dart supplies orchestration, never executes
 /// model commands with the phone host's shell or a desktop substitute.
 class WorkspaceShell {
-  WorkspaceShell(this.workspace, {WorkspaceNativeCall? native})
-    : native = native ?? _call;
+  WorkspaceShell(
+    this.workspace, {
+    WorkspaceNativeCall? native,
+    this.keepRunning = false,
+  }) : native = native ?? nativeCall,
+       jobs = native == null ? ShellJobs.instance : ShellJobs(native);
   final AgentWorkspace workspace;
   final WorkspaceNativeCall native;
+
+  /// Whether a command may keep running past its call (`keep_running`): the
+  /// iOS app's own chat only, never a scheduled run.
+  final bool keepRunning;
+
+  /// The kept job, shared with the chat's running indicator.
+  final ShellJobs jobs;
   static const channel = MethodChannel('nova/workspace/v1');
   static const _prepareBrowser =
       'chmod 700 /workspace/.nova/bin/nova-browser || exit \$?\n';
@@ -25,8 +37,9 @@ class WorkspaceShell {
   String? _id;
   bool _cancelled = false;
   bool _submitted = false;
+  bool _keep = false;
   bool get busy => _id != null;
-  static Future<Map<String, dynamic>> _call(
+  static Future<Map<String, dynamic>> nativeCall(
     String method,
     Map<String, dynamic> args,
   ) async => Map<String, dynamic>.from(
@@ -40,6 +53,16 @@ class WorkspaceShell {
     if (busy) throw const AgentFailure('shell_busy');
     final command = arguments['command'];
     final timeout = arguments['timeout'] ?? 60;
+    final keep = arguments['keep_running'] ?? false;
+    final port = arguments['port'];
+    if (keep is! bool ||
+        (port != null &&
+            (!keep || port is! int || port < 1024 || port > 65535))) {
+      throw const AgentFailure('invalid_shell_arguments');
+    }
+    if (keep && !keepRunning) {
+      throw const AgentFailure('keep_running_unavailable');
+    }
     if (command is! String ||
         command.trim().isEmpty ||
         command.contains('\u0000') ||
@@ -54,6 +77,7 @@ class WorkspaceShell {
       arguments['cwd'] as String? ?? '/workspace',
     );
     _id = id;
+    _keep = keep;
     _cancelled = false;
     _submitted = false;
     WorkspaceBrowser? browser;
@@ -99,18 +123,20 @@ class WorkspaceShell {
         };
       }
       _submitted = true;
-      final result = await native('execute', {
+      final result = await native(keep ? 'start_job' : 'execute', {
         'id': id,
         'command': '$_prepareBrowser$command',
         'cwd': cwd,
         'timeout_ms': timeout * 1000,
         'environment': browser.environment,
+        'port': ?port,
       }).timeout(Duration(seconds: timeout + 10));
       if (![
             'completed',
             'cancelled',
             'timed_out',
             'outcome_unknown',
+            if (keep) ...['running', 'failed'],
           ].contains(result['status']) ||
           result['stdout'] is! String ||
           result['stderr'] is! String ||
@@ -121,8 +147,10 @@ class WorkspaceShell {
     } catch (error) {
       if (_submitted) {
         try {
-          await native('cancel', {
-            'id': id,
+          // A kept job that may have started is stopped rather than left
+          // running unseen; naming the request leaves any later job alone.
+          await native(keep ? 'stop_job' : 'cancel', {
+            if (keep) 'request_id': id else 'id': id,
           }).timeout(const Duration(seconds: 2));
         } catch (_) {}
         return {
@@ -148,7 +176,12 @@ class WorkspaceShell {
     _cancelled = true;
     if (_submitted) {
       try {
-        await native('cancel', {'id': id}).timeout(const Duration(seconds: 2));
+        // Native runs job requests in order, so this stop lands after the
+        // start it cancels, and names it so a later job is never stopped.
+        await native(
+          _keep ? 'stop_job' : 'cancel',
+          _keep ? {'request_id': id} : {'id': id},
+        ).timeout(const Duration(seconds: 2));
       } catch (_) {
         /* execute remains authoritative */
       }

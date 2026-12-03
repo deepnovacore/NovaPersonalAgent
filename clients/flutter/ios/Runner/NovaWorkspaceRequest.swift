@@ -28,6 +28,13 @@ struct NovaWorkspaceRequest {
     timeout = millis.doubleValue / 1000; self.environment = environment
   }
 
+  /// A kept job's port: absent means none (0); otherwise 1024...65535.
+  static func port(_ value: Any?) -> Int? {
+    guard let value else { return 0 }
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+          number.doubleValue == number.doubleValue.rounded(), (1024...65535).contains(number.intValue) else { return nil }
+    return number.intValue
+  }
   static func validID(_ id: String) -> Bool {
     !id.isEmpty && id.utf8.count <= 128 && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
   }

@@ -123,7 +123,13 @@ const builtInSkills = [
     description:
         'files and a Linux shell on this phone: read attached files, build web pages, small apps or games, create or read xlsx, docx and pdf',
     body: workspaceSkillBody,
-    tools: ['file_read', 'file_write', 'file_edit', 'shell_execute'],
+    tools: [
+      'file_read',
+      'file_write',
+      'file_edit',
+      'shell_execute',
+      'shell_jobs',
+    ],
   ),
   Skill(
     id: 'browser',

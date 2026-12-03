@@ -155,7 +155,12 @@ import Network
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaWorkspace") {
-      workspace = NovaWorkspaceBridge(messenger: registrar.messenger())
+      let bridge = NovaWorkspaceBridge(messenger: registrar.messenger())
+      workspace = bridge
+      registrar.publish(NovaWorkspaceDetach { [weak self, weak bridge] in
+        bridge?.close()
+        if let self, self.workspace === bridge { self.workspace = nil }
+      })
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaArtifacts") {
       artifactHost = ArtifactWebHost(messenger: registrar.messenger())

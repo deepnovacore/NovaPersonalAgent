@@ -9,6 +9,8 @@ import 'package:nova_mobile/space/space_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/agent_core/agent_workspace.dart';
+import 'package:nova_mobile/agent_core/workspace_shell.dart';
 import 'package:nova_mobile/personal/life_reducer.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -1152,7 +1154,8 @@ void main() {
   test(
     'browser tool description only offers own pages where the host opens them',
     () {
-      String describe({required bool ownPages}) {
+      String describe({required bool ownPages, bool keepRunning = false}) {
+        final workspace = AgentWorkspace(Directory.systemTemp);
         final registry = ToolRegistry(
           snapshot: emptyLife,
           mutate: (_, {required operationId}) async => {},
@@ -1161,6 +1164,14 @@ void main() {
           spaceMode: SpaceMode.standalone,
           browser: (_, _, _, _) async => {},
           browserOwnPages: ownPages,
+          workspace: keepRunning ? workspace : null,
+          shell: keepRunning
+              ? WorkspaceShell(
+                  workspace,
+                  native: (_, _) async => {},
+                  keepRunning: true,
+                )
+              : null,
         );
         final navigate = registry.definitions.firstWhere(
           (d) => d.name == 'browser.navigate',
@@ -1171,6 +1182,17 @@ void main() {
       final ios = describe(ownPages: true);
       expect(ios, contains('nova-file:///workspace'));
       expect(ios, contains('stops when that command ends'));
+      // With servers kept running, the browser opens them at localhost.
+      final servers = describe(ownPages: true, keepRunning: true);
+      expect(servers, contains('nova-file:///workspace'));
+      expect(servers, contains('http://localhost:8000/'));
+      expect(servers, contains('keep_running'));
+      expect(servers, isNot(contains('stops when that command ends')));
+      // Android's host never opens them, whatever the shell can do.
+      expect(
+        describe(ownPages: false, keepRunning: true),
+        isNot(contains('localhost')),
+      );
       final android = describe(ownPages: false);
       expect(android, isNot(contains('nova-file')));
       expect(android, isNot(contains('localhost')));
