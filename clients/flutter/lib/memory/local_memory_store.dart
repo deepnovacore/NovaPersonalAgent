@@ -750,15 +750,15 @@ final class LocalMemoryStore {
         if (_explicitCount >= explicitLimit) {
           throw const LocalMemoryFailure('memory_full');
         }
-        final entry = LocalMemoryEntry(
-          id: requestId(),
+        final id = requestId();
+        final result = await _putExplicit(id, kind, clean, clean);
+        return LocalMemoryEntry(
+          id: id,
           kind: kind,
           text: clean,
           quote: clean,
-          createdAt: DateTime.now().toUtc(),
+          createdAt: DateTime.parse(result.at!),
         );
-        await _commit([..._entries, entry]);
-        return entry;
       });
 
   /// Rewrites what a memory says, keeping when and from what it was learned.
@@ -770,25 +770,25 @@ final class LocalMemoryStore {
     if (clean.isEmpty || clean.runes.length > 200) {
       throw const LocalMemoryFailure('invalid_memory');
     }
-    final index = _entries.indexWhere((e) => e.id == id);
-    if (index < 0 || _entries[index].forgottenAt != null) {
+    final old = _entry(id);
+    if (old == null || old.forgottenAt != null) {
       throw const LocalMemoryFailure('memory_not_found');
     }
-    final old = _entries[index];
     if (old.text == clean) return old;
     if (_observed(old) && _explicitCount >= explicitLimit) {
       throw const LocalMemoryFailure('memory_full');
     }
-    final entry = LocalMemoryEntry(
-      id: old.id,
-      kind: old.kind,
-      text: clean,
-      quote: old.quote,
-      createdAt: old.createdAt,
-    );
-    final next = List<LocalMemoryEntry>.of(_entries);
-    next[index] = entry;
-    await _commit(next);
+    // A stated put on the same entry: the user's wording, citing the user.
+    await _putExplicit(old.id, old.kind, clean, old.quote);
+    final entry =
+        _entry(id) ??
+        LocalMemoryEntry(
+          id: old.id,
+          kind: old.kind,
+          text: clean,
+          quote: old.quote,
+          createdAt: old.createdAt,
+        );
     await _revoked();
     return entry;
   });
