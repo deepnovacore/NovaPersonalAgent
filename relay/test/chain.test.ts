@@ -1,0 +1,333 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+import {RelayClient} from '../src/client.js';
+import {
+  generateContentKey,
+  generateDeviceIdentity,
+  signChainRecord,
+  signControl,
+  signLogEntry,
+  signLogSnapshot,
+  unwrapContentKey,
+  wrapContentKey,
+  type DeviceIdentity,
+} from '../src/crypto.js';
+import {decodeChainRecord, RECOVERY} from '../src/chain.js';
+import {SecurityStore} from '../src/security.js';
+import {RelayServer} from '../src/server.js';
+
+const bootstrapToken = 'test-deployment-token-long-enough-32';
+const pub = (d: DeviceIdentity) => ({device: d.device, signingPublicKey: d.signingPublicKey, encryptionPublicKey: d.encryptionPublicKey});
+
+/** A client-side writer of chain records: tracks the head and wraps a content key per recipient. */
+class Writer {
+  space = '';
+  length = 0;
+  head = '';
+  epoch = 1;
+  readonly contentKeys = new Map<number, Uint8Array>();
+  readonly members = new Map<string, DeviceIdentity>();
+  constructor(readonly recovery: DeviceIdentity) {}
+
+  private async keys(recipients: string[], epoch: number, extra?: DeviceIdentity): Promise<Record<string, string>> {
+    const key = this.contentKeys.get(epoch)!;
+    const out: Record<string, string> = {};
+    for (const r of recipients) {
+      const d = r === RECOVERY ? this.recovery : this.members.get(r) ?? extra!;
+      out[r] = await wrapContentKey(
+        {v: 1, space: this.space || 'genesis', epoch, recipient: r, key: Buffer.from(key).toString('base64url')},
+        d.encryptionPublicKey,
+      );
+    }
+    return out;
+  }
+  private base(kind: string, signer: string) {
+    return {v: 1, space: this.space, index: this.length, prev: this.head, kind, at: 1_764_662_400_000, signer};
+  }
+  /** Moves the local head after the hub accepted the record. */
+  accepted(jws: string): void {
+    const {record, hash} = decodeChainRecord(jws);
+    if (record.index === 0) this.space = hash;
+    this.length = record.index + 1;
+    this.head = hash;
+    if (record.epoch) this.epoch = record.epoch;
+  }
+  async genesis(creator: DeviceIdentity): Promise<string> {
+    this.contentKeys.set(1, generateContentKey());
+    this.members.set(creator.device, creator);
+    const record = {
+      ...this.base('genesis', creator.device),
+      device: pub(creator),
+      recovery: {signingPublicKey: this.recovery.signingPublicKey, encryptionPublicKey: this.recovery.encryptionPublicKey},
+      keys: await this.keys([creator.device, RECOVERY], 1),
+    };
+    return signChainRecord(record, creator.signingPrivateKey);
+  }
+  async add(signer: DeviceIdentity, device: DeviceIdentity): Promise<string> {
+    const keys = await this.keys([device.device], this.epoch, device);
+    this.members.set(device.device, device);
+    return signChainRecord({...this.base('add', signer.device), device: pub(device), keys}, signer.signingPrivateKey);
+  }
+  async remove(signer: DeviceIdentity, device: string): Promise<string> {
+    const epoch = this.epoch + 1;
+    this.contentKeys.set(epoch, generateContentKey());
+    const remaining = [...this.members.keys()].filter(d => d !== device);
+    const keys = await this.keys([...remaining, RECOVERY], epoch);
+    return signChainRecord({...this.base('remove', signer.device), device, epoch, keys}, signer.signingPrivateKey);
+  }
+  async recover(device: DeviceIdentity): Promise<string> {
+    const epoch = this.epoch + 1;
+    this.contentKeys.set(epoch, generateContentKey());
+    this.members.set(device.device, device);
+    const keys = await this.keys([...this.members.keys(), RECOVERY], epoch);
+    return signChainRecord({...this.base('recover', RECOVERY), device: pub(device), epoch, keys}, this.recovery.signingPrivateKey);
+  }
+}
+
+async function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-chain-'));
+  const store = new SecurityStore(join(dir, 'security.sqlite'), {bootstrapToken});
+  const [a, b, c, recovery] = await Promise.all([1, 2, 3, 4].map(() => generateDeviceIdentity()));
+  const w = new Writer(recovery!);
+  const genesis = await w.genesis(a!);
+  const created = store.createChainSpace(genesis, bootstrapToken);
+  w.accepted(genesis);
+  const append = (jws: string) => {
+    const result = store.appendChain(jws);
+    w.accepted(jws);
+    return result;
+  };
+  const login = async (d: DeviceIdentity) => {
+    const ch = store.beginLogin(w.space, d.device);
+    const proof = await signControl(
+      {v: 1, purpose: 'relay-login', challengeId: ch.id, nonce: ch.nonce, space: ch.space, device: ch.device, epoch: ch.epoch, expiresAt: ch.expiresAt},
+      d.signingPrivateKey,
+    );
+    return store.completeLogin({challengeId: ch.id, proof});
+  };
+  return {
+    dir, store, a: a!, b: b!, c: c!, recovery: recovery!, w, created, genesis, append, login,
+    close() {
+      store.close();
+      rmSync(dir, {recursive: true, force: true});
+    },
+  };
+}
+
+test('genesis names the Space by its payload hash, and the chain is readable by Space id', async () => {
+  const f = await fixture();
+  try {
+    const payload = Buffer.from(f.genesis.split('.')[1]!, 'base64url');
+    assert.equal(f.created.space, createHash('sha256').update(payload).digest('base64url'));
+    assert.deepEqual(f.created, {space: f.w.space, length: 1, head: f.w.space, epoch: 1});
+    assert.throws(() => f.store.createChainSpace(f.genesis, bootstrapToken), /space_exists/);
+    assert.throws(() => f.store.createChainSpace(f.genesis, 'wrong'), /bootstrap_denied/);
+    assert.deepEqual(f.store.readChain(f.w.space), {records: [f.genesis], length: 1});
+    assert.throws(() => f.store.readChain('nobody'), /space_unknown/);
+    const session = await f.login(f.a);
+    assert.equal(session.principal.epoch, 1);
+    const delivery = await unwrapContentKey(decodeChainRecord(f.genesis).record.keys[RECOVERY]!, f.recovery.encryptionPrivateKey);
+    assert.equal(delivery.recipient, RECOVERY);
+  } finally {
+    f.close();
+  }
+});
+
+test('any member invites; the new device asks with the secret; an add admits it and clears the request', async () => {
+  const f = await fixture();
+  try {
+    f.append(await f.w.add(f.a, f.b));
+    const b = (await f.login(f.b)).principal;
+    const invite = f.store.createInvitation(b);
+    assert.equal(invite.host, f.b.device);
+    const value = {invitationId: invite.id, secret: invite.secret, ...pub(f.c), business_versions: [1]};
+    const request = f.store.requestPairing({...value, proof: await signControl({v: 1, purpose: 'pair-request', ...value}, f.c.signingPrivateKey)});
+    assert.deepEqual(f.store.pendingPairings(b).map(r => r.id), [request.id]);
+    f.append(await f.w.add(f.b, f.c));
+    assert.deepEqual(f.store.pendingPairings(b), []);
+    assert.equal((await f.login(f.c)).principal.device, f.c.device);
+    assert.equal(f.store.readChain(f.w.space).length, 3);
+    // The old Host-only control plane does not apply to a chain Space.
+    assert.throws(() => f.store.revokeDevice(b, f.c.device, 'op-1'), /host_required/);
+  } finally {
+    f.close();
+  }
+});
+
+test('two devices removing each other at once: the first wins, the other is out and its later records fail', async () => {
+  const f = await fixture();
+  try {
+    f.append(await f.w.add(f.a, f.b));
+    const sessionB = await f.login(f.b);
+    const aRemovesB = await f.w.remove(f.a, f.b.device);
+    const bRemovesA = await f.w.remove(f.b, f.a.device);
+    f.append(aRemovesB);
+    assert.throws(() => f.store.appendChain(bRemovesA), /chain_conflict/);
+    // Re-signed on the fresh head, B is no longer a member.
+    f.w.members.delete(f.b.device);
+    assert.throws(() => f.store.appendChain(signedLike(f, f.b)), /not_a_member/);
+    assert.throws(() => f.store.authenticate(`Bearer ${sessionB.token}`), /unauthorized/);
+    assert.throws(() => f.store.beginLogin(f.w.space, f.b.device), /device_inactive/);
+    assert.equal(f.store.getSpace(f.w.space).epoch, 2);
+    assert.equal((await f.login(f.a)).principal.epoch, 2);
+  } finally {
+    f.close();
+  }
+});
+
+async function refuses(f: Awaited<ReturnType<typeof fixture>>, record: Promise<string>, error: RegExp): Promise<void> {
+  const jws = await record;
+  assert.throws(() => f.store.appendChain(jws), error);
+}
+
+/** A rekey signed by `signer` on the current head. */
+function signedLike(f: Awaited<ReturnType<typeof fixture>>, signer: DeviceIdentity): string {
+  const header = Buffer.from(JSON.stringify({alg: 'EdDSA', typ: 'nova-chain+jws'})).toString('base64url');
+  const body = Buffer.from(JSON.stringify({v: 1, space: f.w.space, index: f.w.length, prev: f.w.head, kind: 'rekey', at: 1, signer: signer.device, epoch: f.w.epoch + 1, keys: {}})).toString('base64url');
+  return `${header}.${body}.${Buffer.alloc(64).toString('base64url')}`;
+}
+
+test('the recovery code adds a device and rekeys; old sessions go stale; a removed device stays out', async () => {
+  const f = await fixture();
+  try {
+    f.append(await f.w.add(f.a, f.b));
+    f.append(await f.w.remove(f.a, f.b.device));
+    f.w.members.delete(f.b.device);
+    const sessionA = await f.login(f.a);
+    const d = await generateDeviceIdentity();
+    const record = await f.w.recover(d);
+    assert.deepEqual(f.append(record).epoch, 3);
+    assert.throws(() => f.store.authenticate(`Bearer ${sessionA.token}`), /unauthorized/);
+    const sessionD = await f.login(d);
+    assert.equal(sessionD.principal.epoch, 3);
+    const mine = await unwrapContentKey(decodeChainRecord(record).record.keys[d.device]!, d.encryptionPrivateKey);
+    assert.equal(mine.epoch, 3);
+    assert.equal(decodeChainRecord(record).record.keys[f.b.device], undefined);
+    assert.throws(() => f.store.beginLogin(f.w.space, f.b.device), /device_inactive/);
+    // Recovery only adds: a member signing as recovery is refused.
+    const forged = await signChainRecord({...decodeChainRecord(await f.w.recover(await generateDeviceIdentity())).record}, f.a.signingPrivateKey);
+    assert.throws(() => f.store.appendChain(forged), /invalid_signature/);
+  } finally {
+    f.close();
+  }
+});
+
+test('forgeries are refused: non-member, tampered payload, stale prev, re-joins, wrong keys or epoch, past 16 devices', async () => {
+  const f = await fixture();
+  try {
+    const stranger = await generateDeviceIdentity();
+    assert.throws(() => f.store.appendChain(signedLike(f, stranger)), /not_a_member/);
+    // A whole identity (with private keys) or any unknown field in a record is refused, never published.
+    const leaky = decodeChainRecord(await f.w.add(f.a, f.b)).record;
+    f.w.members.delete(f.b.device);
+    await refuses(f, signChainRecord({...leaky, device: f.b}, f.a.signingPrivateKey), /invalid_chain_record/);
+    await refuses(f, signChainRecord({...leaky, note: 'x'}, f.a.signingPrivateKey), /invalid_chain_record/);
+    const add = await f.w.add(f.a, f.b);
+    const [h, , s] = add.split('.');
+    const tampered = JSON.parse(Buffer.from(add.split('.')[1]!, 'base64url').toString());
+    tampered.device.device = 'someone-else';
+    assert.throws(() => f.store.appendChain(`${h}.${Buffer.from(JSON.stringify(tampered)).toString('base64url')}.${s}`), /invalid_signature/);
+    f.append(add);
+    assert.throws(() => f.store.appendChain(add), /chain_conflict/);
+    f.w.members.delete(f.b.device);
+    await refuses(f, f.w.add(f.a, f.b), /device_exists/);
+    f.append(await f.w.remove(f.a, f.b.device));
+    f.w.members.delete(f.b.device);
+    // A removed device id or signing key never comes back.
+    await refuses(f, f.w.add(f.a, f.b), /device_exists/);
+    f.w.members.delete(f.b.device);
+    const fresh = await generateDeviceIdentity();
+    await refuses(f, f.w.add(f.a, {...fresh, signingPublicKey: f.b.signingPublicKey}), /device_exists/);
+    f.w.members.delete(fresh.device);
+    const badKeys = await signChainRecord({...decodeChainRecord(await f.w.add(f.a, fresh)).record, keys: {}}, f.a.signingPrivateKey);
+    f.w.members.delete(fresh.device);
+    assert.throws(() => f.store.appendChain(badKeys), /invalid_chain_keys/);
+    const {device: _unused, ...rekey} = decodeChainRecord(await f.w.remove(f.a, 'nobody')).record;
+    await refuses(f, signChainRecord({...rekey, kind: 'rekey', epoch: f.w.epoch + 2}, f.a.signingPrivateKey), /invalid_chain_epoch/);
+    await refuses(f, f.w.remove(f.a, f.a.device), /last_member/);
+    for (let i = 1; i < 16; i++) f.append(await f.w.add(f.a, await generateDeviceIdentity()));
+    assert.equal(f.w.members.size, 16);
+    await refuses(f, f.w.add(f.a, await generateDeviceIdentity()), /chain_capacity/);
+  } finally {
+    f.close();
+  }
+});
+
+test('over HTTP: chain Space, member logs, removal locks the device out, the database holds no secrets', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-chain-http-'));
+  const service = new RelayServer({securityPath: join(dir, 'security.sqlite'), mailboxPath: join(dir, 'mailbox.sqlite'), bootstrapToken});
+  const url = await service.listen();
+  const [a, b, recovery] = await Promise.all([1, 2, 3].map(() => generateDeviceIdentity()));
+  const w = new Writer(recovery!);
+  const client = (d: DeviceIdentity) =>
+    new RelayClient({
+      url,
+      space: w.space,
+      device: d.device,
+      signChallenge: c =>
+        signControl({v: 1, purpose: 'relay-login', challengeId: c.id, nonce: c.nonce, space: c.space, device: c.device, epoch: c.epoch, expiresAt: c.expiresAt}, d.signingPrivateKey),
+    });
+  const anon = new RelayClient({url, space: 'x', device: 'x', signChallenge: () => ''});
+  try {
+    const genesis = await w.genesis(a!);
+    await assert.rejects(() => anon.createChainSpace(genesis, 'wrong'), /bootstrap_denied/);
+    assert.equal((await anon.createChainSpace(genesis, bootstrapToken)).length, 1);
+    w.accepted(genesis);
+    const add = await w.add(a!, b!);
+    await anon.appendChain(add);
+    w.accepted(add);
+    assert.equal((await anon.readChain(w.space)).length, 2);
+    const ca = client(a!);
+    const cb = client(b!);
+    const key = w.contentKeys.get(1)!;
+    const entry = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: b!.device, epoch: 1, body: Buffer.from('c2VjcmV0', 'base64').toString('base64')}, b!.signingPrivateKey);
+    await assert.rejects(() => cb.appendLog('ledger', {...entry, body: 'dGFtcGVyZWQ='}), /signature/);
+    assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'ok', seq: 1});
+    assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'duplicate', seq: 1});
+    await assert.rejects(() => cb.appendLog('mail', entry), /invalid_log/);
+    const snap = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: a!.device, epoch: 1, parts: ['YQ==', 'Yg==']}, a!.signingPrivateKey);
+    assert.equal(await ca.putLogSnapshot('ledger', snap, 1), 'ok');
+    assert.deepEqual((await cb.getLogSnapshot('ledger'))?.parts, ['YQ==', 'Yg==']);
+    await assert.rejects(() => cb.readLog('ledger', {after: 0}), /cursor_expired/);
+    assert.deepEqual((await cb.logStatus('ledger')).maxT, {[b!.device]: 1});
+    assert.equal(await ca.deleteLog('ledger', 1), 'not_sole');
+    const removal = await w.remove(a!, b!.device);
+    await anon.appendChain(removal);
+    w.accepted(removal);
+    w.members.delete(b!.device);
+    await assert.rejects(() => cb.readLog('ledger'), /device_inactive|unauthorized/);
+    // A's session is at the old epoch; the client logs in again at the new one.
+    await assert.rejects(() => ca.logStatus('ledger'), /unauthorized/);
+    assert.equal((await ca.logStatus('ledger')).lastSeq, 1);
+    assert.equal(await ca.deleteLog('ledger', 1), 'ok');
+    // The recovery code brings in D at epoch 3; D writes and reads logs and a snapshot at the size limit, B gets nothing.
+    const d = await generateDeviceIdentity();
+    const recovered = await w.recover(d);
+    await anon.appendChain(recovered);
+    w.accepted(recovered);
+    const cd = client(d);
+    const e3 = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: d.device, epoch: 3, body: 'ZXBvY2gz'}, d.signingPrivateKey);
+    assert.deepEqual(await cd.appendLog('ledger', e3), {status: 'ok', seq: 1});
+    const part = 'QUFB'.repeat(16_384);
+    const full = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: d.device, epoch: 3, parts: [part, part]}, d.signingPrivateKey);
+    assert.equal(await cd.putLogSnapshot('ledger', full, 0), 'ok');
+    assert.deepEqual((await ca.getLogSnapshot('ledger').catch(() => ca.getLogSnapshot('ledger')))?.parts, [part, part]);
+    // The engine asks for 256 per page; the hub clamps instead of refusing.
+    assert.deepEqual((await cd.readLog('ledger', {after: 0, limit: 256})).entries.map(x => x.entry.body), ['ZXBvY2gz']);
+    await assert.rejects(() => cb.getLogSnapshot('ledger'), /device_inactive|unauthorized/);
+    for (const jws of (await anon.readChain(w.space)).records) {
+      assert.equal(/"d":/.test(Buffer.from(jws.split('.')[1]!, 'base64url').toString()), false);
+    }
+    const db = Buffer.concat([readFileSync(join(dir, 'security.sqlite')), readFileSync(join(dir, 'mailbox.sqlite.log.sqlite'))]);
+    for (const secret of [a!.signingPrivateKey.d!, b!.signingPrivateKey.d!, recovery!.signingPrivateKey.d!, recovery!.encryptionPrivateKey.d!, Buffer.from(key).toString('base64url')]) {
+      assert.equal(db.includes(Buffer.from(secret)), false);
+    }
+  } finally {
+    await service.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

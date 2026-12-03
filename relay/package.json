@@ -27,6 +27,8 @@
     "./security": "./dist/src/security.js",
     "./pairing": "./dist/src/pairing.js",
     "./protocol": "./dist/src/protocol.js",
+    "./chain": "./dist/src/chain.js",
+    "./space-log": "./dist/src/space-log.js",
     "./server": "./dist/src/server.js"
   },
   "bin": {

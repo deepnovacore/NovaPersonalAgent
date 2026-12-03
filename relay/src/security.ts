@@ -1,8 +1,9 @@
 import {createHash,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {assertId,assertPrincipal,RelayError,validateEnvelope,type RelayEnvelope,type RelayPrincipal} from './protocol.js';
+import {assertId,assertPrincipal,RelayError,validateEnvelope,validateLogEntry,type RelayEnvelope,type RelayPrincipal,type SpaceLogAuthority,type SpaceLogEntry,type SpaceLogSnapshot} from './protocol.js';
 import type {MediaAuthority} from './media.js';
-import {deviceFingerprint,spaceId,validatePublicKey,verifyControl,verifyEnvelope,type JWK} from './crypto.js';
+import {applyChainRecord,decodeChainRecord,replayChain,type ChainState} from './chain.js';
+import {deviceFingerprint,spaceId,validatePublicKey,verifyControl,verifyEnvelope,verifyLogEntry,verifyLogSnapshot,type JWK} from './crypto.js';
 export interface DevicePublicIdentity {device:string;signingPublicKey:JWK;encryptionPublicKey:JWK}
 export interface DeviceRecord extends DevicePublicIdentity {business_versions:number[];selected_version:number}
 export interface SpaceRecord {space:string;host:string;epoch:number}
@@ -25,7 +26,7 @@ function businessVersions(input:unknown):number[] {
 }
 const supportedBusinessVersions=[1];
 /** Durable public membership only. No endpoint private keys or content keys belong here. */
-export class SecurityStore implements MediaAuthority {
+export class SecurityStore implements MediaAuthority, SpaceLogAuthority {
  private readonly db:DatabaseSync;private readonly clock:()=>number;
  private readonly maxSpaces:number;private readonly maxDevices:number;private readonly maxPending:number;private readonly maxSessions:number;private readonly maxOperations:number;
  constructor(path:string,private readonly options:SecurityOptions){
@@ -43,6 +44,7 @@ export class SecurityStore implements MediaAuthority {
    CREATE TABLE IF NOT EXISTS security_invitations(id TEXT PRIMARY KEY,space TEXT NOT NULL,secret TEXT NOT NULL,expires INTEGER NOT NULL,versions TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS security_requests(id TEXT PRIMARY KEY,space TEXT NOT NULL,device TEXT NOT NULL,signing TEXT NOT NULL,encryption TEXT NOT NULL,expires INTEGER NOT NULL,versions TEXT NOT NULL,selected INTEGER NOT NULL);
    CREATE TABLE IF NOT EXISTS security_operations(space TEXT NOT NULL,op_id TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,epoch INTEGER NOT NULL,response TEXT NOT NULL,PRIMARY KEY(space,op_id));
+   CREATE TABLE IF NOT EXISTS security_chain(space TEXT NOT NULL,idx INTEGER NOT NULL,hash TEXT NOT NULL,jws TEXT NOT NULL,PRIMARY KEY(space,idx));
    CREATE TABLE IF NOT EXISTS security_pairing_claims(invitation TEXT PRIMARY KEY,space TEXT NOT NULL,digest TEXT NOT NULL,epoch INTEGER NOT NULL,expires INTEGER NOT NULL,response TEXT NOT NULL);`);
  }
  private transaction<T>(fn:()=>T):T{this.now();this.db.exec('BEGIN IMMEDIATE');try{const result=fn();this.db.exec('COMMIT');return result;}catch(error){this.db.exec('ROLLBACK');throw error;}}
@@ -61,6 +63,8 @@ export class SecurityStore implements MediaAuthority {
   if(!row)throw new RelayError('device_inactive');return {device,signingPublicKey:JSON.parse(String(row.signing)),encryptionPublicKey:JSON.parse(String(row.encryption)),business_versions:JSON.parse(String(row.versions)),selected_version:Number(row.selected)};
  }
  private host(p:RelayPrincipal):SpaceRecord {this.assertActive(p);const s=this.getSpace(p.space);if(s.host!==p.device)throw new RelayError('host_required');return s;}
+ /** Who may invite and see pending requests: the Host, or in a chain Space any member (12-hub-spec §1.3). */
+ private controller(p:RelayPrincipal):SpaceRecord {this.assertActive(p);const s=this.getSpace(p.space);if(s.host!==''&&s.host!==p.device)throw new RelayError('host_required');return s;}
  private proof(proof:string,key:JWK,payload:unknown):void {if(JSON.stringify(verifyControl(proof,key))!==JSON.stringify(payload))throw new RelayError('invalid_signature');}
  createSpace(input:{space:string;host:DevicePublicIdentity;proof:string},bootstrapToken:string):SpaceRecord {
   if(typeof bootstrapToken!=='string'||!equal(hash(bootstrapToken),hash(this.options.bootstrapToken)))throw new RelayError('bootstrap_denied');
@@ -85,6 +89,80 @@ export class SecurityStore implements MediaAuthority {
   this.assertActive(p);validateEnvelope(e,p,1024*1024);this.device(p.space,e.to);verifyEnvelope(e,this.device(p.space,p.device).signingPublicKey);
   // Star topology: Clients may only address the fixed Host.
   const host=this.getSpace(p.space).host;if(p.device!==host&&e.to!==host)throw new RelayError('host_route_required');
+ }
+ assertCanAppendLog(p:RelayPrincipal,entry:SpaceLogEntry):void {
+  this.assertActive(p);validateLogEntry(entry,p,1024*1024);verifyLogEntry(entry,this.device(p.space,p.device).signingPublicKey);
+ }
+ /** The log store validates sizes first; this checks the member and the signature. */
+ assertCanWriteSnapshot(p:RelayPrincipal,snapshot:SpaceLogSnapshot):void {
+  this.assertActive(p);verifyLogSnapshot(snapshot,this.device(p.space,p.device).signingPublicKey);
+ }
+ isSoleMember(p:RelayPrincipal):boolean {
+  this.assertActive(p);return Number(this.db.prepare('SELECT count(*) AS n FROM security_devices WHERE space=? AND revoked=0').get(p.space)!.n)===1;
+ }
+ private chainRecords(space:string,after=0,limit=Number.MAX_SAFE_INTEGER):string[] {
+  return this.db.prepare('SELECT jws FROM security_chain WHERE space=? AND idx>=? ORDER BY idx LIMIT ?').all(space,after,limit).map(r=>String(r.jws));
+ }
+ private readonly chainCache=new Map<string,ChainState>();
+ /** The current chain state, replayed only when the stored head moved (another process, or a restart). */
+ private chainState(space:string):ChainState {
+  const row=this.db.prepare('SELECT idx,hash FROM security_chain WHERE space=? ORDER BY idx DESC LIMIT 1').get(space);
+  if(!row)throw new RelayError('space_unknown');
+  const cached=this.chainCache.get(space);
+  if(cached&&cached.length===Number(row.idx)+1&&cached.head===String(row.hash))return cached;
+  const state=replayChain(this.chainRecords(space))!;this.chainCache.set(space,state);return state;
+ }
+ private insertDevice(space:string,d:DevicePublicIdentity):void {
+  this.db.prepare('INSERT INTO security_devices(space,device,signing,encryption,versions,selected) VALUES(?,?,?,?,?,?)').run(space,d.device,JSON.stringify(d.signingPublicKey),JSON.stringify(d.encryptionPublicKey),JSON.stringify(supportedBusinessVersions),1);
+ }
+ /** New chain Space from its genesis record (12-hub-spec §1.3). The id is the hash of the genesis payload. */
+ createChainSpace(genesis:string,bootstrapToken:string):{space:string;length:number;head:string;epoch:number} {
+  if(typeof bootstrapToken!=='string'||!equal(hash(bootstrapToken),hash(this.options.bootstrapToken)))throw new RelayError('bootstrap_denied');
+  const {state,hash:head}=applyChainRecord(null,genesis);
+  return this.transaction(()=>{
+   if(this.db.prepare('SELECT 1 FROM security_spaces WHERE space=?').get(state.space))throw new RelayError('space_exists');
+   if(Number(this.db.prepare('SELECT count(*) AS n FROM security_spaces').get()!.n)>=this.maxSpaces)throw new RelayError('security_capacity_exceeded');
+   this.db.prepare("INSERT INTO security_spaces VALUES(?,'',1)").run(state.space);
+   for(const d of state.members.values())this.insertDevice(state.space,d);
+   this.db.prepare('INSERT INTO security_chain VALUES(?,0,?,?)').run(state.space,head,genesis);
+   return {space:state.space,length:1,head,epoch:1};
+  });
+ }
+ /**
+  * Appends one signed member record. Unauthenticated: the signature is the authority (a member, or the recovery
+  * key for recover). Membership and epoch change in the same transaction.
+  */
+ appendChain(jws:string):{space:string;length:number;head:string;epoch:number} {
+  const {record}=decodeChainRecord(jws);assertId(record.space);
+  return this.transaction(()=>{
+   // A stale record is refused against the stored head before any signature work.
+   const top=this.db.prepare('SELECT idx,hash FROM security_chain WHERE space=? ORDER BY idx DESC LIMIT 1').get(record.space);
+   if(!top)throw new RelayError('space_unknown');
+   if(record.index!==Number(top.idx)+1||record.prev!==String(top.hash))throw new RelayError('chain_conflict');
+   const before=this.chainState(record.space);
+   const {state,hash:head}=applyChainRecord(before,jws);
+   this.db.prepare('INSERT INTO security_chain VALUES(?,?,?,?)').run(state.space,before.length,head,jws);
+   for(const [id,d] of state.members)if(!before.members.has(id)){
+    this.insertDevice(state.space,d);
+    this.db.prepare('DELETE FROM security_requests WHERE space=? AND device=?').run(state.space,id);
+   }
+   for(const id of before.members.keys())if(!state.members.has(id)){
+    this.db.prepare('UPDATE security_devices SET revoked=1 WHERE space=? AND device=?').run(state.space,id);
+    for(const table of ['security_sessions','security_challenges'])this.db.prepare(`DELETE FROM ${table} WHERE space=? AND device=?`).run(state.space,id);
+   }
+   // A new epoch makes every session stale (stale_epoch); devices log in again.
+   if(state.epoch!==before.epoch)this.db.prepare('UPDATE security_spaces SET epoch=? WHERE space=?').run(state.epoch,state.space);
+   // If the transaction rolls back, the stored head differs from this cached head and the next read replays.
+   this.chainCache.set(state.space,state);
+   return {space:state.space,length:state.length,head,epoch:state.epoch};
+  });
+ }
+ /** Reads the chain by Space id. Unauthenticated: a recovering device has no session yet, and records hold only public keys. */
+ readChain(space:string,after=0,limit=64):{records:string[];length:number} {
+  assertId(space);if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>64)throw new RelayError('invalid_cursor');
+  const length=Number(this.db.prepare('SELECT count(*) AS n FROM security_chain WHERE space=?').get(space)!.n);
+  if(!length)throw new RelayError('space_unknown');
+  return {records:this.chainRecords(space,after,limit),length};
  }
  listDevices(p:RelayPrincipal):DeviceRecord[]{this.assertActive(p);return this.db.prepare('SELECT device FROM security_devices WHERE space=? AND revoked=0 ORDER BY device').all(p.space).map(r=>this.device(p.space,String(r.device)));}
  beginLogin(space:string,device:string):LoginChallenge {
@@ -129,11 +207,11 @@ export class SecurityStore implements MediaAuthority {
   this.db.prepare('INSERT INTO security_operations VALUES(?,?,?,?,?,?)').run(p.space,opId,kind,target,epoch,JSON.stringify(result));
  }
  createInvitation(p:RelayPrincipal,options:{ttlMs?:number;business_versions?:number[]}={}):Invitation {
-  const s=this.host(p);const ttl=options.ttlMs??300_000;if(!Number.isSafeInteger(ttl)||ttl<1||ttl>600_000)throw new RelayError('invalid_ttl');
+  this.controller(p);const ttl=options.ttlMs??300_000;if(!Number.isSafeInteger(ttl)||ttl<1||ttl>600_000)throw new RelayError('invalid_ttl');
   const versions=businessVersions(options.business_versions??supportedBusinessVersions);
   if(versions.some(v=>!supportedBusinessVersions.includes(v)))throw new RelayError('unsupported_business_version');
-  return this.transaction(()=>{this.host(p);this.cleanup(p.space);this.capacity('security_invitations',p.space,this.maxPending);
-   const value={id:randomUUID(),space:p.space,secret:randomBytes(32).toString('base64url'),expiresAt:this.now()+ttl,host:s.host,hostSigningPublicKey:this.device(p.space,s.host).signingPublicKey,business_versions:versions};
+  return this.transaction(()=>{this.controller(p);this.cleanup(p.space);this.capacity('security_invitations',p.space,this.maxPending);
+   const value={id:randomUUID(),space:p.space,secret:randomBytes(32).toString('base64url'),expiresAt:this.now()+ttl,host:p.device,hostSigningPublicKey:this.device(p.space,p.device).signingPublicKey,business_versions:versions};
    this.db.prepare('INSERT INTO security_invitations VALUES(?,?,?,?,?)').run(value.id,p.space,hash(value.secret),value.expiresAt,JSON.stringify(versions));return value;
   });
  }
@@ -164,7 +242,7 @@ export class SecurityStore implements MediaAuthority {
    this.db.prepare('DELETE FROM security_invitations WHERE id=?').run(input.invitationId);return request;
   });
  }
- pendingPairings(p:RelayPrincipal):PairingRequest[]{this.host(p);return this.db.prepare('SELECT * FROM security_requests WHERE space=? AND expires>? ORDER BY id').all(p.space,this.now()).map(row=>({id:String(row.id),space:p.space,device:String(row.device),signingPublicKey:JSON.parse(String(row.signing)),encryptionPublicKey:JSON.parse(String(row.encryption)),expiresAt:Number(row.expires),fingerprint:deviceFingerprint(JSON.parse(String(row.signing)),JSON.parse(String(row.encryption))),business_versions:JSON.parse(String(row.versions)),selected_version:Number(row.selected)}));}
+ pendingPairings(p:RelayPrincipal):PairingRequest[]{this.controller(p);return this.db.prepare('SELECT * FROM security_requests WHERE space=? AND expires>? ORDER BY id').all(p.space,this.now()).map(row=>({id:String(row.id),space:p.space,device:String(row.device),signingPublicKey:JSON.parse(String(row.signing)),encryptionPublicKey:JSON.parse(String(row.encryption)),expiresAt:Number(row.expires),fingerprint:deviceFingerprint(JSON.parse(String(row.signing)),JSON.parse(String(row.encryption))),business_versions:JSON.parse(String(row.versions)),selected_version:Number(row.selected)}));}
  confirmPairing(p:RelayPrincipal,id:string,opId:string):DeviceRecord {
   this.host(p);assertId(id);assertId(opId);return this.transaction(()=>{
    this.host(p);const replay=this.operation<DeviceRecord>(p,opId,'confirm',id);if(replay)return replay;

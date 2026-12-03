@@ -1,6 +1,7 @@
 import {WebSocket} from 'ws';
-import type {RelayEnvelope, RelayPrincipal} from './protocol.js';
+import type {RelayEnvelope, RelayPrincipal, SpaceLogEntry, SpaceLogSnapshot} from './protocol.js';
 import type {MailboxPage, MailboxStatus} from './mailbox.js';
+import type {AppendResult, SpaceLogPage, SpaceLogStatus} from './space-log.js';
 import type {LoginChallenge,Invitation,PairingRequest,DeviceRecord,PairingInput,SpaceRecord,DevicePublicIdentity} from './security.js';
 
 /** Binary frames held until the first onFrame subscriber: the relay's control queue plus some audio. */
@@ -104,6 +105,25 @@ export class RelayClient {
     return (await this.request<{ackCursor:number}>('POST','/v1/mailbox/ack',{cursor})).ackCursor;
   }
   status(): Promise<MailboxStatus> {return this.request('GET','/v1/mailbox/status');}
+  appendLog(log: string, entry: SpaceLogEntry): Promise<AppendResult> {return this.request('POST',`/v1/logs/${log}`,entry);}
+  readLog(log: string, options: {after?:number;limit?:number}={}): Promise<SpaceLogPage> {
+    const query = new URLSearchParams();
+    if (options.after !== undefined) query.set('after',String(options.after));
+    if (options.limit !== undefined) query.set('limit',String(options.limit));
+    return this.request('GET',`/v1/logs/${log}?${query}`);
+  }
+  logStatus(log: string): Promise<SpaceLogStatus> {return this.request('GET',`/v1/logs/${log}/status`);}
+  async putLogSnapshot(log: string, snapshot: SpaceLogSnapshot, compactThrough: number): Promise<'ok'|'stale'> {
+    return (await this.request<{status:'ok'|'stale'}>('PUT',`/v1/logs/${log}/snapshot`,{snapshot,compactThrough})).status;
+  }
+  async getLogSnapshot(log: string): Promise<SpaceLogSnapshot|null> {
+    return (await this.request<{snapshot:SpaceLogSnapshot|null}>('GET',`/v1/logs/${log}/snapshot`)).snapshot;
+  }
+  async deleteLog(log: string, expectLastSeq: number): Promise<'ok'|'changed'|'not_sole'> {
+    return (await this.request<{status:'ok'|'changed'|'not_sole'}>('DELETE',`/v1/logs/${log}?expect=${expectLastSeq}`)).status;
+  }
+  createChainInvitation(options: {ttlMs?:number}={}): Promise<Invitation> {return this.request('POST','/v1/chain/invitations',options);}
+  chainRequests(): Promise<PairingRequest[]> {return this.request('GET','/v1/chain/requests');}
   async presence(device: string): Promise<boolean> {
     return (await this.request<{online:boolean}>('GET',`/v1/presence?device=${encodeURIComponent(device)}`)).online;
   }
@@ -192,6 +212,22 @@ export class RelayClient {
     if (!response.ok) throw new RelayClientError(value && typeof value==='object' && 'error' in value ? String(value.error) : 'relay_error',response.status);
     return value as SpaceRecord;
   }
+  /** Member chain (12-hub-spec §1). Signed records are their own authority, so these calls carry no session. */
+  async createChainSpace(record: string,bootstrapToken: string): Promise<{space:string;length:number;head:string;epoch:number}> {
+    const response = await fetch(new URL('/v1/chain/spaces',this.base),{method:'POST',headers:{'content-type':'application/json',
+      'x-relay-bootstrap-token':bootstrapToken},body:JSON.stringify({record}),redirect:'error',signal:AbortSignal.timeout(this.options.requestTimeoutMs ?? 10000)});
+    const value: unknown = await response.json();
+    if (!response.ok) throw new RelayClientError(value && typeof value==='object' && 'error' in value ? String(value.error) : 'relay_error',response.status);
+    return value as {space:string;length:number;head:string;epoch:number};
+  }
+  async appendChain(record: string): Promise<{space:string;length:number;head:string;epoch:number}> {
+    try {return await this.request('POST','/v1/chain',{record},false);}
+    finally {this.session=undefined;}
+  }
+  readChain(space: string,after=0): Promise<{records:string[];length:number}> {
+    return this.request('GET',`/v1/chain?space=${encodeURIComponent(space)}&after=${after}`,undefined,false);
+  }
+  requestChainJoin(body: PairingInput): Promise<PairingRequest> {return this.request('POST','/v1/chain/requests',body,false);}
   /** Pulls from the durable cursor; never advances ACK before durable endpoint handling succeeds. */
   async synchronize(subscription: RelaySubscription): Promise<void> {
     if (this.synchronizing) return this.synchronizing;

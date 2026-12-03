@@ -3,15 +3,17 @@ import {createServer as createSecureServer, type ServerOptions as TlsOptions} fr
 import type {AddressInfo} from 'node:net';
 import {WebSocketServer, WebSocket} from 'ws';
 import {MailboxStore, type MailboxOptions} from './mailbox.js';
+import {SpaceLogStore, type SpaceLogOptions} from './space-log.js';
 import {LiveRelay, type LiveOptions} from './live.js';
 import {MediaRelay, type MediaLeg, type MediaOptions} from './media.js';
-import {RelayError, type RelayEnvelope, type RelayPrincipal} from './protocol.js';
+import {RelayError, type RelayEnvelope, type RelayPrincipal, type SpaceLogEntry, type SpaceLogSnapshot} from './protocol.js';
 import {SecurityStore} from './security.js';
 import {canonicalAddress,sourceAddress,trustedAddresses} from './source-address.js';
 
 export interface RelayServerOptions {
   securityPath: string;
   mailboxPath: string;
+  spaceLogPath?: string;
   bootstrapToken: string;
   bind?: string;
   port?: number;
@@ -33,6 +35,7 @@ export interface RelayServerOptions {
   globalBootstrapPerMinute?: number;
   maxRateSources?: number;
   mailbox?: MailboxOptions;
+  spaceLog?: SpaceLogOptions;
   live?: LiveOptions;
   /** Space voice media forwarding. Disabled unless `media.enabled` is true (docs/design/space-voice.md). */
   media?: MediaOptions;
@@ -48,6 +51,7 @@ const loopback = (host: string): boolean => ['localhost', '127.0.0.1', '::1', '[
 export class RelayServer {
   readonly security: SecurityStore;
   readonly mailbox: MailboxStore;
+  readonly spaceLog: SpaceLogStore;
   readonly live: LiveRelay;
   readonly media: MediaRelay;
   readonly http: Server;
@@ -74,6 +78,8 @@ export class RelayServer {
     this.trustedProxies=trustedAddresses(options.trustedProxyAddresses);
     this.security = new SecurityStore(options.securityPath,{bootstrapToken:options.bootstrapToken,...(options.clock===undefined?{}:{now:options.clock}),...(options.maxControlOperationsPerSpace===undefined?{}:{maxControlOperations:options.maxControlOperationsPerSpace})});
     this.mailbox = new MailboxStore(options.mailboxPath,this.security,{maxMessageBytes:512*1024,...options.mailbox});
+    const logPath = options.spaceLogPath ?? (options.mailboxPath === ':memory:' ? ':memory:' : `${options.mailboxPath}.log.sqlite`);
+    this.spaceLog = new SpaceLogStore(logPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
     this.live = new LiveRelay(this.security,{...options.live,maxConnections:this.options.maxConnections});
     this.media = new MediaRelay(this.security,{...options.media,...(options.clock===undefined?{}:{clock:options.clock})});
     // ws enforces maxPayload while assembling a message, before it is buffered whole.
@@ -144,7 +150,7 @@ export class RelayServer {
       await new Promise<void>((resolve,reject) => this.http.close(error => {
         if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error); else resolve();
       }));
-    } finally {this.security.close(); this.mailbox.close();}
+    } finally {this.security.close(); this.mailbox.close(); this.spaceLog.close();}
   }
   private source(req:IncomingMessage):string {
     let value=this.requestSources.get(req);if(value===undefined){value=sourceAddress(req,this.trustedProxies);this.requestSources.set(req,value);}return value;
@@ -169,14 +175,14 @@ export class RelayServer {
       if (++bucket.count > limit) throw new RelayError('rate_limited');
     }
   }
-  private async body(req: IncomingMessage): Promise<Record<string,unknown>> {
+  private async body(req: IncomingMessage, max = this.options.maxBodyBytes): Promise<Record<string,unknown>> {
     if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') throw new RelayError('json_required');
     const declared = req.headers['content-length'];
-    if (declared && (!/^\d+$/.test(declared) || Number(declared) > this.options.maxBodyBytes)) throw new RelayError('body_too_large');
+    if (declared && (!/^\d+$/.test(declared) || Number(declared) > max)) throw new RelayError('body_too_large');
     const chunks: Buffer[] = [];let bytes = 0;
     for await (const chunk of req) {
       const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-      bytes += value.length;if (bytes > this.options.maxBodyBytes) throw new RelayError('body_too_large');
+      bytes += value.length;if (bytes > max) throw new RelayError('body_too_large');
       chunks.push(value);
     }
     let body: unknown;
@@ -194,13 +200,24 @@ export class RelayServer {
       const release=this.reserveForwardedConnection(req);res.once('finish',release);res.once('close',release);
       this.rate(req,false);
       const url = new URL(req.url ?? '/', 'http://relay.invalid');
-      const route = `${req.method} ${url.pathname}`;
+      // Log routes carry the log name as a path segment (12-hub-spec §3).
+      const logMatch = /^\/v1\/logs\/([a-z]{1,32})(\/status|\/snapshot)?$/.exec(url.pathname);
+      const log = logMatch?.[1] ?? '';
+      const route = logMatch ? `${req.method} /v1/logs/:log${logMatch[2] ?? ''}` : `${req.method} ${url.pathname}`;
       let result: unknown;
       // Source-limited bootstrap endpoints require proof of key possession; no caller-supplied principal.
-      if (['POST /v1/spaces','POST /v1/auth/challenge','POST /v1/auth/session','POST /v1/pairing/requests'].includes(route)) {
+      if (route === 'GET /v1/chain') {
+        // Public keys only; a recovering device has no session yet.
+        this.rate(req,true);
+        const after = this.integer(url.searchParams.get('after'));const limit = this.integer(url.searchParams.get('limit'));
+        result = this.security.readChain(url.searchParams.get('space') ?? '',after ?? 0,limit ?? 64);
+      } else if (['POST /v1/spaces','POST /v1/auth/challenge','POST /v1/auth/session','POST /v1/pairing/requests','POST /v1/chain/spaces','POST /v1/chain','POST /v1/chain/requests'].includes(route)) {
         this.rate(req,true);
         const body = await this.body(req);
-        if (route === 'POST /v1/spaces') result = this.security.createSpace(body as unknown as Parameters<SecurityStore['createSpace']>[0], String(req.headers['x-relay-bootstrap-token'] ?? ''));
+        if (route === 'POST /v1/chain/spaces') result = this.security.createChainSpace(String(body.record ?? ''),String(req.headers['x-relay-bootstrap-token'] ?? ''));
+        else if (route === 'POST /v1/chain') {result = this.security.appendChain(String(body.record ?? ''));this.live.sweep();this.media.sweep();}
+        else if (route === 'POST /v1/chain/requests') result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
+        else if (route === 'POST /v1/spaces') result = this.security.createSpace(body as unknown as Parameters<SecurityStore['createSpace']>[0], String(req.headers['x-relay-bootstrap-token'] ?? ''));
         else if (route === 'POST /v1/auth/challenge') result = this.security.beginLogin(String(body.space ?? ''),String(body.device ?? ''));
         else if (route === 'POST /v1/auth/session') result = this.security.completeLogin(body as unknown as Parameters<SecurityStore['completeLogin']>[0]);
         else result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
@@ -222,6 +239,20 @@ export class RelayServer {
             break;
           }
           case 'POST /v1/mailbox/ack': result = {ackCursor:this.mailbox.acknowledge(p,(await this.body(req)).cursor as number)};break;
+          case 'POST /v1/logs/:log': result = this.spaceLog.append(p,log,await this.body(req) as unknown as SpaceLogEntry);break;
+          case 'GET /v1/logs/:log': {
+            const after = this.integer(url.searchParams.get('after'));const limit = this.integer(url.searchParams.get('limit'));
+            result = this.spaceLog.read(p,log,{maxBytes:this.options.maxResponseBytes-256,...(after===undefined?{}:{after}),...(limit===undefined?{}:{limit})});break;
+          }
+          case 'GET /v1/logs/:log/status': result = this.spaceLog.status(p,log);break;
+          case 'PUT /v1/logs/:log/snapshot': {
+            const body = await this.body(req,this.spaceLog.limits.maxSnapshotBytes+65_536);
+            result = {status:this.spaceLog.putSnapshot(p,log,body.snapshot as SpaceLogSnapshot,body.compactThrough as number)};break;
+          }
+          case 'GET /v1/logs/:log/snapshot': result = {snapshot:this.spaceLog.getSnapshot(p,log)};break;
+          case 'DELETE /v1/logs/:log': result = {status:this.spaceLog.deleteLog(p,log,this.integer(url.searchParams.get('expect')) ?? 0)};break;
+          case 'POST /v1/chain/invitations': result = this.security.createInvitation(p,await this.body(req));break;
+          case 'GET /v1/chain/requests': result = this.security.pendingPairings(p);break;
           case 'GET /v1/presence': result = {online:this.live.presence(p,url.searchParams.get('device') ?? '')};break;
           case 'POST /v1/stream': this.live.send(p,await this.body(req) as unknown as RelayEnvelope);result={accepted:true};break;
           case 'POST /v1/pairing/invitations': result = this.security.createInvitation(p,await this.body(req));break;
@@ -253,7 +284,7 @@ export class RelayServer {
     if (['body_too_large','message_too_large'].includes(code)) return 413;
     if (code === 'invalid_route') return 404;
     if (['media_capacity','media_session_exists','media_role_claimed','media_session_limit'].includes(code)) return 409;
-    if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small'].includes(code)) return 409;
+    if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small','snapshot_stale','chain_conflict','space_exists','device_exists','chain_capacity','last_member'].includes(code)) return 409;
     if (/auth|session|token|signature|proof|revoked|epoch|forbidden|host_required|inactive|unknown_device/.test(code)) return 401;
     return 400;
   }
