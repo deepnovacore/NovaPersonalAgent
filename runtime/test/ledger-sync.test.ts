@@ -222,6 +222,23 @@ test('a hub answering cursor_expired with an older snapshot than the cursor is a
   assert.ok(b.saved!.cursor > old.snapshotSeq)
 })
 
+test('a hub page that replays records at or behind the cursor is a reset, not a rewind', async () => {
+  const {a, b} = await twoDevices()
+  a.ledger.write(todo('r1', 't1'))
+  await trySync(a)
+  await trySync(b)
+  const cursor = b.saved!.cursor
+  assert.ok(cursor > 1)
+  a.ledger.write(todo('r2', 't2'))
+  await trySync(a)
+  const honest = b.hub
+  // The hub answers from an older position while still claiming a head past the cursor.
+  b.hub = {...honest, read: async (after, limit) => honest.read(Math.max(0, after - 1), limit)}
+  await trySync(b)
+  assert.equal(b.ledger.broken, 'hub_reset')
+  assert.equal(b.saved!.cursor, cursor)
+})
+
 test('an op too large for one record travels in parts; others keep going while a group is open', async () => {
   const {hub, a, b} = await twoDevices({}, {maxEntryBytes: 4096})
   const big = 'x'.repeat(10_000)

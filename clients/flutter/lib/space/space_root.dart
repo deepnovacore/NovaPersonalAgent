@@ -573,7 +573,7 @@ class _SpaceChooserState extends State<_SpaceChooser> {
   }
 
   Future<void> _loadDeviceCounts() async {
-    for (final space in catalog.spaces) {
+    for (final space in catalog.spaces.toList()) {
       try {
         final count = await spaceDeviceCount(space.id);
         if (count != null && mounted) {

@@ -53,7 +53,10 @@ export function cachedOwns(directory: string, work: BackgroundWork, now = Date.n
     const v = JSON.parse(raw) as Record<string, unknown>
     if (v[work] !== true) return false
     if (v.sole === true) return true
-    return typeof v.at === 'number' && now - v.at <= OFFLINE_GRACE
+    if (typeof v.at !== 'number') return false
+    // A decision dated in the future means the clock went back: it no longer says how old it is.
+    const age = now - v.at
+    return age >= 0 && age <= OFFLINE_GRACE
   } catch {
     return false
   }

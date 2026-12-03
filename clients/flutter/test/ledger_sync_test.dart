@@ -1327,6 +1327,23 @@ void main() {
       },
     );
 
+    test('a page replaying records at or before the cursor is a reset', () async {
+      final (:hub, keys: _, :a, :b) = await _twoDevices();
+      for (var index = 0; index < 3; index += 1) {
+        _write(a, _todo('r$index', 't$index'));
+        await a.ledger.sync(a.hub);
+      }
+      await _settle([b], 2);
+      final cursor = b.saved!['cursor'] as int;
+      expect(cursor, greaterThan(1));
+      // The hub ignores the cursor and serves the log from the start again.
+      await b.ledger.sync(
+        _Hub(b.hub, onRead: (after, limit) => b.hub.read(0, limit)),
+      );
+      expect(b.ledger.broken, 'hub_reset');
+      expect(b.saved!['cursor'], cursor);
+    });
+
     test('an unsafe integer ledger version is malformed, not newer', () async {
       final (:hub, :keys, :a, :b) = await _twoDevices();
       final c = FakeIdentity('C', keys);
