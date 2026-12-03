@@ -326,6 +326,9 @@ class AgentCoreHost extends ChangeNotifier {
       FileLifePersistence(
         File('${directory.path}/local-conversations-v1.json'),
       ),
+      files: DirectoryConversationFiles(
+        Directory('${directory.path}/conversations'),
+      ),
     );
     await store.open();
     ToolRunner? tools;
