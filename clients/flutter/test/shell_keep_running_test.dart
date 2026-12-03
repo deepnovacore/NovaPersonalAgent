@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -189,6 +192,42 @@ void main() {
       expect(calls, isEmpty);
     });
 
+    test('cancelling a kept start stops only that request', () async {
+      final started = Completer<void>();
+      final release = Completer<Map<String, dynamic>>();
+      final shell = WorkspaceShell(
+        workspace,
+        keepRunning: true,
+        native: (method, args) async {
+          calls.add((method, args));
+          if (method == 'start_job') {
+            started.complete();
+            return release.future;
+          }
+          return native(method, args);
+        },
+      );
+      final run = shell.run({
+        'command': 'python3 -m http.server 8000 --bind 127.0.0.1',
+        'keep_running': true,
+        'port': 8000,
+      }, 'call-a');
+      await started.future;
+      await shell.cancel();
+      final request = calls.firstWhere((c) => c.$1 == 'start_job').$2['id'];
+      final stop = calls.lastWhere((c) => c.$1 == 'stop_job').$2;
+      expect(stop['request_id'], request);
+      expect(stop.containsKey('job_id'), isFalse);
+      release.complete({
+        'status': 'cancelled',
+        'stdout': '',
+        'stderr': '',
+        'exit_code': null,
+        'truncated': false,
+      });
+      expect((await run)['status'], 'cancelled');
+    });
+
     test('a port without keep_running is invalid', () async {
       final shell = WorkspaceShell(
         workspace,
@@ -232,8 +271,116 @@ void main() {
       });
       expect(stopped['data']['stopped'], true);
       final missed = await run('c', {'action': 'stop', 'job_id': 'job-other'});
+      expect(missed['status'], 'failed');
       expect(missed['data']['stopped'], false);
       expect(missed['data']['error'], 'no_matching_job');
+    });
+
+    test('a stop that cannot confirm cleanup is not reported done', () async {
+      final journal = ToolJournal(MemoryPersistence());
+      await journal.open();
+      final shell = WorkspaceShell(
+        workspace,
+        keepRunning: true,
+        native: (method, args) async => method == 'stop_job'
+            ? {'stopped': false, 'status': 'cleanup_unconfirmed'}
+            : native(method, args),
+      );
+      final unconfirmed = ToolRunner(
+        registry: ToolRegistry(
+          snapshot: emptyLife,
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          workspace: workspace,
+          shell: shell,
+          browser: (_, _, _, _) async => {},
+        ),
+        journal: journal,
+      );
+      final result = await unconfirmed.run(
+        turnId: 'turn',
+        callId: 'd',
+        name: 'shell_jobs',
+        arguments: {'action': 'stop'},
+        approve: (_) async => true,
+      );
+      expect(result['status'], 'outcome_unknown');
+      expect(result['data']['error'], 'cleanup_unconfirmed');
+    });
+
+    test('a list the platform could not give is unknown, not empty', () async {
+      final journal = ToolJournal(MemoryPersistence());
+      await journal.open();
+      final failing = ToolRunner(
+        registry: ToolRegistry(
+          snapshot: emptyLife,
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          workspace: workspace,
+          shell: WorkspaceShell(
+            workspace,
+            keepRunning: true,
+            native: (method, args) async => method == 'list_jobs'
+                ? throw PlatformException(code: 'boom')
+                : native(method, args),
+          ),
+          browser: (_, _, _, _) async => {},
+        ),
+        journal: journal,
+      );
+      final result = await failing.run(
+        turnId: 'turn',
+        callId: 'e',
+        name: 'shell_jobs',
+        arguments: {'action': 'list'},
+        approve: (_) async => true,
+      );
+      expect(result['status'], 'outcome_unknown');
+      expect(result['data']['jobs'], isNull);
+    });
+
+    test('a kept start refused for a taken port is recorded failed', () async {
+      final journal = ToolJournal(MemoryPersistence());
+      await journal.open();
+      final refusing = ToolRunner(
+        registry: ToolRegistry(
+          snapshot: emptyLife,
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          workspace: workspace,
+          shell: WorkspaceShell(
+            workspace,
+            keepRunning: true,
+            native: (method, args) async => method == 'start_job'
+                ? {
+                    'status': 'failed',
+                    'stdout': '',
+                    'stderr': 'Port 8000 is already in use.',
+                    'exit_code': null,
+                    'truncated': false,
+                  }
+                : native(method, args),
+          ),
+          browser: (_, _, _, _) async => {},
+        ),
+        journal: journal,
+      );
+      final result = await refusing.run(
+        turnId: 'turn',
+        callId: 'f',
+        name: 'shell_execute',
+        arguments: {
+          'command': 'python3 -m http.server 8000 --bind 127.0.0.1',
+          'keep_running': true,
+          'port': 8000,
+        },
+        approve: (_) async => true,
+      );
+      expect(result['status'], 'failed');
+      expect(result['data']['stderr'], contains('in use'));
     });
   });
 
@@ -287,6 +434,23 @@ void main() {
       expect(find.textContaining('localhost:8000'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('shellJob.label')));
       expect(opened, 'http://localhost:8000/');
+    });
+
+    testWidgets('a server still starting shows no address', (tester) async {
+      final jobs = ShellJobs(native)
+        ..update([
+          {
+            'job_id': 'job-3',
+            'command': 'python3 -m http.server 8000',
+            'port': 8000,
+            'starting': true,
+          },
+        ]);
+      String? opened;
+      await tester.pumpWidget(app(jobs, onOpen: (url) => opened = url));
+      expect(find.textContaining('localhost:8000'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('shellJob.label')));
+      expect(opened, isNull);
     });
 
     testWidgets('a command without a port says so', (tester) async {

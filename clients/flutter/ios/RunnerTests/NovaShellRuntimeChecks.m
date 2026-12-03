@@ -12,6 +12,7 @@ static int launches;
 static NSString *currentWorkspace;
 @interface ISHShellExecutionResult ()
 @property int exitCode;
+@property ISHShellExecutorError error;
 @end
 @implementation ISHKernel
 + (ISHKernel *)shared { static ISHKernel *k; if (!k) k = ISHKernel.new; return k; }
@@ -23,23 +24,25 @@ static NSString *currentWorkspace;
 + (int)executeExecutable:(NSString *)executable arguments:(NSArray *)arguments environment:(NSDictionary *)environment lineCallback:(ISHShellLineCallback)line completion:(ISHShellCompletionCallback)completion { launches++; return -1; }
 + (void)killProcessGroup:(int)pid {}
 + (void)finalizeTimedOutPid:(int)pid {}
-// Kept-job doubles: a command named "serve PORT" listens on loopback a moment
-// after launch, as a dev server does; "linger PORT" is one whose socket
-// outlives its reported exit by a moment, as a killed guest server's can;
-// "exit N" ends at once with status N.
+// Kept-job doubles: a command named "serve PORT [MS]" listens on loopback a
+// moment (or MS) after launch, as a dev server does; "linger PORT" is one
+// whose socket outlives its reported exit by a moment, as a killed guest
+// server's can; "exit N" ends at once with status N; "dirty N" ends with N but
+// leaves a descendant the sweep cannot confirm gone; "stuck" ignores kills,
+// and its processes stay until it is released from `stuck`.
 static NSMutableDictionary<NSNumber *, ISHShellCompletionCallback> *running;
 static NSMutableDictionary<NSNumber *, NSNumber *> *sockets;
-static NSMutableSet<NSNumber *> *lingering;
+static NSMutableSet<NSNumber *> *lingering, *stuck;
 static int nextPid = 100, kills;
 static int listenOn(int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0), on = 1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     struct sockaddr_in a = {.sin_len = sizeof a, .sin_family = AF_INET, .sin_port = htons(port)};
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    NSCAssert(bind(fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(fd, 4) == 0, @"listen %d", port);
+    NSCAssert(bind(fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(fd, 128) == 0, @"listen %d", port);
     return fd;
 }
-static void finish(int pid, int status) {
+static void finishWith(int pid, int status, ISHShellExecutorError error) {
     ISHShellCompletionCallback done; NSNumber *fd;
     @synchronized(running) { done = running[@(pid)]; [running removeObjectForKey:@(pid)]; fd = sockets[@(pid)]; [sockets removeObjectForKey:@(pid)]; }
     BOOL late; @synchronized(running) { late = [lingering containsObject:@(pid)]; [lingering removeObject:@(pid)]; }
@@ -48,28 +51,44 @@ static void finish(int pid, int status) {
     if (!done) return;
     ISHShellExecutionResult *result = ISHShellExecutionResult.new;
     [result setValue:@(status) forKey:@"exitCode"];
+    [result setValue:@(error) forKey:@"error"];
     done(result);
 }
+static void finish(int pid, int status) { finishWith(pid, status, ISHShellExecutorErrorNone); }
 + (int)executeExecutable:(NSString *)executable arguments:(NSArray *)arguments environment:(NSDictionary *)environment lineCallback:(ISHShellLineCallback)line completion:(ISHShellCompletionCallback)completion ownership:(uint64_t *)ownership {
     NSString *script = [arguments.lastObject componentsSeparatedByString:@"exec /bin/sh "].lastObject;
     script = [script substringWithRange:NSMakeRange(1, script.length - 2)];
     NSString *path = [currentWorkspace stringByAppendingPathComponent:[script substringFromIndex:11]];
     NSString *command = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    launches++;
     int pid = nextPid++; *ownership = pid;
     @synchronized(running) { running[@(pid)] = completion; }
     NSArray *words = [command componentsSeparatedByString:@" "];
     if ([words.firstObject isEqual:@"exit"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{ finish(pid, [words[1] intValue] << 8); });
+    } else if ([words.firstObject isEqual:@"dirty"]) {
+        @synchronized(running) { [stuck addObject:@(pid)]; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{ finishWith(pid, [words[1] intValue] << 8, ISHShellExecutorErrorTimeout); });
+    } else if ([words.firstObject isEqual:@"stuck"]) {
+        @synchronized(running) { [stuck addObject:@(pid)]; }
     } else if ([words.firstObject isEqual:@"serve"] || [words.firstObject isEqual:@"linger"]) {
         if ([words.firstObject isEqual:@"linger"]) @synchronized(running) { [lingering addObject:@(pid)]; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{
+        int64_t delay = words.count > 2 ? [words[2] longLongValue] : 300;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{
             @synchronized(running) { if (running[@(pid)]) sockets[@(pid)] = @(listenOn([words[1] intValue])); }
         });
     }
     return pid;
 }
-+ (void)killProcessGroup:(int)pid ownership:(uint64_t)ownership { kills++; finish((int)ownership, 9); }
-+ (void)finalizeTimedOutPid:(int)pid ownership:(uint64_t)ownership {}
++ (void)killProcessGroup:(int)pid ownership:(uint64_t)ownership {
+    kills++;
+    BOOL ignores; @synchronized(running) { ignores = [stuck containsObject:@(ownership)]; }
+    if (!ignores) finish((int)ownership, 9);
+}
+// As the executor does when a kill was not seen in time: report it ended,
+// with cleanup unconfirmed.
++ (void)finalizeTimedOutPid:(int)pid ownership:(uint64_t)ownership { finishWith((int)ownership, -1, ISHShellExecutorErrorTimeout); }
++ (BOOL)killOwnedExecution:(uint64_t)ownership { @synchronized(running) { return ![stuck containsObject:@(ownership)]; } }
 @end
 @implementation ISHShellExecutionResult
 @end
@@ -81,18 +100,25 @@ static NSDictionary *await(void (^start)(void (^)(NSDictionary *))) {
     NSCAssert(result, @"no job reply");
     return result;
 }
+static void begin(NSString *requestID, NSString *command, NSInteger port, NSTimeInterval startup, void (^reply)(NSDictionary *)) {
+    [NovaShellRuntime startJobWithRequestID:requestID command:command cwd:@"/workspace" environment:@{} port:port startup:startup completion:reply];
+}
 static NSDictionary *start(NSString *command, NSInteger port, NSTimeInterval startup) {
-    return await(^(void (^reply)(NSDictionary *)) {
-        [NovaShellRuntime startJobWithCommand:command cwd:@"/workspace" environment:@{} port:port startup:startup completion:reply];
-    });
+    return await(^(void (^reply)(NSDictionary *)) { begin(nil, command, port, startup, reply); });
 }
-static BOOL stop(NSString *jobID) {
-    __block NSNumber *stopped;
-    [NovaShellRuntime stopJobID:jobID completion:^(BOOL value) { stopped = @(value); }];
+static NSString *stopFor(NSString *jobID, NSString *requestID) {
+    __block NSString *outcome;
+    [NovaShellRuntime stopJobID:jobID requestID:requestID completion:^(NSString *value) { outcome = value; }];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:8];
-    while (!stopped && deadline.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    return stopped.boolValue;
+    while (!outcome && deadline.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    NSCAssert(outcome, @"no stop reply");
+    return outcome;
 }
+static BOOL stop(NSString *jobID) { return [stopFor(jobID, nil) isEqual:@"stopped"]; }
+static NSDictionary *restart(void) {
+    return await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
+}
+static void spin(NSTimeInterval seconds) { [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]]; }
 static void checkJobs(void) {
     __block NSUInteger announced = 0; __block NSArray *lastJobs;
     [NSNotificationCenter.defaultCenter addObserverForName:@"NovaShellJobsChanged" object:nil queue:nil usingBlock:^(NSNotification *n) { announced++; lastJobs = n.userInfo[@"jobs"]; }];
@@ -119,19 +145,87 @@ static void checkJobs(void) {
     NSCAssert([quiet[@"status"] isEqual:@"running"] && !quiet[@"url"] && !quiet[@"listening"], @"portless job: %@", quiet);
     NSCAssert(!stop(@"job-nothere"), @"stopped an unknown job");
     NSCAssert(stop(nil) && NovaShellRuntime.jobs.count == 0, @"stop failed");
-    NSDictionary *again = await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
+    NSDictionary *again = restart();
     NSCAssert([again[@"status"] isEqual:@"running"] && [again[@"command"] isEqual:@"sleep"], @"restart: %@", again);
-    NSDictionary *none = await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
+    NSDictionary *none = restart();
     NSCAssert([none[@"status"] isEqual:@"failed"], @"restarted twice");
     // A stopped server whose socket closes a moment after its exit is still
     // restarted, and replaced, on its own port.
     NSDictionary *slow = start(@"linger 18743", 18743, 5);
     NSCAssert([slow[@"status"] isEqual:@"running"], @"linger start: %@", slow);
     NSCAssert(stop(nil), @"linger stop");
-    NSDictionary *back = await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
+    NSDictionary *back = restart();
     NSCAssert([back[@"status"] isEqual:@"running"] && [back[@"listening"] boolValue], @"restart refused its own port: %@", back);
     NSDictionary *swapped = start(@"linger 18743", 18743, 5);
     NSCAssert([swapped[@"status"] isEqual:@"running"] && [swapped[@"listening"] boolValue], @"replace refused its own port: %@", swapped);
+    NSCAssert(stop(nil), @"swapped stop");
+
+    // A restart that fails keeps what it restarts, so it can be tried again.
+    spin(1); // the linger socket closes a moment after its exit
+    int squatter = listenOn(18743);
+    NSDictionary *refused = restart();
+    NSCAssert([refused[@"status"] isEqual:@"failed"] && [refused[@"stderr"] containsString:@"in use"], @"restart onto a taken port: %@", refused);
+    close(squatter);
+    NSDictionary *retried = restart();
+    NSCAssert([retried[@"status"] isEqual:@"running"], @"retry after a failed restart: %@", retried);
+    NSCAssert(stop(nil), @"retried stop");
+
+    // Waiting for a port never holds up a stop, the URL goes out only once it
+    // answers, and the 30 minutes count from the launch.
+    __block NSDictionary *slowReply;
+    NSDate *launched = NSDate.date;
+    begin(@"req-a", @"serve 18744 60000", 18744, 30, ^(NSDictionary *r) { slowReply = r; });
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (NovaShellRuntime.jobs.count == 0 && until.timeIntervalSinceNow > 0) spin(0.01);
+    NSDictionary *pending = NovaShellRuntime.jobs.firstObject;
+    NSCAssert(pending && !pending[@"url"] && [pending[@"starting"] boolValue], @"URL before the port answered: %@", pending);
+    long long lifetime = [pending[@"expires_at_ms"] longLongValue] - (long long)(launched.timeIntervalSince1970*1000);
+    NSCAssert(llabs(lifetime - (long long)(NovaShellJobLifetime*1000)) < 2000, @"expiry not counted from launch: %lld", lifetime);
+    // A stop for some other request leaves it alone.
+    NSCAssert([stopFor(nil, @"req-b") isEqual:@"no_matching_job"] && NovaShellRuntime.jobs.count == 1, @"another request's stop reached this job");
+    NSDate *asked = NSDate.date;
+    NSCAssert([stopFor(nil, @"req-a") isEqual:@"stopped"], @"own request's stop");
+    NSCAssert(-asked.timeIntervalSinceNow < 2, @"stop held up behind the port wait: %.1fs", -asked.timeIntervalSinceNow);
+    until = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!slowReply && until.timeIntervalSinceNow > 0) spin(0.01);
+    NSCAssert([slowReply[@"status"] isEqual:@"cancelled"], @"stopped start reply: %@", slowReply);
+    // A late answer is reported with its remaining lifetime from the launch.
+    NSDate *lateLaunch = NSDate.date;
+    NSDictionary *late = start(@"serve 18745 1500", 18745, 10);
+    NSCAssert([late[@"status"] isEqual:@"running"] && [late[@"url"] isEqual:@"http://localhost:18745/"], @"late server: %@", late);
+    NSCAssert([late[@"expires_in_seconds"] intValue] <= (int)NovaShellJobLifetime - 1 && -lateLaunch.timeIntervalSinceNow >= 1.4, @"lifetime restarted after the wait: %@", late);
+    // A newer start is not held up by one still waiting, and ends it.
+    __block NSDictionary *firstReply;
+    begin(nil, @"serve 18746 60000", 18746, 30, ^(NSDictionary *r) { firstReply = r; });
+    spin(0.2);
+    NSDictionary *newer = start(@"sleep", 0, 1);
+    NSCAssert([newer[@"status"] isEqual:@"running"], @"newer start: %@", newer);
+    until = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!firstReply && until.timeIntervalSinceNow > 0) spin(0.01);
+    NSCAssert([firstReply[@"status"] isEqual:@"cancelled"], @"replaced pending start: %@", firstReply);
+    NSCAssert(stop(nil), @"newer stop");
+
+    // Processes that cannot be confirmed gone are reported as such, and
+    // nothing new starts beside them until they are.
+    NSDictionary *dirty = start(@"dirty 0", 0, 1);
+    NSCAssert([dirty[@"status"] isEqual:@"outcome_unknown"], @"unconfirmed exit reported clean: %@", dirty);
+    [stuck removeAllObjects];
+    NSDictionary *stubborn = start(@"stuck", 0, 1);
+    NSCAssert([stubborn[@"status"] isEqual:@"running"], @"stuck start: %@", stubborn);
+    NSCAssert([stopFor(nil, nil) isEqual:@"cleanup_unconfirmed"], @"unconfirmed stop reported as stopped");
+    NSDictionary *early = restart();
+    NSCAssert([early[@"status"] isEqual:@"failed"] && [early[@"stderr"] containsString:@"cleaned up"], @"restarted beside a live copy: %@", early);
+    [stuck removeAllObjects];
+    NSDictionary *cleared = restart();
+    NSCAssert([cleared[@"status"] isEqual:@"running"], @"restart once cleared: %@", cleared);
+    @synchronized(running) { [stuck addObject:@([cleared[@"pid"] intValue])]; }
+    NSDictionary *blocked = start(@"serve 18747", 18747, 5);
+    NSCAssert([blocked[@"status"] isEqual:@"failed"] && [blocked[@"stderr"] containsString:@"confirmed stopped"], @"replaced an unconfirmed job: %@", blocked);
+    NSCAssert(NovaShellRuntime.jobs.count == 0, @"unconfirmed job still listed");
+    [stuck removeAllObjects];
+
+    begin(nil, @"serve 18748 60000", 18748, 30, ^(NSDictionary *r) {});
+    spin(0.2);
     [NovaShellRuntime stopAllJobs];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
     while (NovaShellRuntime.jobs.count && deadline.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -151,15 +245,21 @@ int main(int argc, const char **argv) { @autoreleasepool {
     NSCAssert(![NovaShellRuntime prepareArchive:@"unused" root:root workspace:outside error:&error],@"changed root accepted");
     NSCAssert(![NovaShellRuntime cancelID:@"unknown"],@"unknown cancellation accepted");
     currentWorkspace = workspace;
-    running = NSMutableDictionary.new; sockets = NSMutableDictionary.new; lingering = NSMutableSet.new;
+    running = NSMutableDictionary.new; sockets = NSMutableDictionary.new; lingering = NSMutableSet.new; stuck = NSMutableSet.new;
     checkJobs();
-    [fm createSymbolicLinkAtPath:[workspace stringByAppendingPathComponent:@".nova"] withDestinationPath:outside error:nil];
-    __block BOOL done = NO;
-    [NovaShellRuntime executeID:@"symlink" command:@"echo secret" cwd:@"/workspace" environment:@{} timeout:1 completion:^(NSDictionary *r) { done = YES; }];
+    // The job checks made a real .nova; swap it for a link out of the
+    // workspace, and count only launches from here on.
+    NSString *nova = [workspace stringByAppendingPathComponent:@".nova"];
+    NSCAssert([fm removeItemAtPath:nova error:&error] || ![fm fileExistsAtPath:nova], @"cannot clear .nova: %@", error);
+    NSCAssert([fm createSymbolicLinkAtPath:nova withDestinationPath:outside error:&error], @"symlink not created: %@", error);
+    launches = 0;
+    __block BOOL done = NO; __block NSDictionary *reply;
+    [NovaShellRuntime executeID:@"symlink" command:@"echo secret" cwd:@"/workspace" environment:@{} timeout:1 completion:^(NSDictionary *r) { reply = r; done = YES; }];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
     while (!done && deadline.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     NSCAssert(done,@"wrapper did not return");
     NSCAssert(launches == 0,@"launched through symlinked metadata directory");
+    NSCAssert([reply[@"status"] isEqual:@"outcome_unknown"] && [reply[@"stderr"] containsString:@"secure workspace execution logs"],@"symlink not refused: %@",reply);
     NSCAssert([fm contentsOfDirectoryAtPath:outside error:nil].count == 0,@"native output escaped workspace through symlink");
     puts("NovaShellRuntimeChecks passed");
 } return 0; }

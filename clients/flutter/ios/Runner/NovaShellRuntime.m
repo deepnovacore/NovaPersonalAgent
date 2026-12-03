@@ -30,13 +30,17 @@
 // started. At most one exists; a new one replaces it.
 @interface NovaShellJob : NSObject
 @property (copy) NSString *jobID, *command, *cwd, *logPath;
+@property (copy, nullable) NSString *requestID; // the start_job request that made it
 @property (copy) NSDictionary<NSString *, NSString *> *environment;
 @property NSInteger port;
 @property int pid;
 @property uint64_t ownership;
 @property int directory;
 @property NSDate *startedAt;
-@property BOOL exited;
+@property BOOL exited;   // its completion fired
+@property BOOL cleared;  // every process it started is confirmed gone
+@property BOOL stopping; // a stop, replacement or expiry ended it
+@property BOOL ready;    // its port answered (or it settled without one)
 @property int exitCode;
 @property dispatch_semaphore_t done;
 @end
@@ -158,16 +162,19 @@ static BOOL portFrees(NSInteger port, NSTimeInterval limit) {
     }
     return YES;
 }
+// The URL goes out only once the port answers, so nothing opens a page the
+// server is not serving yet.
 static NSDictionary *describeJob(NovaShellJob *job) {
     NSMutableDictionary *d = [@{@"job_id":job.jobID,@"command":job.command,@"cwd":job.cwd,@"pid":@(job.pid),@"log_path":job.logPath,
         @"started_at_ms":@((long long)(job.startedAt.timeIntervalSince1970*1000)),
         @"expires_at_ms":@((long long)((job.startedAt.timeIntervalSince1970+NovaShellJobLifetime)*1000))} mutableCopy];
-    if (job.port > 0) { d[@"port"] = @(job.port); d[@"url"] = [NSString stringWithFormat:@"http://localhost:%ld/",(long)job.port]; }
+    if (job.port > 0) d[@"port"] = @(job.port);
+    if (job.port > 0 && job.ready) d[@"url"] = [NSString stringWithFormat:@"http://localhost:%ld/",(long)job.port];
+    if (!job.ready) d[@"starting"] = @YES;
     return d;
 }
 static NSArray *jobList(void) { return currentJob ? @[describeJob(currentJob)] : @[]; }
-// What +jobs answers without waiting on jobQueue, which may be busy for up to
-// a minute while a server starts.
+// What +jobs answers without waiting on jobQueue.
 static NSArray *jobSnapshot;
 static void announceJobs(void) {
     NSArray *jobs = jobList();
@@ -176,19 +183,31 @@ static void announceJobs(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:NovaShellJobsChangedNotification object:nil userInfo:@{@"jobs":jobs}];
     });
 }
-// jobQueue only. Kills the job's whole execution and waits briefly for it.
-static void killJob(NovaShellJob *job) {
-    if (!job) return;
+// Whether every process the job started is gone. Its own exit may not have
+// confirmed it (a descendant outlived the sweep); sweep again before saying so.
+static BOOL jobCleared(NovaShellJob *job) {
+    if (!job.cleared && [ISHShellExecutor killOwnedExecution:job.ownership]) job.cleared = YES;
+    return job.cleared;
+}
+// jobQueue only. Kills the job's whole execution, waits briefly for it and
+// says whether it is confirmed gone.
+static BOOL killJob(NovaShellJob *job) {
+    if (!job) return YES;
+    job.stopping = YES;
     if (currentJob == job) currentJob = nil;
     if (!job.exited) {
         [ISHShellExecutor killProcessGroup:job.pid ownership:job.ownership];
         if (dispatch_semaphore_wait(job.done, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC))) [ISHShellExecutor finalizeTimedOutPid:job.pid ownership:job.ownership];
     }
+    return jobCleared(job);
 }
 // jobQueue only. Its own exit, or after killJob: release the log directory.
 static void retireJob(NovaShellJob *job) {
     if (currentJob == job) currentJob = nil;
     if (job.directory >= 0) { unlinkat(job.directory,"command.sh",0); close(job.directory); job.directory = -1; }
+}
+static NSMutableDictionary *jobFailure(NSString *message) {
+    return [@{@"status":@"failed",@"stdout":@"",@"stderr":message,@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
 }
 
 @implementation NovaShellRuntime
@@ -270,39 +289,54 @@ static void retireJob(NovaShellJob *job) {
     @synchronized(run) { if (run.observedExit) return NO; run.cancelled = YES; dispatch_semaphore_signal(run.wake); }
     return YES;
 }
-+ (void)startJobWithCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary<NSString *,NSString *> *)environment port:(NSInteger)port startup:(NSTimeInterval)startup completion:(void (^)(NSDictionary<NSString *,id> *))completion {
-    dispatch_async(jobQueue, ^{ completion([self launchJobCommand:command cwd:cwd environment:environment port:port startup:startup released:0]); });
++ (void)startJobWithRequestID:(NSString *)requestID command:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary<NSString *,NSString *> *)environment port:(NSInteger)port startup:(NSTimeInterval)startup completion:(void (^)(NSDictionary<NSString *,id> *))completion {
+    dispatch_async(jobQueue, ^{ [self launchJobCommand:command cwd:cwd environment:environment port:port startup:startup released:0 requestID:requestID completion:completion]; });
 }
-// jobQueue only.
-// [released] is a port a job stopped just before this launch was serving.
-+ (NSDictionary *)launchJobCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary *)environment port:(NSInteger)port startup:(NSTimeInterval)startup released:(NSInteger)released {
-    NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
+// jobQueue only. Replies through [completion] on jobQueue. Waiting for the
+// port runs off jobQueue, so a stop, a Space change or a newer start is never
+// held up behind it. [released] is a port a job stopped just before this
+// launch was serving.
++ (void)launchJobCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary *)environment port:(NSInteger)port startup:(NSTimeInterval)startup released:(NSInteger)released requestID:(NSString *)requestID completion:(void (^)(NSDictionary *))completion {
     BOOL mounted; @synchronized(self) { mounted = mountedWorkspace != nil; }
-    if (!mounted) { response[@"stderr"] = @"Runtime unavailable."; return response; }
+    if (!mounted) { completion(jobFailure(@"Runtime unavailable.")); return; }
+    NSString *replacedID = nil;
     NovaShellJob *replaced = currentJob;
-    if (replaced) { killJob(replaced); retireJob(replaced); announceJobs(); response[@"replaced_job_id"] = replaced.jobID; released = replaced.port; }
+    if (replaced) {
+        BOOL cleared = killJob(replaced); retireJob(replaced); announceJobs();
+        replacedID = replaced.jobID; released = replaced.port;
+        if (!cleared) {
+            NSMutableDictionary *response = jobFailure(@"The running command could not be confirmed stopped; its processes may still be running, so nothing new was started.");
+            response[@"replaced_job_id"] = replacedID;
+            completion(response); return;
+        }
+    }
     // The job just stopped may still hold its own port for a moment; anything
     // else on it is refused at once.
     if (port > 0 && loopbackListening(port) && !(port == released && portFrees(port, 3))) {
         // Something else already answers there; a second server would fail to
         // bind and the URL would show the wrong page.
-        response[@"stderr"] = [NSString stringWithFormat:@"Port %ld is already in use.",(long)port];
-        return response;
+        NSMutableDictionary *response = jobFailure([NSString stringWithFormat:@"Port %ld is already in use.",(long)port]);
+        if (replacedID) response[@"replaced_job_id"] = replacedID;
+        completion(response); return;
     }
     NovaShellJob *job = NovaShellJob.new;
     NSString *token = NSUUID.UUID.UUIDString;
     job.jobID = [@"job-" stringByAppendingString:[token substringToIndex:8].lowercaseString];
+    job.requestID = requestID;
     job.command = command; job.cwd = cwd; job.environment = environment; job.port = port;
     job.logPath = [@"/workspace/.nova/logs/" stringByAppendingString:token];
-    job.done = dispatch_semaphore_create(0); job.startedAt = NSDate.date;
+    job.done = dispatch_semaphore_create(0);
     job.directory = prepareLogs(token, command);
-    if (job.directory < 0) { response[@"stderr"] = @"Cannot create secure workspace execution logs."; return response; }
+    if (job.directory < 0) { completion(jobFailure(@"Cannot create secure workspace execution logs.")); return; }
     uint64_t ownership = 0;
     __weak NovaShellJob *weakJob = job;
     job.pid = [ISHShellExecutor executeExecutable:@"/bin/sh" arguments:@[@"-c",wrapperFor(job.logPath, cwd)] environment:environment lineCallback:nil completion:^(ISHShellExecutionResult *value) {
         NovaShellJob *ended = weakJob;
         if (!ended) return;
-        ended.exitCode = value.exitCode; ended.exited = YES;
+        ended.exitCode = value.exitCode;
+        // An exit whose descendants were not all confirmed gone is not clean.
+        ended.cleared = value.error == ISHShellExecutorErrorNone;
+        ended.exited = YES;
         dispatch_semaphore_signal(ended.done);
         dispatch_async(jobQueue, ^{
             BOOL wasCurrent = currentJob == ended;
@@ -311,51 +345,77 @@ static void retireJob(NovaShellJob *job) {
         });
     } ownership:&ownership];
     job.ownership = ownership;
-    if (job.pid <= 0) { retireJob(job); response[@"stderr"] = @"Cannot start the command."; return response; }
+    if (job.pid <= 0) { retireJob(job); completion(jobFailure(@"Cannot start the command.")); return; }
+    job.startedAt = NSDate.date;
     currentJob = job;
     announceJobs();
-    // Until the port answers (or a short settle without one), the process
-    // exits, or startup runs out.
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:port > 0 ? startup : MIN(startup, 3)];
-    BOOL listening = NO;
-    while (!job.exited && deadline.timeIntervalSinceNow > 0) {
-        if (port > 0 && (listening = loopbackListening(port))) break;
-        usleep(100000);
-    }
-    if (job.exited) {
-        // It ended on its own: an ordinary result, nothing kept.
-        response[@"status"] = @"completed"; response[@"exit_code"] = exitStatus(job.exitCode);
-        response[@"truncated"] = @(readLogs(job.directory, response));
-        retireJob(job);
-        announceJobs();
-        return response;
-    }
-    response[@"truncated"] = @(readLogs(job.directory, response));
-    [response addEntriesFromDictionary:describeJob(job)];
-    response[@"status"] = @"running";
-    if (port > 0) response[@"listening"] = @(listening);
-    response[@"expires_in_seconds"] = @((int)NovaShellJobLifetime);
+    // Its 30 minutes count from now, however long it takes to answer.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NovaShellJobLifetime*NSEC_PER_SEC)), jobQueue, ^{
         NovaShellJob *expiring = weakJob;
         if (expiring && currentJob == expiring) { killJob(expiring); retireJob(expiring); announceJobs(); }
     });
-    announceJobs();
-    return response;
+    // Until the port answers (or a short settle without one), the process
+    // exits, something stops it, or startup runs out.
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:port > 0 ? startup : MIN(startup, 3)];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL listening = NO;
+        while (!job.exited && !job.stopping && deadline.timeIntervalSinceNow > 0) {
+            if (port > 0 && (listening = loopbackListening(port))) break;
+            usleep(100000);
+        }
+        dispatch_async(jobQueue, ^{
+            NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
+            if (replacedID) response[@"replaced_job_id"] = replacedID;
+            if (job.stopping) {
+                // Stopped or replaced before it was ready.
+                response[@"status"] = @"cancelled"; response[@"job_id"] = job.jobID;
+            } else if (job.exited) {
+                // It ended on its own: an ordinary result, nothing kept, unless
+                // what it started could not be confirmed gone.
+                response[@"status"] = jobCleared(job) ? @"completed" : @"outcome_unknown";
+                response[@"exit_code"] = exitStatus(job.exitCode);
+                response[@"truncated"] = @(readLogs(job.directory, response));
+                retireJob(job);
+                announceJobs();
+            } else {
+                job.ready = port == 0 || listening;
+                response[@"truncated"] = @(readLogs(job.directory, response));
+                [response addEntriesFromDictionary:describeJob(job)];
+                response[@"status"] = @"running";
+                if (port > 0) response[@"listening"] = @(listening);
+                response[@"expires_in_seconds"] = @((int)MAX(0, NovaShellJobLifetime + job.startedAt.timeIntervalSinceNow));
+                announceJobs();
+            }
+            completion(response);
+        });
+    });
 }
-+ (void)stopJobID:(NSString *)jobID completion:(void (^)(BOOL))completion {
++ (void)stopJobID:(NSString *)jobID requestID:(NSString *)requestID completion:(void (^)(NSString *))completion {
     dispatch_async(jobQueue, ^{
         NovaShellJob *job = currentJob;
-        BOOL match = job && (jobID == nil || [job.jobID isEqualToString:jobID]);
-        if (match) { lastStopped = job; killJob(job); retireJob(job); announceJobs(); }
-        if (completion) completion(match);
+        BOOL match = job && (jobID == nil || [job.jobID isEqualToString:jobID]) && (requestID == nil || [job.requestID isEqualToString:requestID]);
+        NSString *outcome = @"no_matching_job";
+        if (match) {
+            // Only a stop the person asked for offers the same command again.
+            if (requestID == nil) lastStopped = job;
+            BOOL cleared = killJob(job); retireJob(job); announceJobs();
+            outcome = cleared ? @"stopped" : @"cleanup_unconfirmed";
+        }
+        if (completion) completion(outcome);
     });
 }
 + (void)restartLastJobWithCompletion:(void (^)(NSDictionary<NSString *,id> *))completion {
     dispatch_async(jobQueue, ^{
         NovaShellJob *last = lastStopped;
-        if (!last) { completion(@{@"status":@"failed",@"stdout":@"",@"stderr":@"Nothing to restart.",@"exit_code":NSNull.null,@"truncated":@NO}); return; }
+        if (!last) { completion(jobFailure(@"Nothing to restart.")); return; }
+        // Never a second copy beside one that may still be running.
+        if (!jobCleared(last)) { completion(jobFailure(@"The stopped command is still being cleaned up; try again in a moment.")); return; }
         lastStopped = nil;
-        completion([self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60 released:last.port]);
+        [self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60 released:last.port requestID:nil completion:^(NSDictionary *response) {
+            // A restart that did not come back can be tried again.
+            if (![response[@"status"] isEqual:@"running"] && !lastStopped) lastStopped = last;
+            completion(response);
+        }];
     });
 }
 + (void)stopAllJobs {

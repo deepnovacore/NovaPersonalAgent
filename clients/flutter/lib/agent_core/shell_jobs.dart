@@ -103,36 +103,49 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
         : null;
   }
 
-  Future<List<Map<String, dynamic>>> refresh() async {
+  /// The native list, or null when the platform could not say (which is not
+  /// the same as nothing running).
+  Future<List<Map<String, dynamic>>?> refresh() async {
     try {
       final result = await _call('list_jobs', const {});
       final jobs = result['jobs'];
+      if (jobs is! List) return null;
       update(jobs);
       return [
-        if (jobs is List)
-          for (final job in jobs)
-            if (job is Map) Map<String, dynamic>.from(job),
+        for (final job in jobs)
+          if (job is Map) Map<String, dynamic>.from(job),
       ];
     } on PlatformException {
-      return const [];
+      return null;
     } on MissingPluginException {
+      // No native side keeps jobs here at all.
       return const [];
     }
   }
 
-  /// Stops [id], or whichever job runs. Returns whether one stopped.
-  Future<bool> stop([String? id]) async {
+  /// Stops [id], or whichever job runs: `stopped`, `no_matching_job`,
+  /// `cleanup_unconfirmed` (it is gone from the list but its processes could
+  /// not be confirmed gone) or `unavailable`.
+  Future<String> stopJob([String? id]) async {
     try {
       final result = await _call('stop_job', {'job_id': ?id});
-      final stopped = result['stopped'] == true;
-      if (stopped && (id == null || value?.id == id)) value = null;
-      return stopped;
+      final status =
+          result['status'] as String? ??
+          (result['stopped'] == true ? 'stopped' : 'no_matching_job');
+      if ((status == 'stopped' || status == 'cleanup_unconfirmed') &&
+          (id == null || value?.id == id)) {
+        value = null;
+      }
+      return status;
     } on PlatformException {
-      return false;
+      return 'unavailable';
     } on MissingPluginException {
-      return false;
+      return 'unavailable';
     }
   }
+
+  /// Stops [id], or whichever job runs. Returns whether it is confirmed gone.
+  Future<bool> stop([String? id]) async => await stopJob(id) == 'stopped';
 
   /// Starts the job last stopped by [stop] again.
   Future<bool> restart() async {

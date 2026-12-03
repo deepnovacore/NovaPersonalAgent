@@ -148,9 +148,9 @@ class WorkspaceShell {
       if (_submitted) {
         try {
           // A kept job that may have started is stopped rather than left
-          // running unseen.
+          // running unseen; naming the request leaves any later job alone.
           await native(keep ? 'stop_job' : 'cancel', {
-            if (!keep) 'id': id,
+            if (keep) 'request_id': id else 'id': id,
           }).timeout(const Duration(seconds: 2));
         } catch (_) {}
         return {
@@ -177,10 +177,10 @@ class WorkspaceShell {
     if (_submitted) {
       try {
         // Native runs job requests in order, so this stop lands after the
-        // start it cancels.
+        // start it cancels, and names it so a later job is never stopped.
         await native(
           _keep ? 'stop_job' : 'cancel',
-          _keep ? const {} : {'id': id},
+          _keep ? {'request_id': id} : {'id': id},
         ).timeout(const Duration(seconds: 2));
       } catch (_) {
         /* execute remains authoritative */

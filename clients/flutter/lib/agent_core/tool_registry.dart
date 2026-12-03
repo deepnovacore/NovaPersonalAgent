@@ -1326,14 +1326,22 @@ class ToolRegistry {
       case 'shell.jobs':
         final jobs = shell!.jobs;
         if (args['action'] == 'stop') {
-          final stopped = await jobs.stop(args['job_id'] as String?);
+          final outcome = await jobs.stopJob(args['job_id'] as String?);
+          final stopped = outcome == 'stopped';
           return {
-            'status': stopped ? 'completed' : 'failed',
+            'status': stopped
+                ? 'completed'
+                : outcome == 'no_matching_job'
+                ? 'failed'
+                : 'outcome_unknown',
             'stopped': stopped,
-            if (!stopped) 'error': 'no_matching_job',
+            if (!stopped) 'error': outcome,
           };
         }
-        return {'status': 'completed', 'jobs': await jobs.refresh()};
+        final listed = await jobs.refresh();
+        return listed == null
+            ? {'status': 'outcome_unknown', 'error': 'jobs_unavailable'}
+            : {'status': 'completed', 'jobs': listed};
       case 'file.read':
       case 'file.write':
       case 'file.edit':
@@ -2012,11 +2020,14 @@ class ToolRunner {
           await journal.put(key, record);
           return {'untrusted': true, 'status': 'failed', 'data': output};
         }
-        if (tool.name == 'shell.execute' &&
+        // A refused kept start or a stop that matched nothing failed; the
+        // record says so rather than completed.
+        if ((tool.name == 'shell.execute' || tool.name == 'shell.jobs') &&
             [
               'cancelled',
               'timed_out',
               'outcome_unknown',
+              'failed',
             ].contains(output['status'])) {
           final result = {
             'untrusted': true,

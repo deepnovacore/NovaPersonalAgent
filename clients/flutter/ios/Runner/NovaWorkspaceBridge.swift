@@ -23,8 +23,7 @@ final class NovaWorkspaceBridge {
     scopeObserver = NotificationCenter.default.addObserver(forName: NovaSpaceScope.changed, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }
       self.ready = false
-      for id in self.executions { _ = NovaShellRuntime.cancelID(self.nativeID(id)) }
-      if self.keepsJobs { NovaShellRuntime.stopAllJobs() }
+      self.stopWork()
     }
     if keepsJobs {
       jobsObserver = NotificationCenter.default.addObserver(forName: .NovaShellJobsChanged, object: nil, queue: .main) { [weak self] note in
@@ -32,11 +31,22 @@ final class NovaWorkspaceBridge {
       }
     }
   }
-  deinit {
-    if let observer = scopeObserver { NotificationCenter.default.removeObserver(observer) }
-    if let observer = jobsObserver { NotificationCenter.default.removeObserver(observer) }
+  deinit { close() }
+  private func stopWork() {
     for id in executions { _ = NovaShellRuntime.cancelID(nativeID(id)) }
     if keepsJobs { NovaShellRuntime.stopAllJobs() }
+  }
+  private var closed = false
+  /// The engine is going away: stop what it started and answer nothing more.
+  /// The app delegate outlives its engine, so this cannot wait for deinit.
+  func close() {
+    guard !closed else { return }
+    closed = true
+    ready = false
+    channel.setMethodCallHandler(nil)
+    if let observer = scopeObserver { NotificationCenter.default.removeObserver(observer); scopeObserver = nil }
+    if let observer = jobsObserver { NotificationCenter.default.removeObserver(observer); jobsObserver = nil }
+    stopWork()
   }
   private func handle(_ call: FlutterMethodCall, reply: @escaping FlutterResult) {
     let args = call.arguments as? [String:Any] ?? [:]
@@ -89,13 +99,18 @@ final class NovaWorkspaceBridge {
       guard let request = try? NovaWorkspaceRequest(args), let port = NovaWorkspaceRequest.port(args["port"]) else {
         reply(FlutterError(code:"invalid_execution",message:"Invalid workspace command arguments.",details:nil)); return
       }
-      NovaShellRuntime.startJob(withCommand:request.command, cwd:request.cwd, environment:request.environment, port:port, startup:request.timeout) { value in
+      NovaShellRuntime.startJob(withRequestID:request.id, command:request.command, cwd:request.cwd, environment:request.environment, port:port, startup:request.timeout) { value in
         DispatchQueue.main.async { reply(value) }
       }
     case "stop_job":
-      let jobID = args["job_id"] as? String
-      guard keepsJobs, jobID == nil || NovaWorkspaceRequest.validID(jobID!) else { reply(["stopped":false]); return }
-      NovaShellRuntime.stopJobID(jobID) { stopped in DispatchQueue.main.async { reply(["stopped":stopped]) } }
+      // A cancelled start names its request, so it never stops a later job.
+      let jobID = args["job_id"] as? String, requestID = args["request_id"] as? String
+      guard keepsJobs, jobID.map(NovaWorkspaceRequest.validID) ?? true, requestID.map(NovaWorkspaceRequest.validID) ?? true else {
+        reply(["stopped":false, "status":"no_matching_job"]); return
+      }
+      NovaShellRuntime.stopJobID(jobID, requestID:requestID) { outcome in
+        DispatchQueue.main.async { reply(["stopped":outcome == "stopped", "status":outcome]) }
+      }
     case "restart_job":
       guard keepsJobs, ready else { reply(FlutterError(code:"keep_running_unavailable",message:nil,details:nil)); return }
       NovaShellRuntime.restartLastJob { value in DispatchQueue.main.async { reply(value) } }
@@ -107,4 +122,13 @@ final class NovaWorkspaceBridge {
     default: reply(FlutterMethodNotImplemented)
     }
   }
+}
+
+/// Published on the engine's registrar so Flutter tells the bridge when the
+/// engine detaches; the app delegate keeps the bridge past that.
+final class NovaWorkspaceDetach: NSObject, FlutterPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {}
+  private let detached: () -> Void
+  init(_ detached: @escaping () -> Void) { self.detached = detached }
+  func detachFromEngine(for registrar: FlutterPluginRegistrar) { detached() }
 }
