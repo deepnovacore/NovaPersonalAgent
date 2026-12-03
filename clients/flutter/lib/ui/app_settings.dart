@@ -9,7 +9,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
       language: () => language,
       sections: _settingsSections,
       onOpen: _openSetting,
+      header: () => SettingsIdentityCard(
+        avatar: petAvatarStore,
+        name: _assistantName,
+        where: _whereNovaRuns,
+        language: language,
+        onDevice: _chatOnDevice.value,
+        onTap: preferences != null && _avatarAvailability.available
+            ? () => unawaited(_chooseLook())
+            : null,
+      ),
       changes: Listenable.merge([
+        _chatOnDevice,
         ?agentCore,
         ?callController,
         SkillStore.shared,
@@ -24,9 +35,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
     };
     return [
       if (_canUseExperience)
-        SettingsSection(_t('体验与额度', 'Trial access'), [
-          ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
-        ], disabled: locked),
+        SettingsSection(
+          _t('体验与额度', 'Trial access'),
+          [
+            (
+              'experience_code',
+              _t('体验码', 'Experience code'),
+              LucideIcons.ticket,
+            ),
+          ],
+          disabled: locked,
+          hue: NovaHue.outside,
+        ),
       // The conversation model is the first row of 模型服务; one place only.
       SettingsSection(
         _t('模型与密钥', 'Models and keys'),
@@ -43,6 +63,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ),
         },
         disabled: locked,
+        hue: NovaHue.models,
       ),
       SettingsSection(_t('对话', 'Conversation'), [
         (
@@ -53,10 +74,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-      ]),
+      ], hue: NovaHue.conversation),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
+        hue: NovaHue.appearance,
       ),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
@@ -74,10 +96,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
             LucideIcons.share,
           ),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
-      ]),
+      ], hue: NovaHue.devices),
       SettingsSection(_t('数据', 'Data'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-      ]),
+      ], hue: NovaHue.data),
       // Experience Spaces leave out most of the tools these cases check.
       if (devToolsEnabled && agentCore != null && !_experience)
         SettingsSection(
@@ -90,6 +112,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             ),
           ],
           disabled: {if (busy) 'dev_tests'},
+          hue: NovaHue.data,
         ),
     ];
   }

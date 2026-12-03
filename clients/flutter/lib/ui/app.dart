@@ -3215,6 +3215,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Where Nova runs, as the drawer's header and Settings' identity card
+  /// both say it.
+  String get _whereNovaRuns =>
+      widget.space?.name ?? _t('在这台手机上', 'On this phone');
+
   Widget _drawer() {
     final host = agentCore;
     final space = widget.space;
@@ -3230,7 +3235,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       avatar: petAvatarStore,
       language: language,
       title: _assistantName,
-      subtitle: space == null ? _t('在这台手机上', 'On this phone') : space.name,
+      subtitle: _whereNovaRuns,
+      onDevice: _chatOnDevice.value,
       mode: space == null
           ? null
           : NovaDrawerMode(
@@ -3249,6 +3255,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       items: [
         NovaDrawerItem(
           id: 'call',
+          hue: NovaHue.conversation,
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
           label: _t('电话', 'Call'),
@@ -3261,6 +3268,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (diary != null)
           NovaDrawerItem(
             id: 'diary',
+            hue: NovaHue.conversation,
             icon: LucideIcons.notebookPen,
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
@@ -3277,18 +3285,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         NovaDrawerItem(
           id: 'about_you',
+          hue: NovaHue.conversation,
           icon: LucideIcons.userRound,
           label: aboutUserTitle(language),
           onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
           id: 'news',
+          hue: NovaHue.outside,
           icon: LucideIcons.newspaper,
           label: _t('资讯', 'News'),
           onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
           id: 'abilities',
+          hue: NovaHue.models,
           icon: LucideIcons.sparkles,
           label: _t('能力', 'Abilities'),
           onTap: null,
@@ -3335,6 +3346,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       trailingItems: [
         NovaDrawerItem(
           id: 'new_task',
+          primary: true,
           icon: LucideIcons.squarePen,
           label: _t('开个新话题', 'New chat'),
           onTap: host == null ? null : () => unawaited(_newChat()),
