@@ -178,13 +178,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   };
 
   Future<void> _persist() async {
+    await store.write(_key(localSpace), jsonEncode(_binding()));
     if (!_ownerFile.existsSync()) {
       await _writeOwners({
         for (final w in BackgroundWork.values)
           w.name: chain.members.length <= 1,
       });
     }
-    await store.write(_key(localSpace), jsonEncode(_binding()));
   }
 
   /// The binding of [localSpace], or null for a local-only Space.
@@ -241,7 +241,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     counters: _FileCounters(File('${directory.path}/sync-counters.json')),
     save: save,
     owner: isOwner,
-    ownerNow: () => isOwner || owns(BackgroundWork.all),
+    ownerNow: () => _decidedAt == null && chain.members.length > 1
+        ? isOwner
+        : owns(BackgroundWork.all),
   );
 
   /// Writes the periodic snapshot (11 §7); refined by the background-work
@@ -450,8 +452,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     final at = _decidedAt;
     if (at == null) return cachedOwns(directory, work) ?? false;
     return _owners[work] == device &&
-        DateTime.now().difference(at) <= takeoverAfter(work);
+        DateTime.now().difference(at) <= offlineGrace;
   }
+
+  /// How long an owner that cannot reach the hub keeps working: no longer
+  /// than the shortest takeover, so a device taking over and a returning
+  /// one overlap at most this long (S7).
+  static const offlineGrace = extractionTakeover;
 
   String? ownerOf(BackgroundWork work) => _owners[work];
 
@@ -463,10 +470,12 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       if (!file.existsSync()) return null;
       final v = jsonDecode(file.readAsStringSync()) as Map;
       if (v[work.name] != true) return false;
+      // A sole member has nobody to hand the work to.
+      if (v['sole'] == true) return true;
       final at = v['at'];
       return at is int &&
           DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at)) <=
-              takeoverAfter(work);
+              offlineGrace;
     } catch (_) {
       // Unreadable: a synced Space errs on not doing the work.
       return false;
@@ -479,14 +488,26 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     final temporary = File('${_ownerFile.path}.writing');
     await temporary.parent.create(recursive: true);
     await temporary.writeAsString(
-      jsonEncode({...owns, 'at': DateTime.now().millisecondsSinceEpoch}),
+      jsonEncode({
+        ...owns,
+        'sole': chain.members.length <= 1,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      }),
       flush: true,
     );
     await temporary.rename(_ownerFile.path);
   }
 
+  /// Never fails the round: a hub without the route, or a failed read,
+  /// leaves the last decision to age out.
   Future<void> _decideOwners() async {
-    final (seen, hubNow) = await session.seen();
+    final Map<String, SeenDevice> seen;
+    final int hubNow;
+    try {
+      (seen, hubNow) = await session.seen();
+    } catch (_) {
+      return;
+    }
     // Freshness by the hub's clock: a phone's clock may be off.
     final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
     for (final work in BackgroundWork.values) {

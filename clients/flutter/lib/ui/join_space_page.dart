@@ -114,20 +114,21 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     final current = pending;
     if (current == null || _checking) return;
     _checking = true;
+    final localSpace = widget.localSpace, directory = widget.directory;
     try {
       final sync = await current.poll(
-        localSpace: widget.localSpace,
+        localSpace: localSpace,
         store: const KeychainBindingStore(),
-        directory: widget.directory,
+        directory: directory,
       );
       if (!mounted || pending != current) {
         // Cancelled while the answer was on its way: drop the binding so
         // the Space is not joined behind the user's back.
         if (sync != null) {
           await SpaceSync.unbind(
-            widget.localSpace,
+            localSpace,
             const KeychainBindingStore(),
-            directory: widget.directory,
+            directory: directory,
           );
         }
         return;
@@ -226,7 +227,11 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
               const SizedBox(height: 24),
               TextButton(
                 key: const ValueKey('join.cancel'),
-                onPressed: () => Navigator.pop(context),
+                onPressed: () {
+                  _poll?.cancel();
+                  setState(() => pending = null);
+                  Navigator.pop(context);
+                },
                 child: Text(t('取消', 'Cancel')),
               ),
             ],

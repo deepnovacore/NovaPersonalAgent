@@ -244,7 +244,8 @@ class HubSession {
           kind: e.value['kind'] as String?,
         ),
     };
-    return (devices, r['now'] as int);
+    // A hub from before the clock was added: this device's own.
+    return (devices, r['now'] as int? ?? DateTime.now().millisecondsSinceEpoch);
   }
 
   LogHub log(String name) => LogHub(this, name);
