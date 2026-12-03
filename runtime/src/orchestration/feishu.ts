@@ -93,7 +93,7 @@ export class FeishuSource {
     const controller=new AbortController()
     this.#controller=controller
     const tick=()=>{
-      if(controller.signal.aborted)return
+      if(controller.signal.aborted||this.#pending)return
       this.#pending=this.sync(controller.signal).finally(()=>{
         this.#pending=undefined
         if(controller.signal.aborted)return
@@ -101,8 +101,10 @@ export class FeishuSource {
         this.#timer.unref()
       })
     }
+    this.#tick=tick
     tick()
   }
+  #tick:(()=>void)|undefined
   async sync(signal:AbortSignal):Promise<void> {
     const chats=this.status().chats.filter(chat=>chat.selected)
     if(!chats.length||signal.aborted)return
@@ -205,6 +207,8 @@ export class FeishuSource {
     const status=this.status()
     if(!status.chats.some(chat=>chat.selected))throw Error('feishu_chats_required')
     if(status.state==='paused')this.#save({...status,state:'ready',last_sync_at:null,error:null})
+    // A failed sync keeps the poll loop alive; resuming from `error` means "retry now" rather than waiting for the next tick.
+    else if(status.state==='error'&&this.#controller){this.#save({...status,state:'ready',error:null});clearTimeout(this.#timer);this.#tick?.()}
     this.start()
     return this.status()
   }
@@ -213,6 +217,7 @@ export class FeishuSource {
     this.#controller?.abort()
     await this.#pending
     this.#controller=undefined
+    this.#tick=undefined
     this.#self=null
   }
 }
