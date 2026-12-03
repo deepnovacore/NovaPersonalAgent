@@ -816,7 +816,7 @@ test('chat discovery retries the failed page after restart', async () => {
       const token=args.includes('--page-token')?args[args.indexOf('--page-token')+1]! : '';
       tokens.push(token);
       if(token==='next'&&!failed){failed=true;throw Error('temporary page failure');}
-      return Promise.resolve(JSON.stringify({chats:[{chat_id:token?'oc_second':'oc_first'}],has_more:!token,page_token:'next'}));
+      return Promise.resolve(JSON.stringify({chats:[{chat_id:token?'oc_second':'oc_first',chat_mode:token?'topic':'p2p'}],has_more:!token,page_token:'next'}));
     }
     return Promise.resolve('{}');
   }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}});
@@ -828,6 +828,7 @@ test('chat discovery retries the failed page after restart', async () => {
     const result=await connector.listChats();
     assert.deepEqual(tokens,['','next','next']);
     assert.deepEqual(result.chats.map(chat=>chat.id),['oc_first','oc_second']);
+    assert.deepEqual(result.chats.map(chat=>chat.kind),['p2p','group']);
     assert.equal(result.chat_discovery_complete,true);
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
 });

@@ -121,10 +121,11 @@ void main() {
       final keywords = (output as List).singleWhere(
         (e) => e['key'] == 'keywords',
       );
-      expect(
-        (keywords['items'] as List).map((i) => i['text']).toSet(),
-        {'项目计划', '补充计划e5', '补充计划e4'},
-      );
+      expect((keywords['items'] as List).map((i) => i['text']).toSet(), {
+        '项目计划',
+        '补充计划e5',
+        '补充计划e4',
+      });
     },
   );
 

@@ -8,6 +8,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/ui/chat_activity.dart';
+import 'package:nova_mobile/ui/typing_bubble.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
 import 'package:nova_mobile/ui/tool_step.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
@@ -161,10 +162,10 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 100));
-    final activity = tester.widget<ChatActivity>(find.byType(ChatActivity));
-    expect(activity.label, '正在回复');
-    expect(activity.summary, isNull);
-    expect(activity.details, isNull);
+    expect(find.byType(ChatActivity), findsNothing);
+    final typing = tester.widget<TypingBubble>(find.byType(TypingBubble));
+    expect(typing.tool, '正在编写文件');
+    expect(find.text('正在编写文件'), findsOneWidget);
     expect(find.textContaining('秘密'), findsNothing);
     expect(find.textContaining('file_write'), findsNothing);
     expect(

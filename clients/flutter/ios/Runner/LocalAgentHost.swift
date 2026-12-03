@@ -126,7 +126,8 @@ enum NovaPermissionLog {
   }
   static func statuses() async -> [String: String] {
     ["calendar": eventStatus(.event), "reminders": eventStatus(.reminder), "notifications": await notificationStatus(),
-     "photos": PhotoInsight.permissionStatus(), "location": NovaWeather.shared.status]
+     "photos": PhotoInsight.permissionStatus(), "location": NovaWeather.shared.status,
+     "music": NovaMusic.status, "alarms": NovaAlarms.shared.status]
   }
   static func notificationStatus() async -> String {
     switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
@@ -166,6 +167,7 @@ enum NovaPermissionLog {
     var attributes = URLResourceValues(); attributes.isExcludedFromBackup = true
     try folder.setResourceValues(attributes)
     cachedConfiguration = try? settings.read()
+    NovaAlarms.shared.bind(spaceId: spaceId)
     journal = try LocalTaskJournal(file: folder.appendingPathComponent("tasks-v1.json"))
     channel = FlutterMethodChannel(name: "nova/local_agent/v1", binaryMessenger: messenger)
     lifeChannel = FlutterMethodChannel(name: "nova/local_life/v1", binaryMessenger: messenger)
@@ -218,7 +220,7 @@ enum NovaPermissionLog {
       // Connectors → Connect. Prompts only while Nova is on screen, and only
       // for what is still undecided (calendar asks for whichever of calendar
       // and reminders is); either way it replies with every current status.
-      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos", "location"].contains(name) else { throw LocalAgentError("invalid_permission") }
+      guard let name = input["permission"] as? String, ["calendar", "notifications", "photos", "location", "music", "alarms"].contains(name) else { throw LocalAgentError("invalid_permission") }
       NovaPermissionLog.info("requestPermission \(name) start state=\(NovaPermissionLog.appState)")
       // A request queued behind an earlier dialog may arrive while that one
       // still leaves Nova inactive: wait for active, and say so if it never is.
@@ -232,6 +234,8 @@ enum NovaPermissionLog {
         if name == "calendar" { try await tools.permission("calendar")
         } else if name == "photos" { await PhotoInsight.request()
         } else if name == "location" { await NovaWeather.shared.request()
+        } else if name == "music" { await NovaMusic.request()
+        } else if name == "alarms" { await NovaAlarms.shared.request()
         } else { _ = await NovaPermissionPrompts.shared.requestNotifications() }
       } catch let error as LocalAgentError where ["permission_denied", "permission_required_in_settings"].contains(error.code) {
         // The user's answer, not a failure: the statuses below carry it.
@@ -260,6 +264,15 @@ enum NovaPermissionLog {
     case "weatherNow":
       // The weather_now tool: never prompts; Dart checks the connector first.
       return try await NovaWeather.shared.now()
+    case "appleMaps", "appleMusic", "appleAlarms":
+      // The maps_*, music_* and alarms_* tools. Dart has checked the
+      // connector is on and confirmed any write; nothing here prompts.
+      let tool = input["tool"] as? String ?? "", args = input["args"] as? [String: Any] ?? [:]
+      switch method {
+      case "appleMaps": return try await NovaMaps.run(tool, args)
+      case "appleMusic": return try await NovaMusic.run(tool, args)
+      default: return try await NovaAlarms.shared.run(tool, args)
+      }
     case "weatherClear":
       NovaWeather.shared.clear()
       // A dictionary: the reply is serialized as a JSON object.

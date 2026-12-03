@@ -717,9 +717,7 @@ void main() {
             await tester.pump();
             expect(
               find.textContaining(
-                language == 'zh'
-                    ? '之前整理的结果'
-                    : 'an earlier run',
+                language == 'zh' ? '之前整理的结果' : 'an earlier run',
               ),
               findsOneWidget,
             );

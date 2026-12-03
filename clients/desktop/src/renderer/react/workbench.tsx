@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import {createPortal} from 'react-dom'
 import {Button,Tooltip} from '@radix-ui/themes'
-import {Settings,Minimize2,X,Minus,Square,Clock3,Lightbulb,Target,Newspaper,Zap,User,Bot,ArrowLeft} from 'lucide-react'
+import {Settings,Minimize2,X,Minus,Square,Clock3,Lightbulb,Target,Newspaper,Zap,User,Bot,ArrowLeft,Briefcase} from 'lucide-react'
 import {currentLanguage,t} from '../locale.mjs'
 import {attentionTarget} from '../attention-target.mjs'
 import {createProactiveNotifyDetector} from '../proactive-notify.mjs'
@@ -12,8 +12,12 @@ import {ChatPane,PlanPreview} from './chat'
 import {WorkspacePage} from './pages'
 import {TasksPage,TaskDetail,ScheduledTasksPage,ArtifactsPage,ExecutorFloat} from './tasks'
 import type {WorkbenchRuntime} from './personal-view'
+import {OrchProvider,useOrchSource} from './orchestration/context'
+import {PluginPageView} from './orchestration/pages'
+import {GithubSettingsPanel} from './orchestration/settings-panel'
+import {tabBadge,workTabs as orchWorkTabs,type PluginPage} from './orchestration/registry'
 
-const PAGES=[{id:'timeline',label:'时间线',Icon:Clock3},{id:'ideas',label:'想法',Icon:Lightbulb},{id:'goals',label:'目标',Icon:Target},{id:'feeds',label:'资讯',Icon:Newspaper},{id:'tasks',label:'任务',Icon:Zap},{id:'profile',label:'关于我',Icon:User},{id:'assistant',label:'Nova',Icon:Bot}]
+const BASE_PAGES=[{id:'timeline',label:'时间线',Icon:Clock3},{id:'ideas',label:'想法',Icon:Lightbulb},{id:'goals',label:'目标',Icon:Target},{id:'feeds',label:'资讯',Icon:Newspaper},{id:'tasks',label:'任务',Icon:Zap},{id:'profile',label:'关于我',Icon:User},{id:'assistant',label:'Nova',Icon:Bot}]
 function activeCount(c:any,work:any){const tasks=c.snapshot?.tasks??[],owned=new Set(tasks.flatMap((task:any)=>task.work_ids??[]));return tasks.filter((task:any)=>!task.trigger?.schedule_id?.startsWith('builtin-source-')&&['queued','running','verifying','waiting'].includes(task.phase)).length+(work?.tasks??[]).filter((task:any)=>!owned.has(task.work_id)&&['started','working'].includes(task.phase)).length}
 function WindowGrip({api}:{api:any}){
  const gesture=useMemo(()=>new OrbDragGesture(),[])
@@ -49,6 +53,14 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const [ideaSample,setIdeaSample]=useState<{language:string,topics:SharedIdea[]}>()
  const ideas=ideaSample?.language===language?ideaSample.topics:[]
  const ideaSending=useRef(false),ideasVisible=selected==='ideas'
+ // Proactive work (Feishu cards, agents, workspaces) lives under one tab, only in the ordinary space and only once the runtime offers it.
+ const orchSource=useOrchSource(c),orch=c.ordinarySpace?orchSource.orch:null
+ const workTabs=useMemo(()=>{const pages=orchWorkTabs(orch);return pages.length?[...pages,{id:'work-settings',label:'规则',short:'规则'}]:[]},[orch?.plugins,Boolean(orch)])
+ const workSettingsApi=useMemo(()=>({personalCommand:(method:string,params?:any)=>c.command(method,params??{})}),[c])
+ const PAGES=useMemo(()=>workTabs.length?[BASE_PAGES[0],{id:'work',label:'工作',Icon:Briefcase},...BASE_PAGES.slice(1)]:BASE_PAGES,[workTabs.length])
+ const [workTab,setWorkTab]=useState<string>('feishu-work'),[workerId,setWorkerId]=useState<string|null>(null),[workspaceId,setWorkspaceId]=useState<string|null>(null),[feishuChatId,setFeishuChatId]=useState<string|null>(null)
+ const shownWork=(workTabs.some(tab=>tab.id===workTab)?workTab:workTabs[0]?.id??'feishu-work') as PluginPage|'work-settings'
+ const workBadge=workTabs.reduce((sum,tab)=>sum+tabBadge(tab.id,orch),0)
  useEffect(()=>{
   let current=true
   void api.personal?.sharedIdeas?.(language).then((topics:SharedIdea[])=>{if(current)setIdeaSample({language,topics})}).catch(()=>{})
@@ -57,7 +69,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  // Outside the ordinary space only the OS permission state crosses over (Computer Use preflight), never the profile.
  const pageApi=useMemo(()=>c.ordinarySpace?api:{personal:{openArticle:api.personal?.openArticle},welcome:{get:async()=>({permissions:(await api.welcome?.get?.())?.permissions}),permission:api.welcome?.permission}},[api,c.ordinarySpace])
  useLayoutEffect(()=>{runtime.chat.current?.identity(c.ordinarySpace?runtime.identityValue:{defaultAvatar:runtime.identityValue?.defaultAvatar})},[runtime,c.ordinarySpace,runtime.identityValue,c.experience?.id])
- const lastWorkspacePage=useRef('timeline');if(selected!=='tasks')lastWorkspacePage.current=selected
+ const lastWorkspacePage=useRef('timeline');if(selected!=='tasks'&&selected!=='work')lastWorkspacePage.current=selected
  const originFocus=useRef<HTMLElement|null>(null),taskHistories=useRef(new Map<string,any>()),viewedCursors=useRef(new Map<string,number>()),opening=useRef(0),initialHome=useRef(false),orbVoiceTried=useRef(false),lastPlan=useRef(''),tabRefs=useRef(new Map<string,HTMLButtonElement>())
  useLayoutEffect(()=>{const reveal=()=>tabRefs.current.get(selected)?.scrollIntoView?.({block:'nearest',inline:'nearest'});reveal();window.addEventListener('resize',reveal);return()=>window.removeEventListener('resize',reveal)},[selected,assistantName])
  const [viewedResults,setViewedResults]=useState<Set<string>>(()=>{try{const rows=JSON.parse(localStorage.getItem('nova:viewed-task-results')??'[]');return new Set(Array.isArray(rows)?rows.filter(id=>typeof id==='string').slice(-200):[])}catch{return new Set()}})
@@ -99,6 +111,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const openSchedule=(id:string)=>{setSelected('tasks');setPreviewPlan(false);setTaskId(null);setTaskTab('schedules');setScheduleId(id)}
  const openPlan=()=>{setSelected('tasks');setTaskId(null);setPreviewPlan(true);setPlanPending(false)}
  const selectPage=(id:string)=>{setSelected(id);setTaskId(null);setPreviewPlan(false);if(id==='tasks'&&planPending)openPlan()}
+ const openWork=(tab:string)=>{setWorkTab(tab);selectPage('work')}
  const active=activeCount(c,c.ordinarySpace?tasks?.():[]),startupFailed=c.ordinarySpace&&runtime.startupValue?.stage==='failed',pending=[...(c.snapshot?.pending_approvals??[]),...(c.snapshot?.pending_confirmations??[])]
  useEffect(()=>{setTaskId(null);setPreviewPlan(false);taskHistories.current.clear();viewedCursors.current.clear();opening.current++},[c.experience?.id])
  useEffect(()=>{document.body.dataset.presentationMode=c.presentationMode;document.body.dataset.personalCollapsed=String(c.collapsed)},[c.presentationMode,c.collapsed])
@@ -149,16 +162,21 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
    <ChatPane key={c.experience?.id??'personal'} ref={runtime.chat} c={c} run={run} api={pageApi} onHome={showHome} openTask={(id:string)=>void run(()=>openTask(id))} openSchedule={openSchedule} onPreviewPlan={openPlan} speakingLevel={speakingLevel} revision={revision} companionForm={runtime.companionForm} openingIdeas={canSendIdea()&&<SharedIdeas ideas={ideas.slice(0,3)} compact disabled={false} onSend={sendIdea}/>}/>
   </section>
   <section className="workspace" aria-label={t('工作区')}>
-   <nav className="workspace-topbar" aria-label={t('工作区')}><div className="workspace-tabs" role="tablist" aria-label={t('工作区')} aria-orientation="horizontal">{PAGES.map(({id,label,Icon})=><button key={id} ref={node=>{if(node)tabRefs.current.set(id,node);else tabRefs.current.delete(id)}} type="button" className="workspace-tab" id={`workspace-tab-${id}`} role="tab" data-page={id} aria-selected={selected===id} aria-controls="workbench-panel" tabIndex={selected===id?0:-1} title={pageLabel(id,label)} onClick={()=>selectPage(id)} onKeyDown={event=>{const index=PAGES.findIndex(page=>page.id===id),next=event.key==='Home'?0:event.key==='End'?PAGES.length-1:event.key==='ArrowLeft'?(index+PAGES.length-1)%PAGES.length:event.key==='ArrowRight'?(index+1)%PAGES.length:null;if(next===null)return;event.preventDefault();selectPage(PAGES[next].id);tabRefs.current.get(PAGES[next].id)?.focus()}}><Icon aria-hidden="true"/><span className="workspace-tab-label">{pageLabel(id,label)}</span>{id==='tasks'&&active>0&&<span className="workspace-tab-badge">{active}</span>}{id==='tasks'&&planPending&&<span className="workspace-tab-plan-badge" aria-hidden="true"/>}</button>)}</div></nav>
+   <nav className="workspace-topbar" aria-label={t('工作区')}><div className="workspace-tabs" role="tablist" aria-label={t('工作区')} aria-orientation="horizontal">{PAGES.map(({id,label,Icon})=><button key={id} ref={node=>{if(node)tabRefs.current.set(id,node);else tabRefs.current.delete(id)}} type="button" className="workspace-tab" id={`workspace-tab-${id}`} role="tab" data-page={id} aria-selected={selected===id} aria-controls="workbench-panel" tabIndex={selected===id?0:-1} title={pageLabel(id,label)} onClick={()=>selectPage(id)} onKeyDown={event=>{const index=PAGES.findIndex(page=>page.id===id),next=event.key==='Home'?0:event.key==='End'?PAGES.length-1:event.key==='ArrowLeft'?(index+PAGES.length-1)%PAGES.length:event.key==='ArrowRight'?(index+1)%PAGES.length:null;if(next===null)return;event.preventDefault();selectPage(PAGES[next].id);tabRefs.current.get(PAGES[next].id)?.focus()}}><Icon aria-hidden="true"/><span className="workspace-tab-label">{pageLabel(id,label)}</span>{id==='tasks'&&active>0&&<span className="workspace-tab-badge">{active}</span>}{id==='work'&&workBadge>0&&<span className="workspace-tab-badge" aria-label={t('{0} 项待处理',workBadge)}>{workBadge}</span>}{id==='tasks'&&planPending&&<span className="workspace-tab-plan-badge" aria-hidden="true"/>}</button>)}</div></nav>
    {taskId&&<h2 className="page-title">{t('任务详情')}</h2>}
    <div className="presentation-waiting">{pending.map((item:any)=><Button key={item.id??item.request_id??item.summary} variant="soft" disabled={!c.connected} onClick={()=>void run(()=>openDecision(item))}>{t('处理审批：{0}',item.summary)}</Button>)}</div>
-   <ScrollPanel pageKey={taskId?`detail:${taskId}`:selected==='tasks'?`${selected}:${previewPlan?'plan':shownTab}`:selected} id="workbench-panel" role="tabpanel" tabIndex={0} aria-labelledby={`workspace-tab-${selected}`}>
+   <OrchProvider value={{...orchSource,orch,api:pageApi,run,openSettings,openWorker:(id:string)=>{setWorkerId(id);openWork('agents')},openWorkspace:(id:string)=>{setWorkspaceId(id);openWork('workspaces')},openFeishuChat:(id:string)=>{setFeishuChatId(id);openWork('feishu-work')},openTask:(id:string)=>openTask(id),openPage:(id:string)=>id==='work'||workTabs.some(tab=>tab.id===id)?openWork(id==='work'?shownWork:id):selectPage(id)}}>
+   <ScrollPanel pageKey={taskId?`detail:${taskId}`:selected==='tasks'?`${selected}:${previewPlan?'plan':shownTab}`:selected==='work'?`work:${shownWork}`:selected} id="workbench-panel" role="tabpanel" tabIndex={0} aria-labelledby={`workspace-tab-${selected}`}>
     {taskId?<TaskDetail ref={runtime.detail} id={taskId} c={c} run={run} onClose={closeTask} history={taskHistories.current.get(taskId)} after={viewedCursors.current.get(taskId)??0} focusApproval={approvalFocus} visible={c.presentationMode==='workbench'} onViewed={(id:string,cursor:number,phase:string)=>{if(c.presentationMode!=='workbench')return;viewedCursors.current.set(id,cursor);if(phase==='completed')setViewedResults(prior=>prior.has(id)?prior:new Set([...prior,id]))}}/>:previewPlan?<section className="workbench-plan-preview" tabIndex={-1} aria-label={t('计划预览')}><header className="workbench-plan-preview-head"><h2>{t('计划预览')}</h2><Button variant="ghost" disabled={!c.connected} onClick={()=>{setPreviewPlan(false);setTaskTab('tasks')}}><ArrowLeft size={15}/>{t('返回任务列表')}</Button></header><PlanPreview c={c} run={run} api={pageApi}/></section>:selected==='tasks'?<>
      {taskTabs.length>1&&<div className="schedule-tabs" role="tablist" aria-label={t('任务类型')}>{taskTabs.map(([id,label])=><button type="button" key={id} role="tab" aria-selected={shownTab===id} onClick={()=>setTaskTab(id)}>{t(label)}</button>)}</div>}
      {shownTab==='schedules'?<ScheduledTasksPage c={c} run={run} api={{...pageApi,revealChat:()=>runtime.chat.current?.reveal()}} openTask={openTask} selectedId={scheduleId??undefined}/>:shownTab==='artifacts'?<ArtifactsPage c={c} run={run} api={pageApi} openTask={openTask} openConversation={async(id:string)=>{await c.select(id);runtime.chat.current?.reveal()}} compose={(text:string)=>runtime.chat.current?.focusDraft(text)}/>:<TasksPage c={c} run={run} openTask={openTask} api={pageApi}/>}
+    </>:selected==='work'&&workTabs.length?<>
+     {workTabs.length>1&&<div className="schedule-tabs" role="tablist" aria-label={t('工作类型')}>{workTabs.map(tab=><button type="button" key={tab.id} role="tab" aria-selected={shownWork===tab.id} onClick={()=>setWorkTab(tab.id)}>{t(tab.short??tab.label)}{tabBadge(tab.id,orch)>0&&<span className="workspace-tab-badge">{tabBadge(tab.id,orch)}</span>}</button>)}</div>}
+     {shownWork==='work-settings'?<GithubSettingsPanel api={workSettingsApi}/>:<PluginPageView page={shownWork} workerId={workerId} onWorker={setWorkerId} workspaceId={workspaceId} onWorkspace={setWorkspaceId} feishuChatId={feishuChatId} clearFeishuChat={()=>setFeishuChatId(null)}/>}
     </>:null}
-    <div className="workspace-page-host" hidden={Boolean(taskId)||previewPlan||selected==='tasks'}><WorkspacePage key={c.experience?.id??'personal'} identity={c.ordinarySpace?runtime.identityValue:undefined} page={lastWorkspacePage.current} c={c} run={run} api={pageApi} discuss={discuss} startConversation={startConversation} openTask={openTask} openSettings={c.ordinarySpace?openSettings:undefined} delegate={(text:string)=>runtime.chat.current?.focusDraft(text)} continueChat={(text:string)=>runtime.chat.current?.focusDraft(`关于「${text}」：`)}/>{ideasVisible&&<SharedIdeas ideas={ideas} disabled={!canSendIdea()} onSend={sendIdea}/>}</div>
+    <div className="workspace-page-host" hidden={Boolean(taskId)||previewPlan||selected==='tasks'||selected==='work'}><WorkspacePage key={c.experience?.id??'personal'} identity={c.ordinarySpace?runtime.identityValue:undefined} page={lastWorkspacePage.current} c={c} run={run} api={pageApi} discuss={discuss} startConversation={startConversation} openTask={openTask} openSettings={c.ordinarySpace?openSettings:undefined} delegate={(text:string)=>runtime.chat.current?.focusDraft(text)} continueChat={(text:string)=>runtime.chat.current?.focusDraft(`关于「${text}」：`)}/>{ideasVisible&&<SharedIdeas ideas={ideas} disabled={!canSendIdea()} onSend={sendIdea}/>}</div>
    </ScrollPanel>
+   </OrchProvider>
   </section>
   <div className="window-controls" role="group" aria-label={t('窗口控制')}>{[{action:'close',label:'关闭窗口',title:'关闭（转入后台）',className:'window-close',Icon:X},{action:'minimize',label:'最小化',title:'最小化',className:'window-minimize',Icon:Minus},{action:'toggleMaximize',label:'最大化或还原',title:'最大化或还原',className:'window-maximize',Icon:Square}].map(({action,label,title,className,Icon})=><button key={action} type="button" className={`window-control ${className}`} aria-label={t(label)} title={t(title)} onClick={()=>api.windowControls?.[action]?.()}><Icon size={12}/></button>)}</div>
   <ExecutorFloat ref={runtime.executorFloat} frame={c.ordinarySpace?runtime.executorFrame:null} openTask={openTask} taskFor={(work:string)=>c.snapshot?.tasks?.find((task:any)=>task.id===work||task.work_ids?.includes(work))?.id??null}/>

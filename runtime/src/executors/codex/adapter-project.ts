@@ -184,6 +184,7 @@ export class ProjectCodexAdapter implements ProjectExecutorAdapter {
   readonly #slotWaiters=new Set<()=>void>()
   taskResource():string|null{return this.#resourceKeys?.length===1?this.#resourceKeys[0]!:null}
   readonly #slots = new Map<string, RunSlot>()
+  readonly #orchestrationClaims = new Map<string,string>()
   readonly #taskWorkspaces = new Map<string, {readonly workspace_id: string; readonly session_id?: string}>()
   readonly taskPort = {
     quarantineResources:()=>{quarantineTaskResources(this.#resourceKeys??[])},
@@ -329,6 +330,18 @@ export class ProjectCodexAdapter implements ProjectExecutorAdapter {
   }
 
   readonly targetPort: CodingTargetPort = {
+    orchestration: {
+      register: async(name,directory)=>{
+        const existing=(await this.#store.listWorkspaces()).find(workspace=>workspace.canonical_path===directory)
+        if(existing){await this.#store.revalidateWorkspace(existing.workspace_id);return existing}
+        return this.#store.registerWorkspace(name,hostWorkspaceFromConfig(directory,[directory]))
+      },
+      claim: (workspaceId,workerId)=>{
+        if(this.#slots.has(workspaceId)||this.#orchestrationClaims.has(workspaceId))throw Error('project_busy')
+        this.#orchestrationClaims.set(workspaceId,workerId)
+      },
+      release: (workspaceId,workerId)=>{if(this.#orchestrationClaims.get(workspaceId)===workerId)this.#orchestrationClaims.delete(workspaceId);for(const changed of this.#slotWaiters)changed()},
+    },
     workspaces: {
       // The host-approved default is imported; other imported executor projects are not Nova workspaces.
       list: async () => (await this.#store.listWorkspaces())
@@ -702,7 +715,8 @@ export class ProjectCodexAdapter implements ProjectExecutorAdapter {
     try { await this.#drainRetainedTransportCleanups() }
     catch { return failureHandoff('transport_failure', 'run') }
     const resourceKeys=[...this.#resourceKeys,projectResourceKey(workspace.canonical_path)]
-    const busy=()=>this.#slots.has(workspace.workspace_id)?'busy_project':this.#slots.size>=MAX_CONCURRENT_WORK?'capacity':null
+    if(this.#orchestrationClaims.has(workspace.workspace_id))return refusedRunHandoff('busy_project',{project:workspace.display_name})
+    const busy=()=>this.#slots.has(workspace.workspace_id)||this.#orchestrationClaims.has(workspace.workspace_id)?'busy_project':this.#slots.size>=MAX_CONCURRENT_WORK?'capacity':null
     if(!context.resourceWaiting&&busy()){const existing=this.#slots.get(workspace.workspace_id);return existing?refusedRunHandoff('busy_project',{project:workspace.display_name,work_id:existing.work.work_id,title:existing.work.title}):refusedRunHandoff('capacity',{running:this.running().map(work=>({...work}))})}
     let release:(()=>void)|undefined
     if(resourceKeys.length){

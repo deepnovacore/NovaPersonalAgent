@@ -9,26 +9,62 @@ extension _SettingsRoutes on _WorkbenchShellState {
       language: () => language,
       sections: _settingsSections,
       onOpen: _openSetting,
-      changes: Listenable.merge([?agentCore, ?callController]),
+      header: () => SettingsIdentityCard(
+        avatar: petAvatarStore,
+        name: _assistantName,
+        where: _whereNovaRuns,
+        language: language,
+        onDevice: _chatOnDevice.value,
+        onTap: preferences != null && _avatarAvailability.available
+            ? () => unawaited(_chooseLook())
+            : null,
+      ),
+      changes: Listenable.merge([
+        _chatOnDevice,
+        ?agentCore,
+        ?callController,
+        SkillStore.shared,
+      ]),
     );
   }
 
   List<SettingsSection> _settingsSections() {
     final busy = agentCore?.busy == true;
     final locked = {
-      if (busy) ...{'chat_model', 'experience_code', 'credentials'},
+      if (busy) ...{'chat_model', 'experience_code', 'credentials', 'skills'},
     };
     return [
       if (_canUseExperience)
-        SettingsSection(_t('体验与额度', 'Trial access'), [
-          ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
-        ], disabled: locked),
+        SettingsSection(
+          _t('体验与额度', 'Trial access'),
+          [
+            (
+              'experience_code',
+              _t('体验码', 'Experience code'),
+              LucideIcons.ticket,
+            ),
+          ],
+          disabled: locked,
+          hue: NovaHue.outside,
+        ),
       // The conversation model is the first row of 模型服务; one place only.
-      SettingsSection(_t('模型与密钥', 'Models and keys'), [
-        ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
-        ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-        ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
-      ], disabled: locked),
+      SettingsSection(
+        _t('模型与密钥', 'Models and keys'),
+        [
+          ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+          ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+          ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
+          ('skills', _t('技能', 'Skills'), LucideIcons.puzzle),
+        ],
+        details: {
+          'skills': _t(
+            '${enabledSkillCount(SkillStore.shared)} 个已启用',
+            '${enabledSkillCount(SkillStore.shared)} on',
+          ),
+        },
+        disabled: locked,
+        hue: NovaHue.models,
+      ),
       SettingsSection(_t('对话', 'Conversation'), [
         (
           'message_display',
@@ -38,10 +74,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-      ]),
+      ], hue: NovaHue.conversation),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
+        hue: NovaHue.appearance,
       ),
       SettingsSection(_t('手机与设备', 'Phone and devices'), [
         ...phoneControlSettingsRows(language, available: phoneChannel != null),
@@ -59,10 +96,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
             LucideIcons.share,
           ),
         ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
-      ]),
+      ], hue: NovaHue.devices),
       SettingsSection(_t('数据', 'Data'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-      ]),
+      ], hue: NovaHue.data),
       // Experience Spaces leave out most of the tools these cases check.
       if (devToolsEnabled && agentCore != null && !_experience)
         SettingsSection(
@@ -75,6 +112,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             ),
           ],
           disabled: {if (busy) 'dev_tests'},
+          hue: NovaHue.data,
         ),
     ];
   }
@@ -114,6 +152,15 @@ extension _SettingsRoutes on _WorkbenchShellState {
         }
       case 'connectors':
         await _openConnectors();
+      case 'skills':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => SkillsSettingsPage(
+              store: SkillStore.shared,
+              language: language,
+            ),
+          ),
+        );
       case 'browser_logins':
         final port = browser?.port;
         if (port != null) {

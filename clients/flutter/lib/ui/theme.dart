@@ -38,15 +38,19 @@ abstract final class Nova {
   static Color get secondary => _p(0xff4f5863, 0xffa7b0bc);
   static Color get tertiary => _p(0xff656e79, 0xff8691a0);
 
-  /// Nova blue: primary actions, selection, links.
-  static Color get accent => _p(0xff2f62de, 0xff6b9cff);
-  static Color get accentPressed => _p(0xff2251c6, 0xff8fb3ff);
+  /// The accent family in use; Nova blue unless another was picked in
+  /// Settings. Set by [NovaBrightness]; tests may set it directly.
+  static NovaTint tint = NovaTint.nova;
+
+  /// The accent: primary actions, selection, links.
+  static Color get accent => _p(tint.accent, tint.darkAccent);
+  static Color get accentPressed => _p(tint.pressed, tint.darkPressed);
 
   /// Accent tint behind selected rows and the user's own messages.
-  static Color get wash => _p(0xffe4edfe, 0x296b9cff);
+  static Color get wash => _p(tint.wash, tint.darkWash);
 
   /// Accent-coloured text on [wash].
-  static Color get accentInk => _p(0xff1f4fc4, 0xffa9c4ff);
+  static Color get accentInk => _p(tint.ink, tint.darkInk);
 
   /// Iris: calls, voice and the companion.
   static Color get voice => _p(0xff5a5fd6, 0xff818cf8);
@@ -66,6 +70,115 @@ abstract final class Nova {
   static Color get groundCool => _p(0xffe8f0f9, 0xff162331);
   static Color get groundWarm => _p(0xfff7efe5, 0xff231d25);
   static Color get red => _p(0xffb42318, 0xffff7b72);
+}
+
+/// The accent families, chosen in Settings. Nova blue is the brand and the
+/// default; the rest are quieter. Every value clears 4.5:1 where it is
+/// used: white on [accent], [accent] on page and cell, [ink] on [wash]; in
+/// dark, [darkAccent] on the page, [Nova.onAccent] on it, and [darkInk] on
+/// [darkWash] over the page. Semantic colours (ok, amber, red) never follow.
+enum NovaTint {
+  nova(
+    0xff2f62de,
+    0xff2251c6,
+    0xffe4edfe,
+    0xff1f4fc4,
+    0xff6b9cff,
+    0xff8fb3ff,
+    0x296b9cff,
+    0xffa9c4ff,
+  ),
+  sprig(
+    0xff4f7a55,
+    0xff42684a,
+    0xffe9f0ea,
+    0xff3d6043,
+    0xff8fbf96,
+    0xffaed3b3,
+    0x298fbf96,
+    0xffb8dcbd,
+  ),
+  mallow(
+    0xff6e679e,
+    0xff5d578a,
+    0xffecebf4,
+    0xff575080,
+    0xffa9a3d9,
+    0xffc2bde6,
+    0x29a9a3d9,
+    0xffcbc7ee,
+  ),
+  pip(
+    0xff96612f,
+    0xff82532a,
+    0xfff4ede6,
+    0xff7a4f27,
+    0xffd6a370,
+    0xffe3bc93,
+    0x29d6a370,
+    0xffecc9a3,
+  ),
+  rose(
+    0xffa35a73,
+    0xff8c4c62,
+    0xfff4eaee,
+    0xff834659,
+    0xffdc97ae,
+    0xffe8b4c6,
+    0x29dc97ae,
+    0xfff0c3d2,
+  ),
+  slate(
+    0xff4d5560,
+    0xff3f4650,
+    0xffeceef1,
+    0xff3b424b,
+    0xffaab3be,
+    0xffc3cad3,
+    0x29aab3be,
+    0xffccd3dc,
+  );
+
+  const NovaTint(
+    this.accent,
+    this.pressed,
+    this.wash,
+    this.ink,
+    this.darkAccent,
+    this.darkPressed,
+    this.darkWash,
+    this.darkInk,
+  );
+  final int accent, pressed, wash, ink;
+  final int darkAccent, darkPressed, darkWash, darkInk;
+
+  static NovaTint? parse(String? wire) =>
+      values.where((tint) => tint.name == wire).firstOrNull;
+}
+
+/// Group colours for icon wells in lists of destinations (Settings, the
+/// drawer). A hue says which group a row belongs to, never that it can be
+/// tapped or how it is doing; one group keeps its hue on every screen. Each
+/// clears 3:1 against its own 12% (light) / 18% (dark) well, see
+/// [NovaIconTile].
+abstract final class NovaHue {
+  /// Models, keys, connectors, skills and abilities.
+  static Color get models => Nova.accent;
+
+  /// Conversation, the diary, calls and what Nova knows of you.
+  static Color get conversation => Nova.voice;
+
+  /// Theme and windows.
+  static Color get appearance => Nova._p(0xffa85f08, 0xfff2a93b);
+
+  /// The phone, devices and sign-ins.
+  static Color get devices => Nova.ok;
+
+  /// Trial access and news: what comes in from outside.
+  static Color get outside => Nova._p(0xff0f766e, 0xff2dd4bf);
+
+  /// Data and developer rows.
+  static Color get data => Nova.secondary;
 }
 
 /// The raised material of the floating bottom bar and the composer above
@@ -265,8 +378,16 @@ TextStyle novaProcessText({Color? color}) => TextStyle(
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
 /// when it flips, so widgets that read the palette directly repaint too.
 class NovaBrightness extends StatefulWidget {
-  const NovaBrightness({super.key, required this.child, this.brightness});
+  const NovaBrightness({
+    super.key,
+    required this.child,
+    this.brightness,
+    this.tint = NovaTint.nova,
+  });
   final Widget child;
+
+  /// The accent family laid over everything below.
+  final NovaTint tint;
 
   /// Forces one palette (tests and screenshots); null follows the platform.
   final Brightness? brightness;
@@ -281,6 +402,14 @@ class _NovaBrightnessState extends State<NovaBrightness>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _apply(rebuild: false);
+    _applyTint();
+  }
+
+  /// Updates [Nova.tint]; returns whether it changed.
+  bool _applyTint() {
+    if (Nova.tint == widget.tint) return false;
+    Nova.tint = widget.tint;
+    return true;
   }
 
   @override
@@ -288,9 +417,9 @@ class _NovaBrightnessState extends State<NovaBrightness>
     super.didUpdateWidget(old);
     // build() follows didUpdateWidget, so no setState here; const children
     // still need marking because their widgets are identical.
-    if (old.brightness != widget.brightness && _apply(rebuild: false)) {
-      _markDescendants();
-    }
+    final palette =
+        old.brightness != widget.brightness && _apply(rebuild: false);
+    if (palette | _applyTint()) _markDescendants();
   }
 
   @override
@@ -354,13 +483,18 @@ abstract final class NovaRadius {
 }
 
 /// Builds the Material theme for [brightness] from the same palette.
-ThemeData novaTheme([Brightness brightness = Brightness.light]) {
-  final previous = Nova.dark;
+ThemeData novaTheme([
+  Brightness brightness = Brightness.light,
+  NovaTint tint = NovaTint.nova,
+]) {
+  final previous = Nova.dark, previousTint = Nova.tint;
   Nova.dark = brightness == Brightness.dark;
+  Nova.tint = tint;
   try {
     return _build(Nova.dark);
   } finally {
     Nova.dark = previous;
+    Nova.tint = previousTint;
   }
 }
 

@@ -168,7 +168,11 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
     if (!opening.offersTopic) {
       return _arriving(
         0,
-        ReplyBubble(child: SelectableText(opening.intro, style: style)),
+        ReplyBubble(
+          measure: opening.intro,
+          style: style,
+          child: SelectableText(opening.intro, style: style),
+        ),
       );
     }
     // Greeting, hand-over and topic read as one thing said.
@@ -178,6 +182,13 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ReplyBubble(
+            // The topic is measured bold, a touch wider than it is set.
+            measure: [
+              opening.intro,
+              if (opening.lead.isNotEmpty) opening.lead,
+              '**${opening.topic.text}**',
+            ].join('\n'),
+            style: style,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

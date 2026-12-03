@@ -130,6 +130,12 @@ void main() {
       expect(host.receivedToolCharacters, greaterThan(0));
       expect(find.textContaining('characters received'), findsNothing);
       expect(find.textContaining('已接收'), findsNothing);
+      // Still streaming: the open panel folds from its own key.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('chat-activity-fold')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('chat-activity-fold')), findsNothing);
+      expect(find.byTooltip('查看执行过程'), findsOneWidget);
       await tester.runAsync(() async {
         model.gate.complete();
         await sending;
