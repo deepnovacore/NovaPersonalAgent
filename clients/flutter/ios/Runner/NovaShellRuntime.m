@@ -44,6 +44,7 @@
 @property BOOL stopping; // a stop, replacement or expiry ended it
 @property BOOL ready;    // its port answered (or it settled without one)
 @property BOOL settled;  // its start has replied; until then the reply owns its logs
+@property BOOL networkReachable; // its port also answers on a network address
 @property int exitCode;
 @property dispatch_semaphore_t done;
 @end
@@ -207,6 +208,10 @@ static NSDictionary *describeJob(NovaShellJob *job) {
     if (job.port > 0) d[@"port"] = @(job.port);
     if (job.port > 0 && job.ready) d[@"url"] = [NSString stringWithFormat:@"http://localhost:%ld/",(long)job.port];
     if (!job.ready) d[@"starting"] = @YES;
+    if (job.networkReachable) {
+        d[@"network_reachable"] = @YES;
+        d[@"warning"] = @"This server listens on all interfaces, so anyone on the same Wi-Fi can open it and the files it serves. Tell the user; restart it bound to 127.0.0.1 (for example --bind 127.0.0.1) unless they want it shared.";
+    }
     return d;
 }
 static NSArray *jobList(void) { return currentJob ? @[describeJob(currentJob)] : @[]; }
@@ -410,6 +415,8 @@ static NSMutableDictionary *jobFailure(NSString *message) {
             if (port > 0 && (listening = loopbackListening(port))) break;
             usleep(100000);
         }
+        // Probed here, off jobQueue, so a stop or a Space change never waits on it.
+        BOOL exposed = listening && networkListening(port);
         dispatch_async(jobQueue, ^{
             job.settled = YES;
             NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
@@ -427,24 +434,32 @@ static NSMutableDictionary *jobFailure(NSString *message) {
                 announceJobs();
             } else {
                 job.ready = job.ready || port == 0 || listening;
+                job.networkReachable = exposed;
                 response[@"truncated"] = @(readLogs(job.directory, response));
                 [response addEntriesFromDictionary:describeJob(job)];
                 response[@"status"] = @"running";
                 if (port > 0) response[@"listening"] = @(job.ready);
-                if (port > 0 && job.ready && networkListening(port)) {
-                    response[@"network_reachable"] = @YES;
-                    response[@"warning"] = @"This server listens on all interfaces, so anyone on the same Wi-Fi can open it and the files it serves. Tell the user; restart it bound to 127.0.0.1 (for example --bind 127.0.0.1) unless they want it shared.";
-                }
-                if (!job.ready) {
+                if (port > 0) {
                     // A server that answers after this reply still gets its
-                    // URL. Started only now, so it never races the reply.
+                    // URL, and one reachable from the network later (slow to
+                    // bind, or Wi-Fi joined afterwards) is still reported.
+                    // Started only now, so it never races the reply; probes
+                    // run here, never on jobQueue.
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        BOOL ready = job.ready, reachable = job.networkReachable;
                         while (!job.exited && !job.stopping) {
-                            if (loopbackListening(port)) {
+                            if (!ready && loopbackListening(port)) {
+                                ready = YES;
                                 dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
-                                return;
                             }
-                            usleep(500000);
+                            if (ready) {
+                                BOOL now = networkListening(port);
+                                if (now != reachable) {
+                                    reachable = now;
+                                    dispatch_async(jobQueue, ^{ if (currentJob == job) { job.networkReachable = now; announceJobs(); } });
+                                }
+                            }
+                            usleep(ready ? 5000000 : 500000);
                         }
                     });
                 }
@@ -474,7 +489,11 @@ static NSMutableDictionary *jobFailure(NSString *message) {
         NovaShellJob *last = lastStopped;
         if (!last) { completion(jobFailure(@"Nothing to restart.")); return; }
         lastStopped = nil;
-        [self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60 released:last.port requestID:nil completion:^(NSDictionary *response) {
+        // The browser inspect server of the call that started it closed with that
+        // call; its address and token would point at nothing, or at another server.
+        NSMutableDictionary *environment = [last.environment mutableCopy];
+        for (NSString *key in last.environment) if ([key hasPrefix:@"NOVA_BROWSER_"]) [environment removeObjectForKey:key];
+        [self launchJobCommand:last.command cwd:last.cwd environment:environment port:last.port startup:60 released:last.port requestID:nil completion:^(NSDictionary *response) {
             // A restart that did not come back can be tried again; one that
             // was stopped (a Space change, a newer start) cannot.
             NSString *status = response[@"status"];
