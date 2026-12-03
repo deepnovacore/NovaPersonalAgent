@@ -559,10 +559,7 @@ class _PersonaPageState extends State<PersonaPage> {
             _strength(persona),
             _ideaField(),
             ..._ideaResult(),
-            if (PersonaPage.showImport) ...[
-              _importRow(),
-              ..._importResult(),
-            ],
+            if (PersonaPage.showImport) ...[_importRow(), ..._importResult()],
           ] else
             NovaSection(
               surface: Nova.sheetCell,

@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'pet_avatar.dart';
 import 'settings_sheet.dart';
 import 'theme.dart';
 
@@ -11,11 +12,17 @@ class SettingsSection {
     this.title,
     this.rows, {
     this.subtitles = const {},
+    this.details = const {},
     this.disabled = const {},
+    this.hue,
   });
   final String? title;
+
+  /// The group's [NovaHue] for its row icons.
+  final Color? hue;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
+  final Map<String, String> details;
   final Set<String> disabled;
 }
 
@@ -29,6 +36,7 @@ Future<void> showSettingsPage(
   required Future<void> Function(String id) onOpen,
   Listenable? changes,
   String Function()? title,
+  Widget Function()? header,
   String routeName = 'settings',
 }) => Navigator.of(context).push<void>(
   CupertinoPageRoute(
@@ -39,6 +47,7 @@ Future<void> showSettingsPage(
       onOpen: onOpen,
       changes: changes,
       title: title,
+      header: header,
     ),
   ),
 );
@@ -51,7 +60,11 @@ class SettingsPage extends StatefulWidget {
     required this.onOpen,
     this.changes,
     this.title,
+    this.header,
   });
+
+  /// Above the groups, such as [SettingsIdentityCard]; rebuilt with them.
+  final Widget Function()? header;
 
   /// Replaces "Settings" as the page title.
   final String Function()? title;
@@ -94,33 +107,164 @@ class _SettingsPageState extends State<SettingsPage> {
         28 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
+        if (widget.header case final header?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: header(),
+          ),
         for (final section in widget.sections())
           if (section.rows.isNotEmpty)
             SettingsGroup(
               title: section.title,
               rows: section.rows,
               subtitles: section.subtitles,
+              details: section.details,
               disabled: section.disabled,
+              hue: section.hue,
+              raised: true,
               onSelected: (id) => _open(id),
             ),
       ],
     );
-    return Scaffold(
-      backgroundColor: Nova.sheet,
-      appBar: AppBar(
-        backgroundColor: Nova.sheet,
-        centerTitle: true,
-        title: Text(
-          widget.title?.call() ?? (zh ? '设置' : 'Settings'),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+    // The home's cool-to-warm ground, so the white groups read as raised;
+    // high contrast keeps the plain sheet.
+    final contrast = MediaQuery.highContrastOf(context);
+    return DecoratedBox(
+      decoration: contrast ? BoxDecoration(color: Nova.sheet) : novaBackground,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          centerTitle: true,
+          title: Text(
+            widget.title?.call() ?? (zh ? '设置' : 'Settings'),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          ),
+        ),
+        body: widget.changes == null
+            ? list()
+            : ListenableBuilder(
+                listenable: widget.changes!,
+                builder: (_, _) => list(),
+              ),
+      ),
+    );
+  }
+}
+
+/// The top of Settings: the companion's look, name and where it runs. A tap
+/// changes the look; a null [onTap] shows it as plain information.
+class SettingsIdentityCard extends StatelessWidget {
+  const SettingsIdentityCard({
+    super.key,
+    required this.avatar,
+    required this.name,
+    required this.where,
+    required this.language,
+    this.onDevice = false,
+    this.onTap,
+  });
+  final PetAvatarStore avatar;
+  final String name;
+
+  /// The same line as the drawer's header (「在这台手机上」 or the Space).
+  final String where;
+  final String language;
+
+  /// The chat runs on this phone's own model: the mint dot, as in the
+  /// chat header.
+  final bool onDevice;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = language == 'zh';
+    final large = MediaQuery.textScalerOf(context).scale(17) > 24;
+    final status = onDevice
+        ? '$where · ${zh ? '本地模型' : 'On-device model'}'
+        : where;
+    final radius = BorderRadius.circular(NovaRadius.panel);
+    return Semantics(
+      key: const ValueKey('settings.identity'),
+      button: onTap != null,
+      label: '$name, $status',
+      hint: onTap == null ? null : (zh ? '更换形象' : 'Change look'),
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: novaSurface(
+          context,
+          level: NovaLevel.resting,
+          radius: radius,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 12, 14),
+              child: Row(
+                children: [
+                  PetAvatar(
+                    store: avatar,
+                    size: large ? 48 : 60,
+                    borderRadius: BorderRadius.circular(large ? 24 : 30),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: large ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            if (onDevice) ...[
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Nova.mint,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: Text(
+                                status,
+                                maxLines: large ? 2 : 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Nova.secondary,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (onTap != null) const CupertinoListTileChevron(),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
-      body: widget.changes == null
-          ? list()
-          : ListenableBuilder(
-              listenable: widget.changes!,
-              builder: (_, _) => list(),
-            ),
     );
   }
 }

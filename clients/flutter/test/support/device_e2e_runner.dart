@@ -193,9 +193,7 @@ class _AcceptanceState extends State<_Acceptance> {
       ]) {
         shell.phase = entry.$1;
         final material = File('${workspace!.root.parent.path}/${entry.$2}');
-        await material.writeAsBytes(
-          base64Decode(widget.materials[entry.$2]!),
-        );
+        await material.writeAsBytes(base64Decode(widget.materials[entry.$2]!));
         // Identical import method and outgoing message format to LocalChatPanel.
         final imported = await workspace!.importDocument(material, entry.$2);
         final id = await store.create();

@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'components.dart';
 import 'pet_avatar.dart';
 import 'theme.dart';
 
@@ -19,7 +20,16 @@ class NovaDrawerItem {
     this.destructive = false,
     this.chevron = false,
     this.children = const [],
+    this.hue,
+    this.primary = false,
   });
+
+  /// The row's [NovaHue], shown as a tinted icon well. Null keeps a bare
+  /// ink icon.
+  final Color? hue;
+
+  /// The drawer's one action in Nova blue, on the accent wash.
+  final bool primary;
   final String id;
   final IconData icon;
   final String label;
@@ -68,7 +78,12 @@ class NovaDrawer extends StatelessWidget {
     this.onRecent,
     this.trailingItems = const [],
     this.language = 'zh',
+    this.onDevice = false,
   });
+
+  /// The chat runs on this phone's own model: the mint dot and 「本地模型」
+  /// after [subtitle], as on Settings' identity card.
+  final bool onDevice;
   final PetAvatarStore avatar;
   final String title;
   final String? subtitle;
@@ -105,50 +120,71 @@ class NovaDrawer extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
       ),
-      child: SafeArea(
-        right: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-              child: _header(context),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                children: [
-                  _group(context, items),
-                  if (recent.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
-                      child: Text(
-                        _t('最近聊过', 'Recently'),
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
+      clipBehavior: Clip.antiAlias,
+      // The home's cool-to-warm ground, so the white card reads as raised;
+      // high contrast keeps the plain sheet.
+      child: DecoratedBox(
+        decoration: media.highContrast
+            ? BoxDecoration(color: Nova.sheet)
+            : novaBackground,
+        child: SafeArea(
+          right: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                child: _header(context),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  children: [
+                    DecoratedBox(
+                      key: const ValueKey('drawer.card'),
+                      decoration: novaSurface(
+                        context,
+                        level: NovaLevel.resting,
+                        radius: BorderRadius.circular(16),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: _group(context, items),
                       ),
                     ),
-                    for (final task in recent)
-                      _Row(
-                        key: ValueKey('drawer.recent.${task.id}'),
-                        label: task.title,
-                        onTap: onRecent == null
-                            ? null
-                            : () =>
-                                  _closeThen(context, () => onRecent!(task.id)),
+                    if (recent.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+                        child: Text(
+                          _t('最近聊过', 'Recently'),
+                          style: TextStyle(
+                            color: Nova.secondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
+                      for (final task in recent)
+                        _Row(
+                          key: ValueKey('drawer.recent.${task.id}'),
+                          label: task.title,
+                          onTap: onRecent == null
+                              ? null
+                              : () => _closeThen(
+                                  context,
+                                  () => onRecent!(task.id),
+                                ),
+                        ),
+                    ],
+                    if (trailingItems.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      _group(context, trailingItems),
+                    ],
                   ],
-                  if (trailingItems.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    _group(context, trailingItems),
-                  ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -156,10 +192,22 @@ class NovaDrawer extends StatelessWidget {
 
   Widget _header(BuildContext context) => Row(
     children: [
-      PetAvatar(
-        store: avatar,
-        size: 56,
-        borderRadius: BorderRadius.circular(28),
+      // A white ring and a faint iris edge: the companion is the first
+      // thing the eye lands on.
+      DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Nova.dark ? Nova.cell : Nova.page,
+          border: Border.all(color: Nova.voice.withValues(alpha: .35)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: PetAvatar(
+            store: avatar,
+            size: 52,
+            borderRadius: BorderRadius.circular(26),
+          ),
+        ),
       ),
       const SizedBox(width: 12),
       Expanded(
@@ -194,9 +242,23 @@ class NovaDrawer extends StatelessWidget {
                     ),
                     const SizedBox(width: 4),
                   ],
+                  if (onDevice) ...[
+                    Container(
+                      key: const ValueKey('drawer.onDevice'),
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Nova.mint,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
                   Expanded(
                     child: Text(
-                      line,
+                      onDevice
+                          ? '$line · ${_t('本地模型', 'On-device model')}'
+                          : line,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Nova.secondary, fontSize: 13),
@@ -255,6 +317,8 @@ class NovaDrawer extends StatelessWidget {
             subtitle: item.subtitle,
             destructive: item.destructive,
             chevron: item.chevron,
+            hue: item.hue,
+            primary: item.primary,
             onTap: item.onTap == null
                 ? null
                 : () => _closeThen(context, item.onTap!),
@@ -296,6 +360,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
             icon: widget.item.icon,
             label: widget.item.label,
             subtitle: widget.item.subtitle,
+            hue: widget.item.hue,
             trailing: AnimatedRotation(
               turns: _open ? .25 : 0,
               duration: duration,
@@ -335,8 +400,12 @@ class _Row extends StatelessWidget {
     this.destructive = false,
     this.trailing,
     this.indent = 0,
+    this.hue,
+    this.primary = false,
   });
   final double indent;
+  final Color? hue;
+  final bool primary;
   final Widget? trailing;
   final IconData? icon;
   final String label;
@@ -347,13 +416,16 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
+    final lead = primary && enabled;
     final color = !enabled
         ? Nova.tertiary
         : destructive
         ? Nova.red
+        : lead
+        ? Nova.accentInk
         : Nova.text;
     return Material(
-      color: Colors.transparent,
+      color: lead ? Nova.wash : Colors.transparent,
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -364,10 +436,14 @@ class _Row extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(12 + indent, 8, 12, 8),
             child: Row(
               children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 20, color: color),
-                  const SizedBox(width: 14),
-                ],
+                if (icon case final glyph?)
+                  if (hue case final tint?) ...[
+                    NovaIconTile(glyph, color: enabled ? tint : Nova.tertiary),
+                    const SizedBox(width: 12),
+                  ] else ...[
+                    Icon(glyph, size: 20, color: lead ? Nova.accent : color),
+                    const SizedBox(width: 14),
+                  ],
                 Expanded(
                   child: Text(
                     label,
@@ -376,6 +452,7 @@ class _Row extends StatelessWidget {
                     style: TextStyle(
                       color: icon == null && enabled ? Nova.secondary : color,
                       fontSize: icon == null ? 15 : 16,
+                      fontWeight: lead ? FontWeight.w600 : null,
                     ),
                   ),
                 ),

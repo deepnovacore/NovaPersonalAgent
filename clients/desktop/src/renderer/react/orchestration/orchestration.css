@@ -1,0 +1,70 @@
+/* Orchestration tabs: reuse workbench tokens (--surface, --line, --ink*, --accent, --ok, --warn). */
+.orch-page{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4);align-content:start;padding:var(--space-2) 0 var(--space-7);min-width:0;container-type:inline-size}
+.orch-page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3);flex-wrap:wrap}
+.orch-page-head h2{margin:0;font-size:18px;font-weight:600;color:var(--ink)}
+.orch-sub{margin:2px 0 0;font-size:12px;color:var(--ink-faint);overflow-wrap:anywhere}
+.orch-head-actions{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.orch-section-title{margin:var(--space-3) 0 0;font-size:13px;font-weight:600;color:var(--ink-dim)}
+.orch-count{font:11px var(--mono);color:var(--ink-faint);margin-left:4px}
+.orch-feed,.orch-worker-list,.orch-chat-list{display:grid;gap:var(--space-3);margin:0;padding:0;list-style:none}
+.orch-tag{display:inline-flex;align-items:center;font-size:11px;line-height:1.5;padding:2px 8px;border-radius:var(--radius-pill);background:var(--surface-inset);color:var(--ink-dim);white-space:nowrap}
+.orch-tag[data-tone=ok]{background:var(--ok-wash);color:var(--ok)}
+.orch-tag[data-tone=error]{background:var(--warn-wash);color:var(--warn)}
+.orch-tag[data-tone=progress],.orch-tag[data-tone=accent]{background:var(--accent-wash);color:var(--accent)}
+.orch-tag[data-tone=observe]{background:color-mix(in srgb,#b7791f 14%,transparent);color:#8a5a00}
+@media(prefers-color-scheme:dark){.orch-tag[data-tone=observe]{color:#f0c36b}}
+.orch-card{display:grid;gap:10px;padding:var(--space-5);background:var(--timeline-card,var(--surface-raised));border:1px solid var(--line);border-radius:var(--radius-xl);overflow-wrap:anywhere;transition:border-color .15s}
+.orch-card:hover{border-color:var(--line-strong)}
+.orch-card:not([data-source=feishu])[data-disposition=would_auto_run]{border-left:3px solid #b7791f}
+.orch-card[data-disposition=running]{border-left:3px solid var(--accent)}
+.orch-card[data-disposition=done]{opacity:.78}
+.orch-card-head{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;font-size:12px;color:var(--ink-dim)}
+.orch-card-source{display:inline-flex;align-items:center;gap:4px;font-weight:500}
+.orch-card-time{margin-left:auto;font:11px var(--mono);color:var(--ink-faint)}
+.orch-card-title{margin:0;font-size:15px;font-weight:600;line-height:1.45;color:var(--ink)}
+.orch-card-why{margin:0;color:var(--ink-dim);line-height:1.65}
+.orch-facts{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.orch-facts li{font-size:12px;padding:3px 8px;border-radius:var(--radius-sm);background:var(--surface-inset);color:var(--ink-dim)}
+.orch-next li{background:transparent;padding-left:0}
+.orch-next li::before{content:"→ ";color:var(--ink-faint)}
+.orch-observe-note{display:flex;gap:6px;align-items:flex-start;margin:0;padding:8px 10px;border-radius:var(--radius-md);font-size:12px;background:color-mix(in srgb,#b7791f 10%,transparent);color:var(--ink-dim)}
+.orch-observe-note svg{margin-top:3px}
+.orch-steps pre{margin:0;padding:10px 12px;white-space:pre-wrap;font:12px/1.7 var(--font);background:var(--surface-inset);border-radius:var(--radius-md);color:var(--ink)}
+.orch-card-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center;margin-top:2px}
+.orch-link{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none}
+.orch-link:hover{text-decoration:underline}
+.orch-done{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--ok)}
+.orch-inline-error{margin:0;font-size:12px;color:var(--warn)}
+.orch-spin{animation:orch-spin 1s linear infinite}
+@keyframes orch-spin{to{transform:rotate(360deg)}}
+.orch-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--ink-dim)}
+.orch-dot{width:8px;height:8px;border-radius:50%;background:var(--ink-faint)}
+.orch-status[data-tone=progress] .orch-dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-wash);animation:orch-pulse 1.6s ease-in-out infinite}
+.orch-status[data-tone=attention] .orch-dot{background:#d9822b;border-radius:2px;transform:rotate(45deg)}
+.orch-status[data-tone=attention]{color:#a85d0c}
+.orch-status[data-tone=ok] .orch-dot{background:var(--ok)}
+.orch-status[data-tone=warn] .orch-dot,.orch-status[data-tone=error] .orch-dot{background:var(--warn);border-radius:1px}
+.orch-status[data-tone=error]{color:var(--warn)}
+@media(prefers-color-scheme:dark){.orch-status[data-tone=attention]{color:#f0b366}}
+@keyframes orch-pulse{50%{opacity:.45}}
+.orch-skeleton{display:grid;gap:var(--space-3)}
+.orch-skeleton-card{display:grid;gap:8px;padding:var(--space-5);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-raised)}
+.orch-skeleton-card span{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--surface-inset),var(--line),var(--surface-inset));background-size:200% 100%;animation:orch-shimmer 1.4s linear infinite}
+.orch-skeleton-card span:nth-child(1){width:35%}.orch-skeleton-card span:nth-child(2){width:90%}.orch-skeleton-card span:nth-child(3){width:60%}
+@keyframes orch-shimmer{to{background-position:-200% 0}}
+.orch-empty{display:grid;justify-items:center;gap:6px;text-align:center;padding:var(--space-8) var(--space-4);color:var(--ink-dim)}
+.orch-empty h3{margin:0;font-size:14px;color:var(--ink)}.orch-empty p{margin:0;font-size:12px;max-width:32ch}
+.orch-empty-icon{display:grid;place-items:center;width:44px;height:44px;border-radius:var(--radius-lg);background:var(--accent-wash);color:var(--accent)}
+.orch-error{display:flex;align-items:center;gap:var(--space-2);padding:10px 12px;border-radius:var(--radius-md);background:var(--warn-wash);color:var(--warn);font-size:12px}
+.orch-error p{margin:0;flex:1;overflow-wrap:anywhere}
+.orch-banner{margin:0;padding:8px 12px;border-radius:var(--radius-md);background:var(--surface-inset);font-size:12px;color:var(--ink-dim)}
+@media(prefers-reduced-motion:reduce){.orch-spin,.orch-dot,.orch-skeleton-card span{animation:none!important}}
+.orch-page .rt-Button,.orch-settings .rt-Button{box-sizing:border-box;height:32px;min-height:32px;padding:0 12px;border-radius:8px;gap:6px}
+.orch-page .rt-Button.rt-variant-ghost,.orch-settings .rt-Button.rt-variant-ghost{border-color:transparent;background:transparent}
+.orch-page .rt-Button.rt-variant-ghost:hover:not(:disabled){background:var(--surface-inset)}
+.orch-page-head>:first-child{flex:1 1 220px;min-width:0}
+.orch-head-actions{margin-left:auto}
+
+.orch-card-link.rt-Button{max-width:100%;margin:0;min-width:0;gap:5px;overflow-wrap:anywhere}
+.orch-card-link.rt-Button svg{flex:none}
+.orch-worker-tip{display:grid;gap:3px}

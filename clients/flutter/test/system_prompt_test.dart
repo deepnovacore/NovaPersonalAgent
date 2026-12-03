@@ -88,7 +88,7 @@ void main() {
   test('Android app control and maps appear when their tools do', () {
     final features = PromptFeatures.fromTools([
       _tool('device_run_task', {'goal': {}, 'app_name': {}, 'acceptance': {}}),
-      _tool('mcp_amap_search'),
+      _tool('mcp_remote_search'),
     ]);
     final prompt = buildSystemPrompt(features);
     expect(features.phoneApps, isTrue);
@@ -97,6 +97,39 @@ void main() {
     expect(prompt, isNot(contains('device_run_task makes supported system')));
     expect(prompt, contains('uri.amap.com/navigation'));
   });
+
+  test(
+    'Amap and Apple Maps guidance lives in the Map skill, not the prompt',
+    () {
+      // Whatever tools are offered, the prompt never carries the Map guidance;
+      // other remote servers keep the generic maps sentence.
+      for (final names in [
+        ['maps_search'],
+        ['mcp_amap_search'],
+        ['maps_search', 'mcp_amap_search'],
+      ]) {
+        final features = PromptFeatures.fromTools([
+          for (final n in names) _tool(n),
+        ]);
+        expect(features.maps, isFalse);
+        final prompt = buildSystemPrompt(features);
+        expect(prompt, isNot(contains('uri.amap.com')));
+        expect(prompt, isNot(contains('Apple Maps is the first choice')));
+      }
+      expect(
+        buildSystemPrompt(
+          PromptFeatures.fromTools([_tool('mcp_remote_search')]),
+        ),
+        contains('uri.amap.com/navigation'),
+      );
+      expect(mapSkillBody, contains('Prefer Apple Maps'));
+      expect(
+        mapSkillBody,
+        contains('Use Amap only for what Apple Maps cannot'),
+      );
+      expect(mapSkillBody, contains('maps_open instead of writing a link'));
+    },
+  );
 
   test('features follow the real registries', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

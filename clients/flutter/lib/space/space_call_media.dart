@@ -107,6 +107,7 @@ class _RelaySocket implements SpaceCallSocket {
   final RelaySpaceCallMedia media;
   final WebSocket ws;
   final _ready = Completer<void>();
+
   /// Relay control queue (8) plus some audio.
   static const _maxUnlistenedFrames = 32;
   final _frames = StreamController<Uint8List>(sync: true);

@@ -420,3 +420,15 @@ Connector rows show the service's own logo so it can be recognised. These are th
 | `clients/flutter/assets/connectors/github.png` | `1290519b51e21c8b0121847581d0f39a4cbd4686cb6c23fbd8d57de70c613692` | GitHub logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 | `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 
+
+## PENDING OWNER PUBLICATION REVIEW: Apple-owned artwork, NOT approved (2026-12-02)
+
+The Connectors page shows Apple's own app icons for the Maps, Calendar and Photos rows. These are Apple's artwork, not Nova's, and they have **not** been approved for public source, packages, screenshots or documentation. Review them (including Apple's icon and trademark terms) before any push or release that includes them; the release checklist must stop on these files until a recorded decision exists. The same icons are embedded in `docs/design/ios-apple-connectors-1202-board.svg` and `.png`.
+
+Source: the `AppIcon` 1024x1024 `UIAppearanceAny` rendition in `Assets.car` of `Maps.app`, `MobileCal.app` and `Photos.app` in the local iOS 27.2 Simulator runtime, extracted unmodified and scaled down to 256x256. No other edit.
+
+| File | SHA-256 |
+| --- | --- |
+| `clients/flutter/assets/apple_icons/maps.png` | `8cc23b5172df6a42d1afe9611a4a6e7271febd0850eaf9ee7e4b5af5feb43ece` |
+| `clients/flutter/assets/apple_icons/calendar.png` | `6bb1c48c5ae84f4c7c0eadee58b14be5bb9dfcf0a47a92306338218db162c368` |
+| `clients/flutter/assets/apple_icons/photos.png` | `90a967fc7f8d3648c5395dac0a12185ec35ddce67453a761f8b9b677d5b17f38` |

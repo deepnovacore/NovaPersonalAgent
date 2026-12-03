@@ -98,7 +98,12 @@ class BrowserTaskContext {
 /// user or are refused (docs/browser-tools.md, section 3). They reduce
 /// accidental and injected actions; they are not a security boundary.
 class BrowserPolicy {
-  const BrowserPolicy();
+  /// [ownPages] is true where the host can open the agent's own pages (workspace files and
+  /// servers on this device); elsewhere those addresses are refused like the rest of the
+  /// local network.
+  const BrowserPolicy({this.ownPages = true});
+
+  final bool ownPages;
 
   // Common public suffixes of two labels; everything else counts as one.
   static const _suffixes = {
@@ -207,7 +212,31 @@ class BrowserPolicy {
     return (uri.path.isEmpty ? uri.replace(path: '/') : uri).toString();
   }
 
-  static bool _unsafe(Uri uri) {
+  /// Nova's own pages: a file in the agent workspace (`nova-file:///workspace/…`)
+  /// or a server on this device. The agent built them, so it opens them
+  /// without asking; the rest of the local network stays closed.
+  static bool own(Uri uri) {
+    if (uri.scheme == 'nova-file') {
+      return uri.host.isEmpty &&
+          uri.userInfo.isEmpty &&
+          !uri.hasQuery &&
+          (uri.path == '/workspace' || uri.path.startsWith('/workspace/')) &&
+          !uri.pathSegments.any((p) => p == '..' || p == '.');
+    }
+    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    final host = uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    if (host == 'localhost') return true;
+    final literal = InternetAddress.tryParse(host);
+    // Dotted decimal only: other numeric spellings stay refused below.
+    return literal != null &&
+        literal.isLoopback &&
+        (literal.type == InternetAddressType.IPv6 ||
+            RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host));
+  }
+
+  bool _unsafe(Uri uri) {
+    if (ownPages && own(uri)) return false;
     if (uri.scheme != 'http' && uri.scheme != 'https') return true;
     var host = uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
     while (host.endsWith('.')) {
@@ -259,6 +288,7 @@ class BrowserPolicy {
         _clip(target.host),
       );
     }
+    if (ownPages && own(target)) return BrowserDecision.allowed;
     // The exact address the user gave or a page linked to needs no asking.
     if (context._knowsUrl(normalize(target.toString()))) {
       return BrowserDecision.allowed;

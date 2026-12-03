@@ -81,67 +81,74 @@ void main() {
         ..writeAsStringSync(actual);
     }
     expect(actual, golden.readAsStringSync());
-    expect([for (final t in iosChatRegistry().definitions) t.name], [
-      'profile.read',
-      'photos.summary',
-      'weather.now',
-      'calendar.list',
-      'reminders.list',
-      'life.list',
-      'life.get',
-      'life.create',
-      'life.update',
-      'web.search',
-      'web.fetch',
-      'device.run_task',
-    ]);
     expect(
+      [for (final t in iosChatRegistry().definitions) t.name],
       [
-        for (final t in iosChatRegistry(contextOnly: true).definitions) t.name,
+        'profile.read',
+        'photos.summary',
+        'weather.now',
+        'calendar.list',
+        'reminders.list',
+        'life.list',
+        'life.get',
+        'life.create',
+        'life.update',
+        'web.search',
+        'web.fetch',
+        'device.run_task',
       ],
-      isNot(contains('weather.now')),
     );
+    expect([
+      for (final t in iosChatRegistry(contextOnly: true).definitions) t.name,
+    ], isNot(contains('weather.now')));
   });
 
-  test('iOS permission backend reads and asks through the native host', () async {
-    final agent = _Agent();
-    final backend = NativePermissionBackend(agent);
-    expect(await backend.statuses(), {
-      PermissionPart.calendar: PermissionStatus.granted,
-      PermissionPart.reminders: PermissionStatus.notDetermined,
-      PermissionPart.notifications: PermissionStatus.denied,
-      PermissionPart.photos: PermissionStatus.restricted,
-      PermissionPart.location: PermissionStatus.granted,
-    });
-    expect(
-      (await backend.request(SystemPermission.photos)).keys,
-      PermissionPart.values,
-    );
-    expect(agent.calls, ['permissionStatus', 'requestPermission']);
-  });
+  test(
+    'iOS permission backend reads and asks through the native host',
+    () async {
+      final agent = _Agent();
+      final backend = NativePermissionBackend(agent);
+      expect(await backend.statuses(), {
+        PermissionPart.calendar: PermissionStatus.granted,
+        PermissionPart.reminders: PermissionStatus.notDetermined,
+        PermissionPart.notifications: PermissionStatus.denied,
+        PermissionPart.photos: PermissionStatus.restricted,
+        PermissionPart.location: PermissionStatus.granted,
+      });
+      expect((await backend.request(SystemPermission.photos)).keys, [
+        PermissionPart.calendar,
+        PermissionPart.reminders,
+        PermissionPart.notifications,
+        PermissionPart.photos,
+        PermissionPart.location,
+      ]);
+      expect(agent.calls, ['permissionStatus', 'requestPermission']);
+    },
+  );
 
-  test('iOS Connectors rows: calendar, photos, notifications, weather', () async {
-    SharedPreferences.setMockInitialValues({});
-    final permissions = PermissionCoordinator(
-      backend: _Backend(),
-      isForeground: () => true,
-    );
-    addTearDown(permissions.dispose);
-    await permissions.refresh();
-    final weather = WeatherConnector(permissions: permissions);
-    addTearDown(weather.dispose);
-    // iOS passes photosSupported exactly when Weather runs on this phone.
-    final rows = systemConnectorItems(
-      permissions,
-      language: 'zh',
-      photosSupported: true,
-      weather: weather,
-    );
-    expect([for (final row in rows) row.id], [
-      'calendar',
-      'photos',
-      'notifications',
-      'weather',
-    ]);
-  });
+  test(
+    'iOS Connectors rows: calendar, photos, notifications, weather',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final permissions = PermissionCoordinator(
+        backend: _Backend(),
+        isForeground: () => true,
+      );
+      addTearDown(permissions.dispose);
+      await permissions.refresh();
+      final weather = WeatherConnector(permissions: permissions);
+      addTearDown(weather.dispose);
+      // iOS passes photosSupported exactly when Weather runs on this phone.
+      final rows = systemConnectorItems(
+        permissions,
+        language: 'zh',
+        photosSupported: true,
+        weather: weather,
+      );
+      expect(
+        [for (final row in rows) row.id],
+        ['calendar', 'photos', 'notifications', 'weather'],
+      );
+    },
+  );
 }

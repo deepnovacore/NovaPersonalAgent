@@ -312,7 +312,9 @@ final class DemoSeed {
                   'type': 'function',
                   'function': {
                     'name': toolName,
-                    'arguments': jsonEncode(rawArgs ?? const <String, dynamic>{}),
+                    'arguments': jsonEncode(
+                      rawArgs ?? const <String, dynamic>{},
+                    ),
                   },
                 },
               ],
@@ -1033,7 +1035,9 @@ final class DemoSeed {
         throw FormatException('bad_calendar_event', '$index');
       }
       final title = rawEvent['title'];
-      if (title is! String || title.trim().isEmpty || title.trim().length > 200) {
+      if (title is! String ||
+          title.trim().isEmpty ||
+          title.trim().length > 200) {
         throw FormatException('bad_calendar_event', '$index');
       }
       final offsetKey = rawEvent.containsKey('day_offset')
@@ -1431,7 +1435,10 @@ Future<({int created, int skipped, String? error})> syncDemoCalendarEvents(
   try {
     final queried = await localAgent.call('query', {
       'scope': 'calendar',
-      'start': minStart.subtract(const Duration(days: 1)).toUtc().toIso8601String(),
+      'start': minStart
+          .subtract(const Duration(days: 1))
+          .toUtc()
+          .toIso8601String(),
       'end': maxEnd.add(const Duration(days: 1)).toUtc().toIso8601String(),
       'request_permission': false,
     });
@@ -1476,8 +1483,7 @@ Future<({int created, int skipped, String? error})> syncDemoCalendarEvents(
               'location': event.location,
             if (event.note != null && event.note!.isNotEmpty)
               'note': event.note,
-            if (event.alarmMinutes != null)
-              'alarm_minutes': event.alarmMinutes,
+            if (event.alarmMinutes != null) 'alarm_minutes': event.alarmMinutes,
           },
         },
       });

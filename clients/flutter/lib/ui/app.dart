@@ -58,6 +58,10 @@ import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
+import '../voice/avatar/avatar_availability.dart';
+import '../voice/avatar/avatar_call_page.dart';
+import '../voice/avatar/avatar_look_sheet.dart';
+import '../voice/avatar/avatar_service.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_run.dart';
@@ -79,6 +83,7 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
@@ -132,10 +137,13 @@ import '../local_models/offline_voice_auto_enable.dart';
 import 'local_chat_models_page.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
+import '../agent_core/skill_store.dart';
+import 'skills_settings_page.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../agent_core/web_search.dart';
 import '../browser/browser_overlay.dart';
+import '../browser/browser_policy.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
@@ -359,6 +367,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   final _experienceSession = ExperienceSession();
+
+  /// The avatar look is offered only to a redeemed experience code whose
+  /// gateway lists characters; nobody else sees any of it.
+  late final _avatarService = AvatarService(
+    token: () async => _experienceSession.token(
+      await _experienceSession.enrolledTester(),
+      'avatar',
+    ),
+    origin: ExperienceSession.origin,
+    cacheDirectory: getApplicationCacheDirectory,
+  );
+  late final _avatarAvailability = AvatarAvailability(
+    enrolled: () async =>
+        _canUseExperience && await _experienceSession.enrolled(),
+    fetch: _avatarService.characters,
+  )..addListener(_avatarChanged);
+  AvatarHint? _avatarHint;
+  AvatarCallSetup? _avatarCall;
+  bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
   ExperiencePersonaSources? _personaSources;
@@ -447,6 +474,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+
+  /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
+  final Map<AppleConnectorKind, AppleConnector> _apple = {};
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -765,8 +795,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
     if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-      browser = BrowserSession(port: ChannelBrowserPort())
-        ..onUserStop = _stopBrowserTurn;
+      browser = BrowserSession(
+        port: ChannelBrowserPort(
+          // Android has no guard yet that keeps websites off this device.
+          allowLoopback: Platform.isIOS,
+          workspaceRoot: () => agentCore?.tools?.registry.workspace?.root.path,
+        ),
+        // Android's host opens neither workspace files nor local servers.
+        policy: BrowserPolicy(ownPages: Platform.isIOS),
+      )..onUserStop = _stopBrowserTurn;
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
@@ -959,7 +996,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         preferences = saved;
         language = saved.language(language);
         showProcess = saved.showProcess;
+        _avatarHint = AvatarHint(
+          seen: saved.avatarHintSeen,
+          save: saved.saveAvatarHintSeen,
+        );
       });
+      unawaited(_avatarAvailability.refresh());
       NovaAppearance.setLanguage(language);
       announceAssistantName(_assistantName);
     }
@@ -1138,6 +1180,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 : ToolRegistry(
                     spaceMode: spaceMode,
                     localMemory: localMemory,
+                    skills: SkillStore.shared.catalog,
                     snapshot: lifeHost.snapshot,
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
@@ -1162,6 +1205,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    appleMaps: _appleTool(AppleConnectorKind.maps),
+                    appleMusic: _appleTool(AppleConnectorKind.music),
+                    appleAlarms: _appleTool(AppleConnectorKind.alarms),
+                    connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
@@ -1178,6 +1225,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             userUtterance: utterance,
                             turnId: turnId,
                           ),
+                    browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
                     shell: workspace == null ? null : WorkspaceShell(workspace),
@@ -1275,6 +1323,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
+          _openApple();
           // A failed open leaves Photos on Connect, which opens it again.
           unawaited(
             _openPhotos().catchError((Object error) {
@@ -1605,9 +1654,96 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (mounted) setState(() {});
   }
 
+  void _avatarChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _maybeShowAvatarHint();
+  }
+
+  void _releaseAvatarCall() {
+    final avatar = _avatarCall;
+    if (avatar == null) return;
+    _avatarCall = null;
+    avatar.controller.dispose();
+  }
+
+  /// Once, the first time a call runs with the avatar on offer.
+  void _maybeShowAvatarHint() {
+    final call = phoneVoice, hint = _avatarHint;
+    if (!mounted ||
+        hint == null ||
+        call == null ||
+        !(call.active || call.connecting) ||
+        !_phoneVoiceExpanded ||
+        _avatarCall != null ||
+        !hint.pending(_avatarAvailability.available)) {
+      return;
+    }
+    unawaited(hint.markSeen());
+    setState(() => _lookDot = true);
+    NovaFloatingNotice.show(
+      context,
+      title: _t('可以换成数字人视频通话', 'Try an avatar video call'),
+      detail: _t('点右上角形象按钮随时切换', 'Switch any time with the look button'),
+      actionLabel: _t('试试', 'Try'),
+      onAction: () => unawaited(_chooseLook()),
+    );
+  }
+
+  Future<void> _chooseLook() async {
+    final saved = preferences;
+    if (saved == null || !_avatarAvailability.available) return;
+    setState(() => _lookDot = false);
+    unawaited(_avatarHint?.markSeen());
+    final call = phoneVoice;
+    final running = call != null && (call.active || call.connecting);
+    final current = running ? _avatarCall?.character.id : saved.avatarCharacter;
+    final choice = await showAvatarLookSheet(
+      context,
+      characters: _avatarAvailability.characters,
+      selected: current,
+      petAvatar: petAvatarStore,
+      language: language,
+      portrait: _avatarService.portrait,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      await saved.saveAvatarCharacter(choice.id);
+    } catch (_) {}
+    // The call may have ended while the sheet was open: never restart it.
+    if (!running ||
+        !(call.active || call.connecting) ||
+        choice.id == current ||
+        !mounted) {
+      return;
+    }
+    // The same conversation goes on with the new look, muted if it was.
+    final muted = call.muted;
+    _switchingLook = true;
+    try {
+      await call.stop();
+    } finally {
+      _switchingLook = false;
+    }
+    if (!mounted) return;
+    await _startPhoneVoice();
+    if (muted && call.active && !call.muted) {
+      try {
+        await call.toggleMute();
+      } catch (_) {}
+    }
+  }
+
   void _phoneVoiceChanged() {
     final call = phoneVoice;
     final active = call?.active == true, connecting = call?.connecting == true;
+    if (_avatarCall != null &&
+        !active &&
+        !connecting &&
+        !_phoneVoiceStarting &&
+        mounted) {
+      setState(_releaseAvatarCall);
+    }
     final lifecycleChanged =
         active != _phoneVoiceWasActive ||
         connecting != _phoneVoiceWasConnecting;
@@ -1622,7 +1758,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (lifecycleChanged) {
         setState(() {
           // Startup and call failures stay visible with their error and retry.
-          if (ended && call.error == null) {
+          if (ended && call.error == null && !_switchingLook) {
             _phoneVoiceShown = false;
             _phoneVoiceExpanded = false;
           }
@@ -2403,17 +2539,81 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         personal = jsonEncode(snapshot['profile'] ?? {});
         if (personal.length > 8000) personal = '';
       } catch (_) {}
-      await call.start(
-        provider: createVoiceProvider(config, language: language),
-        recordingCompatible: config.recordingCompatible,
-        conversation: id,
-        personalContext: personal,
-        language: language,
+      final voice = config;
+      final wanted = preferences?.avatarCharacter;
+      var character = _avatarAvailability.byId(wanted);
+      if (wanted != null && character == null) {
+        // Not read yet this launch: a short wait, else the call is voice.
+        await _avatarAvailability.refresh().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
+        if (!mounted || chatId != id) return;
+        character = _avatarAvailability.byId(wanted);
+      } else {
+        unawaited(_avatarAvailability.refresh());
+      }
+      setState(_releaseAvatarCall);
+      final prepared = await prepareAvatarCall(
+        character: character,
+        voice: () => createVoiceProvider(voice, language: language),
+        start: (character, inner) async => _avatarService.start(
+          character: character,
+          inner: inner,
+          session: _AvatarControls(call),
+          language: language,
+          portrait: await _avatarService
+              .portrait(character)
+              .timeout(const Duration(seconds: 2), onTimeout: () => null),
+        ),
       );
+      if (!mounted || chatId != id) {
+        prepared.avatar?.controller.dispose();
+        await prepared.provider.close();
+        return;
+      }
+      if (prepared.avatar != null) {
+        setState(() => _avatarCall = prepared.avatar);
+      }
+      try {
+        await call.start(
+          provider: prepared.provider,
+          recordingCompatible: voice.recordingCompatible,
+          conversation: id,
+          personalContext: personal,
+          language: language,
+        );
+      } catch (_) {
+        // Refused before the session owned it: give the lease back now.
+        if (prepared.avatar != null) {
+          if (mounted && identical(_avatarCall, prepared.avatar)) {
+            setState(_releaseAvatarCall);
+          }
+          unawaited(prepared.provider.close().catchError((Object _) {}));
+        }
+        rethrow;
+      }
       // Only once the call is admitted and the microphone allowed: a refused
       // call must not leave the model loading.
       if (call.active || call.connecting) {
-        prewarmVoiceModel(config, language: language);
+        prewarmVoiceModel(voice, language: language);
+        if (prepared.fallback case final code? when mounted) {
+          if (avatarAuthCodes.contains(code)) _avatarAvailability.clear();
+          final copy = avatarFallbackCopy(code, language);
+          NovaFloatingNotice.show(
+            context,
+            title: copy.title,
+            detail: copy.detail,
+            tone: NovaNoticeTone.warning,
+          );
+        } else {
+          _maybeShowAvatarHint();
+        }
+      } else if (prepared.avatar != null) {
+        if (mounted && identical(_avatarCall, prepared.avatar)) {
+          setState(_releaseAvatarCall);
+        }
+        unawaited(prepared.provider.close().catchError((Object _) {}));
       }
     } catch (_) {
       if (mounted) {
@@ -2798,10 +2998,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _photos?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
+    for (final connector in _apple.values) {
+      connector.removeListener(_weatherChanged);
+      connector.dispose();
+    }
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
+    _releaseAvatarCall();
+    _avatarAvailability.removeListener(_avatarChanged);
+    _avatarAvailability.dispose();
     _experienceSession.dispose();
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
@@ -3030,6 +3237,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Where Nova runs, as the drawer's header and Settings' identity card
+  /// both say it.
+  String get _whereNovaRuns =>
+      widget.space?.name ?? _t('在这台手机上', 'On this phone');
+
   Widget _drawer() {
     final host = agentCore;
     final space = widget.space;
@@ -3045,7 +3257,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       avatar: petAvatarStore,
       language: language,
       title: _assistantName,
-      subtitle: space == null ? _t('在这台手机上', 'On this phone') : space.name,
+      subtitle: _whereNovaRuns,
+      onDevice: _chatOnDevice.value,
       mode: space == null
           ? null
           : NovaDrawerMode(
@@ -3064,6 +3277,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       items: [
         NovaDrawerItem(
           id: 'call',
+          hue: NovaHue.conversation,
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
           label: _t('电话', 'Call'),
@@ -3076,6 +3290,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (diary != null)
           NovaDrawerItem(
             id: 'diary',
+            hue: NovaHue.conversation,
             icon: LucideIcons.notebookPen,
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
@@ -3092,18 +3307,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         NovaDrawerItem(
           id: 'about_you',
+          hue: NovaHue.conversation,
           icon: LucideIcons.userRound,
           label: aboutUserTitle(language),
           onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
           id: 'news',
+          hue: NovaHue.outside,
           icon: LucideIcons.newspaper,
           label: _t('资讯', 'News'),
           onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
           id: 'abilities',
+          hue: NovaHue.models,
           icon: LucideIcons.sparkles,
           label: _t('能力', 'Abilities'),
           onTap: null,
@@ -3150,6 +3368,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       trailingItems: [
         NovaDrawerItem(
           id: 'new_task',
+          primary: true,
           icon: LucideIcons.squarePen,
           label: _t('开个新话题', 'New chat'),
           onTap: host == null ? null : () => unawaited(_newChat()),
@@ -3558,6 +3777,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         _weather == null || _weather!.connected
                                         ? null
                                         : _connectWeather,
+                                    onConnectSkill: _connectForSkill,
+                                    canConnectSkill: _canConnectForSkill,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==
@@ -3697,20 +3918,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: PhoneVoicePanel(
-                petAvatar: petAvatarStore,
-                callClips: _callClips,
-                onDevice: _callOnDevice,
-                session: phoneVoice!,
-                startupError: _phoneVoiceStartError,
-                language: language,
-                onMinimize: _minimizePhoneVoice,
-                onEnd: _dismissPhoneVoice,
-                onExpand: _expandPhoneVoice,
-                onSettings: () => unawaited(_voiceSettings()),
-                onStart: () => unawaited(_startPhoneVoice()),
-                phoneRun: phoneRun,
-              ),
+              child: _avatarCall != null
+                  ? AvatarCallPage(
+                      key: ObjectKey(_avatarCall),
+                      state: _avatarCall!.controller,
+                      language: language,
+                      onBack: _minimizePhoneVoice,
+                      onHangUp: _dismissPhoneVoice,
+                      onLook: _avatarAvailability.available
+                          ? () => unawaited(_chooseLook())
+                          : null,
+                    )
+                  : PhoneVoicePanel(
+                      petAvatar: petAvatarStore,
+                      callClips: _callClips,
+                      onDevice: _callOnDevice,
+                      session: phoneVoice!,
+                      startupError: _phoneVoiceStartError,
+                      language: language,
+                      onMinimize: _minimizePhoneVoice,
+                      onEnd: _dismissPhoneVoice,
+                      onExpand: _expandPhoneVoice,
+                      onSettings: () => unawaited(_voiceSettings()),
+                      onStart: () => unawaited(_startPhoneVoice()),
+                      phoneRun: phoneRun,
+                      onLook: _avatarAvailability.available
+                          ? () => unawaited(_chooseLook())
+                          : null,
+                      lookDot: _lookDot,
+                    ),
             ),
           if (browser != null)
             Positioned.fill(
@@ -3744,4 +3980,17 @@ class _ResumeObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) onResume();
   }
+}
+
+final class _AvatarControls implements AvatarSessionControls {
+  _AvatarControls(this._session);
+  final PhoneVoiceSession _session;
+  @override
+  bool get muted => _session.muted;
+  @override
+  Future<void> toggleMute() => _session.toggleMute();
+  @override
+  Future<void> stop() => _session.stop();
+  @override
+  Listenable get changes => _session;
 }

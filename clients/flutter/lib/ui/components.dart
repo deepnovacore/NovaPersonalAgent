@@ -21,8 +21,14 @@ class NovaSection extends StatelessWidget {
     this.onHeaderTap,
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    this.raised = false,
   });
   final List<Widget> children;
+
+  /// Lifts the rows off a non-white ground ([novaBackground]) as a
+  /// [NovaLevel.resting] card, its header a step bolder. The list clips its
+  /// rows, which would clip a shadow too, so the card is drawn around it.
+  final bool raised;
   final String? header, footer;
   final Widget? trailing;
   final VoidCallback? onHeaderTap;
@@ -32,15 +38,8 @@ class NovaSection extends StatelessWidget {
   /// section sits on [Nova.sheet].
   final Color? surface;
   @override
-  Widget build(BuildContext context) => CupertinoListSection.insetGrouped(
-    backgroundColor: Colors.transparent,
-    decoration: BoxDecoration(
-      color: surface ?? Nova.cell,
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-    ),
-    separatorColor: Nova.separator,
-    margin: margin,
-    header: header == null
+  Widget build(BuildContext context) {
+    final headerWidget = header == null
         ? null
         : GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -53,19 +52,63 @@ class NovaSection extends StatelessWidget {
                     style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: raised ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),
                 ),
                 ?trailing,
               ],
             ),
-          ),
-    footer: footer == null
+          );
+    final footerWidget = footer == null
         ? null
-        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13)),
-    children: children,
-  );
+        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13));
+    final list = CupertinoListSection.insetGrouped(
+      backgroundColor: Colors.transparent,
+      decoration: BoxDecoration(
+        color: surface ?? Nova.cell,
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      separatorColor: Nova.separator,
+      margin: raised ? EdgeInsets.zero : margin,
+      header: raised ? null : headerWidget,
+      footer: raised ? null : footerWidget,
+      children: children,
+    );
+    if (!raised) return list;
+    final contrast = MediaQuery.highContrastOf(context);
+    return Padding(
+      padding: margin,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The list's own inset-grouped header margin, less [margin].
+          if (headerWidget != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 4, 6),
+              child: headerWidget,
+            ),
+          DecoratedBox(
+            decoration: novaSurface(
+              context,
+              level: NovaLevel.resting,
+              radius: BorderRadius.circular(NovaRadius.panel),
+            ),
+            // Inside the hairline, so the rows don't paint over it.
+            child: Padding(
+              padding: EdgeInsets.all(contrast ? 1 : .6),
+              child: list,
+            ),
+          ),
+          if (footerWidget != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(4, 6, 4, 0),
+              child: footerWidget,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class NovaTile extends StatelessWidget {
@@ -79,8 +122,21 @@ class NovaTile extends StatelessWidget {
     this.titleLines = 3,
     this.surface,
     this.leadingSize = 26,
+    this.titleDetail,
+    this.titleTag,
+    this.muted = false,
   });
   final String title;
+
+  /// Short state after the title on the same line, in the secondary ink
+  /// (「技能 · 2 个已启用」).
+  final String? titleDetail;
+
+  /// A small label after the title, such as 「自定义」.
+  final String? titleTag;
+
+  /// Greys the title out, for something switched off.
+  final bool muted;
   final Widget? subtitle, leading, trailing;
   final VoidCallback? onTap;
   final int titleLines;
@@ -97,11 +153,40 @@ class NovaTile extends StatelessWidget {
     leadingSize: leadingSize,
     leadingToTitle: 12,
     leading: leading,
-    title: Text(
-      title,
+    title: Text.rich(
+      TextSpan(
+        text: title,
+        children: [
+          if (titleDetail != null)
+            TextSpan(
+              text: ' · $titleDetail',
+              style: TextStyle(color: Nova.secondary),
+            ),
+          if (titleTag != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                margin: const EdgeInsets.only(left: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Nova.inset,
+                  borderRadius: BorderRadius.circular(NovaRadius.control),
+                ),
+                child: Text(
+                  titleTag!,
+                  style: TextStyle(color: Nova.secondary, fontSize: 11),
+                ),
+              ),
+            ),
+        ],
+      ),
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: Nova.text, fontSize: 16, height: 1.3),
+      style: TextStyle(
+        color: muted ? Nova.tertiary : Nova.text,
+        fontSize: 16,
+        height: 1.3,
+      ),
     ),
     subtitle: subtitle == null
         ? null
@@ -361,8 +446,9 @@ class NovaSwitchRow extends StatelessWidget {
 
 /// Quiet recessed well behind a row icon.
 ///
-/// Icons read in body ink on [Nova.inset]; pass [color] only when the row
-/// carries a meaning (danger, warning), which tints both icon and well.
+/// Icons read in body ink on [Nova.inset]. [color] tints both icon and well:
+/// a meaning (danger, warning) or the row's group ([NovaHue]). High contrast
+/// adds an edge in the same colour.
 class NovaIconTile extends StatelessWidget {
   const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
@@ -372,6 +458,9 @@ class NovaIconTile extends StatelessWidget {
     decoration: BoxDecoration(
       color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
       borderRadius: BorderRadius.circular(NovaRadius.control),
+      border: color != null && MediaQuery.highContrastOf(context)
+          ? Border.all(color: color!)
+          : null,
     ),
     child: SizedBox(
       width: 30,
@@ -394,61 +483,31 @@ class AppIconTile extends StatelessWidget {
     this.glyph = .55,
   });
 
-  /// Calendar: the weekday in red over today's date, as of [now].
+  /// Apple's own app icons (Maps, Calendar, Photos), shown 1:1 from the
+  /// bundled artwork: a flat square clipped to the continuous corner here.
+  /// The artwork is Apple's; see docs/ASSET_PUBLICATION.md.
+  factory AppIconTile._apple(String name, Key? key, double size) => AppIconTile(
+    key: key,
+    color: const Color(0x00000000),
+    size: size,
+    glyph: 1,
+    child: Image.asset(
+      'assets/apple_icons/$name.png',
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.high,
+    ),
+  );
+
+  /// Calendar. The parameters are kept for callers; the icon is static.
   factory AppIconTile.calendar({
     Key? key,
     DateTime? now,
     String language = 'zh',
     double size = 30,
-  }) {
-    final day = now ?? DateTime.now();
-    final weekday = language == 'zh'
-        ? '周${const ['一', '二', '三', '四', '五', '六', '日'][day.weekday - 1]}'
-        : const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][day.weekday -
-              1];
-    return AppIconTile(
-      key: key,
-      color: _white,
-      size: size,
-      glyph: .82,
-      child: FittedBox(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              weekday,
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(
-                color: Color(0xffd93a3f),
-                fontSize: 12,
-                height: 1.1,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            Text(
-              '${day.day}',
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(
-                color: Color(0xff1b2027),
-                fontSize: 31,
-                height: 1,
-                fontWeight: FontWeight.w300,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  }) => AppIconTile._apple('calendar', key, size);
 
-  /// Photos: six translucent petals, drawn here rather than copied.
-  factory AppIconTile.photos({Key? key, double size = 30}) => AppIconTile(
-    key: key,
-    color: _white,
-    size: size,
-    glyph: .72,
-    child: const CustomPaint(painter: _FlowerPainter()),
-  );
+  factory AppIconTile.photos({Key? key, double size = 30}) =>
+      AppIconTile._apple('photos', key, size);
 
   factory AppIconTile.notifications({Key? key, double size = 30}) =>
       AppIconTile(
@@ -466,6 +525,25 @@ class AppIconTile extends StatelessWidget {
     glyph: 1,
     child: const CustomPaint(painter: _WeatherPainter()),
   );
+
+  /// Maps is Apple's icon; Music and Alarms keep a symbol on their colour.
+  factory AppIconTile.maps({Key? key, double size = 30}) =>
+      AppIconTile._apple('maps', key, size);
+
+  factory AppIconTile.music({Key? key, double size = 30}) => AppIconTile.symbol(
+    LucideIcons.music,
+    key: key,
+    color: const Color(0xfffa2d48),
+    size: size,
+  );
+
+  factory AppIconTile.alarms({Key? key, double size = 30}) =>
+      AppIconTile.symbol(
+        LucideIcons.alarmClock,
+        key: key,
+        color: const Color(0xffff9f0a),
+        size: size,
+      );
 
   factory AppIconTile.search({Key? key, double size = 30}) => AppIconTile(
     key: key,
@@ -634,36 +712,6 @@ class _GlyphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph;
-}
-
-/// Six overlapping translucent circles, multiplied where they meet.
-class _FlowerPainter extends CustomPainter {
-  const _FlowerPainter();
-  static const _petals = [
-    (20.0, 11.0, 0xfff6b73c),
-    (27.8, 15.5, 0xff7cc864),
-    (27.8, 24.5, 0xff3fb6c0),
-    (20.0, 29.0, 0xff4b7fe0),
-    (12.2, 24.5, 0xff9b6ad8),
-    (12.2, 15.5, 0xffec6a6a),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 40, size.height / 40);
-    for (final (x, y, color) in _petals) {
-      canvas.drawCircle(
-        Offset(x, y),
-        7,
-        Paint()
-          ..color = Color(color).withValues(alpha: .9)
-          ..blendMode = BlendMode.multiply,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FlowerPainter old) => false;
 }
 
 /// The whole tile on a 64-unit grid: the sun up left, a cloud in front.

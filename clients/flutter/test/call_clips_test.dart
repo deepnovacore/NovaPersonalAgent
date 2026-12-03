@@ -79,7 +79,7 @@ void main() {
       final nova = publicPersonaPresets.first.callClips;
       expect(await callClipsFor(presetId: 'nova', avatar: avatar), isNull);
       await avatar.resetToDefault();
-            expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
+      expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
       expect(await callClipsFor(presetId: null, avatar: avatar), nova);
     });
   });
