@@ -584,7 +584,9 @@ class ToolRegistry {
     final skill = availableSkills.where((s) => s.id == id).firstOrNull;
     return skill == null
         ? const SkillAccess(ready: false)
-        : skillAccess(skill, [for (final t in _definitions) t.name]);
+        : skillAccess(skill, [
+            for (final t in _definitions) t.name,
+          ], connectors: connectors == null ? null : _connectorIds);
   }
 
   /// Whether skill [id] offers the tool [wireName].
@@ -1263,7 +1265,7 @@ class ToolRegistry {
         if (skill == null) throw const AgentFailure('tool_not_allowed');
         final access = skillAccess(skill, [
           for (final t in _definitions) t.name,
-        ]);
+        ], connectors: connectors == null ? null : _connectorIds);
         // Not connected: nothing is loaded and no tools are offered. The
         // chat shows a Connect button from this result.
         if (!access.ready) {
@@ -1811,22 +1813,43 @@ class ToolRunner {
     final tool = registry.resolve(name, args);
     if (tool.name.startsWith('memory.') ||
         tool.name == 'profile.read' ||
-        tool.name == 'photos.summary') {
+        tool.name == 'photos.summary' ||
+        (_appleTool(tool.name) && tool.risk == 'read')) {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
       // The ledger owns persistence; a second durable journal would retain
       // forgotten quotes and could replay stale recall results. Profile reads
-      // likewise must not outlive a later consent or source change.
-      return {
-        'untrusted': true,
-        'status': 'completed',
-        'data': await registry.execute(
-          tool,
-          args,
-          requestId(),
-          userUtterance: userUtterance,
-          modelProvider: modelProvider,
-        ),
-      };
+      // likewise must not outlive a later consent or source change. Apple
+      // Maps, Music and Alarms reads are live state (the queue, the alarm
+      // list) and the user's own library: never replayed, never kept.
+      final execution = registry.execute(
+        tool,
+        args,
+        requestId(),
+        userUtterance: userUtterance,
+        modelProvider: modelProvider,
+      );
+      if (!_appleTool(tool.name)) {
+        return {
+          'untrusted': true,
+          'status': 'completed',
+          'data': await execution,
+        };
+      }
+      // A read changes nothing, so one that hangs simply fails, with the
+      // same deadline as journaled tools.
+      try {
+        return {
+          'untrusted': true,
+          'status': 'completed',
+          'data': await execution.timeout(const Duration(seconds: 65)),
+        };
+      } on TimeoutException {
+        return {
+          'untrusted': true,
+          'status': 'failed',
+          'data': {'error': 'timed_out'},
+        };
+      }
     }
     if (tool.name == 'skill.read') {
       // Fixed instructions from the app or the user, not journaled.
@@ -1861,6 +1884,7 @@ class ToolRunner {
         tool.name.startsWith('file.') ||
         tool.name.startsWith('shell.') ||
         tool.name.startsWith('schedule.') ||
+        _appleTool(tool.name) ||
         tool.name == 'profile.set_user_name';
     // Repeated reads or shell commands in a loop are distinct calls. Only
     // replaying the same call ID is deduplicated; edits must become visible.
@@ -2063,3 +2087,10 @@ class ToolRunner {
     }
   }
 }
+
+/// Apple Maps, Music and Alarms: the phone's own apps, whose state changes
+/// between calls in one turn (pause, play, pause again must all run).
+bool _appleTool(String name) =>
+    name.startsWith('maps.') ||
+    name.startsWith('music.') ||
+    name.startsWith('alarms.');

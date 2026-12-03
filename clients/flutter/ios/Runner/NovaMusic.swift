@@ -90,8 +90,10 @@ import MusicKit
     let player = SystemMusicPlayer.shared
     var row: [String: Any] = [
       "status": "\(player.state.playbackStatus)",
-      "position_s": Int(player.playbackTime.rounded()),
     ]
+    // Nothing queued or stopped: playbackTime can be NaN, which Int() traps on.
+    let time = player.playbackTime
+    if time.isFinite { row["position_s"] = Int(time.rounded()) }
     if let entry = player.queue.currentEntry {
       row["title"] = entry.title
       if let subtitle = entry.subtitle { row["subtitle"] = subtitle }
