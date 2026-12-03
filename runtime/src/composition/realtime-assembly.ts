@@ -535,7 +535,8 @@ export class RealtimeAssembly {
     const memory = this.#personalMemory
     if (!(memory instanceof SubstrateMemoryResource)) return {error: 'memory_unavailable'}
     const result = await memory.space(input)
-    if (!['status', 'invite', 'requests', 'join'].includes(String(input.action)) && result.error === undefined) void this.#spaceLogs?.round()
+    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
+    if (changed && result.error === undefined) void this.#spaceLogs?.round()
     return result
   }
 

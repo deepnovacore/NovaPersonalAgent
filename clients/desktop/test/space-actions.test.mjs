@@ -11,14 +11,14 @@ function actions() {
 
 test('the Devices page actions pass with exactly their own fields, trimmed', async () => {
   const {sent, run} = actions()
-  for (const action of ['status', 'invite', 'requests', 'join_poll', 'sync', 'leave']) await run({action})
+  for (const action of ['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave']) await run({action})
   await run({action: 'admit', device: ' phone1 '})
   await run({action: 'remove', device: 'phone1'})
   await run({action: 'join', invitation: '  nova-invite  '})
   await run({action: 'owner', preference: 'auto'})
   await run({action: 'create', hubUrl: ' https://hub.example/ '})
   await run({action: 'create', hubUrl: 'http://192.168.1.20:8787'})
-  assert.deepEqual(sent.slice(6), [
+  assert.deepEqual(sent.slice(7), [
     {action: 'admit', device: 'phone1'}, {action: 'remove', device: 'phone1'}, {action: 'join', invitation: 'nova-invite'},
     {action: 'owner', preference: 'auto'}, {action: 'create', hubUrl: 'https://hub.example'}, {action: 'create', hubUrl: 'http://192.168.1.20:8787'},
   ])

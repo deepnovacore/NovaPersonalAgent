@@ -159,6 +159,26 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   }
 })
 
+test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), b = fixture(t, 'b')
+  configure(a.store)
+  configure(b.store)
+  await a.store.space({action: 'create', hubUrl})
+  const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+  await b.store.space({action: 'join', invitation})
+  assert.equal((await b.store.space({action: 'join_cancel'})).joining, false)
+  const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string}[]}
+  await a.store.space({action: 'admit', device: requests[0]!.device})
+  assert.deepEqual(await b.store.space({action: 'join_poll'}), {error: 'not_joining'})
+  assert.equal((await b.store.space({action: 'status'})).mode, 'local')
+  // The background owner can only be a member.
+  assert.deepEqual(await a.store.space({action: 'owner', preference: 'stranger'}), {error: 'not_a_member'})
+  assert.equal(((await a.store.space({action: 'owner', preference: requests[0]!.device})).owner as {preference: string}).preference, requests[0]!.device)
+})
+
 test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {
   const f = fixture(t)
   const kept = remember(f.store, 1, 'Drinks oat milk'), purged = remember(f.store, 2, 'Lives near the river')

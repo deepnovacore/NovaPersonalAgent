@@ -2,7 +2,7 @@ const rejected = () => new Error('space action rejected')
 
 // The settings page's Devices view (13 §6, board C). Only the actions the page uses pass, each with exactly its own
 // fields; the memory worker owns the Space and answers every failure as {error: code}.
-const BARE = new Set(['status', 'invite', 'requests', 'join_poll', 'sync', 'leave'])
+const BARE = new Set(['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave'])
 const TEXT = {admit: ['device', 200], remove: ['device', 200], join: ['invitation', 4096], owner: ['preference', 200]}
 
 export function createSpaceActions({request}) {
