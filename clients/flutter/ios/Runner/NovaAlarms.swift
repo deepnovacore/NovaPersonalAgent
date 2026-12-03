@@ -93,10 +93,13 @@ import AlarmKit
     return id
   }
 
-  /// ISO 8601 with an offset, seconds optional: the chat's own time note
-  /// reads 2026-11-29T14:05+08:00.
+  /// ISO 8601 with an offset, seconds (and fractional seconds) optional: the
+  /// chat's own time note reads 2026-11-29T14:05+08:00.
   static func parse(_ text: String) -> Date? {
     if let date = ISO8601DateFormatter().date(from: text) { return date }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: text) { return date }
     let minutes = DateFormatter()
     minutes.locale = Locale(identifier: "en_US_POSIX")
     minutes.dateFormat = "yyyy-MM-dd'T'HH:mmXXXXX"
@@ -104,6 +107,7 @@ import AlarmKit
   }
 
   #if canImport(AlarmKit)
+  @available(iOS 26.0, *)
   struct NovaAlarmMetadata: AlarmMetadata {}
 
   @available(iOS 26.0, *)

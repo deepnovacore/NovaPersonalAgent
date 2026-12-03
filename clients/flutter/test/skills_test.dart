@@ -398,6 +398,15 @@ void main() {
         expect(r['partly_connected'], isNot(contains('connector')));
       });
 
+      test('Amap where this phone has no Apple Maps (Android)', () async {
+        final r = await _readSkill(
+          _connectorRegistry(() => {}, external: ['mcp.amap.maps_weather']),
+          'map',
+        );
+        expect(r['instructions'], isNotNull);
+        expect(r, isNot(contains('partly_connected')));
+      });
+
       test('neither', () async {
         final r = await read(apple: false, amap: false);
         expect(r['reason'], 'needs_connection');
