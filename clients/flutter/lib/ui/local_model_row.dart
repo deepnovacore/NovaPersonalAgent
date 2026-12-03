@@ -14,6 +14,8 @@ import 'nova_notice.dart';
 /// A download size in the reader's units: "1.74 GB", "313 MB".
 String localModelSize(int bytes) => bytes >= 1000000000
     ? '${(bytes / 1000000000).toStringAsFixed(2)} GB'
+    : bytes > 0 && bytes < 500000
+    ? '<1 MB'
     : '${(bytes / 1000000).round()} MB';
 
 /// The chat models a phone with [manager]'s memory can run; the default alone
@@ -165,6 +167,9 @@ class _LocalModelRowState extends State<LocalModelRow> {
   ];
   int get _total =>
       _models.fold(0, (sum, model) => sum + _manager.downloadBytes(model));
+  bool _installedNow(String id) =>
+      _status[id]?.state == LocalModelState.installed;
+
   int get _received => widget.ids.fold(
     0,
     (sum, id) =>
@@ -375,6 +380,12 @@ class _LocalModelRowState extends State<LocalModelRow> {
 
   /// What deleting does for this person, in their terms.
   String _deleteConsequence(LocalModelUsage? usage) {
+    if (!widget.ids.any(_installedNow)) {
+      return t(
+        '删除已下载的部分，以后要用再重新下载。',
+        'Delete the part already downloaded; download it again to use it.',
+      );
+    }
     final uses = usage?.uses ?? const <LocalModelUse>{};
     if (uses.contains(LocalModelUse.conversation) &&
         uses.contains(LocalModelUse.calls)) {
@@ -866,21 +877,24 @@ class _LocalModelRowState extends State<LocalModelRow> {
           (_status[id]?.receivedBytes ?? 0) > 0,
     );
     if (kept > 0 && (!update || partial)) {
-      return NovaTile(
-        surface: Nova.sheetCell,
-        leading: NovaIconTile(icon),
-        title: title,
-        subtitle: Text(
-          t(
-            '已暂停，已保留 ${localModelSize(kept)}',
-            'Paused. ${localModelSize(kept)} kept',
+      return _swipeToDelete(
+        key: key,
+        child: NovaTile(
+          surface: Nova.sheetCell,
+          leading: NovaIconTile(icon),
+          title: title,
+          subtitle: Text(
+            t(
+              '已暂停，已保留 ${localModelSize(kept)}',
+              'Paused. ${localModelSize(kept)} kept',
+            ),
+            style: TextStyle(color: Nova.amber),
           ),
-          style: TextStyle(color: Nova.amber),
-        ),
-        trailing: _pill(
-          t('继续', 'Resume'),
-          _download,
-          key: ValueKey('localModels.$key.resume'),
+          trailing: _pill(
+            t('继续', 'Resume'),
+            _download,
+            key: ValueKey('localModels.$key.resume'),
+          ),
         ),
       );
     }
@@ -907,15 +921,14 @@ class _LocalModelRowState extends State<LocalModelRow> {
   }
 
   /// An installed model on the chat models page: a tap picks it, a swipe
-  /// (or the screen reader's delete action) offers deletion, except for the
-  /// one in use, which another model has to replace first.
+  /// (or the screen reader's delete action) offers deletion. Deleting the one
+  /// in use turns on-device chat off first; the sheet says so.
   Widget _pickable({
     required String key,
     required IconData icon,
     required String title,
     required String summary,
   }) {
-    final deletable = widget.selections != null && !widget.inUse;
     final tile = NovaTile(
       key: ValueKey('localModels.$key.installed'),
       surface: Nova.sheetCell,
@@ -947,18 +960,27 @@ class _LocalModelRowState extends State<LocalModelRow> {
           : null,
       onTap: widget.inUse ? null : widget.onUse,
     );
-    final row = Semantics(
-      selected: widget.inUse,
-      inMutuallyExclusiveGroup: true,
-      customSemanticsActions: deletable
-          ? {
-              CustomSemanticsAction(label: t('删除', 'Delete')): () =>
-                  unawaited(_confirmDelete()),
-            }
-          : null,
-      child: tile,
+    return _swipeToDelete(
+      key: key,
+      child: Semantics(
+        selected: widget.inUse,
+        inMutuallyExclusiveGroup: true,
+        child: tile,
+      ),
     );
-    if (!deletable) return row;
+  }
+
+  /// [child] with a leftward swipe, and the screen reader's delete action,
+  /// that open the delete sheet; without [LocalModelRow.selections], as is.
+  Widget _swipeToDelete({required String key, required Widget child}) {
+    if (widget.selections == null) return child;
+    final row = Semantics(
+      customSemanticsActions: {
+        CustomSemanticsAction(label: t('删除', 'Delete')): () =>
+            unawaited(_confirmDelete()),
+      },
+      child: child,
+    );
     return Dismissible(
       key: ValueKey('localModels.$key.swipe'),
       direction: DismissDirection.endToStart,

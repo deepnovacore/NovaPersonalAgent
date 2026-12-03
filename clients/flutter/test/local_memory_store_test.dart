@@ -28,6 +28,49 @@ void main() {
         userUtterance: 'Remember: $text',
       );
 
+  test('the user adds and corrects memories by hand', () async {
+    final own = await store.addManual('  回复尽量简短  ', kind: 'preference');
+    expect(own.text, '回复尽量简短');
+    expect(own.quote, '回复尽量简短');
+    expect(own.origin, isNull);
+    expect(() => store.addManual('   '), throwsA(isA<LocalMemoryFailure>()));
+    expect(
+      () => store.addManual('x' * 201),
+      throwsA(isA<LocalMemoryFailure>()),
+    );
+
+    var fenced = 0;
+    store.addForgetListener(() => fenced++);
+    final edited = await store.update(own.id, '回复简短，先说结论');
+    expect(edited.id, own.id);
+    expect(edited.createdAt, own.createdAt);
+    expect(edited.quote, '回复尽量简短');
+    expect(store.active.single.text, '回复简短，先说结论');
+    expect(fenced, 1, reason: 'the old wording is revoked');
+    expect(store.recall('尽量'), isEmpty);
+
+    // A corrected observation belongs to the user from now on.
+    final seen = await store.saveObserved(
+      text: '住在杭州',
+      quote: '我在杭州',
+      source: 'msg-1',
+    );
+    final mine = await store.update(seen!.id, '住在杭州西湖区');
+    expect(mine.origin, isNull);
+    expect(mine.source, isNull);
+    expect(await store.retireObserved({'msg-1'}), 0);
+
+    await store.forget(own.id);
+    expect(
+      () => store.update(own.id, 'again'),
+      throwsA(isA<LocalMemoryFailure>()),
+    );
+    expect(
+      LocalMemoryEntry.fromJson(store.active.single.toJson()).text,
+      '住在杭州西湖区',
+    );
+  });
+
   test(
     'save recall forget erase quote and survive atomic file restart',
     () async {
