@@ -18,7 +18,7 @@ class _Platform implements PushPlatform {
   _Platform(this.current);
   Map<String, dynamic>? current;
   final controller = StreamController<Map<String, dynamic>>.broadcast();
-  final done = <bool>[];
+  final done = <(int, bool)>[];
   var asked = 0;
   @override
   Future<Map<String, dynamic>?> token() async {
@@ -29,7 +29,8 @@ class _Platform implements PushPlatform {
   @override
   Stream<Map<String, dynamic>> get events => controller.stream;
   @override
-  Future<void> wakeDone({required bool synced}) async => done.add(synced);
+  Future<void> wakeDone({required int id, required bool synced}) async =>
+      done.add((id, synced));
 }
 
 /// The gateway's side of 12 §2.7, recording each call.
@@ -222,16 +223,16 @@ void main() {
   test('a wakeup runs one sync round and closes the OS window', () async {
     final p = push();
     await p.start();
-    platform.controller.add({'type': 'wake'});
+    platform.controller.add({'type': 'wake', 'id': 1});
     await pumpEventQueue();
     expect(rounds, 1);
-    expect(platform.done, [true]);
+    expect(platform.done, [(1, true)]);
 
     roundFailure = StateError('offline');
-    platform.controller.add({'type': 'wake'});
+    platform.controller.add({'type': 'wake', 'id': 2});
     await pumpEventQueue();
     expect(rounds, 2);
-    expect(platform.done, [true, false]);
+    expect(platform.done, [(1, true), (2, false)]);
 
     // Android's "messages were dropped": a round, no window to close.
     roundFailure = null;
@@ -245,6 +246,38 @@ void main() {
     platform.controller.add({'type': 'wake'});
     await pumpEventQueue();
     expect(rounds, 3);
+  });
+
+  test('only an HTTPS (or loopback) gateway is used', () async {
+    expect(SpacePush.usableGateway('https://push.example.invalid'), isTrue);
+    expect(SpacePush.usableGateway('http://127.0.0.1:8788'), isTrue);
+    expect(SpacePush.usableGateway('http://push.example.invalid'), isFalse);
+    expect(SpacePush.usableGateway('push.example.invalid'), isFalse);
+    await push(gatewayUrl: 'http://push.example.invalid').start();
+    expect(platform.asked, 0);
+    await expectLater(
+      gatewayRequest(
+        'POST',
+        Uri.parse('http://push.example.invalid/v1/registrations'),
+      ),
+      throwsA(isA<PushGatewayFailure>()),
+    );
+  });
+
+  test('a return to the foreground renews once a day is up', () async {
+    final p = push();
+    await p.start();
+    await p.refresh();
+    expect(gateway.calls, ['POST /v1/registrations']);
+    now = now.add(const Duration(days: 1));
+    await p.refresh();
+    expect(gateway.calls, [
+      'POST /v1/registrations',
+      'PUT /v1/registrations/h0',
+    ]);
+    p.stop();
+    await p.refresh();
+    expect(gateway.calls, hasLength(2));
   });
 
   test('forget drops the gateway handle and the local record', () async {

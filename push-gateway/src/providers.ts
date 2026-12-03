@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {connect} from 'node:http2';
+import {connect,type ClientHttp2Session,type ClientHttp2Stream} from 'node:http2';
 import {importPKCS8, SignJWT} from 'jose';
 export type ProviderName = 'apns' | 'fcm';
 export type PushStatus = 'accepted' | 'invalid_token' | 'quota_exceeded' | 'rejected' | 'unknown';
@@ -26,16 +26,29 @@ export class ApnsProvider implements PushProvider {
   return {status:r.status===429?'quota_exceeded':r.status>=500?'unknown':'rejected'};
  }
 }
+/** One HTTP/2 connection per APNs origin, kept open as Apple asks; dropped on error, GOAWAY or idle close. */
+const apnsSessions=new Map<string,ClientHttp2Session>();
+function apnsSession(origin:string):ClientHttp2Session {
+ const open=apnsSessions.get(origin);if(open&&!open.closed&&!open.destroyed)return open;
+ const session=connect(origin);apnsSessions.set(origin,session);
+ const drop=()=>{if(apnsSessions.get(origin)===session)apnsSessions.delete(origin);session.destroy();};
+ session.on('error',drop);session.on('goaway',drop);session.on('close',drop);
+ // An idle connection does not keep the process alive, and is closed after an hour without traffic.
+ session.unref();session.setTimeout(60*60_000,drop);
+ return session;
+}
 export async function apnsHttp2(origin:string,path:string,headers:Record<string,string>,body:string):Promise<{status:number;reason:string}> {
  return new Promise((resolve,reject)=>{
-  const session=connect(origin);let complete=false;
-  const finish=(error?:Error,result?:{status:number;reason:string})=>{if(complete)return;complete=true;session.destroy();if(error)reject(error);else resolve(result!);};
-  session.on('error',()=>finish(new Error('provider_transport_failed')));
-  session.setTimeout(10_000,()=>finish(new Error('provider_timeout')));
-  const req=session.request({':method':'POST',':path':path,...headers});let status=0;let response='';
+  let complete=false;
+  const finish=(error?:Error,result?:{status:number;reason:string})=>{if(complete)return;complete=true;if(error)reject(error);else resolve(result!);};
+  let req:ClientHttp2Stream;
+  try{req=apnsSession(origin).request({':method':'POST',':path':path,...headers});}catch{finish(new Error('provider_transport_failed'));return;}
+  let status=0;let response='';
+  req.setTimeout(10_000,()=>{req.close();finish(new Error('provider_timeout'));});
   req.on('response',h=>{status=Number(h[':status']);});
   req.on('data',(b:Buffer)=>{if(response.length<8192)response+=b.toString();});
   req.on('error',()=>finish(new Error('provider_transport_failed')));
+  req.on('close',()=>finish(new Error('provider_transport_failed')));
   req.on('end',()=>{let reason='';try{reason=(JSON.parse(response) as {reason?:string}).reason??'';}catch{}finish(undefined,{status,reason});});req.end(body);
  });
 }

@@ -42,8 +42,8 @@ abstract interface class PushPlatform {
   /// `token`, `wake` and `syncRequired` events.
   Stream<Map<String, dynamic>> get events;
 
-  /// Ends the OS wake window opened by a `wake` event.
-  Future<void> wakeDone({required bool synced});
+  /// Ends the OS wake window opened by the `wake` event [id].
+  Future<void> wakeDone({required int id, required bool synced});
 }
 
 class NativePushPlatform implements PushPlatform {
@@ -59,8 +59,8 @@ class NativePushPlatform implements PushPlatform {
   @override
   Stream<Map<String, dynamic>> get events => _events;
   @override
-  Future<void> wakeDone({required bool synced}) =>
-      _channel.invokeMethod<void>('wakeDone', {'synced': synced});
+  Future<void> wakeDone({required int id, required bool synced}) =>
+      _channel.invokeMethod<void>('wakeDone', {'id': id, 'synced': synced});
 }
 
 /// Wakeups for one synced Space; one instance while its sync is attached.
@@ -99,15 +99,33 @@ class SpacePush {
   Future<void> _registering = Future.value();
   bool _stopped = false;
 
+  /// HTTPS only, or HTTP on loopback for local development; anything else
+  /// leaves wakeups off rather than sending a token in the clear.
+  static bool usableGateway(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' ||
+            (uri.scheme == 'http' &&
+                ['localhost', '127.0.0.1', '::1'].contains(uri.host)));
+  }
+
   /// Listens for wakeups and registers this device; never throws.
   Future<void> start() async {
-    if (gatewayUrl.isEmpty || _stopped) return;
+    if (!usableGateway(gatewayUrl) || _stopped) return;
+    _events = platform.events.listen(
+      _event,
+      onError: (Object _) {},
+      cancelOnError: false,
+    );
+    await refresh();
+  }
+
+  /// Registers or renews with the current token: on start and on every
+  /// return to the foreground (renewal itself is at most daily). Never throws.
+  Future<void> refresh() async {
+    if (_events == null || _stopped) return;
     try {
-      _events = platform.events.listen(
-        _event,
-        onError: (Object _) {},
-        cancelOnError: false,
-      );
       final token = await platform.token();
       if (token != null) await register(token);
     } on MissingPluginException {
@@ -128,13 +146,14 @@ class SpacePush {
       case 'token':
         unawaited(register(event));
       case 'wake':
-        unawaited(_wake(done: true));
+        unawaited(_wake(id: event['id'] as int?));
       case 'syncRequired':
-        unawaited(_wake(done: false));
+        unawaited(_wake(id: null));
     }
   }
 
-  Future<void> _wake({required bool done}) async {
+  /// One round; [id] names the OS window to close (none for `syncRequired`).
+  Future<void> _wake({required int? id}) async {
     var synced = false;
     try {
       await onWake();
@@ -142,9 +161,9 @@ class SpacePush {
     } catch (_) {
       /* The next open syncs anyway. */
     }
-    if (!done) return;
+    if (id == null) return;
     try {
-      await platform.wakeDone(synced: synced);
+      await platform.wakeDone(id: id, synced: synced);
     } catch (_) {
       /* The native side ends the window on its own timeout. */
     }
@@ -249,6 +268,7 @@ Future<Map<String, dynamic>> gatewayRequest(
   String? token,
   Map<String, dynamic>? body,
 }) async {
+  if (!SpacePush.usableGateway('$url')) throw const PushGatewayFailure(0);
   final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   try {
     final req = await http.openUrl(method, url);

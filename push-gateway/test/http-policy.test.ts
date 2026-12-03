@@ -20,3 +20,11 @@ test('registration limits precede body work and are isolated behind trusted prox
  assert.throws(()=>guard.check(request('127.0.0.1','192.0.2.1'),response()),/registration_rate_limit/);
  now+=60_000;const next=response();guard.check(request('127.0.0.1','192.0.2.2'),next);next.emit('finish');
 });
+test('a hub\'s wakes are not limited per source, only globally',()=>{
+ const guard=new GatewayHttpGuard({requestsPerMinute:1,maxConcurrentPerSource:1,maxConcurrent:3});
+ const open=[0,1,2].map(()=>{const r=response();guard.check(request('192.0.2.9',undefined,'/v1/wake'),r);return r});
+ assert.throws(()=>guard.check(request('192.0.2.9',undefined,'/v1/wake'),response()),/concurrency_limit/);
+ for(const r of open)r.emit('close');
+ guard.check(request('192.0.2.9',undefined,'/v1/registrations'),response());
+ assert.throws(()=>guard.check(request('192.0.2.9',undefined,'/v1/registrations'),response()),/request_limit/);
+});

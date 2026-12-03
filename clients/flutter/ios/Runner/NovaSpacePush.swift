@@ -10,6 +10,8 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
   private var method: FlutterMethodChannel?
   /// The open background window of a "new data" wakeup (12-hub-spec §2.7).
   private var wakeCompletion: ((UIBackgroundFetchResult) -> Void)?
+  /// Which wakeup the open window belongs to: a late answer or timer for an earlier one never closes it.
+  private var wakeID = 0
   private var stream: FlutterEventChannel?
   func install(_ messenger: FlutterBinaryMessenger) {
     method = FlutterMethodChannel(name: "nova/space_push", binaryMessenger: messenger)
@@ -29,7 +31,8 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
         do { if let key = args["notificationKey"] as? String { try NovaPushCrypto.save(handle: handle, encoded: key) }; reply(nil) }
         catch { reply(FlutterError(code: "push_key_unavailable", message: nil, details: nil)) }
       case "wakeDone":
-        self.finishWake(args["synced"] as? Bool == true ? .newData : .failed); reply(nil)
+        if let id = args["id"] as? Int, id == self.wakeID { self.finishWake(args["synced"] as? Bool == true ? .newData : .failed) }
+        reply(nil)
       case "removeSpace":
         if let handle = args["handle"] as? String { NovaPushCrypto.remove(handle: handle) }; reply(nil)
       default: reply(FlutterMethodNotImplemented)
@@ -54,10 +57,14 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
   func wake(_ completion: @escaping (UIBackgroundFetchResult) -> Void) {
     guard events != nil else { completion(.noData); return }
     finishWake(.noData)
+    wakeID += 1
+    let id = wakeID
     wakeCompletion = completion
-    emit(["type": "wake"])
+    emit(["type": "wake", "id": id])
     // iOS allows about 30 seconds.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in self?.finishWake(.failed) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+      if let self, self.wakeID == id { self.finishWake(.failed) }
+    }
   }
   private func finishWake(_ result: UIBackgroundFetchResult) {
     let done = wakeCompletion; wakeCompletion = nil; done?(result)

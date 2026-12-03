@@ -43,6 +43,12 @@ export class GatewayHttpGuard {
   const now=(this.options.now??Date.now)();
   if(now-this.global.start>=60_000)this.global={start:now,count:0};
   if(++this.global.count>(this.options.globalRequestsPerMinute??20_000))throw new GatewayHttpError(429,'request_limit');
+  // A hub sends every wake of all its Spaces from one address: wakes are bounded by their credentials' daily quotas
+  // and the global limits, never by the per-source ones (12-hub-spec §2.7).
+  if(req.method==='POST'&&req.url==='/v1/wake'){
+   if(this.active>=(this.options.maxConcurrent??256))throw new GatewayHttpError(429,'concurrency_limit');
+   this.active++;let done=false;const finish=()=>{if(!done){done=true;this.active--;}};res.once('close',finish);res.once('finish',finish);return;
+  }
   const source=gatewaySource(req,this.trusted);
   if(now-this.lastSweep>=60_000){for(const [key,row] of this.sources)if(row.active===0&&now-row.start>=60_000)this.sources.delete(key);this.lastSweep=now;}
   let row=this.sources.get(source);

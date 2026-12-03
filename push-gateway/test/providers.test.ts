@@ -48,3 +48,16 @@ test('FCM never revokes a token on a bare HTTP 400',async()=>{
  const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async input=>String(input).includes('oauth2')?new Response(JSON.stringify({access_token:'a'})):new Response('{}',{status:400}));
  assert.equal((await p.send(message)).status,'rejected');
 });
+test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
+ const {createServer}=await import('node:http2');const {apnsHttp2}=await import('../src/providers.js');
+ let sessions=0;const server=createServer();server.on('session',()=>sessions++);
+ server.on('stream',(stream,headers)=>{stream.respond({':status':headers[':path']==='/3/device/bad'?410:200});stream.end(headers[':path']==='/3/device/bad'?'{"reason":"Unregistered"}':'');});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
+ try{
+  assert.deepEqual(await apnsHttp2(origin,'/3/device/a',{},'{}'),{status:200,reason:''});
+  assert.deepEqual(await apnsHttp2(origin,'/3/device/bad',{},'{}'),{status:410,reason:'Unregistered'});
+  await Promise.all([1,2,3].map(()=>apnsHttp2(origin,'/3/device/a',{},'{}')));
+  assert.equal(sessions,1);
+ }finally{server.close();}
+});

@@ -52,8 +52,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                         reply.success(null)
                     } catch (_: Exception) { reply.error("push_key_unavailable", null, null) }
                 }
-                // Android has no wake window to close.
-                "wakeDone" -> reply.success(null)
+                "wakeDone" -> { (args["id"] as? Number)?.let { finishWake(it.toInt()) }; reply.success(null) }
                 "removeSpace" -> { (args["handle"] as? String)?.let { NovaPushCrypto.remove(app, it) }; reply.success(null) }
                 else -> reply.notImplemented()
             }
@@ -79,7 +78,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
     fun close() { permissionReply?.error("activity_closed", null, null); permissionReply = null; sink = null }
     companion object {
         private const val permissionCode = 7430
-        private var sink: EventChannel.EventSink? = null
+        @Volatile private var sink: EventChannel.EventSink? = null
         private val pending = mutableListOf<Map<String, String>>()
         private val main = Handler(Looper.getMainLooper())
         private var initialized = false
@@ -95,6 +94,23 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                     .setApiKey(BuildConfig.NOVA_FCM_API_KEY).setProjectId(BuildConfig.NOVA_FCM_PROJECT_ID).setGcmSenderId(BuildConfig.NOVA_FCM_SENDER_ID).build()) } catch (_: Exception) { }
             }
         }
+        private var wakeID = 0
+        private var wakeLatch: java.util.concurrent.CountDownLatch? = null
+        /** Called on FCM's worker thread: blocks, keeping the process awake, until Dart answers
+         * `wakeDone` for this wakeup or about 20 seconds pass. */
+        fun wake() {
+            val latch: java.util.concurrent.CountDownLatch
+            val id: Int
+            synchronized(this) {
+                if (sink == null) return
+                wakeLatch?.countDown()
+                wakeID += 1; id = wakeID
+                latch = java.util.concurrent.CountDownLatch(1); wakeLatch = latch
+            }
+            main.post { sink?.success(mapOf("type" to "wake", "id" to id)) ?: finishWake(id) }
+            latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        @Synchronized fun finishWake(id: Int) { if (id == wakeID) { wakeLatch?.countDown(); wakeLatch = null } }
         fun emit(event: Map<String, String>) { main.post { val current = sink; if (current != null) current.success(event) else synchronized(pending) { pending.add(event); if (pending.size > 32) pending.removeAt(0) } } }
         fun token(context: Context, provider: String, token: String) {
             context.getSharedPreferences("nova_push", Context.MODE_PRIVATE).edit().putString("${provider}_token", token).apply()

@@ -22,7 +22,7 @@ export class PushWake {
   private readonly gateway: URL;
   private readonly intervalMs: number;
   private readonly request: typeof fetch;
-  private readonly windows = new Map<string, {timer: ReturnType<typeof setTimeout>; pending: boolean}>();
+  private readonly windows = new Map<string, {timer: ReturnType<typeof setTimeout>; pending: boolean; retry: boolean}>();
   private readonly inFlight = new Set<Promise<void>>();
   private closed = false;
 
@@ -52,6 +52,15 @@ export class PushWake {
     this.db.prepare('DELETE FROM push_targets WHERE space=? AND device=?').run(p.space, p.device);
   }
 
+  /** After a chain change: devices no longer members lose their targets now, not at the next wake. */
+  prune(space: string): void {
+    try {
+      for (const row of this.db.prepare('SELECT device FROM push_targets WHERE space=?').all(space)) {
+        if (!this.isMember(space, String(row.device))) this.db.prepare('DELETE FROM push_targets WHERE space=? AND device=?').run(space, String(row.device));
+      }
+    } catch {/* The next wake drops them anyway. */}
+  }
+
   /** After a new entry from [p]: wake every other member with a target. Never throws. */
   logAppended(p: RelayPrincipal): void {
     try {
@@ -77,8 +86,8 @@ export class PushWake {
   private schedule(space: string, device: string): void {
     const key = `${space}\0${device}`;
     const window = this.windows.get(key);
-    if (window) {window.pending = true;return;}
-    this.send(space, device);
+    if (window) {window.pending = true;window.retry = false;return;}
+    this.send(space, device, false);
     this.open(key, space, device);
   }
 
@@ -87,37 +96,50 @@ export class PushWake {
       const window = this.windows.get(key);
       this.windows.delete(key);
       if (window?.pending && !this.closed) {
-        this.send(space, device);
+        this.send(space, device, window.retry);
         this.open(key, space, device);
       }
     }, this.intervalMs);
     timer.unref();
-    this.windows.set(key, {timer, pending: false});
+    this.windows.set(key, {timer, pending: false, retry: false});
   }
 
-  private send(space: string, device: string): void {
-    const work = this.wake(space, device).catch(() => {});
+  /** A wake that could not be delivered (network, gateway 5xx or 429) is tried once more at the window's end. */
+  private send(space: string, device: string, retry: boolean): void {
+    const work = this.wake(space, device).then(delivered => {
+      const window = this.windows.get(`${space}\0${device}`);
+      if (!delivered && !retry && window && !window.pending) {window.pending = true;window.retry = true;}
+    });
     this.inFlight.add(work);
     void work.finally(() => this.inFlight.delete(work));
   }
 
-  private async wake(space: string, device: string): Promise<void> {
-    if (this.closed) return;
+  /** False only when trying again could help. */
+  private async wake(space: string, device: string): Promise<boolean> {
+    if (this.closed) return true;
     const row = this.db.prepare('SELECT handle,credential FROM push_targets WHERE space=? AND device=?').get(space, device);
-    if (!row) return;
+    if (!row) return true;
     const handle = String(row.handle);
     // A removed device is never woken again; its target goes with it.
-    if (!this.isMember(space, device)) {this.forget(space, device, handle);return;}
-    const response = await this.request(new URL('/v1/wake', this.gateway), {
+    if (!this.isMember(space, device)) {this.forget(space, device, handle);return true;}
+    let response: Response;
+    try {
+      response = await this.request(new URL('/v1/wake', this.gateway), {
       method: 'POST',
       headers: {'content-type': 'application/json', authorization: `Bearer ${String(row.credential)}`},
       body: JSON.stringify({handle}),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
-    });
+      });
+    } catch {return false;}
     // An expired or revoked handle, or a dead token: the device registers again when it next opens.
-    if (response.status === 401) {this.forget(space, device, handle);return;}
-    if (response.ok && ((await response.json()) as {status?: unknown}).status === 'invalid_token') this.forget(space, device, handle);
+    if (response.status === 401) {this.forget(space, device, handle);return true;}
+    if (response.status === 429 || response.status >= 500) return false;
+    try {
+      const status = ((await response.json()) as {status?: unknown}).status;
+      if (status === 'invalid_token') this.forget(space, device, handle);
+      return status !== 'unknown';
+    } catch {return false;}
   }
 
   /** Only the target that failed: the device may have registered a new one meanwhile. */

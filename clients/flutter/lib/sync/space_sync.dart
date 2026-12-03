@@ -610,6 +610,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   void foreground(bool value) {
     _foreground = value;
     if (value && _attached != null) unawaited(syncLedger(_attached!));
+    if (value) unawaited(_push?.refresh());
   }
 
   void _written() {

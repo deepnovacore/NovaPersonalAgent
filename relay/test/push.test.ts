@@ -98,10 +98,44 @@ test('a failing gateway changes nothing; targets are validated; unregister stops
     f.push.register(principal('b'), target('B'));
     f.push.logAppended(principal('a'));
     assert.deepEqual(await f.sent(), [target('B').handle]);
+    // Undelivered: tried once more at the window's end, then left to the next open.
     await pause(5);
+    assert.deepEqual(await f.sent(), [target('B').handle]);
+    await pause(5);
+    assert.deepEqual(await f.sent(), []);
     f.push.unregister(principal('b'));
     f.push.logAppended(principal('a'));
     assert.deepEqual(await f.sent(), []);
+  } finally {f.push.close();}
+});
+
+test('a gateway 5xx is retried once; quota exhaustion is not', async () => {
+  const replies = [Response.json({}, {status: 503}), Response.json({status: 'accepted'}), Response.json({status: 'quota_exceeded'})];
+  const f = fixture(() => replies.shift()!, 1);
+  try {
+    f.push.register(principal('b'), target('B'));
+    f.push.logAppended(principal('a'));
+    await f.sent();
+    await pause(5);
+    assert.deepEqual(await f.sent(), [target('B').handle]);
+    await pause(5);
+    f.push.logAppended(principal('a'));
+    assert.deepEqual(await f.sent(), [target('B').handle]);
+    await pause(5);
+    assert.deepEqual(await f.sent(), []);
+  } finally {f.push.close();}
+});
+
+test('prune drops the targets of devices no longer in the chain', async () => {
+  const f = fixture(undefined, 1);
+  try {
+    f.push.register(principal('b'), target('B'));
+    f.push.register(principal('c'), target('C'));
+    f.members.delete('b');
+    f.push.prune('space-1');
+    f.members.add('b');
+    f.push.logAppended(principal('a'));
+    assert.deepEqual(await f.sent(), [target('C').handle]);
   } finally {f.push.close();}
 });
 

@@ -177,7 +177,7 @@ export class RelayServer {
         this.rate(req,true);
         const body = await this.body(req);
         if (route === 'POST /v1/chain/spaces') result = this.security.createChainSpace(String(body.record ?? ''),String(req.headers['x-relay-bootstrap-token'] ?? ''));
-        else if (route === 'POST /v1/chain') result = this.security.appendChain(String(body.record ?? ''));
+        else if (route === 'POST /v1/chain') {result = this.security.appendChain(String(body.record ?? ''));this.push?.prune((result as {space:string}).space);}
         else if (route === 'POST /v1/chain/requests') result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
         else if (route === 'POST /v1/auth/challenge') result = this.security.beginLogin(String(body.space ?? ''),String(body.device ?? ''));
         else result = this.security.completeLogin(body as unknown as Parameters<SecurityStore['completeLogin']>[0]);
