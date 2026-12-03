@@ -1,3 +1,4 @@
+import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
 import '../persona/persona.dart' show named;
@@ -1728,14 +1729,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     widget.language,
   );
 
-  /// Older redacted memory/profile receipts kept only `state`. Only calls
-  /// that ran leave a receipt, so an unreadable one still counts as done.
-  static String _receiptStatus(Object? state) => switch (state) {
-    'completed' || 'ok' || 'committed' || 'redacted' => 'completed',
-    'rejected' => 'rejected',
-    _ => '',
-  };
-
   /// A tool result as a timeline step, plus the page or artifact it saved.
   ({ToolStep step, ReplyFile? file, String? taskId}) _toolResult(
     Map message, {
@@ -1746,7 +1739,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     Map? stepData;
     try {
       final result = jsonDecode(message['content'] as String) as Map;
-      status = result['status'] as String? ?? _receiptStatus(result['state']);
+      status = result['status'] as String? ?? receiptStatus(result['state']);
       final data = result['data'];
       // Blocked or refused calls carry their reason beside the status.
       stepData = data is Map ? data : result;

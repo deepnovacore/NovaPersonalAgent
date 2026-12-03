@@ -131,6 +131,27 @@ void main() {
       },
     );
 
+    test('refuses own pages where the host cannot open them', () {
+      const noOwn = BrowserPolicy(ownPages: false);
+      for (final url in [
+        'nova-file:///workspace/index.html',
+        'http://localhost:8080/',
+        'http://127.0.0.1:8000/',
+      ]) {
+        final decision = noOwn.navigation(Uri.parse(url), BrowserTaskContext());
+        expect(decision.verdict, BrowserVerdict.refuse, reason: url);
+      }
+      expect(
+        noOwn
+            .navigation(
+              Uri.parse('https://example.com/'),
+              BrowserTaskContext()..noteUserText('https://example.com/'),
+            )
+            .verdict,
+        BrowserVerdict.allow,
+      );
+    });
+
     test('allows public http and https, including literal addresses', () {
       for (final url in [
         'https://example.com/',

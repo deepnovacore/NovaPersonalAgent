@@ -98,7 +98,12 @@ class BrowserTaskContext {
 /// user or are refused (docs/browser-tools.md, section 3). They reduce
 /// accidental and injected actions; they are not a security boundary.
 class BrowserPolicy {
-  const BrowserPolicy();
+  /// [ownPages] is true where the host can open the agent's own pages (workspace files and
+  /// servers on this device); elsewhere those addresses are refused like the rest of the
+  /// local network.
+  const BrowserPolicy({this.ownPages = true});
+
+  final bool ownPages;
 
   // Common public suffixes of two labels; everything else counts as one.
   static const _suffixes = {
@@ -230,8 +235,8 @@ class BrowserPolicy {
             RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host));
   }
 
-  static bool _unsafe(Uri uri) {
-    if (own(uri)) return false;
+  bool _unsafe(Uri uri) {
+    if (ownPages && own(uri)) return false;
     if (uri.scheme != 'http' && uri.scheme != 'https') return true;
     var host = uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
     while (host.endsWith('.')) {
@@ -283,7 +288,7 @@ class BrowserPolicy {
         _clip(target.host),
       );
     }
-    if (own(target)) return BrowserDecision.allowed;
+    if (ownPages && own(target)) return BrowserDecision.allowed;
     // The exact address the user gave or a page linked to needs no asking.
     if (context._knowsUrl(normalize(target.toString()))) {
       return BrowserDecision.allowed;

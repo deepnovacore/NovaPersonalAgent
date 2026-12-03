@@ -79,3 +79,13 @@ void redactMemoryToolHistory(List messages) {
     message.remove('_nova_response_items');
   }
 }
+
+/// The step status of a redacted receipt that kept only `state`. A receipt whose original
+/// outcome was lost (`redacted`, written for results that were neither committed nor ok,
+/// failures included) is `unrecorded`, never assumed to have completed.
+String receiptStatus(Object? state) => switch (state) {
+  'completed' || 'ok' || 'committed' => 'completed',
+  'rejected' => 'rejected',
+  'redacted' => 'unrecorded',
+  _ => '',
+};

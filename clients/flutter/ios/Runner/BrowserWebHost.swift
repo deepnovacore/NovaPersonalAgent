@@ -143,13 +143,15 @@ import WebKit
       guard let text = args["url"] as? String, let url = Self.webURL(text, loopback: loopback) else { reply(Self.fail("invalid_argument")); return }
       guard let web else { reply(Self.fail("not_open")); return }
       guard pending == nil else { reply(Self.fail("busy")); return }
-      if let root = args["workspace_root"] as? String, !root.isEmpty { workspaceRoot = URL(fileURLWithPath: root, isDirectory: true) }
+      let root = args["workspace_root"] as? String
       // Websites reach this device only once the rules that stop them are in place.
       Self.withLoopbackRules { [weak self] rules in
         guard let self, self.web === web else { reply(Self.fail("not_open")); return }
         guard let rules else { reply(Self.fail("unavailable", "loopback_rules")); return }
         if !self.rulesInstalled { web.configuration.userContentController.add(rules); self.rulesInstalled = true }
         guard self.pending == nil else { reply(Self.fail("busy")); return }
+        // Set or cleared on every navigate: a session without a workspace serves none.
+        self.workspaceRoot = root.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         self.requested = url
         self.gone = false
         self.place()
@@ -261,6 +263,8 @@ import WebKit
 
   private func close() {
     finishPending(error: "closed")
+    workspaceRoot = nil
+    requested = nil
     guard let web else { return }
     web.stopLoading()
     web.navigationDelegate = nil
@@ -452,12 +456,22 @@ import WebKit
       // Only web schemes load at top level; nothing is ever handed to the OS. Redirects come
       // through here too, so no frame is sent to this device or the local network.
       let url = action.request.url
-      if Self.own(url, loopback: loopback) {
+      if action.targetFrame?.isMainFrame == false, scheme == WorkspaceSchemeHandler.scheme || (url.map { !Self.own($0, loopback: false) && Self.own($0, loopback: true) } ?? false) {
+        // No frame inside a page loads the workspace or this device, whoever embeds it.
+        decisionHandler(.cancel)
+      } else if Self.own(url, loopback: loopback) {
         // Only the agent, or a page of Nova's own, opens Nova's own pages; a website
         // never reaches them by a link or a redirect.
-        let from = action.targetFrame?.isMainFrame ?? true ? webView.url : action.request.mainDocumentURL
-        let ok = url == requested || Self.own(from, loopback: loopback)
-        if url == requested { requested = nil }
+        // A frame inside a page is judged by the document that started the load, not by
+        // the top page it happens to sit in.
+        // Authority comes from the document that started the navigation, whichever frame it
+        // targets; a public iframe in a workspace page cannot borrow the page's. Only the
+        // load the agent's tool issued is allowed by address, and only into the main frame.
+        let from = action.sourceFrame.request.url
+        // A nil target frame is a new window, never the main frame.
+        let issued = url == requested && action.targetFrame?.isMainFrame == true
+        let ok = issued || Self.own(from, loopback: loopback)
+        if issued { requested = nil }
         decisionHandler(ok ? .allow : .cancel)
       } else if scheme == "http" || scheme == "https" {
         decisionHandler(Self.localHost(url?.host, loopback: false) ? .cancel : .allow)
@@ -500,7 +514,7 @@ import WebKit
     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
     MainActor.assumeIsolated {
       if let url = action.request.url, Self.webURL(url.absoluteString, loopback: loopback) != nil,
-        !Self.own(url, loopback: loopback) || Self.own(webView.url, loopback: loopback) {
+        !Self.own(url, loopback: loopback) || (Self.own(webView.url, loopback: loopback) && Self.own(action.sourceFrame.request.url, loopback: loopback)) {
         webView.load(action.request)
       }
       return nil
@@ -702,6 +716,15 @@ private final class BrowserViewFactory: NSObject, FlutterPlatformViewFactory {
 }
 
 extension BrowserWebHost {
+  /// Top URLs whose own loads may reach this device: http(s), no userinfo, the host is
+  /// loopback exactly, then an optional port and the end of the authority. Anchored so
+  /// `https://localhost:x@evil.com/` (colon inside userinfo) cannot match.
+  static let loopbackExemptions: [String] = {
+    let hosts = [#"localhost\.?"#, #"[a-z0-9.-]+\.localhost\.?"#, #"127\.[0-9]+\.[0-9]+\.[0-9]+\.?"#, #"\[::1\]"#]
+    let ends = [#"[/?#]"#, "$", #":[0-9]+[/?#]"#, #":[0-9]+$"#]
+    return hosts.flatMap { host in ends.map { "^https?://\(host)\($0)" } }
+  }()
+
   /// Websites never reach a server on this device: requests to it are blocked unless the
   /// top page is itself one of Nova's own. (Navigations are judged in decidePolicyFor.)
   private static var loopbackRules: WKContentRuleList?
@@ -713,18 +736,34 @@ extension BrowserWebHost {
     if let rules = loopbackRules { use(rules); return }
     if loopbackWaiting != nil { loopbackWaiting!.append(use); return }
     loopbackWaiting = [use]
-    // WebKit's rule regexes have no alternation, so each spelling is its own pattern.
+    // WebKit's rule regexes have no alternation, so each spelling is its own pattern. These
+    // block wide (any userinfo before a loopback host still blocks).
     let hosts = [
       #"^[a-z]+://localhost\.?[:/?#]"#,
       #"^[a-z]+://[^/?#]*[.@]localhost\.?[:/?#]"#,
       #"^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+\.?[:/?#]"#,
       #"^[a-z]+://[^/?#]*@127\.[0-9]+\.[0-9]+\.[0-9]+\.?[:/?#]"#,
       #"^[a-z]+://[^/?#]*\[::1\]"#,
+      // Every spelling of ::1 and ::, and any IPv4-mapped address ([::ffff:127.0.0.1],
+      // [::ffff:7f00:1], [0:0:0:0:0:ffff:7f00:1]); and 0.0.0.0.
+      #"^[a-z]+://[^/?#]*\[[0:]*1?\]"#,
+      #"^[a-z]+://[^/?#]*\[[0-9a-f:]*:ffff:"#,
+      #"^[a-z]+://0\.0\.0\.0\.?[:/?#]"#,
+      #"^[a-z]+://[^/?#]*@0\.0\.0\.0\.?[:/?#]"#,
     ]
-    let unless = hosts + ["^nova-file:"]
-    let rules = hosts.map { ["trigger": ["url-filter": $0, "unless-top-url": unless], "action": ["type": "block"]] }
+    let unless = loopbackExemptions + ["^nova-file:"]
+    // nova-file requests carry no frame to the scheme handler, so no child frame may load
+    // them at all: a public iframe cannot read the workspace. This also stops a workspace
+    // page's own iframes from loading nova-file; its main-frame subresources still load.
+    let workspaceRule: [String: Any] = ["trigger": ["url-filter": "^nova-file:", "load-context": ["child-frame"]], "action": ["type": "block"]]
+    // The top page's exemption covers its own loads only: anything a frame inside it asks for
+    // is blocked, so a public iframe in a workspace page cannot reach this device.
+    let rules = hosts.flatMap { host -> [[String: Any]] in [
+      ["trigger": ["url-filter": host, "unless-top-url": unless, "load-context": ["top-frame"]], "action": ["type": "block"]],
+      ["trigger": ["url-filter": host, "load-context": ["child-frame"]], "action": ["type": "block"]],
+    ] } + [workspaceRule]
     let json = (try? JSONSerialization.data(withJSONObject: rules)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "nova-browser-loopback-v2", encodedContentRuleList: json) { list, _ in
+    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "nova-browser-loopback-v5", encodedContentRuleList: json) { list, _ in
       MainActor.assumeIsolated {
         let waiting = loopbackWaiting ?? []
         loopbackWaiting = nil
@@ -747,8 +786,23 @@ final class WorkspaceSchemeHandler: NSObject, WKURLSchemeHandler {
   static func guestPath(_ url: URL) -> [String]? {
     guard url.scheme?.lowercased() == scheme, (url.host ?? "").isEmpty, url.user == nil, url.query == nil else { return nil }
     let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-    guard parts.first == "workspace", !parts.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
+    guard parts.first == "workspace", parts.allSatisfy(validComponent) else { return nil }
     return Array(parts.dropFirst())
+  }
+
+  /// A component is a filesystem name: non-empty, not a dot segment, and free of `/` and NUL.
+  /// Foundation decodes `%00`, and openat would read the name only up to the NUL.
+  static func validComponent(_ name: String) -> Bool {
+    !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(where: { $0 == 0 || $0 == 0x2f })
+  }
+
+  /// The same directory URL with exactly one trailing slash on its encoded path, or nil when
+  /// it already has one. (`URL.path` drops the slash, so it cannot be asked.)
+  static func slashed(_ url: URL) -> URL? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      !components.percentEncodedPath.hasSuffix("/") else { return nil }
+    components.percentEncodedPath += "/"
+    return components.url
   }
 
   func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -758,33 +812,84 @@ final class WorkspaceSchemeHandler: NSObject, WKURLSchemeHandler {
       let base = root()?.resolvingSymlinksInPath().standardizedFileURL else {
       return task.didFailWithError(URLError(.fileDoesNotExist))
     }
-    var file = parts.reduce(base) { $0.appendingPathComponent($1) }.resolvingSymlinksInPath().standardizedFileURL
-    var directory: ObjCBool = false
-    if FileManager.default.fileExists(atPath: file.path, isDirectory: &directory), directory.boolValue {
-      file = file.appendingPathComponent("index.html").resolvingSymlinksInPath().standardizedFileURL
-    }
-    // A link inside the workspace must not lead out of it.
-    guard file.path == base.path || file.path.hasPrefix(base.path + "/"),
-      let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= Self.maxBytes,
-      let data = Self.read(file) else {
+    // Walk from the workspace root one component at a time through held descriptors, never
+    // following a link, so a path component swapped after the check cannot lead out of it.
+    guard let opened = Self.open(base: base, parts: parts) else {
       let missing = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
       task.didReceive(missing); task.didReceive(Data("Not found".utf8)); task.didFinish(); return
     }
-    let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    if opened.directory, let target = Self.slashed(url) {
+      // Relative assets of site/index.html must resolve against site/, so move the document
+      // to the slashed address before rendering it.
+      close(opened.fd)
+      let attribute = target.absoluteString.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "'", with: "&#39;")
+      let page = "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=\"0;url=\(attribute)\">"
+      let data = Data(page.utf8)
+      let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "text/html; charset=utf-8", "Content-Length": String(data.count), "Cache-Control": "no-store"])!
+      task.didReceive(response); task.didReceive(data); task.didFinish(); return
+    }
+    guard let data = Self.read(opened.fd) else {
+      let missing = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+      task.didReceive(missing); task.didReceive(Data("Not found".utf8)); task.didFinish(); return
+    }
+    let type = UTType(filenameExtension: (opened.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     let mime = type.hasPrefix("text/") || type == "application/javascript" ? "\(type); charset=utf-8" : type
     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
       headerFields: ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store"])!
     task.didReceive(response); task.didReceive(data); task.didFinish()
   }
 
-  /// Reads a regular file without following a symlink in its last component.
-  private static func read(_ file: URL) -> Data? {
-    let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-    guard fd >= 0 else { return nil }
-    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+  /// Opens `parts` below `base` with openat and O_NOFOLLOW at every step. O_NONBLOCK keeps a
+  /// FIFO without a writer from hanging the open. Returns the descriptor of a regular file
+  /// (a directory resolves to its index.html, reported with `directory`), or nil.
+  private static func open(base: URL, parts: [String]) -> (fd: Int32, directory: Bool, name: String)? {
+    guard parts.allSatisfy(validComponent) else { return nil }
+    var dir = Darwin.open(base.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard dir >= 0 else { return nil }
+    let flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+    for part in parts.dropLast() {
+      let next = openat(dir, part, flags | O_DIRECTORY)
+      close(dir)
+      guard next >= 0 else { return nil }
+      dir = next
+    }
+    guard let last = parts.last else {
+      // The workspace root itself.
+      let index = openat(dir, "index.html", flags); close(dir)
+      return index >= 0 ? (index, true, "index.html") : nil
+    }
+    let fd = openat(dir, last, flags)
+    guard fd >= 0 else { close(dir); return nil }
+    var info = stat()
+    guard fstat(fd, &info) == 0 else { close(fd); close(dir); return nil }
+    if (info.st_mode & S_IFMT) == S_IFDIR {
+      close(dir)
+      let index = openat(fd, "index.html", flags); close(fd)
+      return index >= 0 ? (index, true, "index.html") : nil
+    }
+    close(dir)
+    if (info.st_mode & S_IFMT) == S_IFREG { return (fd, false, last) }
+    close(fd)
+    return nil
+  }
+
+  /// Reads an opened regular file in chunks, failing once it passes maxBytes (a file that
+  /// grows while being read cannot exceed the limit); closes the descriptor.
+  private static func read(_ fd: Int32) -> Data? {
+    defer { close(fd) }
     var info = stat()
     guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) <= maxBytes else { return nil }
-    return try? handle.readToEnd() ?? Data()
+    var data = Data()
+    var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+    while true {
+      let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+      if n < 0 { if errno == EINTR || errno == EAGAIN { continue }; return nil }
+      if n == 0 { return data }
+      if n > maxBytes - data.count { return nil }
+      data.append(contentsOf: chunk[0..<n])
+    }
   }
 
   func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}

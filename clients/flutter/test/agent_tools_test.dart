@@ -1148,4 +1148,33 @@ void main() {
       );
     },
   );
+
+  test(
+    'browser tool description only offers own pages where the host opens them',
+    () {
+      String describe({required bool ownPages}) {
+        final registry = ToolRegistry(
+          snapshot: emptyLife,
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          spaceMode: SpaceMode.standalone,
+          browser: (_, _, _, _) async => {},
+          browserOwnPages: ownPages,
+        );
+        final navigate = registry.definitions.firstWhere(
+          (d) => d.name == 'browser.navigate',
+        );
+        return (navigate.wire['function'] as Map)['description'] as String;
+      }
+
+      final ios = describe(ownPages: true);
+      expect(ios, contains('nova-file:///workspace'));
+      expect(ios, contains('localhost'));
+      final android = describe(ownPages: false);
+      expect(android, isNot(contains('nova-file')));
+      expect(android, isNot(contains('localhost')));
+      expect(android, contains('public websites only'));
+    },
+  );
 }
