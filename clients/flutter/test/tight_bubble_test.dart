@@ -70,6 +70,7 @@ void main() {
       '| a | b |',
       '> 引用',
       '打开 nova-file:///workspace/index.html',
+      '导航 amapuri://route/plan/?dname=西湖',
       '    indented code',
       '**未配对的加粗',
     ]) {
@@ -80,5 +81,19 @@ void main() {
   test('bold and headings are measured as rendered', () {
     expect(width('## 标题'), 2 * 16 + 2);
     expect(width('**重点**内容'), isNotNull);
+  });
+
+  test('text shown as written is measured as written', () {
+    double? literal(String text) => tightReplyWidth(
+      text,
+      style: style,
+      scaler: TextScaler.noScaling,
+      maxWidth: 320,
+      literal: true,
+    );
+    expect(literal('## 标题'), 5 * 16 + 2);
+    expect(literal('**重点**'), 6 * 16 + 2);
+    // Nothing is rendered as markdown, so nothing keeps the full width.
+    expect(literal('- 第一项'), 5 * 16 + 2);
   });
 }
