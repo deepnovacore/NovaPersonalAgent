@@ -179,12 +179,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   Future<void> _persist() async {
     await store.write(_key(localSpace), jsonEncode(_binding()));
-    if (!_ownerFile.existsSync()) {
+    await _rewriteOwners();
+  }
+
+  /// After the members changed, before the next election: a sole member
+  /// keeps everything, anyone else keeps only an election's result. Never
+  /// fails the caller; a missing file errs on the side of a local Space.
+  Future<void> _rewriteOwners() async {
+    try {
       await _writeOwners({
         for (final w in BackgroundWork.values)
-          w.name: chain.members.length <= 1,
+          w.name: chain.members.length <= 1 || (_decidedAt != null && owns(w)),
       });
-    }
+    } catch (_) {}
   }
 
   /// The binding of [localSpace], or null for a local-only Space.
@@ -241,9 +248,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     counters: _FileCounters(File('${directory.path}/sync-counters.json')),
     save: save,
     owner: isOwner,
-    ownerNow: () => _decidedAt == null && chain.members.length > 1
-        ? isOwner
-        : owns(BackgroundWork.all),
+    ownerNow: () => owns(BackgroundWork.all),
   );
 
   /// Writes the periodic snapshot (11 §7); refined by the background-work

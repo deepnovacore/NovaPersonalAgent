@@ -202,43 +202,61 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
   Widget build(BuildContext context) {
     final current = pending;
     if (current != null) {
-      return NovaPage(
-        title: t('在另一台设备上确认', 'Confirm on the other device'),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-            children: [
-              Text(
-                t(
-                  '核对那台设备显示的数字和这里一样，然后在那台设备上点「一样，加入」。',
-                  'Check the other device shows the same number, then tap “Same, let it join” there.',
-                ),
-                style: NovaText.body.copyWith(color: Nova.secondary),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 32),
-              JoinDigits(current.code),
-              const SizedBox(height: 24),
-              Text(
-                t('等待中…', 'Waiting…'),
-                style: NovaText.caption,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              TextButton(
-                key: const ValueKey('join.cancel'),
-                onPressed: () {
-                  _poll?.cancel();
-                  setState(() => pending = null);
-                  Navigator.pop(context);
-                },
-                child: Text(t('取消', 'Cancel')),
-              ),
-            ],
-          ),
-        ),
+      // Back counts as cancel: a late approval must not pop again or keep
+      // its binding.
+      return PopScope(
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop && result == null) {
+            _poll?.cancel();
+            pending = null;
+          }
+        },
+        child: _waiting(current),
       );
     }
+    return _scan();
+  }
+
+  Widget _waiting(PendingJoin current) {
+    return NovaPage(
+      title: t('在另一台设备上确认', 'Confirm on the other device'),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+          children: [
+            Text(
+              t(
+                '核对那台设备显示的数字和这里一样，然后在那台设备上点「一样，加入」。',
+                'Check the other device shows the same number, then tap “Same, let it join” there.',
+              ),
+              style: NovaText.body.copyWith(color: Nova.secondary),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 32),
+            JoinDigits(current.code),
+            const SizedBox(height: 24),
+            Text(
+              t('等待中…', 'Waiting…'),
+              style: NovaText.caption,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            TextButton(
+              key: const ValueKey('join.cancel'),
+              onPressed: () {
+                _poll?.cancel();
+                setState(() => pending = null);
+                Navigator.pop(context);
+              },
+              child: Text(t('取消', 'Cancel')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _scan() {
     return NovaPage(
       title: t('扫码加入', 'Scan to join'),
       body: SafeArea(
