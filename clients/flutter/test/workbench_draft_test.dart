@@ -137,8 +137,8 @@ void main() {
     expect(delegated, hasLength(2));
     expect(delegated, everyElement(startsWith('Help me set a goal: ')));
     expect(delegated[0], isNot(delegated[1]));
-    await tester.tap(find.text('Talk it over with Nova'));
-    expect(delegated.last, 'I want to set a goal: ');
+    await tester.tap(find.text('Health'));
+    expect(delegated.last, 'I want to set a goal for Health: ');
 
     await _pump(tester, store, 3, delegated, language: 'zh');
     await tester.tap(find.text('记个想法'));

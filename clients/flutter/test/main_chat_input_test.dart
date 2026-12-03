@@ -203,15 +203,10 @@ void main() {
         expect(find.text('Model services'), findsOneWidget);
         await tester.tap(find.text('Experience code'));
         await tester.pumpAndSettle();
-        expect(
-          find.byWidgetPredicate(
-            (w) =>
-                w is TextField && w.decoration?.hintText == 'Experience code',
-          ),
-          findsOneWidget,
-        );
+        // The experience code page, closed without redeeming anything.
+        expect(find.byTooltip('Close'), findsOneWidget);
         expect(find.text('Enable'), findsNothing);
-        await tester.tap(find.text('Cancel'));
+        await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
         // Settings stays open under the dialog; back to the chat.
         expect(find.text('Experience code'), findsOneWidget);

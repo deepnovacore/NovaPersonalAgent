@@ -64,6 +64,11 @@ final class Preferences {
   String? get themeMode => storage.getString('theme_mode');
   Future<void> saveThemeMode(String wire) => _saveString('theme_mode', wire);
 
+  /// The accent family: `auto` (follows the persona) or a tint's name.
+  String? get accentChoice => storage.getString('accent_choice');
+  Future<void> saveAccentChoice(String wire) =>
+      _saveString('accent_choice', wire);
+
   /// `small`, `medium` or `large` for the browser picture-in-picture.
   String? get pipSize => storage.getString('pip_size');
   Future<void> savePipSize(String wire) => _saveString('pip_size', wire);

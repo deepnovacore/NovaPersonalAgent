@@ -90,6 +90,36 @@ void main() {
     expect(nova, 1);
   });
 
+  testWidgets('with memory the Nova card splits into persona and memory', (
+    tester,
+  ) async {
+    var nova = 0, memory = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MyOverview(
+            language: 'zh',
+            onOpen: (_) {},
+            personaSummary: '温和 · 说话直接',
+            onNova: () => nova++,
+            onMemory: () => memory++,
+            memoryCount: 23,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('人设'), findsOneWidget);
+    expect(find.text('温和 · 说话直接'), findsOneWidget);
+    expect(find.text('记得 23 件事'), findsOneWidget);
+    // The name alone opens nothing: each card is its own way in.
+    await tester.tap(find.text('Nova'));
+    expect(nova + memory, 0);
+    await tester.tap(find.text('人设'));
+    expect(nova, 1);
+    await tester.tap(find.text('记忆'));
+    expect(memory, 1);
+  });
+
   testWidgets('compact large text fits', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

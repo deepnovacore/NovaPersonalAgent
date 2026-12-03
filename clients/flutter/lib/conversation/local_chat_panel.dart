@@ -22,6 +22,8 @@ import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
 import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
+import '../ui/typing_bubble.dart';
+import 'message_tags.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
@@ -327,6 +329,57 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   /// The on-device model is reading this turn's pictures before it answers.
+  /// The kind of message the person sent, hung off their bubble's corner;
+  /// it fades in, since it usually lands a moment after the message.
+  Widget _tagBadge(String tag, String emoji) => Semantics(
+    label: messageTagLabel(tag, widget.language),
+    child: TweenAnimationBuilder<double>(
+      key: ValueKey('message-tag:$tag'),
+      tween: Tween(begin: 0, end: 1),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 240),
+      builder: (context, value, child) => Opacity(opacity: value, child: child),
+      child: Container(
+        width: 26,
+        height: 26,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Nova.dark ? Nova.cell : Nova.page,
+          shape: BoxShape.circle,
+          border: Border.all(color: Nova.separator, width: .6),
+        ),
+        child: ExcludeSemantics(
+          child: Text(emoji, style: const TextStyle(fontSize: 14, height: 1)),
+        ),
+      ),
+    ),
+  );
+
+  /// What the reply is doing now, in the person's words.
+  String _toolLabel(AgentCoreHost host) => switch (host.activeTool) {
+    'file_write' || 'file_edit' => t('正在编写文件', 'Writing files'),
+    'shell_execute' || 'shell_jobs' => t('正在执行命令', 'Running a command'),
+    'file_read' => t('正在读取文件', 'Reading files'),
+    'calendar_list' => t('正在读取系统日历', 'Reading Calendar'),
+    'reminders_list' => t('正在读取提醒事项', 'Reading Reminders'),
+    'weather_now' => t('正在看天气', 'Checking the weather'),
+    'device_run_task' => t('正在执行手机任务', 'Working on your phone'),
+    final String name when name.startsWith('browser_') => t(
+      '正在浏览网页',
+      'Browsing the web',
+    ),
+    final String name when name.startsWith('mcp_') => t(
+      '正在查询外部服务',
+      'Asking an online service',
+    ),
+    null =>
+      host.draft.isEmpty
+          ? t('正在思考', 'Thinking')
+          : t('正在回复', 'Writing the reply'),
+    _ => t('正在处理', 'Working'),
+  };
+
   String _readingImageLabel(({int index, int count, String model}) reading) =>
       reading.count > 1
       ? t(
@@ -2590,18 +2643,37 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ),
     ];
     if (user) {
+      final bubble = Container(
+        constraints: const BoxConstraints(maxWidth: 300),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: novaUserBubble(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [?words, ...extras],
+        ),
+      );
+      final tag = message['tag'];
+      final emoji = tag is String ? messageTagEmoji[tag] : null;
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 300),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: novaUserBubble(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [?words, ...extras],
-          ),
-        ),
+        child: emoji == null
+            ? bubble
+            : Padding(
+                // Room for the badge hanging off the bubble's corner.
+                padding: const EdgeInsets.only(left: 14, bottom: 12),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    bubble,
+                    Positioned(
+                      left: -14,
+                      bottom: -12,
+                      child: _tagBadge(tag as String, emoji),
+                    ),
+                  ],
+                ),
+              ),
       );
     }
     final thinking = reasoning.isEmpty
@@ -3153,6 +3225,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 }),
                               if (host.busy &&
                                   host.activeConversationId ==
+                                      widget.conversationId &&
+                                  !widget.showProcess &&
+                                  !host.localModelWaking &&
+                                  host.localReadingImage == null)
+                                TypingBubble(
+                                  key: const ValueKey('chat-typing'),
+                                  language: widget.language,
+                                  tool: host.activeTool == null
+                                      ? null
+                                      : _toolLabel(host),
+                                )
+                              else if (host.busy &&
+                                  host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
                                   // Items before it come and go as the reply
@@ -3169,55 +3254,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                         )
                                       : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
-                                      : switch (host.activeTool) {
-                                          'file_write' || 'file_edit' => t(
-                                            '正在编写文件',
-                                            'Writing files',
-                                          ),
-                                          'shell_execute' || 'shell_jobs' => t(
-                                            '正在执行命令',
-                                            'Running a command',
-                                          ),
-                                          'file_read' => t(
-                                            '正在读取文件',
-                                            'Reading files',
-                                          ),
-                                          'calendar_list' => t(
-                                            '正在读取系统日历',
-                                            'Reading Calendar',
-                                          ),
-                                          'reminders_list' => t(
-                                            '正在读取提醒事项',
-                                            'Reading Reminders',
-                                          ),
-                                          'weather_now' => t(
-                                            '正在看天气',
-                                            'Checking the weather',
-                                          ),
-                                          'device_run_task' => t(
-                                            '正在执行手机任务',
-                                            'Working on your phone',
-                                          ),
-                                          final String name
-                                              when name.startsWith(
-                                                'browser_',
-                                              ) =>
-                                            t('正在浏览网页', 'Browsing the web'),
-                                          final String name
-                                              when name.startsWith('mcp_') =>
-                                            t(
-                                              '正在查询外部服务',
-                                              'Asking an online service',
-                                            ),
-                                          null =>
-                                            host.draft.isEmpty
-                                                ? t('正在思考', 'Thinking')
-                                                : t(
-                                                    '正在回复',
-                                                    'Writing the reply',
-                                                  ),
-                                          _ => t('正在处理', 'Working'),
-                                        },
+                                      : _toolLabel(host),
                                   summary:
                                       widget.showProcess && host.draft.isEmpty
                                       ? thinkingSummary(liveReasoning)

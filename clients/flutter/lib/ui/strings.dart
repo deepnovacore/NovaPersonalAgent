@@ -301,6 +301,18 @@ const _zh = <String, String>{
   'What’s one thing you’d like to get done lately? I’ll break it into small steps.':
       '说说最近想做成的一件事？\n我帮你拆成一步步的小事。',
   'Talk it over with Nova': '和 Nova 聊聊',
+  'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.':
+      '挑一个方向，跟 Nova 说说想做成什么，\n我帮你拆成一步步的小事。',
+  'Health': '健康',
+  'Relationships': '人际关系',
+  'Money': '财务',
+  'Work and study': '事业与学习',
+  'Hobbies': '兴趣',
+  'I want to set a goal for Health: ': '我想在健康方面定个目标：',
+  'I want to set a goal for Relationships: ': '我想在人际关系方面定个目标：',
+  'I want to set a goal for Money: ': '我想在财务方面定个目标：',
+  'I want to set a goal for Work and study: ': '我想在事业和学习方面定个目标：',
+  'I want to set a goal for Hobbies: ': '我想在兴趣方面定个目标：',
   'I want to set a goal: ': '我想定个目标：',
   'Note a to-do': '记一件事',
   'Note an idea': '记个想法',
