@@ -144,11 +144,31 @@ test('only signed frames from current members are run', async () => {
 
 test('a callee serving too many calls at once answers busy', async () => {
   const release: (() => void)[] = []
-  const {a} = pair({b: () => new Promise(done => release.push(() => done(null)))})
+  const {a, b, sent} = pair({b: () => new Promise(done => release.push(() => done(null)))})
   const first = Array.from({length: 8}, () => a.call('b', 'slow', null))
   await assert.rejects(a.call('b', 'slow', null), {code: 'busy'})
   for (const done of release) done()
   assert.deepEqual(await Promise.all(first), Array(8).fill(null))
+  // The refused call, delivered again once there is room, still does not run.
+  const refused = sent.filter(frame => frame.to === 'b')[8]!
+  b.receive({from: 'a', epoch: 3, id: refused.id, body: refused.body})
+  await new Promise(done => setImmediate(done))
+  assert.equal(release.length, 8)
+})
+
+test('a call is remembered until it can no longer be accepted', async () => {
+  let runs = 0
+  const clock = {now: 1_000_000}
+  const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b'), async () => ++runs, () => clock.now)
+  const id = 'cJJJJJJJJJJJJJJJJJJJJJJ'
+  // Stamped five minutes ahead: valid until ten minutes from now.
+  const body = frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at: clock.now + 5 * 60_000})
+  b.receive({from: 'a', epoch: 3, id, body})
+  await new Promise(done => setImmediate(done))
+  clock.now += 10 * 60_000
+  b.receive({from: 'a', epoch: 3, id, body})
+  await new Promise(done => setImmediate(done))
+  assert.equal(runs, 1)
 })
 
 test('shared vectors open on this side', () => {

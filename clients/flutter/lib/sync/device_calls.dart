@@ -13,7 +13,10 @@ import 'sync_crypto.dart';
 /// The hub's single-frame body limit (12 §7).
 const frameLimit = 256 * 1024;
 const _skew = Duration(minutes: 5);
-const _seenFor = Duration(minutes: 10);
+
+/// Past the last moment a call can still be accepted (one stamped [_skew]
+/// ahead stays valid for twice that).
+const _seenFor = Duration(minutes: 10, seconds: 1);
 final _method = RegExp(r'^[a-z0-9_.]{1,64}$');
 final _code = RegExp(r'^[a-z_]{1,64}$');
 final _callId = RegExp(r'^c[A-Za-z0-9_-]{22}$');
@@ -225,11 +228,16 @@ class DeviceCalls {
       }
     }
 
-    if (_seen.length >= _seenLimit || _serving >= _servingLimit) {
+    // With no room to remember it, the call is dropped unanswered: a `busy`
+    // here could be followed by a replay that runs it. The caller times out,
+    // which never promised it did not run.
+    if (_seen.length >= _seenLimit) return;
+    // Remembered before refusing, so a `busy` call can never run later.
+    _seen[seenKey] = now.add(_seenFor);
+    if (_serving >= _servingLimit) {
       send(reply({'ok': false, 'error': 'busy'}));
       return;
     }
-    _seen[seenKey] = now.add(_seenFor);
     _serving++;
     unawaited(() async {
       String? body;

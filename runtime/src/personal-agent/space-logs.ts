@@ -100,9 +100,13 @@ export class SpaceLogs {
     this.#unsubscribe = this.options.host.subscribe(() => this.#nudge())
     // 12 §7: the memory worker's live channel heard of a new entry; a round that starts after any running one (which
     // may have read the log before it) picks it up.
-    this.#hints = new BroadcastChannel(logHintChannel(this.options.directory))
-    this.#hints.onmessage = () => void (this.#round ?? Promise.resolve()).then(() => this.round())
-    this.#hints.unref()
+    const hints = new BroadcastChannel(logHintChannel(this.options.directory))
+    // A hint queued behind a running round is dropped if stop() came first.
+    hints.onmessage = () => void (this.#round ?? Promise.resolve()).then(() => {
+      if (this.#hints === hints) void this.round()
+    })
+    hints.unref()
+    this.#hints = hints
     void this.round()
   }
 

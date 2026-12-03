@@ -8,7 +8,8 @@ import {openRecord, sealRecord, signDetached, verifyDetached, type JsonRecord, t
 /** The hub's single-frame body limit (12 §7). */
 export const FRAME_LIMIT = 256 * 1024
 const SKEW_MS = 5 * 60_000
-const SEEN_MS = 10 * 60_000
+/** Past the last moment a call can still be accepted (one stamped SKEW ahead stays valid for 2×SKEW). */
+const SEEN_MS = 2 * SKEW_MS + 1000
 const METHOD = /^[a-z0-9_.]{1,64}$/
 const CODE = /^[a-z_]{1,64}$/
 const CALL_ID = /^c[A-Za-z0-9_-]{22}$/
@@ -75,7 +76,13 @@ export class DeviceCalls {
       this.pending.set(id, {to, resolve, reject, timer})
     })
     // The deadline covers the ack too: the answer may even arrive before it.
-    this.transport.send(to, id, body).then(ack => {
+    let sent: Promise<LiveAck>
+    try {
+      sent = this.transport.send(to, id, body)
+    } catch {
+      sent = Promise.resolve('offline')
+    }
+    sent.then(ack => {
       if (ack !== 'sent') this.settle(id, new DeviceCallError(ack))
     }, () => this.settle(id, new DeviceCallError('offline')))
     return answer
@@ -125,13 +132,22 @@ export class DeviceCalls {
     const id = `${frame.id}-r`
     const reply = (fields: JsonRecord) => this.seal(frame.from, id, {v: 1, kind: 'result', re: frame.id, ...fields})
     const send = (body: ReturnType<typeof reply>): void => {
-      if (body !== 'offline' && body !== 'too_large') this.transport.send(frame.from, id, body).catch(() => {})
+      if (body === 'offline' || body === 'too_large') return
+      try {
+        this.transport.send(frame.from, id, body).catch(() => {})
+      } catch {
+        // The socket went away; the caller times out or sees offline.
+      }
     }
-    if (this.seen.size >= SEEN_LIMIT || this.serving >= SERVING_LIMIT) {
+    // With no room to remember it, the call is dropped unanswered: a `busy` here could be followed by a replay that
+    // runs it. The caller times out, which never promised it did not run.
+    if (this.seen.size >= SEEN_LIMIT) return
+    // Remembered before refusing, so a `busy` call can never run later.
+    this.seen.set(seenKey, now + SEEN_MS)
+    if (this.serving >= SERVING_LIMIT) {
       send(reply({ok: false, error: 'busy'}))
       return
     }
-    this.seen.set(seenKey, now + SEEN_MS)
     this.serving++
     void (async () => {
       let body: ReturnType<typeof reply>

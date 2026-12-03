@@ -259,7 +259,7 @@ void main() {
     final net = _Net();
     final release = <Completer<Object?>>[];
     final a = net.add('a', (_, _, _) async => null);
-    net.add('b', (_, _, _) {
+    final b = net.add('b', (_, _, _) {
       final done = Completer<Object?>();
       release.add(done);
       return done.future;
@@ -270,6 +270,32 @@ void main() {
       done.complete(null);
     }
     expect(await Future.wait(first), List.filled(8, null));
+    // The refused call, delivered again once there is room, still does not run.
+    final refused = net.sent.where((f) => f.to == 'b').elementAt(8);
+    b.receive((from: 'a', epoch: 3, id: refused.id, body: refused.body));
+    await Future<void>.delayed(Duration.zero);
+    expect(release, hasLength(8));
+  });
+
+  test('a call is remembered until it can no longer be accepted', () async {
+    final net = _Net();
+    var runs = 0;
+    final b = net.add('b', (_, _, _) async => ++runs);
+    const id = 'cJJJJJJJJJJJJJJJJJJJJJJ';
+    // Stamped five minutes ahead: valid until ten minutes from now.
+    final body = _frameBody('a', 'b', id, {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': net.now.millisecondsSinceEpoch + 300000,
+    });
+    b.receive((from: 'a', epoch: 3, id: id, body: body));
+    await Future<void>.delayed(Duration.zero);
+    net.now = net.now.add(const Duration(minutes: 10));
+    b.receive((from: 'a', epoch: 3, id: id, body: body));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 1);
   });
 
   test('shared vectors open on this side', () {
