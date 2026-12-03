@@ -377,18 +377,6 @@ static NSMutableDictionary *jobFailure(NSString *message) {
             if (port > 0 && (listening = loopbackListening(port))) break;
             usleep(100000);
         }
-        if (port > 0 && !listening) {
-            // A server that answers after the reply still gets its URL.
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                while (!job.exited && !job.stopping) {
-                    if (loopbackListening(port)) {
-                        dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
-                        return;
-                    }
-                    usleep(500000);
-                }
-            });
-        }
         dispatch_async(jobQueue, ^{
             job.settled = YES;
             NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
@@ -405,11 +393,24 @@ static NSMutableDictionary *jobFailure(NSString *message) {
                 retireJob(job);
                 announceJobs();
             } else {
-                job.ready = port == 0 || listening;
+                job.ready = job.ready || port == 0 || listening;
                 response[@"truncated"] = @(readLogs(job.directory, response));
                 [response addEntriesFromDictionary:describeJob(job)];
                 response[@"status"] = @"running";
-                if (port > 0) response[@"listening"] = @(listening);
+                if (port > 0) response[@"listening"] = @(job.ready);
+                if (!job.ready) {
+                    // A server that answers after this reply still gets its
+                    // URL. Started only now, so it never races the reply.
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        while (!job.exited && !job.stopping) {
+                            if (loopbackListening(port)) {
+                                dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
+                                return;
+                            }
+                            usleep(500000);
+                        }
+                    });
+                }
                 response[@"expires_in_seconds"] = @((int)MAX(0, NovaShellJobLifetime + job.startedAt.timeIntervalSinceNow));
                 announceJobs();
             }

@@ -263,22 +263,25 @@ class _ShellJobPillState extends State<ShellJobPill> {
     key: const ValueKey('shellJob.stopped'),
     child: Row(
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 16),
-          child: Text(
-            switch (_note) {
-              'failed' => t('没能重新启动', 'Couldn\'t restart'),
-              'unconfirmed' => t(
-                '已停止，但没能确认进程都已退出',
-                'Stopped, but not every process was confirmed gone',
-              ),
-              _ => t('已停止', 'Stopped'),
-            },
-            key: const ValueKey('shellJob.stoppedLabel'),
-            style: TextStyle(color: Nova.secondary, fontSize: 13.5),
+        // Takes what Restart leaves and wraps, so a long note never pushes
+        // the button off a narrow screen.
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(left: 16, top: 8, bottom: 8),
+            child: Text(
+              switch (_note) {
+                'failed' => t('没能重新启动', 'Couldn\'t restart'),
+                'unconfirmed' => t(
+                  '已停止，但没能确认进程都已退出',
+                  'Stopped, but not every process was confirmed gone',
+                ),
+                _ => t('已停止', 'Stopped'),
+              },
+              key: const ValueKey('shellJob.stoppedLabel'),
+              style: TextStyle(color: Nova.secondary, fontSize: 13.5),
+            ),
           ),
         ),
-        const Spacer(),
         TextButton(
           key: const ValueKey('shellJob.restart'),
           onPressed: () => unawaited(_restart()),

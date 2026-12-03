@@ -577,6 +577,42 @@ void main() {
       await tester.pump(shellJobUndoWindow);
     });
 
+    testWidgets('a long note wraps and keeps Restart on a narrow screen', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final jobs = ShellJobs(
+        (method, args) async => method == 'stop_job'
+            ? {'stopped': false, 'status': 'cleanup_unconfirmed'}
+            : native(method, args),
+      )..update([_job]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ShellJobPill(jobs: jobs, language: 'en'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('Stopped, but not every process was confirmed gone'),
+        findsOneWidget,
+      );
+      final restart = tester.getRect(
+        find.byKey(const ValueKey('shellJob.restart')),
+      );
+      expect(restart.right, lessThanOrEqualTo(320));
+      expect(restart.width, greaterThan(40));
+      await tester.pump(shellJobUndoWindow);
+    });
+
     testWidgets('a stop that did not happen leaves it running', (tester) async {
       final jobs = ShellJobs(
         (method, args) async => method == 'stop_job'

@@ -241,6 +241,17 @@ static void checkJobs(void) {
     while (!NovaShellRuntime.jobs.firstObject[@"url"] && until.timeIntervalSinceNow > 0) spin(0.05);
     NSCAssert([NovaShellRuntime.jobs.firstObject[@"url"] isEqual:@"http://localhost:18751/"], @"late port never got its URL: %@", NovaShellRuntime.jobs);
     NSCAssert(stop(nil), @"tardy stop");
+    // Servers answering right at the deadline: whichever of the reply and the
+    // late check sees the port first, ready is never cleared again.
+    for (int i = 0; i < 12; i++) {
+        NSDictionary *edge = start(@"serve 18753 400", 18753, 0.4);
+        NSCAssert([edge[@"status"] isEqual:@"running"], @"edge start: %@", edge);
+        until = [NSDate dateWithTimeIntervalSinceNow:3];
+        while (!NovaShellRuntime.jobs.firstObject[@"url"] && until.timeIntervalSinceNow > 0) spin(0.05);
+        NSCAssert(NovaShellRuntime.jobs.firstObject[@"url"], @"ready cleared at the deadline (run %d): %@", i, edge);
+        NSCAssert(stop(nil), @"edge stop");
+        spin(0.1);
+    }
 
     // A Space change during a restart does not bring the restart back.
     // It answers 1.5 s after each launch, so the restart is still waiting.
