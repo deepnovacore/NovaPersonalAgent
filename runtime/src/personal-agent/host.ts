@@ -1,3 +1,5 @@
+import type {DesktopConversations} from './conversation-sync.js';
+import {applyPersonalSettings,personalSettingsView,type SettingsBinding} from './settings-sync.js';
 import type {BackgroundWork} from '../ledger-v2/background-owner.js'
 import type {ContextReply} from '../orchestration/context-worker.js'
 import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
@@ -1513,6 +1515,10 @@ export class PersonalAgentHost {
     setFeishu(feishu: PersonalFeishu): void { this.#feishu = feishu; }
     setSources(sources: PersonalSources): void { this.#sources = sources; }
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
+    /** 14: the conversations the Space's `conversations` log keeps in step; edits commit like any other. */
+    syncConversations():DesktopConversations{return {state:()=>this.#state.conversations,edit:change=>this.#serial(async()=>{const next=structuredClone(this.#state);change(next.conversations);await this.#commit(next)})}}
+    /** 14 §3.1: the personal settings as synced keys. */
+    syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);next.settings=personalSettingsSchema.parse(applyPersonalSettings(next.settings,values));await this.#commit(next)})}}
     #now(): Date { return this.options.now?.() ?? new Date(); }
     #serial<T>(fn: () => Promise<T>): Promise<T> { const run = this.#tail.then(fn); this.#tail = run.catch(() => { /* optional observer or cleanup already reported */ }); return run; }
     open({deferBackground=false}:{deferBackground?:boolean}={}): Promise<void> {

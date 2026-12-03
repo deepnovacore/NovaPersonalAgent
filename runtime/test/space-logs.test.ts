@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {PersonalAgentHost} from '../src/personal-agent/host.js'
+import {SuggestionPool} from '../src/core/suggestions.js'
+import {SpaceLogs, OWNER_PREFERENCE_FILE, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
+import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
+
+// 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
+
+test('two desktop hosts share conversations, settings, names and the owner choice', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const desktop = async (name: string) => {
+    const directory = join(root, name)
+    const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const identity = new FakeIdentity(name, keys)
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: name, identity, isOwner: name === 'a', log: log => hubs[log as keyof typeof hubs].as(name)}
+    const logs = new SpaceLogs({directory, host, link: () => link, self: {name: `${name} mac`, model: 'Mac'}})
+    return {directory, host, logs}
+  }
+  const a = await desktop('a'), b = await desktop('b')
+  try {
+    const main = () => a.host.syncConversations().state().items.find(i => i.id === 'chat:main')!
+    await a.host.syncConversations().edit(state => {
+      state.items.find(i => i.id === 'chat:main')!.messages.push({id: 'a:1', conversation_id: 'chat:main', role: 'user', text: 'my cat is Mochi', created_at: new Date().toISOString()})
+    })
+    await a.host.syncSettings().write({user_name: '小雨'})
+    await writeFile(join(a.directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: 'b'}))
+    await a.logs.round()
+    assert.equal(a.logs.lastError, null)
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    const seen = b.host.syncConversations().state().items.find(i => i.id === 'chat:main')!.messages
+    assert.deepEqual(seen.map(m => m.text), ['my cat is Mochi'])
+    assert.equal(b.host.syncSettings().read().user_name, '小雨')
+    // The owner choice lands where the memory worker reads it.
+    assert.deepEqual(JSON.parse(await readFile(join(b.directory, OWNER_PREFERENCE_FILE), 'utf8')), {preference: 'b'})
+    assert.equal(b.logs.settings?.backgroundOwner, 'b')
+    assert.equal(b.logs.settings?.deviceNames.a?.name, 'a mac')
+
+    await b.host.syncConversations().edit(state => {
+      state.items.find(i => i.id === 'chat:main')!.messages.push({id: 'b:1', conversation_id: 'chat:main', role: 'assistant', text: 'nice name', created_at: new Date().toISOString()})
+    })
+    await b.logs.round()
+    await a.logs.round()
+    assert.deepEqual(main().messages.map(m => m.text), ['my cat is Mochi', 'nice name'])
+    assert.equal(a.logs.settings?.deviceNames.b?.model, 'Mac')
+
+    // A restarted host picks up where its engine files left off.
+    a.logs.stop()
+    await a.host.close()
+    const again = new PersonalAgentHost({path: join(a.directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await again.open()
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: 'a', identity: new FakeIdentity('a', keys), isOwner: true, log: log => hubs[log as keyof typeof hubs].as('a')}
+    const logs = new SpaceLogs({directory: a.directory, host: again, link: () => link})
+    await logs.round()
+    assert.equal(logs.lastError, null)
+    assert.equal(again.syncConversations().state().items.find(i => i.id === 'chat:main')!.messages.length, 2)
+    // Nothing was sent again: one record from each desktop.
+    assert.equal(hubs.conversations.entries.length, 2)
+    await again.close()
+  } finally {
+    await b.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('without a binding the logs stay idle', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const logs = new SpaceLogs({directory: join(root, 'space'), host})
+    await logs.round()
+    assert.equal(logs.lastError, null)
+    assert.equal(logs.settings, null)
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})

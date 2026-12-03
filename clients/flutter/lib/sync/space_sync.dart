@@ -442,6 +442,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// settings log (S6).
   String ownerPreference = 'auto';
 
+  /// Members' own names for themselves, from the settings log (14 §3.1).
+  Map<String, String> deviceNames = const {};
 
   /// The owner of each kind of work as last decided with fresh hub data,
   /// and when.
@@ -590,6 +592,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// every round (see sync/space_logs.dart).
   final logs = <OpLog>[];
 
+  /// Runs after the logs synced and before owners are decided, so a new
+  /// owner setting counts in the same round.
+  void Function()? afterLogs;
 
   OpLogOptions logOptions(void Function(Json file) save) =>
       OpLogOptions(identity: identity, save: save, owner: isOwner);
@@ -614,6 +619,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       for (final log in logs) {
         await log.sync(session.log(log.name));
       }
+      afterLogs?.call();
       await _decideOwners();
       health = SyncHealth.synced;
       lastError = null;
