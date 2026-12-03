@@ -68,6 +68,7 @@ import '../agent/phone_run.dart';
 import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
+import '../agent_core/shell_jobs.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -805,6 +806,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         policy: BrowserPolicy(ownPages: Platform.isIOS),
       )..onUserStop = _stopBrowserTurn;
     }
+    // Native tells the chat when the command Nova keeps running changes.
+    if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     // At once, so the Space this one replaces never lends it its sources.
@@ -1221,7 +1224,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
-                    shell: workspace == null ? null : WorkspaceShell(workspace),
+                    shell: workspace == null
+                        ? null
+                        : WorkspaceShell(
+                            workspace,
+                            keepRunning: Platform.isIOS,
+                          ),
                     queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
@@ -3708,6 +3716,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    shellJobs: Platform.isIOS
+                                        ? ShellJobs.instance
+                                        : null,
+                                    onOpenLocalUrl: (url) =>
+                                        unawaited(browser?.openForUser(url)),
                                     onLocalModels:
                                         !kIsWeb &&
                                             (Platform.isIOS ||

@@ -5,6 +5,10 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <sys/socket.h>
 
 @interface NovaShellRun : NSObject
 @property int pid;
@@ -19,6 +23,30 @@
 @implementation NovaShellRun
 @end
 
+
+// One command kept running past the end of its tool call (a dev server Nova
+// opens in its browser). It is its own execution, so the end-of-command sweep
+// of other runs never reaches it, and its own exit still retires everything it
+// started. At most one exists; a new one replaces it.
+@interface NovaShellJob : NSObject
+@property (copy) NSString *jobID, *command, *cwd, *logPath;
+@property (copy) NSDictionary<NSString *, NSString *> *environment;
+@property NSInteger port;
+@property int pid;
+@property uint64_t ownership;
+@property int directory;
+@property NSDate *startedAt;
+@property BOOL exited;
+@property int exitCode;
+@property dispatch_semaphore_t done;
+@end
+@implementation NovaShellJob
+@end
+NSNotificationName const NovaShellJobsChangedNotification = @"NovaShellJobsChanged";
+NSTimeInterval const NovaShellJobLifetime = 30 * 60;
+static NovaShellJob *currentJob; // jobQueue only
+static NovaShellJob *lastStopped; // jobQueue only; what a restart repeats
+static dispatch_queue_t jobQueue;
 static NSMutableDictionary<NSString *, NovaShellRun *> *runs;
 static NSString *mountedWorkspace;
 static NSString *runtimeRoot;
@@ -46,8 +74,114 @@ static NSString *decodeUTF8(NSData *data) {
     return text;
 }
 
+
+// A fresh log directory under /workspace/.nova/logs with command.sh, stdout
+// and stderr, opened without following guest-created symlinks. Returns the
+// directory fd, or -1.
+static int prepareLogs(NSString *token, NSString *command) {
+    if (!mountedWorkspace) return -1;
+    int rootFD = open(mountedWorkspace.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int novaFD = rootFD >= 0 ? openDirectory(rootFD,".nova") : -1;
+    int logsFD = novaFD >= 0 ? openDirectory(novaFD,"logs") : -1;
+    int directory = logsFD >= 0 ? openDirectory(logsFD,token.UTF8String) : -1;
+    if (rootFD >= 0) close(rootFD);
+    if (novaFD >= 0) close(novaFD);
+    if (logsFD >= 0) close(logsFD);
+    BOOL prepared = directory >= 0;
+    for (NSString *name in @[@"command.sh",@"stdout",@"stderr"]) {
+        if (!prepared) break;
+        int fd = openat(directory,name.UTF8String,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if (fd < 0) { prepared = NO; break; }
+        if ([name isEqualToString:@"command.sh"]) {
+            NSData *data = [command dataUsingEncoding:NSUTF8StringEncoding];
+            NSUInteger offset = 0;
+            while (offset < data.length) {
+                ssize_t n = write(fd,(const char *)data.bytes+offset,data.length-offset);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) { prepared = NO; break; }
+                offset += n;
+            }
+        }
+        close(fd);
+    }
+    if (!prepared && directory >= 0) { close(directory); directory = -1; }
+    return directory;
+}
+// Reads up to 128 KiB of stdout and stderr into response; YES when cut.
+static BOOL readLogs(int directory, NSMutableDictionary *response) {
+    BOOL truncated = NO;
+    for (NSString *name in @[@"stdout",@"stderr"]) {
+        int fd = directory >= 0 ? openat(directory,name.UTF8String,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC) : -1;
+        if (fd < 0) continue;
+        struct stat st;
+        if (fstat(fd,&st) || !S_ISREG(st.st_mode)) { close(fd); continue; }
+        NSMutableData *data = [NSMutableData dataWithLength:128*1024+1]; ssize_t n = read(fd,data.mutableBytes,data.length); close(fd);
+        if (n < 0) continue;
+        if (n > 128*1024) truncated = YES;
+        data.length = MIN(n,128*1024);
+        response[name] = decodeUTF8(data);
+    }
+    return truncated;
+}
+static NSString *wrapperFor(NSString *guest, NSString *cwd) {
+    return [NSString stringWithFormat:@"exec >%@ 2>%@; export PATH=/workspace/.nova/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd %@ || exit 125; exec /bin/sh %@",quote([guest stringByAppendingPathComponent:@"stdout"]),quote([guest stringByAppendingPathComponent:@"stderr"]),quote(cwd),quote([guest stringByAppendingPathComponent:@"command.sh"])];
+}
+static NSNumber *exitStatus(int waitStatus) { return @((waitStatus & 0x7f) == 0 ? (waitStatus >> 8) & 0xff : 128 + (waitStatus & 0x7f)); }
+
+// Whether something accepts connections on the host loopback port. A guest
+// listen in iSH is a real socket of this process, so this sees it.
+static BOOL loopbackListening(NSInteger port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return NO;
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+    struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    BOOL open = NO;
+    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) == 0) open = YES;
+    else if (errno == EINPROGRESS) {
+        struct pollfd p = {.fd = fd, .events = POLLOUT};
+        int error = 0; socklen_t length = sizeof error;
+        open = poll(&p, 1, 200) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0;
+    }
+    close(fd);
+    return open;
+}
+static NSDictionary *describeJob(NovaShellJob *job) {
+    NSMutableDictionary *d = [@{@"job_id":job.jobID,@"command":job.command,@"cwd":job.cwd,@"pid":@(job.pid),@"log_path":job.logPath,
+        @"started_at_ms":@((long long)(job.startedAt.timeIntervalSince1970*1000)),
+        @"expires_at_ms":@((long long)((job.startedAt.timeIntervalSince1970+NovaShellJobLifetime)*1000))} mutableCopy];
+    if (job.port > 0) { d[@"port"] = @(job.port); d[@"url"] = [NSString stringWithFormat:@"http://localhost:%ld/",(long)job.port]; }
+    return d;
+}
+static NSArray *jobList(void) { return currentJob ? @[describeJob(currentJob)] : @[]; }
+// What +jobs answers without waiting on jobQueue, which may be busy for up to
+// a minute while a server starts.
+static NSArray *jobSnapshot;
+static void announceJobs(void) {
+    NSArray *jobs = jobList();
+    @synchronized(NovaShellJob.class) { jobSnapshot = jobs; }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:NovaShellJobsChangedNotification object:nil userInfo:@{@"jobs":jobs}];
+    });
+}
+// jobQueue only. Kills the job's whole execution and waits briefly for it.
+static void killJob(NovaShellJob *job) {
+    if (!job) return;
+    if (currentJob == job) currentJob = nil;
+    if (!job.exited) {
+        [ISHShellExecutor killProcessGroup:job.pid ownership:job.ownership];
+        if (dispatch_semaphore_wait(job.done, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC))) [ISHShellExecutor finalizeTimedOutPid:job.pid ownership:job.ownership];
+    }
+}
+// jobQueue only. Its own exit, or after killJob: release the log directory.
+static void retireJob(NovaShellJob *job) {
+    if (currentJob == job) currentJob = nil;
+    if (job.directory >= 0) { unlinkat(job.directory,"command.sh",0); close(job.directory); job.directory = -1; }
+}
+
 @implementation NovaShellRuntime
-+ (void)initialize { if (self == NovaShellRuntime.class) runs = NSMutableDictionary.new; }
++ (void)initialize { if (self == NovaShellRuntime.class) { runs = NSMutableDictionary.new; jobQueue = dispatch_queue_create("nova.shell.jobs", DISPATCH_QUEUE_SERIAL); } }
 + (BOOL)prepareArchive:(NSString *)archive root:(NSString *)root workspace:(NSString *)workspace error:(NSError **)error {
     @synchronized(self) {
         if (mountedWorkspace) {
@@ -79,32 +213,10 @@ static NSString *decodeUTF8(NSData *data) {
         NSString *token = NSUUID.UUID.UUIDString;
         NSString *guest = [@"/workspace/.nova/logs/" stringByAppendingString:token];
         NSError *error = nil;
-        int rootFD = open(mountedWorkspace.fileSystemRepresentation,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-        int novaFD = rootFD >= 0 ? openDirectory(rootFD,".nova") : -1;
-        int logsFD = novaFD >= 0 ? openDirectory(novaFD,"logs") : -1;
-        int directory = logsFD >= 0 ? openDirectory(logsFD,token.UTF8String) : -1;
-        if (rootFD >= 0) close(rootFD);
-        if (novaFD >= 0) close(novaFD);
-        if (logsFD >= 0) close(logsFD);
+        int directory = prepareLogs(token, command);
         BOOL prepared = directory >= 0;
-        for (NSString *name in @[@"command.sh",@"stdout",@"stderr"]) {
-            if (!prepared) break;
-            int fd = openat(directory,name.UTF8String,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-            if (fd < 0) { prepared = NO; break; }
-            if ([name isEqualToString:@"command.sh"]) {
-                NSData *data = [command dataUsingEncoding:NSUTF8StringEncoding];
-                NSUInteger offset = 0;
-                while (offset < data.length) {
-                    ssize_t n = write(fd,(const char *)data.bytes+offset,data.length-offset);
-                    if (n < 0 && errno == EINTR) continue;
-                    if (n <= 0) { prepared = NO; break; }
-                    offset += n;
-                }
-            }
-            close(fd);
-        }
         if (!prepared) error = failure(@"Cannot create secure workspace execution logs.");
-        NSString *wrapper = [NSString stringWithFormat:@"exec >%@ 2>%@; export PATH=/workspace/.nova/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd %@ || exit 125; exec /bin/sh %@",quote([guest stringByAppendingPathComponent:@"stdout"]),quote([guest stringByAppendingPathComponent:@"stderr"]),quote(cwd),quote([guest stringByAppendingPathComponent:@"command.sh"])];
+        NSString *wrapper = wrapperFor(guest, cwd);
         if (prepared) {
             @synchronized(run) {
                 if (!run.cancelled) {
@@ -130,21 +242,10 @@ static NSString *decodeUTF8(NSData *data) {
 
         NSMutableDictionary *response = [@{@"status":@"outcome_unknown",@"stdout":@"",@"stderr":error.localizedDescription ?: @"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
         @synchronized(run) {
-            if (run.observedExit) { response[@"status"] = run.timedOut ? @"timed_out" : (run.cancelled ? @"cancelled" : @"completed"); int waitStatus = run.result.exitCode; response[@"exit_code"] = @((waitStatus & 0x7f) == 0 ? (waitStatus >> 8) & 0xff : 128 + (waitStatus & 0x7f)); }
+            if (run.observedExit) { response[@"status"] = run.timedOut ? @"timed_out" : (run.cancelled ? @"cancelled" : @"completed"); response[@"exit_code"] = exitStatus(run.result.exitCode); }
             else if (run.cancelled && run.pid == 0) response[@"status"] = @"cancelled";
         }
-        BOOL truncated = NO;
-        for (NSString *name in @[@"stdout",@"stderr"]) {
-            int fd = directory >= 0 ? openat(directory,name.UTF8String,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC) : -1;
-            if (fd < 0) continue;
-            struct stat st;
-            if (fstat(fd,&st) || !S_ISREG(st.st_mode)) { close(fd); continue; }
-            NSMutableData *data = [NSMutableData dataWithLength:128*1024+1]; ssize_t n = read(fd,data.mutableBytes,data.length); close(fd);
-            if (n < 0) continue;
-            if (n > 128*1024) truncated = YES;
-            data.length = MIN(n,128*1024);
-            response[name] = decodeUTF8(data);
-        }
+        BOOL truncated = readLogs(directory, response);
         response[@"truncated"] = @(truncated);
         if (truncated) response[@"log_path"] = guest;
         if (directory >= 0) { unlinkat(directory,"command.sh",0); close(directory); }
@@ -157,5 +258,100 @@ static NSString *decodeUTF8(NSData *data) {
     if (!run) return NO;
     @synchronized(run) { if (run.observedExit) return NO; run.cancelled = YES; dispatch_semaphore_signal(run.wake); }
     return YES;
+}
++ (void)startJobWithCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary<NSString *,NSString *> *)environment port:(NSInteger)port startup:(NSTimeInterval)startup completion:(void (^)(NSDictionary<NSString *,id> *))completion {
+    dispatch_async(jobQueue, ^{ completion([self launchJobCommand:command cwd:cwd environment:environment port:port startup:startup]); });
+}
+// jobQueue only.
++ (NSDictionary *)launchJobCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary *)environment port:(NSInteger)port startup:(NSTimeInterval)startup {
+    NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
+    BOOL mounted; @synchronized(self) { mounted = mountedWorkspace != nil; }
+    if (!mounted) { response[@"stderr"] = @"Runtime unavailable."; return response; }
+    NovaShellJob *replaced = currentJob;
+    if (replaced) { killJob(replaced); retireJob(replaced); announceJobs(); response[@"replaced_job_id"] = replaced.jobID; }
+    if (port > 0 && loopbackListening(port)) {
+        // Something else already answers there; a second server would fail to
+        // bind and the URL would show the wrong page.
+        response[@"stderr"] = [NSString stringWithFormat:@"Port %ld is already in use.",(long)port];
+        return response;
+    }
+    NovaShellJob *job = NovaShellJob.new;
+    NSString *token = NSUUID.UUID.UUIDString;
+    job.jobID = [@"job-" stringByAppendingString:[token substringToIndex:8].lowercaseString];
+    job.command = command; job.cwd = cwd; job.environment = environment; job.port = port;
+    job.logPath = [@"/workspace/.nova/logs/" stringByAppendingString:token];
+    job.done = dispatch_semaphore_create(0); job.startedAt = NSDate.date;
+    job.directory = prepareLogs(token, command);
+    if (job.directory < 0) { response[@"stderr"] = @"Cannot create secure workspace execution logs."; return response; }
+    uint64_t ownership = 0;
+    __weak NovaShellJob *weakJob = job;
+    job.pid = [ISHShellExecutor executeExecutable:@"/bin/sh" arguments:@[@"-c",wrapperFor(job.logPath, cwd)] environment:environment lineCallback:nil completion:^(ISHShellExecutionResult *value) {
+        NovaShellJob *ended = weakJob;
+        if (!ended) return;
+        ended.exitCode = value.exitCode; ended.exited = YES;
+        dispatch_semaphore_signal(ended.done);
+        dispatch_async(jobQueue, ^{
+            BOOL wasCurrent = currentJob == ended;
+            retireJob(ended);
+            if (wasCurrent) announceJobs();
+        });
+    } ownership:&ownership];
+    job.ownership = ownership;
+    if (job.pid <= 0) { retireJob(job); response[@"stderr"] = @"Cannot start the command."; return response; }
+    currentJob = job;
+    announceJobs();
+    // Until the port answers (or a short settle without one), the process
+    // exits, or startup runs out.
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:port > 0 ? startup : MIN(startup, 3)];
+    BOOL listening = NO;
+    while (!job.exited && deadline.timeIntervalSinceNow > 0) {
+        if (port > 0 && (listening = loopbackListening(port))) break;
+        usleep(100000);
+    }
+    if (job.exited) {
+        // It ended on its own: an ordinary result, nothing kept.
+        response[@"status"] = @"completed"; response[@"exit_code"] = exitStatus(job.exitCode);
+        response[@"truncated"] = @(readLogs(job.directory, response));
+        retireJob(job);
+        announceJobs();
+        return response;
+    }
+    response[@"truncated"] = @(readLogs(job.directory, response));
+    [response addEntriesFromDictionary:describeJob(job)];
+    response[@"status"] = @"running";
+    if (port > 0) response[@"listening"] = @(listening);
+    response[@"expires_in_seconds"] = @((int)NovaShellJobLifetime);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NovaShellJobLifetime*NSEC_PER_SEC)), jobQueue, ^{
+        NovaShellJob *expiring = weakJob;
+        if (expiring && currentJob == expiring) { killJob(expiring); retireJob(expiring); announceJobs(); }
+    });
+    announceJobs();
+    return response;
+}
++ (void)stopJobID:(NSString *)jobID completion:(void (^)(BOOL))completion {
+    dispatch_async(jobQueue, ^{
+        NovaShellJob *job = currentJob;
+        BOOL match = job && (jobID == nil || [job.jobID isEqualToString:jobID]);
+        if (match) { lastStopped = job; killJob(job); retireJob(job); announceJobs(); }
+        if (completion) completion(match);
+    });
+}
++ (void)restartLastJobWithCompletion:(void (^)(NSDictionary<NSString *,id> *))completion {
+    dispatch_async(jobQueue, ^{
+        NovaShellJob *last = lastStopped;
+        if (!last) { completion(@{@"status":@"failed",@"stdout":@"",@"stderr":@"Nothing to restart.",@"exit_code":NSNull.null,@"truncated":@NO}); return; }
+        lastStopped = nil;
+        completion([self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60]);
+    });
+}
++ (void)stopAllJobs {
+    dispatch_async(jobQueue, ^{
+        NovaShellJob *job = currentJob;
+        lastStopped = nil;
+        if (job) { killJob(job); retireJob(job); announceJobs(); }
+    });
+}
++ (NSArray<NSDictionary<NSString *,id> *> *)jobs {
+    @synchronized(NovaShellJob.class) { return jobSnapshot ?: @[]; }
 }
 @end
