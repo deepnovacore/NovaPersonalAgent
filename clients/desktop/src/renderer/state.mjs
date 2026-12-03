@@ -1,49 +1,49 @@
 import {t} from './locale.mjs'
 const LABELS = Object.freeze({
-  booting: t("Nova Personal Agent 正在启动"),
-  inactive: t("语音未启用"),
-  idle: t("语音已启用，等待输入"),
-  candidate: t("检测到可能的语音"),
-  listening: t("正在聆听"),
-  speaking: t("Nova Personal Agent 正在说话"),
-  muted: t("已闭麦，暂停接收麦克风输入"),
-  'permission-denied': t("麦克风权限被拒绝"),
-  'microphone-restricted': t("麦克风被系统策略限制"),
-  'microphone-no-device': t("未检测到麦克风输入设备"),
-  'microphone-busy': t("麦克风正被其他应用占用"),
-  'microphone-unavailable': t("当前环境的麦克风采集不可用"),
-  'audio-pipeline-error': t("麦克风音频管线启动失败"),
-  disconnected: t("Nova Personal Agent 已断开"),
-  reconnecting: t("Nova Personal Agent 正在重新连接"),
-  'configuration-required': t("Nova Personal Agent 需要补全配置"),
-  'authentication-failed': t("Nova Personal Agent 鉴权失败"),
-  'backend-unavailable': t("Nova Personal Agent 后台不可用"),
-  error: t("Nova Personal Agent 发生错误"),
+  get booting() { return t("Nova Personal Agent 正在启动") },
+  get inactive() { return t("语音未启用") },
+  get idle() { return t("语音已启用，等待输入") },
+  get candidate() { return t("检测到可能的语音") },
+  get listening() { return t("正在聆听") },
+  get speaking() { return t("Nova Personal Agent 正在说话") },
+  get muted() { return t("已闭麦，暂停接收麦克风输入") },
+  get 'permission-denied'() { return t("麦克风权限被拒绝") },
+  get 'microphone-restricted'() { return t("麦克风被系统策略限制") },
+  get 'microphone-no-device'() { return t("未检测到麦克风输入设备") },
+  get 'microphone-busy'() { return t("麦克风正被其他应用占用") },
+  get 'microphone-unavailable'() { return t("当前环境的麦克风采集不可用") },
+  get 'audio-pipeline-error'() { return t("麦克风音频管线启动失败") },
+  get disconnected() { return t("Nova Personal Agent 已断开") },
+  get reconnecting() { return t("Nova Personal Agent 正在重新连接") },
+  get 'configuration-required'() { return t("Nova Personal Agent 需要补全配置") },
+  get 'authentication-failed'() { return t("Nova Personal Agent 鉴权失败") },
+  get 'backend-unavailable'() { return t("Nova Personal Agent 后台不可用") },
+  get error() { return t("Nova Personal Agent 发生错误") },
 })
 
 // The compact line is the only status text the transparent orb still shows, so
 // keep its expected states concise and fall back to readable copy if a future
 // state reaches the renderer before this table is extended.
 const COMPACT_LABELS = Object.freeze({
-  booting: t("启动中"),
-  inactive: t("未启用"),
-  idle: t("待命"),
-  candidate: t("检测中"),
-  listening: t("聆听中"),
-  speaking: t("回复中"),
-  muted: t("已闭麦"),
-  'permission-denied': t("麦克风未授权"),
-  'microphone-restricted': t("麦克风被限制"),
-  'microphone-no-device': t("无麦克风"),
-  'microphone-busy': t("麦克风被占用"),
-  'microphone-unavailable': t("麦克风不可用"),
-  'audio-pipeline-error': t("音频管线错误"),
-  disconnected: t("已断开"),
-  reconnecting: t("重连中"),
-  'configuration-required': t("配置不完整 · 点此设置"),
-  'authentication-failed': t("鉴权失败"),
-  'backend-unavailable': t("后台不可用"),
-  error: t("出错"),
+  get booting() { return t("启动中") },
+  get inactive() { return t("未启用") },
+  get idle() { return t("待命") },
+  get candidate() { return t("检测中") },
+  get listening() { return t("聆听中") },
+  get speaking() { return t("回复中") },
+  get muted() { return t("已闭麦") },
+  get 'permission-denied'() { return t("麦克风未授权") },
+  get 'microphone-restricted'() { return t("麦克风被限制") },
+  get 'microphone-no-device'() { return t("无麦克风") },
+  get 'microphone-busy'() { return t("麦克风被占用") },
+  get 'microphone-unavailable'() { return t("麦克风不可用") },
+  get 'audio-pipeline-error'() { return t("音频管线错误") },
+  get disconnected() { return t("已断开") },
+  get reconnecting() { return t("重连中") },
+  get 'configuration-required'() { return t("配置不完整 · 点此设置") },
+  get 'authentication-failed'() { return t("鉴权失败") },
+  get 'backend-unavailable'() { return t("后台不可用") },
+  get error() { return t("出错") },
 })
 
 export function compactOrbLabel(name) {
@@ -59,7 +59,7 @@ export const ORB_STATE_NAMES = Object.freeze(Object.keys(LABELS))
 // Windows has no systemPreferences prompt to point users at, so the denied
 // label carries its own navigation hint there; other platforms keep the
 // shorter copy above.
-const WINDOWS_PERMISSION_DENIED_LABEL =
+const windowsPermissionDeniedLabel = () =>
   t("麦克风权限被拒绝(请在 系统设置 → 隐私 → 麦克风 中允许桌面应用)")
 
 export function deriveOrbState(input) {
@@ -157,7 +157,7 @@ export function deriveOrbState(input) {
         : ''
   const label = voiceLabel
     || (name === 'permission-denied' && input.platform === 'win32'
-      ? WINDOWS_PERMISSION_DENIED_LABEL
+      ? windowsPermissionDeniedLabel()
       : LABELS[name])
   return Object.freeze({
     name,

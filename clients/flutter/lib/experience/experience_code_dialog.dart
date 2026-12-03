@@ -58,6 +58,10 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
   late Future<_CodeStatus> _status = _check();
   var _saving = false;
   String? _error;
+
+  /// The last failure was the network or the service, not the code: the same
+  /// code can simply be sent again.
+  var _retryable = false;
   var _last = '';
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -104,7 +108,10 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     final input = _input;
     if (input == _last) return;
     _last = input;
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _retryable = false;
+    });
     // A short code is complete at its sixth character: no button to press.
     if (_short && input.length == _shortLength) _redeem();
   }
@@ -139,6 +146,16 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
       if (!mounted) return;
       setState(() {
         _saving = false;
+        _retryable = switch (failure) {
+          ExperienceFailure(
+            code: 'invite_expired' ||
+                'invalid_invite' ||
+                'invalid_request' ||
+                'enrollment_inactive',
+          ) =>
+            false,
+          _ => true,
+        };
         _error = switch (failure) {
           ExperienceFailure(code: 'invite_expired') => t(
             '这个体验码已经过期。',
@@ -265,7 +282,15 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
           const Center(child: CircularProgressIndicator())
         else
           Center(
-            child: short
+            // A complete short code that failed for want of a connection is
+            // sent again as it is: retyping it is not the way to retry.
+            child: short && _retryable && _input.length == _shortLength
+                ? FilledButton(
+                    key: const ValueKey('experienceCode.retry'),
+                    onPressed: _redeem,
+                    child: Text(t('重试', 'Retry')),
+                  )
+                : short
                 ? FilledButton.tonalIcon(
                     onPressed: _paste,
                     icon: const Icon(LucideIcons.clipboard, size: 16),
@@ -328,33 +353,52 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     );
     if (!short) return field;
     final chars = _input.split('');
-    return SizedBox(
-      height: 58,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(child: field),
-          IgnorePointer(
-            child: ExcludeSemantics(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var i = 0; i < _shortLength; i++) ...[
-                    if (i > 0) const SizedBox(width: 8),
-                    _box(
-                      i < chars.length ? chars[i] : '',
-                      current: i == chars.length && _focus.hasFocus,
-                      failed: failed,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+    // Six boxes fit a 320-point phone: they narrow before they overflow.
+    return LayoutBuilder(
+      builder: (context, box) {
+        const gap = 8.0;
+        final width = math.min(
+          46.0,
+          (box.maxWidth - gap * (_shortLength - 1)) / _shortLength,
+        );
+        return _boxes(field, chars, width, gap, failed);
+      },
     );
   }
+
+  Widget _boxes(
+    Widget field,
+    List<String> chars,
+    double width,
+    double gap,
+    bool failed,
+  ) => SizedBox(
+    height: 58,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(child: field),
+        IgnorePointer(
+          child: ExcludeSemantics(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < _shortLength; i++) ...[
+                  if (i > 0) SizedBox(width: gap),
+                  _box(
+                    i < chars.length ? chars[i] : '',
+                    width: width,
+                    current: i == chars.length && _focus.hasFocus,
+                    failed: failed,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   InputBorder _fieldBorder(bool short) => short
       ? InputBorder.none
@@ -363,31 +407,35 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
           borderSide: BorderSide.none,
         );
 
-  Widget _box(String char, {required bool current, required bool failed}) =>
-      Container(
-        width: 46,
-        height: 58,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: current ? Nova.page : Nova.cell,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: failed
-                ? Nova.red
-                : current
-                ? Nova.accent
-                : Colors.transparent,
-            width: 2,
-          ),
-        ),
-        child: Text(
-          char,
-          style: TextStyle(
-            color: Nova.text,
-            fontSize: 26,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      );
+  Widget _box(
+    String char, {
+    required double width,
+    required bool current,
+    required bool failed,
+  }) => Container(
+    width: width,
+    height: 58,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: current ? Nova.page : Nova.cell,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(
+        color: failed
+            ? Nova.red
+            : current
+            ? Nova.accent
+            : Colors.transparent,
+        width: 2,
+      ),
+    ),
+    child: Text(
+      char,
+      style: TextStyle(
+        color: Nova.text,
+        fontSize: 26,
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+  );
 }

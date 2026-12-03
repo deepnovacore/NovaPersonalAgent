@@ -430,6 +430,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
 
+  /// Completes when the call start under way ([_phoneVoiceStarting]) ends.
+  Completer<void>? _phoneVoiceStarted;
+
+  /// The look sheet is open or its switch is under way.
+  bool _choosingLook = false;
+
   /// The running call hears and speaks on the phone (the mint dot).
   bool _callOnDevice = false;
 
@@ -923,7 +929,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               .catchError((Object _) {}),
         ),
       )..start(avatar: petAvatarStore);
-    } else if (companion != null && Platform.isIOS) {
+    } else if (companion != null && !kIsWeb && Platform.isIOS) {
       // The call's picture-in-picture shows the selected persona's portrait.
       unawaited(
         bindTaskAvatar(
@@ -1249,7 +1255,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         ? null
                         : WorkspaceShell(
                             workspace,
-                            keepRunning: Platform.isIOS,
+                            keepRunning: !kIsWeb && Platform.isIOS,
                           ),
                     queryNative: iosTasks == null && !android
                         ? null
@@ -1746,12 +1752,29 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   Future<void> _chooseLook() async {
     final saved = preferences;
-    if (saved == null || !_avatarAvailability.available) return;
+    if (saved == null || !_avatarAvailability.available || _choosingLook) {
+      return;
+    }
+    _choosingLook = true;
+    try {
+      await _chooseLookOnce(saved);
+    } finally {
+      _choosingLook = false;
+    }
+  }
+
+  Future<void> _chooseLookOnce(Preferences saved) async {
     setState(() => _lookDot = false);
     unawaited(_avatarHint?.markSeen());
     final call = phoneVoice;
-    final running = call != null && (call.active || call.connecting);
-    final current = running ? _avatarCall?.character.id : saved.avatarCharacter;
+    // A start still preparing (reading the look, leasing) counts as a call:
+    // it has already picked the saved look, which choosing must still change.
+    final starting = _phoneVoiceStarting;
+    final running =
+        call != null && (call.active || call.connecting || starting);
+    final current = running
+        ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
+        : saved.avatarCharacter;
     final choice = await showAvatarLookSheet(
       context,
       characters: _avatarAvailability.characters,
@@ -1764,10 +1787,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     try {
       await saved.saveAvatarCharacter(choice.id);
     } catch (_) {}
+    // Not compared with the look shown when the sheet opened: a start may
+    // since have fallen back to voice, so the call's real look decides below.
+    if (!running || !mounted) return;
+    // A call still starting is let finish first: stopping it now would leave
+    // the restart below refused while that start winds down, and the call
+    // would simply end.
+    while (_phoneVoiceStarting && mounted) {
+      await _phoneVoiceStarted?.future;
+    }
     // The call may have ended while the sheet was open: never restart it.
-    if (!running ||
-        !(call.active || call.connecting) ||
-        choice.id == current ||
+    // Nor for a look withdrawn meanwhile (the code no longer counts): the
+    // call goes on as it is.
+    if (!(call.active || call.connecting) ||
+        _avatarCall?.character.id == choice.id ||
+        (choice.id != null && _avatarAvailability.byId(choice.id) == null) ||
         !mounted) {
       return;
     }
@@ -2566,6 +2600,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _phoneVoiceStarting) {
       return;
     }
+    final started = _phoneVoiceStarted = Completer<void>();
     setState(() {
       _phoneVoiceStarting = true;
       _phoneVoiceStartError = null;
@@ -2628,6 +2663,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               .timeout(const Duration(seconds: 2), onTimeout: () => null),
         ),
       );
+      // The code no longer counts whether or not this call goes ahead (a
+      // refused microphone, another chat opened meanwhile): the entry goes.
+      if (prepared.fallback case final code?
+          when mounted && avatarAuthCodes.contains(code)) {
+        _avatarAvailability.clear();
+      }
       if (!mounted || chatId != id) {
         prepared.avatar?.controller.dispose();
         await prepared.provider.close();
@@ -2659,7 +2700,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (call.active || call.connecting) {
         prewarmVoiceModel(voice, language: language);
         if (prepared.fallback case final code? when mounted) {
-          if (avatarAuthCodes.contains(code)) _avatarAvailability.clear();
           final copy = avatarFallbackCopy(code, language);
           NovaFloatingNotice.show(
             context,
@@ -2686,7 +2726,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
       }
     } finally {
-      if (mounted) setState(() => _phoneVoiceStarting = false);
+      if (mounted) {
+        setState(() => _phoneVoiceStarting = false);
+      } else {
+        _phoneVoiceStarting = false;
+      }
+      started.complete();
     }
   }
 
@@ -3828,7 +3873,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
-                                    shellJobs: Platform.isIOS
+                                    shellJobs: !kIsWeb && Platform.isIOS
                                         ? ShellJobs.instance
                                         : null,
                                     onOpenLocalUrl: (url) =>

@@ -1,4 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron')
+// The language the window was launched in; later saved changes arrive through
+// onLanguageChanged and are applied in place by the renderer, never by reloading.
+const launchLanguage = process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN'
+const languageBridge = {
+  interfaceLanguage: () => ipcRenderer.invoke('nova:language:get'),
+  onLanguageChanged: callback => {
+    const listener = (_event, value) => { if (value === 'en' || value === 'zh-CN') callback(value) }
+    ipcRenderer.on('nova:language:changed', listener)
+    return () => ipcRenderer.removeListener('nova:language:changed', listener)
+  },
+}
 
 let lastVisorState = null
 
@@ -68,7 +79,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('nova:computer-overlay:stop-request', listener)
     },
   }),
-  language: process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN',
+  language: launchLanguage,
+  ...languageBridge,
   wakeWord: Object.freeze({
     sleep: () => ipcRenderer.send('nova:wake-word:sleep'),
     wake: () => ipcRenderer.send('nova:wake-word:wake'),

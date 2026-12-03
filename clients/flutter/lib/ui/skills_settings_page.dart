@@ -88,10 +88,19 @@ class SkillsSettingsPage extends StatelessWidget {
       await _openEditor(context);
       return;
     }
-    final picked = await pickSkillFile();
-    if (picked == null || !context.mounted) return;
-    final draft = skillDraft(picked.$1, picked.$2);
-    if (draft == null) {
+    (List<int>, String)? picked;
+    var unreadable = false;
+    try {
+      picked = await pickSkillFile();
+    } catch (error) {
+      // A file that cannot be opened (permissions, a cloud file not on the
+      // phone) says so, the same as one that is not text.
+      debugPrint('[NovaSkills] not imported: ${error.runtimeType}');
+      unreadable = true;
+    }
+    if (!context.mounted || (picked == null && !unreadable)) return;
+    final draft = picked == null ? null : skillDraft(picked.$1, picked.$2);
+    if (picked == null || draft == null) {
       NovaFloatingNotice.show(
         context,
         title: _t(
@@ -137,29 +146,47 @@ class SkillsSettingsPage extends StatelessWidget {
   );
 
   Future<void> _openDetail(BuildContext context, String id) async {
-    final deleted = await Navigator.of(context).push<(Skill, int)?>(
+    final deleted = await Navigator.of(context).push<(Skill, int, bool)?>(
       CupertinoPageRoute(
         builder: (_) =>
             SkillDetailPage(store: store, language: language, id: id),
       ),
     );
     if (deleted == null || !context.mounted) return;
-    final (skill, index) = deleted;
+    final (skill, index, enabled) = deleted;
     NovaFloatingNotice.show(
       context,
       title: _t('已删除「${skill.name}」', 'Deleted “${skill.name}”'),
       actionLabel: _t('撤销', 'Undo'),
       duration: const Duration(seconds: 5),
-      onAction: () => unawaited(
-        store.save(
-          name: skill.name,
-          description: skill.description,
-          body: skill.body,
-          at: index,
-          asId: skill.id,
-        ),
-      ),
+      onAction: () => unawaited(_undoDelete(context, skill, index, enabled)),
     );
+  }
+
+  Future<void> _undoDelete(
+    BuildContext context,
+    Skill skill,
+    int index,
+    bool enabled,
+  ) async {
+    try {
+      await store.save(
+        name: skill.name,
+        description: skill.description,
+        body: skill.body,
+        at: index,
+        asId: skill.id,
+        enabled: enabled,
+      );
+    } catch (error) {
+      debugPrint('[NovaSkills] not restored: ${error.runtimeType}');
+      if (!context.mounted) return;
+      NovaFloatingNotice.show(
+        context,
+        title: _t('没能撤销，技能已删除', 'Couldn’t undo. The skill stays deleted.'),
+        tone: NovaNoticeTone.warning,
+      );
+    }
   }
 
   @override

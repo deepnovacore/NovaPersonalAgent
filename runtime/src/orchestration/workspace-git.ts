@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {homedir} from 'node:os'
-import {mkdir,realpath,stat} from 'node:fs/promises'
+import {mkdir,realpath,rm,stat} from 'node:fs/promises'
 import {isAbsolute,join} from 'node:path'
 import {githubRepo} from './sources.js'
 import type {OrchWorkspace} from './contracts.js'
@@ -42,6 +42,12 @@ export async function createWorkerWorktree(directory:string,root:string,workerId
   // Checkout runs before any worker approval exists, so it must stay local: no hooks and no Git LFS downloads.
   await git(directory,['-c',`core.hooksPath=${hooksDisabled}`,'-c','filter.lfs.process=','-c','filter.lfs.smudge=cat','-c','filter.lfs.required=false','worktree','add','--detach',path,'HEAD'],{GIT_LFS_SKIP_SMUDGE:'1'})
   return path
+}
+
+/** Best-effort removal of a worker worktree created for a run that never started; the run left nothing worth keeping. */
+export async function removeWorkerWorktree(directory:string,path:string):Promise<void> {
+  await git(directory,['worktree','remove','--force',path]).catch(()=>undefined)
+  await rm(path,{recursive:true,force:true}).catch(()=>undefined)
 }
 
 /** Host-side check of a chosen folder: it must exist, be a git repository root and have a github.com `origin`. */

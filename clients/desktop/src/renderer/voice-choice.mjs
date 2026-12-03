@@ -2,7 +2,7 @@ import {t} from './locale.mjs'
 export const CUSTOM_VOICE_VALUE = '__custom__'
 
 export const QWEN_VOICES = Object.freeze([
-  Object.freeze({ value: 'longanqian', label: t("Longan Qian（默认）") }),
+  Object.freeze({ value: 'longanqian', get label() { return t("Longan Qian（默认）") } }),
   Object.freeze({ value: 'longanlingxin', label: 'Longan Lingxin' }),
   Object.freeze({ value: 'longanlingxi', label: 'Longan Lingxi' }),
   Object.freeze({ value: 'longanxiaoxin', label: 'Longan Xiaoxin' }),
@@ -10,27 +10,27 @@ export const QWEN_VOICES = Object.freeze([
 ])
 
 export const QWEN_31_VOICES = Object.freeze([
-  Object.freeze({ value: 'longanqian_v3.1', label: t("Longan Qian 3.1（默认）") }),
+  Object.freeze({ value: 'longanqian_v3.1', get label() { return t("Longan Qian 3.1（默认）") } }),
 ])
 
 export const STEPFUN_VOICES = Object.freeze([
-  Object.freeze({value: 'default', label: t('StepFun 默认音色')}),
+  Object.freeze({value: 'default', get label() { return t('StepFun 默认音色') }}),
 ])
 
 // Public Volcengine voices; the runtime picks the matching resource (2.0 for *_uranus_bigtts, 1.0 for *_mars_ / *_moon_bigtts).
 export const VOLCENGINE_TTS_VOICES = Object.freeze([
-  Object.freeze({ value: 'zh_female_vv_uranus_bigtts', label: t("Vivi 2.0 · 中文女（默认）") }),
-  Object.freeze({ value: 'zh_female_xiaohe_uranus_bigtts', label: t("小何 2.0 · 中文女") }),
-  Object.freeze({ value: 'zh_male_m191_uranus_bigtts', label: t("云舟 2.0 · 中文男") }),
-  Object.freeze({ value: 'zh_male_taocheng_uranus_bigtts', label: t("小天 2.0 · 中文男") }),
-  Object.freeze({ value: 'zh_female_cancan_uranus_bigtts', label: t("知性灿灿 2.0 · 中文女") }),
-  Object.freeze({ value: 'zh_female_qingxinnvsheng_uranus_bigtts', label: t("清新女声 2.0 · 中文女") }),
-  Object.freeze({ value: 'zh_female_shuangkuaisisi_uranus_bigtts', label: t("爽快思思 2.0 · 中文女") }),
-  Object.freeze({ value: 'zh_male_yangguangqingnian_uranus_bigtts', label: t("阳光青年 2.0 · 中文男") }),
-  Object.freeze({ value: 'zh_female_tianmeitaozi_mars_bigtts', label: t("甜美桃子 · 中文女") }),
-  Object.freeze({ value: 'zh_male_wenrouxiaoge_mars_bigtts', label: t("温柔小哥 · 中文男") }),
-  Object.freeze({ value: 'en_female_amanda_mars_bigtts', label: t("Amanda · 英语女") }),
-  Object.freeze({ value: 'en_male_jackson_mars_bigtts', label: t("Jackson · 英语男") }),
+  Object.freeze({ value: 'zh_female_vv_uranus_bigtts', get label() { return t("Vivi 2.0 · 中文女（默认）") } }),
+  Object.freeze({ value: 'zh_female_xiaohe_uranus_bigtts', get label() { return t("小何 2.0 · 中文女") } }),
+  Object.freeze({ value: 'zh_male_m191_uranus_bigtts', get label() { return t("云舟 2.0 · 中文男") } }),
+  Object.freeze({ value: 'zh_male_taocheng_uranus_bigtts', get label() { return t("小天 2.0 · 中文男") } }),
+  Object.freeze({ value: 'zh_female_cancan_uranus_bigtts', get label() { return t("知性灿灿 2.0 · 中文女") } }),
+  Object.freeze({ value: 'zh_female_qingxinnvsheng_uranus_bigtts', get label() { return t("清新女声 2.0 · 中文女") } }),
+  Object.freeze({ value: 'zh_female_shuangkuaisisi_uranus_bigtts', get label() { return t("爽快思思 2.0 · 中文女") } }),
+  Object.freeze({ value: 'zh_male_yangguangqingnian_uranus_bigtts', get label() { return t("阳光青年 2.0 · 中文男") } }),
+  Object.freeze({ value: 'zh_female_tianmeitaozi_mars_bigtts', get label() { return t("甜美桃子 · 中文女") } }),
+  Object.freeze({ value: 'zh_male_wenrouxiaoge_mars_bigtts', get label() { return t("温柔小哥 · 中文男") } }),
+  Object.freeze({ value: 'en_female_amanda_mars_bigtts', get label() { return t("Amanda · 英语女") } }),
+  Object.freeze({ value: 'en_male_jackson_mars_bigtts', get label() { return t("Jackson · 英语男") } }),
 ])
 
 // Gemini's prebuilt voices speak every supported language; the gender follows Google's published voice list.

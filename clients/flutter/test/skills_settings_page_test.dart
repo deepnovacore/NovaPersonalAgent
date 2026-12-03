@@ -164,6 +164,43 @@ void main() {
     expect(store.custom.map((s) => s.id), ['a', 'b']);
   });
 
+  testWidgets('a file that cannot be opened says so', (tester) async {
+    pickSkillFile = () async =>
+        throw const FileSystemException('denied', '/private/x.md');
+    await open(tester, language: 'en');
+    await tester.tap(find.byKey(const ValueKey('skills.add')));
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.text('Import from Files'));
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text('Couldn’t read that file. Try a .md text file.'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('an undo that cannot be done says so and keeps the new one', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await store.save(name: 'A', description: 'first', body: 'a');
+    });
+    await open(tester, language: 'en');
+    await tester.tap(find.textContaining('A').first);
+    await tester.pumpAndSettle();
+    await tapAndSettle(tester, find.byKey(const ValueKey('skill.delete')));
+    await tester.runAsync(() async {
+      await store.save(name: 'A', description: 'again', body: 'new');
+    });
+    await tapAndSettle(tester, find.byKey(NovaFloatingNotice.actionKey));
+    expect(
+      find.text('Couldn’t undo. The skill stays deleted.'),
+      findsOneWidget,
+    );
+    expect(store.custom.single.body, 'new');
+    await tester.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('built-in detail shows no instructions and no delete', (
     tester,
   ) async {

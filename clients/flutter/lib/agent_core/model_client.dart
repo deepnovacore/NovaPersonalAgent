@@ -52,12 +52,38 @@ const localWakingDelta = '_nova_local_waking';
 /// the pictures are read.
 const localReadingImageDelta = '_nova_local_reading_image';
 
+/// How a stored credential is sent. Recorded with the credential when it is
+/// saved, never guessed from the address: a pasted key and an account sign-in
+/// may point at the same host.
+enum CredentialAuth {
+  /// A pasted API key: `Authorization: Bearer`.
+  bearer,
+
+  /// A DeepSeek Platform sign-in: the token goes in `x-dsh-auth-token`.
+  deepSeekAccount,
+
+  /// A Kimi Code sign-in: an OAuth access token sent as `Bearer`, renewed
+  /// with its refresh token.
+  kimiAccount;
+
+  /// Unknown or missing names read as a pasted key.
+  static CredentialAuth parse(Object? name) =>
+      values.where((v) => v.name == name).firstOrNull ?? bearer;
+
+  /// The header carrying the key instead of `Authorization: Bearer`, if any.
+  /// Native transfers accept only these names.
+  String? get header => this == deepSeekAccount ? 'x-dsh-auth-token' : null;
+
+  bool get isAccount => this != bearer;
+}
+
 class ModelConfiguration {
   ModelConfiguration({
     required this.endpoint,
     required this.model,
     required this.key,
     this.protocol = ModelProtocol.chatCompletions,
+    this.auth = CredentialAuth.bearer,
   }) {
     if (protocol == ModelProtocol.local || endpoint == localModelEndpoint) {
       // `model` is a catalog id; there is no URL or key to validate.
@@ -96,6 +122,9 @@ class ModelConfiguration {
   }
   final String endpoint, model, key;
   final ModelProtocol protocol;
+
+  /// How [key] is sent; taken from the credential it was read from.
+  final CredentialAuth auth;
   bool get isLocal => protocol == ModelProtocol.local;
 
   /// Throws for [ModelProtocol.local]: nothing may address the network with it.
@@ -112,6 +141,15 @@ class ModelConfiguration {
     'model': model,
     'key': key,
     'protocol': protocol.name,
+    'auth_header': ?authHeader,
+  };
+
+  /// Header that carries [key] instead of `Authorization: Bearer`.
+  String? get authHeader => isLocal ? null : auth.header;
+
+  /// The request headers that carry [key].
+  Map<String, String> get authHeaders => {
+    authHeader ?? 'Authorization': authHeader == null ? 'Bearer $key' : key,
   };
 
   /// Header name the provider requires for a conversation session id, if any.
@@ -212,7 +250,7 @@ class ModelClient {
       final request = await http.postUrl(configuration.requestUri);
       request.followRedirects = false;
       request.headers.contentType = ContentType.json;
-      request.headers.set('Authorization', 'Bearer ${configuration.key}');
+      configuration.authHeaders.forEach(request.headers.set);
       request.headers.set('Accept', 'text/event-stream');
       final sessionHeader = configuration.sessionHeader;
       if (sessionHeader != null) request.headers.set(sessionHeader, sessionId);
@@ -248,8 +286,17 @@ class ModelClient {
           detail = Map<String, dynamic>.from(jsonDecode(body) as Map);
         } catch (_) {}
         final failure = responseFailure(detail);
+        final uri = configuration.requestUri;
+        // Kimi Code answers 403 to a signed-in account whose membership has
+        // no coding quota.
+        final kimiPlanMissing =
+            response.statusCode == 403 &&
+            uri.host == 'api.kimi.com' &&
+            uri.path.startsWith('/coding/');
         throw ModelRequestFailure(
-          failure.code == 'model_response_failed'
+          kimiPlanMissing
+              ? 'kimi_code_plan_required'
+              : failure.code == 'model_response_failed'
               ? 'model_http_${response.statusCode}'
               : failure.code,
           status: response.statusCode,
@@ -387,6 +434,7 @@ Future<List<String>> listModels({
   required String endpoint,
   required String key,
   ProviderKind kind = ProviderKind.openAiCompat,
+  CredentialAuth auth = CredentialAuth.bearer,
   Duration timeout = const Duration(seconds: 15),
 }) async {
   ModelConfiguration(endpoint: endpoint, model: '-', key: key);
@@ -394,6 +442,7 @@ Future<List<String>> listModels({
     endpoint: endpoint,
     key: key,
     kind: kind,
+    auth: auth,
     timeout: timeout,
   );
   switch (result) {
@@ -429,10 +478,17 @@ Future<ModelListResult> listModelsDetailed({
   required String key,
   ProviderKind kind = ProviderKind.openAiCompat,
   Map<String, String> headers = const {},
+  CredentialAuth auth = CredentialAuth.bearer,
   Duration timeout = const Duration(seconds: 15),
 }) {
   if (key.length > 8192 || key.contains('\n') || key.contains('\r')) {
     return Future.value(const ModelListFailed(ListFailure.auth));
+  }
+  // An account token goes in its own header, never as Bearer.
+  final header = auth.header;
+  if (header != null) {
+    headers = {...headers, header: key};
+    key = '';
   }
   final headersWithSession = {...headers, ...?_sessionHeaders(endpoint)};
   return ModelCatalog(

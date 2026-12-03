@@ -12,7 +12,7 @@ import {contextWorker,type ContextReply,type WorkerTransport} from './context-wo
 import {toolTitle} from './tool-title.js'
 import {WorkerPermissions} from './permissions.js'
 import type {WorkerPermissionRequest} from '../executors/orchestration.js'
-import {createWorkerWorktree,displayPath,inspectDirectory,sameRepo} from './workspace-git.js'
+import {createWorkerWorktree,displayPath,inspectDirectory,removeWorkerWorktree,sameRepo} from './workspace-git.js'
 import {digest,externalText,githubWorkItem} from './sources.js'
 
 export type WorkerNotice=(worker:WorkerView,phase:'start'|'result',text:string)=>Promise<void>
@@ -73,7 +73,7 @@ export class WorkerManager {
     const abort=new AbortController()
     let settled!:()=>void
     this.#starting.set(worker.worker_id,{abort,settled:new Promise<void>(resolve=>{settled=resolve})})
-    let release:(()=>void)|undefined
+    let release:(()=>void)|undefined,created:{repo:string;path:string}|null=null
     try {
       const workspace=worker.workspace_id?this.store.get<WorkspaceBinding>('workspace',worker.workspace_id):null
       if(worker.workspace_id&&!workspace)throw Error('workspace_required')
@@ -89,7 +89,7 @@ export class WorkerManager {
         if(workspace.repo&&this.worktreeRoot){
           const checked=await inspectDirectory(workspace.canonical_path)
           if(!sameRepo(checked.origin,workspace.repo)||checked.identity.dev!==workspace.identity.dev||checked.identity.ino!==workspace.identity.ino)throw Error('workspace_boundary_changed')
-          workingDirectory=await createWorkerWorktree(workspace.canonical_path,this.worktreeRoot,worker.worker_id)
+          workingDirectory=await createWorkerWorktree(workspace.canonical_path,this.worktreeRoot,worker.worker_id);created={repo:workspace.canonical_path,path:workingDirectory}
           this.store.transaction(()=>this.store.put('worktree',worker.worker_id,{path:workingDirectory}))
         }else if(automatic||worker.origin.source==='feishu')throw Error('workspace_worktree_unavailable')
       }else if(!this.contextReply)throw Error('orch_context_model_unavailable')
@@ -128,16 +128,16 @@ export class WorkerManager {
           denied||=!allowed;lastActivity=Date.now();return allowed
         },
       }):contextWorker(this.contextReply!,message,onIdle)
+      const card=this.store.requireCard(cardId,revision)
       const idle=setInterval(()=>{if(!this.permissions.waiting(worker.worker_id)&&Date.now()-lastActivity>this.limits.idle)abort.abort()},Math.min(1000,this.limits.idle))
       idle.unref()
-      const card=this.store.requireCard(cardId,revision)
       const prompt=workspace?workerPrompt(card,mandate,worker.backend,accountOwner):contextPrompt(card,accountOwner)
       const done=this.#execute(worker,workspace,workingDirectory,transport,abort,revision,prompt,()=>{lastActivity=Date.now()},()=>denied,flush,automatic).catch(error=>{const current=this.get(worker.worker_id);this.store.updateWorker({...current,state:'unknown',updated_at:new Date().toISOString()});throw error}).finally(()=>{clearInterval(idle);clearTimeout(flushTimer);if(this.get(worker.worker_id).state==='unknown')quarantineTaskResources(resources);else release?.();this.#active.delete(worker.worker_id);this.changed()})
       this.#active.set(worker.worker_id,{transport,abort,done,flush})
       void done.catch(()=>{this.store.audit('worker_report_failed',worker.worker_id)})
       this.changed()
       return this.get(worker.worker_id)
-    }catch(error){release?.();worker.state=abort.signal.aborted?'cancelled':'failed';worker.updated_at=new Date().toISOString();this.store.rollbackStart(worker);if(worker.workspace_id)this.projectPort()?.release(worker.workspace_id,worker.worker_id);if(worker.task_id){const task=this.tasks.get(worker.task_id);await this.tasks.cancel(randomUUID(),{task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},task.controller)}throw error}
+    }catch(error){release?.();if(created)await removeWorkerWorktree(created.repo,created.path);worker.state=abort.signal.aborted?'cancelled':'failed';worker.updated_at=new Date().toISOString();this.store.rollbackStart(worker);if(worker.workspace_id)this.projectPort()?.release(worker.workspace_id,worker.worker_id);if(worker.task_id){const task=this.tasks.get(worker.task_id);await this.tasks.cancel(randomUUID(),{task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},task.controller)}throw error}
     finally {this.#starting.delete(worker.worker_id);settled()}
   }
   async #validate(workspace:WorkspaceBinding):Promise<void> {
@@ -183,6 +183,7 @@ export class WorkerManager {
       worker=this.get(worker.worker_id);worker.state=abort.signal.aborted?'cancelled':startupFailed?'failed':'unknown'
       report={report_id:randomUUID(),state:abort.signal.aborted?'dropped':'failed',summary:abort.signal.aborted?'执行已取消':startupFailed?'执行器启动失败；可手动重试':'执行器连接异常；未自动重试',attention:abort.signal.aborted||startupFailed?null:{kind:'question',prompt:'请核验工作区与执行器状态'},evidence_refs:[],at:new Date().toISOString()}
     }finally {this.permissions.end(worker.worker_id);try{flush()}catch{ /* buffered output must not override the execution result */ }finally{await transport.close(abort.signal.aborted?'cancel':'shutdown')}}
+    if(startupFailed&&workspace&&directory&&directory!==workspace.canonical_path)await removeWorkerWorktree(workspace.canonical_path,directory)
     worker.updated_at=report.at;worker.last_report=report
     try{this.store.append(worker.worker_id,{kind:'report',report})}catch(error){if(!(error instanceof Error)||error.message!=='orch_thread_capacity')throw error;this.store.audit('worker_thread_full',worker.worker_id)}
     if(worker.task_id){

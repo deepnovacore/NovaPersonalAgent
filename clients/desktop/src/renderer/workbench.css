@@ -37,8 +37,9 @@ body[data-platform="win32"] .workbench{border-radius:0}
 .workbench{--control-bg:var(--surface-raised);--control-bg-hover:var(--surface);--control-line:var(--line);--control-line-hover:var(--line-strong);--control-ink:var(--ink);--control-height:var(--control-height-md);--control-radius:var(--radius-xs)}
 .page-head,.chat-head{-webkit-app-region:drag}
 .page-head :is(button,select,input),.chat-head :is(button,select,input,details){-webkit-app-region:no-drag}
-.workbench button{font:inherit;color:inherit;user-select:none;cursor:pointer;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-raised);padding:5px 10px;font-size:12px;line-height:20px}
-.workbench button:hover:not(:disabled){border-color:var(--line-strong)}
+/* Buttons carry no outline: the default is a soft filled key (secondary); the accent fill is reserved for the one primary action. */
+.workbench button{font:inherit;color:inherit;user-select:none;cursor:pointer;border:1px solid transparent;border-radius:var(--nova-radius-control);background:var(--nova-process);padding:5px 11px;transition:background-color .15s,color .15s;font-size:12px;line-height:20px}
+.workbench button:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--nova-ink) 9%,transparent)}
 .workbench button:disabled{opacity:.45;cursor:default}
 .workbench button.ghost{border-color:transparent;background:transparent;color:var(--ink-dim)}
 .workbench button.ghost:hover:not(:disabled){border-color:transparent;background:var(--surface-inset);color:var(--ink)}
@@ -152,7 +153,7 @@ body[data-platform="win32"] .workbench{border-radius:0}
 .workbench-page>p:has(>button){display:flex;align-items:center;gap:8px}
 .workbench .card-actions,.workbench .feed-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .workbench button.quiet{border-color:transparent;background:transparent;color:var(--ink-faint)}
-.workbench button.quiet:hover:not(:disabled){color:var(--ink);border-color:var(--line)}
+.workbench button.quiet:hover:not(:disabled){color:var(--ink);border-color:transparent;background:var(--nova-process)}
 .workbench button.danger:hover:not(:disabled){color:var(--warn);border-color:var(--warn-wash)}
 .workbench .card select{width:auto}
 .workbench .card details{font-size:12px;color:var(--ink-dim)}
@@ -646,7 +647,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .timeline-briefing:not(.timeline-compact)>.timeline-attention{gap:6px;margin-bottom:4px}
 .timeline-attention-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:2px}
 .timeline-briefing-caption{font-size:11px;color:var(--ink-dim);margin:0}
-.timeline-attention-card{--brief-accent:var(--nova-accent-ink);--brief-wash:var(--nova-accent-wash);--tl-gap-s:6px;--tl-gap-m:12px;--tl-gap-l:16px;position:relative;padding:21px 22px 18px;border:1px solid color-mix(in srgb,var(--surface-raised) 85%,var(--line));border-radius:var(--radius-xl);background:var(--timeline-card);box-shadow:none;overflow-wrap:anywhere}
+.timeline-attention-card{--brief-accent:var(--nova-insight-ink);--brief-wash:var(--nova-insight-wash);--tl-gap-s:6px;--tl-gap-m:12px;--tl-gap-l:16px;position:relative;padding:21px 22px 18px;border:1px solid color-mix(in srgb,var(--surface-raised) 85%,var(--line));border-radius:var(--radius-xl);background:var(--timeline-card);box-shadow:none;overflow-wrap:anywhere}
 .timeline-attention-card[data-kind="attention"]{--brief-accent:var(--nova-danger);--brief-wash:var(--nova-danger-wash)}
 .timeline-attention-card[data-kind="deadline"]{--brief-accent:var(--nova-star-ink);--brief-wash:var(--nova-star-wash)}
 .timeline-attention-card[data-kind="progress"]{--brief-accent:var(--nova-ok);--brief-wash:var(--nova-ok-wash)}
@@ -935,14 +936,8 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench-page:has(>.conversation-task){gap:8px}
 .workbench-page:has(>.conversation-task)>h3{margin:14px 0 2px;font-size:11px;color:var(--ink-faint);font-weight:500}
 .workbench-page>button.conversation-task{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 14px;width:100%;max-width:760px;margin:0 auto;padding:13px 16px;text-align:left;border-radius:var(--radius-lg);align-self:stretch}
-.workbench button.conversation-task:hover:not(:disabled){background:var(--surface-inset)}
-.workbench button.conversation-task[aria-current="true"]{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent-wash) 45%,var(--surface-raised));box-shadow:inset 3px 0 var(--accent)}
 .conversation-task-title{min-width:0;font-size:13px;font-weight:600;line-height:1.6;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .conversation-task-meta{display:flex;align-items:center;align-self:start;gap:8px;white-space:nowrap;padding-top:3px}
-.conversation-task-status{font-size:11px;line-height:1.5;color:var(--ink-faint)}
-.conversation-task[data-state="waiting"] .conversation-task-status{color:var(--accent)}
-.conversation-task[data-state="running"] .conversation-task-status{color:var(--accent)}
-.conversation-task[data-state="failed"] .conversation-task-status{color:var(--warn)}
 .conversation-task-summary{grid-column:1/-1;min-width:0;font-size:12px;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-dim)}
 .conversation-task-summary[hidden]{display:none}
 @container(max-width:380px){.workbench-page>button.conversation-task{grid-template-columns:minmax(0,1fr);padding:12px}.conversation-task-meta{grid-row:3;padding-top:0}}
@@ -1146,3 +1141,4 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 
 /* The persona's one-line take on the profile; facts stay in the entries below. */
 .profile-remark{margin:2px 0 10px;padding-left:10px;border-left:2px solid var(--accent);color:var(--muted)}
+@media(forced-colors:active){.workbench button{border-color:ButtonText}}

@@ -198,9 +198,14 @@ class VoiceServiceConfiguration {
     this.voice = '',
     this.resourceId = '',
     this.credentialId,
+    this.auth = CredentialAuth.bearer,
   });
   final String endpoint, model, key, voice, resourceId;
   final String? credentialId;
+
+  /// How [key] is sent, from the credential it was resolved from; never
+  /// stored, since the credential records it.
+  final CredentialAuth auth;
 
   VoiceServiceConfiguration copyWith({
     String? endpoint,
@@ -209,6 +214,7 @@ class VoiceServiceConfiguration {
     String? voice,
     String? resourceId,
     String? credentialId,
+    CredentialAuth? auth,
   }) => VoiceServiceConfiguration(
     endpoint: endpoint ?? this.endpoint,
     model: model ?? this.model,
@@ -220,6 +226,8 @@ class VoiceServiceConfiguration {
         (endpoint == null || endpoint.trim() == this.endpoint.trim()
             ? this.credentialId
             : null),
+    // A typed key is a pasted key; otherwise the resolved credential decides.
+    auth: auth ?? (key != null ? CredentialAuth.bearer : this.auth),
   );
 
   Map<String, dynamic> toJson() => {
@@ -458,6 +466,7 @@ class VoiceConfiguration {
           protocol: fastLlmProtocol == FastLlmProtocol.responses
               ? ModelProtocol.responses
               : ModelProtocol.chatCompletions,
+          auth: fastLlm.auth,
         );
 
   /// Whether calls are answered by the on-device model.
@@ -903,6 +912,7 @@ class VoiceSettings {
     return service.copyWith(
       key: credential?.key ?? '',
       credentialId: credential?.id ?? service.credentialId,
+      auth: credential?.auth ?? CredentialAuth.bearer,
     );
   }
 
@@ -1266,11 +1276,18 @@ class VoiceSettings {
       final referenced = service.credentialId == null
           ? null
           : tx.resolve(service.endpoint, credentialId: service.credentialId);
-      credential = tx.save(
-        id: referenced?.id,
-        endpoint: service.endpoint,
-        key: service.key,
-      );
+      // A key read back from its credential (a resolved configuration saved
+      // again) is that credential, not a new pasted key: saving it would copy
+      // an account token into the key record at the same address.
+      // An account's token whose credential is gone (signed out since) is
+      // never kept as a pasted key: the reference stays and fails closed.
+      credential = service.auth.isAccount || referenced?.key == service.key
+          ? referenced
+          : tx.save(
+              id: referenced?.id,
+              endpoint: service.endpoint,
+              key: service.key,
+            );
     } else if (active && (service.credentialId != null || useDefault)) {
       credential = tx.resolve(
         service.endpoint,
@@ -1335,6 +1352,7 @@ class VoiceSettings {
           ? previous!.resourceId
           : next.resourceId.trim(),
       key: next.key,
+      auth: next.auth,
       credentialId: sameProvider && sameEndpoint
           ? next.credentialId ?? previous?.credentialId
           : next.credentialId == previous?.credentialId

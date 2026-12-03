@@ -87,3 +87,20 @@ test('existing subscriptions backfill only direct user mentions and resume witho
   assert.equal(source.status().state,'error')
   assert.equal(calls.length,before)
 })
+
+test('resume from error retries immediately instead of waiting for the next poll',async t=>{
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-resume-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
+  let fail=true,identities=0
+  const source=new FeishuSource(store,{identity:async()=>{identities++;if(fail)throw Error('boom');return {account:'a',self:'self'}},page:async()=>({messages:[],next:null})})
+  t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
+  store.put('config','feishu',{state:'ready',chats:[{chat_id:'c',name:'C',kind:'group',last_active:null,selected:true}],last_event_at:null,error:null})
+  source.start()
+  for(let i=0;i<100&&source.status().state!=='error';i++)await new Promise(resolve=>setTimeout(resolve,10))
+  assert.equal(source.status().state,'error')
+  const before=identities;fail=false
+  assert.equal(source.resume().state,'ready')
+  for(let i=0;i<100&&!source.status().last_sync_at;i++)await new Promise(resolve=>setTimeout(resolve,10))
+  assert.ok(identities>before)
+  assert.equal(source.status().state,'ready')
+  assert.ok(source.status().last_sync_at)
+})

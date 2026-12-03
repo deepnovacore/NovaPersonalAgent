@@ -33,6 +33,13 @@ class WorkspaceShell {
   static const channel = MethodChannel('nova/workspace/v1');
   static const _prepareBrowser =
       'chmod 700 /workspace/.nova/bin/nova-browser || exit \$?\n';
+
+  /// The command as the model wrote it: native keeps the browser setup line
+  /// Nova puts in front, which neither the chat nor the model should see.
+  static String displayCommand(String command) =>
+      command.startsWith(_prepareBrowser)
+      ? command.substring(_prepareBrowser.length)
+      : command;
   bool _ready = false;
   String? _id;
   bool _cancelled = false;
@@ -143,7 +150,11 @@ class WorkspaceShell {
           (result['status'] == 'completed' && result['exit_code'] is! int)) {
         throw const AgentFailure('invalid_shell_result');
       }
-      return result;
+      return {
+        ...result,
+        if (result['command'] case final String shown)
+          'command': displayCommand(shown),
+      };
     } catch (error) {
       if (_submitted) {
         try {
