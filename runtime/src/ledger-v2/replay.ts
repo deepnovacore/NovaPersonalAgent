@@ -232,6 +232,30 @@ function isImportBody(value: Json): value is JsonObject {
   return true
 }
 
+/** 11-sync-spec §10: the joining device's own data, merged into an existing Space. */
+function isMergeBody(value: Json): value is JsonObject {
+  if (!isObject(value) || !keysWithin(value, [], ['memory', 'forgotten', 'life', 'diary']) || Object.keys(value).length === 0) return false
+  if (has(value, 'memory') && !(Array.isArray(value.memory) && value.memory.every(entry => isMemoryEntry(entry) && entry.deleted === null))) return false
+  if (has(value, 'forgotten') && !(Array.isArray(value.forgotten) && value.forgotten.every(isHash))) return false
+  if (has(value, 'life')) {
+    const life = value.life
+    if (!isObject(life) || !keysWithin(life, [], ['todos', 'ideas', 'goals', 'about'])) return false
+    for (const key of ['todos', 'ideas', 'goals']) if (has(life, key) && !isLifeRows(life[key])) return false
+    if (has(life, 'about')) {
+      const about = life.about
+      if (!isObject(about) || !keysWithin(about, ['about', 'version'])) return false
+      if (typeof about.about !== 'string' || typeof about.version !== 'number' || about.version < 1) return false
+    }
+  }
+  if (has(value, 'diary')) {
+    const diary = value.diary
+    if (!isObject(diary) || !keysWithin(diary, [], ['entries', 'closed'])) return false
+    if (has(diary, 'entries') && !(Array.isArray(diary.entries) && diary.entries.every(isDiaryEntry))) return false
+    if (has(diary, 'closed') && !(isObject(diary.closed) && Object.entries(diary.closed).every(([day, flag]) => isDay(day) && flag === true))) return false
+  }
+  return true
+}
+
 // ---- §5 rules ----
 
 interface Rule {
@@ -436,7 +460,43 @@ const RULES: Record<string, Rule> = {
       }
     },
   },
+  // 11-sync-spec §10. The Space joined wins every collision; items are skipped one by one, never the whole op.
+  merge: {
+    by: ['system'],
+    body: isMergeBody,
+    apply(state, op) {
+      const body = op.body as JsonObject
+      for (const hash of (body.forgotten ?? []) as string[]) put(state.forgotten, hash, true)
+      for (const entry of (body.memory ?? []) as JsonObject[]) {
+        const id = entry.id as string
+        if (has(state.entries, id) || (entry.hashes as string[]).some(hash => has(state.forgotten, hash))) continue
+        put(state.entries, id, {...entry, op: op.id})
+      }
+      const life = (body.life ?? {}) as JsonObject
+      for (const key of ['todos', 'ideas', 'goals'] as const) {
+        const rows = state.life[key]
+        const ids = new Set(rows.map(row => row.id as string))
+        for (const row of (life[key] ?? []) as JsonObject[]) {
+          if (ids.has(row.id as string)) continue
+          ids.add(row.id as string)
+          rows.push(row)
+        }
+      }
+      const about = life.about as {about: string, version: number} | undefined
+      if (about !== undefined && state.life.profile.version === 0) state.life.profile = {about: about.about, version: about.version}
+      const diary = (body.diary ?? {}) as {entries?: JsonObject[], closed?: Record<string, true>}
+      for (const day of Object.keys(diary.closed ?? {})) put(state.diary.closed, day, true)
+      for (const entry of diary.entries ?? []) {
+        const day = entry.day as string
+        if (has(state.diary.entries, day) || has(state.diary.closed, day)) continue
+        put(state.diary.entries, day, {...entry, op: op.id})
+      }
+    },
+  },
 }
+
+/** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`. */
+export const LEDGER_VERSION = 2
 
 // ---- §7.1 checkpoints ----
 
@@ -586,6 +646,20 @@ function redactPut(item: JsonObject): JsonObject {
   return {...item, content: {}, evidence: redactEvidence(item.evidence)}
 }
 
+/** §3 step 1: the op with a sound envelope, else null. Never throws. */
+export function opEnvelope(raw: unknown): Op | null {
+  try {
+    return envelope(raw)
+  } catch {
+    return null
+  }
+}
+
+/** §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped body. Never throws. */
+export function isValidOp(raw: unknown): boolean {
+  return validOp(raw) !== null
+}
+
 /** §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped body. */
 function validOp(raw: unknown): Op | null {
   try {
@@ -648,16 +722,16 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
       out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => forgotten.has(item.entry as string) ? redactPut(item) : item)}}
     } else if (op.type === 'diary.write' && (closed.has(body.day as string) || named(op, body.day))) {
       out[index] = {...op, body: {...body, text: ''}}
-    } else if (op.type === 'import') {
+    } else if (op.type === 'import' || op.type === 'merge') {
       const memory = body.memory as JsonObject[] | undefined
-      const diary = body.diary as {entries: JsonObject[], closed: JsonObject} | undefined
+      const diary = body.diary as {entries?: JsonObject[], closed?: JsonObject} | undefined
       const touchesMemory = memory?.some(entry => forgotten.has(entry.id as string)) ?? false
       const blank = (day: Json | undefined): boolean => closed.has(day as string) || named(op, day)
-      const touchesDiary = diary?.entries.some(entry => blank(entry.day)) ?? false
+      const touchesDiary = diary?.entries?.some(entry => blank(entry.day)) ?? false
       if (!touchesMemory && !touchesDiary) continue
       const next: JsonObject = {...body}
       if (memory !== undefined) next.memory = memory.map(entry => forgotten.has(entry.id as string) ? redactPut(entry) : entry)
-      if (diary !== undefined) {
+      if (diary?.entries !== undefined) {
         next.diary = {...diary, entries: diary.entries.map(entry => blank(entry.day) ? {...entry, text: ''} : entry)}
       }
       out[index] = {...op, body: next}

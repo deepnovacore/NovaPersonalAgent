@@ -353,6 +353,75 @@ bool _isImportBody(Object? value) {
   return true;
 }
 
+/// 11-sync-spec §10: the joining device's own data, merged into an existing Space.
+bool _isMergeBody(Object? value) {
+  if (!_isObject(value) ||
+      !_keysWithin(value as Json, [], [
+        'memory',
+        'forgotten',
+        'life',
+        'diary',
+      ]) ||
+      value.isEmpty) {
+    return false;
+  }
+  if (value.containsKey('memory')) {
+    final memory = value['memory'];
+    if (!(memory is List &&
+        memory.every(
+          (e) => _isMemoryEntry(e) && (e as Json)['deleted'] == null,
+        ))) {
+      return false;
+    }
+  }
+  if (value.containsKey('forgotten')) {
+    final forgotten = value['forgotten'];
+    if (!(forgotten is List && forgotten.every(_isHash))) return false;
+  }
+  if (value.containsKey('life')) {
+    final life = value['life'];
+    if (!_isObject(life) ||
+        !_keysWithin(life as Json, [], ['todos', 'ideas', 'goals', 'about'])) {
+      return false;
+    }
+    for (final key in const ['todos', 'ideas', 'goals']) {
+      if (life.containsKey(key) && !_isLifeRows(life[key])) return false;
+    }
+    if (life.containsKey('about')) {
+      final about = life['about'];
+      if (!_isObject(about) ||
+          !_keysWithin(about as Json, ['about', 'version'])) {
+        return false;
+      }
+      final version = about['version'];
+      if (about['about'] is! String || version is! int || version < 1) {
+        return false;
+      }
+    }
+  }
+  if (value.containsKey('diary')) {
+    final diary = value['diary'];
+    if (!_isObject(diary) ||
+        !_keysWithin(diary as Json, [], ['entries', 'closed'])) {
+      return false;
+    }
+    if (diary.containsKey('entries')) {
+      final entries = diary['entries'];
+      if (entries is! List || !entries.every(_isDiaryEntry)) return false;
+    }
+    if (diary.containsKey('closed')) {
+      final closed = diary['closed'];
+      if (!_isObject(closed) ||
+          !(closed as Json).entries.every(
+            (e) => isDay(e.key) && e.value == true,
+          )) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // ---- incremental application ----
 
 /// Key-level writes to the live state, recorded so the last op can be undone.
@@ -827,7 +896,78 @@ final Map<String, _Rule> _rules = {
       };
     },
   ),
+  // 11-sync-spec §10. The Space joined wins every collision; items are skipped
+  // one by one, never the whole op.
+  'merge': (
+    by: const ['system'],
+    body: _isMergeBody,
+    plan: (state, op) {
+      final body = op['body'] as Json;
+      return (tx) {
+        final forgotten = state['forgotten'] as Json;
+        for (final hash in ((body['forgotten'] as List?) ?? const [])) {
+          tx.set(forgotten, hash as String, true);
+        }
+        final entries = _entries(state);
+        for (final entry
+            in ((body['memory'] as List?) ?? const []).cast<Json>()) {
+          final id = entry['id'] as String;
+          if (entries.containsKey(id) ||
+              (entry['hashes'] as List).any(forgotten.containsKey)) {
+            continue;
+          }
+          tx.set(entries, id, <String, dynamic>{...entry, 'op': op['id']});
+        }
+        final life = (body['life'] as Json?) ?? const <String, dynamic>{};
+        final current = state['life'] as Json;
+        final next = <String, dynamic>{...current};
+        var changed = false;
+        for (final key in const ['todos', 'ideas', 'goals']) {
+          final incoming = ((life[key] as List?) ?? const []).cast<Json>();
+          if (incoming.isEmpty) continue;
+          final rows = [...(current[key] as List)];
+          final ids = {for (final row in rows) (row as Json)['id']};
+          for (final row in incoming) {
+            if (!ids.add(row['id'])) continue;
+            rows.add(row);
+            changed = true;
+          }
+          next[key] = rows;
+        }
+        final about = life['about'] as Json?;
+        if (about != null && (current['profile'] as Json)['version'] == 0) {
+          next['profile'] = <String, dynamic>{
+            'about': about['about'],
+            'version': about['version'],
+          };
+          changed = true;
+        }
+        if (changed) tx.set(state, 'life', next);
+        final diary = (body['diary'] as Json?) ?? const <String, dynamic>{};
+        final diaryState = state['diary'] as Json;
+        final diaryEntries = diaryState['entries'] as Json,
+            closed = diaryState['closed'] as Json;
+        for (final day in ((diary['closed'] as Json?) ?? const {}).keys) {
+          tx.set(closed, day, true);
+        }
+        for (final entry
+            in ((diary['entries'] as List?) ?? const []).cast<Json>()) {
+          final day = entry['day'] as String;
+          if (diaryEntries.containsKey(day) || closed.containsKey(day)) {
+            continue;
+          }
+          tx.set(diaryEntries, day, <String, dynamic>{
+            ...entry,
+            'op': op['id'],
+          });
+        }
+      };
+    },
+  ),
 };
+
+/// 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`.
+const ledgerVersion = 2;
 
 /// §3 applied one op at a time to a live [state]. Each op costs what it
 /// touches (life.apply also copies the life section); a refused op leaves
@@ -1186,6 +1326,26 @@ Json _redactPut(Json item) => {
 };
 
 /// §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped body.
+/// §3 step 1: a normalized copy of the op when its envelope is sound, else
+/// null. Never throws.
+Json? opEnvelope(Object? raw) {
+  try {
+    return _envelope(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// §3 steps 1 and 5: a sound envelope, an allowed `by` and a well-shaped
+/// body. Never throws.
+bool isValidOp(Object? raw) {
+  try {
+    return _validOp(raw) != null;
+  } catch (_) {
+    return false;
+  }
+}
+
 Json? _validOp(Object? raw) {
   try {
     final op = _envelope(raw);
@@ -1296,7 +1456,7 @@ List<Object?> redact(Object? ops, {Object? seen}) {
         ...op,
         'body': {...body, 'text': ''},
       };
-    } else if (type == 'import') {
+    } else if (type == 'import' || type == 'merge') {
       final memory = (body['memory'] as List?)?.cast<Json>();
       final diary = body['diary'] as Json?;
       final diaryEntries = (diary?['entries'] as List?)?.cast<Json>();
@@ -1312,11 +1472,11 @@ List<Object?> redact(Object? ops, {Object? seen}) {
             forgotten.contains(entry['id']) ? _redactPut(entry) : entry,
         ];
       }
-      if (diary != null) {
+      if (diaryEntries != null) {
         next['diary'] = {
-          ...diary,
+          ...?diary,
           'entries': [
-            for (final entry in diaryEntries!)
+            for (final entry in diaryEntries)
               blank(entry['day'])
                   ? <String, dynamic>{...entry, 'text': ''}
                   : entry,
