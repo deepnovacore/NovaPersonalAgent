@@ -34,7 +34,7 @@ class ShellJob {
     final expires = value['expires_at_ms'];
     return ShellJob(
       id: id,
-      command: command,
+      command: WorkspaceShell.displayCommand(command),
       port: port is int ? port : null,
       url: url is String ? url : null,
       expiresAt: expires is int
@@ -118,7 +118,12 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
       update(jobs);
       return [
         for (final job in jobs)
-          if (job is Map) Map<String, dynamic>.from(job),
+          if (job is Map)
+            {
+              ...Map<String, dynamic>.from(job),
+              if (job['command'] case final String command)
+                'command': WorkspaceShell.displayCommand(command),
+            },
       ];
     } on PlatformException {
       return null;

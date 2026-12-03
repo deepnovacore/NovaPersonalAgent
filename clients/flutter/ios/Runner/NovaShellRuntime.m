@@ -9,6 +9,8 @@
 #include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 
 @interface NovaShellRun : NSObject
 @property int pid;
@@ -136,23 +138,53 @@ static NSString *wrapperFor(NSString *guest, NSString *cwd) {
 }
 static NSNumber *exitStatus(int waitStatus) { return @((waitStatus & 0x7f) == 0 ? (waitStatus >> 8) & 0xff : 128 + (waitStatus & 0x7f)); }
 
-// Whether something accepts connections on the host loopback port. A guest
-// listen in iSH is a real socket of this process, so this sees it.
-static BOOL loopbackListening(NSInteger port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+// Whether something accepts connections at [addr]; 200 ms at most.
+static BOOL accepts(const struct sockaddr *addr, socklen_t size) {
+    int fd = socket(addr->sa_family, SOCK_STREAM, 0);
     if (fd < 0) return NO;
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-    struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     BOOL open = NO;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof addr) == 0) open = YES;
+    if (connect(fd, addr, size) == 0) open = YES;
     else if (errno == EINPROGRESS) {
         struct pollfd p = {.fd = fd, .events = POLLOUT};
         int error = 0; socklen_t length = sizeof error;
         open = poll(&p, 1, 200) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0;
     }
     close(fd);
+    return open;
+}
+// Whether something accepts connections on the host loopback port, IPv4 or
+// IPv6 (a server bound to "localhost" may take ::1 only). A guest listen in
+// iSH is a real socket of this process, so this sees it.
+static BOOL loopbackListening(NSInteger port) {
+    struct sockaddr_in v4 = {.sin_len = sizeof v4, .sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+    v4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (accepts((struct sockaddr *)&v4, sizeof v4)) return YES;
+    struct sockaddr_in6 v6 = {.sin6_len = sizeof v6, .sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port), .sin6_addr = in6addr_loopback};
+    return accepts((struct sockaddr *)&v6, sizeof v6);
+}
+// Whether the port also answers on one of this phone's network addresses: the
+// server listens on all interfaces (0.0.0.0), so others on the same Wi-Fi can
+// reach it. Only said, never refused.
+static BOOL networkListening(NSInteger port) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return NO;
+    BOOL open = NO;
+    for (struct ifaddrs *i = list; i && !open; i = i->ifa_next) {
+        if (!i->ifa_addr || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+        if (i->ifa_addr->sa_family == AF_INET) {
+            struct sockaddr_in v4 = *(struct sockaddr_in *)i->ifa_addr;
+            v4.sin_len = sizeof v4; v4.sin_port = htons((uint16_t)port);
+            open = accepts((struct sockaddr *)&v4, sizeof v4);
+        } else if (i->ifa_addr->sa_family == AF_INET6) {
+            struct sockaddr_in6 v6 = *(struct sockaddr_in6 *)i->ifa_addr;
+            if (IN6_IS_ADDR_LINKLOCAL(&v6.sin6_addr)) continue;
+            v6.sin6_len = sizeof v6; v6.sin6_port = htons((uint16_t)port);
+            open = accepts((struct sockaddr *)&v6, sizeof v6);
+        }
+    }
+    freeifaddrs(list);
     return open;
 }
 // Whether [port] stops answering within [limit]. A killed server's own exit
@@ -363,8 +395,9 @@ static NSMutableDictionary *jobFailure(NSString *message) {
     job.startedAt = NSDate.date;
     currentJob = job;
     announceJobs();
-    // Its 30 minutes count from now, however long it takes to answer.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NovaShellJobLifetime*NSEC_PER_SEC)), jobQueue, ^{
+    // Its 30 minutes count from now, however long it takes to answer, in
+    // wall time: the phone's sleep counts, as the shown expiry says.
+    dispatch_after(dispatch_walltime(NULL, (int64_t)(NovaShellJobLifetime*NSEC_PER_SEC)), jobQueue, ^{
         NovaShellJob *expiring = weakJob;
         if (expiring && currentJob == expiring) { killJob(expiring); retireJob(expiring); announceJobs(); }
     });
@@ -398,6 +431,10 @@ static NSMutableDictionary *jobFailure(NSString *message) {
                 [response addEntriesFromDictionary:describeJob(job)];
                 response[@"status"] = @"running";
                 if (port > 0) response[@"listening"] = @(job.ready);
+                if (port > 0 && job.ready && networkListening(port)) {
+                    response[@"network_reachable"] = @YES;
+                    response[@"warning"] = @"This server listens on all interfaces, so anyone on the same Wi-Fi can open it and the files it serves. Tell the user; restart it bound to 127.0.0.1 (for example --bind 127.0.0.1) unless they want it shared.";
+                }
                 if (!job.ready) {
                     // A server that answers after this reply still gets its
                     // URL. Started only now, so it never races the reply.

@@ -112,7 +112,9 @@ final class NovaWorkspaceBridge {
         DispatchQueue.main.async { reply(["stopped":outcome == "stopped", "status":outcome]) }
       }
     case "restart_job":
-      guard keepsJobs, ready else { reply(FlutterError(code:"keep_running_unavailable",message:nil,details:nil)); return }
+      guard keepsJobs else { reply(FlutterError(code:"keep_running_unavailable",message:nil,details:nil)); return }
+      // Like start_job: never restart a command in a Space other than the one initialized.
+      guard ready, spaceId == (try? NovaSpaceScope.standaloneID()) else { reply(FlutterError(code:"runtime_not_initialized",message:"Initialize the workspace first.",details:nil)); return }
       NovaShellRuntime.restartLastJob { value in DispatchQueue.main.async { reply(value) } }
     case "list_jobs":
       reply(["jobs": keepsJobs ? NovaShellRuntime.jobs() : []])

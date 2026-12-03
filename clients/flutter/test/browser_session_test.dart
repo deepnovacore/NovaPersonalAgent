@@ -390,4 +390,22 @@ void main() {
     session.rest();
     expect(session.view.phase, BrowserPhase.idle);
   });
+
+  test('a page opened for the user stays until they close it', () async {
+    final held = BrowserSession(
+      port: port,
+      loadScript: () async => '(function(){})',
+      foreground: () => true,
+      settle: Duration.zero,
+      restAfter: const Duration(milliseconds: 20),
+    );
+    addTearDown(held.dispose);
+    expect(await held.openForUser('http://localhost:8000/'), true);
+    for (var i = 0; i < 100 && held.view.phase != BrowserPhase.takenOver; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    expect(held.view.phase, BrowserPhase.takenOver);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(held.view.phase, BrowserPhase.takenOver);
+  });
 }

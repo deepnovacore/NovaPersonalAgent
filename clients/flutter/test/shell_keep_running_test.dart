@@ -47,6 +47,8 @@ void main() {
         'truncated': false,
         'listening': true,
         ..._job,
+        // Native keeps the command it ran, setup line included.
+        'command': args['command'],
       },
       'list_jobs' => {
         'jobs': [_job],
@@ -159,12 +161,37 @@ void main() {
       }, 'call1');
       expect(result['status'], 'running');
       expect(result['url'], 'http://localhost:8000/');
+      expect(result['command'], 'python3 -m http.server 8000 --bind 127.0.0.1');
       final start = calls.firstWhere((c) => c.$1 == 'start_job').$2;
       expect(start['port'], 8000);
       expect(start['timeout_ms'], 30000);
       expect(start['command'], endsWith('--bind 127.0.0.1'));
       expect(calls.where((c) => c.$1 == 'execute'), isEmpty);
     });
+
+    test(
+      'a server reachable from the network comes back with a warning',
+      () async {
+        final shell = WorkspaceShell(
+          workspace,
+          native: (method, args) async => method == 'start_job'
+              ? {
+                  ...await native(method, args),
+                  'network_reachable': true,
+                  'warning': 'anyone on the same Wi-Fi can open it',
+                }
+              : native(method, args),
+          keepRunning: true,
+        );
+        final result = await shell.run({
+          'command': 'python3 -m http.server 8000',
+          'keep_running': true,
+          'port': 8000,
+        }, 'call9');
+        expect(result['status'], 'running');
+        expect(result['warning'], contains('Wi-Fi'));
+      },
+    );
 
     test('without keep_running nothing goes to the job path', () async {
       final shell = WorkspaceShell(
@@ -402,6 +429,20 @@ void main() {
       expect(jobs.value, isNull);
       jobs.update(const []);
       expect(jobs.value, isNull);
+    });
+
+    test('shows the command without Nova\'s own setup line', () async {
+      const setup = 'chmod 700 /workspace/.nova/bin/nova-browser || exit \$?\n';
+      final stored = {..._job, 'command': '${setup}npm run dev'};
+      final jobs = ShellJobs(
+        (method, args) async => {
+          'jobs': [stored],
+        },
+      );
+      jobs.update([stored]);
+      expect(jobs.value?.command, 'npm run dev');
+      final listed = await jobs.refresh();
+      expect(listed?.single['command'], 'npm run dev');
     });
 
     test('says what leaving the Space would stop', () {
