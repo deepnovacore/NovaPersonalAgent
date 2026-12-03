@@ -1,6 +1,7 @@
-import {existsSync, readFileSync, rmSync} from 'node:fs'
+import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
+import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE, type BackgroundWork} from './background-owner.js'
 import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
@@ -129,7 +130,7 @@ export class SpaceSync implements LedgerSyncSetup {
     this.keys = binding.keys
     this.client = new HubClient(binding.hubUrl, context.fetch)
     this.identity = new DeviceSyncIdentity(binding.device, binding.keys, binding.chain, binding.contentKeys)
-    this.session = new HubSession(this.client, binding.hubSpace, binding.device, binding.keys)
+    this.session = new HubSession(this.client, binding.hubSpace, binding.device, binding.keys, 'desktop')
   }
 
   get chain(): MemberChain {
@@ -159,6 +160,7 @@ export class SpaceSync implements LedgerSyncSetup {
       keys: {signing: this.keys.signing, encryption: this.keys.encryption},
       content_keys: contentKeys, chain: this.chain.records,
     }))
+    this.rewriteOwners()
   }
 
   /** The binding of `localSpace`, or null for a local-only Space. */
@@ -175,20 +177,77 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** Forgets the binding (sync turned off, or this device removed). */
-  static unbind(localSpace: string, store: BindingStore): void {
+  static unbind(localSpace: string, store: BindingStore, directory?: string): void {
     store.write(bindingKey(localSpace), null)
+    // With `directory`, also the owner decision, so the Space is plain local again.
+    if (directory !== undefined) rmSync(join(directory, OWNER_FILE), {force: true})
   }
 
   // ---- LedgerSyncSetup ----
 
   options(save: (file: SyncFile) => void): SyncOptions {
-    return {identity: this.identity, counters: new FileCounters(join(this.context.directory, `sync-counters-${this.localSpace}.json`)), save, owner: this.isOwner}
+    return {identity: this.identity, counters: new FileCounters(join(this.context.directory, `sync-counters-${this.localSpace}.json`)), save, owner: this.isOwner, ownerNow: () => this.owns('all')}
   }
 
   /** Writes the periodic snapshot (11 §7); refined by the background-work owner setting (S7). */
   get isOwner(): boolean {
     const chain = this.chain
     return chain.creator === this.device || chain.members.size === 1 || !chain.members.has(chain.creator)
+  }
+
+  // ---- background work (S7) ----
+
+  /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
+  ownerPreference = 'auto'
+  private readonly owners = new Map<BackgroundWork, string | null>()
+  private decidedAt: number | null = null
+
+  /**
+   * Whether this device does `work`. A sole member always does; otherwise only after a round decided so while online.
+   * Offline, a decision lasts OFFLINE_GRACE, the shortest takeover, so two devices overlap at most that long.
+   */
+  owns(work: BackgroundWork): boolean {
+    if (this.removed || this.chain.members.size <= 1) return true
+    if (this.decidedAt === null) return cachedOwns(this.context.directory, work) ?? false
+    return this.owners.get(work) === this.device && Date.now() - this.decidedAt <= OFFLINE_GRACE
+  }
+
+  ownerOf(work: BackgroundWork): string | null {
+    return this.owners.get(work) ?? null
+  }
+
+  private writeOwners(owns: Record<string, boolean>): void {
+    mkdirSync(this.context.directory, {recursive: true})
+    writeFileAtomic(join(this.context.directory, OWNER_FILE), JSON.stringify({...owns, sole: this.chain.members.size <= 1, at: Date.now()}))
+  }
+
+  /**
+   * After the members changed, before the next election: a sole member keeps everything, anyone else only an
+   * election's result. Never fails the caller; a missing file errs on the side of a local Space.
+   */
+  private rewriteOwners(): void {
+    try {
+      this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.chain.members.size <= 1 || (this.decidedAt !== null && this.owns(w))])))
+    } catch {
+      // The next round writes it again.
+    }
+  }
+
+  /** Never fails the round: a hub without the route, or a failed read, leaves the last decision to age out. */
+  private async decideOwners(): Promise<void> {
+    let seen: Awaited<ReturnType<HubSession['seen']>>
+    try {
+      seen = await this.session.seen()
+    } catch {
+      return
+    }
+    // Freshness by the hub's clock: a device's clock may be off.
+    const {devices, now} = seen
+    for (const work of BACKGROUND_WORKS) {
+      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work}))
+    }
+    this.decidedAt = Date.now()
+    this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))
   }
 
   // ---- create, join, recover ----
@@ -314,6 +373,7 @@ export class SpaceSync implements LedgerSyncSetup {
       const hub = this.session.log('ledger')
       await ledger.runSync(engine => engine.sync(hub))
       this.applyPendingMerge(ledger)
+      await this.decideOwners()
       this.health = 'synced'
       this.lastError = null
       this.lastSynced = new Date()

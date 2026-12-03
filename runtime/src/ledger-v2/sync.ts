@@ -111,6 +111,8 @@ export interface SyncOptions {
   maxEntryBytes?: number
   /** Background-work owner: writes the periodic snapshot (11 §7). */
   owner?: boolean
+  /** Asked at each snapshot duty instead of `owner` when set: ownership can change while the ledger is open (S7). */
+  ownerNow?: () => boolean
   /** Fold `confirmed` into the checkpoint at this length (09 §7.1). */
   foldAt?: number
   /** Periodic snapshot threshold, in records after the last snapshot. */
@@ -381,6 +383,7 @@ export class SyncLedger {
   private readonly persist: (file: SyncFile) => void
   private readonly maxEntryBytes: number
   private readonly owner: boolean
+  private readonly ownerNow: (() => boolean) | null
   private readonly foldAt: number
   private readonly snapshotEvery: number
   private readonly snapshotBytes: number
@@ -399,6 +402,7 @@ export class SyncLedger {
     this.persist = options.save
     this.maxEntryBytes = options.maxEntryBytes ?? 64 * 1024
     this.owner = options.owner ?? false
+    this.ownerNow = options.ownerNow ?? null
     this.foldAt = options.foldAt ?? 128
     this.snapshotEvery = options.snapshotEvery ?? 512
     this.snapshotBytes = options.snapshotBytes ?? 1024 * 1024
@@ -1151,7 +1155,7 @@ export class SyncLedger {
     const status = await hub.status()
     this.settleOwed(status)
     const due = this.file.owed.length > 0 ||
-      (this.owner && (status.lastSeq - status.snapshotSeq > this.snapshotEvery || status.tailBytes > this.snapshotBytes))
+      ((this.ownerNow?.() ?? this.owner) && (status.lastSeq - status.snapshotSeq > this.snapshotEvery || status.tailBytes > this.snapshotBytes))
     if (!due) return
     await this.pullInner(hub)
     if (this.file.broken !== null || this.pendingErases().length > 0) return

@@ -1,4 +1,5 @@
 import {signCompact, type JsonRecord, type KeyPairs} from './sync-crypto.js'
+import type {SeenDevice} from './background-owner.js'
 import type {AppendResult, Hub, HubEntry, HubPage, HubSnapshot, HubStatus} from './sync.js'
 
 // 12 §4: the relay's member-chain and log routes, mirroring clients/flutter/lib/sync/hub_client.dart. One HubClient per
@@ -95,7 +96,8 @@ export class HubSession {
   private token: string | null = null
   private expiresAt = 0
 
-  constructor(readonly client: HubClient, readonly space: string, readonly device: string, readonly keys: KeyPairs) {}
+  /** `kind`: 'phone' or 'desktop', told to the hub for background ownership (S7). */
+  constructor(readonly client: HubClient, readonly space: string, readonly device: string, readonly keys: KeyPairs, readonly kind: string | null = null) {}
 
   private async login(): Promise<string> {
     if (this.token !== null && this.expiresAt > Date.now() + 30_000) return this.token
@@ -118,7 +120,8 @@ export class HubSession {
 
   /** An authenticated call; a session made stale by a rekey logs in again once. */
   async call(method: string, path: string, body?: unknown): Promise<unknown> {
-    const options = (token: string) => ({token, ...(body === undefined ? {} : {body})})
+    const headers = this.kind === null ? {} : {'x-nova-device-kind': this.kind}
+    const options = (token: string) => ({token, headers, ...(body === undefined ? {} : {body})})
     try {
       return await this.client.request(method, path, options(await this.login()))
     } catch (error) {
@@ -129,11 +132,18 @@ export class HubSession {
   }
 
   async createInvitation(): Promise<{id: string, secret: string}> {
-    return await this.call('POST', '/v1/chain/invitations', {}) as {id: string, secret: string}
+    return await this.call('POST', '/v1/chain/invitations', {ttlMs: 600_000}) as {id: string, secret: string}
   }
 
   async joinRequests(): Promise<JsonRecord[]> {
     return await this.call('GET', '/v1/chain/requests') as JsonRecord[]
+  }
+
+  /** When each member last reached the hub, its kind, and the hub's clock (S7). */
+  async seen(): Promise<{devices: Map<string, SeenDevice>, now: number}> {
+    const r = await this.call('GET', '/v1/chain/seen') as {devices: Record<string, {at: number, kind?: string | null}>, now?: number}
+    // A hub from before the clock was added: this device's own.
+    return {devices: new Map(Object.entries(r.devices).map(([d, v]) => [d, {at: v.at, kind: v.kind ?? null}])), now: r.now ?? Date.now()}
   }
 
   log(name: string): LogHub {

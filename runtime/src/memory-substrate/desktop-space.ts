@@ -1,9 +1,10 @@
+import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubFailure} from '../ledger-v2/hub-client.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
-import {SpaceLedger} from '../ledger-v2/space-ledger.js'
+import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
@@ -24,6 +25,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
+  // S7: 'auto' or a member's device id (the S6 `background.owner` setting, kept on this device until S6 lands here).
+  z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
 ])
 export type DesktopSpaceAction = z.infer<typeof actionSchema>
 
@@ -50,6 +53,7 @@ export class DesktopSpace {
 
   open(db: LedgerDatabase): void {
     this.sync = SpaceSync.load(LOCAL_SPACE, this.context)
+    if (this.sync !== null) this.sync.ownerPreference = this.ownerPreference()
     this.ledger.syncSetup = this.sync
     this.ledger.open()
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
@@ -89,7 +93,7 @@ export class DesktopSpace {
     await sync.syncLedger(this.ledger)
     if (sync.removed) {
       this.ledger.stopSync()
-      SpaceSync.unbind(LOCAL_SPACE, this.context.store)
+      SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
       this.sync = null
       this.schedule()
     }
@@ -121,6 +125,7 @@ export class DesktopSpace {
       mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, error: sync.lastError,
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
+      owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
     }
   }
 
@@ -198,10 +203,14 @@ export class DesktopSpace {
       }
       case 'sync':
         return {...await this.round(), ...this.status()}
+      case 'owner':
+        writeFileAtomic(join(this.directory, 'owner-preference.json'), JSON.stringify({preference: value.preference}))
+        if (this.sync !== null) this.sync.ownerPreference = value.preference
+        return this.status()
       case 'leave':
         if (this.sync === null) return this.status()
         this.ledger.stopSync()
-        SpaceSync.unbind(LOCAL_SPACE, this.context.store)
+        SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
         this.sync = null
         this.schedule()
         return this.status()
@@ -214,7 +223,17 @@ export class DesktopSpace {
   }
 
   /** `join`: start from the hub and merge this device's own data once read (11 §10). */
+  private ownerPreference(): string {
+    try {
+      const v = JSON.parse(readFileSync(join(this.directory, 'owner-preference.json'), 'utf8')) as {preference?: unknown}
+      return typeof v.preference === 'string' ? v.preference : 'auto'
+    } catch {
+      return 'auto'
+    }
+  }
+
   private bind(sync: SpaceSync, join: boolean): void {
+    sync.ownerPreference = this.ownerPreference()
     this.sync = sync
     this.ledger.startSync(sync, join)
     this.schedule()

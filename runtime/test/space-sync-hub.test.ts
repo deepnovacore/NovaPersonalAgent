@@ -5,6 +5,7 @@ import {mkdtempSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
+import {cachedOwns} from '../src/ledger-v2/background-owner.js'
 import {HubFailure} from '../src/ledger-v2/hub-client.js'
 import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type SpaceSyncContext} from '../src/ledger-v2/space-sync.js'
@@ -103,6 +104,21 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     await syncA.syncLedger(a.ledger)
     assert.deepEqual(a.texts(), ['coffee', 'tea'])
     assert.deepEqual(a.todos(), ['bread', 'milk'])
+
+    // S7: both decided from the hub's view, agree on one owner, and wrote it for code without a hub link.
+    for (const work of ['extraction', 'all'] as const) {
+      const owner = syncA.ownerOf(work)
+      assert.equal(owner, [syncA.device, syncB.device].sort()[0])
+      assert.equal(syncB.ownerOf(work), owner)
+      assert.equal(syncA.owns(work), owner === syncA.device)
+      assert.equal(syncB.owns(work), owner === syncB.device)
+      assert.equal(cachedOwns(a.dir, work), owner === syncA.device)
+    }
+    syncB.ownerPreference = syncB.device
+    await syncB.syncLedger(b.ledger)
+    await syncA.syncLedger(a.ledger)
+    assert.equal(syncA.ownerOf('all'), syncA.device < syncB.device ? syncA.device : syncB.device, 'A has no preference set')
+    assert.equal(syncB.owns('all'), true)
 
     // A binding survives a restart.
     const reloaded = SpaceSync.load('a', a.context)!

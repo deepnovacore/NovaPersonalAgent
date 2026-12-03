@@ -153,11 +153,17 @@ export class KeyPairs {
 
 // ---- recovery code (12 §1.1, D08) ----
 
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
-/** 24 characters from a 32-letter alphabet (120 bits), shown in groups of 4. */
+/** 24 characters from a 31-letter alphabet (~119 bits), shown in groups of 4. Rejection sampling keeps it uniform. */
 export function newRecoveryCode(): string {
-  return [...randomBytes(24)].map(b => ALPHABET[b % 32]).join('')
+  let code = ''
+  while (code.length < 24) {
+    for (const b of randomBytes(32)) {
+      if (b < 248 && code.length < 24) code += ALPHABET[b % 31]
+    }
+  }
+  return code
 }
 
 export function formatRecoveryCode(code: string): string {
@@ -167,7 +173,8 @@ export function formatRecoveryCode(code: string): string {
 /** The code as typed: case, spaces and dashes ignored; null when invalid. */
 export function parseRecoveryCode(typed: string): string | null {
   const code = typed.toUpperCase().replace(/[\s-]/gu, '')
-  return code.length === 24 && [...code].every(c => ALPHABET.includes(c)) ? code : null
+  // Codes made before L was dropped still parse.
+  return code.length === 24 && [...code].every(c => c === 'L' || ALPHABET.includes(c)) ? code : null
 }
 
 function hkdf(secret: Uint8Array, info: string, length: number): Buffer {

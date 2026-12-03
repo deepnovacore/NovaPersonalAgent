@@ -1,3 +1,4 @@
+import type {BackgroundWork} from '../ledger-v2/background-owner.js'
 import {ProductionMemoryEngine, type EngineConfig} from '../memory/production-engine.js'
 import {LedgerRecallEngine,validateResponseStyleHits} from '../memory/ledger-recall-engine.js'
 import {prepareDiary,generateDiary,diaryContentSchema,diaryDays,diaryText,DiaryFailure,type DiaryEntry,type DiaryPlan,type DiaryStatus} from './diary.js'
@@ -151,7 +152,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(this.#opened&&state!=='written'){this.options.onChange?.();this.#onChange?.()}
   }
   #queueDiary():void{
-    if(!this.#opened||!this.#diarySettings.enabled||this.options.personalMemoryEnabled===false||this.#diaryRun)return
+    if(!this.#opened||!this.#diarySettings.enabled||this.options.personalMemoryEnabled===false||this.options.backgroundAllowed?.('all')===false||this.#diaryRun)return
     this.#diaryRun=this.#writeDiary().catch(()=>{/* No partial entry; retry at the next eligible maintenance tick. */}).finally(()=>{this.#diaryRun=null})
   }
   /** At most one entry per tick, newest open day first. */
@@ -226,7 +227,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   /** In-memory retry budget: a failing derivation must not become one model call per maintenance tick. */
   #consolidationFailures:{day:string;count:number;at:number}|null=null
   #adaptation:PersonalMemoryResponseAdaptation={revision:0,replyPreferences:[]}
-  constructor(readonly options:{engine?:{recall:'ledger'|'voicemem'|'mem0';styles:boolean;config:Omit<EngineConfig,'engine'|'styles'|'userId'>;consumer:string};sourceProcessingLlm?:{baseUrl:string;apiKey:string};sourceProcessingRecipe?:string;client:MemoryLedgerClient;userId:string;gateway:ModelGateway;model:string;embedding?:EmbeddingProvider;embeddingFingerprint?:string;extractionFingerprint?:string;inputConsent?:boolean;conversationProviders?:string[];conversationRecipients?:Record<string,string>;personalMemoryEnabled?:boolean;profileParticipantMessages?:boolean;consolidation?:{enabled?:boolean;timezone?:string;hour?:number};closeClient?:boolean;includeWorkspaceGraph?:boolean;onClose?:()=>void;onChange?:()=>void; migrate?:()=>Promise<void>}) {
+  constructor(readonly options:{engine?:{recall:'ledger'|'voicemem'|'mem0';styles:boolean;config:Omit<EngineConfig,'engine'|'styles'|'userId'>;consumer:string};sourceProcessingLlm?:{baseUrl:string;apiKey:string};sourceProcessingRecipe?:string;client:MemoryLedgerClient;userId:string;gateway:ModelGateway;model:string;embedding?:EmbeddingProvider;embeddingFingerprint?:string;extractionFingerprint?:string;inputConsent?:boolean;conversationProviders?:string[];conversationRecipients?:Record<string,string>;personalMemoryEnabled?:boolean;/** S7: whether this device does that background work in a synced Space. */backgroundAllowed?:(work:BackgroundWork)=>boolean;profileParticipantMessages?:boolean;consolidation?:{enabled?:boolean;timezone?:string;hour?:number};closeClient?:boolean;includeWorkspaceGraph?:boolean;onClose?:()=>void;onChange?:()=>void; migrate?:()=>Promise<void>}) {
     this.prefix='personal:'+digest(options.userId)+':'
   }
   async open({deferBackground=false}:{deferBackground?:boolean}={}):Promise<void>{
@@ -686,7 +687,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   }
   /** Wait for currently admitted extraction work; admission itself only waits for persistence. */
   async flush():Promise<void>{await this.#sourceWork;await this.#pending;await this.#notifySources();await this.#indexing;this.#queueIndex();await this.#indexing;await this.#consolidating;await this.#diaryRun;await this.flushEngines()}
-  #queue(evidence:EvidenceRecord):void{if(this.options.personalMemoryEnabled===false||this.#queued.has(evidence.id)||this.#queued.size>=20)return;this.#queued.add(evidence.id);const work=runInMemoryBackground(async()=>{if(this.#opened)await this.#extract(evidence)}).catch(()=>{ /* durable pending evidence is retried by maintenance */ }).finally(()=>{this.#queued.delete(evidence.id)});this.#pending=Promise.all([this.#pending,work]).then(()=>undefined)}
+  #queue(evidence:EvidenceRecord):void{if(this.options.personalMemoryEnabled===false||this.options.backgroundAllowed?.('extraction')===false||this.#queued.has(evidence.id)||this.#queued.size>=20)return;this.#queued.add(evidence.id);const work=runInMemoryBackground(async()=>{if(this.#opened)await this.#extract(evidence)}).catch(()=>{ /* durable pending evidence is retried by maintenance */ }).finally(()=>{this.#queued.delete(evidence.id)});this.#pending=Promise.all([this.#pending,work]).then(()=>undefined)}
   async #extract(evidence:EvidenceRecord,topic?:string,force=false):Promise<void>{
     const raw=await this.options.client.memory('extraction_ticket',{evidence_id:evidence.id,provider:this.#extractionFingerprint(),force})
     if(raw===null)return
