@@ -934,6 +934,11 @@ export class SyncLedger {
         if (page === 'cursor_expired') {
           const snap = await this.loadSnapshot(hub)
           if (snap === null) return
+          // cursor_expired means the floor, and so the snapshot, is past the cursor: an older one rolls back.
+          if (snap.cursor <= reader.cursor) {
+            this.breakFor('hub_reset')
+            return
+          }
           Object.assign(reader, snap)
           installed = clone(snap)
           // A newer snapshot already passed the bound: the caller sees the cursor moved past it.
@@ -1241,7 +1246,7 @@ export class SyncLedger {
         const page = await hub.read(reader.cursor, Math.min(this.pageSize, until - reader.cursor))
         if (page === 'cursor_expired') {
           const snap = await this.loadSnapshot(hub)
-          if (snap === null || snap.open.length > 0) return null
+          if (snap === null || snap.open.length > 0 || snap.cursor <= reader.cursor) return null
           reader = snap
           clean = snap.cursor
           continue

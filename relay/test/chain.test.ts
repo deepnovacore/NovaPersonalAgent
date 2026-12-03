@@ -16,7 +16,7 @@ import {
   wrapContentKey,
   type DeviceIdentity,
 } from '../src/crypto.js';
-import {decodeChainRecord, RECOVERY} from '../src/chain.js';
+import {decodeChainRecord, RECOVERY, replayChain} from '../src/chain.js';
 import {SecurityStore} from '../src/security.js';
 import {SeenDevices} from '../src/seen.js';
 import type {RelayPrincipal} from '../src/protocol.js';
@@ -131,6 +131,27 @@ test('seen devices keep the last stated kind', () => {
   assert.deepEqual(seen.list(p), {d: {at: 5, kind: 'desktop'}, e: {at: 5, kind: null}});
 });
 
+test('seen devices survive a restart, so the first device back does not look like the only one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-seen-'));
+  try {
+    let now = 1_000;
+    const path = join(dir, 'log.sqlite');
+    const p = {space: 's', device: 'd', epoch: 1} as RelayPrincipal;
+    let seen = new SeenDevices(() => now, path);
+    seen.touch(p, 'desktop');
+    now += 30_000;
+    // Within a minute only memory moves; a kind change or a minute later is written.
+    seen.touch(p, undefined);
+    seen.touch({...p, device: 'e'}, 'phone');
+    seen.close();
+    seen = new SeenDevices(() => now, path);
+    assert.deepEqual(seen.list(p), {d: {at: 1_000, kind: 'desktop'}, e: {at: 31_000, kind: 'phone'}});
+    seen.close();
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('genesis names the Space by its payload hash, and the chain is readable by Space id', async () => {
   const f = await fixture();
   try {
@@ -164,6 +185,30 @@ test('any member invites; the new device asks with the secret; an add admits it 
     assert.deepEqual(f.store.pendingPairings(b), []);
     assert.equal((await f.login(f.c)).principal.device, f.c.device);
     assert.equal(f.store.readChain(f.w.space).length, 3);
+  } finally {
+    f.close();
+  }
+});
+
+test('a new epoch drops invitations and join requests made before it; the chain length is capped', async () => {
+  const f = await fixture();
+  try {
+    f.append(await f.w.add(f.a, f.b));
+    const b = (await f.login(f.b)).principal;
+    // b invites (and a device asks), then b is removed: neither may outlive it.
+    const asked = f.store.createInvitation(b);
+    const kept = f.store.createInvitation(b);
+    const value = {invitationId: asked.id, secret: asked.secret, ...pub(f.c), business_versions: [1]};
+    f.store.requestPairing({...value, proof: await signControl({v: 1, purpose: 'pair-request', ...value}, f.c.signingPrivateKey)});
+    f.append(await f.w.remove(f.a, f.b.device));
+    const a = (await f.login(f.a)).principal;
+    assert.deepEqual(f.store.pendingPairings(a), []);
+    const late = {invitationId: kept.id, secret: kept.secret, ...pub(f.c), business_versions: [1]};
+    const proof = await signControl({v: 1, purpose: 'pair-request', ...late}, f.c.signingPrivateKey);
+    assert.throws(() => f.store.requestPairing({...late, proof}), /invalid_invitation/);
+    const records = f.store.readChain(f.w.space).records;
+    assert.equal(records.length, 3);
+    assert.throws(() => replayChain(records, 16, 2), /chain_capacity/);
   } finally {
     f.close();
   }

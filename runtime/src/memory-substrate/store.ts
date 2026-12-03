@@ -18,7 +18,7 @@ import {initializeSourceState,correctionProcessingGrant,isCurrentEvidence,allows
 import {sourceOperation} from './source-operations.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import {initializeSourceProcessing,sourceProcessingOperation} from './source-processing.js'
-import {initializeSpaceMirror,mirrorOutbound,spaceMirrorOperation} from './space-mirror.js'
+import {initializeSpaceMirror,sendPending,spaceMirrorOperation} from './space-mirror.js'
 
 const id = z.string().min(1).max(512)
 const date = z.iso.datetime({offset:true})
@@ -178,6 +178,9 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
     &&db.prepare('SELECT 1 FROM memory_file_outbox WHERE slot=1').get()!==undefined
   const ledgerOnly=isLedgerOnlyOperation(operation,value)||pendingRead
   if(transaction&&!ledgerOnly)reconcileMemoryFiles(db)
+  // Local writes and purges made while a sync round was out reach the ledger before the inbound pass, so its
+  // conflict rules decide them and the Space's older version is not written over them (or a purge undone).
+  if(transaction&&operation==='space_ledger')sendPending(db)
   if(transaction)db.exec('BEGIN IMMEDIATE')
   let committed=false
   try {
@@ -450,9 +453,8 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       }
       default:throw new Error('STORE_INVALID_OPERATION')
     }
-    // 13-desktop-spec §3.1: local revisions reach the Space ledger before they commit.
-    if(transaction&&!ledgerOnly)mirrorOutbound(db)
-    if(transaction){validateMemoryFiles(db);db.exec('COMMIT');committed=true;if(!ledgerOnly&&!deferFiles)flushMemoryFiles(db)}
+    // 13-desktop-spec §3.1: local revisions reach the Space ledger once they committed (pending until then).
+    if(transaction){validateMemoryFiles(db);db.exec('COMMIT');committed=true;if(!ledgerOnly)sendPending(db);if(!ledgerOnly&&!deferFiles)flushMemoryFiles(db)}
     return result
   }catch(error){if(transaction&&!committed)db.exec('ROLLBACK');throw error}
 }
@@ -474,9 +476,9 @@ export function reconcileMemoryFiles(db:LedgerDatabase):void {
    if(inheritedGrant){const sourceId=prefix+'manual:'+contentHash(edit.entry_id),revision=readProcessingGrant(db,sourceId)?.revision??0;memoryOperation(db,'source_grant',{source_id:sourceId,expected_revision:revision,grant:{...inheritedGrant,revision:revision+1}},false)}
    write(db,CandidateSchema.parse({entry_id:edit.entry_id,expected_revision:edit.expected_revision,kind:previous.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidenceId],entity_refs:previous.entity_refs,content:edit.content,valid_until:previous.valid_until,recorded_at:now}))
   }
+  validateMemoryFiles(db);db.exec('COMMIT');committed=true
   // Hand edits reach the Space ledger as the user's own ops (13 §3.4).
-  mirrorOutbound(db)
-  validateMemoryFiles(db);db.exec('COMMIT');committed=true;flushMemoryFiles(db)
+  sendPending(db);flushMemoryFiles(db)
  }catch(error){if(!committed)db.exec('ROLLBACK');throw error}
 }
 

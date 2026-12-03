@@ -151,14 +151,13 @@ class HubSession {
   /// 'phone' or 'desktop', told to the hub for background ownership (S7).
   final String? kind;
   Map<String, String> get _headers => {'x-nova-device-kind': ?kind};
+
+  /// Kept until the hub refuses it: the expiry it states is on the hub's
+  /// clock, which this device's may not match.
   String? _token;
-  int _expiresAt = 0;
 
   Future<String> _login() async {
-    if (_token != null &&
-        _expiresAt > DateTime.now().millisecondsSinceEpoch + 30000) {
-      return _token!;
-    }
+    if (_token != null) return _token!;
     final challenge =
         await client.request(
               'POST',
@@ -190,14 +189,11 @@ class HubSession {
               body: {'challengeId': challenge['id'], 'proof': proof},
             )
             as Map;
-    _token = session['token'] as String;
-    _expiresAt = session['expiresAt'] as int;
-    return _token!;
+    return _token = session['token'] as String;
   }
 
   void forget() {
     _token = null;
-    _expiresAt = 0;
   }
 
   /// An authenticated call; a session made stale by a rekey logs in again once.

@@ -8,7 +8,7 @@ import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './memb
 import type {JsonObject} from './primitives.js'
 import {isValidOp} from './replay.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
-import {b64u, KeyPairs, newRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
+import {b64u, KeyPairs, newRecoveryCode, parseRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
 import type {CounterStore, SyncFile, SyncOptions} from './sync.js'
 
 // One Space's link to its hub (11, 12) on the desktop, mirroring clients/flutter/lib/sync/space_sync.dart: the device's
@@ -287,16 +287,31 @@ export class SpaceSync implements LedgerSyncSetup {
 
   /** 12 §1.1 `recover`: the recovery code admits this device and rekeys. */
   static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string} & SpaceSyncContext): Promise<SpaceSync> {
-    const recovery = recoveryKeys(input.code)
+    // As typed: case, spaces and dashes do not matter.
+    const code = parseRecoveryCode(input.code)
+    if (code === null) throw new ChainFailure('wrong_recovery_code')
+    const recovery = recoveryKeys(code)
     const client = new HubClient(input.hubUrl, input.fetch)
-    const chain = MemberChain.replay(await client.readChain(input.hubSpace))
-    if (chain.recoverySigning.x !== recovery.signingPublic.x) throw new ChainFailure('wrong_recovery_code')
     const device = newDevice()
     const keys = KeyPairs.generate()
+    let chain: MemberChain
+    // Another chain write may land first (12 §1.2 chain_conflict): read the chain again and retry once.
+    for (let attempt = 0; ; attempt += 1) {
+      chain = MemberChain.replay(await client.readChain(input.hubSpace))
+      // A hub could answer with a chain it made up; only the Space asked for counts.
+      if (chain.space !== input.hubSpace) throw new ChainFailure('chain_forked')
+      if (chain.recoverySigning.x !== recovery.signingPublic.x) throw new ChainFailure('wrong_recovery_code')
+      const record = chain.recover({recovery, device: new ChainMember(device, keys.signingPublic, keys.encryptionPublic), newKey: randomKey()})
+      try {
+        await client.appendChain(record)
+      } catch (error) {
+        if (!(error instanceof HubFailure) || error.code !== 'chain_conflict' || attempt > 0) throw error
+        continue
+      }
+      chain.apply(record)
+      break
+    }
     const old = chain.keysFor(RECOVERY_RECIPIENT, recovery.encryption)
-    const record = chain.recover({recovery, device: new ChainMember(device, keys.signingPublic, keys.encryptionPublic), newKey: randomKey()})
-    await client.appendChain(record)
-    chain.apply(record)
     return SpaceSync.admitted({
       localSpace: input.localSpace, hubUrl: input.hubUrl, hubSpace: input.hubSpace, device, keys, chain,
       contentKeys: new Map([...old, ...chain.keysFor(device, keys.encryption)]),
@@ -415,6 +430,7 @@ export class PendingJoin {
   /** The binding once admitted; null while still waiting. */
   async poll(input: {localSpace: string} & SpaceSyncContext): Promise<SpaceSync | null> {
     const chain = MemberChain.replay(await this.client.readChain(this.invitation.space))
+    if (chain.space !== this.invitation.space) throw new ChainFailure('chain_forked')
     if (!chain.members.has(this.device)) return null
     return SpaceSync.admitted({
       localSpace: input.localSpace, hubUrl: this.invitation.hub, hubSpace: this.invitation.space,

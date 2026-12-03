@@ -255,8 +255,15 @@ Set<String> _landed(Json file) {
 
 /// A hub wrapper overriding single calls, for fault injection.
 class _Hub implements Hub {
-  _Hub(this.inner, {this.onAppend, this.onDelete, this.onRead});
+  _Hub(
+    this.inner, {
+    this.onAppend,
+    this.onDelete,
+    this.onRead,
+    this.onSnapshot,
+  });
   final Hub inner;
+  final Future<Json?> Function()? onSnapshot;
   final Future<AppendResult> Function(Json entry)? onAppend;
   final Future<HubPage?> Function(int after, int limit)? onRead;
   final Future<String> Function(int expect)? onDelete;
@@ -270,7 +277,8 @@ class _Hub implements Hub {
   @override
   Future<HubStatus> status() => inner.status();
   @override
-  Future<Json?> getSnapshot() => inner.getSnapshot();
+  Future<Json?> getSnapshot() =>
+      onSnapshot == null ? inner.getSnapshot() : onSnapshot!();
   @override
   Future<String> putSnapshot(Json snapshot, int compactThrough) =>
       inner.putSnapshot(snapshot, compactThrough);
@@ -1286,6 +1294,38 @@ void main() {
       await _settle([a, b, c], 12);
       _converged([a, b, c]);
     });
+
+    test(
+      'an expired cursor answered with an older snapshot is a reset',
+      () async {
+        final (:hub, keys: _, :a, :b) = await _twoDevices(
+          owner: true,
+          snapshotEvery: 2,
+        );
+        for (var index = 0; index < 4; index += 1) {
+          _write(a, _todo('r$index', 't$index'));
+          await a.ledger.sync(a.hub);
+        }
+        final old = jsonDecode(jsonEncode(hub.snapshot)) as Json;
+        for (var index = 4; index < 8; index += 1) {
+          _write(a, _todo('r$index', 't$index'));
+          await a.ledger.sync(a.hub);
+        }
+        await _settle([b], 2);
+        final cursor = b.saved!['cursor'] as int;
+        expect(old['snapshotSeq'] as int, lessThan(cursor));
+        // The hub claims B's cursor expired and replays the old snapshot.
+        await b.ledger.sync(
+          _Hub(
+            b.hub,
+            onRead: (after, limit) async => null,
+            onSnapshot: () async => old,
+          ),
+        );
+        expect(b.ledger.broken, 'hub_reset');
+        expect(b.saved!['cursor'], cursor);
+      },
+    );
 
     test('an unsafe integer ledger version is malformed, not newer', () async {
       final (:hub, :keys, :a, :b) = await _twoDevices();

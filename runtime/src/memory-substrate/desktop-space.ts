@@ -56,6 +56,11 @@ export class DesktopSpace {
     if (this.sync !== null) this.sync.ownerPreference = this.ownerPreference()
     this.ledger.syncSetup = this.sync
     this.ledger.open()
+    // A binding next to a local (version 2) ledger: the app stopped between binding and `startSync`. The creator adopts
+    // its own data as the genesis; a device that joined or recovered starts from the hub and merges (as `bind` would).
+    if (this.sync !== null && this.ledger.available && this.ledger.syncLedger === null) {
+      this.ledger.startSync(this.sync, this.sync.chain.creator !== this.sync.device)
+    }
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
     this.ledger.onChange(() => this.written())
     this.schedule()

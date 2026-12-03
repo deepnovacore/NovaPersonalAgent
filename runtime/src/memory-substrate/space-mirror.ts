@@ -33,7 +33,7 @@ export function spaceLedgerOf(db: LedgerDatabase): SpaceLedger | null {
   return ledger?.available === true && !ledger.busy ? ledger : null
 }
 
-/** A purge made while a sync round is out: its forget is sent by the next outbound pass. */
+/** A purge whose forget has not reached the ledger yet: written in the purge's transaction, sent by the next outbound pass. */
 const PURGE_PENDING = -2
 
 export function initializeSpaceMirror(db: LedgerDatabase): void {
@@ -122,10 +122,24 @@ function entryOp(db: LedgerDatabase, row: EntryRevision, state: LedgerState, id:
 }
 
 /**
- * Outbound (13 §3.1): every revision of a ledger kind that the mirror has not seen becomes one ledger op, inside the
- * caller's transaction. A refused op leaves the ledger's version standing: the next inbound pass writes it back.
+ * Outbound (13 §3.1): every revision of a ledger kind that the mirror has not seen becomes one ledger op. It runs after
+ * the local transaction committed, in its own: a revision or purge not yet marked as seen is the pending marker, so a
+ * crash or failure before or after the append only means the next pass sends it (again; a repeat is harmless).
+ * A refused op leaves the ledger's version standing: the next inbound pass writes it back.
  */
-export function mirrorOutbound(db: LedgerDatabase): void {
+export function sendPending(db: LedgerDatabase): void {
+  if (spaceLedgerOf(db) === null || readConfig(db) === null) return
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    mirrorOutbound(db)
+    db.exec('COMMIT')
+  } catch {
+    // The local write already committed; what was not marked as sent is retried by the next pass.
+    db.exec('ROLLBACK')
+  }
+}
+
+function mirrorOutbound(db: LedgerDatabase): void {
   const ledger = spaceLedgerOf(db)
   const config = ledger === null ? null : readConfig(db)
   if (ledger === null || config === null) return
@@ -134,7 +148,7 @@ export function mirrorOutbound(db: LedgerDatabase): void {
     LEFT JOIN space_mirror m ON m.entry_id=r.entry_id WHERE m.revision IS NOT r.revision ORDER BY r.entry_id`)
     .all(config.prefix, config.prefix + '\u{10ffff}').map(row => EntryRevisionSchema.parse(JSON.parse(String(row.payload_json))))
   const pendingPurges = db.prepare('SELECT entry_id FROM space_mirror WHERE revision=?').all(PURGE_PENDING).map(row => String(row.entry_id))
-  if (pendingPurges.length > 0) mirrorPurge(db, pendingPurges)
+  for (const entryId of pendingPurges) sendPurge(db, ledger, config, entryId)
   for (const row of rows) {
     const id = row.entry_id.slice(config.prefix.length)
     const diary = row.kind === 'diary' && id.startsWith('diary:') ? id.slice('diary:'.length) : null
@@ -153,29 +167,30 @@ export function mirrorOutbound(db: LedgerDatabase): void {
   }
 }
 
+/** 13 §3.3: marks purged entries for the outbound pass, inside the purge's own transaction. */
+export function markPurgePending(db: LedgerDatabase, entryIds: Iterable<string>): void {
+  const config = readConfig(db)
+  if (config === null) return
+  for (const entryId of entryIds) if (entryId.startsWith(config.prefix)) remember(db, entryId, PURGE_PENDING, '')
+}
+
 /** Outbound for a permanent purge (13 §3.3): the purged entries are forgotten in the Space too. */
 export function mirrorPurge(db: LedgerDatabase, entryIds: readonly string[]): void {
-  const attached = ledgers.get(db)
-  const config = attached?.available === true ? readConfig(db) : null
-  if (attached === undefined || config === null) return
-  if (attached.busy) {
-    for (const entryId of entryIds) if (entryId.startsWith(config.prefix)) remember(db, entryId, PURGE_PENDING, '')
-    return
+  markPurgePending(db, entryIds)
+  sendPending(db)
+}
+
+function sendPurge(db: LedgerDatabase, ledger: SpaceLedger, config: Config, entryId: string): void {
+  const id = entryId.slice(config.prefix.length)
+  const state = ledger.state()
+  if (id.startsWith('diary:')) {
+    const day = id.slice('diary:'.length)
+    if (state.diary.closed[day] !== true) ledger.append({type: 'diary.delete', by: 'user', body: {day}})
+  } else if (state.entries[id] !== undefined && state.entries[id].deleted !== 'user') {
+    ledger.append({type: 'entry.forget', by: 'user', body: {entry: id}})
   }
-  const ledger = attached
-  for (const entryId of entryIds) {
-    if (!entryId.startsWith(config.prefix)) continue
-    const id = entryId.slice(config.prefix.length)
-    const state = ledger.state()
-    if (id.startsWith('diary:')) {
-      const day = id.slice('diary:'.length)
-      if (state.diary.closed[day] !== true) ledger.append({type: 'diary.delete', by: 'user', body: {day}})
-    } else if (state.entries[id] !== undefined && state.entries[id].deleted !== 'user') {
-      ledger.append({type: 'entry.forget', by: 'user', body: {entry: id}})
-    }
-    const after = ledger.state()
-    remember(db, entryId, -1, opOf(id.startsWith('diary:') ? after.diary.entries[id.slice(6)]?.op : after.entries[id]?.op))
-  }
+  const after = ledger.state()
+  remember(db, entryId, -1, opOf(id.startsWith('diary:') ? after.diary.entries[id.slice(6)]?.op : after.entries[id]?.op))
 }
 
 function spaceEvidence(db: LedgerDatabase, config: Config, id: string, item: JsonObject): string {
@@ -348,7 +363,7 @@ export function importIntoLedger(db: LedgerDatabase): number {
   return imported.length
 }
 
-/** `space_ledger` memory operation: configuration from the resource and the inbound pass after a sync round. */
+/** `space_ledger` memory operation: configuration from the resource and the inbound pass after a sync round (`memoryOperation` sends what is pending first). */
 export function spaceMirrorOperation(db: LedgerDatabase, input: unknown): unknown {
   const value = z.discriminatedUnion('action', [
     z.object({action: z.literal('configure'), prefix: configSchema.shape.prefix, grant: processingGrantSchema.nullable()}).strict(),

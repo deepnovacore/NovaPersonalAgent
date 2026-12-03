@@ -23,6 +23,7 @@ export interface SpaceLogOptions {
   quotaBytes?: number;
   graceBytes?: number;
   appendsPerMinute?: number;
+  snapshotsPerMinute?: number;
   maxPageSize?: number;
   now?: () => number;
 }
@@ -54,6 +55,7 @@ const defaults = {
   quotaBytes: 256 * 1024 * 1024,
   graceBytes: 1024 * 1024,
   appendsPerMinute: 600,
+  snapshotsPerMinute: 6,
   maxPageSize: 100,
 };
 
@@ -129,14 +131,14 @@ export class SpaceLogStore {
     return Number(entries.n) + Number(snapshots.n);
   }
 
-  private rate(space: string): boolean {
+  private rate(key: string, limit = this.limits.appendsPerMinute): boolean {
     const now = this.clock();
-    let bucket = this.rates.get(space);
+    let bucket = this.rates.get(key);
     if (!bucket || now - bucket.start >= 60_000) {
       bucket = {start: now, count: 0};
-      this.rates.set(space, bucket);
+      this.rates.set(key, bucket);
     }
-    return ++bucket.count <= this.limits.appendsPerMinute;
+    return ++bucket.count <= limit;
   }
 
   append(p: RelayPrincipal, log: string, entry: SpaceLogEntry): AppendResult {
@@ -230,16 +232,26 @@ export class SpaceLogStore {
       throw new RelayError('invalid_cursor');
     }
     const payload = encodeLogSnapshot(snapshot);
+    const bytes = Buffer.byteLength(payload);
     return this.transaction(() => {
       this.db.prepare('INSERT OR IGNORE INTO log_meta(space, log) VALUES (?, ?)').run(p.space, log);
       const meta = this.meta(p.space, log);
       if (snapshot.snapshotSeq > meta.last_seq) throw new RelayError('invalid_snapshot_seq');
       if (snapshot.snapshotSeq < meta.snapshot_seq) return 'stale';
-      // Over quota is fine here: a snapshot with compaction only frees space.
+      // Each write may move up to maxSnapshotBytes: a Space gets a few per minute, not the append rate.
+      if (!this.rate(`snapshot:${p.space}`, this.limits.snapshotsPerMinute)) throw new RelayError('rate_limited');
+      // Snapshots count toward the quota. Over it, one is still taken when it does not grow the Space (it frees space).
+      const before = this.used(p.space);
+      const old = this.db.prepare('SELECT snapshot_bytes AS n FROM log_meta WHERE space=? AND log=?').get(p.space, log)!;
+      const freed = this.db
+        .prepare('SELECT coalesce(sum(bytes), 0) AS n FROM log_entries WHERE space=? AND log=? AND seq<=?')
+        .get(p.space, log, compactThrough)!;
+      const after = before - Number(old.n) - Number(freed.n) + bytes;
+      if (after > before && after > this.limits.quotaBytes + this.limits.graceBytes) throw new RelayError('capacity_exceeded');
       this.db.prepare('DELETE FROM log_entries WHERE space=? AND log=? AND seq<=?').run(p.space, log, compactThrough);
       this.db
         .prepare('UPDATE log_meta SET floor_seq=max(floor_seq, ?), snapshot_seq=?, snapshot_payload=?, snapshot_bytes=? WHERE space=? AND log=?')
-        .run(compactThrough, snapshot.snapshotSeq, payload, Buffer.byteLength(payload), p.space, log);
+        .run(compactThrough, snapshot.snapshotSeq, payload, bytes, p.space, log);
       return 'ok';
     });
   }

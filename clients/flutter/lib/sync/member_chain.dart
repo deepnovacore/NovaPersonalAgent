@@ -74,14 +74,48 @@ class MemberChain {
     );
   }
 
+  /// Device ids and signing keys ever admitted: neither may join again
+  /// (12 §1.1).
+  final _used = <String>{};
+
+  /// The epoch each record set, by index; key deliveries must match it.
+  final _epochs = <int>[];
+
+  /// Admits a device record; a device id or signing key seen before, removed
+  /// or not, is refused.
+  ChainMember _admit(Object? value) {
+    if (value is! Map) throw const ChainFailure('invalid_chain_record');
+    final member = ChainMember.fromJson(Map<String, dynamic>.from(value));
+    if (member.device == recoveryRecipient) {
+      throw const ChainFailure('invalid_chain_record');
+    }
+    final key = 'key:${member.signingPublic['x']}';
+    if (_used.contains(member.device) || _used.contains(key)) {
+      throw const ChainFailure('device_exists');
+    }
+    _used
+      ..add(member.device)
+      ..add(key);
+    members[member.device] = member;
+    return member;
+  }
+
+  // The invariants the hub checks (12 §1.2): a hub that skips them cannot
+  // make a device accept them.
   void apply(String jws) {
     final (record, hash) = decode(jws);
     final kind = record['kind'];
     if (records.isEmpty) {
-      if (kind != 'genesis' || record['index'] != 0) {
+      if (kind != 'genesis' ||
+          record['index'] != 0 ||
+          record['space'] != '' ||
+          record['prev'] != '') {
         throw const ChainFailure('invalid_chain_record');
       }
       final creatorMember = ChainMember.fromJson(record['device'] as Json);
+      if (record['signer'] != creatorMember.device) {
+        throw const ChainFailure('invalid_chain_record');
+      }
       if (verifyCompact(
             jws,
             creatorMember.signingPublic['x'] as String,
@@ -99,49 +133,76 @@ class MemberChain {
       );
       space = hash;
       creator = creatorMember.device;
-      members[creator] = creatorMember;
+      _admit(record['device']);
+      _used.add('key:${recoverySigning['x']}');
     } else {
       if (record['space'] != space ||
           record['index'] != records.length ||
           record['prev'] != head) {
         throw const ChainFailure('chain_conflict');
       }
-      final signer = record['signer'] as String;
-      final key = signer == recoveryRecipient
-          ? recoverySigning['x']
-          : members[signer]?.signingPublic['x'];
+      // Only `recover` is signed by the recovery key, and only a current
+      // member signs anything else.
+      final signer = record['signer'];
+      final key = kind == 'recover'
+          ? (signer == recoveryRecipient ? recoverySigning['x'] : null)
+          : (signer is String ? members[signer]?.signingPublic['x'] : null);
       if (key == null || verifyCompact(jws, key as String, chainType) == null) {
         throw const ChainFailure('invalid_signature');
       }
+      final rekey = kind == 'remove' || kind == 'recover' || kind == 'rekey';
+      if (rekey ? record['epoch'] != epoch + 1 : record.containsKey('epoch')) {
+        throw const ChainFailure('invalid_chain_epoch');
+      }
       switch (kind) {
         case 'add' || 'recover':
-          final m = ChainMember.fromJson(record['device'] as Json);
-          members[m.device] = m;
+          _admit(record['device']);
         case 'remove':
-          members.remove(record['device']);
-          removed.add(record['device'] as String);
+          final device = record['device'];
+          if (device is! String || !members.containsKey(device)) {
+            throw const ChainFailure('device_inactive');
+          }
+          if (members.length == 1) throw const ChainFailure('last_member');
+          members.remove(device);
+          removed.add(device);
+        case 'rekey':
+          break;
+        default:
+          throw const ChainFailure('invalid_chain_record');
       }
-      if (record['epoch'] is int) epoch = record['epoch'] as int;
+      if (rekey) epoch = record['epoch'] as int;
     }
     records.add(jws);
+    _epochs.add(epoch);
     head = hash;
   }
 
-  /// Every content key delivered to [recipient] in the chain, by epoch.
+  /// Every content key delivered to [recipient] in the chain, by epoch. A
+  /// delivery counts only for this Space and for the epoch its record set
+  /// (an `add` may carry that epoch and earlier ones).
   Map<int, Uint8List> keysFor(String recipient, Json encryptionPrivate) {
     final out = <int, Uint8List>{};
-    for (final jws in records) {
-      final (record, _) = decode(jws);
+    for (var index = 0; index < records.length; index++) {
+      final (record, _) = decode(records[index]);
       final jwe = (record['keys'] as Map?)?[recipient];
       if (jwe is! String) continue;
       final payload = unwrapForMe(jwe, encryptionPrivate);
-      if (payload == null || payload['recipient'] != recipient) continue;
+      if (payload == null ||
+          payload['recipient'] != recipient ||
+          payload['space'] != (index == 0 ? 'genesis' : space)) {
+        continue;
+      }
+      final epoch = _epochs[index];
       if (payload['keys'] case final Map many) {
-        many.forEach(
-          (e, k) => out[int.parse(e as String)] = unb64u(k as String),
-        );
-      } else if (payload['epoch'] case final int e) {
-        out[e] = unb64u(payload['key'] as String);
+        if (record['kind'] != 'add') continue;
+        many.forEach((e, k) {
+          final n = int.tryParse('$e');
+          if (n != null && n >= 1 && n <= epoch && k is String) {
+            out[n] = unb64u(k);
+          }
+        });
+      } else if (payload['epoch'] == epoch && payload['key'] is String) {
+        out[epoch] = unb64u(payload['key'] as String);
       }
     }
     return out;

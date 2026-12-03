@@ -163,7 +163,11 @@ export function validateLogSnapshot(
   if (snapshot.space !== principal.space || snapshot.from !== principal.device || snapshot.epoch !== principal.epoch) {
     throw new RelayError('sender_mismatch');
   }
-  if (!Array.isArray(snapshot.parts) || snapshot.parts.length === 0) throw new RelayError('invalid_log_snapshot');
+  // Parts are cut close to the record limit (clients fill at least half of one), so the total bounds the count.
+  const maxParts = Math.ceil((4 * maxTotalBytes) / maxPartBytes) + 1;
+  if (!Array.isArray(snapshot.parts) || snapshot.parts.length === 0 || snapshot.parts.length > maxParts) {
+    throw new RelayError('invalid_log_snapshot');
+  }
   let total = 0;
   for (const part of snapshot.parts) {
     if (!canonicalBase64(part)) throw new RelayError('invalid_encoding');
