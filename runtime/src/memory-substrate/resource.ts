@@ -232,6 +232,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   async open({deferBackground=false}:{deferBackground?:boolean}={}):Promise<void>{
     if(this.#opened)return
     await this.options.client.open();await this.options.migrate?.();await this.options.client.memory('enable_files',{})
+    // 13-desktop-spec §3: the personal memory joins the Space ledger (first open imports it once, §5).
+    try{await this.options.client.memory('space_ledger',{action:'configure',prefix:this.prefix,grant:{...this.processingGrant(true),extraction_provider:null}})}catch{/* Without a ledger the memory stays local. */}
     this.#opened=true;this.#abort=new AbortController()
     if(this.options.engine){
       const selected=this.options.engine
@@ -250,6 +252,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     }
     if(!deferBackground){this.startBackgroundWork();await this.#maintenanceRun;await this.#refresh()}
   }
+  /** The desktop's Space (13 §6): create, invite and admit, join, recover, sync, leave, status. */
+  async space(input:Readonly<Record<string,unknown>>):Promise<Record<string,unknown>>{const result=await this.options.client.space(input);if(this.#opened)await this.#refresh().catch(()=>undefined);return result}
   startBackgroundWork():void{
     if(!this.#opened||this.#backgroundStarted)return
     this.#backgroundStarted=true

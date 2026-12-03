@@ -12,6 +12,7 @@ import {isRecord} from '../core/guards.js'
 interface StoreWorkerData {
   readonly path: string
   readonly memoryLockWaitMs?: number
+  readonly spaceDirectory?: string
 }
 
 interface StoreRequest {
@@ -34,13 +35,21 @@ const store = new MemoryLedgerStore(
     secureSidecar(prepared,'-wal');secureSidecar(prepared,'-shm')
     return new DatabaseSync(prepared,{allowExtension:false,enableForeignKeyConstraints:true})
   },
-  data.memoryLockWaitMs === undefined ? {} : {memoryLockWaitMs: data.memoryLockWaitMs},
+  {...(data.memoryLockWaitMs === undefined ? {} : {memoryLockWaitMs: data.memoryLockWaitMs}), ...(data.spaceDirectory === undefined ? {} : {spaceDirectory: data.spaceDirectory})},
 )
 
 port.on('message', message => {
   const request = parseRequest(message)
   if (request === undefined) {
     port.postMessage({kind: 'protocol_error'})
+    return
+  }
+  if (request.operation === 'space') {
+    // 13-desktop-spec §6: network work answers out of order and never holds the request queue.
+    void store.space(request.input).then(
+      result => port.postMessage({kind: 'response', request_id: request.request_id, ok: true, result}),
+      () => port.postMessage({kind: 'response', request_id: request.request_id, ok: true, result: {error: 'space_action_failed'}}),
+    )
     return
   }
   const authorityRevision = store.recallAuthorityRevision()
@@ -95,9 +104,11 @@ function parseWorkerData(value: unknown): StoreWorkerData {
   ) {
     throw new Error('invalid memory ledger worker configuration')
   }
+  if (value.spaceDirectory !== undefined && typeof value.spaceDirectory !== 'string') throw new Error('invalid memory ledger worker configuration')
   return {
     path: value.path,
     ...(value.memoryLockWaitMs === undefined ? {} : {memoryLockWaitMs: value.memoryLockWaitMs}),
+    ...(typeof value.spaceDirectory === 'string' ? {spaceDirectory: value.spaceDirectory} : {}),
   }
 }
 
