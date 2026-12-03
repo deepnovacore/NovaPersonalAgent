@@ -151,8 +151,8 @@ class _FakeManager extends LocalModelManager {
   Future<void> cancel(String id) async => calls.add('cancel $id');
 
   @override
-  Future<void> remove(String id) async {
-    calls.add('remove $id');
+  Future<void> remove(String id, {bool partialOnly = false}) async {
+    calls.add(partialOnly ? 'remove part $id' : 'remove $id');
     put(id, LocalModelState.absent);
   }
 }
@@ -1682,7 +1682,76 @@ void _localChatModelsPageTests() {
     expect(find.textContaining('删除已下载的部分'), findsOneWidget);
     await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
-    expect(manager.calls.where((c) => c.startsWith('remove')), isNotEmpty);
+    // Only the unfinished part goes: no choice is undone, no engine unloaded.
+    expect(manager.calls, ['remove part $iosSmallLlmId']);
+  });
+
+  testWidgets('a paused update keeps the earlier version that is in use', (
+    tester,
+  ) async {
+    final manager = _FakeManager()
+      ..older.add(iosSmallLlmId)
+      ..states[iosSmallLlmId] = LocalModelStatus(
+        iosSmallLlmId,
+        LocalModelState.paused,
+        120000,
+        _catalog.find(iosSmallLlmId)!.iosDownloadBytes,
+      );
+    final selections = _FakeSelections(
+      manager.calls,
+      const LocalModelUsage({LocalModelUse.conversation}),
+    );
+    await _pumpRow(
+      tester,
+      LocalModelRow.chat(
+        manager,
+        id: iosSmallLlmId,
+        selections: selections,
+        onUse: () {},
+      ),
+    );
+    await tester.drag(
+      _key('localModels.chat.$iosSmallLlmId.swipe'),
+      const Offset(-600, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('删除已下载的部分'), findsOneWidget);
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(manager.calls, ['remove part $iosSmallLlmId']);
+  });
+
+  testWidgets('what a failed download kept can be swiped away', (tester) async {
+    final manager = _FakeManager();
+    await _pumpRow(
+      tester,
+      LocalModelRow.chat(
+        manager,
+        id: iosSmallLlmId,
+        selections: _FakeSelections(manager.calls),
+        onUse: () {},
+      ),
+    );
+    manager.put(
+      iosSmallLlmId,
+      LocalModelState.error,
+      received: 120000,
+      code: 'download_failed',
+      message: '模型下载失败',
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.drag(
+      _key('localModels.chat.$iosSmallLlmId.swipe'),
+      const Offset(-600, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(manager.calls, ['remove part $iosSmallLlmId']);
+    // The failure goes with what it kept: the row offers a fresh download.
+    expect(find.text('重试'), findsNothing);
+    expect(_key('localModels.chat.$iosSmallLlmId.download'), findsOneWidget);
   });
 
   testWidgets('a model not downloaded yet is used once it is installed', (

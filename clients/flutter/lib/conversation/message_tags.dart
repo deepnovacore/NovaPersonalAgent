@@ -77,8 +77,9 @@ String? cleanMessageTag(String raw) {
 }
 
 /// Tags each message the person sends with its kind: one small background
-/// model call, at most [timeout] long. Without a cloud support model, or when
-/// the call fails or runs late, the message simply has no tag.
+/// model call, at most [timeout] long. Without a cloud support model, in a
+/// conversation with an on-device model, or when the call fails or runs late,
+/// the message simply has no tag.
 class MessageTagger {
   MessageTagger(
     this.host, {
@@ -91,7 +92,9 @@ class MessageTagger {
   final AgentCoreHost host;
   final DiaryModel model;
   final Duration timeout;
-  final _cancelled = Completer<void>();
+
+  /// One per call in flight, ended on dispose.
+  final _inFlight = <Completer<void>>{};
   bool _disposed = false;
   String? _asked;
 
@@ -102,20 +105,37 @@ class MessageTagger {
     if (_ready != null) unawaited(_write());
     final text = host.pendingUserText.trim();
     final conversation = host.activeConversationId;
-    if (!host.busy || text.isEmpty || conversation == null) return;
-    final key = '$conversation\n$text';
+    // Only once the turn is routed: the route it really takes decides.
+    final turn = host.turnModel;
+    if (!host.busy || text.isEmpty || conversation == null || turn == null) {
+      return;
+    }
+    // Per turn: the same words sent again in a later turn are asked again.
+    final key = '$conversation\n${host.turnStartedAt}\n$text';
     if (key == _asked) return;
     _asked = key;
+    // A conversation with an on-device model stays on the device: its words
+    // are never sent to a cloud model just for a tag.
+    if (turn.isLocal) return;
     // An attachment's text is not the person's own words.
     if (text.contains(localAttachmentHeader)) return;
     unawaited(_classify(conversation, text));
   }
 
   Future<void> _classify(String conversation, String text) async {
+    // Ends the request itself, not just the wait for it: on timeout, on
+    // dispose, and once an answer is in.
+    final stop = Completer<void>();
+    _inFlight.add(stop);
+    void end() {
+      _inFlight.remove(stop);
+      if (!stop.isCompleted) stop.complete();
+    }
+
     try {
       final raw = await model(
         messageTagMessages(text),
-        _cancelled.future,
+        stop.future,
       ).timeout(timeout);
       final tag = cleanMessageTag(raw);
       if (tag == null || _disposed) return;
@@ -123,6 +143,8 @@ class MessageTagger {
       await _write();
     } catch (_) {
       // No model, a failure or too slow: no tag, nothing shown.
+    } finally {
+      end();
     }
   }
 
@@ -164,7 +186,10 @@ class MessageTagger {
 
   void dispose() {
     _disposed = true;
-    if (!_cancelled.isCompleted) _cancelled.complete();
+    for (final stop in _inFlight.toList()) {
+      if (!stop.isCompleted) stop.complete();
+    }
+    _inFlight.clear();
     host.removeListener(_changed);
   }
 }

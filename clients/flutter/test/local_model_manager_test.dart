@@ -665,6 +665,48 @@ void main() {
     },
   );
 
+  test('removing only the unfinished part keeps the installed files', () async {
+    final transport = FakeTransport({'$_ms/asr.tar.bz2': utf8.encode('bzip2')});
+    transport.archives['asr.tar.bz2'] = {'model.int8.onnx': 'onnx'};
+    final manager = _manager(
+      transport,
+      models: [
+        _asr(['*']),
+      ],
+    );
+    final files = await manager.download('test-asr');
+    final part = Directory(manager.partialDirectory('test-asr'))
+      ..createSync(recursive: true);
+    File('${part.path}/asr.tar.bz2.part').writeAsStringSync('half');
+    await manager.remove('test-asr', partialOnly: true);
+    expect(part.existsSync(), isFalse);
+    expect(manager.installed('test-asr'), isTrue);
+    expect(Directory(files['archive']!).existsSync(), isTrue);
+  });
+
+  test(
+    'a full removal asked during a partial one still removes the model',
+    () async {
+      final transport = FakeTransport({
+        '$_ms/asr.tar.bz2': utf8.encode('bzip2'),
+      });
+      transport.archives['asr.tar.bz2'] = {'model.int8.onnx': 'onnx'};
+      final manager = _manager(
+        transport,
+        models: [
+          _asr(['*']),
+        ],
+      );
+      final files = await manager.download('test-asr');
+      final partial = manager.remove('test-asr', partialOnly: true);
+      final full = manager.remove('test-asr');
+      await partial;
+      await full;
+      expect(manager.installed('test-asr'), isFalse);
+      expect(Directory(files['archive']!).existsSync(), isFalse);
+    },
+  );
+
   test('mirrors are ordered by interface language', () async {
     final sources = [
       'https://huggingface.co/a',

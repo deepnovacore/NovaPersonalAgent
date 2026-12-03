@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -378,9 +379,13 @@ class _LocalModelRowState extends State<LocalModelRow> {
     setState(() {});
   }
 
-  /// What deleting does for this person, in their terms.
-  String _deleteConsequence(LocalModelUsage? usage) {
-    if (!widget.ids.any(_installedNow)) {
+  /// What deleting does for this person, in their terms. Without an
+  /// installed member only the unfinished download goes ([partialOnly]).
+  String _deleteConsequence(
+    LocalModelUsage? usage, {
+    required bool partialOnly,
+  }) {
+    if (partialOnly) {
       return t(
         '删除已下载的部分，以后要用再重新下载。',
         'Delete the part already downloaded; download it again to use it.',
@@ -449,32 +454,44 @@ class _LocalModelRowState extends State<LocalModelRow> {
   Future<void> _confirmDelete() async {
     final selections = widget.selections;
     if (selections == null || _asking || _deleting) return;
-    if (!_mayDelete()) return;
+    final manager = _manager, ids = widget.ids;
+    // Decided once, so the sheet and the deletion agree even if a state event
+    // lands while the sheet is being prepared. An unfinished download (an
+    // update paused over an earlier version still in use, for one) deletes
+    // only its own part: no choice is undone and no engine unloaded.
+    Set<String> installedNow() => {...ids.where(_installedNow)};
+    final installed = installedNow();
+    final partialOnly = installed.isEmpty;
+    if (!partialOnly && !_mayDelete()) return;
     setState(() {
       _asking = true;
       _deleteFailed = false;
     });
-    final manager = _manager, ids = widget.ids;
     // Asked before the sheet opens, so it says what will really happen.
     LocalModelUsage? usage;
     int? freed;
-    try {
-      usage = await selections.usage(ids).timeout(const Duration(seconds: 3));
-    } catch (_) {}
-    try {
-      final sizes = await Future.wait([
-        for (final id in ids) manager.installedBytes(id),
-      ]).timeout(const Duration(seconds: 3));
-      if (sizes.every((size) => size != null)) {
-        freed = sizes.fold<int>(0, (sum, size) => sum + size!);
-      }
-    } catch (_) {}
+    if (!partialOnly) {
+      try {
+        usage = await selections.usage(ids).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      try {
+        final sizes = await Future.wait([
+          for (final id in ids) manager.installedBytes(id),
+        ]).timeout(const Duration(seconds: 3));
+        if (sizes.every((size) => size != null)) {
+          freed = sizes.fold<int>(0, (sum, size) => sum + size!);
+        }
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() => _asking = false);
+    // A member installed, or no longer installed, while the sheet was being
+    // prepared: what it would say is stale, so nothing is offered.
+    if (!setEquals(installed, installedNow())) return;
     final choice = await showNovaActions(
       context,
       language: widget.language,
-      title: _deleteConsequence(usage),
+      title: _deleteConsequence(usage, partialOnly: partialOnly),
       actions: [
         (
           value: 'delete',
@@ -489,14 +506,22 @@ class _LocalModelRowState extends State<LocalModelRow> {
       ],
     );
     if (choice != 'delete' || !mounted) return;
+    if (!setEquals(installed, installedNow())) return;
     // A chat or call may have started while the sheet was up.
-    if (!_mayDelete()) return;
+    if (!partialOnly && !_mayDelete()) return;
     setState(() => _deleting = true);
-    final deleted = await _delete(manager, selections, ids);
+    final deleted = await _delete(
+      manager,
+      selections,
+      ids,
+      partialOnly: partialOnly,
+    );
     if (!mounted) return;
     setState(() {
       _deleting = false;
       _deleteFailed = !deleted;
+      // A refusal kept from before must not outlive what it was about.
+      if (deleted) ids.forEach(_refused.remove);
     });
     for (final id in ids) {
       unawaited(_refresh(id));
@@ -505,15 +530,17 @@ class _LocalModelRowState extends State<LocalModelRow> {
 
   /// Self-contained, so it finishes even if the page closes meanwhile: the
   /// choices that use these models are undone and the engines freed before
-  /// any file goes. Nothing is deleted if the choices cannot be undone.
+  /// any file goes. Nothing is deleted if the choices cannot be undone. With
+  /// [partialOnly] nothing that runs is touched, so nothing is undone.
   static Future<bool> _delete(
     LocalModelManager manager,
     LocalModelSelections selections,
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    required bool partialOnly,
+  }) async {
     try {
-      await selections.release(ids);
-      await manager.removePack(ids);
+      if (!partialOnly) await selections.release(ids);
+      await manager.removePack(ids, partialOnly: partialOnly);
       return true;
     } catch (_) {
       return false;
@@ -809,7 +836,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
     }
 
     if (failed != null) {
-      return NovaTile(
+      final tile = NovaTile(
         surface: Nova.sheetCell,
         leading: NovaIconTile(icon),
         title: title,
@@ -827,6 +854,8 @@ class _LocalModelRowState extends State<LocalModelRow> {
           ),
         ),
       );
+      // What a failed download kept can be deleted like a paused one.
+      return _received > 0 ? _swipeToDelete(key: key, child: tile) : tile;
     }
 
     if (states.every((state) => state == LocalModelState.installed) &&

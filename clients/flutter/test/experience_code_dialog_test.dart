@@ -221,4 +221,65 @@ void main() {
     expect(sent.last, 'K7QMX2');
     expect(result, isTrue);
   });
+
+  testWidgets('a code that failed on the network is sent again by Retry, '
+      'and six boxes fit a 320-point phone', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var offline = true;
+    final sent = <Object?>[];
+    Future<Uint8List> request(
+      Uri url,
+      Map<String, Object>? body,
+      String? bearer,
+    ) async {
+      if (url.path.endsWith('/redeem')) {
+        sent.add(body?['code']);
+        if (offline) throw const ExperienceFailure('network_error');
+        return Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'tester_id': 'test_install',
+              'expires_at': DateTime.now()
+                  .add(const Duration(minutes: 4))
+                  .millisecondsSinceEpoch,
+            }),
+          ),
+        );
+      }
+      throw const ExperienceFailure('enrollment_inactive');
+    }
+
+    final session = ExperienceSession(request: request);
+    addTearDown(session.dispose);
+    bool? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showExperienceCodeDialog(
+              context,
+              session: session,
+              language: 'zh',
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'k7qmx2');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(sent, ['K7QMX2']);
+    expect(find.text('粘贴'), findsNothing);
+    offline = false;
+    await tester.tap(find.byKey(const ValueKey('experienceCode.retry')));
+    await tester.pumpAndSettle();
+    expect(sent, ['K7QMX2', 'K7QMX2']);
+    expect(result, isTrue);
+  });
 }
