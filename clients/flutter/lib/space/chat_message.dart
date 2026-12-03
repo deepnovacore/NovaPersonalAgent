@@ -179,6 +179,7 @@ class SpaceChatMessage extends StatelessWidget {
                 else if (text.isNotEmpty)
                   ReplyBubble(
                     measure: text,
+                    literal: true,
                     style: const TextStyle(
                       fontSize: 16,
                       height: 1.45,
