@@ -95,6 +95,51 @@ class ModelPreset {
     return null;
   }
 
+  /// The coding-plan preset to use instead of [presetId] when [key] is
+  /// recognisably that plan's own key: a plan key only works at the plan's
+  /// address, so pasting it on the pay-as-you-go preset would only fail.
+  static ModelPreset? planFor(String? presetId, String key) {
+    final plan = _planPrefixes[presetId];
+    if (plan == null || !key.trim().startsWith(plan.$1)) return null;
+    return byId(plan.$2);
+  }
+
+  static const _planPrefixes = {'qwen': ('sk-sp-', 'bailian-coding')};
+
+  /// Pay-as-you-go presets whose provider also sells a coding plan at another
+  /// address, by the plan's preset.
+  static const _planSiblings = {
+    'qwen': 'bailian-coding',
+    'zhipu': 'zhipu-coding',
+    'ark': 'ark-coding',
+  };
+  static const _planOnly = {'zai-coding', 'kimi-coding'};
+
+  /// How a preset is paid for, where its provider sells both a plan and
+  /// pay-as-you-go; null where that question does not arise.
+  static Billing? billingOf(String? presetId) {
+    if (presetId == null) return null;
+    if (_planOnly.contains(presetId) || _planSiblings.containsValue(presetId)) {
+      return Billing.plan;
+    }
+    return _planSiblings.containsKey(presetId) ? Billing.payAsYouGo : null;
+  }
+
+  /// Providers whose plan and pay-as-you-go accept the same key: only a small
+  /// request to the plan's address tells them apart. [model] is one the plan
+  /// serves.
+  static ({ModelPreset plan, ModelPreset payAsYouGo, String model})?
+  planCheckFor(String? presetId) {
+    const checks = {'zhipu': ('zhipu-coding', 'glm-4.5-air')};
+    for (final MapEntry(key: payId, value: (planId, model)) in checks.entries) {
+      if (presetId != payId && presetId != planId) continue;
+      final plan = byId(planId), pay = byId(payId);
+      if (plan == null || pay == null) return null;
+      return (plan: plan, payAsYouGo: pay, model: model);
+    }
+    return null;
+  }
+
   static ModelPreset? byId(String id) {
     for (final preset in modelPresets) {
       if (preset.id == id) return preset;
@@ -122,12 +167,18 @@ List<ModelPreset> orderedModelPresets(String language) {
     'deepseek',
     'qwen',
     'moonshot-global',
+    'zai-coding',
+    'kimi-coding',
+    'minimax-global',
     'opencode-go',
     'stepfun',
     'zhipu',
+    'zhipu-coding',
     'ark',
+    'ark-coding',
     'moonshot-cn',
     'minimax',
+    'bailian-coding',
     'hunyuan',
     'qianfan',
     'siliconflow',
@@ -138,6 +189,10 @@ List<ModelPreset> orderedModelPresets(String language) {
     'moonshot-cn',
     'ark',
     'zhipu',
+    'bailian-coding',
+    'zhipu-coding',
+    'kimi-coding',
+    'ark-coding',
     'stepfun',
     'minimax',
     'hunyuan',
@@ -151,6 +206,8 @@ List<ModelPreset> orderedModelPresets(String language) {
     'groq',
     'mistral',
     'moonshot-global',
+    'zai-coding',
+    'minimax-global',
     'opencode-go',
   ];
   final order = language.toLowerCase().startsWith('zh')
@@ -165,6 +222,24 @@ List<ModelPreset> orderedModelPresets(String language) {
     return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
   });
 }
+
+/// A DeepSeek Platform account: the token from signing in is sent in its own
+/// header ([CredentialAuth.deepSeekAccount], recorded with the credential) and
+/// the requests are paid from the account balance. Not in [modelPresets]: it
+/// is never offered for a pasted key, and its address names no preset.
+const deepSeekAccountPreset = ModelPreset(
+  id: 'deepseek-account',
+  name: 'DeepSeek 账号',
+  nameEn: 'DeepSeek account',
+  endpoint: 'https://api.deepseek.com/v1',
+  recommendedModels: ['deepseek-flash', 'deepseek-v4-pro'],
+  keyUrl: 'https://platform.deepseek.com/',
+  noteZh: '用 DeepSeek 开放平台账号登录，从账号余额扣费，不用 API Key。',
+  noteEn:
+      'Sign in with a DeepSeek Platform account; billed to its balance, no API key.',
+  capabilities: ProviderCapabilities(contextTokens: 128000),
+  familyTokens: ['deepseek'],
+);
 
 const modelPresets = <ModelPreset>[
   ModelPreset(
@@ -302,11 +377,86 @@ const modelPresets = <ModelPreset>[
     // TODO: link the API-key page once its address is confirmed; the console
     // home stays until then rather than a guessed path.
     keyUrl: 'https://platform.minimaxi.com/',
-    noteZh: '国内站；思考内容默认写在回复正文的 <think> 里。',
+    noteZh: '国内站；Token Plan 的 sk-cp- 套餐 Key 也填这里。思考内容默认写在回复正文的 <think> 里。',
     noteEn:
-        'China site; reasoning is written inside <think> tags in the reply by default.',
+        'China site; a Token Plan key (sk-cp-…) works here too. Reasoning is written inside <think> tags in the reply by default.',
     capabilities: ProviderCapabilities(vision: true, contextTokens: 200000),
     familyTokens: ['minimax'],
+  ),
+  ModelPreset(
+    id: 'minimax-global',
+    name: 'MiniMax (International)',
+    endpoint: 'https://api.minimax.io/v1',
+    recommendedModels: [],
+    // TODO: link the API-key page once its address is confirmed.
+    keyUrl: 'https://platform.minimax.io/',
+    noteZh: '国际站；Token Plan 的 sk-cp- 套餐 Key 也填这里，按套餐额度扣。',
+    noteEn:
+        'International site; a Token Plan key (sk-cp-…) works here too and draws on the plan.',
+    capabilities: ProviderCapabilities(vision: true, contextTokens: 200000),
+    familyTokens: ['minimax'],
+  ),
+  // Coding plans: a monthly plan whose own key works only at its own address.
+  // A pay-as-you-go key is refused there, and a plan key sent to the ordinary
+  // address is billed separately instead of drawing on the plan.
+  ModelPreset(
+    id: 'zhipu-coding',
+    name: '智谱 GLM Coding Plan',
+    nameEn: 'Zhipu GLM Coding Plan',
+    endpoint: 'https://open.bigmodel.cn/api/coding/paas/v4',
+    recommendedModels: [],
+    keyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
+    noteZh: '国内站编程套餐，按套餐额度扣，不走余额。',
+    noteEn: 'China-site coding plan; draws on the plan quota, not the balance.',
+    familyTokens: ['glm'],
+  ),
+  ModelPreset(
+    id: 'zai-coding',
+    name: 'Z.ai GLM Coding Plan',
+    endpoint: 'https://api.z.ai/api/coding/paas/v4',
+    recommendedModels: [],
+    // TODO: link the API-key page once its address is confirmed.
+    keyUrl: 'https://z.ai/',
+    noteZh: '国际站编程套餐，Key 与国内站互不通用。',
+    noteEn:
+        'International coding plan; keys are not interchangeable with the China site.',
+    familyTokens: ['glm'],
+  ),
+  ModelPreset(
+    id: 'bailian-coding',
+    name: '阿里云百炼 Coding Plan',
+    nameEn: 'Alibaba Bailian Coding Plan',
+    endpoint: 'https://coding.dashscope.aliyuncs.com/v1',
+    recommendedModels: [],
+    // TODO: link the Coding Plan page once its address is confirmed.
+    keyUrl: 'https://bailian.console.aliyun.com/',
+    noteZh: '套餐专用 Key（sk-sp- 开头），模型名要和套餐页列出的完全一致。',
+    noteEn:
+        'Plan-only key (starts with sk-sp-); model names must match the plan page exactly.',
+  ),
+  ModelPreset(
+    id: 'ark-coding',
+    name: '火山方舟 Coding Plan',
+    nameEn: 'Volcano Ark Coding Plan',
+    endpoint: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+    recommendedModels: ['ark-code-latest'],
+    keyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    noteZh: '一份套餐可用豆包、GLM、Kimi、MiniMax 等；Agent Plan 是另一套地址，不能混用。',
+    noteEn:
+        'One plan covers Doubao, GLM, Kimi, MiniMax and more; the Agent Plan uses a different address.',
+  ),
+  ModelPreset(
+    id: 'kimi-coding',
+    name: 'Kimi Code 会员',
+    nameEn: 'Kimi Code membership',
+    endpoint: 'https://api.kimi.com/coding/v1',
+    recommendedModels: ['kimi-for-coding'],
+    // TODO: link the membership key console once its address is confirmed.
+    keyUrl: 'https://www.kimi.com/code',
+    noteZh: '可以用 Kimi 账号登录，也可以贴会员控制台生成的 Key。',
+    noteEn:
+        'Sign in with your Kimi account, or paste a key from the membership console.',
+    familyTokens: ['kimi'],
   ),
   ModelPreset(
     id: 'hunyuan',
@@ -364,3 +514,9 @@ const modelPresets = <ModelPreset>[
     capabilities: ProviderCapabilities(contextTokens: 128000),
   ),
 ];
+
+enum Billing { plan, payAsYouGo }
+
+/// What a request to a coding plan's address said about the account: it has
+/// the plan, it has none (Zhipu's 429 with code 1113), or nothing certain.
+enum PlanAnswer { hasPlan, noPlan, unknown }

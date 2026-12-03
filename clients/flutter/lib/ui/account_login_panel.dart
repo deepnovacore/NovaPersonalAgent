@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
+import '../agent_core/model_presets.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/openrouter_account.dart';
 import '../agent_core/provider_credentials.dart';
+import '../agent_core/subscription_accounts.dart';
 import 'chatgpt_settings.dart';
 import 'components.dart';
 import 'model_settings_editor.dart'
@@ -67,6 +71,26 @@ abstract class LoginService {
 
   /// Fires when something elsewhere may have changed [status].
   Stream<void> get changes;
+}
+
+/// A service whose sign-in leaves a key on this device; its details page
+/// ([LoginDetailPage]) offers the model, switching to it and signing out.
+abstract class KeyAccountLogin implements LoginService {
+  /// Forgets the sign-in on this device.
+  Future<void> signOut();
+
+  /// What signing out does, said before it is confirmed.
+  String signOutWarning(String language);
+}
+
+/// A sign-in the person approves by confirming a code on the provider's page;
+/// the card shows the code while it waits.
+abstract interface class DeviceCodeLogin {
+  /// The code of the sign-in in progress, null outside one.
+  ValueListenable<KimiDeviceCode?> get pendingCode;
+
+  /// Opens the provider's page for [pendingCode] again.
+  Future<void> reopen();
 }
 
 /// The "Account" segment: one card per [LoginService]. Signing in, choosing a
@@ -241,6 +265,27 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
         'Couldn’t reach the service. Check the network and try again.',
       );
     }
+    if (code == 'account_sign_in_pending') {
+      return t(
+        '另一个登录还在进行，先完成或取消它。',
+        'Another sign-in is still open. Finish or cancel it first.',
+      );
+    }
+    if (code == 'account_browser_unavailable') {
+      return t('打不开登录页面，请重试。', 'Couldn’t open the sign-in page. Try again.');
+    }
+    if (code.endsWith('_sign_in_expired') ||
+        code.endsWith('_account_expired')) {
+      return t('登录已过期，请重新登录。', 'The sign-in expired. Sign in again.');
+    }
+    if (code.endsWith('_unavailable') ||
+        code.endsWith('_response_invalid') ||
+        code.endsWith('_response_too_large')) {
+      return t(
+        '服务暂时不可用，请稍后再试。',
+        'The service isn’t available right now. Try again later.',
+      );
+    }
     if (code.startsWith('openrouter_http_4')) {
       return t(
         'OpenRouter 没有确认这次登录，请重新登录。',
@@ -401,6 +446,11 @@ class _LoginCard extends StatelessWidget {
     final inUse = phase == LoginPhase.inUse && !signingIn;
     final (subtitle, subtitleColor) = committing
         ? (t('正在完成登录…', 'Finishing sign-in…'), Nova.secondary)
+        : signingIn && service is DeviceCodeLogin
+        ? (
+            t('在打开的页面上确认这串代码…', 'Confirm this code on the page that opened…'),
+            Nova.secondary,
+          )
         : signingIn
         ? (t('在浏览器里完成登录…', 'Finish signing in in the browser…'), Nova.secondary)
         : phase == LoginPhase.unreadable
@@ -512,6 +562,12 @@ class _LoginCard extends StatelessWidget {
               hint: onHeader == onDetails ? t('查看详情', 'Show details') : null,
               child: header,
             ),
+            if (signingIn && !committing && service is DeviceCodeLogin)
+              _DeviceCode(
+                login: service as DeviceCodeLogin,
+                id: id,
+                language: language,
+              ),
             if (signingIn && !committing)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -573,6 +629,89 @@ class _LoginCard extends StatelessWidget {
         ? IgnorePointer(child: Opacity(opacity: .5, child: card))
         : card;
   }
+}
+
+/// The code of a device sign-in, to compare with the provider's page or type
+/// on another device, with a way back to that page.
+class _DeviceCode extends StatelessWidget {
+  const _DeviceCode({
+    required this.login,
+    required this.id,
+    required this.language,
+  });
+  final DeviceCodeLogin login;
+  final String id, language;
+
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: login.pendingCode,
+    builder: (context, code, _) {
+      if (code == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+              decoration: BoxDecoration(
+                color: Nova.inset,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      code.userCode,
+                      key: ValueKey('account.$id.code'),
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 3,
+                        fontFamily: 'Menlo',
+                        fontFamilyFallback: const ['monospace'],
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: ValueKey('account.$id.copy'),
+                    onPressed: () =>
+                        Clipboard.setData(ClipboardData(text: code.userCode)),
+                    style: TextButton.styleFrom(
+                      backgroundColor: Nova.wash,
+                      foregroundColor: Nova.accentInk,
+                      minimumSize: const Size(56, 30),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text(t('复制', 'Copy')),
+                  ),
+                ],
+              ),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: ValueKey('account.$id.reopen'),
+                onPressed: login.reopen,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  foregroundColor: Nova.accentInk,
+                ),
+                child: Text(
+                  t('页面没打开？重新打开', 'Page didn’t open? Open it again'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 // --- services --------------------------------------------------------------
@@ -719,7 +858,7 @@ class ChatGptLogin implements LoginService {
 
 /// One OpenRouter account for every vendor's models, paid as used. Signing
 /// in yields an ordinary OpenRouter key.
-class OpenRouterLogin implements LoginService {
+class OpenRouterLogin implements KeyAccountLogin {
   OpenRouterLogin(this.account);
   final OpenRouterAccount account;
 
@@ -784,8 +923,188 @@ class OpenRouterLogin implements LoginService {
         ),
       );
 
-  /// Forgets the key on this device.
+  @override
   Future<void> signOut() => account.signOut();
+
+  @override
+  String signOutWarning(String language) => language == 'zh'
+      ? '退出后，这台设备上保存的 OpenRouter 密钥会删除，用到它的设置（包括其他空间）随之停用；正在用它对话的话，会改回体验模型。要彻底作废这把密钥，可在 OpenRouter 网站的 Keys 页面删除。'
+      : 'Signing out deletes the OpenRouter key saved on this device, and settings that use it (other Spaces too) stop working; a conversation using it goes back to the trial model. To revoke the key itself, delete it on OpenRouter’s Keys page.';
+}
+
+/// A coding plan or account balance reached by signing in: Kimi Code (the
+/// membership's coding quota) or a DeepSeek Platform account (its balance).
+/// Signing in leaves the token as the provider's key, so the rest is the
+/// ordinary API-key route at [endpoint].
+class PlanAccountLogin implements KeyAccountLogin {
+  PlanAccountLogin._(this.accounts, this.route);
+
+  /// Kimi signs in with a device code, which the card shows while it waits.
+  factory PlanAccountLogin.kimi(SubscriptionAccounts accounts) =
+      _KimiAccountLogin;
+
+  /// DeepSeek signs in by a browser redirect: no code to show.
+  PlanAccountLogin.deepSeek(this.accounts) : route = AccountRoute.deepSeek;
+  final SubscriptionAccounts accounts;
+  @override
+  final AccountRoute route;
+  ModelSettings get settings => accounts.settings;
+  bool get _kimi => route == AccountRoute.kimiCode;
+
+  String get endpoint =>
+      _kimi ? kimiCodeEndpoint : deepSeekAccountPreset.endpoint;
+
+  /// The kind of credential this sign-in stores; a key pasted for the same
+  /// address is not this account.
+  CredentialAuth get auth =>
+      _kimi ? CredentialAuth.kimiAccount : CredentialAuth.deepSeekAccount;
+  String get _defaultModel => _kimi
+      ? ModelPreset.byId('kimi-coding')!.recommendedModels.first
+      : deepSeekAccountPreset.recommendedModels.first;
+
+  @override
+  String get badge => _kimi ? 'K' : 'DS';
+  @override
+  Color get badgeColor =>
+      _kimi ? const Color(0xff111827) : const Color(0xff4d6bfe);
+  @override
+  String get title => _kimi ? 'Kimi Code' : 'DeepSeek';
+  @override
+  String tagline(String language) => switch ((_kimi, language == 'zh')) {
+    (true, true) => '用 Kimi 会员的编程额度',
+    (true, false) => 'Uses your Kimi membership’s coding quota',
+    (false, true) => '从账号余额扣费，不用 API Key',
+    (false, false) => 'Billed to your account balance, no API key',
+  };
+
+  @override
+  Stream<void> get changes =>
+      StreamGroupLite.merge([settings.changes, ProviderCredentials.changes]);
+
+  /// The model the conversation uses on this route now, or null when it is
+  /// on something else.
+  Future<String?> _modelInUse() async {
+    if (await settings.chatGpt.active() != null) return null;
+    final record = await settings.readConversationDraft();
+    final address = record?['endpoint'];
+    if (record == null ||
+        address is! String ||
+        record['protocol'] == ModelProtocol.local.name ||
+        ProviderCredentials.scopeForEndpoint(address) !=
+            ProviderCredentials.scopeForEndpoint(endpoint)) {
+      return null;
+    }
+    final credential = await settings.credentials.resolve(
+      address,
+      credentialId: record['credentialId'] as String?,
+    );
+    return credential?.auth != auth ? null : record['model'] as String?;
+  }
+
+  @override
+  Future<LoginStatus> status() async {
+    final model = await _modelInUse();
+    if (model != null) return LoginStatus(LoginPhase.inUse, model: model);
+    return LoginStatus(
+      await accounts.signedIn(endpoint, auth)
+          ? LoginPhase.signedIn
+          : LoginPhase.signedOut,
+    );
+  }
+
+  @override
+  Future<void> signIn({VoidCallback? onCommit}) =>
+      accounts.signInDeepSeek(onCommit: onCommit);
+
+  @override
+  void cancelSignIn() => accounts.cancelSignIn();
+
+  @override
+  Future<void> use() => settings.save(
+    endpoint: endpoint,
+    model: _defaultModel,
+    key: '',
+    auth: auth,
+  );
+
+  @override
+  Future<LoginModels> models() async {
+    final ids = _kimi
+        ? await accounts.kimiModels()
+        : deepSeekAccountPreset.recommendedModels;
+    return LoginModels([
+      for (final id in ids) (id, id),
+    ], current: await _modelInUse());
+  }
+
+  @override
+  Future<void> chooseModel(String id) =>
+      settings.save(endpoint: endpoint, model: id, key: '', auth: auth);
+
+  @override
+  Future<void> openDetails(BuildContext context, String language) =>
+      Navigator.of(context).push<void>(
+        CupertinoPageRoute(
+          builder: (_) => LoginDetailPage(service: this, language: language),
+        ),
+      );
+
+  @override
+  Future<void> signOut() => accounts.signOut(endpoint, auth);
+
+  @override
+  String signOutWarning(String language) => language == 'zh'
+      ? '退出后，这台设备上的 $title 登录会删除，用到它的设置（包括其他空间）随之停用；正在用它对话的话，会改回体验模型。'
+      : 'Signing out removes the $title sign-in from this device, and settings that use it (other Spaces too) stop working; a conversation using it goes back to the trial model.';
+}
+
+class _KimiAccountLogin extends PlanAccountLogin implements DeviceCodeLogin {
+  _KimiAccountLogin(SubscriptionAccounts accounts)
+    : super._(accounts, AccountRoute.kimiCode);
+
+  @override
+  final ValueNotifier<KimiDeviceCode?> pendingCode = ValueNotifier(null);
+
+  @override
+  Future<void> signIn({VoidCallback? onCommit}) async {
+    try {
+      await accounts.signInKimi(
+        onCode: (code) => pendingCode.value = code,
+        onCommit: onCommit,
+      );
+    } finally {
+      pendingCode.value = null;
+    }
+  }
+
+  @override
+  Future<void> reopen() async {
+    final code = pendingCode.value;
+    if (code != null) await accounts.openBrowser(code.verificationUri);
+  }
+}
+
+/// The account cards in the order the reader's language puts first: the
+/// China services lead for Chinese readers.
+List<LoginService> orderedLoginServices(
+  List<LoginService> services,
+  String language,
+) {
+  const china = [
+    AccountRoute.kimiCode,
+    AccountRoute.deepSeek,
+    AccountRoute.chatGpt,
+    AccountRoute.openRouter,
+  ];
+  const global = [
+    AccountRoute.chatGpt,
+    AccountRoute.openRouter,
+    AccountRoute.kimiCode,
+    AccountRoute.deepSeek,
+  ];
+  final order = language.toLowerCase().startsWith('zh') ? china : global;
+  return [...services]
+    ..sort((a, b) => order.indexOf(a.route).compareTo(order.indexOf(b.route)));
 }
 
 /// Merges broadcast streams without a package dependency.
@@ -818,7 +1137,7 @@ class LoginDetailPage extends StatefulWidget {
     required this.service,
     this.language = 'zh',
   });
-  final OpenRouterLogin service;
+  final KeyAccountLogin service;
   final String language;
 
   @override
@@ -832,7 +1151,7 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
   String? _message;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
-  OpenRouterLogin get _service => widget.service;
+  KeyAccountLogin get _service => widget.service;
 
   String get _readNotice => t(
     '暂时无法读取账号信息，请稍后重试。',
@@ -933,14 +1252,11 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
     final confirmed = await showNovaActions(
       context,
       language: widget.language,
-      title: t(
-        '退出后，这台设备上保存的 OpenRouter 密钥会删除，用到它的设置（包括其他空间）随之停用；正在用它对话的话，会改回体验模型。要彻底作废这把密钥，可在 OpenRouter 网站的 Keys 页面删除。',
-        'Signing out deletes the OpenRouter key saved on this device, and settings that use it (other Spaces too) stop working; a conversation using it goes back to the trial model. To revoke the key itself, delete it on OpenRouter’s Keys page.',
-      ),
+      title: _service.signOutWarning(widget.language),
       actions: [
         (
           value: 'signout',
-          label: t('退出 OpenRouter', 'Sign out of OpenRouter'),
+          label: t('退出 ${_service.title}', 'Sign out of ${_service.title}'),
           destructive: true,
         ),
       ],
@@ -1016,7 +1332,10 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
                             LucideIcons.check,
                             color: Nova.accent,
                           ),
-                          title: t('用 OpenRouter 对话', 'Chat with OpenRouter'),
+                          title: t(
+                            '用 ${_service.title} 对话',
+                            'Chat with ${_service.title}',
+                          ),
                           onTap: _busy ? null : () => _run(_service.use),
                         ),
                     ],
@@ -1035,7 +1354,10 @@ class _LoginDetailPageState extends State<LoginDetailPage> {
                             LucideIcons.logOut,
                             color: Nova.red,
                           ),
-                          title: t('退出 OpenRouter', 'Sign out of OpenRouter'),
+                          title: t(
+                            '退出 ${_service.title}',
+                            'Sign out of ${_service.title}',
+                          ),
                           onTap: _busy ? null : _signOut,
                         ),
                       ],

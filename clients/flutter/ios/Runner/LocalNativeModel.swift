@@ -7,7 +7,12 @@ struct NativeModelConfiguration: Codable {
   let key: String
   var apiProtocol: String? = nil
   var expiresAt: Double? = nil
-  enum CodingKeys: String, CodingKey { case endpoint, model, key; case apiProtocol = "protocol"; case expiresAt = "expires_at" }
+  /// Header that carries the key instead of `Authorization: Bearer` (an account sign-in).
+  var authHeader: String? = nil
+  enum CodingKeys: String, CodingKey { case endpoint, model, key; case apiProtocol = "protocol"; case expiresAt = "expires_at"; case authHeader = "auth_header" }
+  static let accountAuthHeaders: Set<String> = ["x-dsh-auth-token"]
+  /// The header name and value that carry the key.
+  var authorization: (name: String, value: String) { authHeader.map { ($0, key) } ?? ("Authorization", "Bearer \(key)") }
   var isResponses: Bool { ["responses", "chatgptResponses"].contains(apiProtocol ?? "") }
   var requestURL: URL {
     var components = URLComponents(string:endpoint)!
@@ -21,6 +26,7 @@ struct NativeModelConfiguration: Codable {
     if apiProtocol == "chatgptResponses" {
       guard endpoint == "https://api.openai.com/v1" || endpoint == "https://api.openai.com/v1/responses" else { throw LocalAgentError("invalid_chatgpt_endpoint") }
     }
+    guard authHeader == nil || Self.accountAuthHeaders.contains(authHeader!) else { throw LocalAgentError("invalid_model_settings") }
     guard apiProtocol == nil || ["chatCompletions","responses","chatgptResponses"].contains(apiProtocol!),
           let url = URLComponents(string: endpoint), url.scheme == "https", url.host?.isEmpty == false,
           url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -59,7 +65,7 @@ final class NativeModelSettings {
     guard let endpoint = value["endpoint"] as? String, let model = value["model"] as? String, let key = value["key"] as? String else { throw LocalAgentError("invalid_model_settings") }
     let old = try read()
     let config = NativeModelConfiguration(endpoint: endpoint, model: model,
-      key: key.isEmpty && old?.endpoint == endpoint ? old?.key ?? "" : key, apiProtocol:value["protocol"] as? String, expiresAt:value["expires_at"] as? Double)
+      key: key.isEmpty && old?.endpoint == endpoint ? old?.key ?? "" : key, apiProtocol:value["protocol"] as? String, expiresAt:value["expires_at"] as? Double, authHeader:value["auth_header"] as? String)
     try config.validate()
     let data = try JSONEncoder().encode(config)
     let attrs: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
