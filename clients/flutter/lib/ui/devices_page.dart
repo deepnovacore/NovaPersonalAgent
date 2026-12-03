@@ -1,49 +1,303 @@
-import 'package:flutter/cupertino.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-import '../personal/life_host.dart';
-import 'components.dart';
-import 'local_tasks.dart';
+import 'dart:async';
 
-class DevicesPage extends StatelessWidget {
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../personal/life_host.dart';
+import '../sync/space_sync.dart';
+import 'components.dart';
+import 'join_space_page.dart';
+import 'local_tasks.dart';
+import 'sync_pages.dart';
+import 'theme.dart';
+
+/// S2 board B ①: every device in the Space; adding and removing happen here.
+/// Sync state shows only when something needs attention (board B ③a).
+class DevicesPage extends StatefulWidget {
   const DevicesPage({super.key, required this.host, this.language = 'zh'});
   final LifeHost host;
   final String language;
-  String t(String zh, String en) => language == 'zh' ? zh : en;
   @override
-  Widget build(BuildContext context) => NovaPage(
-    title: t('设备', 'Devices'),
-    body: SafeArea(
-      child: ListView(
-        children: [
-          NovaSection(
-            header: t('当前空间', 'CURRENT SPACE'),
+  State<DevicesPage> createState() => _DevicesPageState();
+}
+
+class _DevicesPageState extends State<DevicesPage> {
+  bool busy = false;
+  String? error;
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  LifeHost get host => widget.host;
+
+  @override
+  void initState() {
+    super.initState();
+    host.addListener(_changed);
+    unawaited(host.openLedger().then((_) => _changed()).catchError((_) {}));
+    unawaited(host.sync?.refreshChain().catchError((_) {}));
+  }
+
+  @override
+  void dispose() {
+    host.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// The first device added turns sync on: the recovery code shows once.
+  Future<void> _add() async {
+    var link = host.sync;
+    if (link == null) {
+      final hub = configuredHub.isNotEmpty ? configuredHub : await _askHub();
+      if (hub == null || hub.isEmpty || !mounted) return;
+      setState(() {
+        busy = true;
+        error = null;
+      });
+      try {
+        final code = await host.createSyncedSpace(hub);
+        if (!mounted) return;
+        await showRecoveryCode(context, code: code, language: widget.language);
+      } catch (failure) {
+        if (mounted) {
+          setState(
+            () => error = t(
+              '连不上同步服务器，联网后再试',
+              'Can’t reach the sync server. Try again when online.',
+            ),
+          );
+        }
+        return;
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+      link = host.sync;
+      if (link == null || !mounted) return;
+    }
+    await Navigator.of(context).push<bool>(
+      CupertinoPageRoute(
+        builder: (_) => AddDevicePage(sync: link!, language: widget.language),
+      ),
+    );
+    _changed();
+  }
+
+  Future<String?> _askHub() => editTextSheet(
+    context,
+    language: widget.language,
+    title: t('同步服务器地址', 'Sync server address'),
+    hint: 'https://',
+  );
+
+  /// This device joins a Space that already exists elsewhere; what it has is
+  /// merged in.
+  Future<void> _joinOther() async {
+    final directory = await host.syncDirectory();
+    if (!mounted) return;
+    final link = await openJoinSpace(
+      context,
+      language: widget.language,
+      localSpace: host.syncSpaceId,
+      directory: directory,
+      hasContent: true,
+    );
+    if (link == null) return;
+    try {
+      await host.joinSyncedSpace(link);
+    } catch (_) {
+      // The ledger finishes the join the next time it opens.
+    }
+    _changed();
+  }
+
+  Future<bool> _remove(SpaceSync link, String device) async {
+    final name = deviceLabel(link, device, widget.language);
+    try {
+      await link.remove(device);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error = t(
+            '没能移除，联网后再试',
+            'Couldn’t remove. Try again when online.',
+          ),
+        );
+      }
+      return false;
+    }
+    if (!mounted) return true;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              NovaTile(
-                leading: const NovaIconTile(LucideIcons.smartphone),
-                title: t('这台设备', 'This device'),
-                subtitle: Text(
-                  t(
-                    '独立运行，数据保存在本机。',
-                    'Independent Space. Data stays on this device.',
-                  ),
+              Text(t('已移除 $name', 'Removed $name'), style: NovaText.heading),
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  '它之后读不到新的内容。它之前拿到过模型密钥和连接器授权，建议换掉。',
+                  'It can’t read anything new. It had your model keys and connector grants before, so consider replacing them.',
                 ),
+                style: NovaText.body.copyWith(color: Nova.secondary),
               ),
-              NovaTile(
-                leading: const NovaIconTile(LucideIcons.circlePlay),
-                title: t('任务与执行记录', 'Tasks and activity'),
-                trailing: const CupertinoListTileChevron(),
-                onTap: () => Navigator.push<void>(
-                  context,
-                  CupertinoPageRoute(
-                    builder: (_) =>
-                        LocalTasksPage(life: host.repo, language: language),
-                  ),
+              const SizedBox(height: 20),
+              SizedBox(
+                height: 52,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheet),
+                  child: Text(t('知道了', 'OK')),
                 ),
               ),
             ],
           ),
-        ],
+        ),
       ),
-    ),
+    );
+    return true;
+  }
+
+  String? _problem(SpaceSync link) {
+    if (link.removed) {
+      return t(
+        '这台设备已被移出这个空间，之后的改动只留在本机。',
+        'This device was removed from the Space; changes now stay here.',
+      );
+    }
+    final last = link.lastSynced;
+    if (link.health == SyncHealth.offline &&
+        last != null &&
+        DateTime.now().difference(last) > const Duration(hours: 1)) {
+      final hours = DateTime.now().difference(last).inHours;
+      return t(
+        '连不上同步服务器（已 $hours 小时）。这台设备照常可用，联网后自动补上。',
+        'Can’t reach the sync server ($hours h). This device works as usual and catches up once online.',
+      );
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: host.sync ?? host,
+    builder: (context, _) => _build(context),
   );
+
+  Widget _build(BuildContext context) {
+    final link = host.sync;
+    final problem = link == null ? null : _problem(link);
+    final others = link == null
+        ? const <String>[]
+        : [
+            for (final d in link.chain.members.keys)
+              if (d != link.device) d,
+          ];
+    return NovaPage(
+      title: t('设备', 'Devices'),
+      body: SafeArea(
+        child: ListView(
+          children: [
+            NovaSection(
+              children: [
+                NovaTile(
+                  leading: const NovaIconTile(LucideIcons.smartphone),
+                  title: t('这台设备', 'This device'),
+                  subtitle: Text(t('本机', 'Here')),
+                ),
+                if (link != null)
+                  for (final d in others)
+                    Dismissible(
+                      key: ValueKey('device.$d'),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: Nova.red,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 20),
+                        child: Text(
+                          t('移除', 'Remove'),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      confirmDismiss: (_) => _remove(link, d),
+                      child: NovaTile(
+                        leading: const NovaIconTile(
+                          LucideIcons.monitorSmartphone,
+                        ),
+                        title: deviceLabel(link, d, widget.language),
+                        subtitle: switch (joinedAt(link.chain, d)) {
+                          final at? => Text(
+                            t('加入于 ', 'Joined ') +
+                                relativeTime(
+                                  at.toIso8601String(),
+                                  widget.language,
+                                ),
+                          ),
+                          null => null,
+                        },
+                      ),
+                    ),
+                NovaTile(
+                  key: const ValueKey('devices.add'),
+                  leading: const NovaIconTile(LucideIcons.plus),
+                  title: busy
+                      ? t('正在准备…', 'Preparing…')
+                      : t('添加设备', 'Add device'),
+                  onTap: busy ? null : () => unawaited(_add()),
+                ),
+              ],
+            ),
+            if (problem != null) NovaNotice(problem, tone: NovaTone.warning),
+            if (error != null) NovaNotice(error!),
+            if (link == null)
+              NovaSection(
+                children: [
+                  NovaTile(
+                    key: const ValueKey('devices.join'),
+                    leading: const NovaIconTile(LucideIcons.scanLine),
+                    title: t('加入另一台设备上的空间', 'Join a Space from another device'),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () => unawaited(_joinOther()),
+                  ),
+                ],
+              ),
+            NovaSection(
+              header: t('其他', 'OTHER'),
+              children: [
+                NovaTile(
+                  leading: const NovaIconTile(LucideIcons.circlePlay),
+                  title: t('任务与执行记录', 'Tasks and activity'),
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: () => Navigator.push<void>(
+                    context,
+                    CupertinoPageRoute(
+                      builder: (_) => LocalTasksPage(
+                        life: host.repo,
+                        language: widget.language,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (link != null)
+              NovaSection(
+                header: t('高级', 'ADVANCED'),
+                children: [
+                  NovaTile(
+                    leading: const NovaIconTile(LucideIcons.server),
+                    title: t('同步服务器', 'Sync server'),
+                    subtitle: Text(link.hubUrl),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

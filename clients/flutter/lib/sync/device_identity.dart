@@ -12,8 +12,8 @@ class DeviceSyncIdentity implements SyncIdentity {
     required this.device,
     required this.keys,
     required this.chain,
-    required Map<int, Uint8List> contentKeys,
-  }) : _contentKeys = contentKeys;
+    required this._contentKeys,
+  });
 
   @override
   final String device;
@@ -35,8 +35,9 @@ class DeviceSyncIdentity implements SyncIdentity {
 
   String? _signingX(String from) {
     final member = chain.members[from];
-    if (member != null)
+    if (member != null) {
       return _admitted[from] = member.signingPublic['x'] as String;
+    }
     if (_admitted[from] case final x?) return x;
     // A removed device: find it in the records.
     for (final jws in chain.records) {

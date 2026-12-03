@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -391,11 +390,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// New chain records and the content keys they carry.
   Future<void> refreshChain() async {
     final records = await client.readChain(hubSpace);
-    if (records.length < chain.length)
+    if (records.length < chain.length) {
       throw const ChainFailure('chain_shortened');
+    }
     for (var i = 0; i < chain.length; i++) {
-      if (records[i] != chain.records[i])
+      if (records[i] != chain.records[i]) {
         throw const ChainFailure('chain_forked');
+      }
     }
     if (records.length == chain.length) return;
     final next = MemberChain.replay(records);

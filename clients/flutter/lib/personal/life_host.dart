@@ -109,7 +109,13 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     await ledger.open();
     _checkActive();
     final link = sync;
-    if (link != null && ledger.available && ledger.syncLedger != null) {
+    if (link != null && ledger.available && !backgroundReader) {
+      // A binding saved by the join flow before this Space's ledger was
+      // open: the join finishes here, merging what this device had.
+      if (ledger.syncLedger == null) {
+        await ledger.startSync(setup: link, join: true);
+        _checkActive();
+      }
       link.attach(ledger);
     }
     return ledger;
@@ -258,16 +264,22 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     sync?.foreground(state == AppLifecycleState.resumed);
   }
 
+  /// Where the join flow keeps this Space's binding (S2 board A ③).
+  String get syncSpaceId => _spaceScope?.id ?? 'local';
+  Future<Directory> syncDirectory() =>
+      SpaceStorage.directory(space: _spaceScope);
+
   /// Turns sync on for this Space on [hubUrl] (S2 board A): this device's
   /// data becomes the new Space's genesis. Returns the recovery code, shown
   /// once.
   Future<String> createSyncedSpace(String hubUrl) async {
     final ledger = await openLedger();
-    if (ledger == null || !ledger.available)
+    if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
-    final directory = await SpaceStorage.directory(space: _spaceScope);
+    }
+    final directory = await syncDirectory();
     final (link, code) = await SpaceSync.create(
-      localSpace: _spaceScope?.id ?? 'local',
+      localSpace: syncSpaceId,
       hubUrl: hubUrl,
       store: const KeychainBindingStore(),
       directory: directory,
@@ -282,8 +294,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   /// from the hub and this device's own data is merged into it.
   Future<void> joinSyncedSpace(SpaceSync link) async {
     final ledger = await openLedger();
-    if (ledger == null || !ledger.available)
+    if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
+    }
     await ledger.startSync(setup: link, join: true);
     sync = link..attach(ledger);
     _notify();

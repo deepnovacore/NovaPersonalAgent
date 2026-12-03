@@ -77,10 +77,7 @@ class HubClient {
               'POST',
               '/v1/chain/spaces',
               body: {'record': genesis},
-              headers: {
-                if (bootstrapToken != null)
-                  'x-relay-bootstrap-token': bootstrapToken,
-              },
+              headers: {'x-relay-bootstrap-token': ?bootstrapToken},
             )
             as Map,
       );
@@ -101,8 +98,9 @@ class HubClient {
               as Map;
       final records = (page['records'] as List).cast<String>();
       out.addAll(records);
-      if (records.isEmpty || after + out.length >= (page['length'] as int))
+      if (records.isEmpty || after + out.length >= (page['length'] as int)) {
         return out;
+      }
     }
   }
 
@@ -213,8 +211,9 @@ class HubSession {
     }
   }
 
+  /// Valid for 10 minutes (S2 board A ③a).
   Future<Json> createInvitation() async => Map<String, dynamic>.from(
-    await call('POST', '/v1/chain/invitations', body: {}) as Map,
+    await call('POST', '/v1/chain/invitations', body: {'ttlMs': 600000}) as Map,
   );
 
   Future<List<Json>> joinRequests() async => [
