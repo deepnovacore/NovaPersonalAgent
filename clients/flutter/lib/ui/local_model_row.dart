@@ -171,6 +171,14 @@ class _LocalModelRowState extends State<LocalModelRow> {
   bool _installedNow(String id) =>
       _status[id]?.state == LocalModelState.installed;
 
+  bool _outdatedNow(String id) {
+    try {
+      return _manager.outdated(id);
+    } catch (_) {
+      return false;
+    }
+  }
+
   int get _received => widget.ids.fold(
     0,
     (sum, id) =>
@@ -458,10 +466,12 @@ class _LocalModelRowState extends State<LocalModelRow> {
     // Decided once, so the sheet and the deletion agree even if a state event
     // lands while the sheet is being prepared. An unfinished download (an
     // update paused over an earlier version still in use, for one) deletes
-    // only its own part: no choice is undone and no engine unloaded.
+    // only its own part: no choice is undone and no engine unloaded. So does
+    // a pack with any member updating over an earlier copy: the row offers
+    // that update, and the members in use stay.
     Set<String> installedNow() => {...ids.where(_installedNow)};
     final installed = installedNow();
-    final partialOnly = installed.isEmpty;
+    final partialOnly = installed.isEmpty || ids.any(_outdatedNow);
     if (!partialOnly && !_mayDelete()) return;
     setState(() {
       _asking = true;

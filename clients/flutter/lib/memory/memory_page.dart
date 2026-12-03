@@ -22,8 +22,9 @@ Future<void> openMemoryPage(
   required String language,
   String assistantName = 'Nova',
 }) async {
-  // Owned here: the page is disposed only after its exit animation, well
-  // after the caller has gone on.
+  // Created here so the forget is written before this returns: the page is
+  // disposed only after its exit animation, well after the caller has gone
+  // on. The page disposes it then.
   final pending = PendingForget();
   try {
     await Navigator.of(context).push(
@@ -56,7 +57,8 @@ class MemoryPage extends StatefulWidget {
   final String assistantName;
 
   /// The forget waiting out its undo window, when whoever opened the page
-  /// writes it on leaving; otherwise the page keeps its own.
+  /// writes it on leaving; otherwise the page keeps its own. Either way the
+  /// page disposes it.
   final PendingForget? pending;
 
   @override
@@ -86,11 +88,9 @@ class _MemoryPageState extends State<MemoryPage> {
   void dispose() {
     _pending.removeListener(_changed);
     NovaFloatingNotice.dismiss();
-    if (widget.pending == null) {
-      _pending.dispose();
-    } else {
-      unawaited(_pending.flush());
-    }
+    // Handed in or not, it ends with the page; disposing writes what is
+    // still pending.
+    _pending.dispose();
     super.dispose();
   }
 
