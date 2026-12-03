@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/experience/experience_session.dart';
 import 'package:nova_mobile/services/preferences.dart';
 import 'package:nova_mobile/voice/avatar/avatar_availability.dart';
 import 'package:nova_mobile/voice/avatar/avatar_service.dart';
+import 'package:nova_mobile/voice/avatar/ws_avatar_relay.dart';
 import 'package:nova_mobile/voice/voice_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -169,6 +171,41 @@ void main() {
     });
 
     test(
+      'a code that no longer counts is said so, not as unavailable',
+      () async {
+        for (final (thrown, said) in [
+          ('enrollment_inactive', 'enrollment_inactive'),
+          ('invalid_installation', 'enrollment_inactive'),
+          ('unauthorized', 'unauthorized'),
+          ('unavailable', 'avatar_unavailable'),
+        ]) {
+          final voice = _Voice();
+          var asked = 0;
+          final service = AvatarService(
+            token: () async => throw ExperienceFailure(thrown),
+            origin: Uri.parse('https://gateway.example'),
+            http: (method, uri, bearer, {limit = 4096}) async {
+              asked++;
+              return _reply(200, const {});
+            },
+          );
+          final call = await prepareAvatarCall(
+            character: _one,
+            voice: () => voice,
+            start: (character, inner) => service.start(
+              character: character,
+              inner: inner,
+              session: _Controls(),
+              language: 'zh',
+            ),
+          );
+          expect(call.fallback, said, reason: thrown);
+          expect(asked, 0);
+        }
+      },
+    );
+
+    test(
       'an unexpected failure still falls back with a fixed reason',
       () async {
         final voice = _Voice();
@@ -265,6 +302,59 @@ void main() {
       expect(setup.controller.micMuted.value, isTrue);
       setup.controller.dispose();
       await setup.provider.close();
+    });
+
+    test('a failed portrait download is tried again next time', () async {
+      final directory = Directory.systemTemp.createTempSync('avatar-portrait-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      var status = 503;
+      final service = AvatarService(
+        token: () async => 'token',
+        origin: Uri.parse('https://gateway.example'),
+        cacheDirectory: () async => directory,
+        http: (method, uri, bearer, {limit = 4096}) async =>
+            (status: status, body: Uint8List.fromList([1, 2, 3])),
+      );
+      final look = AvatarCharacter(
+        id: 'look-a',
+        names: const {'en': 'A'},
+        portrait: Uri.parse('https://gateway.example/a.png'),
+      );
+      expect(await service.portrait(look), isNull);
+      status = 200;
+      expect(await service.portrait(look), isNotNull);
+    });
+
+    test('a refused relay upgrade is told apart from a dropped one', () async {
+      for (final refusal in [401, 403]) {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) {
+          request.response.statusCode = refusal;
+          unawaited(request.response.close());
+        });
+        await expectLater(
+          AvatarService.defaultDial(
+            Uri.parse('ws://127.0.0.1:${server.port}/relay'),
+            'token',
+          ),
+          throwsA(isA<AvatarRelayRefused>()),
+          reason: '$refusal',
+        );
+        await server.close(force: true);
+      }
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) {
+        request.response.statusCode = 502;
+        unawaited(request.response.close());
+      });
+      await expectLater(
+        AvatarService.defaultDial(
+          Uri.parse('ws://127.0.0.1:${server.port}/relay'),
+          'token',
+        ),
+        throwsA(isA<WebSocketException>()),
+      );
+      await server.close(force: true);
     });
 
     test('a portrait on another port never receives the token', () async {

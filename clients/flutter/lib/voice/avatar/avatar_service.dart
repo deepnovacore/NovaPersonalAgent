@@ -8,9 +8,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show Listenable;
+import 'package:flutter/foundation.dart' show Listenable, visibleForTesting;
 import 'package:flutter/painting.dart' show FileImage, ImageProvider;
 
+import '../../experience/experience_session.dart' show ExperienceFailure;
 import '../voice_provider.dart';
 import 'avatar_call_controller.dart';
 import 'avatar_contract.dart';
@@ -179,6 +180,16 @@ final class AvatarService {
       ).timeout(const Duration(seconds: 10));
     } on AvatarServiceFailure {
       rethrow;
+    } on ExperienceFailure catch (failure) {
+      // The code itself no longer counts: said as such, so the look entry
+      // goes and the person is told, instead of a generic avatar notice.
+      throw AvatarServiceFailure(switch (failure.code) {
+        'enrollment_inactive' ||
+        'enrollment_required' ||
+        'invalid_installation' => 'enrollment_inactive',
+        'unauthorized' || 'invalid_token' => failure.code,
+        _ => 'avatar_unavailable',
+      });
     } catch (_) {
       throw const AvatarServiceFailure('avatar_unavailable');
     }
@@ -240,11 +251,15 @@ final class AvatarService {
 
   final _portraits = <String, Future<ImageProvider?>>{};
 
-  /// The portrait, cached on disk; null keeps the neutral placeholder.
-  Future<ImageProvider?> portrait(AvatarCharacter character) =>
-      _portraits['${character.id} ${character.portrait}'] ??= _portrait(
-        character,
-      );
+  /// The portrait, cached on disk; null keeps the neutral placeholder. A
+  /// failed download is not remembered: the next ask tries again.
+  Future<ImageProvider?> portrait(AvatarCharacter character) {
+    final key = '${character.id} ${character.portrait}';
+    return _portraits[key] ??= _portrait(character).then((image) {
+      if (image == null) _portraits.remove(key);
+      return image;
+    });
+  }
 
   Future<ImageProvider?> _portrait(AvatarCharacter character) async {
     final url = character.portrait, cache = _cacheDirectory;
@@ -360,14 +375,23 @@ final class AvatarService {
     }
   }
 
+  @visibleForTesting
+  static Future<WebSocket> defaultDial(Uri uri, String bearer) =>
+      _defaultDial(uri, bearer);
+
   static Future<WebSocket> _defaultDial(Uri uri, String bearer) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    final upgrade = _NoRedirectUpgradeClient(client);
     try {
       return await WebSocket.connect(
         uri.toString(),
         headers: {HttpHeaders.authorizationHeader: 'Bearer $bearer'},
-        customClient: _NoRedirectUpgradeClient(client),
+        customClient: upgrade,
       );
+    } on WebSocketException {
+      // The exception does not say why; the recorded status does.
+      if (upgrade.status case 401 || 403) throw const AvatarRelayRefused();
+      rethrow;
     } finally {
       // A successful upgrade detaches the socket from the HTTP client.
       client.close(force: true);
@@ -394,13 +418,24 @@ final class _Host implements AvatarCallHost {
 
 // WebSocket.connect uses its custom client's openUrl for the upgrade request.
 class _NoRedirectUpgradeClient implements HttpClient {
-  const _NoRedirectUpgradeClient(this.client);
+  _NoRedirectUpgradeClient(this.client);
   final HttpClient client;
+
+  /// The upgrade response's status, once it arrived.
+  int? status;
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     final request = await client.openUrl(method, url);
     request.followRedirects = false;
+    // Registered before WebSocket.connect listens, so it is set by the time
+    // a refused upgrade throws.
+    unawaited(
+      request.done.then(
+        (response) => status = response.statusCode,
+        onError: (Object _) => null,
+      ),
+    );
     return request;
   }
 
