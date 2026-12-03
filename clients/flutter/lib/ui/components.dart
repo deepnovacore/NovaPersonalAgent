@@ -436,61 +436,31 @@ class AppIconTile extends StatelessWidget {
     this.glyph = .55,
   });
 
-  /// Calendar: the weekday in red over today's date, as of [now].
+  /// Apple's own app icons (Maps, Calendar, Photos), shown 1:1 from the
+  /// bundled artwork: a flat square clipped to the continuous corner here.
+  /// The artwork is Apple's; see docs/ASSET_PUBLICATION.md.
+  factory AppIconTile._apple(String name, Key? key, double size) => AppIconTile(
+    key: key,
+    color: const Color(0x00000000),
+    size: size,
+    glyph: 1,
+    child: Image.asset(
+      'assets/apple_icons/$name.png',
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.high,
+    ),
+  );
+
+  /// Calendar. The parameters are kept for callers; the icon is static.
   factory AppIconTile.calendar({
     Key? key,
     DateTime? now,
     String language = 'zh',
     double size = 30,
-  }) {
-    final day = now ?? DateTime.now();
-    final weekday = language == 'zh'
-        ? '周${const ['一', '二', '三', '四', '五', '六', '日'][day.weekday - 1]}'
-        : const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'][day.weekday -
-              1];
-    return AppIconTile(
-      key: key,
-      color: _white,
-      size: size,
-      glyph: .82,
-      child: FittedBox(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              weekday,
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(
-                color: Color(0xffd93a3f),
-                fontSize: 12,
-                height: 1.1,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            Text(
-              '${day.day}',
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(
-                color: Color(0xff1b2027),
-                fontSize: 31,
-                height: 1,
-                fontWeight: FontWeight.w300,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  }) => AppIconTile._apple('calendar', key, size);
 
-  /// Photos: six translucent petals, drawn here rather than copied.
-  factory AppIconTile.photos({Key? key, double size = 30}) => AppIconTile(
-    key: key,
-    color: _white,
-    size: size,
-    glyph: .72,
-    child: const CustomPaint(painter: _FlowerPainter()),
-  );
+  factory AppIconTile.photos({Key? key, double size = 30}) =>
+      AppIconTile._apple('photos', key, size);
 
   factory AppIconTile.notifications({Key? key, double size = 30}) =>
       AppIconTile(
@@ -508,6 +478,25 @@ class AppIconTile extends StatelessWidget {
     glyph: 1,
     child: const CustomPaint(painter: _WeatherPainter()),
   );
+
+  /// Maps is Apple's icon; Music and Alarms keep a symbol on their colour.
+  factory AppIconTile.maps({Key? key, double size = 30}) =>
+      AppIconTile._apple('maps', key, size);
+
+  factory AppIconTile.music({Key? key, double size = 30}) => AppIconTile.symbol(
+    LucideIcons.music,
+    key: key,
+    color: const Color(0xfffa2d48),
+    size: size,
+  );
+
+  factory AppIconTile.alarms({Key? key, double size = 30}) =>
+      AppIconTile.symbol(
+        LucideIcons.alarmClock,
+        key: key,
+        color: const Color(0xffff9f0a),
+        size: size,
+      );
 
   factory AppIconTile.search({Key? key, double size = 30}) => AppIconTile(
     key: key,
@@ -676,36 +665,6 @@ class _GlyphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlyphPainter old) => old.glyph != glyph;
-}
-
-/// Six overlapping translucent circles, multiplied where they meet.
-class _FlowerPainter extends CustomPainter {
-  const _FlowerPainter();
-  static const _petals = [
-    (20.0, 11.0, 0xfff6b73c),
-    (27.8, 15.5, 0xff7cc864),
-    (27.8, 24.5, 0xff3fb6c0),
-    (20.0, 29.0, 0xff4b7fe0),
-    (12.2, 24.5, 0xff9b6ad8),
-    (12.2, 15.5, 0xffec6a6a),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 40, size.height / 40);
-    for (final (x, y, color) in _petals) {
-      canvas.drawCircle(
-        Offset(x, y),
-        7,
-        Paint()
-          ..color = Color(color).withValues(alpha: .9)
-          ..blendMode = BlendMode.multiply,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_FlowerPainter old) => false;
 }
 
 /// The whole tile on a 64-unit grid: the sun up left, a cloud in front.

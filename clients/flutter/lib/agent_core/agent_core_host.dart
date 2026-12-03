@@ -8,7 +8,7 @@ import '../protocol/request_id.dart';
 import 'tool_registry.dart';
 import 'tool_owner.dart';
 import 'system_prompt.dart';
-import 'skills.dart' show loadedSkills;
+import 'skills.dart' show loadedSkills, skillNeedsConnection;
 import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
@@ -718,7 +718,13 @@ class AgentCoreHost extends ChangeNotifier {
                   (e) => e['function']['name'] == 'skill_read',
                 ))
                   for (final s in tools!.registry.availableSkills)
-                    (id: s.id, description: s.description, custom: s.custom),
+                    (
+                      id: s.id,
+                      description: tools!.registry.skillAccessOf(s.id).ready
+                          ? s.description
+                          : '${s.description} (not connected)',
+                      custom: s.custom,
+                    ),
               ], off: tools!.registry.switchedOffSkills),
       );
       final turnTime = _localMinute(DateTime.now());
@@ -1177,7 +1183,8 @@ class AgentCoreHost extends ChangeNotifier {
           // fence above still applies to them.
           if (result['data'] case {'name': final String id}
               when call['function']['name'] == 'skill_read' &&
-                  result['status'] == 'completed') {
+                  result['status'] == 'completed' &&
+                  (result['data'] as Map)['reason'] != skillNeedsConnection) {
             loaded.add(id);
             advertised = offer();
             // What the next request really offers from this skill. Only the

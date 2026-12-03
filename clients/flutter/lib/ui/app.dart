@@ -83,6 +83,7 @@ import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
 import '../permissions/system_permissions.dart';
+import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
@@ -473,6 +474,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+
+  /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
+  final Map<AppleConnectorKind, AppleConnector> _apple = {};
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -1194,6 +1198,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    appleMaps: _appleTool(AppleConnectorKind.maps),
+                    appleMusic: _appleTool(AppleConnectorKind.music),
+                    appleAlarms: _appleTool(AppleConnectorKind.alarms),
+                    connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
@@ -1308,6 +1316,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
+          _openApple();
           // A failed open leaves Photos on Connect, which opens it again.
           unawaited(
             _openPhotos().catchError((Object error) {
@@ -2959,6 +2968,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _photos?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
+    for (final connector in _apple.values) {
+      connector.removeListener(_weatherChanged);
+      connector.dispose();
+    }
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
@@ -3722,6 +3735,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         _weather == null || _weather!.connected
                                         ? null
                                         : _connectWeather,
+                                    onConnectSkill: _connectForSkill,
+                                    canConnectSkill: _canConnectForSkill,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==

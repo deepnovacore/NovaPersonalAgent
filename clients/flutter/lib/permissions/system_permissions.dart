@@ -19,7 +19,13 @@ enum SystemPermission {
   photos([PermissionPart.photos]),
 
   /// Approximate location while Nova is in use, for the Weather connector.
-  location([PermissionPart.location]);
+  location([PermissionPart.location]),
+
+  /// Apple Music (MusicKit): the library and the system player.
+  music([PermissionPart.music]),
+
+  /// AlarmKit, iOS 26 and later; reported unavailable below it.
+  alarms([PermissionPart.alarms]);
 
   const SystemPermission(this.parts);
 
@@ -30,7 +36,15 @@ enum SystemPermission {
 /// One OS answer. Calendar and reminders are separate EventKit grants: the
 /// Calendar row follows calendar alone; reminders is read for what the
 /// profile can use and is asked for on first use.
-enum PermissionPart { calendar, reminders, notifications, photos, location }
+enum PermissionPart {
+  calendar,
+  reminders,
+  notifications,
+  photos,
+  location,
+  music,
+  alarms,
+}
 
 enum PermissionStatus {
   notDetermined,
