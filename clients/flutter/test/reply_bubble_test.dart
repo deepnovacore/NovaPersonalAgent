@@ -161,4 +161,24 @@ void main() {
     expect(find.byType(Text).evaluate().length, greaterThan(1));
     expect(_inBubble(find.byType(Text)), findsOneWidget);
   });
+
+  testWidgets('a short Space reply with literal text hugs its words', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SpaceChatMessage(
+            message: {'role': 'assistant', 'text': '你好呀', 'status': 'done'},
+          ),
+        ),
+      ),
+    );
+    expect(_inBubble(find.byType(Text)), findsOneWidget);
+    // Plain words size the bubble to themselves, not to the row.
+    expect(tester.getSize(_bubble).width, lessThan(200));
+  });
 }

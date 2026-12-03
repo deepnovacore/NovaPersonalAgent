@@ -1,3 +1,4 @@
+import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
 import '../persona/persona.dart' show named;
@@ -1119,8 +1120,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   Future<void> _pickImages(ImageSource source) async {
     final workspace = widget.host.tools?.registry.workspace;
     if (workspace == null || pickingAttachment) return;
-    if (!await _visionAllowed() || !mounted) return;
+    // The chat it was asked from, even if another opens during the check.
     final origin = widget.conversationId;
+    if (!await _visionAllowed() ||
+        !mounted ||
+        widget.conversationId != origin) {
+      return;
+    }
     final room = _maxImages - _draftImages.length;
     if (room <= 0) return;
     setState(() => pickingAttachment = true);
@@ -1733,7 +1739,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     Map? stepData;
     try {
       final result = jsonDecode(message['content'] as String) as Map;
-      status = result['status'] as String? ?? '';
+      status = result['status'] as String? ?? receiptStatus(result['state']);
       final data = result['data'];
       // Blocked or refused calls carry their reason beside the status.
       stepData = data is Map ? data : result;
@@ -2194,9 +2200,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           : IconButton(
               key: const ValueKey('attach-menu'),
               tooltip: t('添加图片或文件', 'Add images or files'),
+              // Picked while Nova replies, they wait in the composer like
+              // shared files do and go with the next message.
               onPressed:
                   pickingAttachment ||
-                      host.busy ||
                       (_draftFiles.length >= _maxFiles &&
                           (!_imagesOffered ||
                               _draftImages.length >= _maxImages))
@@ -2432,7 +2439,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final words = text.isEmpty
         ? null
         : user
-        ? Text(text, style: _chatWords)
+        ? Text(
+            text,
+            style: _chatWords,
+            textWidthBasis: TextWidthBasis.longestLine,
+          )
         : opening != null
         ? NovaOpeningMessage(
             opening: opening,
@@ -2517,7 +2528,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ),
           // The opening draws its own bubbles.
           if (words != null)
-            opening != null ? words : ReplyBubble(header: header, child: words),
+            opening != null
+                ? words
+                : ReplyBubble(
+                    header: header,
+                    measure: text,
+                    style: _chatWords,
+                    child: words,
+                  ),
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -3024,6 +3042,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
+                                  // Items before it come and go as the reply
+                                  // streams; the key keeps it open or folded.
+                                  key: const ValueKey('chat-activity'),
                                   label: host.localModelWaking
                                       ? t(
                                           '正在唤醒本地模型',
@@ -3117,7 +3138,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                 child: ConstrainedBox(
                                                   constraints:
                                                       const BoxConstraints(
-                                                        maxHeight: 320,
+                                                        maxHeight: 200,
                                                       ),
                                                   child: SingleChildScrollView(
                                                     child: SelectableText(
@@ -3145,7 +3166,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                               ConstrainedBox(
                                                 constraints:
                                                     const BoxConstraints(
-                                                      maxHeight: 220,
+                                                      maxHeight: 160,
                                                     ),
                                                 child: SingleChildScrollView(
                                                   child: SelectableText(

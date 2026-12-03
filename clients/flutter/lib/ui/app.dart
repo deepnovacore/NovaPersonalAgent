@@ -142,6 +142,7 @@ import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../agent_core/web_search.dart';
 import '../browser/browser_overlay.dart';
+import '../browser/browser_policy.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
@@ -790,8 +791,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
     if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-      browser = BrowserSession(port: ChannelBrowserPort())
-        ..onUserStop = _stopBrowserTurn;
+      browser = BrowserSession(
+        port: ChannelBrowserPort(
+          // Android has no guard yet that keeps websites off this device.
+          allowLoopback: Platform.isIOS,
+          workspaceRoot: () => agentCore?.tools?.registry.workspace?.root.path,
+        ),
+        // Android's host opens neither workspace files nor local servers.
+        policy: BrowserPolicy(ownPages: Platform.isIOS),
+      )..onUserStop = _stopBrowserTurn;
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
@@ -1202,6 +1210,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             userUtterance: utterance,
                             turnId: turnId,
                           ),
+                    browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
                     shell: workspace == null ? null : WorkspaceShell(workspace),

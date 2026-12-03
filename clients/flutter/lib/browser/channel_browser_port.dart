@@ -9,10 +9,12 @@ import 'browser_port.dart';
 
 /// [BrowserPort] over the native hosts (docs/browser-tools.md, section 1).
 class ChannelBrowserPort implements BrowserPort {
-  /// [allowLoopback] lets the hosts load pages served on this device. Only
-  /// for tests: the hosts otherwise refuse every local address.
-  ChannelBrowserPort({this.allowLoopback = false});
+  /// [allowLoopback] lets the hosts load pages served on this device
+  /// (`localhost`, 127.0.0.0/8, ::1); the rest of the local network stays
+  /// refused. [workspaceRoot] is the folder `nova-file:///workspace/…` reads.
+  ChannelBrowserPort({this.allowLoopback = false, this.workspaceRoot});
   final bool allowLoopback;
+  final String? Function()? workspaceRoot;
 
   static const _channel = MethodChannel('nova/browser/v1');
   static const _frameChannel = EventChannel('nova/browser/frames');
@@ -51,7 +53,7 @@ class ChannelBrowserPort implements BrowserPort {
 
   @override
   Future<Map<String, dynamic>> navigate(String url) =>
-      _map('navigate', {'url': url});
+      _map('navigate', {'url': url, 'workspace_root': ?workspaceRoot?.call()});
 
   @override
   Future<Map<String, dynamic>> back() => _map('back');

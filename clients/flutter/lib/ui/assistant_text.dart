@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'theme.dart';
+import 'tight_bubble.dart';
 import 'nova_notice.dart';
 
 /// The Swift client strips heading markers and renders each line separately.
@@ -82,6 +83,18 @@ class AssistantText extends StatelessWidget {
     // The words take the caller's text style (the reply card sets 16 pt),
     // never Material's default body size or its extra letter spacing.
     final words = DefaultTextStyle.of(context).style.copyWith(letterSpacing: 0);
+    // Set by a reply card that measured its paragraphs (see ReplyBubble).
+    final widths = ReplyParagraphWidths.of(context);
+    var paragraph = 0;
+    Widget sized(Widget body) {
+      final at = paragraph++;
+      if (widths == null || at >= widths.length) return body;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: widths[at]),
+        child: body,
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -90,48 +103,50 @@ class AssistantText extends StatelessWidget {
             // A blank line is a paragraph break.
             const SizedBox(height: 6)
           else
-            MarkdownBody(
-              data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
-              // Code stands out from the reply card around it.
-              styleSheet: MarkdownStyleSheet(
-                p: words,
-                listBullet: words,
-                code: TextStyle(
-                  backgroundColor: Nova.inset,
-                  color: Nova.text,
-                  fontFamily: 'Menlo',
-                  fontSize: 14,
+            sized(
+              MarkdownBody(
+                data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+                // Code stands out from the reply card around it.
+                styleSheet: MarkdownStyleSheet(
+                  p: words,
+                  listBullet: words,
+                  code: TextStyle(
+                    backgroundColor: Nova.inset,
+                    color: Nova.text,
+                    fontFamily: 'Menlo',
+                    fontSize: 14,
+                  ),
+                  codeblockDecoration: BoxDecoration(
+                    color: Nova.inset,
+                    borderRadius: BorderRadius.circular(NovaRadius.control),
+                  ),
                 ),
-                codeblockDecoration: BoxDecoration(
-                  color: Nova.inset,
-                  borderRadius: BorderRadius.circular(NovaRadius.control),
-                ),
+                // Holding the message copies it whole (see MessageHold); word
+                // selection would take that gesture.
+                selectable: false,
+                imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
+                onTapLink: (_, href, _) async {
+                  final uri = Uri.tryParse(href ?? '');
+                  if (uri?.scheme == 'nova-artifact' &&
+                      uri!.host.isNotEmpty &&
+                      onArtifactLink != null) {
+                    await onArtifactLink!(uri.host);
+                    return;
+                  }
+                  if (uri != null &&
+                      (uri.scheme == 'nova-file' ||
+                          (uri.scheme.isEmpty &&
+                              uri.path.startsWith('/workspace/'))) &&
+                      onArtifactLink != null) {
+                    await onArtifactLink!(href!);
+                    return;
+                  }
+                  if (uri != null &&
+                      ['https', 'http', 'mailto'].contains(uri.scheme)) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
               ),
-              // Holding the message copies it whole (see MessageHold); word
-              // selection would take that gesture.
-              selectable: false,
-              imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
-              onTapLink: (_, href, _) async {
-                final uri = Uri.tryParse(href ?? '');
-                if (uri?.scheme == 'nova-artifact' &&
-                    uri!.host.isNotEmpty &&
-                    onArtifactLink != null) {
-                  await onArtifactLink!(uri.host);
-                  return;
-                }
-                if (uri != null &&
-                    (uri.scheme == 'nova-file' ||
-                        (uri.scheme.isEmpty &&
-                            uri.path.startsWith('/workspace/'))) &&
-                    onArtifactLink != null) {
-                  await onArtifactLink!(href!);
-                  return;
-                }
-                if (uri != null &&
-                    ['https', 'http', 'mailto'].contains(uri.scheme)) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-              },
             ),
         for (final uri in mapLinks)
           Padding(
