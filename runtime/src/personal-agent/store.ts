@@ -3,7 +3,7 @@ import {conversationSchema,conversationsStateSchema,initialConversations,type Co
 import {Worker} from 'node:worker_threads';
 import { z } from 'zod';
 import { constants } from 'node:fs';
-import { open, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { preparePrivateDatabasePath } from '../storage/private-database.js';
@@ -73,7 +73,7 @@ export async function renamePersonalStoreFile(
     }
 }
 const stateSchema = z.object({ schema_version:z.number().int().nonnegative().default(STATE_SCHEMA_VERSION), notification_task_baseline:z.array(z.string()).default([]),notification_intents:z.record(z.string(),notificationSchema).default({}),notification_fingerprints:z.record(z.string(),z.string()).default({}),notifications_initialized:z.boolean().default(false),conversations:conversationsStateSchema.default(initialConversations), user_scope: z.string().max(512).nullable(), revision: z.number().int().nonnegative(), feed: z.array(feedItemSchema).max(10000), dedupe: z.array(z.string().max(128)).max(20000), brief_runs:z.record(z.string().max(128),z.object({status:z.enum(['processing','success','failed','empty']),attempts:z.number().int().min(1).max(3),last_attempt_at:z.iso.datetime()})).default({}), goal_progress:z.array(goalProgressSchema).max(200).refine(rows=>new Set(rows.map(r=>r.goal_id)).size===rows.length).default([]), goal_proposal_rejections:z.array(z.object({topic_key:z.string().max(64),title:z.string().max(80),rejected_at:z.iso.datetime(),until:z.iso.datetime()}).strict()).max(200).default([]), goal_proposer:z.object({last_run_date:z.string().date().nullable(),consumed_through:z.iso.datetime().nullable(),last_outcome:z.enum(['processing','success','empty','failed']).nullable()}).strict().default({last_run_date:null,consumed_through:null,last_outcome:null}), goal_checkins:z.object({runs:z.record(z.string().date(),z.object({status:z.enum(['processing','success','failed','empty','invalidated','delivered']),attempts:z.number().int().min(0).max(3),last_attempt_at:z.iso.datetime(),feed_id:z.string().max(128).nullable()}).strict()).refine(r=>Object.keys(r).length<=31),last_at:z.record(z.string().max(512),z.iso.datetime()).refine(r=>Object.keys(r).length<=200)}).strict().default({runs:{},last_at:{}}), settings: personalSettingsSchema, receipts: z.record(z.string().max(128), z.object({ payload: z.string().max(16384), result: z.unknown() })).refine(r => Object.keys(r).length <= 256) }).strict();
-const storedStateSchema=stateSchema.extend({schema_version:z.number().int().nonnegative().default(0),conversations:z.object({...conversationsStateSchema.shape,items:z.array(z.union([conversationSchema,conversationSchema.extend({kind:z.literal('proactive')})])).min(1).max(192)}).strict().default(initialConversations)});
+const storedStateSchema=stateSchema.extend({schema_version:z.number().int().nonnegative().default(0),conversations:z.object({...conversationsStateSchema.shape,items:z.array(z.union([conversationSchema,conversationSchema.extend({kind:z.literal('proactive')})])).min(1)}).strict().default(initialConversations)});
 function parseStoredState(value:unknown):PersonalState {
     const state=storedStateSchema.parse(value), conversations=state.conversations;
     if(state.schema_version>STATE_SCHEMA_VERSION)throw new PersonalStoreError('state_version_unsupported');
@@ -93,6 +93,37 @@ function parseStoredState(value:unknown):PersonalState {
     state.schema_version=STATE_SCHEMA_VERSION;
     return stateSchema.parse(state);
 }
+/** 14 §4.2: conversations live one per file beside the state file; the state file keeps their order. */
+const conversationFileName=(id:string)=>Buffer.from(id,'utf8').toString('base64url')+'.json'
+async function readPrivateText(path:string):Promise<string|null>{
+    let file
+    try{file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error}
+    try{return await file.readFile('utf8')}finally{await file.close()}
+}
+async function writePrivateText(path:string,text:string):Promise<void>{
+    const tmp=path+'.'+randomUUID()+'.tmp'
+    const file=await open(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
+    try{await file.writeFile(text);await file.sync()}catch(error){await unlink(tmp).catch(()=>{ /* keep the original failure */ });throw error}finally{await file.close()}
+    try{await renamePersonalStoreFile(tmp,path)}catch(error){await unlink(tmp).catch(()=>{ /* keep the original failure */ });throw error}
+}
+/** Puts split conversations back in place (the whole state as one text); a missing file reads as corrupt state. */
+export async function assembleConversations(text:string,directory:string,written?:Map<string,string>):Promise<string>{
+    let value:unknown
+    try{value=JSON.parse(text)}catch{return text}
+    const conversations=(value as {conversations?:{item_files?:unknown,items?:unknown}}|null)?.conversations
+    if(!conversations||!Array.isArray(conversations.item_files))return text
+    const items=[]
+    for(const id of conversations.item_files){
+        if(typeof id!=='string')throw new PersonalStoreError('state_corrupt')
+        const saved=await readPrivateText(`${directory}/${conversationFileName(id)}`)
+        if(saved===null)throw new PersonalStoreError('state_corrupt')
+        written?.set(id,saved)
+        try{items.push(JSON.parse(saved))}catch{throw new PersonalStoreError('state_corrupt')}
+    }
+    delete conversations.item_files
+    conversations.items=items
+    return JSON.stringify(value)
+}
 function parseStateText(text:string):PersonalState {
     let value:unknown;
     try{value=JSON.parse(text)}catch{throw new PersonalStoreError('state_corrupt')}
@@ -110,16 +141,20 @@ function parseStateText(text:string):PersonalState {
 }
 export class PersonalStore {
     constructor(readonly path: string) { }
+    /** The text last written per conversation file (14 §4.2). */
+    readonly #written=new Map<string,string>()
+    get conversationDirectory():string{return this.path+'.conversations'}
     async ensureScheduleBackup():Promise<void>{
         const path=this.path+'.before-schedules.json'
         // An empty backup (a truncating reset) is treated as missing and recreated below; any other invalid backup still fails.
         let empty=false
-        try{const saved=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const info=await saved.stat();if(info.size>MAX_STORE_BYTES)throw new PersonalStoreError('personal_store_capacity');if(process.platform!=='win32'&&(info.mode&0o777)!==0o600)throw Error('invalid_schedule_backup');if(info.size===0&&info.isFile())empty=true;else{parseStateText(await saved.readFile('utf8'));return}}finally{await saved.close()}}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+        try{const saved=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const info=await saved.stat();if(info.size>MAX_STORE_BYTES)throw new PersonalStoreError('personal_store_capacity');if(process.platform!=='win32'&&(info.mode&0o777)!==0o600)throw Error('invalid_schedule_backup');if(info.size===0&&info.isFile())empty=true;else{parseStateText(await assembleConversations(await saved.readFile('utf8'),this.conversationDirectory));return}}finally{await saved.close()}}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
         if(empty)await unlink(path)
         const original=await open(this.path,constants.O_RDONLY|constants.O_NOFOLLOW)
         let text:string
         try{if((await original.stat()).size>MAX_STORE_BYTES)throw new PersonalStoreError('personal_store_capacity');text=await original.readFile('utf8')}finally{await original.close()}
-        if(!text)text=JSON.stringify(initialState())
+        // The backup holds conversations inline: their files change and go away after it is taken.
+        text=text?await assembleConversations(text,this.conversationDirectory):JSON.stringify(initialState())
         parseStateText(text)
         const backup=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600)
         try{await backup.writeFile(text);await backup.sync()}finally{await backup.close()}
@@ -133,7 +168,7 @@ export class PersonalStore {
             if ((await file.stat()).size > MAX_STORE_BYTES)
                 throw new PersonalStoreError('personal_store_capacity');
             const text = await file.readFile('utf8');
-            return text === '' ? initialState() : parseStateText(text);
+            return text === '' ? initialState() : parseStateText(await assembleConversations(text, this.conversationDirectory, this.#written));
         }
         finally {
             await file.close();
@@ -152,11 +187,25 @@ export class PersonalStore {
     }
     async write(state: PersonalState): Promise<void> {
         let text: string;
+        let parsed: PersonalState;
         try {
-            text = JSON.stringify(stateSchema.parse(state));
+            parsed = stateSchema.parse(state);
         } catch {
             throw new PersonalStoreError('state_write_failed');
         }
+        // Only the conversations that changed are written again; the state file keeps their order.
+        const directory = this.conversationDirectory;
+        await mkdir(directory, {recursive: true, mode: 0o700});
+        const live = new Set<string>();
+        for (const item of parsed.conversations.items) {
+            live.add(item.id);
+            const itemText = JSON.stringify(item);
+            if (this.#written.get(item.id) === itemText) continue;
+            await writePrivateText(`${directory}/${conversationFileName(item.id)}`, itemText);
+            this.#written.set(item.id, itemText);
+        }
+        const {items, ...rest} = parsed.conversations;
+        text = JSON.stringify({...parsed, conversations: {...rest, item_files: items.map(item => item.id)}});
         if (Buffer.byteLength(text) > MAX_STORE_BYTES)
             throw new PersonalStoreError('personal_store_capacity');
         preparePrivateDatabasePath(this.path);
@@ -190,6 +239,13 @@ export class PersonalStore {
             await unlink(tmp).catch(() => { /* cleanup retains original failure */ });
             throw e;
         }
+        // Files of deleted conversations, and of writes that never committed.
+        const names = new Set([...live].map(conversationFileName));
+        for (const name of await readdir(directory).catch(() => [] as string[])) {
+            if (!name.endsWith('.json') || names.has(name)) continue;
+            await unlink(`${directory}/${name}`).catch(() => { /* retried on the next write */ });
+        }
+        for (const id of [...this.#written.keys()]) if (!live.has(id)) this.#written.delete(id);
     }
 }
 /** SQLite's OS lock is released on process death; the Worker stores no user content. */

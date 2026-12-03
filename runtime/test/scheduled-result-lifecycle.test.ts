@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readStateText} from './support/personal-state-file.js';
 import {test} from 'node:test'
 import {mkdtemp,readFile,writeFile,realpath,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -87,7 +88,7 @@ test('retired report focus and message references do not break ordinary conversa
   for(let i=0;i<2000;i++){const row=structuredClone(saved.runs[0]!);row.run_id='history-'+i;row.input.origin_ref='schedule-run:'+row.run_id;row.input.trigger!.run_id=row.run_id;row.prepared_namespace='schedule-run:'+row.run_id;saved.runs.push(row)}
   await writeFile(path+'.schedules.json',JSON.stringify(saved));host=make();await host.open();await host.scheduledTaskTick();assert.equal(host.schedules.terminalRuns().length,2000)
   const result=await host.scheduledConversationContext('chat:main',0,null);assert.match(result??'',/unavailable/);assert.ok(!result?.includes('Original source report'))
-  const state=JSON.parse(await readFile(path,'utf8')) as {conversations:{items:{id:string;scheduled_result_focus?:string}[]}}
+  const state=JSON.parse(await readStateText(path)) as {conversations:{items:{id:string;scheduled_result_focus?:string}[]}}
   assert.equal(state.conversations.items.find(c=>c.id==='chat:main')?.scheduled_result_focus,undefined)
   bind(host);await host.submitConversationText('chat:main','Hello');await host.waitConversation('chat:main');assert.ok(host.conversationSnapshot().messages.some(m=>m.text==='Hello'&&m.role==='assistant'))
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
