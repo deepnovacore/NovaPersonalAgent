@@ -297,4 +297,13 @@ test('a run that fails to start removes the worktree it created',async t=>{
   store.admit({provider:'github',account:'test',event_id:'x',payload:'{}'},card)
   await assert.rejects(manager.run(card.id,card.source.revision),/transport_failed/u)
   assert.equal(git('worktree','list').split('\n').length,1)
+  assert.equal(store.list('worktree').length,0)
+})
+
+test('prune drops worktree records whose directory is gone and keeps live ones',async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'orch-prune-'))),store=new OrchestrationStore(join(dir,'orch.sqlite'))
+  t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true})})
+  store.put('worktree','live',{path:dir});store.put('worktree','gone',{path:join(dir,'missing')})
+  store.prune()
+  assert.deepEqual(store.list<{path:string}>('worktree').map(row=>row.path),[dir])
 })
