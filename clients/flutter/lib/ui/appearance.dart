@@ -399,14 +399,20 @@ class _AccentPickerState extends State<AccentPicker> {
               ),
             ),
             const SizedBox(height: 16),
-            Wrap(
-              spacing: 6,
-              runSpacing: 14,
-              alignment: WrapAlignment.center,
-              children: [
-                for (final tint in NovaTint.values)
-                  _swatch(tint, accentName(tint, widget.language)),
-              ],
+            // Three to a row: six tones fill two even rows, and each label
+            // gets a third of the sheet instead of being cut short.
+            LayoutBuilder(
+              builder: (context, box) => Wrap(
+                runSpacing: 14,
+                children: [
+                  for (final tint in NovaTint.values)
+                    _swatch(
+                      tint,
+                      accentName(tint, widget.language),
+                      box.maxWidth / 3,
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -414,7 +420,7 @@ class _AccentPickerState extends State<AccentPicker> {
     );
   }
 
-  Widget _swatch(NovaTint tint, String label) {
+  Widget _swatch(NovaTint tint, String label, double width) {
     final selected = _picked == tint;
     final dark = Nova.dark;
     final ring = Color(dark ? tint.darkAccent : tint.accent);
@@ -427,7 +433,7 @@ class _AccentPickerState extends State<AccentPicker> {
         borderRadius: BorderRadius.circular(12),
         onTap: () => setState(() => _picked = tint),
         child: SizedBox(
-          width: 72,
+          width: width,
           child: ExcludeSemantics(
             child: Column(
               children: [
