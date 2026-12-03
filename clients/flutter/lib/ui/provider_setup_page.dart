@@ -548,7 +548,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                                 ' · ${copy.payAsYouGoBilling}',
                               null => '',
                             } +
-                            (_isCurrent(p.endpoint)
+                            (_isCurrentProvider(p)
                                 ? ' · ${copy.inUse} ${_view.model}'
                                 : ''),
                       ),
@@ -768,6 +768,12 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     );
   }
 
+  /// The saved record the selection uses; by address only when the
+  /// selection names none.
+  bool _isCurrentProvider(SavedProvider provider) => _view.credentialId != null
+      ? provider.id == _view.credentialId
+      : _isCurrent(provider.endpoint);
+
   bool _isCurrent(String endpoint) {
     try {
       return ProviderCredentials.scopeForEndpoint(endpoint) ==
@@ -907,6 +913,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   ModelProtocol? _declared;
   ModelProtocol get _protocol => _declared ?? widget.provider.protocol;
   bool get _isCurrent {
+    if (_view.credentialId case final id?) return widget.provider.id == id;
     try {
       return ProviderCredentials.scopeForEndpoint(widget.provider.endpoint) ==
           ProviderCredentials.scopeForEndpoint(_view.endpoint);
@@ -1249,8 +1256,11 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                       language: widget.language,
                     ),
                   ),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: _busy ? null : _changeKey,
+                  // An account's token comes from signing in, not typing.
+                  trailing: widget.provider.account
+                      ? null
+                      : const CupertinoListTileChevron(),
+                  onTap: _busy || widget.provider.account ? null : _changeKey,
                 ),
               ],
             ),

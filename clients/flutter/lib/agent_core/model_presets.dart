@@ -45,7 +45,6 @@ class ModelPreset {
     this.providerKind = ProviderKind.openAiCompat,
     this.capabilities = const ProviderCapabilities(),
     this.sessionHeader,
-    this.authHeader,
     this.familyTokens = const [],
   });
   final String id, name, endpoint, keyUrl;
@@ -60,11 +59,6 @@ class ModelPreset {
 
   /// Request header the provider requires for the conversation session id.
   final String? sessionHeader;
-
-  /// Header that carries the key instead of `Authorization: Bearer`; only an
-  /// account sign-in (never a pasted key) uses one. Native transfers accept
-  /// the names in [accountAuthHeaders] only.
-  final String? authHeader;
 
   /// Lower-case words found in this provider's own model names; its own models
   /// are tried first when a key lists other vendors' models too.
@@ -83,7 +77,7 @@ class ModelPreset {
   /// Matches a saved endpoint whether it is a Base URL or a complete route.
   static ModelPreset? forEndpoint(String endpoint) {
     final wanted = _normalize(endpoint);
-    for (final preset in [...modelPresets, ...accountPresets]) {
+    for (final preset in modelPresets) {
       if (_normalize(preset.endpoint) == wanted) return preset;
     }
     return null;
@@ -229,16 +223,10 @@ List<ModelPreset> orderedModelPresets(String language) {
   });
 }
 
-/// Header names an account route may carry its token in.
-const accountAuthHeaders = {'x-dsh-auth-token'};
-
-/// Routes reached only by signing in to an account: never offered for a
-/// pasted key, so they stay out of [modelPresets] and its pickers.
-const accountPresets = <ModelPreset>[deepSeekAccountPreset];
-
 /// A DeepSeek Platform account: the token from signing in is sent in its own
-/// header and the requests are paid from the account balance. Its own path
-/// keeps it apart from the API-key route at the same host.
+/// header ([CredentialAuth.deepSeekAccount], recorded with the credential) and
+/// the requests are paid from the account balance. Not in [modelPresets]: it
+/// is never offered for a pasted key, and its address names no preset.
 const deepSeekAccountPreset = ModelPreset(
   id: 'deepseek-account',
   name: 'DeepSeek 账号',
@@ -250,7 +238,6 @@ const deepSeekAccountPreset = ModelPreset(
   noteEn:
       'Sign in with a DeepSeek Platform account; billed to its balance, no API key.',
   capabilities: ProviderCapabilities(contextTokens: 128000),
-  authHeader: 'x-dsh-auth-token',
   familyTokens: ['deepseek'],
 );
 

@@ -332,8 +332,12 @@ class SubscriptionAccounts {
         endpoint: kimiCodeEndpoint,
         model: model,
         key: token.access,
+        auth: CredentialAuth.kimiAccount,
       );
-      final saved = await settings.credentials.resolve(kimiCodeEndpoint);
+      final saved = await settings.credentials.resolve(
+        kimiCodeEndpoint,
+        auth: CredentialAuth.kimiAccount,
+      );
       if (saved != null) await _writeToken(saved.id, token);
     } finally {
       opened?.stop();
@@ -481,6 +485,7 @@ class SubscriptionAccounts {
         endpoint: deepSeekAccountPreset.endpoint,
         model: deepSeekAccountPreset.recommendedModels.first,
         key: token as String,
+        auth: CredentialAuth.deepSeekAccount,
       );
     } finally {
       opened?.stop();
@@ -519,10 +524,7 @@ class SubscriptionAccounts {
     ProviderCredential credential, {
     bool canWrite = true,
   }) async {
-    if (ProviderCredentials.scopeForEndpoint(credential.endpoint) !=
-        ProviderCredentials.scopeForEndpoint(kimiCodeEndpoint)) {
-      return credential.key;
-    }
+    if (credential.auth != CredentialAuth.kimiAccount) return credential.key;
     final saved = await _readToken(credential.id, credential.key);
     if (saved == null) {
       // The record renews another key: a call alongside may have renewed it
@@ -589,6 +591,7 @@ class SubscriptionAccounts {
       endpoint: credential.endpoint,
       key: token.access,
       protocol: credential.protocol,
+      auth: credential.auth,
     );
     await _writeToken(credential.id, token);
     // The native engines read the key from the projection, not the store.
@@ -600,14 +603,15 @@ class SubscriptionAccounts {
     return token.access;
   }
 
-  /// Signs out of the account behind [endpoint] on this device. A
-  /// conversation that used it goes back to the trial model.
-  Future<void> signOut(String endpoint) async {
+  /// Signs out of the [auth] account at [endpoint] on this device; a key
+  /// pasted for the same address stays. A conversation that used the account
+  /// goes back to the trial model.
+  Future<void> signOut(String endpoint, CredentialAuth auth) async {
     cancelSignIn();
-    final saved = await settings.credentials.resolve(endpoint);
-    await settings.clearApiRecordFor(endpoint);
+    final saved = await settings.credentials.resolve(endpoint, auth: auth);
     if (saved == null) return;
-    if (endpoint == deepSeekAccountPreset.endpoint) {
+    await settings.clearApiRecordFor(endpoint, credentialId: saved.id);
+    if (auth == CredentialAuth.deepSeekAccount) {
       // Best effort: the session ends on this device either way.
       try {
         await request(
@@ -615,7 +619,7 @@ class SubscriptionAccounts {
           json: const {},
           headers: {
             ...deepSeekClientHeaders(language, clock().timeZoneOffset),
-            'x-dsh-auth-token': saved.key,
+            auth.header!: saved.key,
           },
         ).timeout(const Duration(seconds: 10));
       } catch (_) {}
@@ -627,7 +631,10 @@ class SubscriptionAccounts {
 
   /// The models Kimi Code offers the signed-in account, in its order.
   Future<List<String>> kimiModels() async {
-    final saved = await settings.credentials.resolve(kimiCodeEndpoint);
+    final saved = await settings.credentials.resolve(
+      kimiCodeEndpoint,
+      auth: CredentialAuth.kimiAccount,
+    );
     if (saved == null) throw const AgentFailure('provider_credential_missing');
     final answer = await request(
       Uri.parse('$kimiCodeEndpoint/models'),
@@ -646,9 +653,9 @@ class SubscriptionAccounts {
     ];
   }
 
-  /// Whether [endpoint] has an account signed in (or a key pasted for it).
-  Future<bool> signedIn(String endpoint) async =>
-      await settings.credentials.resolve(endpoint) != null;
+  /// Whether an [auth] account is signed in at [endpoint].
+  Future<bool> signedIn(String endpoint, CredentialAuth auth) async =>
+      await settings.credentials.resolve(endpoint, auth: auth) != null;
 
   AccountResponse _ok(AccountResponse response, String prefix) {
     if (response.status != 200) {

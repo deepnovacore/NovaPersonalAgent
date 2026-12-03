@@ -105,6 +105,7 @@ class ModelSettings {
         model: draft['model'] as String,
         key: await _freshKey(credential),
         protocol: protocol,
+        auth: credential.auth,
       );
     } on AgentFailure {
       rethrow;
@@ -191,18 +192,20 @@ class ModelSettings {
     _changed();
   });
 
-  /// Drops the stored API record when it still uses [endpoint]'s key (read
-  /// and dropped in one queued step, so a newer selection is never lost). An
-  /// active ChatGPT account stays in use; without one the conversation goes
-  /// back to the trial model, as [clearConversationSelection] does.
-  Future<void> clearApiRecordFor(String endpoint) =>
+  /// Drops the stored API record when it still uses [endpoint]'s key, or
+  /// with [credentialId] that very credential (read and dropped in one queued
+  /// step, so a newer selection is never lost). An active ChatGPT account
+  /// stays in use; without one the conversation goes back to the trial model,
+  /// as [clearConversationSelection] does.
+  Future<void> clearApiRecordFor(String endpoint, {String? credentialId}) =>
       _serializeProjection(() async {
         final record = await _readRecord();
         final address = record?['endpoint'];
         if (address is! String ||
             record!['protocol'] == ModelProtocol.local.name ||
             ProviderCredentials.scopeForEndpoint(address) !=
-                ProviderCredentials.scopeForEndpoint(endpoint)) {
+                ProviderCredentials.scopeForEndpoint(endpoint) ||
+            (credentialId != null && record['credentialId'] != credentialId)) {
           return;
         }
         if (!headless && await chatGpt.active() == null) {
@@ -475,6 +478,7 @@ class ModelSettings {
         protocol: ModelProtocol.values.byName(
           value['protocol'] as String? ?? 'chatCompletions',
         ),
+        auth: credential.auth,
       );
     } on AgentFailure {
       rethrow;
@@ -527,12 +531,17 @@ class ModelSettings {
     }
   }
 
+  /// Selects [model] at [endpoint] for conversations. A non-empty [key] is
+  /// stored as a credential of kind [auth] (a pasted key unless an account
+  /// sign-in says otherwise); an empty one reuses [credentialId], or else the
+  /// credential of kind [auth] for [endpoint].
   Future<void> save({
     required String endpoint,
     required String model,
     required String key,
     String? credentialId,
     ModelProtocol protocol = ModelProtocol.chatCompletions,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) async {
     if (protocol == ModelProtocol.local) {
       throw const AgentFailure('invalid_model_settings');
@@ -544,16 +553,33 @@ class ModelSettings {
         old['protocol'] != ModelProtocol.local.name &&
         ProviderCredentials.scopeForEndpoint(old['endpoint'] as String) ==
             ProviderCredentials.scopeForEndpoint(address);
-    final credential = await credentials.resolve(
-      address,
-      credentialId:
-          credentialId ?? (sameScope ? (old['credentialId'] as String?) : null),
-    );
+    // A credential of another kind is never written over: a key typed where
+    // an account is signed in is a key of its own, and the account's model
+    // picker never lands on a pasted key.
+    ProviderCredential? credential;
+    if (credentialId != null) {
+      credential = await credentials.resolve(
+        address,
+        credentialId: credentialId,
+      );
+      if (key.isNotEmpty && credential?.auth != auth) credential = null;
+    } else if (sameScope) {
+      final previous = await credentials.resolve(
+        address,
+        credentialId: old['credentialId'] as String?,
+      );
+      if (previous?.auth == auth) credential = previous;
+    }
+    if (credential == null && (credentialId == null || key.isNotEmpty)) {
+      credential = await credentials.resolve(address, auth: auth);
+    }
+    final kind = key.isEmpty ? credential?.auth ?? auth : auth;
     final value = ModelConfiguration(
       endpoint: address,
       protocol: protocol,
       model: model.trim(),
       key: key.isEmpty ? credential?.key ?? '' : key,
+      auth: kind,
     );
     try {
       // The credential also records the protocol, so the provider list can
@@ -565,6 +591,7 @@ class ModelSettings {
               endpoint: address,
               key: key,
               protocol: protocol,
+              auth: kind,
             );
       // Dart is authoritative; a failed projection is visible and can be retried.
       // Queued with Undo, so neither overwrites the other halfway.

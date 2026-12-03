@@ -953,6 +953,11 @@ class PlanAccountLogin implements KeyAccountLogin {
 
   String get endpoint =>
       _kimi ? kimiCodeEndpoint : deepSeekAccountPreset.endpoint;
+
+  /// The kind of credential this sign-in stores; a key pasted for the same
+  /// address is not this account.
+  CredentialAuth get auth =>
+      _kimi ? CredentialAuth.kimiAccount : CredentialAuth.deepSeekAccount;
   String get _defaultModel => _kimi
       ? ModelPreset.byId('kimi-coding')!.recommendedModels.first
       : deepSeekAccountPreset.recommendedModels.first;
@@ -993,7 +998,7 @@ class PlanAccountLogin implements KeyAccountLogin {
       address,
       credentialId: record['credentialId'] as String?,
     );
-    return credential == null ? null : record['model'] as String?;
+    return credential?.auth != auth ? null : record['model'] as String?;
   }
 
   @override
@@ -1001,7 +1006,7 @@ class PlanAccountLogin implements KeyAccountLogin {
     final model = await _modelInUse();
     if (model != null) return LoginStatus(LoginPhase.inUse, model: model);
     return LoginStatus(
-      await accounts.signedIn(endpoint)
+      await accounts.signedIn(endpoint, auth)
           ? LoginPhase.signedIn
           : LoginPhase.signedOut,
     );
@@ -1015,8 +1020,12 @@ class PlanAccountLogin implements KeyAccountLogin {
   void cancelSignIn() => accounts.cancelSignIn();
 
   @override
-  Future<void> use() =>
-      settings.save(endpoint: endpoint, model: _defaultModel, key: '');
+  Future<void> use() => settings.save(
+    endpoint: endpoint,
+    model: _defaultModel,
+    key: '',
+    auth: auth,
+  );
 
   @override
   Future<LoginModels> models() async {
@@ -1030,7 +1039,7 @@ class PlanAccountLogin implements KeyAccountLogin {
 
   @override
   Future<void> chooseModel(String id) =>
-      settings.save(endpoint: endpoint, model: id, key: '');
+      settings.save(endpoint: endpoint, model: id, key: '', auth: auth);
 
   @override
   Future<void> openDetails(BuildContext context, String language) =>
@@ -1041,7 +1050,7 @@ class PlanAccountLogin implements KeyAccountLogin {
       );
 
   @override
-  Future<void> signOut() => accounts.signOut(endpoint);
+  Future<void> signOut() => accounts.signOut(endpoint, auth);
 
   @override
   String signOutWarning(String language) => language == 'zh'

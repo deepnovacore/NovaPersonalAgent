@@ -658,11 +658,13 @@ void _planTests() {
         endpoint: kimiCodeEndpoint,
         model: 'kimi-for-coding',
         key: 'kimi-token',
+        auth: CredentialAuth.kimiAccount,
       );
       await settings.save(
         endpoint: 'https://api.deepseek.com/v1',
         model: 'deepseek-flash',
         key: 'dsh-token',
+        auth: CredentialAuth.deepSeekAccount,
       );
       final inUse = await deepSeek.status();
       expect(inUse.phase, LoginPhase.inUse);

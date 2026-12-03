@@ -30,6 +30,7 @@ class _Models extends ModelSettings {
     required String key,
     String? credentialId,
     ModelProtocol protocol = ModelProtocol.chatCompletions,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) async {
     last = {
       'endpoint': endpoint,

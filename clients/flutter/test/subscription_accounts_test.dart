@@ -271,6 +271,7 @@ void main() {
       final (settings, _) = await signedIn(refresh: () => throw StateError(''));
       final credential = (await settings.credentials.resolve(
         kimiCodeEndpoint,
+        auth: CredentialAuth.kimiAccount,
       ))!;
       final refreshes = <Map<String, String>?>[];
       final later = SubscriptionAccounts(
@@ -296,7 +297,10 @@ void main() {
         'grant_type': 'refresh_token',
         'refresh_token': 'refresh-1',
       });
-      final renewed = (await settings.credentials.resolve(kimiCodeEndpoint))!;
+      final renewed = (await settings.credentials.resolve(
+        kimiCodeEndpoint,
+        auth: CredentialAuth.kimiAccount,
+      ))!;
       expect(renewed.id, credential.id);
       expect(renewed.key, 'access-2');
       // Stored with its new life: no renewal for the next half hour.
@@ -324,9 +328,11 @@ void main() {
         endpoint: kimiCodeEndpoint,
         model: 'kimi-for-coding',
         key: 'access-1',
+        auth: CredentialAuth.kimiAccount,
       );
       final credential = (await settings.credentials.resolve(
         kimiCodeEndpoint,
+        auth: CredentialAuth.kimiAccount,
       ))!;
       // Without a stored renewal record the key is a pasted one: sent as is.
       expect(await accounts.freshKey(credential), 'access-1');
@@ -363,13 +369,18 @@ void main() {
           endpoint: kimiCodeEndpoint,
           model: 'kimi-for-coding',
           key: 'access-1',
+          auth: CredentialAuth.kimiAccount,
         );
-        final old = (await settings.credentials.resolve(kimiCodeEndpoint))!;
+        final old = (await settings.credentials.resolve(
+          kimiCodeEndpoint,
+          auth: CredentialAuth.kimiAccount,
+        ))!;
         await settings.credentials.save(
           id: old.id,
           endpoint: old.endpoint,
           key: 'access-2',
           protocol: old.protocol,
+          auth: old.auth,
         );
         await settings.storage.write(
           key: SubscriptionAccounts.tokensKey,
@@ -442,9 +453,11 @@ void main() {
         endpoint: kimiCodeEndpoint,
         model: 'kimi-for-coding',
         key: 'access-1',
+        auth: CredentialAuth.kimiAccount,
       );
       final credential = (await settings.credentials.resolve(
         kimiCodeEndpoint,
+        auth: CredentialAuth.kimiAccount,
       ))!;
       await settings.storage.write(
         key: SubscriptionAccounts.tokensKey,
