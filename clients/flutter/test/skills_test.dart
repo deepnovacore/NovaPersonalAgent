@@ -975,7 +975,7 @@ void main() {
       await store.save(name: 'A', description: '', body: 'text');
       await store.remove('a');
       writeSkill('a', 'A', 'text');
-      final again = fresh();
+      final again = SkillStore(root: () async => dir);
       await again.load();
       expect(again.custom.map((s) => s.id), ['a']);
       expect(again.isEnabled('a'), isFalse);
@@ -999,9 +999,10 @@ void main() {
         final store = fresh();
         await store.load();
         await store.save(name: 'A', description: '', body: 'old body');
-        // A subfolder that cannot be listed makes the folder undeletable.
-        Directory('${dir.path}/a/locked').createSync();
-        await Process.run('chmod', ['000', '${dir.path}/a/locked']);
+        // An earlier deletion set aside that cannot be cleared blocks this
+        // one from being set aside in its place.
+        Directory('${dir.path}/.deleted-a/locked').createSync(recursive: true);
+        await Process.run('chmod', ['000', '${dir.path}/.deleted-a/locked']);
         await store.remove('a');
         expect(store.custom, isEmpty);
         await expectLater(
@@ -1012,7 +1013,7 @@ void main() {
           File('${dir.path}/a/SKILL.md').readAsStringSync(),
           contains('old body'),
         );
-        final again = fresh();
+        final again = SkillStore(root: () async => dir);
         await again.load();
         expect(again.isEnabled('a'), isFalse);
       },
@@ -1070,7 +1071,7 @@ void main() {
         // Repair path: switching and saving work again.
         await broken.setEnabled('a', true);
         await broken.save(name: 'B', description: '', body: 'b');
-        final again = fresh();
+        final again = SkillStore(root: () async => dir);
         await again.load();
         expect(again.stateQuarantined, isFalse);
         expect(again.isEnabled('a'), isTrue);
@@ -1220,13 +1221,15 @@ void main() {
         final store = fresh();
         await store.load();
         await store.setEnabled('alpha', false);
-        final (skill, index) = (await store.remove('alpha'))!;
+        final (skill, index, enabled) = (await store.remove('alpha'))!;
+        expect(enabled, isFalse);
         await store.save(
           name: skill.name,
           description: skill.description,
           body: skill.body,
           at: index,
           asId: skill.id,
+          enabled: enabled,
         );
         expect(store.custom.single.id, 'alpha');
         expect(store.isEnabled('alpha'), isFalse);
@@ -1399,16 +1402,128 @@ void main() {
         await store.save(name: n, description: '', body: n);
       }
       await store.setEnabled('b', false);
-      final (skill, index) = (await store.remove('b'))!;
+      final (skill, index, enabled) = (await store.remove('b'))!;
       expect(store.custom.map((s) => s.id), ['a', 'c']);
       await store.save(
         name: skill.name,
         description: skill.description,
         body: skill.body,
         at: index,
+        enabled: enabled,
       );
       expect(store.custom.map((s) => s.id), ['a', 'b', 'c']);
       expect(store.isEnabled('b'), isFalse);
+    });
+
+    test('undo brings back what the folder held beside SKILL.md', () async {
+      await store.save(name: 'Notes', description: '', body: 'see refs');
+      File('${dir.path}/notes/references/a.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('kept');
+      final (skill, index, enabled) = (await store.remove('notes'))!;
+      expect(Directory('${dir.path}/notes').existsSync(), isFalse);
+      await store.save(
+        name: skill.name,
+        description: skill.description,
+        body: skill.body,
+        at: index,
+        asId: skill.id,
+        enabled: enabled,
+      );
+      expect(
+        File('${dir.path}/notes/references/a.md').readAsStringSync(),
+        'kept',
+      );
+      expect(Directory('${dir.path}/.deleted-notes').existsSync(), isFalse);
+    });
+
+    test('undo keeps links the folder held', () async {
+      await store.save(name: 'Linked', description: '', body: 'x');
+      File('${dir.path}/linked/real.md').writeAsStringSync('r');
+      Link('${dir.path}/linked/alias.md').createSync('real.md');
+      final (skill, index, enabled) = (await store.remove('linked'))!;
+      await store.save(
+        name: skill.name,
+        description: skill.description,
+        body: skill.body,
+        at: index,
+        asId: skill.id,
+        enabled: enabled,
+      );
+      expect(Link('${dir.path}/linked/alias.md').targetSync(), 'real.md');
+    });
+
+    test(
+      'a hand-copied skill without a one line has no stray return',
+      () async {
+        Directory('${dir.path}/hand').createSync();
+        File(
+          '${dir.path}/hand/SKILL.md',
+        ).writeAsStringSync('---\nname: Hand\n---\n\nfirst\rsecond\n');
+        final again = SkillStore(root: () async => dir);
+        await again.load();
+        expect(again.custom.single.description, isNot(contains('\r')));
+      },
+    );
+
+    test('a deletion left set aside is cleared on the next load', () async {
+      await store.save(name: 'Gone', description: '', body: 'x');
+      await store.remove('gone');
+      final again = SkillStore(root: () async => dir);
+      await again.load();
+      expect(Directory('${dir.path}/.deleted-gone').existsSync(), isFalse);
+      expect(again.custom, isEmpty);
+    });
+
+    test('quotes at one end survive both readers', () async {
+      await store.save(name: 'Q', description: 'ends with "', body: 'x');
+      final text = File('${dir.path}/q/SKILL.md').readAsStringSync();
+      expect(text, contains('description: "ends with ""'));
+      final again = SkillStore(root: () async => dir);
+      await again.load();
+      expect(again.custom.single.description, 'ends with "');
+    });
+
+    test('the one line made from the body has no stray return', () async {
+      final saved = await store.save(
+        name: 'R',
+        description: '',
+        body: 'first\rsecond',
+      );
+      final again = SkillStore(root: () async => dir);
+      await again.load();
+      expect(saved.description, again.custom.single.description);
+      expect(saved.description, isNot(contains('\r')));
+    });
+
+    test('a new skill under a deleted, switched-off name starts on', () async {
+      await store.save(name: 'B', description: '', body: 'b');
+      await store.setEnabled('b', false);
+      await store.remove('b');
+      expect(store.disabled, isNot(contains('b')));
+      await store.save(name: 'B', description: '', body: 'again');
+      expect(store.isEnabled('b'), isTrue);
+    });
+
+    test('quotes and line breaks survive a restart as saved', () async {
+      await store.save(
+        name: '"Quoted"',
+        description: "'one'\r\nline",
+        body: 'x',
+      );
+      final again = SkillStore(root: () async => dir);
+      await again.load();
+      expect(again.custom.single.name, '"Quoted"');
+      expect(again.custom.single.description, "'one' line");
+      expect(store.custom.single.description, "'one' line");
+    });
+
+    test('a folder with a broken SKILL.md is taken, said up front', () async {
+      Directory('${dir.path}/broken').createSync(recursive: true);
+      File('${dir.path}/broken/SKILL.md').writeAsStringSync('no frontmatter');
+      final again = SkillStore(root: () async => dir);
+      await again.load();
+      expect(again.check('broken', 'body'), SkillProblem.duplicate);
     });
 
     test('editing keeps the place and moves the switch state', () async {
