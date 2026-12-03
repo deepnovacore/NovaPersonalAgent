@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
+import '../memory/memory_page.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
@@ -151,6 +152,7 @@ import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
 import '../experience/get_started.dart';
 import '../conversation/task_titles.dart';
+import '../conversation/message_tags.dart';
 import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
@@ -239,12 +241,14 @@ class NovaApp extends StatelessWidget {
   static final _sharedIdeas = SharedIdeas();
 
   /// The palette chosen in Settings, laid over [child] (the navigator).
-  Widget _appearance(Widget? child) => ValueListenableBuilder<ThemeMode>(
-    valueListenable: NovaAppearance.theme,
-    builder: (context, mode, _) {
-      final forced = NovaAppearance.brightnessFor(mode);
+  Widget _appearance(Widget? child) => ListenableBuilder(
+    listenable: Listenable.merge([NovaAppearance.theme, NovaAppearance.accent]),
+    builder: (context, _) {
+      final forced = NovaAppearance.brightnessFor(NovaAppearance.theme.value);
+      final tint = NovaAppearance.accent.value;
       final app = NovaBrightness(
         brightness: forced,
+        tint: tint,
         child: SharedIdeasScope(
           notifier: _sharedIdeas,
           // A Builder so the background re-reads the palette when it flips.
@@ -256,7 +260,12 @@ class NovaApp extends StatelessWidget {
       );
       // Always wrapped, so switching modes never remounts the navigator.
       return Theme(
-        data: forced == null ? Theme.of(context) : novaTheme(forced),
+        data: forced == null && tint == NovaTint.nova
+            ? Theme.of(context)
+            : novaTheme(
+                forced ?? MediaQuery.platformBrightnessOf(context),
+                tint,
+              ),
         child: app,
       );
     },
@@ -464,6 +473,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
   TaskTitler? _taskTitler;
+  MessageTagger? _messageTagger;
   AgentCoreHost? _hintHost;
   LocalMemoryStore? _localMemory;
 
@@ -1293,10 +1303,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _hintHost?.removeListener(_hintToolsOnDevice);
         _hintHost = host..addListener(_hintToolsOnDevice);
         _taskTitler?.dispose();
+        _messageTagger?.dispose();
         _taskTitler = TaskTitler(
           host,
           model: settingsDiaryModel(host.settings),
           language: () => language,
+        );
+        _messageTagger?.dispose();
+        _messageTagger = MessageTagger(
+          host,
+          model: settingsDiaryModel(host.settings),
         );
         _taskNotifier = TaskOutcomeNotifier(
           host,
@@ -2302,6 +2318,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onNova: () => unawaited(_openNova()),
+      onMemory: switch (_localMemory) {
+        final memory? when memory.available && !_experience => () => unawaited(
+          _openMemory(memory),
+        ),
+        _ => null,
+      },
+      memoryCount: _localMemory?.active.length,
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -2815,6 +2838,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  Future<void> _openMemory(LocalMemoryStore memory) async {
+    await openMemoryPage(
+      context,
+      store: memory,
+      language: language,
+      assistantName: _assistantName,
+    );
+    if (!mounted) return;
+    _profileChanges.value++;
+    setState(() => _profileRevision++);
+  }
+
   /// The empty profile's way in: Nova opens the conversation in the main
   /// chat, so the user answers a question instead of writing an essay.
   Future<void> _chatAboutYou() async {
@@ -3012,6 +3047,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _petAvatarStore?.dispose();
     _taskNotifier?.dispose();
     _taskTitler?.dispose();
+    _messageTagger?.dispose();
     _hintHost?.removeListener(_hintToolsOnDevice);
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());

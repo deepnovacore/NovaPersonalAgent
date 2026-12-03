@@ -506,6 +506,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ];
   }
 
+  /// Where a first goal might come from, each with its icon.
+  static const _goalAreas = [
+    ('Health', LucideIcons.heart),
+    ('Relationships', LucideIcons.users),
+    ('Money', LucideIcons.circleDollarSign),
+    ('Work and study', LucideIcons.briefcase),
+    ('Hobbies', LucideIcons.palette),
+  ];
+
   /// Mirrors the desktop workbench suggestion cards for one life tab.
   List<Widget> _suggestions(String tab, bool hasRows) {
     final context = store.snapshot?.object('workbench_context') ?? {};
@@ -536,6 +545,47 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final bare = cards.isEmpty && !hasRecap;
     final create = store.available ? () => unawaited(_create()) : null;
     final discuss = widget.onDelegate;
+    // A blank page asks the hardest question; a few directions to start from
+    // make it easier. They only open the chat: a goal has no category.
+    if (tab == 'goals' && !hasRows && bare && discuss != null) {
+      return [
+        EmptyNote(
+          t(
+            'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.',
+          ),
+          title: t('No goals yet'),
+          glyph: widget.emptyGlyph,
+          icon: LucideIcons.flag,
+        ),
+        NovaSection(
+          key: const ValueKey('goals.starters'),
+          children: [
+            for (final (area, icon) in _goalAreas)
+              NovaTile(
+                key: ValueKey('goals.starter.$area'),
+                leading: Icon(icon, size: 22, color: Nova.secondary),
+                title: t(area),
+                trailing: Icon(
+                  LucideIcons.plus,
+                  size: 18,
+                  color: Nova.tertiary,
+                ),
+                onTap: () => discuss(t('I want to set a goal for $area: ')),
+              ),
+            NovaTile(
+              key: const ValueKey('goals.starter.own'),
+              leading: Icon(
+                LucideIcons.pencil,
+                size: 22,
+                color: Nova.secondary,
+              ),
+              title: t('Write one myself'),
+              onTap: create,
+            ),
+          ],
+        ),
+      ];
+    }
     return [
       if (!hasRows && !bare) EmptyNote(t(emptyHint)),
       if (!hasRows && bare)
@@ -555,11 +605,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             'goals': LucideIcons.flag,
           }[tab],
           actions: [
-            if (tab == 'goals' && discuss != null)
-              (
-                label: t('Talk it over with Nova'),
-                onPressed: () => discuss(t('I want to set a goal: ')),
-              ),
             (
               label: t(
                 const {

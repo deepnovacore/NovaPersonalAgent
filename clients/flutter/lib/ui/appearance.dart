@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import 'settings_sheet.dart';
 import 'nova_notice.dart';
+import 'theme.dart';
 
 /// How big the agent browser's picture-in-picture is: its width folded and
 /// open, and the most of the available height its picture may take.
@@ -35,6 +36,9 @@ abstract final class NovaAppearance {
   static final theme = ValueNotifier<ThemeMode>(ThemeMode.system);
   static final pip = ValueNotifier<PipSize>(PipSize.medium);
 
+  /// The accent family chosen in Settings; Nova blue unless changed.
+  static final accent = ValueNotifier<NovaTint>(NovaTint.nova);
+
   /// The app's language (`zh` or `en`) as the locale of system widgets: text
   /// selection menus, date pickers, tooltips. Null follows the system.
   static final locale = ValueNotifier<Locale?>(null);
@@ -52,6 +56,7 @@ abstract final class NovaAppearance {
   static void load(Preferences saved) {
     theme.value = parseThemeMode(saved.themeMode);
     pip.value = PipSize.parse(saved.pipSize);
+    accent.value = NovaTint.parse(saved.accentChoice) ?? NovaTint.nova;
   }
 
   /// The palette [NovaBrightness] should force; null follows the system.
@@ -70,6 +75,11 @@ List<(String, String, IconData)> appearanceSettingsRows(
   bool browser = true,
 }) => [
   ('appearance_theme', _t(language, '主题', 'Theme'), LucideIcons.moon),
+  (
+    'appearance_accent',
+    _t(language, '主题色', 'Accent colour'),
+    LucideIcons.palette,
+  ),
   if (browser)
     (
       'appearance_pip',
@@ -121,6 +131,26 @@ Future<bool> openAppearanceSetting(
         preferences,
         (saved) => saved.saveThemeMode(mode.name),
         () => NovaAppearance.theme.value = mode,
+      );
+      return true;
+    case 'appearance_accent':
+      final tint = await showModalBottomSheet<NovaTint>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (_) => AccentPicker(
+          language: language,
+          selected: NovaAppearance.accent.value,
+        ),
+      );
+      if (tint == null || !context.mounted) return true;
+      if (tint == NovaAppearance.accent.value) return true;
+      await _save(
+        context,
+        language,
+        preferences,
+        (saved) => saved.saveAccentChoice(tint.name),
+        () => NovaAppearance.accent.value = tint,
       );
       return true;
     case 'appearance_pip':
@@ -235,5 +265,201 @@ Future<void> _save(
         tone: NovaNoticeTone.error,
       );
     }
+  }
+}
+
+/// What a tint is called in the picker.
+String accentName(NovaTint tint, String language) => switch (tint) {
+  NovaTint.nova => _t(language, 'Nova 蓝', 'Nova blue'),
+  NovaTint.sprig => _t(language, '芽芽绿', 'Sprig green'),
+  NovaTint.mallow => _t(language, '棉棉紫', 'Mallow violet'),
+  NovaTint.pip => _t(language, '啾啾赭', 'Pip ochre'),
+  NovaTint.rose => _t(language, '豆沙粉', 'Dusty rose'),
+  NovaTint.slate => _t(language, '墨灰', 'Slate'),
+};
+
+/// The accent sheet: a small preview over one row of swatches. Tapping a
+/// swatch previews it; 完成 keeps it.
+class AccentPicker extends StatefulWidget {
+  const AccentPicker({
+    super.key,
+    required this.language,
+    this.selected = NovaTint.nova,
+  });
+  final String language;
+  final NovaTint selected;
+
+  @override
+  State<AccentPicker> createState() => _AccentPickerState();
+}
+
+class _AccentPickerState extends State<AccentPicker> {
+  late NovaTint _picked = widget.selected;
+
+  String t(String zh, String en) => _t(widget.language, zh, en);
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _picked;
+    final dark = Nova.dark;
+    Color c(int light, int night) => Color(dark ? night : light);
+    final accent = c(shown.accent, shown.darkAccent);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(t('取消', 'Cancel')),
+                ),
+                Expanded(
+                  child: Text(
+                    t('主题色', 'Accent colour'),
+                    textAlign: TextAlign.center,
+                    style: NovaText.heading,
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('accent.done'),
+                  onPressed: () => Navigator.pop(context, _picked),
+                  child: Text(t('完成', 'Done')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // The chat as it would look.
+            ExcludeSemantics(
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Nova.cell,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c(shown.wash, shown.darkWash),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          t('先跑步', 'A run first'),
+                          style: TextStyle(
+                            color: c(shown.ink, shown.darkInk),
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Container(
+                          height: 30,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: accent,
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: Text(
+                            t('完成', 'Done'),
+                            style: TextStyle(
+                              color: Nova.onAccent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          t('查看日历', 'Open calendar'),
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 6,
+              runSpacing: 14,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final tint in NovaTint.values)
+                  _swatch(tint, accentName(tint, widget.language)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _swatch(NovaTint tint, String label) {
+    final selected = _picked == tint;
+    final dark = Nova.dark;
+    final ring = Color(dark ? tint.darkAccent : tint.accent);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        key: ValueKey('accent.${tint.name}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setState(() => _picked = tint),
+        child: SizedBox(
+          width: 72,
+          child: ExcludeSemantics(
+            child: Column(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: ring,
+                    border: selected
+                        ? Border.all(color: Nova.page, width: 3)
+                        : null,
+                    boxShadow: selected
+                        ? [BoxShadow(color: ring, spreadRadius: 2)]
+                        : null,
+                  ),
+                  child: selected
+                      ? Icon(LucideIcons.check, size: 18, color: Nova.onAccent)
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Nova.secondary, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

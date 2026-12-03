@@ -504,6 +504,63 @@ final class LocalMemoryStore {
     ].take(limit).toList();
   }
 
+  /// A memory the user wrote themself, from the memory page. Their own words
+  /// are its quote.
+  Future<LocalMemoryEntry> addManual(String text, {String kind = 'fact'}) =>
+      _serial(() async {
+        if (!available) throw const LocalMemoryFailure('memory_unavailable');
+        final clean = text.trim();
+        if (!['fact', 'preference'].contains(kind) ||
+            clean.isEmpty ||
+            clean.runes.length > 200) {
+          throw const LocalMemoryFailure('invalid_memory');
+        }
+        if (_explicitCount >= explicitLimit) {
+          throw const LocalMemoryFailure('memory_full');
+        }
+        final entry = LocalMemoryEntry(
+          id: requestId(),
+          kind: kind,
+          text: clean,
+          quote: clean,
+          createdAt: DateTime.now().toUtc(),
+        );
+        await _commit([..._entries, entry]);
+        return entry;
+      });
+
+  /// Rewrites what a memory says, keeping when and from what it was learned.
+  /// An observed memory the user corrected is theirs now: it is never
+  /// replaced automatically again. The old wording is revoked like [forget].
+  Future<LocalMemoryEntry> update(String id, String text) => _serial(() async {
+    if (!available) throw const LocalMemoryFailure('memory_unavailable');
+    final clean = text.trim();
+    if (clean.isEmpty || clean.runes.length > 200) {
+      throw const LocalMemoryFailure('invalid_memory');
+    }
+    final index = _entries.indexWhere((e) => e.id == id);
+    if (index < 0 || _entries[index].forgottenAt != null) {
+      throw const LocalMemoryFailure('memory_not_found');
+    }
+    final old = _entries[index];
+    if (old.text == clean) return old;
+    if (_observed(old) && _explicitCount >= explicitLimit) {
+      throw const LocalMemoryFailure('memory_full');
+    }
+    final entry = LocalMemoryEntry(
+      id: old.id,
+      kind: old.kind,
+      text: clean,
+      quote: old.quote,
+      createdAt: old.createdAt,
+    );
+    final next = List<LocalMemoryEntry>.of(_entries);
+    next[index] = entry;
+    await _commit(next);
+    await _revoked();
+    return entry;
+  });
+
   Future<void> forget(String id) => _serial(() async {
     if (!available) throw const LocalMemoryFailure('memory_unavailable');
     final index = _entries.indexWhere((e) => e.id == id);
@@ -514,6 +571,12 @@ final class LocalMemoryStore {
       next[index] = _tombstone(entry);
       await _commit(next);
     }
+    await _revoked();
+  });
+
+  /// After words the user took back are committed away: nothing in flight may
+  /// still carry them.
+  Future<void> _revoked() async {
     await _purgeRecoveryFiles(invalidateTransfers: true);
     // A committed tombstone must not leave the ledger/retirement queue blocked
     // by a consumer. Report only fixed diagnostic codes, never exception text.
@@ -529,7 +592,7 @@ final class LocalMemoryStore {
         }
       }),
     );
-  });
+  }
 
   /// JSON data, not instructions. Whole entries keep the bounded value valid JSON.
   String summary({int maxChars = 600}) {
