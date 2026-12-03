@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../ui/theme.dart';
+import '../ui/voice_waves_icon.dart';
 import 'phone_dictation.dart';
 
 enum DictationHint { none, hold, tooShort }
@@ -123,7 +124,7 @@ class DictationToggle extends StatelessWidget {
         ? (LucideIcons.x, _t(language, '取消', 'Cancel'))
         : mode.pad
         ? (LucideIcons.keyboard, _t(language, '键盘输入', 'Keyboard'))
-        : (LucideIcons.mic, _t(language, '语音输入', 'Voice input'));
+        : (null, _t(language, '语音输入', 'Voice input'));
     return DictationCollapse(
       collapsed: mode.holding,
       child: IconButton(
@@ -146,7 +147,12 @@ class DictationToggle extends StatelessWidget {
                 mode.open();
                 onChoose?.call(true);
               },
-        icon: Icon(icon, size: 22, color: Nova.secondary),
+        icon: icon == null
+            ? VoiceWavesIcon(
+                key: const ValueKey('composer.voiceWaves'),
+                color: Nova.secondary,
+              )
+            : Icon(icon, size: 22, color: Nova.secondary),
       ),
     );
   }

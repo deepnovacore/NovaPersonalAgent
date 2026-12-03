@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'support/fake_audio.dart';
 import 'package:nova_mobile/ui/nova_notice.dart';
+import 'package:nova_mobile/ui/voice_waves_icon.dart';
 
 class _ComposerFixture {
   final audio = FakeAudio();
@@ -104,7 +105,7 @@ void main() {
     await fixture.open();
     await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
-    expect(find.byIcon(LucideIcons.mic), findsOneWidget);
+    expect(find.byType(VoiceWavesIcon), findsOneWidget);
     expect(fixture.microphoneRequests, 0);
     expect(fixture.audio.startCount, 0);
     expect(fixture.key.currentState!.dictation!.busy, false);

@@ -1604,7 +1604,7 @@ void _localChatModelsPageTests() {
   }
 
   testWidgets('the chat models page: a tap switches, the one in use is '
-      'marked and cannot be swiped away', (tester) async {
+      'marked', (tester) async {
     final (manager, settings) = await pumpPage(tester);
     expect(find.text('Qwen3.5 2B'), findsOneWidget);
     expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
@@ -1612,7 +1612,6 @@ void _localChatModelsPageTests() {
     expect(find.textContaining('推荐 · 回答更好'), findsOneWidget);
     expect(find.textContaining('看图更强'), findsOneWidget);
     expect(_key('localModels.chat.inUse'), findsOneWidget);
-    expect(_key('localModels.chat.swipe'), findsNothing);
     await tester.tap(find.text('Qwen3.5 0.8B'));
     await tester.pumpAndSettle();
     expect(settings.picks, [iosSmallLlmId]);
@@ -1623,6 +1622,67 @@ void _localChatModelsPageTests() {
     expect(find.textContaining('删除，释放'), findsOneWidget);
     expect(manager.calls.where((c) => c.startsWith('remove')), isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the only model, in use, can still be swiped away', (
+    tester,
+  ) async {
+    final manager = _FakeManager();
+    final settings = _PickSettings()..local = iosLocalLlmId;
+    manager.states[iosLocalLlmId] = _installed(iosLocalLlmId);
+    final selections = _FakeSelections(
+      manager.calls,
+      const LocalModelUsage({LocalModelUse.conversation}),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalChatModelsPage(
+          manager: manager,
+          settings: settings,
+          selections: selections,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_key('localModels.chat.inUse'), findsOneWidget);
+    expect(find.textContaining('正在用的要先换掉'), findsNothing);
+    await tester.drag(_key('localModels.chat.swipe'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('对话正在用这个模型'), findsOneWidget);
+    await tester.tap(find.textContaining('删除，释放'));
+    await tester.pumpAndSettle();
+    expect(manager.calls, containsAllInOrder(['release $iosLocalLlmId']));
+    expect(manager.calls.where((c) => c.startsWith('remove')), isNotEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a paused download can be swiped away', (tester) async {
+    final manager = _FakeManager()
+      ..states[iosSmallLlmId] = LocalModelStatus(
+        iosSmallLlmId,
+        LocalModelState.paused,
+        120000,
+        _catalog.find(iosSmallLlmId)!.iosDownloadBytes,
+      );
+    await _pumpRow(
+      tester,
+      LocalModelRow.chat(
+        manager,
+        id: iosSmallLlmId,
+        selections: _FakeSelections(manager.calls),
+        onUse: () {},
+      ),
+    );
+    expect(find.text('已暂停，已保留 <1 MB'), findsOneWidget);
+    await tester.drag(
+      _key('localModels.chat.$iosSmallLlmId.swipe'),
+      const Offset(-600, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('删除已下载的部分'), findsOneWidget);
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(manager.calls.where((c) => c.startsWith('remove')), isNotEmpty);
   });
 
   testWidgets('a model not downloaded yet is used once it is installed', (
