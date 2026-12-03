@@ -245,11 +245,9 @@ void main() {
         'kind': 'event',
         'dates': [bad],
       };
-      final time = resolveTimelineTime(
-        temporal,
-        [record('今天')],
-        localDate: today,
-      )!;
+      final time = resolveTimelineTime(temporal, [
+        record('今天'),
+      ], localDate: today)!;
       expect(time['occurred_on'], isNull);
       expect(time['anchor_basis'], 'reported');
       expect(
@@ -296,33 +294,36 @@ void main() {
       isNull,
     );
   });
-  test('old event drops unless a later report, deadline or schedule exists', () {
-    final time = resolve('event', [
-      claim('occurred', '2026-10-01', '2026-10-01'),
-    ], record('2026-10-01', day: '2026-10-02'))!;
-    expect(time['last_reported_on'], '2026-10-02');
-    expect(timelineTimeOutsideWindow(time, '2026-10-16'), isTrue);
-    for (final key in ['due_on', 'scheduled_on', 'last_reported_on']) {
+  test(
+    'old event drops unless a later report, deadline or schedule exists',
+    () {
+      final time = resolve('event', [
+        claim('occurred', '2026-10-01', '2026-10-01'),
+      ], record('2026-10-01', day: '2026-10-02'))!;
+      expect(time['last_reported_on'], '2026-10-02');
+      expect(timelineTimeOutsideWindow(time, '2026-10-16'), isTrue);
+      for (final key in ['due_on', 'scheduled_on', 'last_reported_on']) {
+        expect(
+          timelineTimeOutsideWindow({...time, key: '2026-10-16'}, '2026-10-16'),
+          isFalse,
+        );
+      }
+      // Desktop parity: without an anchor the old report still ages the card
+      // out; only a card with no dates at all stays.
       expect(
-        timelineTimeOutsideWindow({...time, key: '2026-10-16'}, '2026-10-16'),
+        timelineTimeOutsideWindow({...time, 'anchor_date': null}, '2026-10-16'),
+        isTrue,
+      );
+      expect(
+        timelineTimeOutsideWindow({
+          ...time,
+          'anchor_date': null,
+          'last_reported_on': null,
+        }, '2026-10-16'),
         isFalse,
       );
-    }
-    // Desktop parity: without an anchor the old report still ages the card
-    // out; only a card with no dates at all stays.
-    expect(
-      timelineTimeOutsideWindow({...time, 'anchor_date': null}, '2026-10-16'),
-      isTrue,
-    );
-    expect(
-      timelineTimeOutsideWindow({
-        ...time,
-        'anchor_date': null,
-        'last_reported_on': null,
-      }, '2026-10-16'),
-      isFalse,
-    );
-  });
+    },
+  );
 
   group('weekday ranges', () {
     // 2026-10-30 is a Friday.

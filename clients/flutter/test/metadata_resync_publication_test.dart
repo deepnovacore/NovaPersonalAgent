@@ -39,10 +39,7 @@ void main() {
       };
       await source.ingestPage(
         source.fence('chat'),
-        [
-          message('m1', 'peer', '请看一下接口验收'),
-          message('m2', 'self', '接口验收已完成'),
-        ],
+        [message('m1', 'peer', '请看一下接口验收'), message('m2', 'self', '接口验收已完成')],
         nextPage: null,
         windowEnd: now,
       );
@@ -216,10 +213,11 @@ void main() {
         nextPage: null,
         windowEnd: now,
       );
-      final fresh = source
-          .messages('chat')
-          .firstWhere((m) => m['message_id'] == 'fresh')['evidence_id']
-          as String;
+      final fresh =
+          source
+                  .messages('chat')
+                  .firstWhere((m) => m['message_id'] == 'fresh')['evidence_id']
+              as String;
       await upgraded.publish(
         jsonEncode([card('new_card', fresh, '新事项已完成')]),
         sourceRevision: source.revision,
