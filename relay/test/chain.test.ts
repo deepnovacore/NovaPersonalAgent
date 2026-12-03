@@ -18,6 +18,8 @@ import {
 } from '../src/crypto.js';
 import {decodeChainRecord, RECOVERY} from '../src/chain.js';
 import {SecurityStore} from '../src/security.js';
+import {SeenDevices} from '../src/seen.js';
+import type {RelayPrincipal} from '../src/protocol.js';
 import {RelayServer} from '../src/server.js';
 
 const bootstrapToken = 'test-deployment-token-long-enough-32';
@@ -117,6 +119,17 @@ async function fixture() {
     },
   };
 }
+
+test('seen devices keep the last stated kind', () => {
+  let now = 1;
+  const seen = new SeenDevices(() => now);
+  const p = {space: 's', device: 'd', epoch: 1} as RelayPrincipal;
+  seen.touch(p, 'desktop');
+  now = 5;
+  seen.touch(p, undefined);
+  seen.touch({...p, device: 'e'}, 'toaster');
+  assert.deepEqual(seen.list(p), {d: {at: 5, kind: 'desktop'}, e: {at: 5, kind: null}});
+});
 
 test('genesis names the Space by its payload hash, and the chain is readable by Space id', async () => {
   const f = await fixture();
@@ -292,6 +305,10 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     const snap = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: a!.device, epoch: 1, parts: ['YQ==', 'Yg==']}, a!.signingPrivateKey);
     assert.equal(await ca.putLogSnapshot('ledger', snap, 1), 'ok');
     assert.deepEqual((await cb.getLogSnapshot('ledger'))?.parts, ['YQ==', 'Yg==']);
+    // S7: the hub notes when each member last reached it.
+    const seen = service.seen.list({space: w.space} as RelayPrincipal);
+    assert.deepEqual(Object.keys(seen).sort(), [a!.device, b!.device].sort());
+    assert.equal(seen[a!.device]!.kind, null);
     await assert.rejects(() => cb.readLog('ledger', {after: 0}), /cursor_expired/);
     assert.deepEqual((await cb.logStatus('ledger')).maxT, {[b!.device]: 1});
     assert.equal(await ca.deleteLog('ledger', 1), 'not_sole');

@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 import '../agent_core/html_text.dart';
 import 'local_life.dart';
+import '../sync/background_owner.dart';
 
 part 'local_news_sources.g.dart';
 
@@ -390,6 +391,7 @@ class LocalNews extends ChangeNotifier {
 
   Future<void> _refreshIfStale() async {
     if (_disposed || !_foreground || !ready) return;
+    if (!BackgroundGate.allows(BackgroundWork.all)) return;
     final statuses = _state['sources'] as Map;
     if (_sources.any((s) {
       final status = statuses[s.id];

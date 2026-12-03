@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../personal/local_life.dart';
+import '../sync/background_owner.dart';
 
 /// A failed output must not trigger another paid Profile round automatically.
 /// Preserve the actual failure for permission, budget and network diagnostics.
@@ -212,6 +213,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
 
   Future<void> poll() async {
     if (!_opened || _disposed || !_foreground || _checking) return;
+    if (!BackgroundGate.allows(BackgroundWork.all)) return;
     if (manuallyPaused) {
       phase = ProfileGenerationPhase.paused;
       _notify();

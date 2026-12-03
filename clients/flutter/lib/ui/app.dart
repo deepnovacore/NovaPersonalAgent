@@ -161,6 +161,7 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -503,13 +504,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _memoryObserverTimer = Timer(_memoryObserverIdle, () {
       if (!mounted) return;
       if (ModelActivity.busy) return _scheduleMemoryObserver();
+      if (!BackgroundGate.allows(BackgroundWork.extraction)) return;
       unawaited(_memoryObserver?.run());
     });
   }
 
   void _memoryObserverNow() {
     _memoryObserverTimer?.cancel();
-    if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+    if (mounted &&
+        !ModelActivity.busy &&
+        BackgroundGate.allows(BackgroundWork.extraction)) {
+      unawaited(_memoryObserver?.run());
+    }
   }
 
   /// The conversation on screen at the last build, null when none was.

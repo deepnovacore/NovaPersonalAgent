@@ -12,6 +12,7 @@ import '../persona/stage_directions.dart';
 import '../persona/user_name.dart';
 import 'fact_fidelity.dart';
 import 'local_life.dart';
+import '../sync/background_owner.dart';
 
 /// How a diary day felt, picked by the model as it writes. It only colours
 /// the day's date and shadow; an entry without one shows neutral.
@@ -461,7 +462,10 @@ class LocalDiary extends ChangeNotifier {
   Future<void> check() {
     if (_disposed) return Future.value();
     _scheduleNext();
-    if (!_opened || !enabled) return Future.value();
+    // Another device of a synced Space writes the diary (S7).
+    if (!_opened || !enabled || !BackgroundGate.allows(BackgroundWork.all)) {
+      return Future.value();
+    }
     return _run ??= _write()
         .catchError((Object _) {
           // Nothing partial is kept; the next trigger tries again.

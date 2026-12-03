@@ -19,6 +19,7 @@ import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
 import '../services/preferences.dart' show savedAppLanguage;
+import '../sync/background_owner.dart';
 
 /// Deletes one run's task conversation and tool journal from secure storage.
 Future<void> purgeScheduleRunStorage(String runId) async {
@@ -161,6 +162,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed || SpaceStorage.active?.mode == SpaceMode.client) {
       return Future.value();
     }
+    if (!BackgroundGate.allows(BackgroundWork.all)) return Future.value();
     return _wakeInFlight ??= _wake().whenComplete(() => _wakeInFlight = null);
   }
 

@@ -162,6 +162,22 @@ class LocalMemoryObserver {
       final saved = await _through();
       if (_disposed || !memory.available) return;
       var through = saved ?? now().subtract(backlog).millisecondsSinceEpoch;
+      // Another device of a synced Space may have observed past this
+      // device's watermark while it was the background owner (S7): skip to
+      // the newest message an observed memory quotes, so handing the work
+      // back does not observe the same messages twice.
+      final quoted = {
+        for (final entry in memory.active)
+          if (entry.origin == LocalMemoryEntry.observedOrigin &&
+              entry.source != null)
+            entry.source!,
+      };
+      for (final message in all) {
+        final at = message['created_at'] as int;
+        if (at > through && quoted.contains(message['evidence_id'])) {
+          through = at;
+        }
+      }
       // Source hashes are taken over the full text, before any cut (§8).
       final fullText = {
         for (final message in all)

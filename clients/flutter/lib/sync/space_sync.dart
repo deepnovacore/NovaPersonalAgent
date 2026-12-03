@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../ledger/ledger.dart';
 import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
+import 'background_owner.dart';
 import 'device_identity.dart';
 import 'hub_client.dart';
 import 'member_chain.dart';
@@ -152,6 +153,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     space: hubSpace,
     device: device,
     keys: keys,
+    kind: Platform.isIOS || Platform.isAndroid ? 'phone' : 'desktop',
   );
 
   MemberChain get chain => identity.chain;
@@ -407,6 +409,61 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   bool get removed => !chain.members.containsKey(device);
 
+  // ---- background work (S7) ----
+
+  /// 'auto' or a member's device id; the Space's setting, set from the
+  /// settings log (S6).
+  String ownerPreference = 'auto';
+
+  /// The owner of each kind of work as last decided with fresh hub data.
+  final _owners = <BackgroundWork, String?>{};
+
+  File get _ownerFile => File('${directory.path}/sync-owner.json');
+
+  /// Whether this device does [work]. A sole member always does; otherwise
+  /// only after a round decided so while online, kept while offline.
+  bool owns(BackgroundWork work) =>
+      removed ||
+      chain.members.length <= 1 ||
+      (_owners.containsKey(work)
+          ? _owners[work] == device
+          : cachedOwns(directory, work) ?? false);
+
+  String? ownerOf(BackgroundWork work) => _owners[work];
+
+  /// The last decision written for [directory], for the headless engine,
+  /// which opens no hub link. Null when the Space has never synced.
+  static bool? cachedOwns(Directory directory, BackgroundWork work) {
+    try {
+      final file = File('${directory.path}/sync-owner.json');
+      if (!file.existsSync()) return null;
+      final v = jsonDecode(file.readAsStringSync()) as Map;
+      return v[work.name] == true;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _decideOwners() async {
+    final seen = await session.seen();
+    final now = DateTime.now();
+    for (final work in BackgroundWork.values) {
+      _owners[work] = backgroundOwner(
+        members: chain.members.keys,
+        seen: seen,
+        preference: ownerPreference,
+        now: now,
+        work: work,
+      );
+    }
+    final temporary = File('${_ownerFile.path}.writing');
+    await temporary.writeAsString(
+      jsonEncode({for (final w in BackgroundWork.values) w.name: owns(w)}),
+      flush: true,
+    );
+    await temporary.rename(_ownerFile.path);
+  }
+
   // ---- schedule ----
 
   Ledger? _attached;
@@ -469,6 +526,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
       await _applyPendingMerge(ledger);
+      await _decideOwners();
       health = SyncHealth.synced;
       lastError = null;
       lastSynced = DateTime.now();

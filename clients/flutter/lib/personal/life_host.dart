@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import '../agent/life_tool_bridge.dart';
 import 'local_life.dart';
+import '../sync/background_owner.dart';
 import '../sync/space_sync.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
@@ -46,6 +47,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The Space's hub link (11, 12); null while it is local only.
   SpaceSync? sync;
+  bool Function(BackgroundWork)? _gate;
 
   /// Life failed to open on an unavailable ledger: reopen once it opens.
   bool _awaitingLedger = false;
@@ -127,6 +129,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     // Null means "injected repository" to callers, which then fall back to
     // the private per-file stores; a disposed host must not look like that.
     _checkActive();
+    // S7: in a synced Space only the owner does background work; the
+    // headless engine goes by the last decision the app wrote.
+    BackgroundGate.allows = _gate = backgroundReader
+        ? (work) => SpaceSync.cachedOwns(directory, work) ?? true
+        : (work) => sync?.owns(work) ?? true;
     if (!backgroundReader && _spaceScope != null) {
       try {
         sync = await SpaceSync.load(
@@ -346,6 +353,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     publication.dispose();
     repo?.dispose();
     sync?.dispose();
+    if (identical(BackgroundGate.allows, _gate)) BackgroundGate.reset();
     // After the views on it.
     ledger?.removeListener(_ledgerChanged);
     ledger?.dispose();

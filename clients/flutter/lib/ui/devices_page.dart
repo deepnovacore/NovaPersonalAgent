@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/life_host.dart';
+import '../sync/background_owner.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
 import 'join_space_page.dart';
@@ -262,6 +263,25 @@ class _DevicesPageState extends State<DevicesPage> {
                     title: t('加入另一台设备上的空间', 'Join a Space from another device'),
                     trailing: const CupertinoListTileChevron(),
                     onTap: () => unawaited(_joinOther()),
+                  ),
+                ],
+              ),
+            if (link != null && link.chain.members.length > 1)
+              NovaSection(
+                header: t('后台整理与定时', 'BACKGROUND WORK'),
+                children: [
+                  NovaTile(
+                    leading: const NovaIconTile(LucideIcons.clock),
+                    title: t('交给', 'Handled by'),
+                    titleDetail: t('自动', 'Automatic'),
+                    subtitle: switch (link.ownerOf(BackgroundWork.all)) {
+                      final owner? => Text(
+                        t('现在由', 'Now on ') +
+                            deviceLabel(link, owner, widget.language) +
+                            t('负责', ''),
+                      ),
+                      null => null,
+                    },
                   ),
                 ],
               ),

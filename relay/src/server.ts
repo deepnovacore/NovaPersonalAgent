@@ -1,3 +1,4 @@
+import {SeenDevices} from './seen.js';
 import {createServer, type IncomingMessage, type ServerResponse, type Server} from 'node:http';
 import {createServer as createSecureServer, type ServerOptions as TlsOptions} from 'node:https';
 import type {AddressInfo} from 'node:net';
@@ -54,6 +55,7 @@ export class RelayServer {
   readonly security: SecurityStore;
   readonly mailbox: MailboxStore;
   readonly spaceLog: SpaceLogStore;
+  readonly seen: SeenDevices;
   readonly live: LiveRelay;
   readonly media: MediaRelay;
   readonly http: Server;
@@ -82,6 +84,7 @@ export class RelayServer {
     this.mailbox = new MailboxStore(options.mailboxPath,this.security,{maxMessageBytes:512*1024,...options.mailbox});
     const logPath = options.spaceLogPath ?? (options.mailboxPath === ':memory:' ? ':memory:' : `${options.mailboxPath}.log.sqlite`);
     this.spaceLog = new SpaceLogStore(logPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
+    this.seen = new SeenDevices(options.clock ?? Date.now);
     this.live = new LiveRelay(this.security,{...options.live,maxConnections:this.options.maxConnections});
     this.media = new MediaRelay(this.security,{...options.media,...(options.clock===undefined?{}:{clock:options.clock})});
     // ws enforces maxPayload while assembling a message, before it is buffered whole.
@@ -225,7 +228,9 @@ export class RelayServer {
         else result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
       } else {
         const p = this.security.authenticate(req.headers.authorization);
+        this.seen.touch(p,req.headers['x-nova-device-kind']);
         switch (route) {
+          case 'GET /v1/chain/seen': result = {devices:this.seen.list(p)};break;
           case 'GET /v1/mailbox': {
             const after = this.integer(url.searchParams.get('after'));const limit = this.integer(url.searchParams.get('limit'));
             result = this.mailbox.read(p,{maxBytes:this.options.maxResponseBytes-256,...(after === undefined ? {} : {after}),...(limit === undefined ? {} : {limit})});break;

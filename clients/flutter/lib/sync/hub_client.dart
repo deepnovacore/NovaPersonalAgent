@@ -142,10 +142,17 @@ class HubSession {
     required this.space,
     required this.device,
     required this.keys,
+    this.kind,
   });
   final HubClient client;
   final String space, device;
   final KeyPairs keys;
+
+  /// 'phone' or 'desktop', told to the hub for background ownership (S7).
+  final String? kind;
+  Map<String, String> get _headers => {
+    'x-nova-device-kind': ?kind,
+  };
   String? _token;
   int _expiresAt = 0;
 
@@ -203,11 +210,18 @@ class HubSession {
         path,
         body: body,
         token: await _login(),
+        headers: _headers,
       );
     } on HubFailure catch (failure) {
       if (failure.status != 401) rethrow;
       forget();
-      return client.request(method, path, body: body, token: await _login());
+      return client.request(
+        method,
+        path,
+        body: body,
+        token: await _login(),
+        headers: _headers,
+      );
     }
   }
 
@@ -220,6 +234,18 @@ class HubSession {
     for (final r in await call('GET', '/v1/chain/requests') as List)
       Map<String, dynamic>.from(r as Map),
   ];
+
+  /// When each member last reached the hub, and its kind (S7).
+  Future<Map<String, ({int at, String? kind})>> seen() async {
+    final r = await call('GET', '/v1/chain/seen') as Map;
+    return {
+      for (final e in (r['devices'] as Map).entries)
+        e.key as String: (
+          at: (e.value as Map)['at'] as int,
+          kind: e.value['kind'] as String?,
+        ),
+    };
+  }
 
   LogHub log(String name) => LogHub(this, name);
 }
