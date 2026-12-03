@@ -8,6 +8,7 @@ import '../protocol/request_id.dart';
 import 'tool_registry.dart';
 import 'tool_owner.dart';
 import 'system_prompt.dart';
+import 'skills.dart' show loadedSkills;
 import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
@@ -653,7 +654,19 @@ class AgentCoreHost extends ChangeNotifier {
         backgroundExpired = true;
         cancel();
       });
-      var advertised = approve == null || noTools
+      // A cold start may still be reading the user's skills; their switches
+      // must be known before the first tool snapshot.
+      // Bounded: a stuck or failing load leaves skills closed, not the turn.
+      if (approve != null && !noTools) {
+        try {
+          await tools?.registry.skillsReady().timeout(skillsReadyDeadline);
+        } catch (_) {}
+      }
+      // Taken once: every round of this turn judges stored skill text by the
+      // skills as they stood when the turn started.
+      final skillVersions =
+          tools?.registry.skillVersions() ?? const <String, String>{};
+      final offerable = approve == null || noTools
           ? <Map<String, dynamic>>[]
           : tools?.registry.definitions
                     .where(
@@ -665,12 +678,48 @@ class AgentCoreHost extends ChangeNotifier {
                     .map((e) => e.wire)
                     .toList() ??
                 [];
+      // Rarely used tool groups wait behind a skill until the model loads
+      // it. A skill loaded earlier in this conversation stays loaded, and
+      // attached files need the workspace, so both start this turn loaded.
+      final loaded = loadedSkills(
+        store.conversation(conversationId)['messages'] as List,
+      );
+      if (text.contains(localAttachmentHeader)) loaded.add('workspace');
+      // Set once a personal read lands; see personalReads below.
+      var fenced = false;
+      List<Map<String, dynamic>> offer() {
+        final locked = tools?.registry.lockedTools(loaded) ?? const {};
+        // What the registry holds now: a skill switched off mid-turn drops
+        // its tools even though the turn began with them offerable.
+        final current = tools?.registry.definitions
+            .map((t) => t.wireName)
+            .toSet();
+        return [
+          for (final e in offerable)
+            if (!locked.contains(e['function']['name']) &&
+                (current == null || current.contains(e['function']['name'])) &&
+                !(fenced && _fencedTool(e['function']['name'] as String)))
+              e,
+        ];
+      }
+
+      var advertised = offer();
       // Read once from the tools first offered: the prompt and the time stay
       // the same for every round, so the request prefix can be cached. A
       // tool withdrawn later in the turn keeps its guidance; it is simply no
-      // longer offered.
+      // longer offered, and a skill loaded mid-turn brings its guidance in
+      // the skill_read result instead.
       final systemPrompt = buildSystemPrompt(
         PromptFeatures.fromTools(advertised),
+        skillCatalog: offerable.isEmpty
+            ? ''
+            : skillCatalogBlock([
+                if (advertised.any(
+                  (e) => e['function']['name'] == 'skill_read',
+                ))
+                  for (final s in tools!.registry.availableSkills)
+                    (id: s.id, description: s.description, custom: s.custom),
+              ], off: tools!.registry.switchedOffSkills),
       );
       final turnTime = _localMinute(DateTime.now());
       // Personal reads that are new to a lane remove web_search and web_fetch
@@ -691,6 +740,7 @@ class AgentCoreHost extends ChangeNotifier {
                 )
                 as List;
         redactMemoryToolHistory(storedMessages);
+        _retireStaleSkillReads(storedMessages, skillVersions);
         final readiness = noTools
             ? null
             : await tools?.registry.deviceReadiness?.call();
@@ -1084,8 +1134,14 @@ class AgentCoreHost extends ChangeNotifier {
                     'available_tools': [
                       for (final tool in requestTools) tool['function']['name'],
                     ],
-                    'message':
+                    'message': switch (tools?.registry.skillFor(
+                      call['function']['name'] as String,
+                    )) {
+                      final skill? when !loaded.contains(skill.id) =>
+                        'This tool is not loaded yet, so nothing ran. Call skill_read with name "${skill.id}" first, then use it from the next step.',
+                      _ =>
                         'No tool with this name is available in this step, so nothing ran. Continue the task with one of available_tools.',
+                    },
                   }
                 : {'untrusted': true, 'status': 'rejected'};
           } finally {
@@ -1114,25 +1170,37 @@ class AgentCoreHost extends ChangeNotifier {
           }
           if (personalReads.contains(call['function']['name']) &&
               result['status'] == 'completed') {
-            advertised = advertised
-                .where(
-                  (e) =>
-                      e['function']['name'] != 'web_search' &&
-                      e['function']['name'] != 'web_fetch' &&
-                      !(e['function']['name'] as String).startsWith(
-                        'browser_',
-                      ) &&
-                      // Remote MCP servers take free-form arguments, so the
-                      // same fence keeps personal context from leaving here.
-                      !(e['function']['name'] as String).startsWith('mcp_') &&
-                      // So do the user's own accounts: a search query is
-                      // free text sent to GitHub or Notion.
-                      !(e['function']['name'] as String).startsWith(
-                        'github_',
-                      ) &&
-                      !(e['function']['name'] as String).startsWith('notion_'),
-                )
-                .toList();
+            fenced = true;
+            advertised = offer();
+          }
+          // A loaded skill offers its tools from the next request; the
+          // fence above still applies to them.
+          if (result['data'] case {'name': final String id}
+              when call['function']['name'] == 'skill_read' &&
+                  result['status'] == 'completed') {
+            loaded.add(id);
+            advertised = offer();
+            // What the next request really offers from this skill. Only the
+            // last call of a reply knows it: a later call that is rejected
+            // sends the next request with no tools at all.
+            final last = identical(calls.values.last, call);
+            final next = [
+              if (last)
+                for (final e in advertised)
+                  if (tools!.registry.skillCovers(
+                    id,
+                    e['function']['name'] as String,
+                  ))
+                    e['function']['name'],
+            ];
+            result = {
+              ...result,
+              'data': {
+                ...(result['data'] as Map),
+                if (next.isNotEmpty) 'tools_from_next_step': next,
+              },
+            };
+            toolMessage['content'] = jsonEncode(result);
           }
           await store.append(conversationId, toolMessage);
           ranTools = true;
@@ -1272,3 +1340,55 @@ class AgentCoreHost extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// How long a turn waits for the user's skills to load before it goes on
+/// with them closed.
+@visibleForTesting
+Duration skillsReadyDeadline = const Duration(seconds: 3);
+
+/// What a stored `skill_read` result replays as when the skill is switched
+/// off, deleted or edited since: the receipt stays, the text does not.
+const _staleSkillNote =
+    'The instructions loaded here are no longer current (the skill was switched off, removed or changed). Call skill_read again if it is still needed.';
+
+/// Replaces the instructions in stored `skill_read` results whose skill is
+/// no longer enabled or whose text has changed, in [messages] (a copy about
+/// to be sent). The stored receipt is untouched, so the skill still counts
+/// as loaded.
+extension on AgentCoreHost {
+  void _retireStaleSkillReads(
+    List<dynamic> messages,
+    Map<String, String> versions,
+  ) {
+    for (final m in messages) {
+      if (m is! Map || m['role'] != 'tool' || m['tool_name'] != 'skill_read') {
+        continue;
+      }
+      try {
+        final result = jsonDecode(m['content'] as String);
+        final data = result is Map ? result['data'] : null;
+        if (data is! Map || !data.containsKey('instructions')) continue;
+        final id = data['name'];
+        final version = data['version'];
+        if (id is String && version is String && versions[id] == version) {
+          continue;
+        }
+        m['content'] = jsonEncode({
+          ...result as Map,
+          'data': {'name': id, 'note': _staleSkillNote},
+        });
+      } catch (_) {}
+    }
+  }
+}
+
+/// Tools that could carry personal context off the phone, withdrawn for the
+/// rest of a turn after a personal read: web lookups and the browser, and
+/// remote MCP servers and the user's own accounts, which take free text.
+bool _fencedTool(String name) =>
+    name == 'web_search' ||
+    name == 'web_fetch' ||
+    name.startsWith('browser_') ||
+    name.startsWith('mcp_') ||
+    name.startsWith('github_') ||
+    name.startsWith('notion_');

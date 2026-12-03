@@ -15,11 +15,11 @@ test('catalog cannot be mutated to change launch and permission policy', () => {
   }
 })
 
-test('Codex is a coding backend but never an ACP launch target', () => {
+test('Codex stays outside default ACP catalog but has an orchestration adapter', () => {
   assert.deepEqual(CODING_BACKEND_IDS, ['codex', 'opencode', 'codebuddy', 'pi', 'deepseek'])
   assert.deepEqual(ACP_BACKENDS.map(({id}) => id), [...ACP_BACKEND_IDS])
   assert.equal(ACP_BACKENDS.some(({id}) => (id as string) === 'codex'), false)
-  assert.throws(() => resolveAcpLaunch({...base, backendId: 'codex' as never}), /Unknown ACP backend/u)
+  assert.equal(resolveAcpLaunch({...base, backendId: 'codex'}).command,'codex-acp')
 })
 
 test('catalog and argv expose exactly the four approved ACP backends', () => {
@@ -88,4 +88,15 @@ test('DeepSeek binds Nova Ask to native read-only and Full to native full access
     const launch=resolveAcpLaunch({backendId:'deepseek',cwd:process.cwd(),permissionMode,env:{DSH_PERMISSION_MODE:'danger-full-access'}})
     assert.equal(launch.env.DSH_PERMISSION_MODE,mode)
   }
+})
+
+test('worker V2 permissions are process-local and Codex pins the read-only preset',()=>{
+  const launch=resolveAcpLaunch({...base,backendId:'opencode',workerApproval:true,env:{OPENCODE_CONFIG:'/untrusted/config'}})
+  assert.equal(launch.env.OPENCODE_PERMISSION,undefined)
+  assert.equal(launch.env.OPENCODE_CONFIG,undefined)
+  assert.equal(launch.env.OPENCODE_CONFIG_PROJECT_DISABLE,'true')
+  const config=JSON.parse(launch.env.OPENCODE_CONFIG_CONTENT!) as {default_agent:string;agents:Record<string,{permissions:unknown[]}>}
+  assert.equal(config.default_agent,'orch-worker')
+  assert.deepEqual(config.agents['orch-worker']!.permissions,[{action:'*',resource:'*',effect:'ask'},{action:'subagent',resource:'*',effect:'deny'}])
+  assert.equal(resolveAcpLaunch({...base,backendId:'codex',workerApproval:true}).env.INITIAL_AGENT_MODE,'read-only')
 })

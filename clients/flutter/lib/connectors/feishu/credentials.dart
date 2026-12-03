@@ -17,6 +17,5 @@ class FeishuCredentialPersistence implements LifePersistence {
   @override
   Future<String?> read() => storage.read(key: _key);
   @override
-  Future<void> write(String value) =>
-      storage.write(key: _key, value: value);
+  Future<void> write(String value) => storage.write(key: _key, value: value);
 }

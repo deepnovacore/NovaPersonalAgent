@@ -53,10 +53,7 @@ void main() {
       expect(interests.map((e) => e['label']), ['Note taking', 'Planning']);
       expect(interests[0]['detail'], 'Keeps structured notes.');
       expect(interests[1]['detail'], '');
-      expect(
-        interests.map((e) => e['id']),
-        everyElement(startsWith('i_')),
-      );
+      expect(interests.map((e) => e['id']), everyElement(startsWith('i_')));
     });
     test('the workbench text keeps the strings', () {
       expect(profileInterestTexts(snapshot), [
@@ -79,7 +76,10 @@ void main() {
   test('a snapshot without interests reads as empty', () {
     expect(parseProfileContract(profile({}))['interests'], isEmpty);
     expect(profileInterestTexts(const {}), isEmpty);
-    expect(profileInterestTexts({'interests': 7, 'interest_items': 'x'}), isEmpty);
+    expect(
+      profileInterestTexts({'interests': 7, 'interest_items': 'x'}),
+      isEmpty,
+    );
   });
 
   test('ids must be non-blank after trimming', () {

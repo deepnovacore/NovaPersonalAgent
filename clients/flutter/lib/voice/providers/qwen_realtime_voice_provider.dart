@@ -447,7 +447,8 @@ class QwenRealtimeVoiceProvider extends RealtimeSocketProvider {
               : VoiceEventKind.speechEnd,
           epoch: epoch,
           itemId: RealtimeSocketProvider.identifier(frame['item_id']),
-          code: type == 'input_audio_buffer.speech_stopped' &&
+          code:
+              type == 'input_audio_buffer.speech_stopped' &&
                   frame['reason'] == 'turn_invalid'
               ? 'turn_invalid'
               : null,
