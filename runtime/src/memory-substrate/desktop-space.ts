@@ -1,10 +1,11 @@
+import {BroadcastChannel} from 'node:worker_threads'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubFailure} from '../ledger-v2/hub-client.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
-import {LiveChannel} from '../ledger-v2/live-channel.js'
+import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
@@ -51,6 +52,8 @@ export class DesktopSpace {
   private live: LiveChannel | null = null
   /** 12 §7.1: calls to and from the other online devices, over `live`. */
   private calls: DeviceCalls | null = null
+  /** Hints for the logs the main thread syncs (conversations, settings). */
+  private hints: BroadcastChannel | null = null
   private hint: ReturnType<typeof setTimeout> | null = null
   /** Rounds in flight (round() may be entered by the timer, a write, a hint or an action). */
   private rounds = 0
@@ -81,6 +84,8 @@ export class DesktopSpace {
     this.timer = this.debounce = null
     this.live?.stop()
     this.live = this.calls = null
+    this.hints?.close()
+    this.hints = null
     if (this.hint !== null) clearTimeout(this.hint)
     this.hint = null
     if (db !== undefined) attachSpaceLedger(db, null)
@@ -100,6 +105,7 @@ export class DesktopSpace {
     const live = new LiveChannel(sync.session, {
       onLog: log => {
         if (log === 'ledger') this.hinted()
+        else (this.hints ??= new BroadcastChannel(logHintChannel(this.directory))).postMessage(log)
       },
       onFrame: frame => calls.receive(frame),
       onState: connected => {
@@ -112,7 +118,8 @@ export class DesktopSpace {
     const newest = () => {
       const epoch = Math.max(...sync.identity.contentKeys.keys())
       const key = sync.identity.contentKeys.get(epoch)
-      return key === undefined ? null : {space: sync.hubSpace, device: sync.device, epoch, key}
+      return key === undefined ? null : {space: sync.hubSpace, device: sync.device, epoch, key, seed: sync.keys.seed,
+        signer: (device: string) => sync.identity.chain.members.get(device)?.signingPublic.x ?? null}
     }
     const calls = new DeviceCalls(live, newest, (from, method, params) => this.served(from, method, params))
     this.live = live

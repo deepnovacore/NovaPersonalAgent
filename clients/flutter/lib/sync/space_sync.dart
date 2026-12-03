@@ -613,9 +613,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     late final LiveChannel live;
     live = LiveChannel(
       session,
-      onLog: (log, _) {
-        if (log == 'ledger') _hinted();
-      },
+      // A round syncs the ledger and then every other log (14).
+      onLog: (_, _) => _hinted(),
       onFrame: (frame) => calls.receive(frame),
       onState: (connected) {
         if (!connected) {
@@ -666,7 +665,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     final keys = identity.contentKeys;
     if (keys.isEmpty) return null;
     final epoch = keys.keys.reduce((a, b) => a > b ? a : b);
-    return (space: hubSpace, device: device, epoch: epoch, key: keys[epoch]!);
+    return (
+      space: hubSpace,
+      device: device,
+      epoch: epoch,
+      key: keys[epoch]!,
+      seed: this.keys.seed,
+      signer: (device) => chain.members[device]?.signingPublic['x'] as String?,
+    );
   }
 
   /// What other devices may call here. P3 adds the published tools; until

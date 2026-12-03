@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto'
 import type {LiveAck, LiveFrame} from './live-channel.js'
-import {openRecord, sealRecord, type JsonRecord, type JsonValue} from './sync-crypto.js'
+import {openRecord, sealRecord, signDetached, verifyDetached, type JsonRecord, type JsonValue} from './sync-crypto.js'
 
 // 12-hub-spec §7.1: one question, one answer between online devices over the live channel, sealed end to end.
 // Mirrors clients/flutter/lib/sync/device_calls.dart. The transport knows no methods: the served handler does.
@@ -13,6 +13,11 @@ const METHOD = /^[a-z0-9_.]{1,64}$/
 const CODE = /^[a-z_]{1,64}$/
 const CALL_ID = /^c[A-Za-z0-9_-]{22}$/
 const DEVICE = /^[A-Za-z0-9_-]{1,256}$/
+/** Remembered call ids; past this many, new calls are refused (`busy`) rather than forgetting one early. */
+const SEEN_LIMIT = 4096
+/** Calls served at once; more are refused (`busy`). */
+const SERVING_LIMIT = 8
+const SIG_TYPE = 'nova-call'
 
 /** A call that did not produce a value: `offline`, `busy`, `timeout`, `too_large`, or the callee's own code. */
 export class DeviceCallError extends Error {
@@ -33,6 +38,10 @@ export interface CallKeys {
   readonly device: string
   readonly epoch: number
   readonly key: Uint8Array
+  /** This device's Ed25519 seed: every frame is signed, so a member cannot speak as another. */
+  readonly seed: Uint8Array
+  /** A current member's signing key (`x`), or null: frames from anyone else are dropped. */
+  signer(device: string): string | null
 }
 
 export type CallHandler = (from: string, method: string, params: JsonValue) => Promise<JsonValue>
@@ -45,7 +54,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => value !==
 
 export class DeviceCalls {
   private readonly pending = new Map<string, Pending>()
+  /** `from|id` → until when; insertion order is expiry order, so pruning stops at the first live one. */
   private readonly seen = new Map<string, number>()
+  private serving = 0
 
   constructor(private readonly transport: CallTransport, private readonly keys: () => CallKeys | null,
     private readonly handler: CallHandler, private readonly now: () => number = Date.now) {}
@@ -64,9 +75,9 @@ export class DeviceCalls {
       this.pending.set(id, {to, resolve, reject, timer})
     })
     // The deadline covers the ack too: the answer may even arrive before it.
-    void this.transport.send(to, id, body).then(ack => {
+    this.transport.send(to, id, body).then(ack => {
       if (ack !== 'sent') this.settle(id, new DeviceCallError(ack))
-    })
+    }, () => this.settle(id, new DeviceCallError('offline')))
     return answer
   }
 
@@ -76,11 +87,17 @@ export class DeviceCalls {
     // Only while the hub session and the frame are both on the newest key: right after reconnecting to a newer epoch,
     // an older-epoch frame (possibly from a removed device) is not run.
     if (keys === null || frame.epoch !== keys.epoch || this.transport.epoch !== keys.epoch) return
-    const text = openRecord(keys.key, callAd(keys.space, frame.from, keys.device, frame.epoch, frame.id), frame.body)
+    const signer = keys.signer(frame.from)
+    if (signer === null) return
+    const ad = callAd(keys.space, frame.from, keys.device, frame.epoch, frame.id)
+    const text = openRecord(keys.key, ad, frame.body)
     if (text === null) return
     let message: unknown
     try {
-      message = JSON.parse(text)
+      const signed = JSON.parse(text) as unknown
+      if (!isObject(signed) || typeof signed.m !== 'string' || typeof signed.sig !== 'string') return
+      if (!verifyDetached(signed.sig, `${ad}\n${signed.m}`, signer, SIG_TYPE)) return
+      message = JSON.parse(signed.m)
     } catch {
       return
     }
@@ -99,21 +116,34 @@ export class DeviceCalls {
     if (!CALL_ID.test(frame.id) || typeof method !== 'string' || !METHOD.test(method) || !('params' in message)) return
     const now = this.now()
     if (typeof at !== 'number' || !Number.isFinite(at) || Math.abs(now - at) > SKEW_MS) return
-    for (const [seen, until] of this.seen) if (until <= now) this.seen.delete(seen)
+    for (const [seen, until] of this.seen) {
+      if (until > now) break
+      this.seen.delete(seen)
+    }
     const seenKey = `${frame.from}|${frame.id}`
     if (this.seen.has(seenKey)) return
+    const id = `${frame.id}-r`
+    const reply = (fields: JsonRecord) => this.seal(frame.from, id, {v: 1, kind: 'result', re: frame.id, ...fields})
+    const send = (body: ReturnType<typeof reply>): void => {
+      if (body !== 'offline' && body !== 'too_large') this.transport.send(frame.from, id, body).catch(() => {})
+    }
+    if (this.seen.size >= SEEN_LIMIT || this.serving >= SERVING_LIMIT) {
+      send(reply({ok: false, error: 'busy'}))
+      return
+    }
     this.seen.set(seenKey, now + SEEN_MS)
+    this.serving++
     void (async () => {
-      const id = `${frame.id}-r`
-      const reply = (fields: JsonRecord) => this.seal(frame.from, id, {v: 1, kind: 'result', re: frame.id, ...fields})
       let body: ReturnType<typeof reply>
       try {
         body = reply({ok: true, value: (await this.handler(frame.from, method, message.params as JsonValue)) ?? null})
       } catch (error) {
         body = reply({ok: false, error: error instanceof DeviceCallError && CODE.test(error.code) ? error.code : 'failed'})
+      } finally {
+        this.serving--
       }
       if (body === 'too_large') body = reply({ok: false, error: 'too_large'})
-      if (body !== 'offline' && body !== 'too_large') void this.transport.send(frame.from, id, body)
+      send(body)
     })()
   }
 
@@ -139,7 +169,9 @@ export class DeviceCalls {
     const keys = this.keys()
     // The hub routes by the session's epoch: one this device holds no newest key for cannot carry a call.
     if (keys === null || this.transport.epoch !== keys.epoch) return 'offline'
-    const body = sealRecord(keys.key, callAd(keys.space, keys.device, to, keys.epoch, id), JSON.stringify(message))
+    const ad = callAd(keys.space, keys.device, to, keys.epoch, id)
+    const m = JSON.stringify(message)
+    const body = sealRecord(keys.key, ad, JSON.stringify({m, sig: signDetached(`${ad}\n${m}`, keys.seed, SIG_TYPE)}))
     return body.length > FRAME_LIMIT ? 'too_large' : body
   }
 }

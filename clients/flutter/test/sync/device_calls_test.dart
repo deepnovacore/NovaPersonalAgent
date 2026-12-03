@@ -5,9 +5,46 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/sync/device_calls.dart';
+import 'package:nova_mobile/sync/ed25519_sync.dart';
 import 'package:nova_mobile/sync/sync_crypto.dart';
 
 final _key = Uint8List.fromList(List.filled(32, 7));
+Uint8List _seed(int n) => Uint8List.fromList(List.filled(32, n));
+final _seeds = {'a': _seed(1), 'b': _seed(2), 'x': _seed(3)};
+
+/// a and b are members; x holds the content key but is not (a removed
+/// device, or a stranger).
+String? _signer(String device) => device == 'a' || device == 'b'
+    ? b64u(SyncEd25519.publicKey(_seeds[device]!))
+    : null;
+CallKeys _keysOf(String device, [int epoch = 3]) => (
+  space: 'sp1',
+  device: device,
+  epoch: epoch,
+  key: _key,
+  seed: _seeds[device]!,
+  signer: _signer,
+);
+
+/// A frame body as [from] would seal and sign it.
+String _frameBody(
+  String from,
+  String to,
+  String id,
+  Object? message, [
+  Uint8List? seed,
+]) {
+  final ad = callAd('sp1', from, to, 3, id);
+  final m = jsonEncode(message);
+  return sealRecord(
+    _key,
+    ad,
+    jsonEncode({
+      'm': m,
+      'sig': signDetached('$ad\n$m', seed ?? _seeds[from]!, 'nova-call'),
+    }),
+  );
+}
 
 class _Hub implements CallTransport {
   _Hub(this.device, this.net);
@@ -36,7 +73,7 @@ class _Net {
   DeviceCalls add(String device, CallHandler handler) =>
       calls[device] = DeviceCalls(
         _Hub(device, this),
-        () => (space: 'sp1', device: device, epoch: 3, key: _key),
+        () => _keysOf(device),
         handler,
         now: () => now,
       );
@@ -105,17 +142,13 @@ void main() {
     expect(await a.call('b', 'count', null), 1);
     final call = net.sent.firstWhere((f) => f.to == 'b');
     b.receive((from: 'a', epoch: 3, id: call.id, body: call.body));
-    String stale(int at, String id) => sealRecord(
-      _key,
-      callAd('sp1', 'a', 'b', 3, id),
-      jsonEncode({
-        'v': 1,
-        'kind': 'call',
-        'method': 'count',
-        'params': null,
-        'at': at,
-      }),
-    );
+    String stale(int at, String id) => _frameBody('a', 'b', id, {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': at,
+    });
     final now = net.now.millisecondsSinceEpoch;
     const old = 'cBBBBBBBBBBBBBBBBBBBBBB', ahead = 'cCCCCCCCCCCCCCCCCCCCCCC';
     b.receive((from: 'a', epoch: 3, id: old, body: stale(now - 360000, old)));
@@ -140,22 +173,18 @@ void main() {
     var epoch = 3;
     final b = DeviceCalls(
       _Hub('b', net),
-      () => (space: 'sp1', device: 'b', epoch: epoch, key: _key),
+      () => _keysOf('b', epoch),
       (_, _, _) async => ++runs,
       now: () => net.now,
     );
     const id = 'cDDDDDDDDDDDDDDDDDDDDDD';
-    final body = sealRecord(
-      _key,
-      callAd('sp1', 'a', 'b', 3, id),
-      jsonEncode({
-        'v': 1,
-        'kind': 'call',
-        'method': 'count',
-        'params': null,
-        'at': net.now.millisecondsSinceEpoch,
-      }),
-    );
+    final body = _frameBody('a', 'b', id, {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': net.now.millisecondsSinceEpoch,
+    });
     epoch = 4;
     b.receive((from: 'a', epoch: 3, id: id, body: body));
     await Future<void>.delayed(Duration.zero);
@@ -167,7 +196,7 @@ void main() {
     final hub = _Hub('b', net)..epoch = 4;
     final c = DeviceCalls(
       hub,
-      () => (space: 'sp1', device: 'b', epoch: 3, key: _key),
+      () => _keysOf('b'),
       (_, _, _) async => ++runs,
       now: () => net.now,
     );
@@ -179,6 +208,68 @@ void main() {
     final a = healthy.add('a', (_, _, _) async => null);
     await expectLater(a.call('bad id', 'ping', null), _code('offline'));
     expect(healthy.sent, isEmpty);
+  });
+
+  test('only signed frames from current members are run', () async {
+    final net = _Net();
+    var runs = 0;
+    final b = net.add('b', (_, _, _) async => ++runs);
+    final call = {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': net.now.millisecondsSinceEpoch,
+    };
+    // x holds the content key but is not a member; then x speaks as a; then
+    // an unsigned frame.
+    const i1 = 'cEEEEEEEEEEEEEEEEEEEEEE', i2 = 'cFFFFFFFFFFFFFFFFFFFFFF';
+    const i3 = 'cGGGGGGGGGGGGGGGGGGGGGG', i4 = 'cHHHHHHHHHHHHHHHHHHHHHH';
+    b.receive((
+      from: 'x',
+      epoch: 3,
+      id: i1,
+      body: _frameBody('x', 'b', i1, call),
+    ));
+    b.receive((
+      from: 'a',
+      epoch: 3,
+      id: i2,
+      body: _frameBody('a', 'b', i2, call, _seeds['x']),
+    ));
+    b.receive((
+      from: 'a',
+      epoch: 3,
+      id: i3,
+      body: sealRecord(_key, callAd('sp1', 'a', 'b', 3, i3), jsonEncode(call)),
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 0);
+    b.receive((
+      from: 'a',
+      epoch: 3,
+      id: i4,
+      body: _frameBody('a', 'b', i4, call),
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 1);
+  });
+
+  test('a callee serving too many calls at once answers busy', () async {
+    final net = _Net();
+    final release = <Completer<Object?>>[];
+    final a = net.add('a', (_, _, _) async => null);
+    net.add('b', (_, _, _) {
+      final done = Completer<Object?>();
+      release.add(done);
+      return done.future;
+    });
+    final first = [for (var i = 0; i < 8; i++) a.call('b', 'slow', null)];
+    await expectLater(a.call('b', 'slow', null), _code('busy'));
+    for (final done in release) {
+      done.complete(null);
+    }
+    expect(await Future.wait(first), List.filled(8, null));
   });
 
   test('shared vectors open on this side', () {
@@ -199,7 +290,19 @@ void main() {
         f['id'] as String,
       );
       expect(ad, f['ad']);
-      expect(openRecord(key, ad, f['body'] as String), f['plaintext']);
+      final text = openRecord(key, ad, f['body'] as String);
+      expect(text, f['plaintext']);
+      final signed = jsonDecode(text!) as Map<String, dynamic>;
+      expect(signed['m'], f['message']);
+      expect(
+        verifyDetached(
+          signed['sig'] as String,
+          '$ad\n${signed['m']}',
+          f['signer'] as String,
+          'nova-call',
+        ),
+        isTrue,
+      );
     }
   });
 }

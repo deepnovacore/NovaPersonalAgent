@@ -19,6 +19,14 @@ final _code = RegExp(r'^[a-z_]{1,64}$');
 final _callId = RegExp(r'^c[A-Za-z0-9_-]{22}$');
 final _device = RegExp(r'^[A-Za-z0-9_-]{1,256}$');
 
+/// Remembered call ids; past this many, new calls are refused (`busy`) rather
+/// than forgetting one early.
+const _seenLimit = 4096;
+
+/// Calls served at once; more are refused (`busy`).
+const _servingLimit = 8;
+const _sigType = 'nova-call';
+
 /// A call that did not produce a value: `offline`, `busy`, `timeout`,
 /// `too_large`, or the callee's own code.
 class DeviceCallError implements Exception {
@@ -36,7 +44,18 @@ abstract interface class CallTransport {
 /// This device's newest content key: calls are sealed and opened only under
 /// it, so a removed device (which kept the older keys) can neither call nor be
 /// heard after the rekey that removed it.
-typedef CallKeys = ({String space, String device, int epoch, Uint8List key});
+///
+/// [seed] is this device's Ed25519 seed: every frame is signed, so a member
+/// cannot speak as another. [signer] gives a current member's signing key
+/// (`x`), or null: frames from anyone else are dropped.
+typedef CallKeys = ({
+  String space,
+  String device,
+  int epoch,
+  Uint8List key,
+  Uint8List seed,
+  String? Function(String device) signer,
+});
 typedef CallHandler =
     Future<Object?> Function(String from, String method, Object? params);
 
@@ -63,7 +82,10 @@ class DeviceCalls {
   final CallHandler _handler;
   final DateTime Function() _now;
   final _pending = <String, _Pending>{};
+
+  /// `from|id` → until when; insertion order is expiry order.
   final _seen = <String, DateTime>{};
+  var _serving = 0;
 
   /// Calls [method] on device [to]; throws [DeviceCallError]. Never retried:
   /// calls are not idempotent.
@@ -97,10 +119,21 @@ class DeviceCalls {
       ),
     );
     // The deadline covers the ack too: the answer may even arrive before it.
+    Future<String> sent;
+    try {
+      sent = _transport.send(to, id, body);
+    } catch (_) {
+      sent = Future.value('offline');
+    }
     unawaited(
-      _transport.send(to, id, body).then((ack) {
-        if (ack != 'sent') _settle(id, error: DeviceCallError(ack));
-      }),
+      sent.then(
+        (ack) {
+          if (ack != 'sent') _settle(id, error: DeviceCallError(ack));
+        },
+        onError: (Object _) {
+          _settle(id, error: const DeviceCallError('offline'));
+        },
+      ),
     );
     return done.future;
   }
@@ -116,15 +149,25 @@ class DeviceCalls {
         _transport.epoch != keys.epoch) {
       return;
     }
-    final text = openRecord(
-      keys.key,
-      callAd(keys.space, frame.from, keys.device, frame.epoch, frame.id),
-      frame.body,
+    final signer = keys.signer(frame.from);
+    if (signer == null) return;
+    final ad = callAd(
+      keys.space,
+      frame.from,
+      keys.device,
+      frame.epoch,
+      frame.id,
     );
+    final text = openRecord(keys.key, ad, frame.body);
     if (text == null) return;
     final Object? message;
     try {
-      message = jsonDecode(text);
+      final signed = jsonDecode(text);
+      if (signed is! Map) return;
+      final m = signed['m'], sig = signed['sig'];
+      if (m is! String || sig is! String) return;
+      if (!verifyDetached(sig, '$ad\n$m', signer, _sigType)) return;
+      message = jsonDecode(m);
     } catch (_) {
       return;
     }
@@ -159,18 +202,36 @@ class DeviceCalls {
     if ((now.millisecondsSinceEpoch - sent).abs() > _skew.inMilliseconds) {
       return;
     }
-    _seen.removeWhere((_, until) => !until.isAfter(now));
+    while (_seen.isNotEmpty && !_seen.values.first.isAfter(now)) {
+      _seen.remove(_seen.keys.first);
+    }
     final seenKey = '${frame.from}|${frame.id}';
     if (_seen.containsKey(seenKey)) return;
+    final id = '${frame.id}-r';
+    String? reply(Map<String, Object?> fields) => _seal(frame.from, id, {
+      'v': 1,
+      'kind': 'result',
+      're': frame.id,
+      ...fields,
+    });
+    void send(String? body) {
+      if (body == null) return;
+      try {
+        unawaited(
+          _transport.send(frame.from, id, body).catchError((_) => 'offline'),
+        );
+      } catch (_) {
+        /* The socket went away; the caller times out or sees offline. */
+      }
+    }
+
+    if (_seen.length >= _seenLimit || _serving >= _servingLimit) {
+      send(reply({'ok': false, 'error': 'busy'}));
+      return;
+    }
     _seen[seenKey] = now.add(_seenFor);
+    _serving++;
     unawaited(() async {
-      final id = '${frame.id}-r';
-      String? reply(Map<String, Object?> fields) => _seal(frame.from, id, {
-        'v': 1,
-        'kind': 'result',
-        're': frame.id,
-        ...fields,
-      });
       String? body;
       try {
         final value = await _handler(frame.from, method, message['params']);
@@ -180,11 +241,13 @@ class DeviceCalls {
             ? error.code
             : 'failed';
         body = reply({'ok': false, 'error': code});
+      } finally {
+        _serving--;
       }
       if (body != null && body.length > frameLimit) {
         body = reply({'ok': false, 'error': 'too_large'});
       }
-      if (body != null) unawaited(_transport.send(frame.from, id, body));
+      send(body);
     }());
   }
 
@@ -219,10 +282,12 @@ class DeviceCalls {
   String? _seal(String to, String id, Map<String, Object?> message) {
     final keys = _keys();
     if (keys == null || _transport.epoch != keys.epoch) return null;
+    final ad = callAd(keys.space, keys.device, to, keys.epoch, id);
+    final m = jsonEncode(message);
     return sealRecord(
       keys.key,
-      callAd(keys.space, keys.device, to, keys.epoch, id),
-      jsonEncode(message),
+      ad,
+      jsonEncode({'m': m, 'sig': signDetached('$ad\n$m', keys.seed, _sigType)}),
     );
   }
 }

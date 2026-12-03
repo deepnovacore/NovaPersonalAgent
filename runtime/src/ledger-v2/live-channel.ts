@@ -18,6 +18,12 @@ export interface LiveHandlers {
 /** The hub pings every 25 s (12 §7); this long without one means the flow is dead. */
 const SILENCE_MS = 60_000
 
+/**
+ * The desktop keeps one live connection, in the memory worker; the conversations and settings logs sync in the main
+ * thread. The worker passes their hints on over this same-process channel, one per Space directory.
+ */
+export const logHintChannel = (directory: string): string => `nova.space.log-hint:${directory}`
+
 /** How long to wait before the next attempt after `failures` failed ones: 1 s doubling to 60 s. */
 export const liveBackoff = (failures: number): number => Math.min(60_000, 1000 * 2 ** Math.min(failures, 6))
 

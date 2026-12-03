@@ -4,9 +4,19 @@ import {resolve} from 'node:path'
 import {test} from 'node:test'
 import {callAd, DeviceCallError, DeviceCalls, FRAME_LIMIT, type CallHandler} from '../src/ledger-v2/device-calls.js'
 import type {LiveAck} from '../src/ledger-v2/live-channel.js'
-import {openRecord, sealRecord, type JsonValue} from '../src/ledger-v2/sync-crypto.js'
+import {ed25519PublicX, openRecord, sealRecord, signDetached, verifyDetached, type JsonValue} from '../src/ledger-v2/sync-crypto.js'
 
 const KEY = Buffer.alloc(32, 7)
+const SEEDS: Record<string, Buffer> = {a: Buffer.alloc(32, 1), b: Buffer.alloc(32, 2), x: Buffer.alloc(32, 3)}
+/** a and b are members; x holds the content key but is not (a removed device, or a stranger). */
+const signer = (device: string): string | null => device === 'a' || device === 'b' ? ed25519PublicX(SEEDS[device]!) : null
+const keysOf = (device: string, epoch = 3) => ({space: 'sp1', device, epoch, key: KEY, seed: SEEDS[device]!, signer})
+/** A frame body as `from` would seal and sign it. */
+const frameBody = (from: string, to: string, id: string, message: unknown, seed = SEEDS[from]!) => {
+  const ad = callAd('sp1', from, to, 3, id)
+  const m = JSON.stringify(message)
+  return sealRecord(KEY, ad, JSON.stringify({m, sig: signDetached(`${ad}\n${m}`, seed, 'nova-call')}))
+}
 
 /** Two devices on an in-memory hub: frames are delivered on the next tick, like the relay would. */
 function pair(handlers: {a?: CallHandler, b?: CallHandler} = {}, clock = {now: 1_000_000}) {
@@ -21,7 +31,7 @@ function pair(handlers: {a?: CallHandler, b?: CallHandler} = {}, clock = {now: 1
       setImmediate(() => calls.get(to)?.receive({from: device, epoch: 3, id, body}))
       return 'sent'
     },
-  }, () => ({space: 'sp1', device, epoch: 3, key: KEY}), handler, () => clock.now)
+  }, () => keysOf(device), handler, () => clock.now)
   const fallback: CallHandler = async (_from, method) => {
     if (method === 'ping') return {}
     throw new DeviceCallError('unknown_method')
@@ -76,7 +86,7 @@ test('replayed or stale calls are not run, and stray results are ignored', async
   await new Promise(done => setImmediate(done))
   assert.equal(runs, 1)
   // A call written six minutes ago (or ahead) is not run.
-  const stale = (at: number, id: string) => sealRecord(KEY, callAd('sp1', 'a', 'b', 3, id), JSON.stringify({v: 1, kind: 'call', method: 'count', params: null, at}))
+  const stale = (at: number, id: string) => frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at})
   b.receive({from: 'a', epoch: 3, id: 'cBBBBBBBBBBBBBBBBBBBBBB', body: stale(clock.now - 6 * 60_000, 'cBBBBBBBBBBBBBBBBBBBBBB')})
   b.receive({from: 'a', epoch: 3, id: 'cCCCCCCCCCCCCCCCCCCCCCC', body: stale(clock.now + 6 * 60_000, 'cCCCCCCCCCCCCCCCCCCCCCC')})
   // Moved under another sender, or under an older epoch (a removed device's key): not run.
@@ -94,9 +104,9 @@ test('replayed or stale calls are not run, and stray results are ignored', async
 test('only the newest epoch carries calls', async () => {
   let epoch = 3
   let runs = 0
-  const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => ({space: 'sp1', device: 'b', epoch, key: KEY}), async () => ++runs, () => 1_000_000)
+  const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b', epoch), async () => ++runs, () => 1_000_000)
   const id = 'cDDDDDDDDDDDDDDDDDDDDDD'
-  const body = sealRecord(KEY, callAd('sp1', 'a', 'b', 3, id), JSON.stringify({v: 1, kind: 'call', method: 'count', params: null, at: 1_000_000}))
+  const body = frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_000})
   epoch = 4
   b.receive({from: 'a', epoch: 3, id, body})
   await new Promise(done => setImmediate(done))
@@ -105,7 +115,7 @@ test('only the newest epoch carries calls', async () => {
   await assert.rejects(b.call('a', 'ping', null), {code: 'offline'})
   // Reconnected to a newer epoch before the rekey arrived: the older-epoch call is still not run.
   const behind = {epoch: 4 as number | null, send: async (): Promise<LiveAck> => 'sent'}
-  const c = new DeviceCalls(behind, () => ({space: 'sp1', device: 'b', epoch: 3, key: KEY}), async () => ++runs, () => 1_000_000)
+  const c = new DeviceCalls(behind, () => keysOf('b'), async () => ++runs, () => 1_000_000)
   c.receive({from: 'a', epoch: 3, id, body})
   await new Promise(done => setImmediate(done))
   assert.equal(runs, 0)
@@ -115,12 +125,42 @@ test('only the newest epoch carries calls', async () => {
   assert.equal(healthy.sent.length, 0)
 })
 
+test('only signed frames from current members are run', async () => {
+  let runs = 0
+  const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b'), async () => ++runs, () => 1_000_000)
+  const call = {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_000}
+  // x holds the content key (say, removed but not yet rekeyed) but is not a member.
+  b.receive({from: 'x', epoch: 3, id: 'cEEEEEEEEEEEEEEEEEEEEEE', body: frameBody('x', 'b', 'cEEEEEEEEEEEEEEEEEEEEEE', call)})
+  // x speaks as a: the signature does not match a's key.
+  b.receive({from: 'a', epoch: 3, id: 'cFFFFFFFFFFFFFFFFFFFFFF', body: frameBody('a', 'b', 'cFFFFFFFFFFFFFFFFFFFFFF', call, SEEDS.x)})
+  // An unsigned frame, as the first version sent it.
+  b.receive({from: 'a', epoch: 3, id: 'cGGGGGGGGGGGGGGGGGGGGGG', body: sealRecord(KEY, callAd('sp1', 'a', 'b', 3, 'cGGGGGGGGGGGGGGGGGGGGGG'), JSON.stringify(call))})
+  await new Promise(done => setImmediate(done))
+  assert.equal(runs, 0)
+  b.receive({from: 'a', epoch: 3, id: 'cHHHHHHHHHHHHHHHHHHHHHH', body: frameBody('a', 'b', 'cHHHHHHHHHHHHHHHHHHHHHH', call)})
+  await new Promise(done => setImmediate(done))
+  assert.equal(runs, 1)
+})
+
+test('a callee serving too many calls at once answers busy', async () => {
+  const release: (() => void)[] = []
+  const {a} = pair({b: () => new Promise(done => release.push(() => done(null)))})
+  const first = Array.from({length: 8}, () => a.call('b', 'slow', null))
+  await assert.rejects(a.call('b', 'slow', null), {code: 'busy'})
+  for (const done of release) done()
+  assert.deepEqual(await Promise.all(first), Array(8).fill(null))
+})
+
 test('shared vectors open on this side', () => {
   const vectors = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../tests/fixtures/device-calls/v1/vectors.json'), 'utf8')) as
-    {key: string, frames: {space: string, from: string, to: string, epoch: number, id: string, ad: string, plaintext: string, body: string}[]}
+    {key: string, frames: {space: string, from: string, to: string, epoch: number, id: string, ad: string, signer: string, message: string, plaintext: string, body: string}[]}
   for (const frame of vectors.frames) {
     assert.equal(callAd(frame.space, frame.from, frame.to, frame.epoch, frame.id), frame.ad)
-    assert.equal(openRecord(Buffer.from(vectors.key, 'base64'), frame.ad, frame.body), frame.plaintext)
+    const text = openRecord(Buffer.from(vectors.key, 'base64'), frame.ad, frame.body)
+    assert.equal(text, frame.plaintext)
+    const signed = JSON.parse(text!) as {m: string, sig: string}
+    assert.equal(signed.m, frame.message)
+    assert.ok(verifyDetached(signed.sig, `${frame.ad}\n${signed.m}`, frame.signer, 'nova-call'))
   }
 })
 
