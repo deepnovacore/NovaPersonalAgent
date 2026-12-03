@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readStateText} from './support/personal-state-file.js';
 import {test} from 'node:test'
 import {mkdtemp,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -38,7 +39,7 @@ test('hidden schedule ownership has a separate quota, rejects foreground use and
  while(state.conversations.items.length<128)state.conversations.items.push(createConversation('chat','Chat'))
  await new PersonalStore(path).write(state)
  const host=new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
- try{await host.open();const original=await readFile(path,'utf8')
+ try{await host.open();const original=await readStateText(path)
   let hidden=''
   for(let i=0;i<64;i++){const item=await host.schedules.create('c'+i,input,{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context});hidden='schedule:'+item.id}
   await assert.rejects(host.schedules.create('overflow',input,{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context}),/schedule_capacity/)

@@ -15,6 +15,7 @@ import 'device_identity.dart';
 import 'hub_client.dart';
 import 'live_channel.dart';
 import 'member_chain.dart';
+import 'op_log.dart';
 import 'sync_crypto.dart';
 
 // One Space's link to its hub (11, 12): the device's keys, the member chain,
@@ -197,6 +198,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } catch (_) {}
   }
 
+  /// How many devices share [localSpace], from the stored member chain;
+  /// null for a local-only Space (Board C ④).
+  static Future<int?> memberCount(String localSpace, BindingStore store) async {
+    final raw = await store.read(_key(localSpace));
+    if (raw == null) return null;
+    try {
+      final chain = (jsonDecode(raw) as Map<String, dynamic>)['chain'] as List;
+      return MemberChain.replay(chain.cast<String>()).members.length;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The binding of [localSpace], or null for a local-only Space.
   static Future<SpaceSync?> load(
     String localSpace, {
@@ -334,22 +348,36 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     required Directory directory,
     HttpClient? http,
   }) async {
-    final recovery = recoveryKeys(code);
+    final parsed = parseRecoveryCode(code);
+    if (parsed == null) throw const ChainFailure('wrong_recovery_code');
+    final recovery = recoveryKeys(parsed);
     final client = HubClient(Uri.parse(hubUrl), http: http);
-    final chain = MemberChain.replay(await client.readChain(hubSpace));
-    if (chain.recoverySigning['x'] != recovery.signingPublic['x']) {
-      throw const ChainFailure('wrong_recovery_code');
-    }
     final device = _newDevice();
     final keys = KeyPairs.generate();
+    final me = ChainMember(device, keys.signingPublic, keys.encryptionPublic);
+    late MemberChain chain;
+    // Another write may get there first (12 §1.2 chain_conflict): read the
+    // chain again and retry once.
+    for (var attempt = 0; ; attempt++) {
+      chain = await _readChain(client, hubSpace);
+      if (chain.recoverySigning['x'] != recovery.signingPublic['x']) {
+        throw const ChainFailure('wrong_recovery_code');
+      }
+      final record = chain.recover(
+        recovery: recovery,
+        device: me,
+        newKey: randomBytes(32),
+      );
+      try {
+        await client.appendChain(record);
+      } on HubFailure catch (failure) {
+        if (failure.code != 'chain_conflict' || attempt > 0) rethrow;
+        continue;
+      }
+      chain.apply(record);
+      break;
+    }
     final old = chain.keysFor(recoveryRecipient, recovery.encryption);
-    final record = chain.recover(
-      recovery: recovery,
-      device: ChainMember(device, keys.signingPublic, keys.encryptionPublic),
-      newKey: randomBytes(32),
-    );
-    await client.appendChain(record);
-    chain.apply(record);
     final sync = SpaceSync._(
       localSpace: localSpace,
       store: store,
@@ -364,6 +392,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
     await sync._persist();
     return sync;
+  }
+
+  /// The chain of [space] from [client]; a chain of another Space (a hub
+  /// serving its own genesis) is refused.
+  static Future<MemberChain> _readChain(HubClient client, String space) async {
+    final chain = MemberChain.replay(await client.readChain(space));
+    if (chain.space != space) throw const ChainFailure('chain_forked');
+    return chain;
   }
 
   // ---- members ----
@@ -444,10 +480,16 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// settings log (S6).
   String ownerPreference = 'auto';
 
+  /// Members' own names for themselves, from the settings log (14 §3.1).
+  Map<String, String> deviceNames = const {};
+
   /// The owner of each kind of work as last decided with fresh hub data,
   /// and when.
   final _owners = <BackgroundWork, String?>{};
-  DateTime? _decidedAt;
+
+  /// Time since the last decision, on a monotonic clock: setting the wall
+  /// clock back must not stretch the offline grace.
+  Stopwatch? _decidedAt;
 
   File get _ownerFile => File('${directory.path}/sync-owner.json');
 
@@ -459,8 +501,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     if (removed || chain.members.length <= 1) return true;
     final at = _decidedAt;
     if (at == null) return cachedOwns(directory, work) ?? false;
-    return _owners[work] == device &&
-        DateTime.now().difference(at) <= offlineGrace;
+    return _owners[work] == device && at.elapsed <= offlineGrace;
   }
 
   /// How long an owner that cannot reach the hub keeps working: no longer
@@ -481,9 +522,11 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       // A sole member has nobody to hand the work to.
       if (v['sole'] == true) return true;
       final at = v['at'];
-      return at is int &&
-          DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at)) <=
-              offlineGrace;
+      if (at is! int) return false;
+      // A decision dated in the future means the clock went back: it no
+      // longer says how old it is.
+      final age = DateTime.now().millisecondsSinceEpoch - at;
+      return age >= 0 && age <= offlineGrace.inMilliseconds;
     } catch (_) {
       // Unreadable: a synced Space errs on not doing the work.
       return false;
@@ -493,7 +536,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// A binding exists from here on: until a round decides, only a sole
   /// member does background work, for the headless engine too.
   Future<void> _writeOwners(Map<String, bool> owns) async {
-    final temporary = File('${_ownerFile.path}.writing');
+    // Its own temporary file: a member change and a round may write at once.
+    final temporary = File('${_ownerFile.path}.${b64u(randomBytes(6))}');
     await temporary.parent.create(recursive: true);
     await temporary.writeAsString(
       jsonEncode({
@@ -527,7 +571,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         work: work,
       );
     }
-    _decidedAt = DateTime.now();
+    _decidedAt = Stopwatch()..start();
     await _writeOwners({
       for (final w in BackgroundWork.values) w.name: owns(w),
     });
@@ -664,10 +708,17 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   void _written() {
     final ledger = _attached;
     if (ledger?.syncLedger?.hasUnsent != true) return;
+    nudge();
+  }
+
+  /// A round soon, e.g. after a conversation or setting changed (14 §5).
+  void nudge() {
+    final ledger = _attached;
+    if (ledger == null) return;
     _debounce?.cancel();
     _debounce = Timer(
       const Duration(seconds: 2),
-      () => unawaited(syncLedger(ledger!)),
+      () => unawaited(syncLedger(ledger)),
     );
   }
 
@@ -685,6 +736,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   void notifyListeners() {
     if (!_disposed) super.notifyListeners();
   }
+
+  // ---- conversations and settings (14) ----
+
+  /// The `conversations` and `settings` logs, synced after the ledger in
+  /// every round (see sync/space_logs.dart).
+  final logs = <OpLog>[];
+
+  /// Runs after the logs synced and before owners are decided, so a new
+  /// owner setting counts in the same round.
+  void Function()? afterLogs;
+
+  OpLogOptions logOptions(void Function(Json file) save) =>
+      OpLogOptions(identity: identity, save: save, owner: isOwner);
 
   // ---- rounds ----
 
@@ -706,6 +770,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
       await _applyPendingMerge(ledger);
+      for (final log in logs) {
+        await log.sync(session.log(log.name));
+      }
+      afterLogs?.call();
       await _decideOwners();
       health = SyncHealth.synced;
       lastError = null;
@@ -713,6 +781,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } on HubFailure catch (failure) {
       health = failure.unreachable ? SyncHealth.offline : SyncHealth.failed;
       lastError = failure.code;
+    } on OpLogStop catch (failure) {
+      health = SyncHealth.failed;
+      lastError = failure.reason;
     } on ChainFailure catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.code;
@@ -768,7 +839,7 @@ class PendingJoin {
     required Directory directory,
     HttpClient? http,
   }) async {
-    final chain = MemberChain.replay(await client.readChain(invitation.space));
+    final chain = await SpaceSync._readChain(client, invitation.space);
     if (!chain.members.containsKey(device)) return null;
     final sync = SpaceSync._(
       localSpace: localSpace,

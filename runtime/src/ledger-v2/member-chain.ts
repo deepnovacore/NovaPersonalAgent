@@ -64,53 +64,91 @@ export class MemberChain {
     }
   }
 
+  /** Device ids and signing keys ever admitted: neither may join again (relay chain.ts `used`). */
+  private readonly used = new Set<string>()
+  /** The epoch each record set, by index; key deliveries must match it. */
+  private readonly epochs: number[] = []
+
+  /** Admits a device record; a device id or signing key seen before (removed or not) is refused. */
+  private admit(value: unknown): ChainMember {
+    if (value === null || typeof value !== 'object') throw new ChainFailure('invalid_chain_record')
+    const member = ChainMember.fromJson(value as Record<string, unknown>)
+    if (typeof member.device !== 'string' || member.device === RECOVERY_RECIPIENT) throw new ChainFailure('invalid_chain_record')
+    const key = `key:${member.signingPublic.x}`
+    if (this.used.has(member.device) || this.used.has(key)) throw new ChainFailure('device_exists')
+    this.used.add(member.device).add(key)
+    this.members.set(member.device, member)
+    return member
+  }
+
+  // The same invariants as relay/src/chain.ts applyChainRecord: a hub that skips them cannot make a device accept them.
   apply(jws: string): void {
     const [record, hash] = MemberChain.decode(jws)
     const kind = record.kind
     if (this.records.length === 0) {
-      if (kind !== 'genesis' || record.index !== 0) throw new ChainFailure('invalid_chain_record')
+      if (kind !== 'genesis' || record.index !== 0 || record.space !== '' || record.prev !== '') throw new ChainFailure('invalid_chain_record')
       const creator = ChainMember.fromJson(record.device as Record<string, unknown>)
+      if (record.signer !== creator.device) throw new ChainFailure('invalid_chain_record')
       if (verifyCompact(jws, creator.signingPublic.x!, CHAIN_TYPE) === null) throw new ChainFailure('invalid_signature')
       const recovery = record.recovery as Record<string, Jwk>
       this.recoverySigning = {...recovery.signingPublicKey}
       this.recoveryEncryption = {...recovery.encryptionPublicKey}
       this.space = hash
       this.creator = creator.device
-      this.members.set(creator.device, creator)
+      this.admit(record.device)
+      this.used.add(`key:${this.recoverySigning.x}`)
     } else {
       if (record.space !== this.space || record.index !== this.records.length || record.prev !== this.head) {
         throw new ChainFailure('chain_conflict')
       }
-      const signer = record.signer as string
-      const key = signer === RECOVERY_RECIPIENT ? this.recoverySigning.x : this.members.get(signer)?.signingPublic.x
+      // Only `recover` is signed by the recovery key, and only a current member signs anything else.
+      const signer = record.signer
+      const key = kind === 'recover'
+        ? (signer === RECOVERY_RECIPIENT ? this.recoverySigning.x : undefined)
+        : (typeof signer === 'string' ? this.members.get(signer)?.signingPublic.x : undefined)
       if (key === undefined || verifyCompact(jws, key, CHAIN_TYPE) === null) throw new ChainFailure('invalid_signature')
+      const rekey = kind === 'remove' || kind === 'recover' || kind === 'rekey'
+      if (rekey ? record.epoch !== this.epoch + 1 : record.epoch !== undefined) throw new ChainFailure('invalid_chain_epoch')
       if (kind === 'add' || kind === 'recover') {
-        const member = ChainMember.fromJson(record.device as Record<string, unknown>)
-        this.members.set(member.device, member)
+        this.admit(record.device)
       } else if (kind === 'remove') {
-        this.members.delete(record.device as string)
-        this.removed.add(record.device as string)
+        const device = record.device
+        if (typeof device !== 'string' || !this.members.has(device)) throw new ChainFailure('device_inactive')
+        if (this.members.size === 1) throw new ChainFailure('last_member')
+        this.members.delete(device)
+        this.removed.add(device)
+      } else if (kind !== 'rekey') {
+        throw new ChainFailure('invalid_chain_record')
       }
-      if (Number.isSafeInteger(record.epoch)) this.epoch = record.epoch as number
+      if (rekey) this.epoch = record.epoch as number
     }
     this.records.push(jws)
+    this.epochs.push(this.epoch)
     this.head = hash
   }
 
-  /** Every content key delivered to `recipient` in the chain, by epoch. */
+  /**
+   * Every content key delivered to `recipient` in the chain, by epoch. A delivery counts only for this Space and
+   * for the epoch its record set (an `add` may carry that epoch and earlier ones).
+   */
   keysFor(recipient: string, encryptionPrivate: Jwk): Map<number, Buffer> {
     const out = new Map<number, Buffer>()
-    for (const jws of this.records) {
+    for (const [index, jws] of this.records.entries()) {
       const [record] = MemberChain.decode(jws)
       const jwe = (record.keys as Record<string, unknown> | undefined)?.[recipient]
       if (typeof jwe !== 'string') continue
       const payload = unwrapForMe(jwe, encryptionPrivate)
-      if (payload?.recipient !== recipient) continue
+      if (payload?.recipient !== recipient || payload.space !== (index === 0 ? 'genesis' : this.space)) continue
+      const epoch = this.epochs[index]!
       const many = payload.keys
       if (many !== null && typeof many === 'object' && !Array.isArray(many)) {
-        for (const [epoch, key] of Object.entries(many)) out.set(Number.parseInt(epoch, 10), unb64u(key as string))
-      } else if (Number.isSafeInteger(payload.epoch)) {
-        out.set(payload.epoch as number, unb64u(payload.key as string))
+        if (record.kind !== 'add') continue
+        for (const [e, key] of Object.entries(many)) {
+          const n = Number(e)
+          if (Number.isSafeInteger(n) && n >= 1 && n <= epoch && typeof key === 'string') out.set(n, unb64u(key))
+        }
+      } else if (payload.epoch === epoch && typeof payload.key === 'string') {
+        out.set(epoch, unb64u(payload.key))
       }
     }
     return out

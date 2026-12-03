@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react'
+import React,{useEffect,useMemo,useRef,useState} from 'react'
 import {Button} from '@radix-ui/themes'
 import {FolderOpen,Check,Search} from 'lucide-react'
 import {t} from '../../locale.mjs'
@@ -47,14 +47,21 @@ export function WorkspaceForm({workspace,onClose}:{workspace?:OrchWorkspace;onCl
  const repo=parseRepo(repoText),dirty=name!==(workspace?.name??'')||repoText!==initialRepo||dir!==null||backend!==(workspace?.backend??'')||chatChanged
  useEffect(()=>{command('orch.workspace.backends').then(r=>{const list=unwrapList<AcpBackend>(r,'backends').filter(b=>['opencode','codex'].includes(b.id));setBackends(list);if(!workspace)setBackend(list.find(b=>b.installed)?.id??'')}).catch(e=>setError(errorText(e)))
   command('orch.github.repos').then(r=>setRepos(unwrapList<GithubRepoChoice>(r,'repos'))).catch(()=>{ /* pasting a URL still works */ })},[])
- const verify=async(directory:string,slug:string|null)=>{
+ // Each check carries a sequence number so a slow earlier answer can never overwrite a newer one; typing is debounced.
+ const sequence=useRef(0),debounce=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+ useEffect(()=>()=>{sequence.current++;clearTimeout(debounce.current)},[])
+ const verify=async(directory:string,slug:string|null,delay=0)=>{
+  const mine=++sequence.current;clearTimeout(debounce.current)
   if(!slug){setCheck({state:'idle',message:''});return}
   setCheck({state:'checking',message:''})
-  try{const r:any=await command('orch.workspace.validate',{directory,repo_url:`https://github.com/${slug}`});setCheck({state:'ok',message:'',label:r.directory_label})}catch(e){setCheck({state:'error',message:readable(e)})}
+  if(delay)await new Promise<void>(resolve=>{debounce.current=setTimeout(resolve,delay)})
+  if(mine!==sequence.current)return
+  try{const r:any=await command('orch.workspace.validate',{directory,repo_url:`https://github.com/${slug}`});if(mine===sequence.current)setCheck({state:'ok',message:'',label:r.directory_label})}catch(e){if(mine===sequence.current)setCheck({state:'error',message:readable(e)})}
  }
  const pick=async()=>{try{const chosen=await api?.personal?.chooseWorkspaceDirectory?.();if(!chosen)return;setDir(chosen);if(!name)setName(chosen.split('/').filter(Boolean).pop()??'');void verify(chosen,repo)}catch(e){setCheck({state:'error',message:readable(e)})}}
- const choose=(slug:string)=>{setRepoText(slug);setQuery('');if(dir)void verify(dir,slug)}
- const typed=(value:string)=>{setRepoText(value);if(dir)void verify(dir,parseRepo(value))}
+ const recheck=(slug:string|null,delay=0)=>{if(dir)void verify(dir,slug,delay);else if(workspace&&slug!==initialRepo){sequence.current++;setCheck({state:'error',message:t('更换仓库后请重新选择本地目录')})}else if(workspace)setCheck({state:'ok',message:'',label:workspace.directory_label})}
+ const choose=(slug:string)=>{setRepoText(slug);setQuery('');recheck(slug)}
+ const typed=(value:string)=>{setRepoText(value);recheck(parseRepo(value),400)}
  const matches=useMemo(()=>{const q=query.trim().toLowerCase();return repos.filter(r=>!q||r.full_name.toLowerCase().includes(q)).slice(0,6)},[repos,query])
  const missing=[!repo&&t('Git 仓库'),!(dir||workspace)&&t('本地目录'),!backend&&t('编码智能体')].filter(Boolean) as string[]
  const valid=missing.length===0&&check.state==='ok'&&Boolean(name.trim())&&!locked

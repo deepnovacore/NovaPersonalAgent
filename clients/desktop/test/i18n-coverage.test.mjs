@@ -11,11 +11,12 @@ import {TASK_PHASE_LABEL,WAITING_LABEL} from '../src/renderer/tasks-page.mjs'
 import {BUILD_REASONS,BUILD_STATUS_LABELS} from '../src/renderer/workbench-agent.mjs'
 import {TIMELINE_LABELS,TIMELINE_STATUS_LABELS} from '../src/renderer/timeline-view.mjs'
 import {BUILD_STEP_COMPUTER_LABELS,BUILD_STEP_STATUS_LABELS} from '../src/renderer/build-steps.mjs'
+import {TASK_ERRORS} from '../src/renderer/task-banner.mjs'
 
 const RENDERER=new URL('../src/renderer/',import.meta.url)
 const HAN=/\p{Script=Han}/u
-// `t('中文原文')` / `t("中文原文")` with escaped quotes unescaped, as the sources store them.
-const CALL=/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*(?:[,)])/g
+// `t('中文原文')` / `t("中文原文")` (and `message(...)`, translated when shown) with escaped quotes unescaped, as the sources store them.
+const CALL=/\b(?:t|message)\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*(?:[,)])/g
 const unescape=value=>value.replace(/\\(['"\\])/g,'$1')
 
 async function rendererMessages(){
@@ -39,7 +40,7 @@ async function rendererMessages(){
 const dynamicTables={
  HOST_REFUSALS,COMPOSER_APPROVAL_CAPTIONS,COMPOSER_MODE_CAPTIONS,TASK_PHASE_LABEL,WAITING_LABEL,
  BUILD_REASONS,BUILD_STATUS_LABELS,TIMELINE_LABELS,TIMELINE_STATUS_LABELS,
- BUILD_STEP_STATUS_LABELS,BUILD_STEP_COMPUTER_LABELS,
+ BUILD_STEP_STATUS_LABELS,BUILD_STEP_COMPUTER_LABELS,TASK_ERRORS,
 }
 
 test('every source-language key used by t() in renderer modules has an English translation',async context=>{

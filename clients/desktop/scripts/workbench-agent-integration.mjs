@@ -89,11 +89,15 @@ const openBuild=async id=>{
  await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
 }
 const choose=async value=>{
- // One button per mode, in MODES order.
- const option=`document.querySelectorAll('.composer-mode .composer-mode-option')[${['chat','plan','build','delegate'].indexOf(value)}]`
- await until(()=>evaluate(`(()=>{const group=document.querySelector('.composer-mode'),button=${option};return !!button&&!button.disabled&&group.getAttribute('aria-busy')!=='true'})()`),Boolean,'mode ready')
- await evaluate(`${option}.click()`)
- await until(()=>evaluate(`document.querySelector('.composer-mode').dataset.mode`),mode=>mode===value,'mode '+value)
+ // The mode picker is a <ChoiceMenu>: one trigger button; its menu (role=menu) lists one menuitemradio per mode, in MODES order.
+ const index=['chat','plan','build','delegate'].indexOf(value),trigger=`document.querySelector('button.composer-mode')`
+ await until(()=>evaluate(`(()=>{const button=${trigger};return !!button&&!button.disabled&&button.getAttribute('aria-busy')!=='true'})()`),Boolean,'mode ready')
+ if(await evaluate(`${trigger}.dataset.mode`)!==value){
+  if(await evaluate(`${trigger}.getAttribute('aria-expanded')!=='true'`))await evaluate(`${trigger}.click()`)
+  await until(()=>evaluate(`Boolean(document.querySelectorAll('.nv-menu [role="menuitemradio"]')[${index}])`),Boolean,'mode menu')
+  await evaluate(`document.querySelectorAll('.nv-menu [role="menuitemradio"]')[${index}].click()`)
+ }
+ await until(()=>evaluate(`${trigger}.dataset.mode`),mode=>mode===value,'mode '+value)
 }
 
 const approval=async name=>{
@@ -147,9 +151,9 @@ try{
  // Shift+Tab changes the draft mode and preserves the published plan without starting a Build.
  const modeKey=()=>evaluate(`(()=>{const draft=document.querySelector('[aria-label="消息草稿"]');draft.focus();const event=new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true});draft.dispatchEvent(event);return event.defaultPrevented})()`)
  assert.equal(await modeKey(),true)
- await until(()=>evaluate(`document.querySelector('.composer-mode').dataset.mode`),value=>value==='build','Shift+Tab Build mode')
+ await until(()=>evaluate(`document.querySelector('button.composer-mode').dataset.mode`),value=>value==='build','Shift+Tab Build mode')
  assert.equal((await state()).items[0].plan.version,2);assert.equal((await state()).items.some(item=>item.kind==='build'),false)
- await choose('plan');await until(()=>evaluate(`document.querySelector('.composer-mode').dataset.mode`),value=>value==='plan','Plan mode restored')
+ await choose('plan');await until(()=>evaluate(`document.querySelector('button.composer-mode').dataset.mode`),value=>value==='plan','Plan mode restored')
  await click('查看计划')
  const workspace='.workbench-plan .workspace-folder'
  await until(()=>evaluate(`!document.querySelector(${JSON.stringify(workspace)})?.disabled && Boolean(document.querySelector(${JSON.stringify(workspace+' option[value=folder]')}))`),Boolean,'choose local workspace')

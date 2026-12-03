@@ -1,3 +1,4 @@
+import {SpaceLogs} from '../personal-agent/space-logs.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
@@ -309,6 +310,8 @@ export class RealtimeAssembly {
   readonly tools: CompiledTools
 
   readonly #sharedPersonal: boolean
+  readonly #spaceDirectory: string | undefined
+  #spaceLogs: SpaceLogs | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -382,6 +385,8 @@ export class RealtimeAssembly {
     readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
     readonly backgroundAllowed?: (work: BackgroundWork) => boolean
+    /** 14: the Space directory whose binding the conversation and settings logs ride on. */
+    readonly spaceDirectory?: string
     readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
     readonly onUsage?:UsageReporter
@@ -406,6 +411,7 @@ export class RealtimeAssembly {
     this.#idFactory = input.idFactory
     this.#unbindSuggestionSelected = input.unbindSuggestionSelected
     this.#sharedPersonal = input.sharedPersonal !== undefined
+    this.#spaceDirectory = input.spaceDirectory
     this.#spaceHostConfigPath=input.spaceHostConfigPath??process.env.NOVA_SPACE_HOST_CONFIG
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
@@ -583,6 +589,10 @@ export class RealtimeAssembly {
       await this.core.start()
       if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
+        this.#spaceLogs.start()
+      }
     } catch (error) {
       if (this.#state === 'starting') {
         await this.#closePersonalMemory()
@@ -644,6 +654,7 @@ export class RealtimeAssembly {
 
     this.#unsubscribePersonalEvents()
     this.#unbindPersonalModelContext()
+    this.#spaceLogs?.stop()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     this.#unbindSuggestionSelected?.()
 
@@ -801,6 +812,7 @@ export class RealtimeAssembly {
 
   async #closePersonalMemory(): Promise<CleanupResult> {
     if (this.#sharedPersonal) return {kind: 'resolved'}
+    this.#spaceLogs?.stop()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     const personalMemory = this.#personalMemory
     if (personalMemory === undefined) return {kind: 'resolved'}
@@ -1569,6 +1581,7 @@ export function composeRealtime(
   return buildRealtimeAssembly({
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
     ...(localLedger ? {backgroundAllowed} : {}),
+    ...(localLedger && spaceDirectory !== null ? {spaceDirectory} : {}),
     core,
     provider,
     ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),

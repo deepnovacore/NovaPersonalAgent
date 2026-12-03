@@ -34,6 +34,8 @@ export interface AppliedRecord {state: ChainState; record: ChainRecord; hash: st
 
 export const RECOVERY = 'recovery';
 export const MAX_CHAIN_DEVICES = 16;
+/** Every device reads the whole chain each round: adds and removes cannot grow it without bound. */
+export const MAX_CHAIN_RECORDS = 1024;
 const KINDS: readonly ChainKind[] = ['genesis', 'add', 'remove', 'recover', 'rekey'];
 
 const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('base64url');
@@ -127,7 +129,7 @@ export function decodeChainRecord(jws: string): {record: ChainRecord; hash: stri
  * Checks one record against the chain so far and returns the new state. Throws chain_conflict when the record
  * does not extend the current head, so the writer re-reads the chain and decides again.
  */
-export function applyChainRecord(state: ChainState | null, jws: string, maxDevices = MAX_CHAIN_DEVICES): AppliedRecord {
+export function applyChainRecord(state: ChainState | null, jws: string, maxDevices = MAX_CHAIN_DEVICES, maxRecords = MAX_CHAIN_RECORDS): AppliedRecord {
   const {record, hash} = decodeChainRecord(jws);
   if (state === null) {
     if (record.kind !== 'genesis' || record.index !== 0 || record.space !== '' || record.prev !== '') fail();
@@ -158,6 +160,7 @@ export function applyChainRecord(state: ChainState | null, jws: string, maxDevic
   }
   if (record.space !== state.space) fail('space_mismatch');
   if (record.index !== state.length || record.prev !== state.head) fail('chain_conflict');
+  if (state.length >= maxRecords) fail('chain_capacity');
   if (record.kind === 'genesis') fail();
   if (record.kind === 'recover') {
     if (record.signer !== RECOVERY) fail();
@@ -206,8 +209,8 @@ export function applyChainRecord(state: ChainState | null, jws: string, maxDevic
 }
 
 /** Rebuilds the state from the full chain. */
-export function replayChain(records: readonly string[], maxDevices = MAX_CHAIN_DEVICES): ChainState | null {
+export function replayChain(records: readonly string[], maxDevices = MAX_CHAIN_DEVICES, maxRecords = MAX_CHAIN_RECORDS): ChainState | null {
   let state: ChainState | null = null;
-  for (const jws of records) state = applyChainRecord(state, jws, maxDevices).state;
+  for (const jws of records) state = applyChainRecord(state, jws, maxDevices, maxRecords).state;
   return state;
 }

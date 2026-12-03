@@ -14,6 +14,7 @@ import '../experience/experience_code_dialog.dart';
 import 'dart:async';
 import 'dart:io' show Directory;
 import '../ui/join_space_page.dart' as join_page;
+import '../sync/space_sync.dart' show SpaceSync, KeychainBindingStore;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -533,6 +534,12 @@ class _SpaceUpgradeGuideState extends State<SpaceUpgradeGuide> {
   );
 }
 
+/// How many devices share a Space; null when it is local only. Tests
+/// replace it to avoid the keychain.
+@visibleForTesting
+Future<int?> Function(String spaceId) spaceDeviceCount = (id) =>
+    SpaceSync.memberCount(id, const KeychainBindingStore());
+
 class _SpaceChooser extends StatefulWidget {
   const _SpaceChooser({
     required this.catalog,
@@ -556,10 +563,26 @@ class _SpaceChooserState extends State<_SpaceChooser> {
       WidgetsBinding.instance.platformDispatcher.locale.languageCode;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
+  final Map<String, int> _devices = {};
+
   @override
   void initState() {
     super.initState();
     unawaited(_loadLanguage());
+    unawaited(_loadDeviceCounts());
+  }
+
+  Future<void> _loadDeviceCounts() async {
+    for (final space in catalog.spaces) {
+      try {
+        final count = await spaceDeviceCount(space.id);
+        if (count != null && mounted) {
+          setState(() => _devices[space.id] = count);
+        }
+      } catch (_) {
+        // Unreadable binding: show no count.
+      }
+    }
   }
 
   Future<void> _loadLanguage() async {
@@ -650,11 +673,18 @@ class _SpaceChooserState extends State<_SpaceChooser> {
                 NovaTile(
                   surface: Nova.sheetCell,
                   title: space.name,
-                  subtitle: Text(
-                    space.mode == SpaceMode.client
-                        ? t('需要重新加入', 'Needs to join again')
-                        : t('在此设备运行', 'Runs on this device'),
-                  ),
+                  subtitle: space.mode == SpaceMode.client
+                      ? Text(t('需要重新加入', 'Needs to join again'))
+                      : _devices[space.id] == null
+                      ? null
+                      : Text(
+                          t(
+                            '${_devices[space.id]} 台设备',
+                            _devices[space.id] == 1
+                                ? '1 device'
+                                : '${_devices[space.id]} devices',
+                          ),
+                        ),
                   leading: NovaIconTile(
                     LucideIcons.smartphone,
                     color: Nova.accent,

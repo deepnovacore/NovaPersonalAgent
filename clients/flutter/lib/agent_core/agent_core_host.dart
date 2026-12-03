@@ -278,6 +278,12 @@ class AgentCoreHost extends ChangeNotifier {
   String draft = '';
   String reasoning = '';
   String pendingUserText = '';
+
+  /// The model the running turn was routed to, once decided; null between
+  /// turns and before. Whatever reads the person's words on the side (a
+  /// tag, say) goes by this, not by the settings read again, so a switch
+  /// to on-device made meanwhile cannot send them out.
+  ModelConfiguration? turnModel;
   String? _error;
   String? get error => _error;
   String? errorConversationId;
@@ -322,6 +328,9 @@ class AgentCoreHost extends ChangeNotifier {
     final store = ConversationStore(
       FileLifePersistence(
         File('${directory.path}/local-conversations-v1.json'),
+      ),
+      files: DirectoryConversationFiles(
+        Directory('${directory.path}/conversations'),
       ),
     );
     await store.open();
@@ -540,6 +549,7 @@ class AgentCoreHost extends ChangeNotifier {
     var memoryListening = false;
     busy = true;
     pendingUserText = text.trim();
+    turnModel = null;
     activeConversationId = conversationId;
     turnStartedAt = DateTime.now();
     receivedToolCharacters = 0;
@@ -621,6 +631,10 @@ class AgentCoreHost extends ChangeNotifier {
         throw const AgentFailure('experience_request_too_large');
       }
       if (_cancelRequested || _disposed) throw const AgentFailure('cancelled');
+      // Published only for a turn that goes ahead: a cancelled one is never
+      // read on the side.
+      turnModel = config;
+      _changed();
       if (!textOnly) background = backgroundExecution;
       if (!noTools) {
         memoryStore?.addForgetListener(fenceMemory);
@@ -1324,6 +1338,7 @@ class AgentCoreHost extends ChangeNotifier {
       _active = null;
       busy = false;
       pendingUserText = '';
+      turnModel = null;
       activeConversationId = null;
       activeTool = null;
       activeToolArguments = '';
@@ -1387,11 +1402,17 @@ extension on AgentCoreHost {
 }
 
 /// Tools that could carry personal context off the phone, withdrawn for the
-/// rest of a turn after a personal read: web lookups and the browser, and
-/// remote MCP servers and the user's own accounts, which take free text.
+/// rest of a turn after a personal read: web lookups and the browser, Apple
+/// Maps and Apple Music catalogue searches (their free text goes to Apple),
+/// and remote MCP servers and the user's own accounts, which take free text.
+/// `maps_open` stays: it is confirmed on screen before anything leaves.
 bool _fencedTool(String name) =>
     name == 'web_search' ||
     name == 'web_fetch' ||
+    name == 'maps_search' ||
+    name == 'maps_geocode' ||
+    name == 'maps_directions' ||
+    name == 'music_catalog_search' ||
     name.startsWith('browser_') ||
     name.startsWith('mcp_') ||
     name.startsWith('github_') ||

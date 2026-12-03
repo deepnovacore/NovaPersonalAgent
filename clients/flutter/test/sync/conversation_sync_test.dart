@@ -1,0 +1,517 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/conversation_sync.dart';
+import 'package:nova_mobile/sync/op_log.dart';
+import 'package:nova_mobile/sync/settings_sync.dart';
+
+import '../support/sync_fake_hub.dart';
+
+// 14-conversation-sync-spec.md on the in-process hub.
+
+class _Memory implements LifePersistence {
+  String? value;
+  @override
+  Future<String?> read() async => value;
+  @override
+  Future<void> write(String data) async => value = data;
+}
+
+class _Settings implements SettingsBinding {
+  final values = <String, Object?>{};
+  bool failNext = false;
+  @override
+  Map<String, Object?> read() => Map.of(values);
+  @override
+  Future<void> write(Map<String, Object?> next) async {
+    if (failNext) {
+      failNext = false;
+      throw StateError('disk full');
+    }
+    values.addAll(next);
+  }
+}
+
+final _settingsHubs = <FakeHub, FakeHub>{};
+
+class _Device {
+  _Device(this.name, this.hub, this.keys, {this.maxEntryBytes = 64 * 1024});
+  final String name;
+  final FakeHub hub;
+  final Keyring keys;
+  final int maxEntryBytes;
+  final store = ConversationStore(_Memory());
+  final settings = _Settings();
+  late final FakeHub settingsHub = _settingsHubs.putIfAbsent(
+    hub,
+    () => FakeHub(hub.space),
+  );
+  late final OpLog log, settingsLog;
+  Map<String, dynamic>? file;
+
+  Future<_Device> open({bool owner = false}) async {
+    await store.open();
+    await store.ensureMain();
+    final identity = FakeIdentity(name, keys);
+    final options = OpLogOptions(
+      identity: identity,
+      save: (f) => file = jsonDecode(jsonEncode(f)) as Map<String, dynamic>,
+      maxEntryBytes: maxEntryBytes,
+      owner: owner,
+    );
+    log = OpLog.open(
+      name: 'conversations',
+      space: hub.space,
+      model: ConversationSyncModel(store, opBudget: options.opBudget),
+      options: options,
+    );
+    settingsLog = OpLog.open(
+      name: 'settings',
+      space: hub.space,
+      model: SettingsSyncModel(
+        settings,
+        device: name,
+        self: DeviceInfo(name: '$name phone', model: 'iPhone'),
+      ),
+      options: options,
+    );
+    return this;
+  }
+
+  Future<void> round() async {
+    await log.sync(hub.as(name));
+    await settingsLog.sync(settingsHub.as(name));
+  }
+
+  List<String> texts([String id = ConversationStore.mainId]) => [
+    for (final m in store.conversation(id)['messages'] as List)
+      '${m['role']}:${m['content']}',
+  ];
+}
+
+Future<(FakeHub, _Device, _Device)> _pair({int max = 64 * 1024}) async {
+  final hub = FakeHub('space-1', maxEntryBytes: max);
+  final keys = Keyring();
+  final a = await _Device('a', hub, keys, maxEntryBytes: max).open(owner: true);
+  final b = await _Device('b', hub, keys, maxEntryBytes: max).open();
+  return (hub, a, b);
+}
+
+void main() {
+  test(
+    'messages get ids and the store splits into one file per conversation',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('nova-conv-');
+      final index = File('${dir.path}/local-conversations-v1.json');
+      index.writeAsStringSync(
+        jsonEncode({
+          'schema_version': 1,
+          'conversations': [
+            {
+              'id': 'chat:main',
+              'backend': 'local',
+              'messages': [
+                {
+                  'role': 'user',
+                  'content': 'hi',
+                  'time': '2026-01-01T00:00:00Z',
+                },
+                {
+                  'role': 'assistant',
+                  'content': 'hello',
+                  'time': '2026-01-01T00:00:01Z',
+                },
+              ],
+            },
+            {'id': 'task-1', 'backend': 'local', 'messages': <dynamic>[]},
+          ],
+        }),
+      );
+      // A file outside the index: a write that never committed.
+      final files = DirectoryConversationFiles(Directory('${dir.path}/c'));
+      await files.write(
+        'ghost',
+        '{"id":"ghost","backend":"local","messages":[]}',
+      );
+
+      ConversationStore open() =>
+          ConversationStore(FileLifePersistence(index), files: files);
+      final store = open();
+      await store.open();
+      final ids = [
+        for (final m in store.conversation('chat:main')['messages'] as List)
+          m['id'] as String,
+      ];
+      expect(ids, hasLength(2));
+      expect(ids.toSet(), hasLength(2));
+      expect(ids.first, matches(RegExp(r'^[A-Za-z0-9_-]+:1$')));
+      final saved = jsonDecode(index.readAsStringSync()) as Map;
+      expect(saved['schema_version'], 2);
+      expect(saved['order'], ['chat:main', 'task-1']);
+      expect(saved.containsKey('conversations'), isFalse);
+      expect((await files.readAll()).keys.toSet(), {'chat:main', 'task-1'});
+
+      // Only the conversation that changed is written again.
+      final before = File(
+        '${dir.path}/c/${base64Url.encode(utf8.encode('task-1')).replaceAll('=', '')}.json',
+      ).lastModifiedSync();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await store.append('chat:main', {'role': 'user', 'content': 'again'});
+      final after = File(
+        '${dir.path}/c/${base64Url.encode(utf8.encode('task-1')).replaceAll('=', '')}.json',
+      ).lastModifiedSync();
+      expect(after, before);
+
+      final reopened = open();
+      await reopened.open();
+      expect(
+        [
+          for (final m
+              in reopened.conversation('chat:main')['messages'] as List)
+            m['id'],
+        ],
+        [...ids, isA<String>()],
+      );
+      expect(
+        (reopened.conversation('chat:main')['messages'] as List).last['id'],
+        endsWith(':3'),
+      );
+      expect(reopened.conversations.map((r) => r['id']), [
+        'chat:main',
+        'task-1',
+      ]);
+
+      await reopened.syncEdit(
+        (rows) => rows.removeWhere((r) => r['id'] == 'task-1'),
+      );
+      expect((await files.readAll()).keys, ['chat:main']);
+    },
+  );
+
+  test('talked on one device, the other remembers, and back', () async {
+    final (_, a, b) = await _pair();
+    final topic = await a.store.create();
+    await a.store.setAutoTitle(topic, 'Trip');
+    await a.store.append(topic, {'role': 'user', 'content': 'book Kyoto'});
+    await a.store.append(topic, {'role': 'assistant', 'content': 'done'});
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'my cat is Mochi',
+    });
+    await a.round();
+    await b.round();
+    expect(b.texts(topic), ['user:book Kyoto', 'assistant:done']);
+    expect(b.store.conversation(topic)['title'], 'Trip');
+    expect(b.texts(), ['user:my cat is Mochi']);
+
+    await b.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': 'Mochi is a nice name',
+    });
+    await b.round();
+    await a.round();
+    expect(a.texts(), [
+      'user:my cat is Mochi',
+      'assistant:Mochi is a nice name',
+    ]);
+    // Nothing echoes back.
+    await a.round();
+    await b.round();
+    expect(b.texts(), a.texts());
+    expect(a.log.hasUnsent || b.log.hasUnsent, isFalse);
+  });
+
+  test('two devices speaking in one session are ordered by the hub', () async {
+    final (hub, a, b) = await _pair();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'a1',
+    });
+    await b.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'b1',
+    });
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'a2',
+    });
+    await b.round(); // b1 reaches the hub first
+    await a.round(); // a1, a2 after it; a sees b1 before its own
+    await b.round();
+    expect(a.texts(), ['user:b1', 'user:a1', 'user:a2']);
+    expect(b.texts(), a.texts());
+
+    // Interleaved rounds: still identical, and equal to hub order.
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'a3',
+    });
+    await b.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'b2',
+    });
+    await a.round();
+    await b.round();
+    await a.round();
+    expect(a.texts(), b.texts());
+    expect(a.texts().last, 'user:b2');
+    expect(hub.history, hasLength(greaterThanOrEqualTo(4)));
+  });
+
+  test(
+    'tool results stay next to their call when another device speaks',
+    () async {
+      final (_, a, b) = await _pair();
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'assistant',
+        'content': '',
+        'tool_calls': [
+          {
+            'id': 'call-1',
+            'type': 'function',
+            'function': {'name': 'weather', 'arguments': '{}'},
+          },
+        ],
+      });
+      await a.round();
+      await b.round();
+      await b.store.append(ConversationStore.mainId, {
+        'role': 'user',
+        'content': 'hey',
+      });
+      await b.round();
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'tool',
+        'tool_call_id': 'call-1',
+        'content': 'x' * 20000,
+      });
+      await a.round();
+      await b.round();
+      await a.round();
+      expect(a.texts().map((t) => t.split(':').first), [
+        'assistant',
+        'tool',
+        'user',
+      ]);
+      expect(
+        b.texts(),
+        a.texts().map((t) => t.length > 100 ? t.substring(0, 5 + 16000) : t),
+      );
+      final tool =
+          (b.store.conversation(ConversationStore.mainId)['messages']
+              as List)[1];
+      expect(tool['content'], hasLength(16000));
+      expect(tool['tool_call_id'], 'call-1');
+    },
+  );
+
+  test('a long message crosses several records', () async {
+    final (_, a, b) = await _pair(max: 4096);
+    final text = List.generate(3000, (i) => '字$i').join();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': text,
+    });
+    await a.round();
+    await b.round();
+    expect(b.texts(), ['user:$text']);
+  });
+
+  test(
+    'marks, removals and deletes reach the other device; deleted text leaves the hub',
+    () async {
+      final (hub, a, b) = await _pair();
+      final topic = await a.store.create();
+      await a.store.append(topic, {'role': 'user', 'content': 'secret plan'});
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'user',
+        'content': 'q',
+      });
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'assistant',
+        'content': 'r',
+      });
+      await a.round();
+      await b.round();
+      final reply =
+          (b.store.conversation(ConversationStore.mainId)['messages'] as List)
+              .last;
+      await b.store.setFeedback(
+        ConversationStore.mainId,
+        reply['time'] as String,
+        'like',
+      );
+      await b.round();
+      await a.round();
+      expect(
+        (a.store.conversation(ConversationStore.mainId)['messages'] as List)
+            .last['feedback'],
+        'like',
+      );
+
+      await a.store.truncateForRegeneration(
+        ConversationStore.mainId,
+        (a.store.conversation(ConversationStore.mainId)['messages'] as List)
+                .last['time']
+            as String,
+      );
+      await a.store.syncEdit(
+        (rows) => rows.removeWhere((r) => r['id'] == topic),
+      );
+      await a.round();
+      await b.round();
+      expect(b.texts(), isEmpty);
+      expect(b.store.conversations.any((r) => r['id'] == topic), isFalse);
+      // A compacted the log: the deleted text is gone from the hub.
+      expect(hub.snapshot, isNotNull);
+      expect(hub.plaintext(), isNot(contains('secret plan')));
+
+      // A device joining later starts from the snapshot.
+      final c = await _Device('c', hub, a.keys).open();
+      await c.round();
+      expect(c.store.conversations.any((r) => r['id'] == topic), isFalse);
+      expect(c.texts(), isEmpty);
+      await b.store.append(ConversationStore.mainId, {
+        'role': 'user',
+        'content': 'after',
+      });
+      await b.round();
+      await c.round();
+      expect(c.texts(), ['user:after']);
+    },
+  );
+
+  test('a joining device merges its own history after the Space\'s', () async {
+    final (hub, a, _) = await _pair();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'old',
+    });
+    await a.round();
+    final c = _Device('c', hub, a.keys);
+    await c.store.open();
+    await c.store.ensureMain();
+    await c.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'mine',
+    });
+    await c.open();
+    await c.round();
+    await a.round();
+    expect(c.texts(), ['user:old', 'user:mine']);
+    expect(a.texts(), c.texts());
+  });
+
+  test(
+    'settings: the later write in hub order wins; device-local keys never sync',
+    () async {
+      final (_, a, b) = await _pair();
+      a.settings.values['user_name'] = '小雨';
+      a.settings.values['theme'] = 'dark';
+      await a.round();
+      await b.round();
+      expect(b.settings.values['user_name'], '小雨');
+      expect(b.settings.values.containsKey('theme'), isFalse);
+
+      b.settings.values['user_name'] = '雨';
+      a.settings.values['user_name'] = 'Yu';
+      await b.round();
+      await a.round();
+      await b.round();
+      expect(a.settings.values['user_name'], 'Yu');
+      expect(b.settings.values['user_name'], 'Yu');
+    },
+  );
+
+  test('device names and the background owner travel in settings', () async {
+    final (_, a, b) = await _pair();
+    a.settings.values[backgroundOwnerKey] = 'b';
+    // A cannot write B's entry.
+    a.settings.values['device.b'] = {'name': 'fake', 'model': 'x'};
+    await a.round();
+    await b.round();
+    await a.round();
+    final model = b.settingsLog.model as SettingsSyncModel;
+    expect(model.backgroundOwner, 'b');
+    expect(model.deviceNames['a']!.name, 'a phone');
+    expect(model.deviceNames['b']!.name, 'b phone');
+    expect(
+      (a.settingsLog.model as SettingsSyncModel).deviceNames['b']!.name,
+      'b phone',
+    );
+  });
+
+  test('a failed apply is read again on the next round', () async {
+    final (_, a, b) = await _pair();
+    a.settings.values['user_name'] = 'Yu';
+    await a.round();
+    b.settings.failNext = true;
+    await expectLater(b.round(), throwsStateError);
+    expect(b.settings.values.containsKey('user_name'), isFalse);
+    await b.round();
+    expect(b.settings.values['user_name'], 'Yu');
+  });
+
+  test('a joining device takes the Space settings over its defaults', () async {
+    final (hub, a, _) = await _pair();
+    a.settings.values['user_name'] = 'Yu';
+    await a.round();
+    final c = _Device('c', hub, a.keys);
+    c.settings.values['user_name'] = 'default';
+    c.settings.values['persona'] = 'calm';
+    await c.open();
+    await c.round();
+    await a.round();
+    expect(c.settings.values['user_name'], 'Yu');
+    expect(a.settings.values['user_name'], 'Yu');
+    // A key the Space did not have yet comes from the new device.
+    expect(a.settings.values['persona'], 'calm');
+  });
+
+  test('an orphan mark neither creates nor deletes a conversation', () async {
+    final (_, _, b) = await _pair();
+    await b.round();
+    final model = b.log.model;
+    await model.apply([
+      (
+        op: {
+          'type': 'message.mark',
+          'session': 'ghost',
+          'message': 'x:1',
+          'set': {'removed': true},
+          'n': 1,
+          'at': '2026-12-03T00:00:00Z',
+        },
+        from: 'a',
+        own: false,
+      ),
+    ]);
+    expect(b.store.conversations.any((r) => r['id'] == 'ghost'), isFalse);
+    expect(
+      (await model.changes()).where((op) => op['type'] == 'session.delete'),
+      isEmpty,
+    );
+  });
+
+  test('an edit past one record is split and arrives whole', () async {
+    final (_, a, b) = await _pair(max: 4096);
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': 'short',
+    });
+    await a.round();
+    await b.round();
+    final text = List.generate(3000, (i) => '字$i').join();
+    await a.store.syncEdit((rows) {
+      final main = rows.firstWhere((r) => r['id'] == ConversationStore.mainId);
+      (main['messages'] as List).last['content'] = text;
+    });
+    await a.round();
+    await b.round();
+    expect(b.texts(), ['assistant:$text']);
+    expect(a.texts(), ['assistant:$text']);
+  });
+}

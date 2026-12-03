@@ -102,8 +102,10 @@ test('a multipart snapshot replaces the previous one whole and each part stays w
     assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(2, ['ZGRk']), 1), 'ok');
     assert.deepEqual(f.store.getSnapshot(desktop, 'ledger')?.parts, ['ZGRk']);
     assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, ['YWFh'.repeat(31)]), 1), /message_too_large/);
-    const many = Array.from({length: 51}, () => 'YWFh');
-    assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, many), 1), /message_too_large/);
+    assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, ['YWFh'.repeat(26), 'YWFh'.repeat(26)]), 1), /message_too_large/);
+    // Many tiny parts are refused by count before any of them is decoded.
+    const many = Array.from({length: 9}, () => 'YWFh');
+    assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, many), 1), /invalid_log_snapshot/);
     assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, []), 1), /invalid_log_snapshot/);
     assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, ['not base64!']), 1), /invalid_encoding/);
     assert.deepEqual(f.store.getSnapshot(desktop, 'ledger')?.parts, ['ZGRk']);
@@ -128,6 +130,35 @@ test('quota: within the grace a write is accepted with overQuota, past it capaci
     assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(2), 2), 'ok');
     assert.equal(f.store.status(phone, 'ledger').overQuota, false);
     assert.equal(f.store.append(phone, 'ledger', entry(4, phone, big)).status, 'ok');
+  } finally {
+    f.close();
+  }
+});
+
+test('snapshot writes are rate limited per Space, even rewriting the same seq', () => {
+  const f = setup({snapshotsPerMinute: 2});
+  try {
+    f.store.append(phone, 'ledger', entry(1));
+    assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(1), 0), 'ok');
+    assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(1), 0), 'ok');
+    assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(1), 0), /rate_limited/);
+    assert.equal(f.store.putSnapshot(other, 'ledger', snapshot(0, undefined, other), 0), 'ok');
+    f.tick(60_000);
+    assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(1), 1), 'ok');
+  } finally {
+    f.close();
+  }
+});
+
+test('a snapshot that grows a Space past quota and grace is refused; one that frees space is taken', () => {
+  const big = 'YWFh'.repeat(20);
+  const size = JSON.stringify(entry(1, phone, big)).length;
+  const f = setup({quotaBytes: size * 2, graceBytes: 1});
+  try {
+    f.store.append(phone, 'ledger', entry(1, phone, big));
+    f.store.append(phone, 'ledger', entry(2, phone, big));
+    assert.throws(() => f.store.putSnapshot(desktop, 'ledger', snapshot(2, [big]), 0), /capacity_exceeded/);
+    assert.equal(f.store.putSnapshot(desktop, 'ledger', snapshot(2, [big]), 2), 'ok');
   } finally {
     f.close();
   }

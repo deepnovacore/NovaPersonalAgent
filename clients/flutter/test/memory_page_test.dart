@@ -87,6 +87,59 @@ void main() {
     await store.close();
   });
 
+  testWidgets('at the limit, adding right after forgetting is not refused', (
+    tester,
+  ) async {
+    await open();
+    for (var i = 0; i < LocalMemoryStore.explicitLimit; i++) {
+      await store.addManual('第 $i 件事');
+    }
+    await pump(tester);
+    await tester.drag(find.text('第 199 件事'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('memory.add')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '新的一件事');
+    await tester.tap(find.text('保存').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('记忆已经满了'), findsNothing);
+    expect(store.active.map((e) => e.text), contains('新的一件事'));
+    expect(store.active, hasLength(LocalMemoryStore.explicitLimit));
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('leaving inside the undo window counts the forget at once', (
+    tester,
+  ) async {
+    await open();
+    await store.addManual('住在杭州');
+    await store.addManual('喜欢晨跑');
+    int? countAfter;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              await openMemoryPage(context, store: store, language: 'zh');
+              countAfter = store.active.length;
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('喜欢晨跑'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(countAfter, 1);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
   test('markdown export groups preferences before facts', () async {
     await open();
     final fact = await store.addManual('住在杭州');

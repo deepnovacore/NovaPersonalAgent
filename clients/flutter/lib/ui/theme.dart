@@ -162,8 +162,10 @@ enum NovaTint {
 /// clears 3:1 against its own 12% (light) / 18% (dark) well, see
 /// [NovaIconTile].
 abstract final class NovaHue {
-  /// Models, keys, connectors, skills and abilities.
-  static Color get models => Nova.accent;
+  /// Models, keys, connectors, skills and abilities. Nova blue, fixed: the
+  /// accent the person picks must not move it onto another group's hue.
+  static Color get models =>
+      Nova._p(NovaTint.nova.accent, NovaTint.nova.darkAccent);
 
   /// Conversation, the diary, calls and what Nova knows of you.
   static Color get conversation => Nova.voice;

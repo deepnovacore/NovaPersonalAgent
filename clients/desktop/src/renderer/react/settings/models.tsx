@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 
 const SECRETS: Record<string, string> = {
     DASHSCOPE_API_KEY: 'dashscopeApiKey', DEEPSEEK_API_KEY: 'deepseekApiKey', OPENAI_API_KEY: 'openaiApiKey',
@@ -40,9 +40,9 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         try {
             const result = await api.set({settingsPatch: {modelRoutes: draft.routes, hostModelRoutesVersion: draft.version}});
             onSaved?.(result);
-            if (result?.saved === true) { setDraft(null); setAutoPicked({}); onDraftState?.({ hostDirty: false, autoLanes: [] }); setNote(t('已保存，待重启')); return true; }
-            else setNote(result?.problems?.[0] ?? t('模型选择未保存，请检查配置后重试。'));
-        } catch { setNote(t('模型选择未保存，请检查配置后重试。')); }
+            if (result?.saved === true) { setDraft(null); setAutoPicked({}); onDraftState?.({ hostDirty: false, autoLanes: [] }); setNote(message('已保存，待重启')); return true; }
+            else setNote(result?.problems?.[0] ?? message('模型选择未保存，请检查配置后重试。'));
+        } catch { setNote(message('模型选择未保存，请检查配置后重试。')); }
         finally { setBusy(false); }
         return false;
     }
@@ -54,7 +54,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         if (busy) return;
         setBusy(true);
         try { const result = await api.get(); onSaved?.(result); setDraft(null); setCustom({}); setAutoPicked({}); setNote(''); }
-        catch { setNote(t('模型选择暂时无法读取，请稍后重试。')); }
+        catch { setNote(message('模型选择暂时无法读取，请稍后重试。')); }
         finally { setBusy(false); }
     }
     const catalog = view.modelCatalog, secrets = view.secretsPresent ?? {};
@@ -113,5 +113,5 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
             <input type="text" maxLength={256} data-lane-custom-model={lane.id} aria-label={t('{0}自定义模型 ID', t(lane.label))} placeholder={t('输入模型 ID')} hidden={!provider || !isCustom} disabled={readonly || busy || !provider || !isCustom} required value={model} onChange={e => { const value = e.target.value; e.target.setCustomValidity(value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) ? '' : t('输入模型 ID')); save(provider, value.trim()); }}/>
             {noted(lane.id) && <small className="model-route-autopick" role="status">{t('已按已配置的密钥选择 {0}，保存后生效', autoPicked[lane.id])}</small>}
         </div></div>;
-    })}{space && <><button type="button" disabled={readonly || busy || !draft} onClick={saveHost}>{t('保存模型选择')}</button><button type="button" disabled={busy} onClick={reloadHost}>{t('重新读取模型选择')}</button><p role="status">{note || (host.version !== host.applied_version ? t('已保存，待重启') : '')}</p></>}<p className="hint">{t('编程执行器与 ChatGPT 账号分别在「编程」「API 密钥」中配置。')}</p></div>;
+    })}{space && <><button type="button" disabled={readonly || busy || !draft} onClick={saveHost}>{t('保存模型选择')}</button><button type="button" disabled={busy} onClick={reloadHost}>{t('重新读取模型选择')}</button><p role="status">{shown(note) || (host.version !== host.applied_version ? t('已保存，待重启') : '')}</p></>}<p className="hint">{t('编程执行器与 ChatGPT 账号分别在「编程」「API 密钥」中配置。')}</p></div>;
 }

@@ -39,6 +39,19 @@ import UIKit
     min(max, Swift.max(1, (input["limit"] as? NSNumber)?.intValue ?? fallback))
   }
 
+  /// "Nothing matched" is an answer (an empty list), not a failure.
+  private static func nothingFound(_ error: Error) -> Bool {
+    let ns = error as NSError
+    switch (ns.domain, ns.code) {
+    case (MKErrorDomain, Int(MKError.Code.placemarkNotFound.rawValue)),
+         (MKErrorDomain, Int(MKError.Code.directionsNotFound.rawValue)),
+         (kCLErrorDomain, CLError.Code.geocodeFoundNoResult.rawValue),
+         (kCLErrorDomain, CLError.Code.geocodeFoundPartialResult.rawValue):
+      return true
+    default: return false
+    }
+  }
+
   private static func round(_ value: Double) -> Double { (value * 1_000_000).rounded() / 1_000_000 }
 
   private static func describe(_ item: MKMapItem) -> [String: Any] {
@@ -65,12 +78,15 @@ import UIKit
       let radius = input["radius_m"] == nil ? 5_000 : try number(input, "radius_m", 100...100_000)
       request.region = MKCoordinateRegion(center: center, latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
     }
-    let found = try await MKLocalSearch(request: request).start()
-    return ["items": found.mapItems.prefix(limit(input, default: 8, max: 20)).map(describe)]
+    let found: [MKMapItem]
+    do { found = try await MKLocalSearch(request: request).start().mapItems } catch where nothingFound(error) { found = [] }
+    return ["items": found.prefix(limit(input, default: 8, max: 20)).map(describe)]
   }
 
   private static func geocode(_ input: [String: Any]) async throws -> [String: Any] {
-    let marks = try await CLGeocoder().geocodeAddressString(try text(input, "address"))
+    let address = try text(input, "address")
+    let marks: [CLPlacemark]
+    do { marks = try await CLGeocoder().geocodeAddressString(address) } catch where nothingFound(error) { marks = [] }
     return ["items": marks.prefix(limit(input, default: 3, max: 5)).map { describe(MKMapItem(placemark: MKPlacemark(placemark: $0))) }]
   }
 
@@ -88,8 +104,9 @@ import UIKit
     request.destination = MKMapItem(placemark: MKPlacemark(coordinate: try point(input, "end_latitude", "end_longitude")))
     request.transportType = try transport(input)
     request.requestsAlternateRoutes = true
-    let reply = try await MKDirections(request: request).calculate()
-    return ["routes": reply.routes.prefix(3).map { route -> [String: Any] in
+    let routes: [MKRoute]
+    do { routes = try await MKDirections(request: request).calculate().routes } catch where nothingFound(error) { routes = [] }
+    return ["routes": routes.prefix(3).map { route -> [String: Any] in
       [
         "distance_m": Int(route.distance.rounded()),
         "duration_s": Int(route.expectedTravelTime.rounded()),

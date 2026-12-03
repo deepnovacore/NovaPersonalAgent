@@ -42,6 +42,8 @@ import WebKit
   /// The address the agent asked for last; only it, or a page of Nova's own,
   /// may open another page of Nova's own.
   private var requested: URL?
+  /// Where the agent's own `back` goes; it lets only that history move through.
+  private var returning: URL?
   private var rulesInstalled = false
   private lazy var files = WorkspaceSchemeHandler { [weak self] in self?.workspaceRoot }
   private var pending: Pending?
@@ -83,6 +85,22 @@ import WebKit
     if scheme == WorkspaceSchemeHandler.scheme { return WorkspaceSchemeHandler.guestPath(url) == nil ? nil : url }
     guard scheme == "http" || scheme == "https", !localHost(url.host, loopback: loopback) else { return nil }
     return url
+  }
+
+  /// The same address once WebKit has spelled it its way: `http://localhost:8000` is asked
+  /// for and `http://localhost:8000/` arrives. Scheme and host case, an empty path and a
+  /// default port do not count.
+  static func sameAddress(_ a: URL?, _ b: URL?) -> Bool {
+    guard let a, let b else { return false }
+    func key(_ url: URL) -> String? {
+      guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+      parts.scheme = parts.scheme?.lowercased()
+      parts.host = parts.host?.lowercased()
+      if parts.percentEncodedPath.isEmpty, parts.host != nil { parts.percentEncodedPath = "/" }
+      if (parts.scheme == "http" && parts.port == 80) || (parts.scheme == "https" && parts.port == 443) { parts.port = nil }
+      return parts.string
+    }
+    return a == b || (key(a).map { $0 == key(b) } ?? false)
   }
 
   /// A page Nova made: a workspace file, or (when allowed) a server on this device.
@@ -172,7 +190,12 @@ import WebKit
       guard web.canGoBack else { reply(result(loaded: false, error: "no_history")); return }
       // Read before the move: a page served from the cache changes the address at once.
       let from = web.url
-      begin(reply, web.goBack(), from: from)
+      // Going back is the agent's own load, like navigate: a workspace page left for a
+      // website comes back, though the website could never have linked to it. Only a
+      // history move to that address counts, never a link or a redirect to it.
+      returning = web.backForwardList.backItem?.url
+      guard let move = web.goBack() else { returning = nil; reply(result(loaded: false, error: "no_history")); return }
+      begin(reply, move, from: from)
     case "state":
       reply(["url": web.url?.absoluteString ?? "", "title": web.title ?? "", "loading": web.isLoading, "can_go_back": web.canGoBack])
     case "page":
@@ -264,7 +287,7 @@ import WebKit
   private func close() {
     finishPending(error: "closed")
     workspaceRoot = nil
-    requested = nil
+    requested = nil; returning = nil
     guard let web else { return }
     web.stopLoading()
     web.navigationDelegate = nil
@@ -363,6 +386,8 @@ import WebKit
   private func finishPending(error: String?) {
     guard let done = pending else { return }
     pending = nil
+    // An issued load that never reached a policy decision leaves no permission behind.
+    requested = nil; returning = nil
     done.reply(result(loaded: error == nil, error: error))
   }
 
@@ -445,6 +470,7 @@ import WebKit
     MainActor.assumeIsolated {
       guard webView === web else { return }
       gone = true
+      requested = nil; returning = nil
       if let done = pending { pending = nil; done.reply(Self.fail("renderer_gone")) }
     }
   }
@@ -469,9 +495,12 @@ import WebKit
         // load the agent's tool issued is allowed by address, and only into the main frame.
         let from = action.sourceFrame.request.url
         // A nil target frame is a new window, never the main frame.
-        let issued = url == requested && action.targetFrame?.isMainFrame == true
-        let ok = issued || Self.own(from, loopback: loopback)
+        let main = action.targetFrame?.isMainFrame == true
+        let issued = main && Self.sameAddress(url, requested)
+        let back = main && action.navigationType == .backForward && Self.sameAddress(url, returning)
+        let ok = issued || back || Self.own(from, loopback: loopback)
         if issued { requested = nil }
+        if back { returning = nil }
         decisionHandler(ok ? .allow : .cancel)
       } else if scheme == "http" || scheme == "https" {
         decisionHandler(Self.localHost(url?.host, loopback: false) ? .cancel : .allow)

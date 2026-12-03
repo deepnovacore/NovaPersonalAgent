@@ -22,21 +22,31 @@ class TightReply {
 /// characters: such a paragraph wraps a little earlier inside the card. Null
 /// when the reply holds anything measured differently from plain paragraphs
 /// (code, lists, tables, links, quotes): that card keeps the full [maxWidth].
+/// With [literal] the text shows as written (a plain [Text], not markdown):
+/// every character is measured, `**` and `# ` included.
 TightReply? tightReply(
   String markdown, {
   required TextStyle style,
   required TextScaler scaler,
   required double maxWidth,
+  bool literal = false,
 }) {
-  if (maxWidth <= 0 || !_plain(markdown)) return null;
+  if (maxWidth <= 0 ||
+      (literal ? markdown.trim().isEmpty : !_plain(markdown))) {
+    return null;
+  }
   final painter = TextPainter(
     textDirection: TextDirection.ltr,
     textScaler: scaler,
   );
   try {
     final widths = [
-      for (final line in _lines(markdown))
-        _paragraphWidth(painter, _span(line, style), maxWidth),
+      for (final line in literal ? _rawLines(markdown) : _lines(markdown))
+        _paragraphWidth(
+          painter,
+          literal ? TextSpan(text: line, style: style) : _span(line, style),
+          maxWidth,
+        ),
     ];
     if (widths.isEmpty) return null;
     return TightReply(widths.reduce(math.max), widths);
@@ -51,11 +61,13 @@ double? tightReplyWidth(
   required TextStyle style,
   required TextScaler scaler,
   required double maxWidth,
+  bool literal = false,
 }) => tightReply(
   markdown,
   style: style,
   scaler: scaler,
   maxWidth: maxWidth,
+  literal: literal,
 )?.width;
 
 double _paragraphWidth(TextPainter painter, TextSpan span, double maxWidth) {
@@ -112,7 +124,7 @@ bool _lonely(String line) {
 }
 
 final _block = RegExp(
-  r'^( {4}|\t)|^\s*([-*+]\s|\d+[.)]\s|>|\||```|!\[)|`|\]\(|https?://|nova-file:',
+  r'^( {4}|\t)|^\s*([-*+]\s|\d+[.)]\s|>|\||```|!\[)|`|\]\(|https?://|nova-file:|amapuri:',
   multiLine: true,
 );
 
@@ -127,6 +139,12 @@ bool _plain(String markdown) =>
 List<String> _lines(String markdown) => [
   for (final line in markdown.split('\n'))
     if (line.trim().isNotEmpty) line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+];
+
+/// The text's paragraphs as a plain [Text] shows them: one per non-blank line.
+List<String> _rawLines(String text) => [
+  for (final line in text.split('\n'))
+    if (line.trim().isNotEmpty) line,
 ];
 
 /// One paragraph with `**bold**` set bold.

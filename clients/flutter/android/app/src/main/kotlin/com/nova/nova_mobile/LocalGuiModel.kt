@@ -11,7 +11,12 @@ class ModelHttpException(val status: Int): Exception("model_http_$status") {
     init { require(status in 100..599) }
 }
 
-class ModelConfiguration(val endpoint: String, val model: String, val key: String, val protocol: String = "chatCompletions", val expiresAt: Long = 0) {
+/** Header names an account route may carry its token in. */
+val ACCOUNT_AUTH_HEADERS = setOf("x-dsh-auth-token")
+
+class ModelConfiguration(val endpoint: String, val model: String, val key: String, val protocol: String = "chatCompletions", val expiresAt: Long = 0, val authHeader: String? = null) {
+    /** The header name and value that carry [key]; an account sign-in may use its own header. */
+    val authorization: Pair<String, String> get() = authHeader?.let { it to key } ?: ("Authorization" to "Bearer $key")
     val requestEndpoint: String get() {
         val base = endpoint.trimEnd('/').removeSuffix("/chat/completions").removeSuffix("/responses")
         return base + if(protocol != "chatCompletions") "/responses" else "/chat/completions"
@@ -19,6 +24,7 @@ class ModelConfiguration(val endpoint: String, val model: String, val key: Strin
     init {
         require(protocol != "chatgptResponses" || endpoint == "https://api.openai.com/v1") { "invalid_chatgpt_endpoint" }
         require(protocol in setOf("chatCompletions", "responses", "chatgptResponses")) { "invalid_model_protocol" }
+        require(authHeader == null || authHeader in ACCOUNT_AUTH_HEADERS) { "invalid_model_settings" }
         val uri = URI(endpoint)
         require(uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null) { "https_model_endpoint_required" }
         require(model.isNotBlank() && model.length <= 200 && key.isNotBlank() && key.length <= 8192 && key.none { it == '\r' || it == '\n' }) { "invalid_model_settings" }
@@ -44,7 +50,7 @@ class LocalGuiModel(private val config: ModelConfiguration) {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", if(config.protocol == "chatgptResponses") "text/event-stream" else "application/json")
-            conn.setRequestProperty("Authorization", "Bearer ${config.key}")
+            conn.setRequestProperty(config.authorization.first, config.authorization.second)
             val bytes = requestBody(config.model, task, observation, turn, config.protocol, config.endpoint, tier, lookup).toString().toByteArray(Charsets.UTF_8)
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }

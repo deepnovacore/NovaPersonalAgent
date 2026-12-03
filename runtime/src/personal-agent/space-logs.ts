@@ -1,0 +1,167 @@
+import {readFileSync} from 'node:fs'
+import {hostname} from 'node:os'
+import {join} from 'node:path'
+import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile} from '../ledger-v2/op-log.js'
+import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
+import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
+import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
+import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
+import {BACKGROUND_OWNER_KEY, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+
+// 14 §4.2 on the desktop: the `conversations` and `settings` logs run beside the personal host, on the main
+// thread. The memory worker owns the Space binding (13 §6) and is its only writer; this side only reads it each
+// round, so a key the worker has not fetched yet stops the round (`missing_key`) until the next one.
+
+/** The local Space id the desktop's binding is stored under (memory-substrate/desktop-space.ts). */
+const DESKTOP_SPACE = 'desktop'
+/** S7: written by the `owner` action, read by the memory worker every round. */
+export const OWNER_PREFERENCE_FILE = 'owner-preference.json'
+
+export interface SpaceLogsLink {
+  hubSpace: string
+  device: string
+  identity: SyncIdentity
+  /** Writes the periodic snapshots. */
+  isOwner: boolean
+  log(name: string): Hub
+}
+
+export interface SpaceLogsHost {
+  syncConversations(): DesktopConversations
+  syncSettings(): SettingsBinding
+  subscribe(listener: () => void): () => void
+}
+
+/** The worker's binding in `directory`, read only; null while the Space is local. */
+export function bindingLink(directory: string): SpaceLogsLink | null {
+  const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
+  if (sync === null || sync.removed) return null
+  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, log: name => sync.session.log(name)}
+}
+
+/** What this desktop says about itself on the devices page. */
+export const thisDesktop = (): DeviceInfo => ({name: hostname(), model: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows PC' : 'Linux PC'})
+
+/** The S7 owner choice kept in the Space directory: the `background.owner` setting's place on the desktop. */
+function ownerBinding(directory: string, inner: SettingsBinding): SettingsBinding {
+  const path = join(directory, OWNER_PREFERENCE_FILE)
+  return {
+    read: () => {
+      const values = inner.read()
+      try {
+        const v = JSON.parse(readFileSync(path, 'utf8')) as {preference?: unknown}
+        values[BACKGROUND_OWNER_KEY] = typeof v.preference === 'string' ? v.preference : 'auto'
+      } catch {
+        values[BACKGROUND_OWNER_KEY] = 'auto'
+      }
+      return values
+    },
+    write: async values => {
+      const {[BACKGROUND_OWNER_KEY]: owner, ...rest} = values
+      if (BACKGROUND_OWNER_KEY in values) writeFileAtomic(join(directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: typeof owner === 'string' ? owner : 'auto'}))
+      if (Object.keys(rest).length > 0) await inner.write(rest)
+    },
+  }
+}
+
+export interface SpaceLogsOptions {
+  /** The Space directory beside the memory database (`<ledger>.space`). */
+  directory: string
+  host: SpaceLogsHost
+  /** The hub link; by default the worker's binding, read again every round. */
+  link?: () => SpaceLogsLink | null
+  self?: DeviceInfo
+  intervalMs?: number
+  debounceMs?: number
+}
+
+export class SpaceLogs {
+  #logs: {space: string, conversations: OpLog, settings: OpLog} | null = null
+  #round: Promise<void> | null = null
+  #timer: ReturnType<typeof setInterval> | null = null
+  #debounce: ReturnType<typeof setTimeout> | null = null
+  #unsubscribe: (() => void) | null = null
+  lastError: string | null = null
+
+  constructor(private readonly options: SpaceLogsOptions) {}
+
+  /** Members' names and the owner choice, once a round has read the settings log. */
+  get settings(): SettingsSyncModel | null {
+    return (this.#logs?.settings.model as SettingsSyncModel | undefined) ?? null
+  }
+
+  start(): void {
+    this.stop()
+    this.#timer = setInterval(() => void this.round(), this.options.intervalMs ?? 60_000)
+    this.#timer.unref()
+    this.#unsubscribe = this.options.host.subscribe(() => this.#nudge())
+    void this.round()
+  }
+
+  stop(): void {
+    if (this.#timer !== null) clearInterval(this.#timer)
+    if (this.#debounce !== null) clearTimeout(this.#debounce)
+    this.#timer = this.#debounce = null
+    this.#unsubscribe?.()
+    this.#unsubscribe = null
+  }
+
+  #nudge(): void {
+    if (this.#debounce !== null) return
+    this.#debounce = setTimeout(() => {
+      this.#debounce = null
+      void this.round()
+    }, this.options.debounceMs ?? 2_000)
+    this.#debounce.unref()
+  }
+
+  /** One round of both logs; concurrent calls share it. Never throws: the failure is in `lastError`. */
+  round(): Promise<void> {
+    this.#round ??= this.#run().finally(() => { this.#round = null })
+    return this.#round
+  }
+
+  async #run(): Promise<void> {
+    let link: SpaceLogsLink | null
+    try {
+      link = (this.options.link ?? (() => bindingLink(this.options.directory)))()
+    } catch {
+      link = null
+    }
+    if (link === null) {
+      this.#logs = null
+      return
+    }
+    const logs = this.#open(link)
+    try {
+      await logs.conversations.sync(link.log('conversations'))
+      await logs.settings.sync(link.log('settings'))
+      this.lastError = null
+    } catch (error) {
+      this.lastError = error instanceof OpLogStop ? error.reason : error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog} {
+    if (this.#logs?.space === link.hubSpace) return this.#logs
+    const {directory, host} = this.options
+    const open = (name: string, file: string, model: (state: Obj | null) => LogModel): OpLog => {
+      const path = join(directory, file)
+      let saved: OpLogFile | null = null
+      try {
+        saved = JSON.parse(readFileSync(path, 'utf8')) as OpLogFile
+        if (saved.space !== link.hubSpace || saved.log !== name) saved = null
+      } catch {
+        saved = null
+      }
+      const options = {identity: link.identity, owner: link.isOwner, save: (value: OpLogFile) => writeFileAtomic(path, JSON.stringify(value), 0o600)}
+      return OpLog.open({name, space: link.hubSpace, model: model(saved?.model ?? null), options, file: saved})
+    }
+    this.#logs = {
+      space: link.hubSpace,
+      conversations: open('conversations', 'conversation-sync.json', state => new ConversationSyncModel(host.syncConversations(), state, opBudget())),
+      settings: open('settings', 'settings-sync.json', state => new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop())),
+    }
+    return this.#logs
+  }
+}

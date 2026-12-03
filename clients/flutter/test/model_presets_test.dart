@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
+import 'package:nova_mobile/agent_core/model_probe.dart';
 
 void main() {
   group('model presets', () {
@@ -37,9 +38,37 @@ void main() {
         }
         expect(cjk.hasMatch(p.label('en')), isFalse, reason: p.id);
       }
-      expect(translated, 7);
+      expect(translated, 11);
       expect(ModelPreset.byId('deepseek')!.label('en'), 'DeepSeek');
       expect(ModelPreset.byId('zhipu')!.label('en'), 'Zhipu GLM');
+    });
+
+    test('a coding plan key on the pay-as-you-go preset moves to its plan', () {
+      expect(ModelPreset.planFor('qwen', ' sk-sp-abc')?.id, 'bailian-coding');
+      expect(ModelPreset.planFor('qwen', 'sk-abc'), isNull);
+      expect(ModelPreset.planFor('deepseek', 'sk-sp-abc'), isNull);
+      expect(ModelPreset.planFor(null, 'sk-sp-abc'), isNull);
+    });
+
+    test('every coding plan has its own address, apart from pay-as-you-go', () {
+      for (final id in [
+        'zhipu-coding',
+        'zai-coding',
+        'bailian-coding',
+        'ark-coding',
+        'kimi-coding',
+      ]) {
+        final plan = ModelPreset.byId(id)!;
+        expect(ModelPreset.forEndpoint(plan.endpoint)?.id, id);
+        expect(plan.endpoint, contains('coding'), reason: id);
+        expect(plan.availableOn(TargetPlatform.iOS), isTrue, reason: id);
+      }
+      // Typing a vendor's address still offers its pay-as-you-go preset.
+      expect(ModelPreset.forHost('https://open.bigmodel.cn/x')?.id, 'zhipu');
+      expect(
+        ModelPreset.forHost('https://ark.cn-beijing.volces.com/x')?.id,
+        'ark',
+      );
     });
 
     test('a provider that needs the session header is not offered on iOS', () {
@@ -89,8 +118,9 @@ void main() {
         expect(ModelPreset.byId(id), isNotNull, reason: id);
       }
       // 18 Mika presets (local-only Ollama and LM Studio excluded: native
-      // platforms require https) plus Nova's international Moonshot site.
-      expect(modelPresets, hasLength(19));
+      // platforms require https), Nova's international Moonshot and MiniMax
+      // sites, and five coding plans.
+      expect(modelPresets, hasLength(25));
       expect(ModelPreset.byId('hunyuan')!.capabilities.contextTokens, 256000);
       expect(ModelPreset.byId('minimax')!.capabilities.vision, isTrue);
       expect(
@@ -283,6 +313,52 @@ void main() {
           );
         }
       },
+    );
+  });
+
+  test('billing is named only where a provider sells both', () {
+    expect(ModelPreset.billingOf('zhipu-coding'), Billing.plan);
+    expect(ModelPreset.billingOf('kimi-coding'), Billing.plan);
+    expect(ModelPreset.billingOf('zhipu'), Billing.payAsYouGo);
+    expect(ModelPreset.billingOf('qwen'), Billing.payAsYouGo);
+    expect(ModelPreset.billingOf('deepseek'), isNull);
+    expect(ModelPreset.billingOf(null), isNull);
+  });
+
+  test('only a shared-key provider gets a plan check', () {
+    final check = ModelPreset.planCheckFor('zhipu-coding')!;
+    expect(check.plan.id, 'zhipu-coding');
+    expect(check.payAsYouGo.id, 'zhipu');
+    expect(ModelPreset.planCheckFor('zhipu')!.plan.id, 'zhipu-coding');
+    expect(ModelPreset.planCheckFor('qwen'), isNull);
+  });
+
+  test('a plan probe reads as has, has not, or unknown', () {
+    expect(planAnswer(const ProbeToolCalled()), PlanAnswer.hasPlan);
+    expect(planAnswer(const ProbeNoToolCall()), PlanAnswer.hasPlan);
+    expect(
+      planAnswer(
+        const ProbeFailed(
+          ModelRequestFailure(
+            'model_http_429',
+            status: 429,
+            body: '{"error":{"code":"1113","message":"x"}}',
+          ),
+        ),
+      ),
+      PlanAnswer.noPlan,
+    );
+    expect(
+      planAnswer(
+        const ProbeFailed(
+          ModelRequestFailure('model_http_429', status: 429, body: '{}'),
+        ),
+      ),
+      PlanAnswer.unknown,
+    );
+    expect(
+      planAnswer(const ProbeFailed(AgentFailure('network_unavailable'))),
+      PlanAnswer.unknown,
     );
   });
 }

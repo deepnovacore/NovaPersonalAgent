@@ -13,6 +13,7 @@ class ReplyBubble extends StatelessWidget {
     this.header,
     this.measure,
     this.style,
+    this.literal = false,
   });
   final Widget child;
   final Widget? header;
@@ -22,6 +23,9 @@ class ReplyBubble extends StatelessWidget {
   /// different points instead of one hard edge.
   final String? measure;
   final TextStyle? style;
+
+  /// [measure] is shown as written (a plain [Text]), not as markdown.
+  final bool literal;
 
   static const _padding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
 
@@ -54,6 +58,7 @@ class ReplyBubble extends StatelessWidget {
                 maxWidth:
                     constraints.maxWidth * replyWidthShare -
                     _padding.horizontal,
+                literal: literal,
               );
               if (tight == null) return card();
               // A paragraph that would end on a lonely word wraps earlier.

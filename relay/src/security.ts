@@ -124,8 +124,12 @@ export class SecurityStore implements SpaceLogAuthority {
     this.db.prepare('UPDATE security_devices SET revoked=1 WHERE space=? AND device=?').run(state.space,id);
     for(const table of ['security_sessions','security_challenges'])this.db.prepare(`DELETE FROM ${table} WHERE space=? AND device=?`).run(state.space,id);
    }
-   // A new epoch makes every session stale (stale_epoch); devices log in again.
-   if(state.epoch!==before.epoch)this.db.prepare('UPDATE security_spaces SET epoch=? WHERE space=?').run(state.epoch,state.space);
+   // A new epoch makes every session stale (stale_epoch); devices log in again. Invitations and join requests made
+   // before a removal or key change die with it: a removed device may hold an invitation secret.
+   if(state.epoch!==before.epoch){
+    this.db.prepare('UPDATE security_spaces SET epoch=? WHERE space=?').run(state.epoch,state.space);
+    for(const table of ['security_invitations','security_requests','security_pairing_claims'])this.db.prepare(`DELETE FROM ${table} WHERE space=?`).run(state.space);
+   }
    // If the transaction rolls back, the stored head differs from this cached head and the next read replays.
    this.chainCache.set(state.space,state);
    return {space:state.space,length:state.length,head,epoch:state.epoch};

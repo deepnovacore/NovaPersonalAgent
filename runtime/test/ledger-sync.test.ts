@@ -196,6 +196,32 @@ test('a device behind the compaction point starts again from the snapshot', asyn
   assert.equal(b.ledger.state().life.todos.length, 8)
 })
 
+test('a hub answering cursor_expired with an older snapshot than the cursor is a reset, not a rollback', async () => {
+  const {hub, a, b} = await twoDevices({owner: true, snapshotEvery: 2})
+  for (let index = 0; index < 4; index += 1) {
+    a.ledger.write(todo(`r${index}`, `t${index}`))
+    await trySync(a)
+  }
+  await settle([a, b], 2)
+  const old = structuredClone(hub.snapshot)
+  assert.ok(old !== null && old.snapshotSeq > 0)
+  b.ledger.write(todo('rb', 'tb'))
+  await trySync(b)
+  await trySync(b)
+  hub.offline.add('B')
+  for (let index = 4; index < 8; index += 1) {
+    a.ledger.write(todo(`r${index}`, `t${index}`))
+    await trySync(a)
+  }
+  await trySync(a)
+  assert.ok(hub.floorSeq > b.saved!.cursor && b.saved!.cursor > old.snapshotSeq)
+  hub.offline.clear()
+  hub.snapshot = old
+  await trySync(b)
+  assert.equal(b.ledger.broken, 'hub_reset')
+  assert.ok(b.saved!.cursor > old.snapshotSeq)
+})
+
 test('an op too large for one record travels in parts; others keep going while a group is open', async () => {
   const {hub, a, b} = await twoDevices({}, {maxEntryBytes: 4096})
   const big = 'x'.repeat(10_000)

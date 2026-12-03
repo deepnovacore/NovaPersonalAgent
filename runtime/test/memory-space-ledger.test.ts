@@ -8,7 +8,10 @@ import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {DatabaseSync} from 'node:sqlite'
 import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
-import {MemoryLedgerStore} from '../src/memory-ledger/store.js'
+import {MemoryLedgerStore, type LedgerDatabase} from '../src/memory-ledger/store.js'
+import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
+import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
+import {DesktopSpace} from '../src/memory-substrate/desktop-space.js'
 import {replayFrom} from '../src/ledger-v2/replay.js'
 import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
 import {contentHash, type EntryRevision} from '../src/memory-substrate/store.js'
@@ -169,4 +172,120 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.deepEqual(await a.store.callDevice(deviceB, 'ping', null), {})
   await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
   await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
+})
+
+test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {
+  const f = fixture(t)
+  const kept = remember(f.store, 1, 'Drinks oat milk'), purged = remember(f.store, 2, 'Lives near the river')
+  configure(f.store)
+  const ledger = spaceLedgerOf(f.db())!
+  const busy = (value: boolean) => Reflect.set(ledger, 'running', value)
+  busy(true)
+  // While the round is out: the user forgets one entry and purges another; the Space meanwhile edits the first.
+  const entry = latest(f.db(), kept.id)!
+  const fields: Record<string, unknown> = {...entry}
+  delete fields.revision
+  delete fields.supersedes
+  f.store.memory('forget', {entry_id: kept.id, candidate: {...fields, expected_revision: entry.revision, op: 'tombstone', written_by: 'user_correction', content: {}, recorded_at: now}})
+  f.store.memory('purge', {entry_prefix: prefix, request_id: 'purge-2', selection: {kind: 'entry', id: purged.id, expected_revision: latest(f.db(), purged.id)!.revision}})
+  busy(false)
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: kept.id.slice(prefix.length), kind: 'fact', origin: 'stated', content: {text: 'Drinks soy milk'}, evidence: []}})
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(latest(f.db(), kept.id)!.op, 'tombstone')
+  assert.equal(latest(f.db(), purged.id), null)
+  const state = ledger.state()
+  assert.equal(state.entries[kept.id.slice(prefix.length)]!.deleted, 'user')
+  assert.equal(state.entries[purged.id.slice(prefix.length)]!.deleted, 'user')
+})
+
+test('a binding left without startSync (the app stopped in between) is resumed on open', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-resume-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const local = new SpaceLedger(join(dir, 'ledger.json'), 'desktop')
+  local.open()
+  local.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Kept across the crash'}, evidence: []}})
+  // The hub accepted the Space and the binding was written; the app stopped before `startSync`.
+  const accept: typeof fetch = () => Promise.resolve(new Response('{}', {status: 200}))
+  await SpaceSync.create({localSpace: 'desktop', hubUrl: 'http://127.0.0.1:9/', store: new FileBindingStore(join(dir, 'bindings')), directory: dir, fetch: accept})
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  const db = {} as unknown as LedgerDatabase
+  space.open(db)
+  t.after(() => space.close(db))
+  await space.round()
+  assert.notEqual(space.ledger.syncLedger, null)
+  assert.equal(space.status().mode, 'synced')
+  assert.equal((space.ledger.state().entries.e1!.content as {text: string}).text, 'Kept across the crash')
+})
+
+/** Fails the `nth` COMMIT the database sees from now on (a crash or failure at that point of the two-phase write). */
+function failCommit(db: DatabaseSync, nth: number): void {
+  const exec = db.exec.bind(db)
+  let seen = 0
+  db.exec = (sql: string) => {
+    if (sql === 'COMMIT' && ++seen === nth) {
+      db.exec = exec
+      throw new Error('simulated_commit_failure')
+    }
+    exec(sql)
+  }
+}
+
+/** Fails the next ledger append (the app stopped after the local commit, before the op went out). */
+function failAppend(ledger: SpaceLedger): void {
+  Reflect.set(ledger, 'append', () => {
+    Reflect.deleteProperty(ledger, 'append')
+    throw new Error('simulated_crash')
+  })
+}
+
+function forget(store: MemoryLedgerStore, db: DatabaseSync, entryId: string): void {
+  const entry = latest(db, entryId)!
+  const fields: Record<string, unknown> = {...entry}
+  delete fields.revision
+  delete fields.supersedes
+  store.memory('forget', {entry_id: entryId, candidate: {...fields, expected_revision: entry.revision, op: 'tombstone', written_by: 'user_correction', content: {}, recorded_at: now}})
+}
+
+test('the ledger hears of a local write only once it committed, and a send cut short is retried', t => {
+  const f = fixture(t)
+  const a = remember(f.store, 1), b = remember(f.store, 2), c = remember(f.store, 3)
+  configure(f.store)
+  const ledger = spaceLedgerOf(f.db())!
+  const deleted = (receipt: ExplicitMemoryReceipt) => ledger.state().entries[receipt.id.slice(prefix.length)]!.deleted
+  // Rolled back locally: nothing reaches the ledger.
+  failCommit(f.db(), 1)
+  assert.throws(() => forget(f.store, f.db(), a.id))
+  assert.notEqual(latest(f.db(), a.id)!.op, 'tombstone')
+  assert.equal(deleted(a), null)
+  // Committed, then the app stopped before the op went out: the next pass sends it.
+  failAppend(ledger)
+  forget(f.store, f.db(), b.id)
+  assert.equal(latest(f.db(), b.id)!.op, 'tombstone')
+  assert.equal(deleted(b), null)
+  // Sent, then the app stopped before the mirror recorded it: the next pass finds the forget there and records it.
+  failCommit(f.db(), 2)
+  forget(f.store, f.db(), c.id)
+  assert.equal(deleted(c), 'user')
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(deleted(b), 'user')
+  assert.equal(deleted(c), 'user')
+  assert.equal(latest(f.db(), b.id)!.op, 'tombstone')
+  assert.equal(ledgerFile(f.path).state.dropped, 0)
+})
+
+test('a purge cut short before its forget went out is sent by the next pass', t => {
+  const f = fixture(t)
+  const a = remember(f.store, 1), b = remember(f.store, 2)
+  configure(f.store)
+  const ledger = spaceLedgerOf(f.db())!
+  failAppend(ledger)
+  f.store.memory('purge', {entry_prefix: prefix, request_id: 'purge-1', selection: {kind: 'entry', id: a.id, expected_revision: latest(f.db(), a.id)!.revision}})
+  assert.equal(latest(f.db(), a.id), null)
+  assert.equal(ledger.state().entries[a.id.slice(prefix.length)]!.deleted, null)
+  // Any later write sends it; so would the pull after a sync round.
+  remember(f.store, 3, 'Takes the early train')
+  assert.equal(ledger.state().entries[a.id.slice(prefix.length)]!.deleted, 'user')
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(latest(f.db(), a.id), null)
+  assert.equal(ledger.state().entries[b.id.slice(prefix.length)]!.deleted, null)
 })

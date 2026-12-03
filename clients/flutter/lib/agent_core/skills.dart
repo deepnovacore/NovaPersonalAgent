@@ -83,13 +83,23 @@ class SkillAccess {
   final String? missing;
 }
 
-SkillAccess skillAccess(Skill skill, Iterable<String> toolNames) {
+/// [connectors] are the connector ids that exist on this phone (null: all
+/// do). A connector side that does not exist here (Apple Maps on Android) is
+/// not reported missing: there is nothing to connect.
+SkillAccess skillAccess(
+  Skill skill,
+  Iterable<String> toolNames, {
+  Set<String>? connectors,
+}) {
   final connector = skill.connector;
   if (skill.custom || connector == null) return const SkillAccess(ready: true);
   final wires = [for (final n in toolNames) n.replaceAll('.', '_')];
   final own = wires.any(skill.coversConnector);
   final other = wires.any(skill.coversOther);
   if (!own && !other) return SkillAccess(ready: false, connector: connector);
+  if (!own && connectors != null && !connectors.contains(connector)) {
+    return const SkillAccess(ready: true);
+  }
   if (skill.hasOtherSide && own != other) {
     return own
         ? SkillAccess(ready: true, missing: skill.otherLabel)

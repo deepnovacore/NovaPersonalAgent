@@ -6,6 +6,12 @@ import 'dart:typed_data';
 import 'avatar_contract.dart';
 import 'avatar_wire.dart';
 
+/// The relay refused the upgrade itself (401/403): the lease token no longer
+/// counts. Counted like an `unauthorized` close, so the next try renews it.
+final class AvatarRelayRefused implements Exception {
+  const AvatarRelayRefused();
+}
+
 /// WebSocket avatar transport. Credentials travel only in the connect headers
 /// and the hello message.
 class WsAvatarRelay
@@ -105,9 +111,18 @@ class WsAvatarRelay
         },
         cancelOnError: true,
       );
+    } on AvatarRelayRefused {
+      if (generation == _generation) _unauthorized();
     } catch (_) {
       if (generation == _generation) _finish('relay_connect_failed');
     }
+  }
+
+  void _unauthorized() {
+    _authorizationFailures++;
+    _finish(
+      _authorizationFailures >= 2 ? 'relay_auth_failed' : 'relay_unauthorized',
+    );
   }
 
   Future<WebSocket> _dial(Uri uri, Duration timeout, int generation) {
@@ -151,12 +166,7 @@ class WsAvatarRelay
       }
       if (event is AvatarRelayClosed) {
         if (event.reason == 'unauthorized') {
-          _authorizationFailures++;
-          _finish(
-            _authorizationFailures >= 2
-                ? 'relay_auth_failed'
-                : 'relay_unauthorized',
-          );
+          _unauthorized();
         } else if (event.reason == 'session_busy') {
           _finish('avatar_busy');
         } else {

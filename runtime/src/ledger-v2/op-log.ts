@@ -1,0 +1,334 @@
+import type {Hub, HubEntry, HubSnapshot, SyncIdentity} from './sync.js'
+import {MissingKey} from './sync.js'
+
+// 14-conversation-sync-spec.md: one engine for the `conversations` and `settings` hub logs.
+// Devices turn local changes into ops, seal them into records like the ledger's (11 §1), and
+// apply every op in hub order. What the ops mean is the LogModel's. Mirrors
+// clients/flutter/lib/sync/op_log.dart.
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Obj = Record<string, any>
+
+/** One confirmed op in hub order; `own` when this device wrote it. */
+export interface LoggedOp {op: Obj, from: string, own: boolean}
+
+export interface LogModel {
+  /** The model part of the engine file. */
+  readonly state: Obj
+  /** Ops for local changes since the last call, without `n` and `at`; the model records them as sent. */
+  changes(): Promise<Obj[]>
+  /** Confirmed ops in hub order. Unknown or stale ops are ignored. */
+  apply(ops: LoggedOp[]): Promise<void>
+  /** The formal state at the engine's cursor (14 §6). */
+  snapshot(): Obj
+  /** Replaces the formal state with a snapshot's; local unconfirmed changes stay. */
+  restore(snapshot: Obj): Promise<void>
+  /** Whether a confirmed own op removed content that must leave the hub (14 §6). */
+  erases(op: Obj): boolean
+  valid(op: Obj): boolean
+}
+
+export interface OpLogOptions {
+  identity: SyncIdentity
+  save: (file: OpLogFile) => void
+  maxEntryBytes?: number
+  /** Background-work owner: writes the periodic snapshot. */
+  owner?: boolean
+  snapshotEvery?: number
+  snapshotBytes?: number
+  pageSize?: number
+  /** Highest plaintext `v` understood. */
+  version?: number
+}
+
+export interface OutboxRecord {t: number, entry: HubEntry, ops: Obj[], sent: boolean}
+export interface OpLogFile {
+  v: 1, log: string, space: string, cursor: number, t: number, n: number,
+  applied: Record<string, number>, outbox: OutboxRecord[], pending: Obj[], compact: boolean, model?: Obj
+}
+
+/** The largest op, as UTF-8 JSON, that always fits one record: models split longer content (14 §2.2). */
+export const opBudget = (maxEntryBytes = 64 * 1024): number => Math.floor((maxEntryBytes - 2048) * 3 / 4)
+
+/** Why a round stopped short: `newer`, `missing_key`, `hub_reset`, `capacity`, `bad_snapshot`. */
+export class OpLogStop extends Error {
+  constructor(readonly reason: string) { super(`op_log_stop:${reason}`) }
+}
+
+const entryAd = (e: {space: string, from: string, epoch: number, id: string}): string => `${e.space}|${e.from}|${e.epoch}|${e.id}`
+const snapshotAd = (s: {space: string, from: string, epoch: number, snapshotSeq: number}, k: number): string =>
+  `${s.space}|${s.from}|${s.epoch}|snapshot-${s.snapshotSeq}|${k}`
+const recordId = /^r-([1-9][0-9]*)$/u
+const utf8Length = (text: string): number => Buffer.byteLength(text, 'utf8')
+
+/** Cuts `text` on code point boundaries into pieces each accepted by `fits`. */
+export function cutText(text: string, fits: (piece: string) => boolean): string[] {
+  const points = [...text], out: string[] = []
+  let start = 0, size = points.length
+  while (start < points.length) {
+    let end = Math.min(points.length, start + size)
+    while (end > start + 1 && !fits(points.slice(start, end).join(''))) {
+      end = start + Math.min(Math.max(1, Math.floor((end - start) * 0.8)), end - start - 1)
+    }
+    out.push(points.slice(start, end).join(''))
+    size = end - start
+    start = end
+  }
+  return out
+}
+
+export class OpLog {
+  #tail: Promise<unknown> = Promise.resolve()
+  private constructor(readonly name: string, readonly space: string, readonly model: LogModel, readonly options: OpLogOptions, private readonly f: OpLogFile) {}
+
+  static open(args: {name: string, space: string, model: LogModel, options: OpLogOptions, file?: OpLogFile | null}): OpLog {
+    const f: OpLogFile = args.file ?? {v: 1, log: args.name, space: args.space, cursor: 0, t: 0, n: 0, applied: {}, outbox: [], pending: [], compact: false}
+    if (f.log !== args.name || f.space !== args.space) throw Error('foreign_log_file')
+    return new OpLog(args.name, args.space, args.model, args.options, f)
+  }
+
+  get cursor(): number { return this.f.cursor }
+  get hasUnsent(): boolean { return this.f.outbox.length > 0 || this.f.pending.length > 0 }
+  get file(): OpLogFile { return {...this.f, model: this.model.state} }
+  get #identity(): SyncIdentity { return this.options.identity }
+  get #max(): number { return this.options.maxEntryBytes ?? 64 * 1024 }
+  #save(): void { this.options.save(structuredClone(this.file)) }
+
+  #exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.#tail.then(run)
+    this.#tail = result.catch(() => { /* the next round starts clean */ })
+    return result
+  }
+
+  /** One round (14 §5). */
+  sync(hub: Hub): Promise<void> {
+    return this.#exclusive(async () => {
+      const status = await hub.status()
+      if (status.lastSeq < this.f.cursor) throw new OpLogStop('hub_reset')
+      const hubT = status.maxT[this.#identity.device] ?? 0
+      if (hubT > this.f.t) this.f.t = hubT
+      await this.#pull(hub)
+      await this.#collect()
+      await this.#send(hub)
+      await this.#pull(hub)
+      await this.#maybeSnapshot(hub)
+    })
+  }
+
+  pull(hub: Hub): Promise<void> { return this.#exclusive(() => this.#pull(hub)) }
+
+  // ---- receive ----
+
+  async #pull(hub: Hub): Promise<void> {
+    let after = this.f.cursor
+    if (after === 0 && await hub.getSnapshot() !== null) {
+      await this.#restore(hub)
+      after = this.f.cursor
+    }
+    for (;;) {
+      const page = await hub.read(after, this.options.pageSize ?? 100)
+      if (page === 'cursor_expired') {
+        await this.#restore(hub)
+        after = this.f.cursor
+        continue
+      }
+      if (page.lastSeq < after) throw new OpLogStop('hub_reset')
+      const batch: LoggedOp[] = []
+      // Counters and read-back records change only once the model took the ops; a failed apply
+      // reads them again next round.
+      const applied = {...this.f.applied}, readBack = new Set<number>()
+      let reached = after
+      try {
+        for (const item of page.entries) {
+          batch.push(...this.#expand(item.entry, applied, readBack))
+          reached = item.seq
+        }
+      } catch (error) {
+        if (error instanceof OpLogStop) await this.#commit(batch, reached, applied, readBack)
+        throw error
+      }
+      await this.#commit(batch, reached, applied, readBack)
+      after = reached
+      if (!page.hasMore || page.entries.length === 0) return
+    }
+  }
+
+  async #commit(ops: LoggedOp[], reached: number, applied: Record<string, number>, readBack: Set<number>): Promise<void> {
+    if (ops.length > 0) await this.model.apply(ops)
+    this.f.applied = applied
+    this.f.outbox = this.f.outbox.filter(r => !readBack.has(r.t))
+    for (const o of ops) if (o.own && this.model.erases(o.op)) this.f.compact = true
+    if (reached !== this.f.cursor || ops.length > 0) {
+      this.f.cursor = reached
+      this.#save()
+    }
+  }
+
+  #expand(entry: HubEntry, applied: Record<string, number>, readBack: Set<number>): LoggedOp[] {
+    if (entry.space !== this.space || typeof entry.from !== 'string' || typeof entry.id !== 'string' ||
+      !Number.isInteger(entry.epoch) || typeof entry.body !== 'string' || !this.#identity.verify(entry)) return []
+    const own = entry.from === this.#identity.device
+    if (own) {
+      const t = Number(recordId.exec(entry.id)?.[1] ?? NaN)
+      if (Number.isInteger(t)) readBack.add(t)
+    }
+    let plain: string | null
+    try {
+      plain = this.#identity.open(entry.epoch, entryAd(entry), entry.body)
+    } catch (error) {
+      if (error instanceof MissingKey) throw new OpLogStop('missing_key')
+      throw error
+    }
+    if (plain === null) return []
+    let value: unknown
+    try { value = JSON.parse(plain) } catch { return [] }
+    if (typeof value !== 'object' || value === null || !Number.isInteger((value as Obj).v)) return []
+    const v = value as Obj
+    if (v.v > (this.options.version ?? 1)) throw new OpLogStop('newer')
+    if (v.v !== 1 || v.log !== this.name || !Array.isArray(v.ops)) return []
+    const out: LoggedOp[] = []
+    let last = applied[entry.from] ?? 0
+    for (const raw of v.ops as unknown[]) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+      const op = raw as Obj
+      if (!Number.isInteger(op.n) || op.n <= last || typeof op.at !== 'string' || !this.model.valid(op)) continue
+      last = op.n
+      out.push({op, from: entry.from, own})
+    }
+    applied[entry.from] = last
+    return out
+  }
+
+  // ---- send ----
+
+  async #collect(): Promise<void> {
+    const ops = await this.model.changes()
+    if (ops.length === 0) return
+    const at = new Date().toISOString()
+    let n = Math.max(this.f.n, this.f.applied[this.#identity.device] ?? 0)
+    for (const op of ops) this.f.pending.push({...op, n: ++n, at})
+    this.f.n = n
+    this.#save()
+  }
+
+  #entry(t: number, ops: Obj[]): HubEntry {
+    const epoch = this.#identity.epoch()
+    const base = {v: 1 as const, space: this.space, id: `r-${t}`, from: this.#identity.device, epoch, body: ''}
+    base.body = this.#identity.seal(epoch, entryAd(base), JSON.stringify({v: 1, log: this.name, ops}))
+    return {...base, sig: this.#identity.sign(base)}
+  }
+
+  #fits(entry: HubEntry): boolean { return utf8Length(JSON.stringify(entry)) <= this.#max }
+
+  #seal(): void {
+    const t = this.f.t + 1
+    const empty = utf8Length(JSON.stringify(this.#entry(t, [])))
+    let plain = 0, take = 0
+    while (take < this.f.pending.length) {
+      const size = utf8Length(JSON.stringify(this.f.pending[take])) + 1
+      if (take > 0 && empty + Math.floor(((plain + size) * 4 + 2) / 3) + 64 > this.#max) break
+      plain += size
+      take += 1
+    }
+    let entry = this.#entry(t, this.f.pending.slice(0, take))
+    while (!this.#fits(entry) && take > 1) entry = this.#entry(t, this.f.pending.slice(0, --take))
+    if (!this.#fits(entry)) throw Error('op_too_large')
+    this.f.outbox.push({t, entry, ops: this.f.pending.slice(0, take), sent: false})
+    this.f.pending.splice(0, take)
+    this.f.t = t
+    this.#save()
+  }
+
+  #reseal(): void {
+    const unsent = this.f.outbox.filter(r => !r.sent)
+    this.f.outbox = this.f.outbox.filter(r => r.sent)
+    this.f.pending.unshift(...unsent.flatMap(r => r.ops))
+  }
+
+  async #send(hub: Hub): Promise<void> {
+    for (;;) {
+      const record = this.f.outbox.find(r => !r.sent)
+      if (!record) {
+        if (this.f.pending.length === 0) return
+        this.#seal()
+        continue
+      }
+      if (record.entry.epoch !== this.#identity.epoch()) {
+        this.#reseal()
+        continue
+      }
+      const result = await hub.append(record.entry)
+      if (result.status === 'ok' || result.status === 'duplicate' || result.status === 'compacted') {
+        record.sent = true
+        this.#save()
+      } else if (result.status === 'conflict') {
+        const hubT = (await hub.status()).maxT[this.#identity.device] ?? 0
+        if (hubT > this.f.t) this.f.t = hubT
+        this.#reseal()
+      } else if (result.status === 'capacity') {
+        throw new OpLogStop('capacity')
+      } else {
+        return // rate: the next round sends the same bytes
+      }
+    }
+  }
+
+  // ---- snapshots (14 §6) ----
+
+  async #maybeSnapshot(hub: Hub): Promise<void> {
+    if (this.hasUnsent) return
+    const compact = this.f.compact
+    if (!compact && !this.options.owner) return
+    const status = await hub.status()
+    const periodic = this.options.owner === true &&
+      (status.lastSeq - status.snapshotSeq > (this.options.snapshotEvery ?? 512) || status.tailBytes > (this.options.snapshotBytes ?? 1024 * 1024))
+    if (!compact && !periodic) return
+    if (status.lastSeq !== this.f.cursor) return
+    if (this.f.cursor === 0 || status.snapshotSeq >= this.f.cursor) {
+      this.f.compact = false
+      this.#save()
+      return
+    }
+    const epoch = this.#identity.epoch()
+    const head = {v: 1 as const, space: this.space, snapshotSeq: this.f.cursor, from: this.#identity.device, epoch}
+    const text = JSON.stringify({v: 1, log: this.name, seq: this.f.cursor, applied: this.f.applied, state: this.model.snapshot()})
+    const parts: string[] = []
+    for (const piece of cutText(text, p => this.#identity.seal(epoch, snapshotAd(head, 1), p).length <= this.#max)) {
+      parts.push(this.#identity.seal(epoch, snapshotAd(head, parts.length + 1), piece))
+    }
+    const unsigned = {...head, parts}
+    await hub.putSnapshot({...unsigned, sig: this.#identity.signSnapshot(unsigned)}, this.f.cursor)
+    this.f.compact = false
+    this.#save()
+  }
+
+  async #restore(hub: Hub): Promise<void> {
+    const snapshot: HubSnapshot | null = await hub.getSnapshot()
+    if (!snapshot || snapshot.space !== this.space || !this.#identity.verifySnapshot(snapshot)) throw new OpLogStop('bad_snapshot')
+    let text = ''
+    for (let k = 0; k < snapshot.parts.length; k++) {
+      let plain: string | null
+      try {
+        plain = this.#identity.open(snapshot.epoch, snapshotAd(snapshot, k + 1), snapshot.parts[k]!)
+      } catch (error) {
+        if (error instanceof MissingKey) throw new OpLogStop('missing_key')
+        throw error
+      }
+      if (plain === null) throw new OpLogStop('bad_snapshot')
+      text += plain
+    }
+    const value = JSON.parse(text) as Obj
+    if (typeof value !== 'object' || value === null || !Number.isInteger(value.v) || value.seq !== snapshot.snapshotSeq ||
+      typeof value.state !== 'object' || value.state === null) throw new OpLogStop('bad_snapshot')
+    if (value.v > (this.options.version ?? 1)) throw new OpLogStop('newer')
+    if (value.log !== this.name) throw new OpLogStop('bad_snapshot')
+    await this.model.restore(value.state as Obj)
+    const applied = {...(value.applied as Record<string, number>)}
+    const mine = applied[this.#identity.device] ?? 0
+    this.f.pending = this.f.pending.filter(op => op.n > mine)
+    this.f.outbox = this.f.outbox.filter(r => !r.ops.every(op => op.n <= mine))
+    this.f.applied = applied
+    this.f.cursor = value.seq as number
+    this.#save()
+  }
+}

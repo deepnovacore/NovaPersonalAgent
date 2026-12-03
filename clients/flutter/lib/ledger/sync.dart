@@ -1330,6 +1330,12 @@ class SyncLedger {
         if (page == null) {
           final snap = await _loadSnapshot(hub);
           if (snap == null) return;
+          // The cursor expired, so the hub compacted past it: a snapshot not
+          // past it is an old one replayed to roll this device back (11 §8).
+          if (snap.cursor <= reader.cursor) {
+            _breakFor('hub_reset');
+            return;
+          }
           reader
             ..checkpoint = snap.checkpoint
             ..confirmed = snap.confirmed
@@ -1795,7 +1801,11 @@ class SyncLedger {
         );
         if (page == null) {
           final snap = await _loadSnapshot(hub);
-          if (snap == null || snap.open.isNotEmpty) return null;
+          if (snap == null ||
+              snap.open.isNotEmpty ||
+              snap.cursor <= reader.cursor) {
+            return null;
+          }
           reader = snap;
           clean = snap.cursor;
           continue;

@@ -17,8 +17,13 @@ class ProviderCredential {
     required this.label,
     required this.key,
     this.protocol,
+    this.auth = CredentialAuth.bearer,
   });
   final String id, endpoint, label, key;
+
+  /// How [key] is sent. An account sign-in and a pasted key for the same
+  /// address are separate records; a record without one is a pasted key.
+  final CredentialAuth auth;
 
   /// The API this endpoint was saved with (a custom endpoint may speak
   /// Responses). Absent in older records, which read as the preset's protocol
@@ -30,6 +35,7 @@ class ProviderCredential {
     'label': label,
     'key': key,
     if (protocol != null) 'protocol': protocol!.name,
+    if (auth.isAccount) 'auth': auth.name,
   };
 }
 
@@ -176,19 +182,25 @@ class ProviderCredentials {
       _run((entries) async => List.unmodifiable(entries));
   Future<ProviderCredential?> get(String id) =>
       _run((entries) async => entries.where((e) => e.id == id).firstOrNull);
+
+  /// The credential [credentialId] names (whatever its [CredentialAuth]),
+  /// or else the one saved for [endpoint] with [auth].
   Future<ProviderCredential?> resolve(
     String endpoint, {
     String? credentialId,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) => _run(
-    (entries) async => _resolveIn(entries, endpoint, credentialId, _aliases),
+    (entries) async =>
+        _resolveIn(entries, endpoint, credentialId, _aliases, auth),
   );
 
   static ProviderCredential? _resolveIn(
     List<ProviderCredential> entries,
     String endpoint,
     String? credentialId,
-    Map<String, String> aliases,
-  ) {
+    Map<String, String> aliases, [
+    CredentialAuth auth = CredentialAuth.bearer,
+  ]) {
     final scope = scopeForEndpoint(endpoint);
     if (credentialId != null) {
       // An id merged away (perhaps by another instance since it was read)
@@ -200,9 +212,10 @@ class ProviderCredentials {
           ? selected
           : null;
     }
+    final same = entries.where((e) => e.auth == auth);
     // Doubao recognition and synthesis accept one big-model speech key.
-    return entries.where((e) => e.endpoint == scope).firstOrNull ??
-        entries.where((e) => _covers(e.endpoint, scope)).firstOrNull;
+    return same.where((e) => e.endpoint == scope).firstOrNull ??
+        same.where((e) => _covers(e.endpoint, scope)).firstOrNull;
   }
 
   /// Unreadable aliases read as none: they only ever widen what resolves.
@@ -228,13 +241,14 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) async {
     // The on-device model has no endpoint or key to keep. Checked before the
     // registry is opened, which would report any failure as unavailable.
     if (protocol == ModelProtocol.local) {
       throw const AgentFailure('invalid_model_settings');
     }
-    return _save(id, endpoint, key, label, protocol);
+    return _save(id, endpoint, key, label, protocol, auth);
   }
 
   Future<ProviderCredential> _save(
@@ -243,6 +257,7 @@ class ProviderCredentials {
     String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth,
   ) => _run((entries) async {
     if (readOnly) throw const AgentFailure(_readOnlyFailure);
     final (value, changed) = _saveIn(
@@ -252,6 +267,7 @@ class ProviderCredentials {
       key: key,
       label: label,
       protocol: protocol,
+      auth: auth,
     );
     if (changed) await _write(entries);
     return value;
@@ -288,6 +304,10 @@ class ProviderCredentials {
   }
 
   /// [save] on [entries] in memory; also says whether anything changed.
+  /// [auth] is part of the record's identity: a new [key] for [id] naming a
+  /// record of another kind (a key typed over an account sign-in, say) does
+  /// not edit it, the record for [endpoint] with [auth] is. An empty [key]
+  /// keeps the named record's secret and so its kind (a protocol change).
   static (ProviderCredential, bool) _saveIn(
     List<ProviderCredential> entries, {
     String? id,
@@ -295,6 +315,7 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) {
     // The on-device model has no endpoint or key to keep (also guards
     // [CredentialTransaction.save], whose failures reach the caller as is).
@@ -302,19 +323,24 @@ class ProviderCredentials {
       throw const AgentFailure('invalid_model_settings');
     }
     final requested = scopeForEndpoint(endpoint);
-    final byId = entries.where((e) => e.id == id).firstOrNull;
-    if (id != null && byId == null) {
+    final named = entries.where((e) => e.id == id).firstOrNull;
+    if (id != null && named == null) {
       throw const AgentFailure('provider_credential_missing');
     }
+    final byId = named != null && (named.auth == auth || key.isEmpty)
+        ? named
+        : null;
+    if (byId != null) auth = byId.auth;
+    bool kin(ProviderCredential e, String scope) =>
+        e.endpoint == scope && e.auth == auth;
     // Editing a shared key from its partner side keeps the record where it is.
     final scope = byId != null && _covers(byId.endpoint, requested)
         ? byId.endpoint
         : requested;
     // One key per provider: a key typed for a provider that already has one
     // replaces it in place, so every setting that refers to it keeps working.
-    final existing =
-        byId ?? entries.where((e) => e.endpoint == scope).firstOrNull;
-    if (entries.any((e) => e.endpoint == scope && e != existing)) {
+    final existing = byId ?? entries.where((e) => kin(e, scope)).firstOrNull;
+    if (entries.any((e) => kin(e, scope) && e != existing)) {
       throw const AgentFailure('provider_credential_conflict');
     }
     final secret = key.isEmpty && existing?.endpoint == scope
@@ -340,6 +366,7 @@ class ProviderCredentials {
       key: secret,
       protocol:
           chosen ?? (existing?.endpoint == scope ? existing?.protocol : null),
+      auth: auth,
     );
     if (existing != null) {
       entries[entries.indexOf(existing)] = value;
@@ -357,7 +384,7 @@ class ProviderCredentials {
     if (readOnly || await storage.read(key: mergeNoticeKey) == null) {
       return false;
     }
-    final scopes = entries.map((e) => e.endpoint).toSet();
+    final scopes = entries.map((e) => (e.endpoint, e.auth)).toSet();
     if (scopes.length != entries.length) return false;
     await storage.delete(key: mergeNoticeKey);
     return true;
@@ -404,6 +431,7 @@ class ProviderCredentials {
         label: v['label'] as String,
         key: v['key'] as String,
         protocol: _storedProtocol(v['protocol']),
+        auth: CredentialAuth.parse(v['auth']),
       );
       if (entry.id.isEmpty ||
           !ids.add(entry.id) ||
@@ -495,7 +523,10 @@ class ProviderCredentials {
             return; // Preserve malformed legacy secrets for explicit repair.
           }
           var credential = entries
-              .where((e) => e.endpoint == scope && e.key == secret)
+              .where(
+                (e) =>
+                    e.endpoint == scope && !e.auth.isAccount && e.key == secret,
+              )
               .firstOrNull;
           if (credential == null) {
             credential = ProviderCredential(
@@ -575,9 +606,9 @@ class ProviderCredentials {
     List<ProviderCredential> entries,
     Map<String, String> records,
   ) async {
-    final groups = <String, List<ProviderCredential>>{};
+    final groups = <(String, CredentialAuth), List<ProviderCredential>>{};
     for (final entry in entries) {
-      groups.putIfAbsent(entry.endpoint, () => []).add(entry);
+      groups.putIfAbsent((entry.endpoint, entry.auth), () => []).add(entry);
     }
     if (groups.values.every((group) => group.length == 1)) return;
     final configs = <String, Map<String, dynamic>>{};

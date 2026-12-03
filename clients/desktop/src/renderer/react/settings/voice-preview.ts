@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { t } from '../../locale.mjs';
+import { t, message as localized } from '../../locale.mjs';
 import { playPcm, stopPcm } from '../pcm-player';
 
 export type PreviewState = 'idle' | 'loading' | 'playing';
@@ -17,7 +17,7 @@ export const PREVIEW_MESSAGES: Record<string, string> = {
 
 /** Tries the voice of the unsaved form: synthesize in main, play here. A second click while busy stops it. */
 export function useVoicePreview(api: any, buildDraft: () => any) {
-    const [state, setState] = useState<PreviewState>('idle'), [message, setMessage] = useState('');
+    const [state, setState] = useState<PreviewState>('idle'), [message, setMessage] = useState<any>('');
     const run = useRef(0);
     const stop = useCallback(() => { run.current++; stopPcm(); void Promise.resolve(api?.cancelPreviewVoice?.()).catch(() => { }); setState('idle'); }, [api]);
     // Leaving the page ends any sound and the request behind it.
@@ -31,7 +31,7 @@ export function useVoicePreview(api: any, buildDraft: () => any) {
         if (id !== run.current) return;
         if (reply?.ok !== true) {
             setState('idle');
-            if (reply?.code !== 'cancelled') setMessage(t(PREVIEW_MESSAGES[reply?.code] ?? PREVIEW_MESSAGES.speech_failed!));
+            if (reply?.code !== 'cancelled') setMessage(localized(PREVIEW_MESSAGES[reply?.code] ?? PREVIEW_MESSAGES.speech_failed!));
             return;
         }
         try {
@@ -39,7 +39,7 @@ export function useVoicePreview(api: any, buildDraft: () => any) {
             if (id !== run.current) { playback.stop(); return; }
             setState('playing');
             await playback.done;
-        } catch { if (id === run.current) setMessage(t('无法播放音频。')); }
+        } catch { if (id === run.current) setMessage(localized('无法播放音频。')); }
         if (id === run.current) setState('idle');
     };
     // A result describes the form it was made from; once that changes it no longer applies.

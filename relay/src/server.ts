@@ -81,7 +81,7 @@ export class RelayServer {
     this.trustedProxies=trustedAddresses(options.trustedProxyAddresses);
     this.security = new SecurityStore(options.securityPath,{bootstrapToken:options.bootstrapToken,...(options.openSpaceCreation?{openSpaceCreation:true}:{}),...(options.clock===undefined?{}:{now:options.clock})});
     this.spaceLog = new SpaceLogStore(options.spaceLogPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
-    this.seen = new SeenDevices(options.clock ?? Date.now);
+    this.seen = new SeenDevices(options.clock ?? Date.now,options.spaceLogPath);
     this.live = new LiveHub(options.live,options.clock ?? Date.now);
     // Pings are answered by hand so they count against the connection's frame budget (12 §7).
     this.sockets = new WebSocketServer({noServer:true,maxPayload:this.live.maxFrameBytes+1024,perMessageDeflate:false,autoPong:false});
@@ -147,7 +147,7 @@ export class RelayServer {
       await new Promise<void>((resolve,reject) => this.http.close(error => {
         if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error); else resolve();
       }));
-    } finally {this.security.close(); this.spaceLog.close();}
+    } finally {this.security.close(); this.spaceLog.close(); this.seen.close();}
   }
   private source(req:IncomingMessage):string {
     let value=this.requestSources.get(req);if(value===undefined){value=sourceAddress(req,this.trustedProxies);this.requestSources.set(req,value);}return value;

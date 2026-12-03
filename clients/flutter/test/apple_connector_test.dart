@@ -325,6 +325,43 @@ void main() {
     expect(seen, ['play library:song:1']);
   });
 
+  test(
+    'Apple reads and writes run again within a turn; reads are not kept',
+    () async {
+      final seen = <String>[];
+      final persistence = MemoryPersistence();
+      final journal = ToolJournal(persistence);
+      await journal.open();
+      final runner = ToolRunner(
+        registry: _registry(
+          music: (tool, args) async {
+            seen.add(tool);
+            return tool == 'library'
+                ? {
+                    'items': ['我的歌'],
+                  }
+                : {'status': 'n${seen.length}'};
+          },
+        ),
+        journal: journal,
+      );
+      Future<Map<String, dynamic>> run(String call, String name) => runner.run(
+        turnId: 'turn',
+        callId: call,
+        name: name,
+        arguments: {},
+        approve: (_) async => true,
+      );
+      expect((await run('a', 'music_state'))['data']['status'], 'n1');
+      await run('b', 'music_pause');
+      await run('c', 'music_pause');
+      expect((await run('d', 'music_state'))['data']['status'], 'n4');
+      await run('e', 'music_library');
+      expect(seen, ['state', 'pause', 'pause', 'state', 'library']);
+      expect(persistence.value ?? '', isNot(contains('我的歌')));
+    },
+  );
+
   const connectKey = ValueKey('chat.skill.connect.maps');
 
   testWidgets('a skill that needs a connection offers Connect and retries', (

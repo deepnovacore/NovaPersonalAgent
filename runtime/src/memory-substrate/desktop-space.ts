@@ -27,7 +27,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
-  // S7: 'auto' or a member's device id (the S6 `background.owner` setting, kept on this device until S6 lands here).
+  // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
 ])
 export type DesktopSpaceAction = z.infer<typeof actionSchema>
@@ -65,6 +65,11 @@ export class DesktopSpace {
     if (this.sync !== null) this.sync.ownerPreference = this.ownerPreference()
     this.ledger.syncSetup = this.sync
     this.ledger.open()
+    // A binding next to a local (version 2) ledger: the app stopped between binding and `startSync`. The creator adopts
+    // its own data as the genesis; a device that joined or recovered starts from the hub and merges (as `bind` would).
+    if (this.sync !== null && this.ledger.available && this.ledger.syncLedger === null) {
+      this.ledger.startSync(this.sync, this.sync.chain.creator !== this.sync.device)
+    }
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
     this.ledger.onChange(() => this.written())
     this.schedule()
@@ -173,6 +178,8 @@ export class DesktopSpace {
   private async runRound(): Promise<{health: string, error: string | null}> {
     const sync = this.sync
     if (sync === null) return {health: 'local', error: null}
+    // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
+    sync.ownerPreference = this.ownerPreference()
     await sync.syncLedger(this.ledger)
     if (sync.removed) {
       this.ledger.stopSync()

@@ -200,8 +200,9 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     return account.state == AccountState.on;
   }
 
-  /// Which connectors a reply can offer a Connect button for.
-  bool _canConnectForSkill(String id) => _connectorStates().containsKey(id);
+  /// Which connectors a reply can offer a Connect button for: one on this
+  /// phone that is not connected yet.
+  bool _canConnectForSkill(String id) => _connectorStates()[id] == false;
 
   /// Connect on a Maps, Music or Alarms row, or under a reply that needed
   /// it. [AppleConnector.connect] asks iOS right away (Music: MusicKit), so
