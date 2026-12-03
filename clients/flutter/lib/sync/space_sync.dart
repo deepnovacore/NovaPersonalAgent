@@ -3,14 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../ledger/ledger.dart';
 import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
 import 'background_owner.dart';
+import 'device_calls.dart';
 import 'device_identity.dart';
 import 'hub_client.dart';
+import 'live_channel.dart';
 import 'member_chain.dart';
 import 'sync_crypto.dart';
 
@@ -536,14 +539,55 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   Timer? _debounce, _periodic;
   bool _foreground = true;
 
-  /// Rounds for [ledger]: soon after a local write, on [foreground], and
-  /// every minute while in the foreground.
+  /// 12 §7: "new entry" hints start a round at once while in the foreground;
+  /// the minute timer stays as the fallback.
+  LiveChannel? _live;
+
+  /// 12 §7.1: calls to and from the other online devices, over [_live].
+  DeviceCalls? _calls;
+  Timer? _hint;
+
+  /// Whether the live channel is up (tests and diagnostics).
+  bool get liveConnected => _live?.connected ?? false;
+
+  /// Rounds for [ledger]: soon after a local write, on [foreground], on a
+  /// hub hint, and every minute while in the foreground.
   void attach(Ledger ledger) {
     detach();
+    // A link made while the app was backgrounded must not open a socket.
+    try {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != null) _foreground = state == AppLifecycleState.resumed;
+    } catch (_) {
+      /* No binding (tests): keep the default. */
+    }
     _attached = ledger..addListener(_written);
     _periodic = Timer.periodic(const Duration(minutes: 1), (_) {
       if (_foreground) unawaited(syncLedger(ledger));
     });
+    late final DeviceCalls calls;
+    late final LiveChannel live;
+    live = LiveChannel(
+      session,
+      onLog: (log, _) {
+        if (log == 'ledger') _hinted();
+      },
+      onFrame: (frame) => calls.receive(frame),
+      onState: (connected) {
+        if (!connected) {
+          calls.disconnected();
+        } else if (live.epoch != _newestKeys()?.epoch) {
+          // The hub is on a newer epoch than the keys here: a round that
+          // starts after this (one already running may have read the old
+          // chain) fetches the rekey, so calls work at once.
+          _hinted();
+        }
+      },
+    );
+    calls = DeviceCalls(live, _newestKeys, _served);
+    _live = live;
+    _calls = calls;
+    if (_foreground && !removed) _live!.start();
     unawaited(syncLedger(ledger));
   }
 
@@ -552,11 +596,69 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     _attached = null;
     _debounce?.cancel();
     _periodic?.cancel();
+    _hint?.cancel();
+    _hint = null;
+    _live?.stop();
+    _live = null;
+    _calls = null;
+  }
+
+  /// Calls [method] on another online device of this Space (12 §7.1);
+  /// throws [DeviceCallError].
+  Future<Object?> callDevice(
+    String to,
+    String method,
+    Object? params, {
+    Duration timeout = const Duration(seconds: 30),
+  }) {
+    final calls = _calls;
+    if (calls == null) {
+      return Future.error(const DeviceCallError('offline'));
+    }
+    return calls.call(to, method, params, timeout: timeout);
+  }
+
+  CallKeys? _newestKeys() {
+    final keys = identity.contentKeys;
+    if (keys.isEmpty) return null;
+    final epoch = keys.keys.reduce((a, b) => a > b ? a : b);
+    return (space: hubSpace, device: device, epoch: epoch, key: keys[epoch]!);
+  }
+
+  /// What other devices may call here. P3 adds the published tools; until
+  /// then only reachability.
+  Future<Object?> _served(String from, String method, Object? params) async {
+    if (method == 'ping') return const <String, Object?>{};
+    throw const DeviceCallError('unknown_method');
   }
 
   void foreground(bool value) {
     _foreground = value;
+    if (value) {
+      // A removed phone stops logging in; the next round reports it.
+      if (!removed) _live?.start();
+    } else {
+      _live?.stop();
+      _hint?.cancel();
+      _hint = null;
+    }
     if (value && _attached != null) unawaited(syncLedger(_attached!));
+  }
+
+  /// A hint earns a round that starts after it: if one is already running
+  /// it may have read the log before the hint's entry, so wait for it to end.
+  /// Cancelled with the channel (detach, background).
+  void _hinted() {
+    _hint ??= Timer(const Duration(milliseconds: 200), () {
+      _hint = null;
+      final ledger = _attached;
+      if (ledger == null || !_foreground) return;
+      if (_round != null) {
+        _hinted();
+        return;
+      }
+      unawaited(syncLedger(ledger));
+    });
   }
 
   void _written() {
@@ -569,10 +671,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     detach();
     super.dispose();
+  }
+
+  /// A round still in flight when the link is disposed finishes silently.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   // ---- rounds ----
@@ -588,7 +699,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     notifyListeners();
     try {
       await refreshChain();
-      if (removed) throw const ChainFailure('device_removed');
+      if (removed) {
+        _live?.stop();
+        throw const ChainFailure('device_removed');
+      }
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
       await _applyPendingMerge(ledger);

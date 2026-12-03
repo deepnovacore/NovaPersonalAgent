@@ -1,0 +1,25 @@
+{
+  "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+  "frames": [
+    {
+      "space": "sp1",
+      "from": "dA",
+      "to": "dB",
+      "epoch": 3,
+      "id": "cAAAAAAAAAAAAAAAAAAAAAA",
+      "ad": "sp1|dA|dB|3|cAAAAAAAAAAAAAAAAAAAAAA",
+      "plaintext": "{\"v\":1,\"kind\":\"call\",\"method\":\"ping\",\"params\":{},\"at\":1764720000000}",
+      "body": "CQkJCQkJCQkJCQkJXKfytoTB7UPLC6VcxNCBvLXcD9EYzJqlG8YpwvdOIwq6i4DhznBacQ3SyGVmDpipUHb/4DCun3lTWzalZiZKvlxPuHNHKxb+QN8fqMR/DRSRXc5I"
+    },
+    {
+      "space": "sp1",
+      "from": "dB",
+      "to": "dA",
+      "epoch": 3,
+      "id": "cAAAAAAAAAAAAAAAAAAAAAA-r",
+      "ad": "sp1|dB|dA|3|cAAAAAAAAAAAAAAAAAAAAAA-r",
+      "plaintext": "{\"v\":1,\"kind\":\"result\",\"re\":\"cAAAAAAAAAAAAAAAAAAAAAA\",\"ok\":true,\"value\":{\"日\":\"历\"}}",
+      "body": "CQkJCQkJCQkJCQkJXKfytoTB7UPLC6VcxNCBrbHDFp9AzNviHctknPcXQDuSpKaCoxNrUT7y5FcFdaKVPRXf1TC4jCEOTTvjJGMfok4J6WL8Q86Zo8Iv4xrLvtf4Z0001nqUJaGv4dUbHe3KEdFFnmyp"
+    }
+  ]
+}

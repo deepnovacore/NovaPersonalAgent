@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {DatabaseSync} from 'node:sqlite'
+import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import {MemoryLedgerStore} from '../src/memory-ledger/store.js'
 import {replayFrom} from '../src/ledger-v2/replay.js'
 import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
@@ -147,4 +148,25 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.deepEqual([...new Set(textsOf(a.db()))].sort(), ['Allergic to peanuts', 'Plays the cello'])
   const status = await a.store.space({action: 'status'})
   assert.equal((status.members as string[]).length, 2)
+  // 12 §7: once B's live channel is up, A's next write reaches B through its "new entry" hint, well before B's
+  // minute timer.
+  for (let i = 0; (await b.store.space({action: 'status'})).live !== true; i++) {
+    assert.ok(i < 50, 'live channel never connected')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  remember(a.store, 3, 'Drinks green tea')
+  const deadline = Date.now() + 10_000
+  while (!textsOf(b.db()).includes('Drinks green tea')) {
+    assert.ok(Date.now() < deadline, 'B never heard of the new entry')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  // 12 §7.1: a sealed call round trip between the two, once A's channel is up too.
+  for (let i = 0; (await a.store.space({action: 'status'})).live !== true; i++) {
+    assert.ok(i < 50, 'live channel never connected')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  const deviceB = (await b.store.space({action: 'status'})).device as string
+  assert.deepEqual(await a.store.callDevice(deviceB, 'ping', null), {})
+  await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
+  await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
 })

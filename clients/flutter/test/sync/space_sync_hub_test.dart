@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
+import 'package:nova_mobile/sync/device_calls.dart';
 import 'package:nova_mobile/sync/hub_client.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
 
@@ -212,6 +213,51 @@ void main() {
       await c.sync!.syncLedger(c.ledger!);
       expect(c.sync!.lastError, isNull);
       expect(c.texts(), ['after rekey', 'coffee', 'tea']);
+
+      // 12 §7: with C attached in the foreground, A's next entry reaches C
+      // through the live channel's hint, well before C's minute timer.
+      c.sync!.attach(c.ledger!);
+      await c.sync!.syncLedger(c.ledger!);
+      for (var i = 0; !c.sync!.liveConnected; i++) {
+        expect(i, lessThan(50), reason: 'live channel never connected');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await a.ledger!.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e-live', 'live'),
+      );
+      await reloaded.syncLedger(a.ledger!);
+      for (var i = 0; !c.texts().contains('live'); i++) {
+        expect(i, lessThan(30), reason: 'C never heard of the new entry');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+
+      // 12 §7.1: a sealed call round trip, once A's channel is up too.
+      reloaded.attach(a.ledger!);
+      for (var i = 0; !reloaded.liveConnected; i++) {
+        expect(i, lessThan(50), reason: 'live channel never connected');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(await c.sync!.callDevice(reloaded.device, 'ping', null), {});
+      await expectLater(
+        c.sync!.callDevice(reloaded.device, 'no.such', null),
+        throwsA(
+          isA<DeviceCallError>().having(
+            (e) => e.code,
+            'code',
+            'unknown_method',
+          ),
+        ),
+      );
+      await expectLater(
+        c.sync!.callDevice('nobody', 'ping', null),
+        throwsA(
+          isA<DeviceCallError>().having((e) => e.code, 'code', 'offline'),
+        ),
+      );
+      reloaded.detach();
+      c.sync!.detach();
     },
     skip: hub == null ? 'set NOVA_TEST_HUB' : false,
     timeout: const Timeout(Duration(minutes: 2)),
