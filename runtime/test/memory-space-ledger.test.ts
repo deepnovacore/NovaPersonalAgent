@@ -267,3 +267,47 @@ test('a purge cut short before its forget went out is sent by the next pass', t 
   assert.equal(latest(f.db(), a.id), null)
   assert.equal(ledger.state().entries[b.id.slice(prefix.length)]!.deleted, null)
 })
+
+test('a failed send leaves unsent local changes and purges alone in the inbound pass', t => {
+  const f = fixture(t)
+  const a = remember(f.store, 1, 'Drinks oat milk'), b = remember(f.store, 2, 'Lives near the river')
+  configure(f.store)
+  const ledger = spaceLedgerOf(f.db())!
+  const id = (receipt: ExplicitMemoryReceipt) => receipt.id.slice(prefix.length)
+  // Committed locally, the send failed: a forget of A and a purge of B are still unsent.
+  failAppend(ledger)
+  forget(f.store, f.db(), a.id)
+  failAppend(ledger)
+  f.store.memory('purge', {entry_prefix: prefix, request_id: 'purge-b', selection: {kind: 'entry', id: b.id, expected_revision: latest(f.db(), b.id)!.revision}})
+  // Another device edits both meanwhile; the pull's own send fails too.
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: id(a), kind: 'fact', origin: 'stated', content: {text: 'Drinks soy milk'}, evidence: []}})
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: id(b), kind: 'fact', origin: 'stated', content: {text: 'Lives by the sea'}, evidence: []}})
+  failAppend(ledger)
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(latest(f.db(), a.id)!.op, 'tombstone')
+  assert.equal(latest(f.db(), b.id), null)
+  // The next pull sends both first; the ledger's rules decide and nothing comes back.
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(ledger.state().entries[id(a)]!.deleted, 'user')
+  assert.equal(ledger.state().entries[id(b)]!.deleted, 'user')
+  assert.equal(latest(f.db(), a.id)!.op, 'tombstone')
+  assert.equal(latest(f.db(), b.id), null)
+})
+
+test('a refused import loses nothing: each entry is sent on its own by the next pass', t => {
+  const f = fixture(t)
+  const a = remember(f.store, 1), b = remember(f.store, 2)
+  const ledger = spaceLedgerOf(f.db())!
+  const append = ledger.append.bind(ledger)
+  Reflect.set(ledger, 'append', (spec: Parameters<SpaceLedger['append']>[0]) => spec.type === 'import' ? {id: 'x:1', outcome: 'dropped', at: now} : append(spec))
+  configure(f.store)
+  Reflect.deleteProperty(ledger, 'append')
+  // The outbound pass after configure's commit sends the entries the import did not mark as sent.
+  const file = ledgerFile(f.path)
+  assert.deepEqual(texts(file.state), ['Synthetic fact 1', 'Synthetic fact 2'])
+  assert.deepEqual(file.ops.map(op => op.type), ['entry.put', 'entry.put'])
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  assert.equal(ledgerFile(f.path).ops.length, 2)
+  assert.equal(latest(f.db(), a.id)!.content.text, 'Synthetic fact 1')
+  assert.equal(latest(f.db(), b.id)!.content.text, 'Synthetic fact 2')
+})

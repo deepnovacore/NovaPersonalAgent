@@ -44,10 +44,12 @@ void main() {
     final edited = await store.update(own.id, '回复简短，先说结论');
     expect(edited.id, own.id);
     expect(edited.createdAt, own.createdAt);
-    expect(edited.quote, '回复尽量简短');
+    expect(edited.quote, '回复简短，先说结论', reason: 'own words are the quote');
     expect(store.active.single.text, '回复简短，先说结论');
     expect(fenced, 1, reason: 'the old wording is revoked');
     expect(store.recall('尽量'), isEmpty);
+    // The old wording leaves the ledger: the edit redacts the earlier put.
+    expect(persistence.value, isNot(contains('回复尽量简短')));
 
     // A corrected observation belongs to the user from now on.
     final seen = await store.saveObserved(
@@ -57,7 +59,10 @@ void main() {
     );
     final mine = await store.update(seen!.id, '住在杭州西湖区');
     expect(mine.origin, isNull);
-    expect(mine.source, isNull);
+    expect(mine.source, 'msg-1', reason: 'the source survives the edit');
+    expect(mine.quote, '我在杭州');
+    expect(mine.createdAt, seen.createdAt);
+    expect(persistence.value, isNot(contains('"text":"住在杭州"')));
     expect(await store.retireObserved({'msg-1'}), 0);
 
     await store.forget(own.id);

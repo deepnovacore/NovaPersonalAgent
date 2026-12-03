@@ -93,29 +93,27 @@ export class HubClient {
 
 /** One device of one Space, logged in on demand. */
 export class HubSession {
+  /** Kept until the hub refuses it: the expiry it states is on the hub's clock, which this device's may not match. */
   private token: string | null = null
-  private expiresAt = 0
 
   /** `kind`: 'phone' or 'desktop', told to the hub for background ownership (S7). */
   constructor(readonly client: HubClient, readonly space: string, readonly device: string, readonly keys: KeyPairs, readonly kind: string | null = null) {}
 
   private async login(): Promise<string> {
-    if (this.token !== null && this.expiresAt > Date.now() + 30_000) return this.token
+    if (this.token !== null) return this.token
     const challenge = await this.client.request('POST', '/v1/auth/challenge', {body: {space: this.space, device: this.device}}) as Record<string, unknown>
     if (challenge.space !== this.space || challenge.device !== this.device) throw new HubFailure('challenge_binding')
     const proof = signCompact(JSON.stringify({
       v: 1, purpose: 'relay-login', challengeId: challenge.id, nonce: challenge.nonce, space: this.space,
       device: this.device, epoch: challenge.epoch, expiresAt: challenge.expiresAt,
     }), this.keys.seed, 'nova-control+jws')
-    const session = await this.client.request('POST', '/v1/auth/session', {body: {challengeId: challenge.id, proof}}) as {token: string, expiresAt: number}
+    const session = await this.client.request('POST', '/v1/auth/session', {body: {challengeId: challenge.id, proof}}) as {token: string}
     this.token = session.token
-    this.expiresAt = session.expiresAt
     return this.token
   }
 
   forget(): void {
     this.token = null
-    this.expiresAt = 0
   }
 
   /** An authenticated call; a session made stale by a rekey logs in again once. */

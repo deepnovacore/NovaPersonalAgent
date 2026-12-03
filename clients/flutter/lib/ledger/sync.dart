@@ -1353,6 +1353,12 @@ class SyncLedger {
           return;
         }
         for (final (:seq, :entry) in page.entries) {
+          // Hub sequences only grow: one not past the cursor is a replay
+          // that would move it back (11 §8).
+          if (seq <= reader.cursor) {
+            _breakFor('hub_reset');
+            return;
+          }
           final before = reader.confirmed.length;
           final result = _feed(reader, _identity, seq, entry);
           if (identical(result, _stray)) {
@@ -1812,6 +1818,7 @@ class SyncLedger {
         }
         for (final (:seq, :entry) in page.entries) {
           if (until != null && seq > until) break;
+          if (seq <= reader.cursor) return null;
           _feed(reader, _identity, seq, entry);
           if (reader.open.isEmpty) clean = seq;
         }

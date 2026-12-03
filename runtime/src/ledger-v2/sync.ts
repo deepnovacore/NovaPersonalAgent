@@ -225,7 +225,7 @@ interface Reader {
 type Expanded = {kind: 'ops', ops: Op[], dupes: number} | {kind: 'none', stray?: true}
 
 class Stop extends Error {
-  constructor(readonly why: 'key' | 'newer') {
+  constructor(readonly why: 'key' | 'newer' | 'reset') {
     super(why)
   }
 }
@@ -239,6 +239,8 @@ function decrypt(identity: SyncIdentity, entry: HubEntry): string | null {
  * Throws Stop when the record cannot be read yet (missing key, newer ledger format).
  */
 function feed(reader: Reader, identity: SyncIdentity, seq: number, entry: HubEntry): Expanded {
+  // 11 §8: hub sequences only grow; a record at or behind the cursor means the hub was reset.
+  if (seq <= reader.cursor) throw new Stop('reset')
   const result = feedInner(reader, identity, entry)
   reader.cursor = seq
   return result
@@ -971,6 +973,10 @@ export class SyncLedger {
         }
       }
     } catch (error) {
+      if (error instanceof Stop && error.why === 'reset') {
+        this.breakFor('hub_reset')
+        return
+      }
       if (error instanceof MissingKey || error instanceof Stop) {
         // Keep what was read before the record that cannot be opened yet.
       } else {
@@ -1253,6 +1259,7 @@ export class SyncLedger {
         }
         for (const {seq, entry} of page.entries) {
           if (seq > until) break
+          if (seq <= reader.cursor) return null
           feed(reader, this.identity, seq, entry)
           if (reader.open.length === 0) clean = seq
         }

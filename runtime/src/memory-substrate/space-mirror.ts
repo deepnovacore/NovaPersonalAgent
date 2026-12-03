@@ -220,8 +220,14 @@ function writeRevision(db: LedgerDatabase, revision: Omit<EntryRevision, 'revisi
 
 const DESKTOP_KINDS = new Set([...SPACE_KINDS, 'memory_summary'])
 
+/** A local revision or purge the outbound pass has not sent yet: inbound leaves it for the next send to settle. */
+const unsent = (known: {revision: number} | null, current: EntryRevision | null): boolean =>
+  known?.revision === PURGE_PENDING || (current !== null && known?.revision !== current.revision)
+
 /**
  * Inbound (13 §3.2): writes the ledger's entries and diary days that changed elsewhere into this device's revisions.
+ * An entry with a local change still unsent (the outbound pass failed) is skipped, not overwritten: once sent, the
+ * ledger's conflict rules decide it and a later pass writes back the outcome.
  * Returns the entries the user forgot on another device: the caller purges them locally (13 §3.3).
  */
 export function mirrorInbound(db: LedgerDatabase): string[] {
@@ -237,6 +243,7 @@ export function mirrorInbound(db: LedgerDatabase): string[] {
     const known = mirrored(db, entryId)
     if (known?.op === entry.op) continue
     const current = latest(db, entryId)
+    if (unsent(known, current)) continue
     if (current !== null && current.kind !== kind) {
       remember(db, entryId, current.revision, opOf(entry.op))
       continue
@@ -271,6 +278,7 @@ export function mirrorInbound(db: LedgerDatabase): string[] {
     if (known === null && op === '') continue
     if (known?.op === op) continue
     const current = latest(db, entryId)
+    if (unsent(known, current)) continue
     if (entry === undefined) {
       if (known === null || current === null || current.op === 'tombstone') {
         remember(db, entryId, current?.revision ?? -1, op)

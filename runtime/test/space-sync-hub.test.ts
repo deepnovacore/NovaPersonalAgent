@@ -1,15 +1,15 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
-import {cachedOwns} from '../src/ledger-v2/background-owner.js'
-import {HubFailure} from '../src/ledger-v2/hub-client.js'
+import {cachedOwns, OFFLINE_GRACE, OWNER_FILE} from '../src/ledger-v2/background-owner.js'
+import {HubClient, HubFailure, HubSession} from '../src/ledger-v2/hub-client.js'
 import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type SpaceSyncContext} from '../src/ledger-v2/space-sync.js'
-import type {Jwk} from '../src/ledger-v2/sync-crypto.js'
+import {KeyPairs, type Jwk} from '../src/ledger-v2/sync-crypto.js'
 
 // The desktop's sync stack against a real relay, mirroring clients/flutter/test/sync/space_sync_hub_test.dart.
 // NOVA_TEST_HUB=<url> uses a running hub; NOVA_TEST_RELAY_SERVER=<compiled relay server.js> starts one with
@@ -57,6 +57,42 @@ async function startHub(): Promise<{url: string, stop: () => void} | null> {
   })
   return {url, stop: () => child.kill('SIGTERM')}
 }
+
+test('a cached owner decision dated in the future has expired: the clock went back', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-owner-'))
+  try {
+    const now = 10 * OFFLINE_GRACE
+    writeFileSync(join(dir, OWNER_FILE), JSON.stringify({extraction: true, all: true, sole: false, at: now}))
+    assert.equal(cachedOwns(dir, 'extraction', now), true)
+    assert.equal(cachedOwns(dir, 'extraction', now + OFFLINE_GRACE), true)
+    assert.equal(cachedOwns(dir, 'extraction', now + OFFLINE_GRACE + 1), false)
+    assert.equal(cachedOwns(dir, 'extraction', now - 1), false)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a hub session keeps its token past the stated expiry and logs in again only on 401', async () => {
+  const calls: string[] = []
+  let refuse = false
+  class Fake extends HubClient {
+    override async request(_method: string, path: string, options: {token?: string} = {}): Promise<unknown> {
+      calls.push(path)
+      if (path === '/v1/auth/challenge') return {id: 'c', nonce: 'n', space: 's', device: 'd', epoch: 1, expiresAt: 0}
+      // The hub's clock says this session expired long ago.
+      if (path === '/v1/auth/session') return {token: `t${calls.length}`, expiresAt: 1}
+      if (refuse && options.token === 't2') throw new HubFailure('unauthorized', 401)
+      return {ok: options.token}
+    }
+  }
+  const session = new HubSession(new Fake('http://hub.test'), 's', 'd', KeyPairs.generate())
+  assert.deepEqual(await session.call('GET', '/x'), {ok: 't2'})
+  assert.deepEqual(await session.call('GET', '/x'), {ok: 't2'})
+  assert.equal(calls.filter(p => p === '/v1/auth/session').length, 1)
+  refuse = true
+  assert.deepEqual(await session.call('GET', '/x'), {ok: 't7'})
+  assert.equal(calls.filter(p => p === '/v1/auth/session').length, 2)
+})
 
 const hubAvailable = Boolean(process.env.NOVA_TEST_HUB ?? process.env.NOVA_TEST_RELAY_SERVER)
 

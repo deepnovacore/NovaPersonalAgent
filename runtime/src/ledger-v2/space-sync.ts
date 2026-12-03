@@ -200,6 +200,7 @@ export class SpaceSync implements LedgerSyncSetup {
   /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
   ownerPreference = 'auto'
   private readonly owners = new Map<BackgroundWork, string | null>()
+  /** When the last online decision was made, on the monotonic clock: a wall clock set back would extend it. */
   private decidedAt: number | null = null
 
   /**
@@ -209,7 +210,7 @@ export class SpaceSync implements LedgerSyncSetup {
   owns(work: BackgroundWork): boolean {
     if (this.removed || this.chain.members.size <= 1) return true
     if (this.decidedAt === null) return cachedOwns(this.context.directory, work) ?? false
-    return this.owners.get(work) === this.device && Date.now() - this.decidedAt <= OFFLINE_GRACE
+    return this.owners.get(work) === this.device && performance.now() - this.decidedAt <= OFFLINE_GRACE
   }
 
   ownerOf(work: BackgroundWork): string | null {
@@ -246,7 +247,7 @@ export class SpaceSync implements LedgerSyncSetup {
     for (const work of BACKGROUND_WORKS) {
       this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work}))
     }
-    this.decidedAt = Date.now()
+    this.decidedAt = performance.now()
     this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))
   }
 

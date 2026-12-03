@@ -763,7 +763,9 @@ final class LocalMemoryStore {
 
   /// Rewrites what a memory says, keeping when and from what it was learned.
   /// An observed memory the user corrected is theirs now: it is never
-  /// replaced automatically again. The old wording is revoked like [forget].
+  /// replaced automatically again. The old wording is revoked like [forget]:
+  /// a forget and the new put land in one write, so the ledger redacts the
+  /// earlier puts (§6) and fences their source utterances against extraction.
   Future<LocalMemoryEntry> update(String id, String text) => _serial(() async {
     if (!available) throw const LocalMemoryFailure('memory_unavailable');
     final clean = text.trim();
@@ -778,16 +780,40 @@ final class LocalMemoryStore {
     if (_observed(old) && _explicitCount >= explicitLimit) {
       throw const LocalMemoryFailure('memory_full');
     }
-    // A stated put on the same entry: the user's wording, citing the user.
-    await _putExplicit(old.id, old.kind, clean, old.quote);
+    // A stated put by the user on the same entry, keeping its evidence: the
+    // source it was learned from survives the correction. A quote that was
+    // the memory's own wording (one added by hand) follows the new wording.
+    final evidence = [
+      for (final item in (_ledger.entries[id] as Map)['evidence'] as List)
+        {
+          ...(item as Map).cast<String, dynamic>(),
+          if (item['quote'] == old.text) 'quote': clean,
+        },
+    ];
+    await _appendAll([
+      (type: 'entry.forget', by: 'user', body: {'entry': id}, at: null),
+      (
+        type: 'entry.put',
+        by: 'user',
+        at: null,
+        body: {
+          'entry': id,
+          'kind': old.kind,
+          'origin': 'stated',
+          'content': {'text': clean},
+          'evidence': evidence,
+        },
+      ),
+    ]);
     final entry =
         _entry(id) ??
         LocalMemoryEntry(
           id: old.id,
           kind: old.kind,
           text: clean,
-          quote: old.quote,
+          quote: old.quote == old.text ? clean : old.quote,
           createdAt: old.createdAt,
+          source: old.source,
         );
     await _revoked();
     return entry;
