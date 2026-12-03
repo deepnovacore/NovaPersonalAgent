@@ -68,6 +68,31 @@ abstract final class Nova {
   static Color get red => _p(0xffb42318, 0xffff7b72);
 }
 
+/// Group colours for icon wells in lists of destinations (Settings, the
+/// drawer). A hue says which group a row belongs to, never that it can be
+/// tapped or how it is doing; one group keeps its hue on every screen. Each
+/// clears 3:1 against its own 12% (light) / 18% (dark) well, see
+/// [NovaIconTile].
+abstract final class NovaHue {
+  /// Models, keys, connectors, skills and abilities.
+  static Color get models => Nova.accent;
+
+  /// Conversation, the diary, calls and what Nova knows of you.
+  static Color get conversation => Nova.voice;
+
+  /// Theme and windows.
+  static Color get appearance => Nova._p(0xffa85f08, 0xfff2a93b);
+
+  /// The phone, devices and sign-ins.
+  static Color get devices => Nova.ok;
+
+  /// Trial access and news: what comes in from outside.
+  static Color get outside => Nova._p(0xff0f766e, 0xff2dd4bf);
+
+  /// Data and developer rows.
+  static Color get data => Nova.secondary;
+}
+
 /// The raised material of the floating bottom bar and the composer above
 /// it: one surface, border and shadow, so the two read as a pair. [raised]
 /// gives the bar its deeper shadow; the composer sits a step lower.
