@@ -25,6 +25,8 @@ export interface RelayDeploymentConfig {
   globalRequestsPerMinute?: number;
   globalBootstrapPerMinute?: number;
   maxRateSources?: number;
+  /** Push gateway for "new data" wakeups (12-hub-spec §2.7); off when absent. */
+  pushGatewayUrl?: string;
 }
 export function loadDeploymentConfig(path: string): RelayServerOptions {
   const config=JSON.parse(readFileSync(path,'utf8')) as RelayDeploymentConfig;
@@ -50,7 +52,8 @@ export function loadDeploymentConfig(path: string): RelayServerOptions {
     ...(config.bootstrapPerMinute===undefined?{}:{bootstrapPerMinute:config.bootstrapPerMinute}),
     ...(config.globalRequestsPerMinute===undefined?{}:{globalRequestsPerMinute:config.globalRequestsPerMinute}),
     ...(config.globalBootstrapPerMinute===undefined?{}:{globalBootstrapPerMinute:config.globalBootstrapPerMinute}),
-    ...(config.maxRateSources===undefined?{}:{maxRateSources:config.maxRateSources})};
+    ...(config.maxRateSources===undefined?{}:{maxRateSources:config.maxRateSources}),
+    ...(config.pushGatewayUrl===undefined?{}:{push:{gatewayUrl:config.pushGatewayUrl}})};
 }
 export async function main(args=process.argv.slice(2)):Promise<void> {
   if (args.length!==2 || args[0]!=='--config' || !args[1]) throw new Error('Usage: nova-relay --config /path/to/deployment.json');

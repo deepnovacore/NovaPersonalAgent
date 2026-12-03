@@ -70,6 +70,8 @@ export class SecurityStore implements SpaceLogAuthority {
  assertCanWriteSnapshot(p:RelayPrincipal,snapshot:SpaceLogSnapshot):void {
   this.assertActive(p);verifyLogSnapshot(snapshot,this.device(p.space,p.device).signingPublicKey);
  }
+ /** A current (not removed) member device of [space]. */
+ isMember(space:string,device:string):boolean {return this.db.prepare('SELECT 1 AS n FROM security_devices WHERE space=? AND device=? AND revoked=0').get(space,device)!==undefined;}
  isSoleMember(p:RelayPrincipal):boolean {
   this.assertActive(p);return Number(this.db.prepare('SELECT count(*) AS n FROM security_devices WHERE space=? AND revoked=0').get(p.space)!.n)===1;
  }

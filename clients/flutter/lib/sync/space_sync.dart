@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../ledger/ledger.dart';
 import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
+import '../space/push_client.dart';
 import 'background_owner.dart';
 import 'device_identity.dart';
 import 'hub_client.dart';
@@ -235,6 +236,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     Directory? directory,
   }) async {
     await store.write(_key(localSpace), null);
+    await SpacePush.forget(localSpace, store);
     if (directory != null) {
       final file = File('${directory.path}/sync-owner.json');
       if (file.existsSync()) await file.delete();
@@ -566,9 +568,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   Ledger? _attached;
   Timer? _debounce, _periodic;
   bool _foreground = true;
+  SpacePush? _push;
 
-  /// Rounds for [ledger]: soon after a local write, on [foreground], and
-  /// every minute while in the foreground.
+  /// Rounds for [ledger]: soon after a local write, on [foreground], every
+  /// minute while in the foreground, and on a "new data" wakeup (12 §2.7).
   void attach(Ledger ledger) {
     detach();
     _attached = ledger..addListener(_written);
@@ -576,6 +579,17 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       if (_foreground) unawaited(syncLedger(ledger));
     });
     unawaited(syncLedger(ledger));
+    unawaited(
+      (_push = SpacePush(
+        localSpace: localSpace,
+        store: store,
+        setHubTarget: (target) => session.call('PUT', '/v1/push', body: target),
+        onWake: () async {
+          await wake();
+          if (health != SyncHealth.synced) throw StateError('$lastError');
+        },
+      )).start(),
+    );
   }
 
   void detach() {
@@ -583,6 +597,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     _attached = null;
     _debounce?.cancel();
     _periodic?.cancel();
+    _push?.stop();
+    _push = null;
+  }
+
+  /// One round now, for a wakeup; nothing while no ledger is attached.
+  Future<void> wake() {
+    final ledger = _attached;
+    return ledger == null ? Future.value() : syncLedger(ledger);
   }
 
   void foreground(bool value) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -335,16 +336,19 @@ test('forgeries are refused: non-member, tampered payload, stale prev, re-joins,
 
 test('over HTTP: chain Space, member logs, removal locks the device out, the database holds no secrets', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nova-chain-http-'));
+  // Handles the push gateway was asked to wake (12 §2.7).
   const wakes: string[] = [];
   const service = new RelayServer({
     securityPath: join(dir, 'security.sqlite'),
     spaceLogPath: join(dir, 'mailbox.sqlite.log.sqlite'),
     bootstrapToken,
-    onLogAppend: (p, log, seq) => {
-      wakes.push(`${p.device}:${log}:${seq}`);
-      throw new Error('a failed wake changes nothing');
-    },
+    push: {gatewayUrl: 'https://push.example.invalid', intervalMs: 1, fetch: async (_url, init) => {
+      wakes.push(JSON.parse(String(init!.body)).handle);
+      return Response.json({status: 'accepted'});
+    }},
   });
+  const target = (n: string) => ({handle: n.repeat(43), credential: `${n}c`.repeat(22).slice(0, 43)});
+  const woken = async () => {await new Promise(resolve => setTimeout(resolve, 5));await service.push!.settled();return wakes.splice(0);};
   const url = await service.listen();
   const [a, b, recovery] = await Promise.all([1, 2, 3].map(() => generateDeviceIdentity()));
   const w = new Writer(recovery!);
@@ -369,12 +373,14 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     const ca = client(a!);
     const cb = client(b!);
     const key = w.contentKeys.get(1)!;
+    assert.equal(await ca.setPushTarget(target('A')), 'ok');
+    assert.equal(await cb.setPushTarget(target('B')), 'ok');
     const entry = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: b!.device, epoch: 1, body: Buffer.from('c2VjcmV0', 'base64').toString('base64')}, b!.signingPrivateKey);
     await assert.rejects(() => cb.appendLog('ledger', {...entry, body: 'dGFtcGVyZWQ='}), /signature/);
     assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'ok', seq: 1});
     assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'duplicate', seq: 1});
-    // One content-free "new data" wakeup per new entry; a duplicate wakes nobody.
-    assert.deepEqual(wakes, [`${b!.device}:ledger:1`]);
+    // A content-free wakeup for the other member, never the writer; a duplicate wakes nobody.
+    assert.deepEqual(await woken(), [target('A').handle]);
     await assert.rejects(() => cb.appendLog('mail', entry), /invalid_log/);
     const snap = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: a!.device, epoch: 1, parts: ['YQ==', 'Yg==']}, a!.signingPrivateKey);
     assert.equal(await ca.putLogSnapshot('ledger', snap, 1), 'ok');
@@ -403,6 +409,11 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     const cd = client(d);
     const e3 = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: d.device, epoch: 3, body: 'ZXBvY2gz'}, d.signingPrivateKey);
     assert.deepEqual(await cd.appendLog('ledger', e3), {status: 'ok', seq: 1});
+    // The removed device is not woken, and its target is gone.
+    assert.deepEqual(await woken(), [target('A').handle]);
+    const targets = new DatabaseSync(join(dir, 'mailbox.sqlite.log.sqlite'));
+    assert.deepEqual(targets.prepare('SELECT device FROM push_targets').all().map(r => r.device), [a!.device]);
+    targets.close();
     const part = 'QUFB'.repeat(16_384);
     const full = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: d.device, epoch: 3, parts: [part, part]}, d.signingPrivateKey);
     assert.equal(await cd.putLogSnapshot('ledger', full, 0), 'ok');
