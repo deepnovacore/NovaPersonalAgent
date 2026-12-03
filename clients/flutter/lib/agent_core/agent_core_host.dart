@@ -654,6 +654,18 @@ class AgentCoreHost extends ChangeNotifier {
         backgroundExpired = true;
         cancel();
       });
+      // A cold start may still be reading the user's skills; their switches
+      // must be known before the first tool snapshot.
+      // Bounded: a stuck or failing load leaves skills closed, not the turn.
+      if (approve != null && !noTools) {
+        try {
+          await tools?.registry.skillsReady().timeout(skillsReadyDeadline);
+        } catch (_) {}
+      }
+      // Taken once: every round of this turn judges stored skill text by the
+      // skills as they stood when the turn started.
+      final skillVersions =
+          tools?.registry.skillVersions() ?? const <String, String>{};
       final offerable = approve == null || noTools
           ? <Map<String, dynamic>>[]
           : tools?.registry.definitions
@@ -677,9 +689,15 @@ class AgentCoreHost extends ChangeNotifier {
       var fenced = false;
       List<Map<String, dynamic>> offer() {
         final locked = tools?.registry.lockedTools(loaded) ?? const {};
+        // What the registry holds now: a skill switched off mid-turn drops
+        // its tools even though the turn began with them offerable.
+        final current = tools?.registry.definitions
+            .map((t) => t.wireName)
+            .toSet();
         return [
           for (final e in offerable)
             if (!locked.contains(e['function']['name']) &&
+                (current == null || current.contains(e['function']['name'])) &&
                 !(fenced && _fencedTool(e['function']['name'] as String)))
               e,
         ];
@@ -700,7 +718,7 @@ class AgentCoreHost extends ChangeNotifier {
                   (e) => e['function']['name'] == 'skill_read',
                 ))
                   for (final s in tools!.registry.availableSkills)
-                    (id: s.id, description: s.description),
+                    (id: s.id, description: s.description, custom: s.custom),
               ], off: tools!.registry.switchedOffSkills),
       );
       final turnTime = _localMinute(DateTime.now());
@@ -722,6 +740,7 @@ class AgentCoreHost extends ChangeNotifier {
                 )
                 as List;
         redactMemoryToolHistory(storedMessages);
+        _retireStaleSkillReads(storedMessages, skillVersions);
         final readiness = noTools
             ? null
             : await tools?.registry.deviceReadiness?.call();
@@ -1161,6 +1180,27 @@ class AgentCoreHost extends ChangeNotifier {
                   result['status'] == 'completed') {
             loaded.add(id);
             advertised = offer();
+            // What the next request really offers from this skill. Only the
+            // last call of a reply knows it: a later call that is rejected
+            // sends the next request with no tools at all.
+            final last = identical(calls.values.last, call);
+            final next = [
+              if (last)
+                for (final e in advertised)
+                  if (tools!.registry.skillCovers(
+                    id,
+                    e['function']['name'] as String,
+                  ))
+                    e['function']['name'],
+            ];
+            result = {
+              ...result,
+              'data': {
+                ...(result['data'] as Map),
+                if (next.isNotEmpty) 'tools_from_next_step': next,
+              },
+            };
+            toolMessage['content'] = jsonEncode(result);
           }
           await store.append(conversationId, toolMessage);
           ranTools = true;
@@ -1298,6 +1338,47 @@ class AgentCoreHost extends ChangeNotifier {
     _streamNotice?.cancel();
     cancel();
     super.dispose();
+  }
+}
+
+/// How long a turn waits for the user's skills to load before it goes on
+/// with them closed.
+@visibleForTesting
+Duration skillsReadyDeadline = const Duration(seconds: 3);
+
+/// What a stored `skill_read` result replays as when the skill is switched
+/// off, deleted or edited since: the receipt stays, the text does not.
+const _staleSkillNote =
+    'The instructions loaded here are no longer current (the skill was switched off, removed or changed). Call skill_read again if it is still needed.';
+
+/// Replaces the instructions in stored `skill_read` results whose skill is
+/// no longer enabled or whose text has changed, in [messages] (a copy about
+/// to be sent). The stored receipt is untouched, so the skill still counts
+/// as loaded.
+extension on AgentCoreHost {
+  void _retireStaleSkillReads(
+    List<dynamic> messages,
+    Map<String, String> versions,
+  ) {
+    for (final m in messages) {
+      if (m is! Map || m['role'] != 'tool' || m['tool_name'] != 'skill_read') {
+        continue;
+      }
+      try {
+        final result = jsonDecode(m['content'] as String);
+        final data = result is Map ? result['data'] : null;
+        if (data is! Map || !data.containsKey('instructions')) continue;
+        final id = data['name'];
+        final version = data['version'];
+        if (id is String && version is String && versions[id] == version) {
+          continue;
+        }
+        m['content'] = jsonEncode({
+          ...result as Map,
+          'data': {'name': id, 'note': _staleSkillNote},
+        });
+      } catch (_) {}
+    }
   }
 }
 

@@ -56,8 +56,8 @@ void main() {
   });
 
   test('speech must last longer to interrupt while the assistant talks', () {
-    final relaxed = SilenceEndpointing(), strict = SilenceEndpointing()
-      ..strict = true;
+    final relaxed = SilenceEndpointing(),
+        strict = SilenceEndpointing()..strict = true;
     // 6 windows of 32 ms: enough to start normally, too short to barge in.
     expect(relaxed.feed(sound(6)).map((e) => e.kind), contains('start'));
     expect(strict.feed(sound(6)).map((e) => e.kind), isNot(contains('start')));

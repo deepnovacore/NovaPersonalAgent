@@ -156,6 +156,7 @@ class SkillsSettingsPage extends StatelessWidget {
           description: skill.description,
           body: skill.body,
           at: index,
+          asId: skill.id,
         ),
       ),
     );
@@ -425,8 +426,19 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
                       ),
                       onTap: () async {
                         final navigator = Navigator.of(context);
-                        final removed = await store.remove(id);
-                        navigator.pop(removed);
+                        try {
+                          navigator.pop(await store.remove(id));
+                        } catch (error) {
+                          debugPrint(
+                            '[NovaSkills] not deleted: ${error.runtimeType}',
+                          );
+                          if (!context.mounted) return;
+                          NovaFloatingNotice.show(
+                            context,
+                            title: t('没删掉，再试一次', 'Couldn’t delete. Try again.'),
+                            tone: NovaNoticeTone.warning,
+                          );
+                        }
                       },
                     ),
                   ],

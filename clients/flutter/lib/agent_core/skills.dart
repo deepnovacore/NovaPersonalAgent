@@ -91,6 +91,17 @@ String _clip(String text) => text.length <= _descriptionLimit
     ? text
     : '${text.substring(0, _descriptionLimit - 1)}…';
 
+/// A short fingerprint of what [skill] currently says, stored with a
+/// `skill_read` result so a later turn can tell whether the copy in the
+/// history is still the skill's text.
+String skillVersion(Skill skill) {
+  var hash = 0x811c9dc5;
+  for (final unit in '${skill.id}\u0000${skill.body}'.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+  }
+  return hash.toRadixString(16).padLeft(8, '0');
+}
+
 /// The skills offered to the main chat: the built-in ones, one per MCP
 /// server, and the user's own. [disabled] holds ids the user switched off;
 /// a disabled skill is neither listed nor are its tools ever offered.
@@ -98,11 +109,25 @@ class SkillCatalog {
   SkillCatalog({
     List<Skill> Function()? custom,
     Set<String> Function()? disabled,
+    bool Function()? isReady,
+    Future<void> Function()? whenReady,
   }) : _custom = custom ?? (() => const []),
-       _disabled = disabled ?? (() => const {});
+       _disabled = disabled ?? (() => const {}),
+       _isReady = isReady ?? (() => true),
+       _whenReady = whenReady ?? (() async {});
 
   final List<Skill> Function() _custom;
   final Set<String> Function() _disabled;
+  final bool Function() _isReady;
+  final Future<void> Function() _whenReady;
+
+  /// Whether the user's skills and switches have been read from disk. Until
+  /// then the catalog fails closed: nothing is available and every skill
+  /// counts as off, so a switched-off skill never shows up by default.
+  bool get ready => _isReady();
+
+  /// Completes once [ready]; callers that need a stable snapshot wait on it.
+  Future<void> whenReady() => _whenReady();
 
   /// Every skill whose tools exist among [toolNames] (registry names such
   /// as `browser.navigate` or `mcp.<server>.<tool>`; custom skills need
@@ -127,6 +152,7 @@ class SkillCatalog {
 
   /// Enabled skills, in catalog order.
   List<Skill> available(Iterable<String> toolNames) {
+    if (!ready) return const [];
     final off = _disabled();
     return [
       for (final skill in all(toolNames))
@@ -142,7 +168,7 @@ class SkillCatalog {
     return null;
   }
 
-  bool isDisabled(String id) => _disabled().contains(id);
+  bool isDisabled(String id) => !ready || _disabled().contains(id);
 }
 
 /// Skill ids loaded by completed `skill_read` calls in [messages] (stored
