@@ -264,6 +264,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     catalog.dispose();
   });
+  testWidgets('the chooser shows how many devices share a synced Space', (
+    tester,
+  ) async {
+    final synced = SpaceRecord(
+      id: 'home',
+      name: 'Home',
+      mode: SpaceMode.standalone,
+    );
+    final local = SpaceRecord(
+      id: 'work',
+      name: 'Work',
+      mode: SpaceMode.standalone,
+    );
+    final previous = spaceDeviceCount;
+    spaceDeviceCount = (id) async => id == synced.id ? 3 : null;
+    addTearDown(() => spaceDeviceCount = previous);
+    final catalog = SpaceCatalog(
+      persistence: MemorySpacePersistence()
+        ..value = jsonEncode({
+          'spaces': [synced.toJson(), local.toJson()],
+        }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('3 台设备'), findsOneWidget);
+    expect(find.textContaining('台设备'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    catalog.dispose();
+  });
   testWidgets('the Space chooser reached by switching offers the way back', (
     tester,
   ) async {
