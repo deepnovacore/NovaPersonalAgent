@@ -23,9 +23,9 @@ bool userNameValid(String name) {
       ).hasMatch(value);
 }
 
-/// What the shell in front calls the user: the standalone [UserNameStore],
-/// or the Space Host's `identity.user_name`. Empty until known. Copy that
-/// is not handed a name (the 我的 tab, 「关于你」) reads it.
+/// What the shell in front calls the user: the standalone [UserNameStore].
+/// Empty until known. Copy that is not handed a name (the 我的 tab,
+/// 「关于你」) reads it.
 String activeUserName = '';
 
 /// 「关于小雨」 once the user's name is known, 「关于你」 before.

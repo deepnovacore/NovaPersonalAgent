@@ -85,7 +85,6 @@ export interface AssemblyOptions {
   readonly memoryTools?: MemoryToolCapabilities
   readonly taskHost?: boolean
   readonly includeSchedules?: boolean
-  readonly includeSpaceMobile?:boolean
   readonly scheduledContext?: boolean
   /** Borrow deployment resources; this scoped core closes only its own state. */
   readonly sharedResources?: boolean
@@ -405,7 +404,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       || !descriptor.ownedChannels.some(channel => (options.executors ?? []).some(adapter => adapter.manifest.name === channel && adapter.manifest.roles.includes('coding')))),
     ...(cameraModuleEnabled ? [VISION_AGENT_DESCRIPTOR] : []),
   ]
-  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {includeSpaceMobile:options.includeSpaceMobile===true&&options.scheduledContext!==true,memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true})
+  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true})
 
   const proactive = new GatewayProactivity({
     gateway: supportGateway,
