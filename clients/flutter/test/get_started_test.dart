@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Calls {
   PersonaPreset? preset;
   String? name;
-  var connect = 0, code = 0, apiKey = 0, local = 0, finish = 0;
+  var join = 0, code = 0, apiKey = 0, local = 0, finish = 0;
 }
 
 Future<_Calls> _pump(
@@ -34,7 +34,7 @@ Future<_Calls> _pump(
           calls.preset = preset;
           calls.name = name;
         },
-        onConnectComputer: () => calls.connect++,
+        onScanToJoin: () => calls.join++,
         onExperienceCode: (_) async {
           calls.code++;
           return false;
@@ -101,13 +101,11 @@ void main() {
     expect(calls.name, '啾啾');
   });
 
-  testWidgets('connect a computer leaves the flow to the pairing page', (
-    tester,
-  ) async {
+  testWidgets('scan to join leaves the flow to the join page', (tester) async {
     final calls = await _pump(tester, language: 'en');
     expect(find.text('Hi, I’m Nova'), findsOneWidget);
-    await tester.tap(find.text('Connect a computer'));
-    expect(calls.connect, 1);
+    await tester.tap(find.text('Scan to join'));
+    expect(calls.join, 1);
   });
 
   testWidgets('the smallest iPhone fits every assistant without overflow', (

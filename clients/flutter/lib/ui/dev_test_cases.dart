@@ -514,7 +514,7 @@ Future<void> previewGetStarted(BuildContext context, String language) async {
       builder: (page) => GetStartedFlow(
         language: language,
         onCreate: (_, _) async {},
-        onConnectComputer: () => leave(page),
+        onScanToJoin: () => leave(page),
         onExperienceCode: (_) async => false,
         onApiKey: () => leave(page),
         onLocalModel: () => leave(page),

@@ -5,7 +5,6 @@ import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
-import 'package:nova_mobile/space/chat_message.dart';
 import 'package:nova_mobile/ui/thinking_block.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_chat_preview_test.dart' show PreviewWorkspace;
@@ -139,46 +138,5 @@ void main() {
     await tester.tap(find.text('还有 2 个文件'));
     await tester.pumpAndSettle();
     expect(_card('/workspace/d.html'), findsOneWidget);
-  });
-
-  testWidgets('a Space reply uses the same bubble, its status outside', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: SpaceChatMessage(
-            message: {
-              'role': 'assistant',
-              'text': 'space answer',
-              'status': 'interrupted',
-            },
-          ),
-        ),
-      ),
-    );
-    expect(_inBubble(_text('space answer')), findsOneWidget);
-    expect(find.byType(Text).evaluate().length, greaterThan(1));
-    expect(_inBubble(find.byType(Text)), findsOneWidget);
-  });
-
-  testWidgets('a short Space reply with literal text hugs its words', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: SpaceChatMessage(
-            message: {'role': 'assistant', 'text': '你好呀', 'status': 'done'},
-          ),
-        ),
-      ),
-    );
-    expect(_inBubble(find.byType(Text)), findsOneWidget);
-    // Plain words size the bubble to themselves, not to the row.
-    expect(tester.getSize(_bubble).width, lessThan(200));
   });
 }

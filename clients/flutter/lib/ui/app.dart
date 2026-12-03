@@ -295,10 +295,6 @@ class NovaApp extends StatelessWidget {
             phoneChannel: phoneChannel,
           )
         : SpaceRoot(
-            // Null in production: each Client Space screen opens its own
-            // native audio port, since one ChannelAudio owns the channel.
-            audio: audio,
-            requestMicrophone: requestMicrophone,
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,

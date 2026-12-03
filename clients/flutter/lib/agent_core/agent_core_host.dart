@@ -318,9 +318,6 @@ class AgentCoreHost extends ChangeNotifier {
     ModelClient Function()? clientFactory,
     Listenable? profileAccessChanged,
   }) async {
-    if (SpaceStorage.active?.mode == SpaceMode.client) {
-      throw StateError('client_runtime_forbidden');
-    }
     final directory = await SpaceStorage.directory();
     final store = ConversationStore(
       FileLifePersistence(

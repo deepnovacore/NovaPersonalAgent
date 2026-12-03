@@ -8,7 +8,7 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/experience/onboarding.dart';
 import 'package:nova_mobile/space/space_storage.dart';
-import 'space_client_test.dart' show MemorySpacePersistence;
+import 'support/memory_space_persistence.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 

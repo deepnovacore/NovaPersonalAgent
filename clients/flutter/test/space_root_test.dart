@@ -1,11 +1,9 @@
 import 'package:flutter/cupertino.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:io';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:nova_mobile/space/notification_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nova_mobile/space/native_scope.dart';
@@ -14,11 +12,7 @@ import 'package:nova_mobile/space/space_leave.dart';
 import 'package:nova_mobile/space/space_root.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/space/space_storage.dart';
-import 'package:nova_mobile/space/space_crypto.dart';
-import 'space_client_test.dart' show MemorySpacePersistence;
-import 'support/space_client_fixture.dart' show pumpClient;
-import 'package:nova_mobile/space/client_state.dart';
-import 'package:nova_mobile/ui/app.dart' show BottomAppBarTabs;
+import 'support/memory_space_persistence.dart';
 import 'experience_test.dart' show fixture;
 import 'package:nova_mobile/experience/persona.dart';
 import 'package:nova_mobile/persona/persona.dart' show PersonaStore;
@@ -35,23 +29,6 @@ class SlowCatalog extends SpaceCatalog {
   }
 }
 
-class PairingCatalog extends SpaceCatalog {
-  PairingCatalog() : super(persistence: MemorySpacePersistence());
-  int pairingCalls = 0;
-  SpaceRecord? created;
-  @override
-  Future<SpaceRecord> pairOnce(Future<SpaceRecord> Function() work) {
-    pairingCalls++;
-    return super.pairOnce(work);
-  }
-
-  @override
-  Future<void> add(SpaceRecord space) async {
-    created = space;
-    throw const HandshakeException('https://private-relay.example failed');
-  }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
@@ -65,8 +42,8 @@ void main() {
         .setMockMethodCallHandler(SpaceNativeScope.channel, (_) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          const MethodChannel('nova/space_push/events'),
-          (_) async => null,
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => Directory.systemTemp.path,
         );
   });
   tearDown(() => SpaceStorage.active = null);
@@ -144,7 +121,7 @@ void main() {
     // A new Space on this phone starts by meeting its assistant.
     expect(find.text('Nova'), findsWidgets);
     expect(find.text('Start'), findsOneWidget);
-    expect(find.text('Connect a computer'), findsOneWidget);
+    expect(find.text('Scan to join'), findsOneWidget);
     // No Spaces yet: nothing to warn about carrying over.
     expect(find.textContaining('A new Space starts'), findsNothing);
     expect(find.text('新建空间不会带入旧空间的数据。'), findsNothing);
@@ -444,51 +421,6 @@ void main() {
     expect(persona.persona.preset, 'pip');
     expect(persona.persona.name, '啾啾');
   });
-  testWidgets('connecting a computer reads the code from the clipboard', (
-    tester,
-  ) async {
-    String? clipboard;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async => call.method == 'Clipboard.getData'
-          ? clipboard == null
-                ? null
-                : {'text': clipboard}
-          : null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: SpaceRoot(
-          catalog: SpaceCatalog(persistence: MemorySpacePersistence()),
-          standalonePageBuilder: (_, _) => const Text('Local'),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('新建空间'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
-    await tester.pumpAndSettle();
-    expect(find.text('电脑离线时不能聊天；数据只存在那台电脑上'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('space.paste')));
-    await tester.pumpAndSettle();
-    expect(find.text('剪贴板里没有邀请码，先在电脑上复制一下。'), findsOneWidget);
-    clipboard = 'not a code';
-    await tester.tap(find.byKey(const ValueKey('space.paste')));
-    await tester.pumpAndSettle();
-    expect(find.text('无法读取邀请码，请重新扫描或粘贴完整内容。'), findsOneWidget);
-    // Back to this phone, where the assistant page returns.
-    await tester.tap(find.byKey(const ValueKey('space.mode.standalone')));
-    await tester.pumpAndSettle();
-    expect(find.text('开始'), findsOneWidget);
-  });
   testWidgets(
     'Space creation ignores a second tap while persistence is pending',
     (tester) async {
@@ -518,118 +450,6 @@ void main() {
       expect(catalog.spaces, hasLength(1));
     },
   );
-  testWidgets(
-    'Client scan opens one fingerprint and name confirmation before pairing',
-    (tester) async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        const MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
-        (call) async => switch (call.method) {
-          'state' => 1,
-          'start' => {
-            'textureId': 1,
-            'size': {'width': 640.0, 'height': 480.0},
-          },
-          _ => null,
-        },
-      );
-      for (final channel in ['event', 'deviceOrientation']) {
-        messenger.setMockMethodCallHandler(
-          MethodChannel('dev.steenbakker.mobile_scanner/scanner/$channel'),
-          (_) async => null,
-        );
-      }
-      final catalog = PairingCatalog();
-      final identity = (await tester.runAsync(SpaceIdentity.generate))!;
-      final fingerprint = signingFingerprint(identity.signingPublic);
-      final invitation = jsonEncode({
-        'id': 'invitation',
-        'space': fingerprint,
-        'host': 'host',
-        'hostSigningPublicKey': identity.signingPublic,
-        'relay': 'https://relay.example',
-        'secret': 'one-time-secret',
-        'expiresAt': DateTime.now().millisecondsSinceEpoch + 60000,
-        'business_versions': [1],
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          home: SpaceRoot(
-            catalog: catalog,
-            standalonePageBuilder: (_, _) => const Text('Local'),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('新建空间'));
-      await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('getstarted.connect')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '扫描邀请码'));
-      await tester.pump();
-      final detect = tester
-          .widget<MobileScanner>(find.byType(MobileScanner))
-          .onDetect!;
-      final capture = BarcodeCapture(barcodes: [Barcode(rawValue: invitation)]);
-      detect(capture);
-      detect(capture);
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('连接电脑'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text(fingerprint), findsOneWidget);
-      expect(find.text('我的电脑'), findsOneWidget);
-      expect(find.text('空间名称'), findsOneWidget);
-      expect(catalog.pairingCalls, 0);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-      expect(find.text('已读取电脑邀请码，可继续确认连接。'), findsOneWidget);
-      expect(catalog.pairingCalls, 0);
-      expect(catalog.created, isNull);
-      expect(await const FlutterSecureStorage().readAll(), isEmpty);
-      detect(capture);
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      await tester.scrollUntilVisible(
-        find.text('确认连接电脑'),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('确认连接电脑'));
-      await tester.pumpAndSettle();
-      expect(find.text(fingerprint), findsOneWidget);
-      final name = find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextField),
-      );
-      await tester.enterText(name, '书房电脑');
-      await tester.tap(find.text('确认绑定'));
-      await tester.runAsync(() async {
-        for (
-          var attempts = 0;
-          attempts < 100 && catalog.created == null;
-          attempts++
-        ) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-      });
-      await tester.pumpAndSettle();
-      expect(catalog.pairingCalls, 1);
-      expect(catalog.created?.name, '书房电脑');
-      expect(catalog.created?.mode, SpaceMode.client);
-      expect(find.text('连不上电脑，看看网络，或者电脑上的 Nova 是否开着。'), findsOneWidget);
-      expect(find.textContaining('HandshakeException'), findsNothing);
-      expect(find.textContaining('private-relay'), findsNothing);
-    },
-  );
-
   test(
     'opening a catalog twice never duplicates its persisted Spaces',
     () async {
@@ -671,26 +491,14 @@ void main() {
     },
   );
   testWidgets(
-    'Client selection routes exclusively to Client UI after native scope activation',
+    'a Space stored in the retired client mode shows the upgrade guide',
     (tester) async {
       var starts = 0;
-      final record = SpaceRecord(
-        id: 'client',
-        name: 'Remote',
-        mode: SpaceMode.client,
-        remoteSpace: 'remote',
-      );
-      final disk = MemorySpacePersistence()
-        ..value = jsonEncode({
-          'selected': 'client',
-          'spaces': [record.toJson()],
-        });
-      final catalog = SpaceCatalog(persistence: disk);
+      final catalog = _clientCatalog();
       await tester.pumpWidget(
         MaterialApp(
           home: SpaceRoot(
             catalog: catalog,
-            clientBuilder: (_) => const Text('Client UI'),
             standalonePageBuilder: (_, _) {
               starts++;
               return const Text('Local runtime');
@@ -700,10 +508,97 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(starts, 0);
-      expect(find.text('Client UI'), findsOneWidget);
+      expect(find.text('现在手机不用依赖电脑了'), findsOneWidget);
       expect(SpaceStorage.allowsLocalRuntime, false);
     },
   );
+  testWidgets('the guide’s scan joins a new Space and drops the old one', (
+    tester,
+  ) async {
+    final catalog = _clientCatalog();
+    final joins = <String>[];
+    var joined = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          joinSpace:
+              (
+                context, {
+                required language,
+                required localSpace,
+                required directory,
+              }) async {
+                joins.add(localSpace);
+                return joined ? Object() : null;
+              },
+          standalonePageBuilder: (_, _) => const Text('Local runtime'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Cancelled: nothing changes.
+    await tester.tap(find.byKey(const ValueKey('space.upgrade.scan')));
+    await _settle(tester);
+    expect(joins, hasLength(1));
+    expect(catalog.spaces.single.id, 'client');
+    joined = true;
+    await tester.tap(find.byKey(const ValueKey('space.upgrade.scan')));
+    await _settle(tester);
+    expect(joins, hasLength(2));
+    expect(catalog.spaces.single.id, joins.last);
+    expect(catalog.spaces.single.mode, SpaceMode.standalone);
+    expect(catalog.selectedId, joins.last);
+  });
+  testWidgets('the guide’s second choice makes a standalone Space instead', (
+    tester,
+  ) async {
+    final catalog = _clientCatalog();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          standalonePageBuilder: (_, _) => const Text('Local runtime'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('space.upgrade.standalone')));
+    await _settle(tester);
+    expect(catalog.spaces.single.mode, SpaceMode.standalone);
+    expect(catalog.selectedId, catalog.spaces.single.id);
+    expect(find.text('Local runtime'), findsOneWidget);
+  });
+  testWidgets('New Space offers scan to join next to Start', (tester) async {
+    final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
+    String? joinedInto;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: catalog,
+          joinSpace:
+              (
+                context, {
+                required language,
+                required localSpace,
+                required directory,
+              }) async {
+                joinedInto = localSpace;
+                return Object();
+              },
+          standalonePageBuilder: (_, _) => const Text('Local runtime'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建空间'));
+    await tester.pumpAndSettle();
+    expect(find.text('开始'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('getstarted.join')));
+    await _settle(tester);
+    expect(catalog.spaces.single.id, joinedInto);
+    expect(catalog.spaces.single.mode, SpaceMode.standalone);
+  });
   test(
     'catalog preserves immutable modes and scoped keys across async switch',
     () async {
@@ -729,205 +624,31 @@ void main() {
       expect(restored.selected!.id, 'two');
     },
   );
-  test(
-    'notification handle selects its own Space even when another is active',
-    () async {
-      const one = SpaceRecord(id: 'one', name: 'A', mode: SpaceMode.client);
-      const two = SpaceRecord(id: 'two', name: 'B', mode: SpaceMode.client);
-      SpaceStorage.active = two;
-      expect(
-        await SpaceNotificationRouter.resolve(
-          'handle-a',
-          [one, two],
-          readRegistration: (space) async => jsonEncode({
-            'handle': space.id == 'one' ? 'handle-a' : 'handle-b',
-          }),
-        ),
-        'one',
-      );
-    },
+}
+
+SpaceCatalog _clientCatalog() {
+  const record = SpaceRecord(
+    id: 'client',
+    name: 'Remote',
+    mode: SpaceMode.client,
+    remoteSpace: 'remote',
   );
+  return SpaceCatalog(
+    persistence: MemorySpacePersistence()
+      ..value = jsonEncode({
+        'selected': record.id,
+        'spaces': [record.toJson()],
+      }),
+  );
+}
 
-  testWidgets('a Client Space page keeps the status-bar inset', (tester) async {
-    double? clientTop;
-    final client = SpaceRecord(
-      id: 'client',
-      name: 'Remote',
-      mode: SpaceMode.client,
-      remoteSpace: 'remote',
+/// Lets real file IO and fake-async platform calls interleave until the
+/// flow under test is done.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(padding: EdgeInsets.only(top: 47)),
-          child: SpaceRoot(
-            catalog: SpaceCatalog(
-              persistence: MemorySpacePersistence()
-                ..value = jsonEncode({
-                  'selected': client.id,
-                  'spaces': [client.toJson()],
-                }),
-            ),
-            standalonePageBuilder: (_, _) => const SizedBox(),
-            clientBuilder: (_) => Builder(
-              builder: (context) {
-                clientTop = MediaQuery.paddingOf(context).top;
-                return const Text('Client UI');
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(clientTop, 47);
-    expect(find.text('Client UI'), findsOneWidget);
-  });
-
-  testWidgets('Client Space screens render no CJK text in an English locale', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({});
-    tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
-    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
-    final state = SpaceClientState(MemorySpacePersistence())
-      ..hostOnline = true
-      ..snapshot = {
-        'schema_version': 1,
-        'owner': true,
-        'goals': [
-          {
-            'id': 'g1',
-            'title': 'Ship the client',
-            'status': 'active',
-            'version': 1,
-          },
-        ],
-        'todos': [
-          {'id': 't1', 'title': 'Check icons', 'status': 'open', 'version': 1},
-        ],
-        'ideas': <Object>[],
-        'profile': {'about': 'Engineer', 'version': 1},
-        'notifications': [
-          {
-            'id': 'n1',
-            'title': 'Host finished',
-            'body': 'Three inputs processed.',
-          },
-        ],
-        'feed': [
-          {'id': 'f1', 'title': 'Morning brief', 'body': 'Cloudy today.'},
-        ],
-        'timeline': <Object>[],
-        'conversations': [
-          {
-            'id': 'chat:main',
-            'kind': 'main',
-            'mode': 'chat',
-            'opening_empty': false,
-          },
-          {
-            'id': 'topic:1',
-            'kind': 'topic',
-            'title': 'Fix tests',
-            'preview': 'Running checks',
-          },
-        ],
-        'pending_approvals': [
-          {
-            'id': 'ap1',
-            'conversation_id': 'chat:main',
-            'summary': 'Run npm test',
-            'kind': 'command_execution',
-            'allowed_decisions': ['accept', 'decline'],
-            'expires_at': null,
-          },
-          {
-            'id': 'ap2',
-            'conversation_id': 'topic:1',
-            'summary': 'Edit README',
-            'kind': 'file_change',
-            'allowed_decisions': ['accept', 'decline'],
-            'expires_at': 1,
-          },
-        ],
-        'host_settings': {'devices': <Object>[]},
-      };
-    state.messages.addAll([
-      {'role': 'user', 'turn_id': 'a', 'text': 'Hello?', 'status': 'done'},
-      {
-        'role': 'assistant',
-        'turn_id': 'a',
-        'text': 'Hi there.',
-        'status': 'done',
-      },
-      {
-        'role': 'user',
-        'turn_id': 'b',
-        'text': 'Again',
-        'status': 'failed',
-        'error': 'chat_expired',
-      },
-      {
-        'role': 'assistant',
-        'turn_id': 'c',
-        'text': '',
-        'status': 'failed',
-        'failure_reason': 'quota',
-      },
-    ]);
-    state.pending.add({
-      'op_id': 'p1',
-      'kind': 'life.mutate',
-      'input': <String, dynamic>{},
-      'status': 'rejected',
-      'error': 'invalid',
-    });
-    await pumpClient(tester, state, language: null);
-    await tester.pump();
-    final cjk = RegExp(r'[　-〿㐀-鿿＀-￯]');
-    void expectNoCjk(String screen) {
-      final texts = <String>[
-        for (final widget in tester.allWidgets)
-          if (widget is Text)
-            widget.data ?? widget.textSpan?.toPlainText() ?? ''
-          else if (widget is RichText)
-            widget.text.toPlainText()
-          else if (widget is Tooltip)
-            widget.message ?? ''
-          else if (widget is Semantics)
-            widget.properties.label ?? '',
-      ];
-      expect(texts.where(cjk.hasMatch).toList(), isEmpty, reason: screen);
-    }
-
-    expect(find.text('Approval needed · Run a command'), findsOneWidget);
-    expect(find.text('What’s on your mind?'), findsOneWidget);
-    expectNoCjk('chat');
-    for (final (label, screen) in [
-      ('Tasks', 'tasks'),
-      ('Timeline', 'timeline'),
-      ('Me', 'me'),
-    ]) {
-      await tester.tap(
-        find.descendant(
-          of: find.byType(BottomAppBarTabs),
-          matching: find.text(label),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      expectNoCjk(screen);
-    }
-    expect(find.text('Me'), findsWidgets);
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pumpAndSettle();
-    expectNoCjk('drawer');
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
-    await tester.pumpAndSettle();
-    expectNoCjk('settings');
-    await tester.tap(find.text('Devices'));
-    await tester.pumpAndSettle();
-    expectNoCjk('devices');
-  });
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
