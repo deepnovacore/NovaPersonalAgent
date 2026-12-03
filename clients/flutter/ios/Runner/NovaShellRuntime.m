@@ -147,6 +147,17 @@ static BOOL loopbackListening(NSInteger port) {
     close(fd);
     return open;
 }
+// Whether [port] stops answering within [limit]. A killed server's own exit
+// is reported once its shell is reaped, which can come before the guest
+// closes its listening socket.
+static BOOL portFrees(NSInteger port, NSTimeInterval limit) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:limit];
+    while (loopbackListening(port)) {
+        if (deadline.timeIntervalSinceNow <= 0) return NO;
+        usleep(100000);
+    }
+    return YES;
+}
 static NSDictionary *describeJob(NovaShellJob *job) {
     NSMutableDictionary *d = [@{@"job_id":job.jobID,@"command":job.command,@"cwd":job.cwd,@"pid":@(job.pid),@"log_path":job.logPath,
         @"started_at_ms":@((long long)(job.startedAt.timeIntervalSince1970*1000)),
@@ -260,16 +271,19 @@ static void retireJob(NovaShellJob *job) {
     return YES;
 }
 + (void)startJobWithCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary<NSString *,NSString *> *)environment port:(NSInteger)port startup:(NSTimeInterval)startup completion:(void (^)(NSDictionary<NSString *,id> *))completion {
-    dispatch_async(jobQueue, ^{ completion([self launchJobCommand:command cwd:cwd environment:environment port:port startup:startup]); });
+    dispatch_async(jobQueue, ^{ completion([self launchJobCommand:command cwd:cwd environment:environment port:port startup:startup released:0]); });
 }
 // jobQueue only.
-+ (NSDictionary *)launchJobCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary *)environment port:(NSInteger)port startup:(NSTimeInterval)startup {
+// [released] is a port a job stopped just before this launch was serving.
++ (NSDictionary *)launchJobCommand:(NSString *)command cwd:(NSString *)cwd environment:(NSDictionary *)environment port:(NSInteger)port startup:(NSTimeInterval)startup released:(NSInteger)released {
     NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
     BOOL mounted; @synchronized(self) { mounted = mountedWorkspace != nil; }
     if (!mounted) { response[@"stderr"] = @"Runtime unavailable."; return response; }
     NovaShellJob *replaced = currentJob;
-    if (replaced) { killJob(replaced); retireJob(replaced); announceJobs(); response[@"replaced_job_id"] = replaced.jobID; }
-    if (port > 0 && loopbackListening(port)) {
+    if (replaced) { killJob(replaced); retireJob(replaced); announceJobs(); response[@"replaced_job_id"] = replaced.jobID; released = replaced.port; }
+    // The job just stopped may still hold its own port for a moment; anything
+    // else on it is refused at once.
+    if (port > 0 && loopbackListening(port) && !(port == released && portFrees(port, 3))) {
         // Something else already answers there; a second server would fail to
         // bind and the URL would show the wrong page.
         response[@"stderr"] = [NSString stringWithFormat:@"Port %ld is already in use.",(long)port];
@@ -341,7 +355,7 @@ static void retireJob(NovaShellJob *job) {
         NovaShellJob *last = lastStopped;
         if (!last) { completion(@{@"status":@"failed",@"stdout":@"",@"stderr":@"Nothing to restart.",@"exit_code":NSNull.null,@"truncated":@NO}); return; }
         lastStopped = nil;
-        completion([self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60]);
+        completion([self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60 released:last.port]);
     });
 }
 + (void)stopAllJobs {

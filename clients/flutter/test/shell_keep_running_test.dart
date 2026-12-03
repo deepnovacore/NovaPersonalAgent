@@ -313,6 +313,38 @@ void main() {
       expect(find.byKey(const ValueKey('shellJob.restart')), findsNothing);
     });
 
+    testWidgets('a restart that fails says so and can be retried', (
+      tester,
+    ) async {
+      var refuse = true;
+      final jobs = ShellJobs((method, args) async {
+        calls.add((method, args));
+        if (method == 'restart_job' && refuse) {
+          return {
+            'status': 'failed',
+            'stdout': '',
+            'stderr': 'Port 8000 is already in use.',
+          };
+        }
+        return native(method, args);
+      })..update([_job]);
+      await tester.pumpWidget(app(jobs));
+      await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('shellJob.restart')));
+      await tester.pumpAndSettle();
+      expect(find.text('没能重新启动'), findsOneWidget);
+      expect(find.byKey(const ValueKey('shellJob.restart')), findsOneWidget);
+
+      refuse = false;
+      await tester.tap(find.byKey(const ValueKey('shellJob.restart')));
+      await tester.pumpAndSettle();
+      expect(calls.last.$1, 'restart_job');
+      expect(find.text('没能重新启动'), findsNothing);
+      expect(find.text('已停止'), findsNothing);
+      await tester.pump(shellJobUndoWindow);
+    });
+
     testWidgets('a job ending on its own just leaves', (tester) async {
       final jobs = ShellJobs(native)..update([_job]);
       await tester.pumpWidget(app(jobs));

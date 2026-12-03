@@ -24,9 +24,12 @@ static NSString *currentWorkspace;
 + (void)killProcessGroup:(int)pid {}
 + (void)finalizeTimedOutPid:(int)pid {}
 // Kept-job doubles: a command named "serve PORT" listens on loopback a moment
-// after launch, as a dev server does; "exit N" ends at once with status N.
+// after launch, as a dev server does; "linger PORT" is one whose socket
+// outlives its reported exit by a moment, as a killed guest server's can;
+// "exit N" ends at once with status N.
 static NSMutableDictionary<NSNumber *, ISHShellCompletionCallback> *running;
 static NSMutableDictionary<NSNumber *, NSNumber *> *sockets;
+static NSMutableSet<NSNumber *> *lingering;
 static int nextPid = 100, kills;
 static int listenOn(int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0), on = 1;
@@ -39,7 +42,9 @@ static int listenOn(int port) {
 static void finish(int pid, int status) {
     ISHShellCompletionCallback done; NSNumber *fd;
     @synchronized(running) { done = running[@(pid)]; [running removeObjectForKey:@(pid)]; fd = sockets[@(pid)]; [sockets removeObjectForKey:@(pid)]; }
-    if (fd) close(fd.intValue);
+    BOOL late; @synchronized(running) { late = [lingering containsObject:@(pid)]; [lingering removeObject:@(pid)]; }
+    if (fd && late) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{ close(fd.intValue); });
+    else if (fd) close(fd.intValue);
     if (!done) return;
     ISHShellExecutionResult *result = ISHShellExecutionResult.new;
     [result setValue:@(status) forKey:@"exitCode"];
@@ -55,7 +60,8 @@ static void finish(int pid, int status) {
     NSArray *words = [command componentsSeparatedByString:@" "];
     if ([words.firstObject isEqual:@"exit"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{ finish(pid, [words[1] intValue] << 8); });
-    } else if ([words.firstObject isEqual:@"serve"]) {
+    } else if ([words.firstObject isEqual:@"serve"] || [words.firstObject isEqual:@"linger"]) {
+        if ([words.firstObject isEqual:@"linger"]) @synchronized(running) { [lingering addObject:@(pid)]; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{
             @synchronized(running) { if (running[@(pid)]) sockets[@(pid)] = @(listenOn([words[1] intValue])); }
         });
@@ -117,6 +123,15 @@ static void checkJobs(void) {
     NSCAssert([again[@"status"] isEqual:@"running"] && [again[@"command"] isEqual:@"sleep"], @"restart: %@", again);
     NSDictionary *none = await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
     NSCAssert([none[@"status"] isEqual:@"failed"], @"restarted twice");
+    // A stopped server whose socket closes a moment after its exit is still
+    // restarted, and replaced, on its own port.
+    NSDictionary *slow = start(@"linger 18743", 18743, 5);
+    NSCAssert([slow[@"status"] isEqual:@"running"], @"linger start: %@", slow);
+    NSCAssert(stop(nil), @"linger stop");
+    NSDictionary *back = await(^(void (^reply)(NSDictionary *)) { [NovaShellRuntime restartLastJobWithCompletion:reply]; });
+    NSCAssert([back[@"status"] isEqual:@"running"] && [back[@"listening"] boolValue], @"restart refused its own port: %@", back);
+    NSDictionary *swapped = start(@"linger 18743", 18743, 5);
+    NSCAssert([swapped[@"status"] isEqual:@"running"] && [swapped[@"listening"] boolValue], @"replace refused its own port: %@", swapped);
     [NovaShellRuntime stopAllJobs];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
     while (NovaShellRuntime.jobs.count && deadline.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
@@ -136,7 +151,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
     NSCAssert(![NovaShellRuntime prepareArchive:@"unused" root:root workspace:outside error:&error],@"changed root accepted");
     NSCAssert(![NovaShellRuntime cancelID:@"unknown"],@"unknown cancellation accepted");
     currentWorkspace = workspace;
-    running = NSMutableDictionary.new; sockets = NSMutableDictionary.new;
+    running = NSMutableDictionary.new; sockets = NSMutableDictionary.new; lingering = NSMutableSet.new;
     checkJobs();
     [fm createSymbolicLinkAtPath:[workspace stringByAppendingPathComponent:@".nova"] withDestinationPath:outside error:nil];
     __block BOOL done = NO;

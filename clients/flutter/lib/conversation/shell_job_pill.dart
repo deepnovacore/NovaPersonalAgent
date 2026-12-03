@@ -35,6 +35,9 @@ class ShellJobPill extends StatefulWidget {
 class _ShellJobPillState extends State<ShellJobPill> {
   /// The job the user just stopped, while the restart offer stands.
   ShellJob? _stopped;
+
+  /// The last restart from the offer did not bring the job back.
+  bool _restartFailed = false;
   Timer? _undo;
   bool _expanded = false;
 
@@ -74,19 +77,32 @@ class _ShellJobPillState extends State<ShellJobPill> {
     });
   }
 
-  Future<void> _stop(ShellJob job) async {
-    setState(() => _stopped = job);
+  void _offerRestart(ShellJob job, {bool failed = false}) {
+    setState(() {
+      _stopped = job;
+      _restartFailed = failed;
+    });
     _undo?.cancel();
     _undo = Timer(shellJobUndoWindow, () {
       if (mounted) setState(() => _stopped = null);
     });
+  }
+
+  Future<void> _stop(ShellJob job) async {
+    _offerRestart(job);
     await widget.jobs.stop(job.id);
   }
 
   Future<void> _restart() async {
+    final job = _stopped;
     _undo?.cancel();
     setState(() => _stopped = null);
-    await widget.jobs.restart();
+    final started = await widget.jobs.restart();
+    // A restart that did not come back says so and can be tried again,
+    // rather than the strip silently going away.
+    if (!started && mounted && job != null && widget.jobs.value == null) {
+      _offerRestart(job, failed: true);
+    }
   }
 
   void _open(ShellJob job) {
@@ -219,7 +235,10 @@ class _ShellJobPillState extends State<ShellJobPill> {
         Padding(
           padding: const EdgeInsets.only(left: 16),
           child: Text(
-            t('已停止', 'Stopped'),
+            _restartFailed
+                ? t('没能重新启动', 'Couldn\'t restart')
+                : t('已停止', 'Stopped'),
+            key: const ValueKey('shellJob.stoppedLabel'),
             style: TextStyle(color: Nova.secondary, fontSize: 13.5),
           ),
         ),
