@@ -36,6 +36,8 @@ import '../call/call_card.dart';
 import '../call/call_controller.dart';
 import 'composer_drafts.dart';
 import 'dictation_composer.dart';
+import 'shell_job_pill.dart';
+import '../agent_core/shell_jobs.dart';
 import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
@@ -191,7 +193,15 @@ class LocalChatPanel extends StatefulWidget {
     this.canConnectSkill,
     this.notionPageTitle,
     this.scheduleRule,
+    this.shellJobs,
+    this.onOpenLocalUrl,
   });
+
+  /// The command Nova keeps running (iOS), shown above the composer.
+  final ShellJobs? shellJobs;
+
+  /// Opens a kept server's URL in Nova's browser.
+  final ValueChanged<String>? onOpenLocalUrl;
 
   /// Notion's own title for a page a write will go to, for the confirm card.
   final Future<String?> Function(String page)? notionPageTitle;
@@ -349,7 +359,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   /// What the reply is doing now, in the person's words.
   String _toolLabel(AgentCoreHost host) => switch (host.activeTool) {
     'file_write' || 'file_edit' => t('正在编写文件', 'Writing files'),
-    'shell_execute' => t('正在执行命令', 'Running a command'),
+    'shell_execute' || 'shell_jobs' => t('正在执行命令', 'Running a command'),
     'file_read' => t('正在读取文件', 'Reading files'),
     'calendar_list' => t('正在读取系统日历', 'Reading Calendar'),
     'reminders_list' => t('正在读取提醒事项', 'Reading Reminders'),
@@ -3465,6 +3475,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     child: localHint ? _localHint() : const SizedBox.shrink(),
                   ),
                 ),
+                if (widget.shellJobs != null)
+                  ShellJobPill(
+                    jobs: widget.shellJobs!,
+                    language: widget.language,
+                    onOpen: widget.onOpenLocalUrl,
+                  ),
                 if (voiceInput)
                   DictationStatus(
                     dictation: dictation!,
