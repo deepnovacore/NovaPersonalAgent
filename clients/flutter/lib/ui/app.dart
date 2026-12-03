@@ -788,8 +788,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
     if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-      browser = BrowserSession(port: ChannelBrowserPort())
-        ..onUserStop = _stopBrowserTurn;
+      browser = BrowserSession(
+        port: ChannelBrowserPort(
+          // Android has no guard yet that keeps websites off this device.
+          allowLoopback: Platform.isIOS,
+          workspaceRoot: () => agentCore?.tools?.registry.workspace?.root.path,
+        ),
+      )..onUserStop = _stopBrowserTurn;
     }
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);

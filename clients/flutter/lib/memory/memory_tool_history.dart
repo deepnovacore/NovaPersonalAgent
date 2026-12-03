@@ -60,13 +60,17 @@ void redactMemoryToolHistory(List messages) {
       result = jsonDecode(message['content'] as String) as Map;
     } catch (_) {}
     final data = result['data'] is Map ? result['data'] as Map : result;
-    final state = data['state'] ?? data['status'];
+    final state = data['state'] ?? data['status'] ?? result['status'];
     final entry = data['entry'];
+    // The outer status is what the timeline reads; a receipt without it
+    // shows a finished read as unfinished.
+    final status = result['status'] is String ? result['status'] : null;
     message['content'] = jsonEncode({
       'state':
           const ['committed', 'ok', 'rejected', 'completed'].contains(state)
           ? state
           : 'redacted',
+      'status': ?status,
       if (data['id'] is String) 'id': data['id'],
       if (entry is Map && entry['id'] is String) 'id': entry['id'],
       if (data['entries'] is List) 'count': (data['entries'] as List).length,

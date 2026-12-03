@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// The agent browser (docs/browser-tools.md): one WKWebView on real websites with
@@ -36,6 +37,13 @@ import WebKit
   private var name = "", secret = ""
   private var gone = false
   private var loopback = false
+  /// Folder behind `nova-file:///workspace/…`, sent with each navigate.
+  private var workspaceRoot: URL?
+  /// The address the agent asked for last; only it, or a page of Nova's own,
+  /// may open another page of Nova's own.
+  private var requested: URL?
+  private var rulesInstalled = false
+  private lazy var files = WorkspaceSchemeHandler { [weak self] in self?.workspaceRoot }
   private var pending: Pending?
   private var token = 0
   private var mainStatus: Int?
@@ -71,9 +79,18 @@ import WebKit
   }
 
   static func webURL(_ text: String, loopback: Bool = false) -> URL? {
-    guard text.count <= 8192, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-      scheme == "http" || scheme == "https", !localHost(url.host, loopback: loopback) else { return nil }
+    guard text.count <= 8192, let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return nil }
+    if scheme == WorkspaceSchemeHandler.scheme { return WorkspaceSchemeHandler.guestPath(url) == nil ? nil : url }
+    guard scheme == "http" || scheme == "https", !localHost(url.host, loopback: loopback) else { return nil }
     return url
+  }
+
+  /// A page Nova made: a workspace file, or (when allowed) a server on this device.
+  static func own(_ url: URL?, loopback: Bool) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased() else { return false }
+    if scheme == WorkspaceSchemeHandler.scheme { return true }
+    guard loopback, scheme == "http" || scheme == "https" else { return false }
+    return localHost(url.host, loopback: false) && !localHost(url.host, loopback: true)
   }
 
   /// True for a host on this device or the local network, judged from its spelling alone (no
@@ -83,6 +100,7 @@ import WebKit
   static func localHost(_ host: String?, loopback: Bool = false) -> Bool {
     guard var name = host?.lowercased() else { return true }
     while name.hasSuffix(".") { name.removeLast() }
+    if loopback && (name == "::1" || name == "[::1]") { return false }
     if name.isEmpty || name.contains(":") || name.hasPrefix("[") { return true }
     if name == "localhost" || name.hasSuffix(".localhost") { return !loopback }
     if name.hasSuffix(".local") { return true }
@@ -125,9 +143,18 @@ import WebKit
       guard let text = args["url"] as? String, let url = Self.webURL(text, loopback: loopback) else { reply(Self.fail("invalid_argument")); return }
       guard let web else { reply(Self.fail("not_open")); return }
       guard pending == nil else { reply(Self.fail("busy")); return }
-      gone = false
-      place()
-      begin(reply, web.load(URLRequest(url: url)))
+      if let root = args["workspace_root"] as? String, !root.isEmpty { workspaceRoot = URL(fileURLWithPath: root, isDirectory: true) }
+      // Websites reach this device only once the rules that stop them are in place.
+      Self.withLoopbackRules { [weak self] rules in
+        guard let self, self.web === web else { reply(Self.fail("not_open")); return }
+        guard let rules else { reply(Self.fail("unavailable", "loopback_rules")); return }
+        if !self.rulesInstalled { web.configuration.userContentController.add(rules); self.rulesInstalled = true }
+        guard self.pending == nil else { reply(Self.fail("busy")); return }
+        self.requested = url
+        self.gone = false
+        self.place()
+        self.begin(reply, web.load(URLRequest(url: url)))
+      }
     case "back", "state", "page", "tap", "insert_text", "key", "scroll":
       guard let web else { reply(Self.fail("not_open")); return }
       guard !gone else { reply(Self.fail("renderer_gone")); return }
@@ -188,6 +215,7 @@ import WebKit
     if web == nil {
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = Self.store
+      configuration.setURLSchemeHandler(files, forURLScheme: WorkspaceSchemeHandler.scheme)
       configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
       configuration.preferences.isFraudulentWebsiteWarningEnabled = true
       configuration.allowsInlineMediaPlayback = true
@@ -200,6 +228,8 @@ import WebKit
       created.allowsBackForwardNavigationGestures = false
       created.isInspectable = false
       created.scrollView.contentInsetAdjustmentBehavior = .never
+      rulesInstalled = false
+      Self.withLoopbackRules { _ in }  // compile early; navigate installs them
       web = created
       gone = false
     }
@@ -421,8 +451,16 @@ import WebKit
       if action.shouldPerformDownload { decisionHandler(.cancel); return }
       // Only web schemes load at top level; nothing is ever handed to the OS. Redirects come
       // through here too, so no frame is sent to this device or the local network.
-      if scheme == "http" || scheme == "https" {
-        decisionHandler(Self.localHost(action.request.url?.host, loopback: loopback) ? .cancel : .allow)
+      let url = action.request.url
+      if Self.own(url, loopback: loopback) {
+        // Only the agent, or a page of Nova's own, opens Nova's own pages; a website
+        // never reaches them by a link or a redirect.
+        let from = action.targetFrame?.isMainFrame ?? true ? webView.url : action.request.mainDocumentURL
+        let ok = url == requested || Self.own(from, loopback: loopback)
+        if url == requested { requested = nil }
+        decisionHandler(ok ? .allow : .cancel)
+      } else if scheme == "http" || scheme == "https" {
+        decisionHandler(Self.localHost(url?.host, loopback: false) ? .cancel : .allow)
       } else if action.targetFrame?.isMainFrame ?? true {
         decisionHandler(.cancel)
       } else {
@@ -461,7 +499,10 @@ import WebKit
   nonisolated func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
     MainActor.assumeIsolated {
-      if let url = action.request.url, Self.webURL(url.absoluteString, loopback: loopback) != nil { webView.load(action.request) }
+      if let url = action.request.url, Self.webURL(url.absoluteString, loopback: loopback) != nil,
+        !Self.own(url, loopback: loopback) || Self.own(webView.url, loopback: loopback) {
+        webView.load(action.request)
+      }
       return nil
     }
   }
@@ -658,4 +699,93 @@ private final class BrowserViewFactory: NSObject, FlutterPlatformViewFactory {
       return BrowserPlatformView(container)
     }
   }
+}
+
+extension BrowserWebHost {
+  /// Websites never reach a server on this device: requests to it are blocked unless the
+  /// top page is itself one of Nova's own. (Navigations are judged in decidePolicyFor.)
+  private static var loopbackRules: WKContentRuleList?
+  private static var loopbackWaiting: [(WKContentRuleList?) -> Void]?
+
+  /// Calls back with the compiled rules, or nil when WebKit could not compile them (then no
+  /// page loads, rather than one without them). A failure is retried on the next call.
+  static func withLoopbackRules(_ use: @escaping (WKContentRuleList?) -> Void) {
+    if let rules = loopbackRules { use(rules); return }
+    if loopbackWaiting != nil { loopbackWaiting!.append(use); return }
+    loopbackWaiting = [use]
+    // WebKit's rule regexes have no alternation, so each spelling is its own pattern.
+    let hosts = [
+      #"^[a-z]+://localhost\.?[:/?#]"#,
+      #"^[a-z]+://[^/?#]*[.@]localhost\.?[:/?#]"#,
+      #"^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+\.?[:/?#]"#,
+      #"^[a-z]+://[^/?#]*@127\.[0-9]+\.[0-9]+\.[0-9]+\.?[:/?#]"#,
+      #"^[a-z]+://[^/?#]*\[::1\]"#,
+    ]
+    let unless = hosts + ["^nova-file:"]
+    let rules = hosts.map { ["trigger": ["url-filter": $0, "unless-top-url": unless], "action": ["type": "block"]] }
+    let json = (try? JSONSerialization.data(withJSONObject: rules)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "nova-browser-loopback-v2", encodedContentRuleList: json) { list, _ in
+      MainActor.assumeIsolated {
+        let waiting = loopbackWaiting ?? []
+        loopbackWaiting = nil
+        loopbackRules = list
+        waiting.forEach { $0(list) }
+      }
+    }
+  }
+}
+
+/// Serves `nova-file:///workspace/<path>` from the agent workspace, read-only, to pages that
+/// are themselves workspace pages; a website cannot embed or fetch a workspace file.
+final class WorkspaceSchemeHandler: NSObject, WKURLSchemeHandler {
+  static let scheme = "nova-file"
+  private static let maxBytes = 32 * 1024 * 1024
+  private let root: @MainActor () -> URL?
+  init(root: @escaping @MainActor () -> URL?) { self.root = root }
+
+  /// The path below /workspace, or nil for anything outside it or with dot segments.
+  static func guestPath(_ url: URL) -> [String]? {
+    guard url.scheme?.lowercased() == scheme, (url.host ?? "").isEmpty, url.user == nil, url.query == nil else { return nil }
+    let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+    guard parts.first == "workspace", !parts.contains(where: { $0 == "." || $0 == ".." }) else { return nil }
+    return Array(parts.dropFirst())
+  }
+
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    let request = task.request
+    guard let url = request.url, let parts = Self.guestPath(url),
+      request.mainDocumentURL?.scheme?.lowercased() == Self.scheme,
+      let base = root()?.resolvingSymlinksInPath().standardizedFileURL else {
+      return task.didFailWithError(URLError(.fileDoesNotExist))
+    }
+    var file = parts.reduce(base) { $0.appendingPathComponent($1) }.resolvingSymlinksInPath().standardizedFileURL
+    var directory: ObjCBool = false
+    if FileManager.default.fileExists(atPath: file.path, isDirectory: &directory), directory.boolValue {
+      file = file.appendingPathComponent("index.html").resolvingSymlinksInPath().standardizedFileURL
+    }
+    // A link inside the workspace must not lead out of it.
+    guard file.path == base.path || file.path.hasPrefix(base.path + "/"),
+      let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= Self.maxBytes,
+      let data = Self.read(file) else {
+      let missing = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+      task.didReceive(missing); task.didReceive(Data("Not found".utf8)); task.didFinish(); return
+    }
+    let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    let mime = type.hasPrefix("text/") || type == "application/javascript" ? "\(type); charset=utf-8" : type
+    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+      headerFields: ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store"])!
+    task.didReceive(response); task.didReceive(data); task.didFinish()
+  }
+
+  /// Reads a regular file without following a symlink in its last component.
+  private static func read(_ file: URL) -> Data? {
+    let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    var info = stat()
+    guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) <= maxBytes else { return nil }
+    return try? handle.readToEnd() ?? Data()
+  }
+
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }

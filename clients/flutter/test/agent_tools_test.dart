@@ -206,7 +206,11 @@ void main() {
         final receipt = next.prompts.single
             .where((m) => m['role'] == 'tool')
             .single;
-        expect(jsonDecode(receipt['content']), {'state': 'ok', 'count': 1});
+        expect(jsonDecode(receipt['content']), {
+          'state': 'ok',
+          'status': 'completed',
+          'count': 1,
+        });
       },
     );
   }
