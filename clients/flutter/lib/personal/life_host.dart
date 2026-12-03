@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import '../agent/life_tool_bridge.dart';
 import 'local_life.dart';
+import '../sync/background_owner.dart';
 import '../sync/space_sync.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
@@ -46,6 +47,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The Space's hub link (11, 12); null while it is local only.
   SpaceSync? sync;
+  bool Function(BackgroundWork)? _gate;
 
   /// Life failed to open on an unavailable ledger: reopen once it opens.
   bool _awaitingLedger = false;
@@ -109,7 +111,17 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     await ledger.open();
     _checkActive();
     final link = sync;
-    if (link != null && ledger.available && ledger.syncLedger != null) {
+    if (link != null && ledger.available && !backgroundReader) {
+      // A binding saved by the join flow before this Space's ledger was
+      // open: the join finishes here, merging what this device had.
+      if (ledger.syncLedger == null) {
+        // The creator stopped between saving the binding and adopting its
+        // data as the genesis: it adopts now, nothing else could have.
+        final creating =
+            link.chain.length == 1 && link.chain.creator == link.device;
+        await ledger.startSync(setup: link, join: !creating);
+        _checkActive();
+      }
       link.attach(ledger);
     }
     return ledger;
@@ -121,6 +133,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     // Null means "injected repository" to callers, which then fall back to
     // the private per-file stores; a disposed host must not look like that.
     _checkActive();
+    // S7: in a synced Space only the owner does background work; the
+    // headless engine goes by the last decision the app wrote.
+    BackgroundGate.allows = _gate = backgroundReader
+        ? (work) => SpaceSync.cachedOwns(directory, work) ?? true
+        : (work) => sync?.owns(work) ?? true;
     if (!backgroundReader && _spaceScope != null) {
       try {
         sync = await SpaceSync.load(
@@ -258,16 +275,22 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     sync?.foreground(state == AppLifecycleState.resumed);
   }
 
+  /// Where the join flow keeps this Space's binding (S2 board A ③).
+  String get syncSpaceId => _spaceScope?.id ?? 'local';
+  Future<Directory> syncDirectory() =>
+      SpaceStorage.directory(space: _spaceScope);
+
   /// Turns sync on for this Space on [hubUrl] (S2 board A): this device's
   /// data becomes the new Space's genesis. Returns the recovery code, shown
   /// once.
   Future<String> createSyncedSpace(String hubUrl) async {
     final ledger = await openLedger();
-    if (ledger == null || !ledger.available)
+    if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
-    final directory = await SpaceStorage.directory(space: _spaceScope);
+    }
+    final directory = await syncDirectory();
     final (link, code) = await SpaceSync.create(
-      localSpace: _spaceScope?.id ?? 'local',
+      localSpace: syncSpaceId,
       hubUrl: hubUrl,
       store: const KeychainBindingStore(),
       directory: directory,
@@ -282,8 +305,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   /// from the hub and this device's own data is merged into it.
   Future<void> joinSyncedSpace(SpaceSync link) async {
     final ledger = await openLedger();
-    if (ledger == null || !ledger.available)
+    if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
+    }
     await ledger.startSync(setup: link, join: true);
     sync = link..attach(ledger);
     _notify();
@@ -333,6 +357,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     publication.dispose();
     repo?.dispose();
     sync?.dispose();
+    if (identical(BackgroundGate.allows, _gate)) BackgroundGate.reset();
     // After the views on it.
     ledger?.removeListener(_ledgerChanged);
     ledger?.dispose();

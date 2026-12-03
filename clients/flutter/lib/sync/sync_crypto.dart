@@ -193,11 +193,20 @@ class KeyPairs {
 
 // ---- recovery code (12 §1.1, D08) ----
 
-const _alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/// No 0/O, 1/I/L (S2 board A ②).
+const _alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-/// 24 characters from a 32-letter alphabet (120 bits), shown in groups of 4.
-String newRecoveryCode() =>
-    [for (final b in randomBytes(24)) _alphabet[b % 32]].join();
+/// 24 characters from a 31-letter alphabet (~118 bits), shown in groups of
+/// 4. Bytes of 248 and above are dropped so every letter is equally likely.
+String newRecoveryCode() {
+  final out = StringBuffer();
+  while (out.length < 24) {
+    for (final b in randomBytes(32)) {
+      if (b < 248 && out.length < 24) out.write(_alphabet[b % 31]);
+    }
+  }
+  return out.toString();
+}
 
 String formatRecoveryCode(String code) => [
   for (var i = 0; i < code.length; i += 4)
@@ -207,7 +216,9 @@ String formatRecoveryCode(String code) => [
 /// The code as typed: case, spaces and dashes ignored; null when invalid.
 String? parseRecoveryCode(String typed) {
   final code = typed.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
-  if (code.length != 24 || code.split('').any((c) => !_alphabet.contains(c))) {
+  // Codes made before L was dropped still parse.
+  if (code.length != 24 ||
+      code.split('').any((c) => c != 'L' && !_alphabet.contains(c))) {
     return null;
   }
   return code;
@@ -321,8 +332,9 @@ Json? unwrapForMe(String jwe, Json encryptionPrivate) {
     final parts = jwe.split('.');
     if (parts.length != 5) return null;
     final header = jsonDecode(utf8.decode(unb64u(parts[0]))) as Map;
-    if (header['alg'] != 'ECDH-ES+A256KW' || header['enc'] != 'A256GCM')
+    if (header['alg'] != 'ECDH-ES+A256KW' || header['enc'] != 'A256GCM') {
       return null;
+    }
     final epk = header['epk'] as Map;
     final point = _domain.curve.decodePoint([
       4,

@@ -169,7 +169,10 @@ class LocalMemoryObserver {
       };
       final pending = [
         for (final message in all)
-          if ((message['created_at'] as int) > through)
+          // A message another device of a synced Space already read
+          // carries a receipt in the shared ledger (S7): not read twice.
+          if ((message['created_at'] as int) > through &&
+              !memory.receipted(message['evidence_id'] as String))
             {
               ...message,
               'text': '${message['text']}'.length > maxMessageCharacters
