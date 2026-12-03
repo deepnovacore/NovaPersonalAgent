@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Callout, Card, IconButton } from '@radix-ui/themes';
 import { Check, ExternalLink, Eye, EyeOff, KeyRound, Loader2, ShieldCheck, SlidersHorizontal, Zap } from 'lucide-react';
-import { t } from '../locale.mjs';
+import { t, message, shown } from '../locale.mjs';
 import { createOrbVisualSafe } from '../orb-visual.mjs';
 const KEYS: any = { qwen: 'dashscopeApiKey', deepseek: 'deepseekApiKey', ark: 'arkApiKey' };
 const LABELS: any = { dashscopeApiKey: 'DashScope API Key', deepseekApiKey: 'DeepSeek API Key', arkApiKey: '火山方舟 API Key', doubaoBigmodelApiKey: '火山语音 API Key' };
@@ -36,7 +36,7 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
         return; if (next.backendStatus === 'starting')
         restartSeen.current = true; if (!restartSeen.current)
         return; if (next.backendStatus === 'connected') {
-        setStatus(t('已就绪，可以开始对话了'));
+        setStatus(message('已就绪，可以开始对话了'));
         setTone('ok');
         timer.current ??= setTimeout(onClose, 1200);
     }
@@ -46,25 +46,25 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
         clearTimeout(timer.current);
         timer.current = null;
         setTone('warn');
-        setStatus(next.backendStatus === 'configuration_required' && next.missing?.length ? t('仍缺少 {0}', next.missing.join(', ')) : t('启动失败，请检查密钥后重试'));
+        setStatus(next.backendStatus === 'configuration_required' && next.missing?.length ? message('仍缺少 {0}', next.missing.join(', ')) : message('启动失败，请检查密钥后重试'));
     } }; const off = api?.onChanged?.(update); const rev = revision.current; void api?.status?.().then((next: any) => { if (!alive.current || revision.current !== rev)
         return; setView(next); setPipeline(next.pipelineMode === 'cascaded' && ['deepseekApiKey', 'arkApiKey', 'doubaoBigmodelApiKey'].some(key => next.secretsPresent?.[key]) ? 'cascaded' : 'integrated'); if (KEYS[next.cascadedLlmProvider])
         setProvider(next.cascadedLlmProvider); }).catch(() => { if (alive.current)
-        setStatus(t('读取设置失败，请重试')); }); return () => { alive.current = false; off?.(); clearTimeout(timer.current); }; }, [api, onClose]);
+        setStatus(message('读取设置失败，请重试')); }); return () => { alive.current = false; off?.(); clearTimeout(timer.current); }; }, [api, onClose]);
     // The conversation model's key is the only requirement; the chosen voice path's key is optional.
     const required = [KEYS[provider]];
     const active = [...new Set([KEYS[provider], pipeline === 'integrated' ? 'dashscopeApiKey' : 'doubaoBigmodelApiKey'])];
     const keysReady = required.every(key => (drafts[key] ?? '').trim() !== '' || view?.secretsPresent?.[key] === true);
-    async function test(key: string) { const rev = (probeRevision.current[key] ?? 0) + 1; probeRevision.current[key] = rev; setTesting((s: any) => ({ ...s, [key]: true })); setResults((s: any) => ({ ...s, [key]: t('测试中…') })); setResultTones((s: any) => ({ ...s, [key]: 'testing' })); try {
+    async function test(key: string) { const rev = (probeRevision.current[key] ?? 0) + 1; probeRevision.current[key] = rev; setTesting((s: any) => ({ ...s, [key]: true })); setResults((s: any) => ({ ...s, [key]: message('测试中…') })); setResultTones((s: any) => ({ ...s, [key]: 'testing' })); try {
         const r = await api.testKey(key, inputs.current[key]?.value ?? '');
         if (alive.current && probeRevision.current[key] === rev) {
-            setResults((s: any) => ({ ...s, [key]: t(PROBE[r.status] ?? PROBE.network) }));
+            setResults((s: any) => ({ ...s, [key]: message(PROBE[r.status] ?? PROBE.network) }));
             setResultTones((s: any) => ({ ...s, [key]: r.status === 'ok' ? 'ok' : 'warn' }));
         }
     }
     catch {
         if (alive.current) {
-            setResults((s: any) => ({ ...s, [key]: t(PROBE.network) }));
+            setResults((s: any) => ({ ...s, [key]: message(PROBE.network) }));
             setResultTones((s: any) => ({ ...s, [key]: 'warn' }));
         }
     }
@@ -78,19 +78,19 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
         if (value)
             secrets[key] = value;
         else if (required.includes(key) && !view?.secretsPresent?.[key]) {
-            setStatus(t('请填写 {0}', t(LABELS[key])));
+            setStatus(message('请填写 {0}', message(LABELS[key])));
             setTone('warn');
             inputs.current[key]?.focus();
             return;
         }
-    } startingRef.current = true; restartSeen.current = false; setStarting(true); setStatus(t('正在保存并启动…')); setTone(''); clearTimeout(timer.current); timer.current = null; try {
+    } startingRef.current = true; restartSeen.current = false; setStarting(true); setStatus(message('正在保存并启动…')); setTone(''); clearTimeout(timer.current); timer.current = null; try {
         const result = await api.save({ pipelineMode: pipeline, cascadedLlmProvider: provider, secrets });
         if (!alive.current)
             return;
         if (!result.saved || result.rejectedSecrets?.length) {
             startingRef.current = false;
             setStarting(false);
-            setStatus(t('密钥未能保存，请检查后重试'));
+            setStatus(message('密钥未能保存，请检查后重试'));
             setTone('warn');
         }
         else {
@@ -105,7 +105,7 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
         if (alive.current) {
             startingRef.current = false;
             setStarting(false);
-            setStatus(t('保存失败，请重试'));
+            setStatus(message('保存失败，请重试'));
             setTone('warn');
         }
     }
@@ -150,13 +150,13 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
                             <IconButton type="button" className="key-reveal" variant="soft" color="gray" size="2" aria-label={t(revealed[key] ? '隐藏密钥' : '显示密钥')} aria-pressed={revealed[key] === true} disabled={starting} onClick={() => setRevealed((s: any) => ({ ...s, [key]: !s[key] }))}>{revealed[key] ? <EyeOff size={15}/> : <Eye size={15}/>}</IconButton>
                             {key !== 'doubaoBigmodelApiKey' && <Button type="button" className="key-test" disabled={starting || testing[key]} onClick={() => void test(key)}>{testing[key] ? <Loader2 size={14} className="setup-spinner"/> : null}{t(testing[key] ? '测试中…' : '测试')}</Button>}
                         </div>
-                        <p className="key-meta"><a href={LINKS[key]} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden="true"/>{t('获取密钥 ↗')}</a><span className="key-result" aria-live="polite" data-status={resultTones[key] || (key === 'doubaoBigmodelApiKey' ? 'deferred' : '')}>{results[key] ?? (key === 'doubaoBigmodelApiKey' ? t(PROBE.deferred) : '')}</span></p>
+                        <p className="key-meta"><a href={LINKS[key]} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} aria-hidden="true"/>{t('获取密钥 ↗')}</a><span className="key-result" aria-live="polite" data-status={resultTones[key] || (key === 'doubaoBigmodelApiKey' ? 'deferred' : '')}>{shown(results[key]) || (key === 'doubaoBigmodelApiKey' ? t(PROBE.deferred) : '')}</span></p>
                     </div>)}
                 </Card>
                 <Callout.Root className="setup-note" size="1" variant="soft" color="gray"><Callout.Icon><ShieldCheck size={15} aria-hidden="true"/></Callout.Icon><Callout.Text>{t('密钥只加密保存在本机；对话和语音会发送给你选择的模型服务商。')}<span className="setup-note-extra">{t('联网搜索等能力可以稍后在设置中开启。')}</span></Callout.Text></Callout.Root>
             </div>
             <footer className="setup-foot">
-                <div className="setup-status"><span className="setup-status-dot" data-tone={tone || (starting ? 'busy' : keysReady ? 'ready' : 'idle')} aria-hidden="true"/><span id="status" aria-live="polite" data-tone={tone}>{status || t(keysReady ? '密钥已就绪，可以开始了' : '填好对话模型密钥后即可开始')}</span></div>
+                <div className="setup-status"><span className="setup-status-dot" data-tone={tone || (starting ? 'busy' : keysReady ? 'ready' : 'idle')} aria-hidden="true"/><span id="status" aria-live="polite" data-tone={tone}>{shown(status) || t(keysReady ? '密钥已就绪，可以开始了' : '填好对话模型密钥后即可开始')}</span></div>
                 <Button id="start" type="button" disabled={starting || !view} aria-busy={starting} onClick={() => void start()}>{starting ? <Loader2 size={16} className="setup-spinner"/> : <Check size={16}/>}{starting ? t('正在启动…') : t('开始使用 Nova')}</Button>
             </footer>
         </main>

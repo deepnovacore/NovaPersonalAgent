@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Play,Square} from 'lucide-react'
-import {t} from '../../locale.mjs'
+import {t,message,shown} from '../../locale.mjs'
 import {ContextMenu,useContextMenu} from '../pages/shared'
 import {pcmPeaks,playPcm,type PcmPlayback} from '../pcm-player'
 
@@ -56,15 +56,15 @@ function placeholder(seed:string){let h=2166136261;for(const ch of seed)h=Math.i
 export function formatDuration(ms:number){const seconds=Math.max(1,Math.round((Number.isFinite(ms)?ms:0)/1000));return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`}
 
 type Props={c:any,message:any,children?:React.ReactNode,footer?:React.ReactNode}
-export function VoiceMessage({c,message,children,footer}:Props){
- const {voice}=message,conversationId:string=message.conversation_id??c.selectedId,id:string=message.id
+export function VoiceMessage({c,message:voiceMessage,children,footer}:Props){
+ const {voice}=voiceMessage,conversationId:string=voiceMessage.conversation_id??c.selectedId,id:string=voiceMessage.id
  const key=conversationId+'\n'+id,[status,setStatus]=useState<'idle'|'loading'|'playing'>('idle'),[progress,setProgress]=useState(0),[error,setError]=useState(''),[expanded,setExpanded]=useState(false),[heard,setHeard]=useState(()=>isHeard(id)),[note,setNote]=useState(''),[peaks,setPeaks]=useState<number[]>(()=>cached(key)?.peaks??placeholder(key))
  const menu=useContextMenu(),generation=useRef(0),request=useRef<AbortController|null>(null),playback=useRef<PcmPlayback|null>(null),live=Boolean(c.voiceId||c.isVoiceConversation||c.dictationId||c.capturePending)
  const hear=()=>{markHeard(id);setHeard(true)}
  const stop=()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle');setProgress(0)}
  const play=async()=>{
   // Said where it was asked for, not under every bubble at once.
-  if(live){setNote(t('通话或听写进行中，暂时无法播放'));return}
+  if(live){setNote(message('通话或听写进行中，暂时无法播放'));return}
   stopLatest?.();stopLatest=stop
   const token=++generation.current
   const controller=request.current=new AbortController()
@@ -90,7 +90,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
  useEffect(()=>{if(live&&status!=='idle')stop()},[live])
  useEffect(()=>()=>{generation.current++;request.current?.abort();playback.current?.stop();playback.current=null;setStatus('idle')},[c.selectedId,key])
  useEffect(()=>{if(!note)return;const timer=setTimeout(()=>setNote(''),2500);return()=>clearTimeout(timer)},[note])
- const copy=async()=>{try{await navigator.clipboard.writeText(voice.script);setNote(t('已复制'))}catch{setNote(t('复制失败'))}}
+ const copy=async()=>{try{await navigator.clipboard.writeText(voice.script);setNote(message('已复制'))}catch{setNote(message('复制失败'))}}
  const open=(event:any)=>{if(event.defaultPrevented)return;menu.show(event)}
  const label=status==='idle'?t('播放语音'):status==='loading'?t('取消加载'):t('停止播放')
  const scriptId=`voice-script-${id.replace(/[^A-Za-z0-9_-]/gu,'-')}`
@@ -104,7 +104,7 @@ export function VoiceMessage({c,message,children,footer}:Props){
    {!heard&&<span className="voice-unheard" role="img" aria-label={t('未听')}/>}
   </div>
   {error&&<p className="voice-error" role="alert">{error}</p>}
-  {note&&<p className="voice-hint" role="status">{note}</p>}
+  {note&&<p className="voice-hint" role="status">{shown(note)}</p>}
   {expanded&&<div className="voice-transcript"><p className="voice-script" id={scriptId}>{voice.script}</p>{children&&<div className="voice-original">{children}</div>}</div>}
   {footer}
   {menu.menu&&<ContextMenu menu={menu.menu} close={menu.close} origin={menu.origin} label={t('语音消息')} items={[

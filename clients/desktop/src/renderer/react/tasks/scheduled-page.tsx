@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Clock3 } from 'lucide-react'
-import { t, currentLanguage } from '../../locale.mjs'
+import { t, currentLanguage, message, shown } from '../../locale.mjs'
 import { ScheduleDraft, scheduleError, scheduleMutation, scheduleRuleLabel, scheduleSpent } from './helpers.mjs'
 import { ScheduleEditor } from './schedule-editor'
 export type ScheduledTasksPageProps = { c:any; run?:(fn:()=>any)=>any; api?:any; openTask:(id:string)=>any; selectedId?:string|null; openResult?:(id:string)=>any }
@@ -23,7 +23,7 @@ export function ScheduledTasksPage({c,api,openTask,selectedId,openResult}:Schedu
   useEffect(()=>{if(local.selected||local.editor||local.presets||local.loadingPresets||!connected)return;local.loadingPresets=true;void command('schedules.presets',{}).then((result:any)=>{local.presets=result.items??[]}).catch((error:any)=>{local.presets=[];local.error=scheduleError(error)}).finally(()=>{local.loadingPresets=false;emit()})},[!!local.selected,!!local.editor,connected])
   useEffect(()=>{if(!local.selected||!local.detail||local.history||local.busy||!connected)return;const id=local.selected;let active=true;void command('schedules.history',{id}).then((page:any)=>{if(active&&local.selected===id){local.history=page;emit()}}).catch((error:any)=>{if(active){local.error=scheduleError(error);local.history={items:[]};emit()}});return()=>{active=false}},[local.selected,local.detail?.id,local.history,local.busy,connected])
   const button=(label:string,action:()=>any,cls?:string,disabled=false)=><button type="button" className={cls} disabled={!connected||local.busy||disabled} onClick={()=>void act(action)}>{t(label)}</button>
-  const notice=local.error?<p className="schedule-error" role="alert">{local.error}</p>:null
+  const notice=local.error?<p className="schedule-error" role="alert">{shown(local.error)}</p>:null
   const editorModel=local.draft
   if(local.editor)return <section className="scheduled-page">{notice}<ScheduleEditor key={local.editorEpoch} model={local.draft} connected={connected} onCancel={()=>{local.editor=false;emit();queueMicrotask(()=>backFocus.current?.focus())}} onSaved={(value:any)=>{if(!local.editor||local.draft!==editorModel)return;local.editor=false;local.selected=value.id;local.detail=value;local.history=null;local.notice='';emit()}} onReload={()=>void act(async()=>edit(await command('schedules.get',{id:local.draft.value.id})))}/></section>
   if(local.selected){
@@ -37,8 +37,8 @@ export function ScheduledTasksPage({c,api,openTask,selectedId,openResult}:Schedu
       {!(local.history?.items??[]).length&&<p className="schedule-muted">{t(running?'Nova 正在执行，完成后会在这里显示结果。':'还没有运行记录。你可以先运行一次。')}</p>}
       {(local.history?.items??[]).map((run:any)=><article key={run.run_id} className="schedule-run" data-run-id={run.run_id}><small>{t('{0} · {1}',when(run.slot?.scheduled_at??run.claimed_at,item.rule.timezone),t(({completed:'已完成',cancelled:'已停止',missed:'已错过',skipped:'已跳过',failed:'失败'} as any)[run.summary?.outcome]??'进行中'))}</small><p>{run.summary?.text??t('结果生成中…')}</p><div className="schedule-actions">{run.task_id&&button('查看任务',()=>openTask(run.task_id),'ghost')}{run.summary?.outcome==='completed'&&<>{button('继续讨论',async()=>{if(openResult)await openResult(run.run_id);else{await command('schedules.open_result',{run_id:run.run_id});await api?.revealChat?.()}},'soft')}{button('转为事项',()=>{local.adopt={run_id:run.run_id,title:item.title,note:run.summary.text.slice(0,4000),kind:'todo'};emit()})}</>}</div></article>)}
       {local.history?.next_cursor&&button('更多记录',async()=>{const page=await command('schedules.history',{id:item.id,cursor:local.history.next_cursor});local.history={items:[...local.history.items,...page.items],next_cursor:page.next_cursor}})}
-      {local.adopt&&<Adoption value={local.adopt} snapshot={snapshot} disabled={!connected||local.busy} onChange={(value:any)=>{local.adopt=value;emit()}} cancel={()=>{local.adopt=null;emit()}} save={(value:any)=>void act(async()=>{await scheduleMutation(local,command,'adopt_result',value);local.adopt=null;local.notice=t('已保存到个人事项');emit()})}/>}
-      {local.notice&&<p className="schedule-preview" role="status">{local.notice}</p>}
+      {local.adopt&&<Adoption value={local.adopt} snapshot={snapshot} disabled={!connected||local.busy} onChange={(value:any)=>{local.adopt=value;emit()}} cancel={()=>{local.adopt=null;emit()}} save={(value:any)=>void act(async()=>{await scheduleMutation(local,command,'adopt_result',value);local.adopt=null;local.notice=message('已保存到个人事项');emit()})}/>}
+      {local.notice&&<p className="schedule-preview" role="status">{shown(local.notice)}</p>}
       <details className="schedule-removal"><summary>{t('删除规则')}</summary><p className="schedule-muted">{t('删除后不再触发，已有任务和结果仍保留。')}</p>{button('确认删除规则',async()=>{await scheduleMutation(local,command,'delete',{id:item.id,expected_revision:current.revision});back()})}</details>
     </>}</section>
   }

@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react'
 import {Button} from '@radix-ui/themes'
-import {t} from '../../locale.mjs'
+import {t,message,shown} from '../../locale.mjs'
 import {OrchProvider,type OrchValue} from './context'
 import {createFixture,fixtureScenario} from './fixture'
 import {GithubConnect} from './github-connect'
@@ -16,11 +16,11 @@ export function useSettingsOrch(api:any):OrchValue&{loading:boolean;failure:stri
  useEffect(()=>{
   if(fixture){setOrch(fixture.snapshot());return fixture.subscribe(()=>setOrch(fixture.snapshot()))}
   let live=true
-  Promise.resolve(api.personalCommand('state',{})).then(s=>{if(!live)return;if(s?.orchestration)setOrch(s.orchestration);else setFailure(t('当前后台不支持编排功能。'))}).catch(e=>live&&setFailure(errorText(e)))
+  Promise.resolve(api.personalCommand('state',{})).then(s=>{if(!live)return;if(s?.orchestration)setOrch(s.orchestration);else setFailure(message('当前后台不支持编排功能。'))}).catch(e=>live&&setFailure(errorText(e)))
   return()=>{live=false}
  },[fixture,api,tick])
  const wrapped=useMemo<OrchValue['command']>(()=>async(m,p)=>{const r=await command(m,p);if(!fixture)setTick(n=>n+1);return r},[command,fixture])
- return {orch,command:wrapped,connected:true,fixture:Boolean(fixture),api,run:async a=>a(),openSettings:()=>{},openWorker:()=>{},loading:!orch&&!failure,failure}
+ return {orch,command:wrapped,connected:true,fixture:Boolean(fixture),api,run:async a=>a(),openSettings:()=>{},openWorker:()=>{},loading:!orch&&!failure,failure:shown(failure)}
 }
 export function GithubSettingsPanel({api}:{api:any}){
  const value=useSettingsOrch(api),{orch,command}=value,g=orch?.github

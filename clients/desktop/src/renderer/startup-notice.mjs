@@ -4,14 +4,14 @@ import {publicStartupConfiguration} from './startup-configuration.mjs'
 // Fixed stage labels for the bounded configuration waits. Codes carry no paths
 // or credentials, so they are safe to show and to log.
 const CONFIGURATION_STAGE_LABELS = Object.freeze({
-  configuration_wait_settings: t('启动配置'),
-  configuration_wait_workspace: t('工作区路径检查'),
-  configuration_wait_directories: t('状态与工作区目录'),
-  configuration_wait_codex: t('Codex 环境检查'),
-  configuration_wait_maintenance: t('工作区维护服务'),
-  configuration_wait_reconcile: t('外部工作区清理核对'),
-  configuration_wait_capabilities: t('工作区能力检查'),
-  configuration_wait_recovery: t('后台恢复检查'),
+  get configuration_wait_settings() { return t('启动配置') },
+  get configuration_wait_workspace() { return t('工作区路径检查') },
+  get configuration_wait_directories() { return t('状态与工作区目录') },
+  get configuration_wait_codex() { return t('Codex 环境检查') },
+  get configuration_wait_maintenance() { return t('工作区维护服务') },
+  get configuration_wait_reconcile() { return t('外部工作区清理核对') },
+  get configuration_wait_capabilities() { return t('工作区能力检查') },
+  get configuration_wait_recovery() { return t('后台恢复检查') },
 })
 
 export function configurationStageLabel(code) {

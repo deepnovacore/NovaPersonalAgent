@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Button,Tooltip} from '@radix-ui/themes'
 import {ArrowLeft,ArrowDown,Send,User,Bot,Square,RotateCcw} from 'lucide-react'
-import {t} from '../../locale.mjs'
+import {t,message,shown} from '../../locale.mjs'
 import {useOrch} from './context'
 import {ThreadTimeline} from './worker-thread'
 import type {WorkerDetail,WorkerThreadItem,WorkerView} from './types'
@@ -36,11 +36,11 @@ export function WorkerPage({workerId,onBack,backLabel='返回智能体'}:{worker
   setBusy(true);setPermissionError('')
   try{
    const reply:any=await command('orch.worker.permission',{worker_id:workerId,request_id:requestId,allow})
-   if(reply?.accepted===false)setPermissionError(t('审批请求已失效，请刷新后重试。'))
+   if(reply?.accepted===false)setPermissionError(message('审批请求已失效，请刷新后重试。'))
    await poll()
   }finally{setBusy(false)}
  })
- const send=()=>{const body=text.trim();if(!body||busy||!connected||!worker||!['working','waiting'].includes(worker.state))return;void run(async()=>{setBusy(true);setSendError('');try{const reply:{worker:WorkerView}=await command('orch.worker.input',{worker_id:workerId,text:body});applyWorker(reply.worker);setText(value=>value.trim()===body?'':value);stick.current=true;await poll()}catch{setSendError(t('本次输入未送达；请保留内容并稍后重试。'))}finally{setBusy(false)}})}
+ const send=()=>{const body=text.trim();if(!body||busy||!connected||!worker||!['working','waiting'].includes(worker.state))return;void run(async()=>{setBusy(true);setSendError('');try{const reply:{worker:WorkerView}=await command('orch.worker.input',{worker_id:workerId,text:body});applyWorker(reply.worker);setText(value=>value.trim()===body?'':value);stick.current=true;await poll()}catch{setSendError(message('本次输入未送达；请保留内容并稍后重试。'))}finally{setBusy(false)}})}
  if(!worker)return <section className="orch-page">{error?<><BackBar onBack={onBack} label={backLabel}/><ErrorBox message={error} onRetry={()=>void poll()}/></>:<Skeleton rows={2}/>}</section>
  const over=!['queued','working','waiting'].includes(worker.state),mine=worker.controller==='user',pending=items.some(i=>i.kind==='permission'&&i.decision==='pending')
  const inactive=!connected?'连接已断开':worker.state==='unknown'?'执行状态待核实':over?'本次执行已结束':''
@@ -55,13 +55,13 @@ export function WorkerPage({workerId,onBack,backLabel='返回智能体'}:{worker
     <div className="orch-worker-meta"><StatusDot state={worker.state}/>{worker.workspace_id?<><span className="orch-tag" data-tone="muted">{worker.workspace_name}</span><span className="orch-tag" data-tone="muted">{worker.backend}</span><BackendInfo backend={worker.backend}/></>:<span className="orch-tag" data-tone="muted">{t('通用智能体')}</span>}<span className="orch-time">{duration(worker.started_at,over?worker.updated_at:Date.now())}</span>
     <span className="orch-controller" data-who={worker.controller}>{mine?<User size={13} aria-hidden="true"/>:<Bot size={13} aria-hidden="true"/>}{t('控制者')}：{mine?t('你'):'Nova'}</span></div></header>
   {error&&<ErrorBox message={error}/>}
-  {permissionError&&<ErrorBox message={permissionError}/>}
+  {permissionError&&<ErrorBox message={shown(permissionError)}/>}
   {worker.state==='unknown'&&<div className="orch-banner"><p>{t(worker.workspace_id?'请先人工检查工作区改动与执行结果。释放前会再次核验执行进程已不存在；不会重跑。':'通用智能体的执行已中断，可以结束本次执行。')}</p><Button disabled={!connected||busy} onClick={()=>void act('orch.worker.resolve',{outcome:'release'})}>{t(worker.workspace_id?'我已核对，释放':'结束本次执行')}</Button></div>}
   <div className="orch-thread-wrap"><div className="orch-thread" ref={scroller} onScroll={onScroll} role="log" aria-live="off" aria-label={t('消息流')} tabIndex={0}>
    {items.length===0?<p className="orch-sub" role="status">{t('还没有消息。')}</p>:<ThreadTimeline items={items} disabled={!connected||busy} decide={decide}/>}
   </div>{unseen>0&&<button type="button" className="orch-jump" onClick={jump}><ArrowDown size={13}/>{t('{0} 条新消息',unseen)}</button>}</div>
   <div className="orch-compose">
-   {sendError&&<ErrorBox message={sendError}/>}
+   {sendError&&<ErrorBox message={shown(sendError)}/>}
    <p className="orch-compose-hint">{t(inputReason||(mine?'你正在控制该智能体。':'发送消息将接管该智能体。'))}</p>
    <div className="orch-compose-row">
     <DisabledHint reason={inputReason} className="orch-compose-editor">

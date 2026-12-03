@@ -2,7 +2,7 @@ import {PermissionCards} from '../windows/welcome';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FilePlus2, FolderPlus, Monitor, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Action, Card, Field, useCommand } from './controls';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 import { DEFAULT_SKIN, MAX_SKIN_BYTES, importSkin, removeSkin, selectedSkin } from '../../orb-skins.mjs';
 import { createSkinVisual } from '../../orb-skin-visual.mjs';
 import { readDisplayPreferences, writeDisplayPreferences, subscribeDisplayPreferences } from '../../view-preferences.mjs';
@@ -16,18 +16,18 @@ export function VisorPanel({ api }: any) { const [p, setP] = useState<any>({}), 
     return; let live = true; const refresh = () => { if (!lock.current)
     void api.snapshot().then((v: any) => { if (live)
         setP(v.preferences); }).catch(() => { if (live)
-        setStatus(t('无法读取 Visor 设置')); }); }; refresh(); window.addEventListener('focus', refresh); return () => { live = false; window.removeEventListener('focus', refresh); }; }, [api]); const change = async (key: string, value: any) => { if (lock.current)
+        setStatus(message('无法读取 Visor 设置')); }); }; refresh(); window.addEventListener('focus', refresh); return () => { live = false; window.removeEventListener('focus', refresh); }; }, [api]); const change = async (key: string, value: any) => { if (lock.current)
     return; lock.current = true; setBusy(true); try {
     setP(await api.configure({ [key]: value }));
-    setStatus(t('已即时保存'));
+    setStatus(message('已即时保存'));
 }
 catch {
-    setStatus(t('保存失败，请重试'));
+    setStatus(message('保存失败，请重试'));
 }
 finally {
     lock.current = false;
     setBusy(false);
-} }; return <section className="setting-section" id="visor-section"><h2>Nova Visor · {t('桌面驾驶舱')}</h2>{[['enabled', '启用桌面 HUD'], ['mode', '显示模式'], ['opacity', '界面亮度 / 不透明度'], ['motion', '动态效果（跟随系统的减弱动态设置）'], ['hardware', '显示电脑硬件数据'], ['ai', '显示 Nova 状态与用量']].map(([k, label]) => <Field key={k} id={'visor-' + k} label={label} value={p[k]} type={k === 'opacity' ? 'range' : k === 'mode' ? 'text' : 'checkbox'} options={k === 'mode' ? [{ value: 'focus', label: '专注 · 低动态' }, { value: 'showcase', label: '展示 · 完整动画' }] : undefined} min={k === 'opacity' ? 0.3 : undefined} max={1} step={0.05} disabled={busy || !api} onChange={(v: any) => void change(k, v)}/>)}<p className="hint">{t('修改即时生效。⌘ / Ctrl + Shift + J 展开或收起。')}</p><p role="status">{status}</p></section>; }
+} }; return <section className="setting-section" id="visor-section"><h2>Nova Visor · {t('桌面驾驶舱')}</h2>{[['enabled', '启用桌面 HUD'], ['mode', '显示模式'], ['opacity', '界面亮度 / 不透明度'], ['motion', '动态效果（跟随系统的减弱动态设置）'], ['hardware', '显示电脑硬件数据'], ['ai', '显示 Nova 状态与用量']].map(([k, label]) => <Field key={k} id={'visor-' + k} label={label} value={p[k]} type={k === 'opacity' ? 'range' : k === 'mode' ? 'text' : 'checkbox'} options={k === 'mode' ? [{ value: 'focus', label: '专注 · 低动态' }, { value: 'showcase', label: '展示 · 完整动画' }] : undefined} min={k === 'opacity' ? 0.3 : undefined} max={1} step={0.05} disabled={busy || !api} onChange={(v: any) => void change(k, v)}/>)}<p className="hint">{t('修改即时生效。⌘ / Ctrl + Shift + J 展开或收起。')}</p><p role="status">{shown(status)}</p></section>; }
 export function SkinPanel({ view, stage, discard, busy }: any) { const canvas = useRef<HTMLCanvasElement>(null), visual = useRef<any>(null), alive = useRef(true); const [reading, setReading] = useState(false), [status, setStatus] = useState(''); useEffect(() => { alive.current = true; try {
     visual.current = createSkinVisual(canvas.current, { reducedMotion: true, staticPreview: true });
     visual.current.setState('idle');
@@ -40,18 +40,18 @@ catch { /* Canvas may not be available in a renderer test. */ } return () => { a
     const text = await file.text();
     if (alive.current) {
         stage(importSkin(view, text));
-        setStatus(t('已导入并选中，保存后生效。'));
+        setStatus(message('已导入并选中，保存后生效。'));
     }
 }
 catch (e: any) {
     if (alive.current)
-        setStatus(t(({ skin_size: '皮肤文件不能超过 8 KB。', skin_duplicate: '此皮肤已存在，请先移除旧版本。', skin_limit: '最多保存 16 个导入皮肤。', skin_version: '不支持此皮肤版本。' } as any)[e.message] ?? '皮肤文件无效或使用了不支持的参数。'));
+        setStatus(message(({ skin_size: '皮肤文件不能超过 8 KB。', skin_duplicate: '此皮肤已存在，请先移除旧版本。', skin_limit: '最多保存 16 个导入皮肤。', skin_version: '不支持此皮肤版本。' } as any)[e.message] ?? '皮肤文件无效或使用了不支持的参数。'));
 }
 finally {
     input.value = '';
     if (alive.current)
         setReading(false);
-} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(t('已移除，保存后生效。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入皮肤后点击保存即可应用。')}</p><p role="status">{status}</p></section>; }
+} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(message('已移除，保存后生效。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入皮肤后点击保存即可应用。')}</p><p role="status">{shown(status)}</p></section>; }
 export function PermissionsPanel({ api }: any) { const [p, setP] = useState<any>({}); useEffect(() => { if (!api)
     return; let alive = true; const update = (v: any) => { if (alive)
     setP(v.permissions ?? {}); }; const refresh = () => void api.get().then(update).catch(() => { }); const off = api.onChanged?.(update); refresh(); window.addEventListener('focus', refresh); return () => { alive = false; off?.(); window.removeEventListener('focus', refresh); }; }, [api]); return api?<PermissionCards api={api} value={p} onChange={(value:any)=>setP(value.permissions??{})}/>:<p>{t('暂时无法读取系统权限。')}</p>; }
@@ -63,8 +63,8 @@ export function SkillsPanel({ skills, api }: any) { const [query, setQuery] = us
     setError('');
 }
 catch {
-    setError(t('暂时无法读取技能，请稍后刷新。'));
-} }}>{t('刷新')}</Action><p role="status">{error}</p>{!Array.isArray(list) ? <p>{t('暂时无法读取技能，请稍后刷新。')}</p> : list.filter((s: any) => JSON.stringify(s).toLowerCase().includes(query.toLowerCase())).map((s: any, i: number) => <Card key={s.name ?? i} icon={s.id === 'computer-use' ? Monitor : undefined} title={s.name ?? s.title ?? 'Skill'} description={s.description}><span className="skill-state" data-state={s.id==='computer-use'?'session':'on'}>{t(s.id==='computer-use'?'按会话':'已启用')}</span><p>{s.source ?? s.path}</p>{s.error && <p role="alert">{s.error}</p>}</Card>)}</>; }
+    setError(message('暂时无法读取技能，请稍后刷新。'));
+} }}>{t('刷新')}</Action><p role="status">{shown(error)}</p>{!Array.isArray(list) ? <p>{t('暂时无法读取技能，请稍后刷新。')}</p> : list.filter((s: any) => JSON.stringify(s).toLowerCase().includes(query.toLowerCase())).map((s: any, i: number) => <Card key={s.name ?? i} icon={s.id === 'computer-use' ? Monitor : undefined} title={s.name ?? s.title ?? 'Skill'} description={s.description}><span className="skill-state" data-state={s.id==='computer-use'?'session':'on'}>{t(s.id==='computer-use'?'按会话':'已启用')}</span><p>{s.source ?? s.path}</p>{s.error && <p role="alert">{s.error}</p>}</Card>)}</>; }
 /**
  * Knowledge sources keep the ids and commands the main process already binds
  * (#knowledge-files / -folder / -refresh / -add-url). The page is a toolbar,
@@ -72,14 +72,14 @@ catch {
  */
 export function KnowledgePanel({ api, view }: any) {
     const enabled = view.capabilities?.runtime?.modules?.knowledge?.enabled === true;
-    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState(t('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<unknown>(() => message('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
     const epoch = useRef(0), lock = useRef(false);
     // Capture the new configuration before the toolbar can dispatch its first request.
     useLayoutEffect(() => {
         epoch.current++;
         setConfirmRemove(null);
         setState({});
-        setNote(t('点击刷新查看知识库。'));
+        setNote(message('点击刷新查看知识库。'));
         setTone('info');
         return () => { epoch.current++; };
     }, [enabled, view.embeddingProvider, view.embeddingModel]);
@@ -91,7 +91,7 @@ export function KnowledgePanel({ api, view }: any) {
         setConfirmRemove(null);
         let ok = false;
         setBusy(true);
-        setNote(t('处理中…'));
+        setNote(message('处理中…'));
         setTone('busy');
         try {
             if (['files', 'folder', 'url', 'reindex'].includes(input.action))
@@ -106,13 +106,13 @@ export function KnowledgePanel({ api, view }: any) {
             if (rev === epoch.current) {
                 setState(next);
                 const failures = (next.jobs ?? []).filter((job: any) => job.state === 'failed').length;
-                setNote(t('{0} 个来源{1}{2}', next.sources?.length ?? 0, next.fts === false ? t('；FTS5 不可用，已使用基础词法匹配（无相关性排序）。') : next.fts === true ? t('；FTS5 已启用。') : '', failures ? t('；{0} 个失败任务，请检查文件格式、敏感内容或服务连接后重试。', failures) : ''));
+                setNote(message('{0} 个来源{1}{2}', String(next.sources?.length ?? 0), next.fts === false ? message('；FTS5 不可用，已使用基础词法匹配（无相关性排序）。') : next.fts === true ? message('；FTS5 已启用。') : '', failures ? message('；{0} 个失败任务，请检查文件格式、敏感内容或服务连接后重试。', String(failures)) : ''));
                 setTone(failures ? 'warn' : 'info');
             }
         }
         catch {
             if (rev === epoch.current) {
-                setNote(t('知识库操作失败；请确认模块已启用、后端正在运行，或检查文档与服务连接。'));
+                setNote(message('知识库操作失败；请确认模块已启用、后端正在运行，或检查文档与服务连接。'));
                 setTone('error');
             }
         }
@@ -134,7 +134,7 @@ export function KnowledgePanel({ api, view }: any) {
             <input id="knowledge-url" type="url" maxLength={2048} aria-label={t('公开网页 URL')} placeholder={t('粘贴网页链接')} value={url} disabled={!enabled || busy} onChange={(event: any) => setUrl(event.target.value)}/>
             <Action id="knowledge-add-url" className="knowledge-action" disabled={!enabled || busy || !url.trim()} action={async () => { if (await run({ action: 'url', url })) setUrl(''); }}>{t('导入网页')}</Action>
         </div>
-        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{note}</p>
+        <p id="knowledge-status" className="knowledge-status" role="status" aria-live="polite" data-tone={tone}>{shown(note)}</p>
         {sources.length ? <ul id="knowledge-sources">
             {sources.map((source: any) => {
                 const status = source.status === 'ready' ? 'ready' : source.status === 'failed' ? 'failed' : 'unknown';
