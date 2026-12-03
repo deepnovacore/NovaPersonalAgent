@@ -108,13 +108,13 @@ Future<void> applyPresetToNewSpace(
 /// The page that opens the App, and that every new Space on this phone
 /// starts from: the chosen assistant large in the middle, its name (which
 /// can be edited in place), the four assistants to pick from, and one
-/// button. Connecting a computer is a line under the button.
+/// button. Scanning to join another device's Space is a line under it.
 class MeetAssistant extends StatefulWidget {
   const MeetAssistant({
     super.key,
     required this.language,
     required this.onStart,
-    required this.onConnectComputer,
+    required this.onScanToJoin,
     this.firstRun = true,
     this.footnote,
     this.initialPreset,
@@ -125,7 +125,7 @@ class MeetAssistant extends StatefulWidget {
 
   /// Makes the Space with the chosen assistant and name.
   final Future<void> Function(PersonaPreset preset, String name) onStart;
-  final VoidCallback onConnectComputer;
+  final VoidCallback onScanToJoin;
 
   /// First run greets ("你好，我是…"); a later Space just names it.
   final bool firstRun;
@@ -556,18 +556,18 @@ class _MeetAssistantState extends State<MeetAssistant>
           children: [
             Text(
               widget.firstRun
-                  ? t('已经在电脑上用 Nova？', 'Using Nova on a computer?')
+                  ? t('另一台设备上已经有诺诺？', 'Already have Nova on another device?')
                   : t('也可以', 'Or'),
               style: NovaText.caption,
             ),
             TextButton(
-              key: const ValueKey('getstarted.connect'),
+              key: const ValueKey('getstarted.join'),
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 minimumSize: const Size(44, 44),
               ),
-              onPressed: busy ? null : widget.onConnectComputer,
-              child: Text(t('连接电脑', 'Connect a computer')),
+              onPressed: busy ? null : widget.onScanToJoin,
+              child: Text(t('扫码加入', 'Scan to join')),
             ),
           ],
         ),

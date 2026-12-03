@@ -1,4 +1,3 @@
-import '../space/space_storage.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/widgets.dart';
@@ -87,9 +86,6 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     bool headless = false,
     AgentWorkspace? workspace,
   }) async {
-    if (SpaceStorage.active?.mode == SpaceMode.client) {
-      throw StateError('client_runtime_forbidden');
-    }
     final nativeWake = ScheduleWake();
     await nativeWake.acquire(headless: headless);
     try {
@@ -159,7 +155,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> wake() {
-    if (_disposed || SpaceStorage.active?.mode == SpaceMode.client) {
+    if (_disposed) {
       return Future.value();
     }
     if (!BackgroundGate.allows(BackgroundWork.all)) return Future.value();

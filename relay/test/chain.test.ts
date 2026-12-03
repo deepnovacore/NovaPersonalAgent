@@ -164,8 +164,26 @@ test('any member invites; the new device asks with the secret; an add admits it 
     assert.deepEqual(f.store.pendingPairings(b), []);
     assert.equal((await f.login(f.c)).principal.device, f.c.device);
     assert.equal(f.store.readChain(f.w.space).length, 3);
-    // The old Host-only control plane does not apply to a chain Space.
-    assert.throws(() => f.store.revokeDevice(b, f.c.device, 'op-1'), /host_required/);
+  } finally {
+    f.close();
+  }
+});
+
+test('logins are single-use, and one device repeating challenges keeps only its newest two', async () => {
+  const f = await fixture();
+  try {
+    const sign = (c: {id: string; nonce: string; space: string; device: string; epoch: number; expiresAt: number}, d: DeviceIdentity) =>
+      signControl({v: 1, purpose: 'relay-login', challengeId: c.id, nonce: c.nonce, space: c.space, device: c.device, epoch: c.epoch, expiresAt: c.expiresAt}, d.signingPrivateKey);
+    const once = f.store.beginLogin(f.w.space, f.a.device);
+    const proof = await sign(once, f.a);
+    const session = f.store.completeLogin({challengeId: once.id, proof});
+    assert.deepEqual(f.store.authenticate(`Bearer ${session.token}`), session.principal);
+    assert.throws(() => f.store.completeLogin({challengeId: once.id, proof}), /invalid_challenge/);
+    assert.throws(() => f.store.authenticate('Bearer forged'), /unauthorized/);
+    const issued = Array.from({length: 100}, () => f.store.beginLogin(f.w.space, f.a.device));
+    assert.throws(() => f.store.completeLogin({challengeId: issued[97]!.id, proof: 'unused'}), /invalid_challenge/);
+    const newest = issued[99]!;
+    assert.equal(f.store.completeLogin({challengeId: newest.id, proof: await sign(newest, f.a)}).principal.device, f.a.device);
   } finally {
     f.close();
   }
@@ -272,7 +290,16 @@ test('forgeries are refused: non-member, tampered payload, stale prev, re-joins,
 
 test('over HTTP: chain Space, member logs, removal locks the device out, the database holds no secrets', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nova-chain-http-'));
-  const service = new RelayServer({securityPath: join(dir, 'security.sqlite'), mailboxPath: join(dir, 'mailbox.sqlite'), bootstrapToken});
+  const wakes: string[] = [];
+  const service = new RelayServer({
+    securityPath: join(dir, 'security.sqlite'),
+    spaceLogPath: join(dir, 'mailbox.sqlite.log.sqlite'),
+    bootstrapToken,
+    onLogAppend: (p, log, seq) => {
+      wakes.push(`${p.device}:${log}:${seq}`);
+      throw new Error('a failed wake changes nothing');
+    },
+  });
   const url = await service.listen();
   const [a, b, recovery] = await Promise.all([1, 2, 3].map(() => generateDeviceIdentity()));
   const w = new Writer(recovery!);
@@ -301,6 +328,8 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     await assert.rejects(() => cb.appendLog('ledger', {...entry, body: 'dGFtcGVyZWQ='}), /signature/);
     assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'ok', seq: 1});
     assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'duplicate', seq: 1});
+    // One content-free "new data" wakeup per new entry; a duplicate wakes nobody.
+    assert.deepEqual(wakes, [`${b!.device}:ledger:1`]);
     await assert.rejects(() => cb.appendLog('mail', entry), /invalid_log/);
     const snap = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: a!.device, epoch: 1, parts: ['YQ==', 'Yg==']}, a!.signingPrivateKey);
     assert.equal(await ca.putLogSnapshot('ledger', snap, 1), 'ok');
