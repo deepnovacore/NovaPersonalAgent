@@ -1,5 +1,6 @@
 import React,{useEffect,useId,useRef,useState} from 'react'
 import {ChevronDown} from 'lucide-react'
+import {currentLanguage} from '../../locale.mjs'
 
 /**
  * Nova UI kit: the few shared pieces every desktop page builds from. Styling lives in ui/kit.css and only reads Nova
@@ -65,7 +66,7 @@ export function ChoiceMenu<V extends string>({options,value,onChange,label,disab
   else if(event.key==='Home'||event.key==='End'){event.preventDefault();list[event.key==='Home'?0:list.length-1]?.focus()}
  }
  return <span ref={anchor} className="nv-menu-anchor">
-  <button ref={trigger} type="button" {...triggerProps} className={`nv-icon-button nv-choice${triggerProps?.className?` ${triggerProps.className}`:''}`} aria-label={`${label}：${current.label}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open?id:undefined} aria-pressed={active?true:undefined} disabled={disabled} title={triggerProps?.title??`${current.label}${current.caption?` · ${current.caption}`:''}`} onClick={()=>setOpen(value=>!value)} onKeyDown={event=>{triggerProps?.onKeyDown?.(event);if(event.defaultPrevented)return;if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();setOpen(true)}}}>
+  <button ref={trigger} type="button" {...triggerProps} className={`nv-icon-button nv-choice${triggerProps?.className?` ${triggerProps.className}`:''}`} aria-label={`${label}${currentLanguage()==='en'?': ':'：'}${current.label}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open?id:undefined} aria-pressed={active?true:undefined} disabled={disabled} title={triggerProps?.title??`${current.label}${current.caption?` · ${current.caption}`:''}`} onClick={()=>setOpen(value=>!value)} onKeyDown={event=>{triggerProps?.onKeyDown?.(event);if(event.defaultPrevented)return;if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();setOpen(true)}}}>
    {current.icon}<ChevronDown className="nv-choice-caret" aria-hidden="true"/>
   </button>
   {open&&<div id={id} className="nv-menu" role="menu" aria-label={label} data-side={side} onKeyDown={items}>{options.map(option=><button key={option.value} type="button" className="nv-menu-item" role="menuitemradio" aria-checked={option.value===value} disabled={option.disabled} onClick={()=>{close();if(option.value!==value)onChange(option.value)}}>{option.icon}<span>{option.label}{option.caption&&<small className="nv-menu-caption">{option.caption}</small>}</span>{option.shortcut?<kbd className="nv-menu-key">{option.shortcut}</kbd>:<span/>}</button>)}</div>}

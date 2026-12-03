@@ -868,8 +868,8 @@ html:has(body.nova-window-settings),body.nova-window-settings{background:var(--n
 .nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select):focus{outline:0;border-color:color-mix(in srgb,var(--nova-accent) 40%,transparent);background:var(--nova-surface);box-shadow:var(--nova-highlight),0 6px 18px -8px rgba(20,30,50,.18)}
 
 /* Buttons: soft keys; the save key is the one fill on screen. */
-.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(#settings-save){border-color:transparent;background:var(--nova-process);box-shadow:none}
-.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(#settings-save):hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--nova-ink) 9%,transparent)}
+.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(#settings-save){border-color:transparent;background:var(--nova-process);box-shadow:none}
+.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(#settings-save):hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--nova-ink) 9%,transparent)}
 .nova-window-settings #settings-save{border:0;background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 88%,#fff),var(--nova-accent));color:var(--nova-on-accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 2px 6px -2px color-mix(in srgb,var(--nova-accent) 55%,transparent)}
 .nova-window-settings #settings-save:disabled{opacity:.45;box-shadow:none}
 

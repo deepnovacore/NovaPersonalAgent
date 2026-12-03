@@ -51,7 +51,8 @@ void main() {
   test('Nova colours equal the shared brand contract in both schemes', () {
     final colors = contract['color'] as Map<String, dynamic>;
     expect(palette.keys.toSet(), colors.keys.toSet());
-    final previous = Nova.dark;
+    final previous = Nova.dark, previousTint = Nova.tint;
+    Nova.tint = NovaTint.nova;
     try {
       for (final (mode, dark) in [('light', false), ('dark', true)]) {
         Nova.dark = dark;
@@ -61,6 +62,7 @@ void main() {
       }
     } finally {
       Nova.dark = previous;
+      Nova.tint = previousTint;
     }
   });
 
