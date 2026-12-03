@@ -9,14 +9,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
       language: () => language,
       sections: _settingsSections,
       onOpen: _openSetting,
-      changes: Listenable.merge([?agentCore, ?callController]),
+      changes: Listenable.merge([
+        ?agentCore,
+        ?callController,
+        SkillStore.shared,
+      ]),
     );
   }
 
   List<SettingsSection> _settingsSections() {
     final busy = agentCore?.busy == true;
     final locked = {
-      if (busy) ...{'chat_model', 'experience_code', 'credentials'},
+      if (busy) ...{'chat_model', 'experience_code', 'credentials', 'skills'},
     };
     return [
       if (_canUseExperience)
@@ -24,11 +28,22 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
         ], disabled: locked),
       // The conversation model is the first row of 模型服务; one place only.
-      SettingsSection(_t('模型与密钥', 'Models and keys'), [
-        ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
-        ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-        ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
-      ], disabled: locked),
+      SettingsSection(
+        _t('模型与密钥', 'Models and keys'),
+        [
+          ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+          ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+          ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
+          ('skills', _t('技能', 'Skills'), LucideIcons.puzzle),
+        ],
+        details: {
+          'skills': _t(
+            '${enabledSkillCount(SkillStore.shared)} 个已启用',
+            '${enabledSkillCount(SkillStore.shared)} on',
+          ),
+        },
+        disabled: locked,
+      ),
       SettingsSection(_t('对话', 'Conversation'), [
         (
           'message_display',
@@ -114,6 +129,15 @@ extension _SettingsRoutes on _WorkbenchShellState {
         }
       case 'connectors':
         await _openConnectors();
+      case 'skills':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => SkillsSettingsPage(
+              store: SkillStore.shared,
+              language: language,
+            ),
+          ),
+        );
       case 'browser_logins':
         final port = browser?.port;
         if (port != null) {

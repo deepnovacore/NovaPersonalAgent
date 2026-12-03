@@ -44,15 +44,18 @@ void main() {
     host.dispose();
   });
 
-  test('a successful open keeps restored true without double opening', () async {
-    final disk = _FlakyPersistence()..fail = false;
-    final host = FeishuHost(sources: SourceStore(disk));
-    var notifications = 0;
-    host.addListener(() => notifications++);
-    await host.open();
-    await host.open();
-    expect(host.restored, true);
-    expect(notifications, 1);
-    host.dispose();
-  });
+  test(
+    'a successful open keeps restored true without double opening',
+    () async {
+      final disk = _FlakyPersistence()..fail = false;
+      final host = FeishuHost(sources: SourceStore(disk));
+      var notifications = 0;
+      host.addListener(() => notifications++);
+      await host.open();
+      await host.open();
+      expect(host.restored, true);
+      expect(notifications, 1);
+      host.dispose();
+    },
+  );
 }
