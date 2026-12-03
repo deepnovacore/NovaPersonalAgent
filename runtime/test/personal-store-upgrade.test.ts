@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {readStateText} from './support/personal-state-file.js';
 import assert from 'node:assert/strict'
 import {mkdtemp,realpath,writeFile,readFile,rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -39,7 +40,7 @@ test('legacy opaque persona metadata survives reading, schedule backup and writi
   await store.ensureScheduleBackup();assert.equal(await readFile(path+'.before-schedules.json','utf8'),original)
   await store.write(loaded)
   assert.deepEqual(await store.read(),state)
-  assert.deepEqual((JSON.parse(await readFile(path,'utf8')) as {conversations:unknown}).conversations,state.conversations)
+  assert.deepEqual((JSON.parse(await readStateText(path)) as {conversations:unknown}).conversations,state.conversations)
  }finally{await rm(root,{recursive:true,force:true})}
 })
 

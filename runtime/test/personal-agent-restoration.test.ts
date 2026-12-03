@@ -1,4 +1,5 @@
 import {feedNotification,feedNotificationKey} from '../src/notifications/feed.js';
+import {readStateText} from './support/personal-state-file.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm,realpath,readdir} from 'node:fs/promises';
@@ -54,7 +55,7 @@ test('notifications during disk read stay pending until restored state is availa
  const f=await fixture(),host=f.make(),entered=deferred(),resume=deferred();const read=Reflect.get(PersonalStore.prototype,'read');
  const mock=t.mock.method(PersonalStore.prototype,'read',async function(this:PersonalStore){if(this.path===f.path){entered.resolve();await resume.promise}return read.call(this)});
  const opening=host.open();
- try{await entered.promise;await host.sourceChanged({revision:1,phase:'ready'});f.preserved(JSON.parse(await readFile(f.path,'utf8')) as PersonalState);resume.resolve();await opening;await host.sourceChanged({revision:1,phase:'ready'});assert.ok((await read.call(f.store)).revision>12);f.preserved(await read.call(f.store))}
+ try{await entered.promise;await host.sourceChanged({revision:1,phase:'ready'});f.preserved(JSON.parse(await readStateText(f.path)) as PersonalState);resume.resolve();await opening;await host.sourceChanged({revision:1,phase:'ready'});assert.ok((await read.call(f.store)).revision>12);f.preserved(await read.call(f.store))}
  finally{resume.resolve();await opening.catch(()=>undefined);mock.mock.restore();await host.close();await f.cleanup()}
 });
 

@@ -12,6 +12,7 @@ import 'background_owner.dart';
 import 'device_identity.dart';
 import 'hub_client.dart';
 import 'member_chain.dart';
+import 'op_log.dart';
 import 'sync_crypto.dart';
 
 // One Space's link to its hub (11, 12): the device's keys, the member chain,
@@ -463,6 +464,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// settings log (S6).
   String ownerPreference = 'auto';
 
+  /// Members' own names for themselves, from the settings log (14 §3.1).
+  Map<String, String> deviceNames = const {};
+
   /// The owner of each kind of work as last decided with fresh hub data,
   /// and when.
   final _owners = <BackgroundWork, String?>{};
@@ -589,10 +593,17 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   void _written() {
     final ledger = _attached;
     if (ledger?.syncLedger?.hasUnsent != true) return;
+    nudge();
+  }
+
+  /// A round soon, e.g. after a conversation or setting changed (14 §5).
+  void nudge() {
+    final ledger = _attached;
+    if (ledger == null) return;
     _debounce?.cancel();
     _debounce = Timer(
       const Duration(seconds: 2),
-      () => unawaited(syncLedger(ledger!)),
+      () => unawaited(syncLedger(ledger)),
     );
   }
 
@@ -601,6 +612,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     detach();
     super.dispose();
   }
+
+  // ---- conversations and settings (14) ----
+
+  /// The `conversations` and `settings` logs, synced after the ledger in
+  /// every round (see sync/space_logs.dart).
+  final logs = <OpLog>[];
+
+  /// Runs after the logs synced and before owners are decided, so a new
+  /// owner setting counts in the same round.
+  void Function()? afterLogs;
+
+  OpLogOptions logOptions(void Function(Json file) save) =>
+      OpLogOptions(identity: identity, save: save, owner: isOwner);
 
   // ---- rounds ----
 
@@ -619,6 +643,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
       await _applyPendingMerge(ledger);
+      for (final log in logs) {
+        await log.sync(session.log(log.name));
+      }
+      afterLogs?.call();
       await _decideOwners();
       health = SyncHealth.synced;
       lastError = null;
@@ -626,6 +654,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } on HubFailure catch (failure) {
       health = failure.unreachable ? SyncHealth.offline : SyncHealth.failed;
       lastError = failure.code;
+    } on OpLogStop catch (failure) {
+      health = SyncHealth.failed;
+      lastError = failure.reason;
     } on ChainFailure catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.code;

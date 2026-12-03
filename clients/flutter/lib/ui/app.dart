@@ -164,6 +164,8 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import '../sync/settings_sync.dart';
+import '../sync/space_logs.dart';
 import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
@@ -1298,6 +1300,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        _attachSpaceLogs();
         _selectionChanges?.cancel();
         _selectionChanges = host.settings.changes.listen(
           (_) => _selectionChanged(),
@@ -1677,7 +1680,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    _attachSpaceLogs();
     if (mounted) setState(() {});
+  }
+
+  /// 14: the conversation and settings logs ride on the Space's hub link
+  /// once both the link and the conversation store are here.
+  SpaceLogs? _spaceLogs;
+  void _attachSpaceLogs() {
+    final sync = lifeHost.sync, store = agentCore?.store;
+    final current = _spaceLogs;
+    if (current != null &&
+        identical(current.sync, sync) &&
+        identical(current.store, store)) {
+      return;
+    }
+    current?.detach();
+    _spaceLogs = null;
+    if (sync == null || store == null) return;
+    _spaceLogs = SpaceLogs.attach(
+      sync,
+      store: store,
+      directory: sync.directory,
+      settings: PhoneSettingsBinding(UserNameStore.shared),
+      settingsChanges: UserNameStore.shared,
+      self: SpaceLogs.thisDevice(),
+    );
   }
 
   void _avatarChanged() {
@@ -3019,6 +3047,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _spaceLogs?.detach();
+    _spaceLogs = null;
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();

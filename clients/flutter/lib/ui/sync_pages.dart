@@ -462,7 +462,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
 String deviceLabel(SpaceSync sync, String device, String language) =>
     device == sync.device
     ? _t(language, '这台设备', 'This device')
-    : '${_t(language, '设备', 'Device')} ${device.substring(0, 4).toUpperCase()}';
+    : sync.deviceNames[device] ??
+          '${_t(language, '设备', 'Device')} ${device.substring(0, 4).toUpperCase()}';
 
 /// When [member] joined, from its chain record.
 DateTime? joinedAt(MemberChain chain, String member) {

@@ -25,7 +25,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
-  // S7: 'auto' or a member's device id (the S6 `background.owner` setting, kept on this device until S6 lands here).
+  // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
 ])
 export type DesktopSpaceAction = z.infer<typeof actionSchema>
@@ -95,6 +95,8 @@ export class DesktopSpace {
   async round(): Promise<{health: string, error: string | null}> {
     const sync = this.sync
     if (sync === null) return {health: 'local', error: null}
+    // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
+    sync.ownerPreference = this.ownerPreference()
     await sync.syncLedger(this.ledger)
     if (sync.removed) {
       this.ledger.stopSync()
