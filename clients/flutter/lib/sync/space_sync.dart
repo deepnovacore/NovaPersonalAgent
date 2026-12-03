@@ -195,6 +195,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } catch (_) {}
   }
 
+  /// How many devices share [localSpace], from the stored member chain;
+  /// null for a local-only Space (Board C ④).
+  static Future<int?> memberCount(String localSpace, BindingStore store) async {
+    final raw = await store.read(_key(localSpace));
+    if (raw == null) return null;
+    try {
+      final chain = (jsonDecode(raw) as Map<String, dynamic>)['chain'] as List;
+      return MemberChain.replay(chain.cast<String>()).members.length;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// The binding of [localSpace], or null for a local-only Space.
   static Future<SpaceSync?> load(
     String localSpace, {
