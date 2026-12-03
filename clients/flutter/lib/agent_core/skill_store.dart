@@ -57,8 +57,23 @@ class SkillRejected implements Exception {
   return (meta: meta, body: text.substring(match.end).trim());
 }
 
+/// One frontmatter value, written so both readers get back exactly [value]:
+/// on one line, and wrapped in quotes when either end is a quote (this
+/// parser strips a matching pair, the desktop one a quote at each end).
+String _frontmatterValue(String value) {
+  final line = skillLine(value);
+  bool quote(String c) => c == '"' || c == "'";
+  return line.isNotEmpty && (quote(line[0]) || quote(line[line.length - 1]))
+      ? '"$line"'
+      : line;
+}
+
+/// [text] as one line: line breaks of any kind become one space.
+String skillLine(String text) =>
+    text.replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ').trim();
+
 String skillMarkdown(String name, String description, String body) =>
-    '---\nname: ${name.replaceAll('\n', ' ')}\ndescription: ${description.replaceAll('\n', ' ')}\n---\n\n$body\n';
+    '---\nname: ${_frontmatterValue(name)}\ndescription: ${_frontmatterValue(description)}\n---\n\n$body\n';
 
 /// The id a skill named [name] is listed and loaded under.
 String skillId(String name) => name
@@ -265,7 +280,8 @@ class SkillStore extends ChangeNotifier {
     }
   }
 
-  /// Reads the folders; never deletes anything.
+  /// Reads the folders; deletes nothing but skills already deleted and set
+  /// aside for undo.
   Future<void> _loadFromDisk() async {
     final root = await _root();
     var disabled = <String>{};
@@ -312,13 +328,22 @@ class SkillStore extends ChangeNotifier {
       for (final folder in await root.list().toList()) {
         if (folder is! Directory) continue;
         final id = folder.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        if (id.startsWith('.deleted-')) {
+          // A deletion whose undo window passed with the app.
+          try {
+            await folder.delete(recursive: true);
+          } catch (_) {}
+          continue;
+        }
         if (id.startsWith('.')) continue;
+        // Taken even when its SKILL.md is unreadable: the editor says so up
+        // front instead of a save failing on it.
+        onDisk.add(id);
         try {
           final parsed = parseSkillMarkdown(
             await File('${folder.path}/SKILL.md').readAsString(),
           );
           if (parsed == null || parsed.body.isEmpty) continue;
-          onDisk.add(id);
           // The folder name is the id; hand-copied folders meet the same
           // rules as saved ones.
           final name = (parsed.meta['name'] ?? '').trim();
@@ -373,7 +398,7 @@ class SkillStore extends ChangeNotifier {
       id: id,
       name: name.isEmpty ? id : name,
       description: _clipLine(
-        description.isEmpty ? firstSentence(body) : description,
+        description.isEmpty ? skillLine(firstSentence(body)) : description,
       ),
       body: body,
       custom: true,
@@ -382,7 +407,7 @@ class SkillStore extends ChangeNotifier {
 
   /// Saves a new skill at the end, or [replacing] (its id) in place when
   /// editing, or at [at] when restoring a deleted one, under its old folder
-  /// id [asId]. An empty one line is
+  /// id [asId] and switch [enabled]. A new skill starts on. An empty one line is
   /// filled from the first sentence. Throws [SkillRejected] without touching
   /// anything when it cannot.
   ///
@@ -396,16 +421,17 @@ class SkillStore extends ChangeNotifier {
     String? replacing,
     int? at,
     String? asId,
+    bool? enabled,
   }) => _serial(() async {
     if (!_loaded) await _load();
     if (!_loaded) throw StateError('skills_not_loaded');
     final problem = check(name, body, replacing: replacing, asId: asId);
     if (problem != null) throw SkillRejected(problem);
     final id = asId ?? _idFor(name, replacing);
-    name = name.trim();
+    name = skillLine(name);
     body = body.trim();
-    description = description.trim().replaceAll('\n', ' ');
-    if (description.isEmpty) description = firstSentence(body);
+    description = skillLine(description);
+    if (description.isEmpty) description = skillLine(firstSentence(body));
     description = _clipLine(description);
     final root = await _root();
     final folder = Directory('${root.path}/$id');
@@ -421,18 +447,27 @@ class SkillStore extends ChangeNotifier {
       list.insert((at ?? list.length).clamp(0, list.length), skill);
     }
     final renaming = replacing != null && replacing != id;
-    final disabled = renaming && _disabled.contains(replacing)
-        ? ({..._disabled}
-            ..remove(replacing)
-            ..add(id))
-        : _disabled;
+    final disabled = {..._disabled};
+    if (renaming && disabled.remove(replacing)) disabled.add(id);
+    if (enabled != null || replacing == null) {
+      if (enabled ?? true) {
+        disabled.remove(id);
+      } else {
+        disabled.add(id);
+      }
+    }
     final existed = await folder.exists();
     final previous = await file.exists() ? await file.readAsString() : null;
     // Never onto a skill the list does not hold (invalid or hidden one).
     if (id != replacing && previous != null) {
       throw SkillRejected(SkillProblem.duplicate);
     }
+    // Undoing a delete: the folder set aside comes back whole, in one
+    // rename (links and all), before SKILL.md is written over it.
+    final trash = Directory(_trashPath(root, id));
+    final restored = asId != null && !existed && await trash.exists();
     try {
+      if (restored) await trash.rename(folder.path);
       await folder.create(recursive: true);
       await _atomicWrite(file, skillMarkdown(name, description, body));
       // A hand-copied skill may carry more than SKILL.md; the rename takes
@@ -443,7 +478,10 @@ class SkillStore extends ChangeNotifier {
       await _writeState(list, disabled);
     } catch (_) {
       try {
-        if (previous != null) {
+        if (restored) {
+          // Set aside again as it was, so a later load clears it.
+          await folder.rename(trash.path);
+        } else if (previous != null) {
           await _atomicWrite(file, previous);
         } else {
           if (!existed) {
@@ -470,6 +508,9 @@ class SkillStore extends ChangeNotifier {
     return skill;
   });
 
+  static String _trashPath(Directory root, String id) =>
+      '${root.path}/.deleted-$id';
+
   static Future<void> _copyCompanions(Directory from, Directory to) async {
     if (!await from.exists()) return;
     await for (final entry in from.list(recursive: true, followLinks: false)) {
@@ -484,11 +525,12 @@ class SkillStore extends ChangeNotifier {
     }
   }
 
-  /// Deletes a custom skill and returns it with its place, so the caller
-  /// can undo with `save(..., at: index)`; its switch state is kept in the
-  /// state file and comes back with it. The state is committed first and
-  /// the folder removed after, so a failure of the first changes nothing.
-  Future<(Skill, int)?> remove(String id) => _serial(() async {
+  /// Deletes a custom skill and returns it with its place and switch, so the
+  /// caller can undo with `save(..., at: index, enabled: enabled)`. Its id
+  /// leaves the switched-off set: a later skill of the same name starts on.
+  /// The state is committed first and the folder removed after, so a
+  /// failure of the first changes nothing.
+  Future<(Skill, int, bool)?> remove(String id) => _serial(() async {
     if (!_loaded) await _load();
     if (!_loaded) throw StateError('skills_not_loaded');
     final index = _custom.indexWhere((s) => s.id == id);
@@ -496,10 +538,18 @@ class SkillStore extends ChangeNotifier {
     final skill = _custom[index];
     final root = await _root();
     final list = [..._custom]..removeAt(index);
-    await _writeState(list, _disabled);
+    final enabled = !_disabled.contains(id);
+    final disabled = {..._disabled}..remove(id);
+    await _writeState(list, disabled);
     _custom = List.unmodifiable(list);
+    _disabled = Set.unmodifiable(disabled);
     try {
-      await Directory('${root.path}/$id').delete(recursive: true);
+      // Set aside, not deleted: undo brings back what the folder held
+      // beside SKILL.md (references, scripts). Hidden folders are never
+      // listed; the next load clears it away.
+      final trash = Directory(_trashPath(root, id));
+      if (await trash.exists()) await trash.delete(recursive: true);
+      await Directory('${root.path}/$id').rename(trash.path);
       _onDisk = {..._onDisk}..remove(id);
     } catch (error) {
       // Stays in _onDisk so nothing is saved over it; the next load shows
@@ -507,7 +557,7 @@ class SkillStore extends ChangeNotifier {
       debugPrint('[NovaSkills] folder not removed: ${error.runtimeType}');
     }
     notifyListeners();
-    return (skill, index);
+    return (skill, index, enabled);
   });
 
   Future<void> setEnabled(String id, bool enabled) => _serial(() async {
