@@ -303,12 +303,36 @@ List<Map<String, dynamic>> importMemory(Object? data) {
 ///   that is no object is dropped (the legacy projection could not show it);
 ///   other rows keep every field. A row without a non-empty string `id` gets
 ///   `legacy:<collection>:<index>` (with a `~<n>` suffix when a row already
-///   has that id), one without an integer `version` >= 1 gets 1.
+///   has that id), one without an integer `version` >= 1 gets 1. A field
+///   readers rely on that holds the wrong type is dropped (see [_typedRow]):
+///   one odd value never costs the whole import.
 /// - `profile`: exactly `{about, version}`; a non-string `about` is "", a
 ///   `version` that is no integer >= 0 is 0; extra fields are dropped.
 /// - Other state keys, including the inner `receipts`, are dropped.
 /// - A receipt that is not `{hash: <64 hex>, result: <object>}` is dropped;
 ///   extra receipt fields are dropped.
+/// [row] without the fields of the wrong type: `title`, `note`, `status`,
+/// `success_criteria`, `importance`, `created_at`, `updated_at` must be
+/// strings; `due`, `goal_id`, `idea_id` strings or null; `sources`,
+/// `provenance_refs` lists; `news_source` an object or null.
+Map<String, dynamic> _typedRow(Map<String, dynamic> row) => {
+  for (final e in row.entries)
+    if (switch (e.key) {
+      'title' ||
+      'note' ||
+      'status' ||
+      'success_criteria' ||
+      'importance' ||
+      'created_at' ||
+      'updated_at' => e.value is String,
+      'due' || 'goal_id' || 'idea_id' => e.value == null || e.value is String,
+      'sources' || 'provenance_refs' => e.value is List,
+      'news_source' => e.value == null || e.value is Map,
+      _ => true,
+    })
+      e.key: e.value,
+};
+
 Map<String, dynamic> importLife(Object? data) {
   if (data is! Map || data['schema_version'] != 2) _bad('life_schema');
   final rawState = data['state'], rawReceipts = data['receipts'];
@@ -329,7 +353,7 @@ Map<String, dynamic> importLife(Object? data) {
     for (final (index, row) in list(key).indexed)
       if (row is Map)
         <String, dynamic>{
-          ...row.cast<String, dynamic>(),
+          ..._typedRow(row.cast<String, dynamic>()),
           if (!hasId(row)) 'id': _unique('legacy:$key:$index', used),
           if (row['version'] is! int || (row['version'] as int) < 1)
             'version': 1,

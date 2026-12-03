@@ -133,7 +133,12 @@ class Ledger extends ChangeNotifier {
   Set<String>? _names;
 
   LedgerReplayer _replayer = LedgerReplayer('');
+
+  /// The ops after the checkpoint (§7.1), as stored.
   List<Object?> _ops = [];
+
+  /// The stored checkpoint, already encoded: rewritten only by a fold.
+  String _checkpoint = '';
   _Json _local = {};
   String? _device;
   int _maxN = 0;
@@ -294,10 +299,12 @@ class Ledger extends ChangeNotifier {
     final local = {
       'imported': [for (final kind in LedgerLegacyKind.values) kind.name],
     };
-    await persistence.write(_encode(device, const [], local));
+    final checkpoint = jsonEncode(emptyCheckpoint(space));
+    await persistence.write(_encode(device, 0, checkpoint, const [], local));
     _device = device;
     _replayer = LedgerReplayer(space);
     _ops = [];
+    _checkpoint = checkpoint;
     _local = local;
     _maxN = 0;
     _damaged = false;
@@ -344,6 +351,7 @@ class Ledger extends ChangeNotifier {
     var n = _maxN;
     final List<Object?> next;
     final String encoded;
+    String? folded;
     _replayer.begin();
     // Whatever throws before the write, the replayer is back where it
     // was; nothing is visible until the write lands: undo, write,
@@ -404,12 +412,25 @@ class Ledger extends ChangeNotifier {
         throw const LedgerFailure('batch_rejected');
       }
       if (stored.isEmpty) return results;
-      // §6: a forget, delete or drop and the redacted log land in one
-      // write.
-      next = stored.any((op) => _redacting.contains(op['type']))
-          ? redact([..._ops, ...stored])
-          : [..._ops, ...stored];
-      encoded = _encode(_device!, next, _local);
+      final redacting = stored.any((op) => _redacting.contains(op['type']));
+      if (_ops.length + stored.length >= foldAt ||
+          (redacting && _checkpoint != jsonEncode(emptyCheckpoint(space)))) {
+        // §7.1: the whole log folds into the checkpoint. The state is the
+        // replay of exactly the persisted ops, and a forgotten entry or a
+        // deleted or dropped day holds no text in it. A forget, delete or
+        // drop folds unless the checkpoint is the empty one, since the text
+        // may sit in the checkpoint itself: it leaves the file in this
+        // same write (§6).
+        folded = _encodeCheckpoint();
+        next = const [];
+      } else {
+        // §6: with an empty checkpoint all text is in the ops; the forget,
+        // delete or drop and the redacted log land in one write.
+        next = redacting
+            ? redact([..._ops, ...stored], seen: _replayer.checkpointSeen)
+            : [..._ops, ...stored];
+      }
+      encoded = _encode(_device!, n, folded ?? _checkpoint, next, _local);
     } finally {
       _replayer.rollback();
     }
@@ -419,6 +440,10 @@ class Ledger extends ChangeNotifier {
       assert(again == LedgerOutcome.applied);
     }
     _replayer.commit();
+    if (folded != null) {
+      _replayer.fold();
+      _checkpoint = folded;
+    }
     _ops = next;
     _maxN = n;
     for (final (i, index) in applied.indexed) {
@@ -436,6 +461,14 @@ class Ledger extends ChangeNotifier {
 
   static const _redacting = {'entry.forget', 'diary.delete', 'diary.drop'};
 
+  /// §7.1: the current state and seen ids, encoded as a checkpoint.
+  String _encodeCheckpoint() =>
+      jsonEncode({'state': _replayer.state, 'seen': _replayer.seen});
+
+  /// §7.1: a write that would leave this many ops after the checkpoint folds
+  /// them all into it instead.
+  static const foldAt = 128;
+
   _Json? _lifeReceiptOf(Map<String, dynamic> op) {
     if (op['type'] != 'life.apply') return null;
     final request = (op['body'] as Map)['request'];
@@ -452,8 +485,23 @@ class Ledger extends ChangeNotifier {
     } else {
       next[key] = _copyJson(value);
     }
-    await persistence.write(_encode(_device!, _ops, next));
+    // A long tail (a version 1 file, say) folds here too.
+    final folded = _ops.length >= foldAt ? _encodeCheckpoint() : null;
+    await persistence.write(
+      _encode(
+        _device!,
+        _maxN,
+        folded ?? _checkpoint,
+        folded == null ? _ops : const [],
+        next,
+      ),
+    );
     _local = next;
+    if (folded != null) {
+      _replayer.fold();
+      _checkpoint = folded;
+      _ops = [];
+    }
   });
 
   void _requireWritable() {
@@ -463,26 +511,35 @@ class Ledger extends ChangeNotifier {
 
   // ---- file ----
 
+  /// §7 file, version 2. [checkpoint] is already encoded.
   String _encode(
     String device,
+    int n,
+    String checkpoint,
     List<Object?> ops,
     Map<String, dynamic> local,
-  ) => jsonEncode({
-    'schema_version': 1,
-    'space': space,
-    'device': device,
-    'ops': ops,
-    'local': local,
-  });
+  ) =>
+      '{"schema_version":2,"space":${jsonEncode(space)},'
+      '"device":${jsonEncode(device)},"n":$n,"checkpoint":$checkpoint,'
+      '"ops":${jsonEncode(ops)},"local":${jsonEncode(local)}}';
 
-  /// `cache`: written by earlier builds, ignored.
-  static const _fileKeys = {
+  /// Version 1 (phase 1); `cache` was written by early builds, ignored.
+  static const _fileKeysV1 = {
     'schema_version',
     'space',
     'device',
     'ops',
     'local',
     'cache',
+  };
+  static const _fileKeysV2 = {
+    'schema_version',
+    'space',
+    'device',
+    'n',
+    'checkpoint',
+    'ops',
+    'local',
   };
 
   /// Parses a ledger file and rebuilds the state; false when it is invalid.
@@ -493,10 +550,11 @@ class Ledger extends ChangeNotifier {
     } catch (_) {
       return false;
     }
-    if (data is! Map<String, dynamic> ||
-        !data.keys.every(_fileKeys.contains) ||
-        data['schema_version'] != 1 ||
-        data['space'] != space) {
+    if (data is! Map<String, dynamic> || data['space'] != space) return false;
+    final version = data['schema_version'];
+    final v2 = version == 2;
+    if (!(v2 ? _fileKeysV2 : _fileKeysV1).containsAll(data.keys) ||
+        (version != 1 && !v2)) {
       return false;
     }
     final device = data['device'], ops = data['ops'], local = data['local'];
@@ -506,9 +564,25 @@ class Ledger extends ChangeNotifier {
         local is! Map<String, dynamic>) {
       return false;
     }
+    // §7.1. Version 1 has none: the empty checkpoint, its ops the tail.
+    final Map<String, dynamic>? checkpoint;
+    var maxN = 0;
+    if (v2) {
+      if (!data.keys.toSet().containsAll(_fileKeysV2)) return false;
+      // §2: an integral number written as 1.0 is the integer 1.
+      final n = _integral(data['n']);
+      checkpoint = checkpointOf(space, data['checkpoint']);
+      if (checkpoint == null || n == null || n < 0) return false;
+      maxN = n;
+      final own = (checkpoint['seen'] as Map<String, dynamic>)[device];
+      if (own is List && ((own.last as List)[1] as int) > maxN) {
+        maxN = own.last[1] as int;
+      }
+    } else {
+      checkpoint = emptyCheckpoint(space);
+    }
     // The highest n this device used under either its `n` or its id, over
     // every op, valid or not, so no later op of this device collides.
-    var maxN = 0;
     for (final op in ops) {
       if (op is! Map) continue;
       final id = op['id'], n = _integral(op['n']);
@@ -520,14 +594,17 @@ class Ledger extends ChangeNotifier {
       }
       if (op['device'] == device && n != null && n > maxN) maxN = n;
     }
-    if (maxN >= maxSafeN) return false;
-    // §7 phase 1: no state cache, every open replays the whole log.
-    final replayer = LedgerReplayer(space);
+    if (maxN > maxSafeN) return false;
+    // §7.1: the checkpoint, then the ops after it. Encoded before the
+    // replayer takes it over and replays onto it.
+    final encodedCheckpoint = jsonEncode(checkpoint);
+    final replayer = LedgerReplayer.resume(checkpoint);
     for (final op in ops) {
       replayer.apply(op);
     }
     replayer.commit();
     _replayer = replayer;
+    _checkpoint = encodedCheckpoint;
     _ops = List<Object?>.of(ops);
     _local = local;
     _device = device;
@@ -708,7 +785,9 @@ class Ledger extends ChangeNotifier {
       ops = [_copyJson(op)];
       if (!readOnly) {
         try {
-          await persistence.write(_encode(device, ops, local));
+          await persistence.write(
+            _encode(device, 1, jsonEncode(emptyCheckpoint(space)), ops, local),
+          );
         } catch (_) {
           return _Opened.failed;
         }
@@ -716,6 +795,7 @@ class Ledger extends ChangeNotifier {
     }
     _device = readOnly ? null : device;
     _replayer = replayer;
+    _checkpoint = jsonEncode(emptyCheckpoint(space));
     _ops = ops;
     _local = local;
     _maxN = ops.isEmpty ? 0 : 1;

@@ -87,6 +87,10 @@ Map<String, dynamic> _todo(String title) => {
 
 Object? _plain(Object? value) => jsonDecode(jsonEncode(value));
 
+/// §7.1: the state the file holds, from its checkpoint and ops.
+Object? _diskState(_Disk disk) =>
+    replayFrom('s1', disk.json['checkpoint'], disk.json['ops'])['state'];
+
 void _sameJson(Object? actual, Object? expected, [String? reason]) => expect(
   equalJson(_plain(actual), _plain(expected)),
   isTrue,
@@ -302,9 +306,14 @@ void main() {
       'schema_version',
       'space',
       'device',
+      'n',
+      'checkpoint',
       'ops',
       'local',
     });
+    expect(file['schema_version'], 2);
+    expect(file['n'], 2);
+    _sameJson(file['checkpoint'], emptyCheckpoint('s1'));
     expect(file['device'], 'devA');
     final ops = file['ops'] as List;
     expect(ops.map((op) => op['n']), [1, 2]);
@@ -361,7 +370,7 @@ void main() {
       final disk = await written();
       final reopened = _ledger(disk);
       await reopened.open();
-      _sameJson(reopened.state, replay('s1', disk.json['ops']));
+      _sameJson(reopened.state, _diskState(disk));
       final next = await reopened.append(
         type: 'entry.put',
         by: 'user',
@@ -374,7 +383,11 @@ void main() {
       'a cache key from an earlier build is ignored and dropped on write',
       () async {
         final disk = await written();
-        final file = disk.json;
+        // A version 1 file (§7): no n, no checkpoint; it may carry `cache`.
+        final file = disk.json
+          ..remove('n')
+          ..remove('checkpoint')
+          ..['schema_version'] = 1;
         // Wrong on purpose: an open that used it would show no entries.
         file['cache'] = {
           'count': (file['ops'] as List).length,
@@ -553,7 +566,7 @@ void main() {
       expect(retry.id, 'devA:2');
       expect(retry.outcome, LedgerOutcome.applied);
       expect((ledger.life['todos'] as List).length, 2);
-      _sameJson(replay('s1', disk.json['ops']), ledger.state);
+      _sameJson(_diskState(disk), ledger.state);
 
       // The same for a forget, whose write also redacts the log.
       await ledger.append(
@@ -653,14 +666,14 @@ void main() {
     ]) {
       expect(disk.value, isNot(contains(text)), reason: text);
     }
-    // What was not forgotten survives in the import op.
+    // What was not forgotten survives (folded into the checkpoint).
     expect(RegExp('住在杭州').allMatches(disk.value!).length, 2);
     expect((ledger.forgotten).keys, contains('a' * 64));
-    _sameJson(replay('s1', disk.json['ops']), ledger.state);
+    _sameJson(_diskState(disk), ledger.state);
     await ledger.close();
     final reopened = _ledger(disk);
     await reopened.open();
-    _sameJson(reopened.state, replay('s1', disk.json['ops']));
+    _sameJson(reopened.state, _diskState(disk));
   });
 
   test('diary.delete redacts the day', () async {
@@ -702,7 +715,7 @@ void main() {
       '2026-11-20',
       '2026-11-25',
     });
-    _sameJson(replay('s1', disk.json['ops']), ledger.state);
+    _sameJson(_diskState(disk), ledger.state);
   });
 
   test(
@@ -872,6 +885,55 @@ void main() {
   });
 
   group('migration', () {
+    test('a life row with odd field types loses those fields, not the '
+        'import', () async {
+      final disk = _Disk();
+      final memory = _Source(_memoryFile);
+      final diary = _Source(_diaryFile);
+      final life = _Source(
+        jsonEncode({
+          'schema_version': 2,
+          'state': {
+            'todos': [
+              {
+                'id': 't1',
+                'version': 2,
+                'title': '买菜',
+                'note': 42,
+                'status': 'open',
+                'due': 5,
+                'goal_id': null,
+                'sources': 'x',
+                'news_source': 'x',
+                'extra': 7,
+              },
+            ],
+            'ideas': [],
+            'goals': [],
+            'profile': {'about': '', 'version': 0},
+          },
+          'receipts': {},
+        }),
+      );
+      final ledger = _ledger(
+        disk,
+        legacy: _legacyOf(memory: memory, life: life, diary: diary),
+      );
+      await ledger.open();
+      expect(ledger.available, isTrue);
+      expect(ledger.local('imported'), ['memory', 'life', 'diary']);
+      _sameJson((ledger.life['todos'] as List).single, {
+        'id': 't1',
+        'version': 2,
+        'title': '买菜',
+        'status': 'open',
+        'goal_id': null,
+        'extra': 7,
+      });
+      expect(ledger.entries, isNotEmpty);
+      expect((ledger.diary['entries'] as Map), isNotEmpty);
+    });
+
     test('memory alone, including every tombstone', () async {
       final disk = _Disk();
       final memory = _Source(_memoryFile);
@@ -1244,7 +1306,7 @@ void main() {
       await again.open();
       expect(again.available, isTrue);
       expect(disk.writes, 1);
-      _sameJson(again.state, replay('s1', disk.json['ops']));
+      _sameJson(again.state, _diskState(disk));
       final next = await again.append(
         type: 'entry.put',
         by: 'user',

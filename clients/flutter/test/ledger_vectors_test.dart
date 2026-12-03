@@ -19,7 +19,12 @@ List<String> _scenarioFiles() =>
         .listSync()
         .whereType<File>()
         .map((file) => file.uri.pathSegments.last)
-        .where((name) => name.endsWith('.json') && name != 'primitives.json')
+        .where(
+          (name) =>
+              name.endsWith('.json') &&
+              name != 'primitives.json' &&
+              name != 'checkpoint.json',
+        )
         .toList()
       ..sort();
 
@@ -553,5 +558,79 @@ void main() {
     final state = replay('s1', [op]);
     expect(state['dropped'], 0);
     expect((state['entries'] as Map).keys.toList(), ['__proto__']);
+  });
+
+  test('§7.1 checkpoint vectors', () {
+    final v = _read('checkpoint.json') as Map<String, dynamic>;
+    for (final c in (v['continue'] as List).cast<Map<String, dynamic>>()) {
+      final checkpoint = c['checkpoint'] as Map<String, dynamic>;
+      final space = (checkpoint['state'] as Map)['space'] as String;
+      final before = jsonEncode(checkpoint);
+      _same(replayFrom(space, checkpoint, c['ops']), c['expect'], c['name']);
+      expect(jsonEncode(checkpoint), before, reason: '${c['name']} untouched');
+    }
+    for (final c in (v['redact'] as List).cast<Map<String, dynamic>>()) {
+      _same(redact(c['ops'], seen: c['seen']), c['redacted_ops'], c['name']);
+    }
+    for (final c in (v['valid'] as List).cast<Map<String, dynamic>>()) {
+      expect(
+        checkpointOf(c['space'], c['checkpoint']),
+        isNotNull,
+        reason: c['name'],
+      );
+    }
+    final invalid = (v['invalid'] as List).cast<Map<String, dynamic>>();
+    for (final c in invalid) {
+      expect(
+        checkpointOf(c['space'], c['checkpoint']),
+        isNull,
+        reason: c['name'],
+      );
+    }
+    expect(invalid.length, greaterThanOrEqualTo(20));
+  });
+
+  test('§7.1 every cut of every scenario vector replays to the same '
+      'checkpoint', () {
+    var cuts = 0;
+    for (final file in _scenarioFiles()) {
+      final cases = ((_read(file) as Map)['cases'] as List)
+          .cast<Map<String, dynamic>>();
+      for (final c in cases) {
+        final space = c['space'] as String;
+        final ops = c['ops'] as List;
+        final label = '$file: ${c['name']}';
+        final whole = replayFrom(space, emptyCheckpoint(space), ops);
+        _same(whole['state'], c['state'], label);
+        for (var k = 0; k <= ops.length; k += 1) {
+          // Through JSON, as a checkpoint is stored.
+          final head = jsonDecode(
+            jsonEncode(
+              replayFrom(space, emptyCheckpoint(space), ops.sublist(0, k)),
+            ),
+          );
+          expect(checkpointOf(space, head), isNotNull, reason: '$label @$k');
+          final tail = ops.sublist(k);
+          _same(replayFrom(space, head, tail), whole, '$label @$k');
+          _same(
+            replayFrom(space, head, redact(tail, seen: head['seen'])),
+            whole,
+            '$label @$k redacted tail',
+          );
+          // The incremental replayer resumed from it agrees too.
+          final replayer = LedgerReplayer.resume(checkpointOf(space, head)!);
+          for (final op in tail) {
+            replayer.apply(op);
+          }
+          _same(
+            {'state': replayer.state, 'seen': replayer.seen},
+            whole,
+            '$label @$k replayer',
+          );
+          cuts += 1;
+        }
+      }
+    }
+    expect(cuts, greaterThan(100));
   });
 }

@@ -85,18 +85,6 @@ Object? _normalize(Object? value, int depth) {
   ];
 }
 
-/// Plain deep copy of already-valid ledger data (state may nest one level
-/// deeper than an op, so it is not re-validated).
-Object? _clone(Object? value) {
-  if (value is Map) {
-    return <String, dynamic>{
-      for (final e in value.entries) e.key as String: _clone(e.value),
-    };
-  }
-  if (value is List) return <dynamic>[for (final item in value) _clone(item)];
-  return value;
-}
-
 bool _isObject(Object? value) => value is Map<String, dynamic>;
 
 bool _keysWithin(
@@ -672,8 +660,16 @@ final Map<String, _Rule> _rules = {
         }
         return null;
       }
-      // Only the life section is copied; reduceLife mutates the copy.
-      final life = _clone(state['life']) as Json;
+      // A shallow copy: reduceLife only adds, removes or replaces rows in
+      // these lists and replaces the profile; it never mutates a row in
+      // place, so the rows themselves are shared, not copied.
+      final current = state['life'] as Json;
+      final life = <String, dynamic>{
+        ...current,
+        'todos': List<dynamic>.of(current['todos'] as List),
+        'ideas': List<dynamic>.of(current['ideas'] as List),
+        'goals': List<dynamic>.of(current['goals'] as List),
+      };
       final result = reduceLife(
         life,
         input,
@@ -838,11 +834,54 @@ final Map<String, _Rule> _rules = {
 /// [state] exactly as it was. The state never aliases an op passed in, since
 /// the envelope check normalizes into a private copy.
 class LedgerReplayer {
-  LedgerReplayer(String space) : state = emptyState(space), _seen = {};
+  LedgerReplayer(String space)
+    : state = emptyState(space),
+      _base = <String, List<List<int>>>{},
+      _seen = {};
+
+  /// §7.1: continues from [checkpoint], which must be a private copy that
+  /// [checkpointOf] accepted; the replayer takes ownership of it.
+  LedgerReplayer.resume(Json checkpoint)
+    : state = checkpoint['state'] as Json,
+      _base = {
+        for (final e in (checkpoint['seen'] as Json).entries)
+          e.key: [
+            for (final range in e.value as List)
+              [(range as List)[0] as int, range[1] as int],
+          ],
+      },
+      _seen = {};
 
   /// The live state. Owned by the replayer; it changes in place.
   final Json state;
+
+  /// Ids seen before the last [fold], as §7.1 ranges, and the ones since.
+  Map<String, List<List<int>>> _base;
   final Set<String> _seen;
+
+  /// §7.1 `seen`: every id taken so far, in canonical form (a fresh copy).
+  Json get seen => _seenWith(_base, _seen);
+
+  /// The ids of the checkpoint this replayer resumed from (or last
+  /// [fold]ed), as §7.1 ranges (a fresh copy).
+  Json get checkpointSeen => _seenWith(_base, const []);
+
+  /// Merges the ids seen so far into the ranges, so the replayer's own
+  /// bookkeeping stays small. Call outside a batch ([begin]..[commit]).
+  void fold() {
+    _base = {
+      for (final e in seen.entries)
+        e.key: [
+          for (final range in e.value as List)
+            [(range as List)[0] as int, range[1] as int],
+        ],
+    };
+    _seen.clear();
+  }
+
+  bool _taken(Json op) =>
+      _seen.contains(op['id']) ||
+      _inRanges(_base[op['device']], op['n'] as int);
   _Tx? _last;
   String? _lastId;
 
@@ -889,7 +928,8 @@ class LedgerReplayer {
       final op = _envelope(raw);
       if (op == null) return _drop(tx, 'envelope');
       final id = op['id'] as String;
-      if (!_seen.add(id)) return LedgerOutcome.skipped;
+      if (_taken(op)) return LedgerOutcome.skipped;
+      _seen.add(id);
       _lastId = id;
       final rule = _rules[op['type']];
       if (rule == null) return LedgerOutcome.skipped;
@@ -924,7 +964,9 @@ class LedgerReplayer {
 
   LedgerOutcome _drop(_Tx tx, String reason) {
     lastReason = reason;
-    tx.set(state, 'dropped', (state['dropped'] as int) + 1);
+    // §4: the count stops at 2^53-1, so the state stays in the §2 domain.
+    final dropped = state['dropped'] as int;
+    tx.set(state, 'dropped', dropped < maxSafe ? dropped + 1 : dropped);
     return LedgerOutcome.dropped;
   }
 
@@ -957,6 +999,181 @@ Json replay(String space, Object? ops) {
   return replayer.state;
 }
 
+// ---- §7.1 checkpoints ----
+
+Json emptyCheckpoint(String space) => {
+  'state': emptyState(space),
+  'seen': <String, dynamic>{},
+};
+
+/// §7.1: continues from [checkpoint] with [ops] in the order given and
+/// returns the new checkpoint `{state, seen}`. [checkpoint] is not modified;
+/// one that [checkpointOf] refuses is treated as the empty checkpoint of
+/// [space]. Never throws.
+Json replayFrom(String space, Object? checkpoint, Object? ops) {
+  final replayer = LedgerReplayer.resume(
+    checkpointOf(space, checkpoint) ?? emptyCheckpoint(space),
+  );
+  for (final raw in ops is List ? ops : const []) {
+    replayer.apply(raw);
+  }
+  return {'state': replayer.state, 'seen': replayer.seen};
+}
+
+bool _inRanges(List<List<int>>? ranges, int n) {
+  if (ranges == null) return false;
+  var lo = 0, hi = ranges.length - 1;
+  while (lo <= hi) {
+    final mid = (lo + hi) >> 1;
+    final range = ranges[mid];
+    if (n < range[0]) {
+      hi = mid - 1;
+    } else if (n > range[1]) {
+      lo = mid + 1;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// [base] ranges plus the `device:n` [ids], in canonical §7.1 form.
+Json _seenWith(Map<String, List<List<int>>> base, Iterable<String> ids) {
+  final ranges = <String, List<List<int>>>{
+    for (final e in base.entries)
+      e.key: [
+        for (final range in e.value) [range[0], range[1]],
+      ],
+  };
+  for (final id in ids) {
+    final colon = id.lastIndexOf(':');
+    (ranges[id.substring(0, colon)] ??= []).add([
+      int.parse(id.substring(colon + 1)),
+      int.parse(id.substring(colon + 1)),
+    ]);
+  }
+  final out = <String, dynamic>{};
+  for (final e in ranges.entries) {
+    final list = e.value..sort((a, b) => a[0].compareTo(b[0]));
+    final merged = <List<int>>[];
+    for (final range in list) {
+      if (merged.isNotEmpty && range[0] <= merged.last[1] + 1) {
+        if (range[1] > merged.last[1]) merged.last[1] = range[1];
+      } else {
+        merged.add([range[0], range[1]]);
+      }
+    }
+    out[e.key] = merged;
+  }
+  return out;
+}
+
+bool _isSeen(Object? value) {
+  if (!_isObject(value)) return false;
+  for (final e in (value as Json).entries) {
+    final ranges = e.value;
+    if (!_device.hasMatch(e.key) || ranges is! List || ranges.isEmpty) {
+      return false;
+    }
+    var previous = -1;
+    for (final range in ranges) {
+      if (range is! List || range.length != 2) return false;
+      final a = range[0], b = range[1];
+      if (!isSafeInt(a) || !isSafeInt(b)) return false;
+      if ((a as int) < 1 || (b as int) < a || a <= previous + 1) return false;
+      previous = b;
+    }
+  }
+  return true;
+}
+
+/// §7.1: a normalized private copy of [value] when it is a valid checkpoint
+/// for [space], else null. Never throws.
+Json? checkpointOf(String space, Object? value) {
+  try {
+    if (value is! Map) return null;
+    final Json checkpoint;
+    try {
+      // The state is level 1 and may nest one level deeper than an op.
+      checkpoint = <String, dynamic>{
+        for (final e in value.entries) e.key as String: _normalize(e.value, 0),
+      };
+    } on _Invalid {
+      return null;
+    }
+    if (!_keysWithin(checkpoint, ['state', 'seen'])) return null;
+    final state = checkpoint['state'];
+    if (!_isObject(state) || !_isSeen(checkpoint['seen'])) return null;
+    final s = state as Json;
+    if (!_keysWithin(s, [
+      'space',
+      'entries',
+      'forgotten',
+      'receipts',
+      'life',
+      'life_receipts',
+      'diary',
+      'dropped',
+    ])) {
+      return null;
+    }
+    if (s['space'] != space) return null;
+    final dropped = s['dropped'];
+    if (dropped is! int || dropped < 0) return null;
+    final entries = s['entries'];
+    if (!_isObject(entries) ||
+        !(entries as Json).entries.every(
+          (e) =>
+              _isMemoryEntry(e.value) &&
+              (e.value as Json).containsKey('op') &&
+              e.value['id'] == e.key,
+        )) {
+      return null;
+    }
+    final forgotten = s['forgotten'];
+    if (!_isObject(forgotten) ||
+        !(forgotten as Json).entries.every(
+          (e) => _isHash(e.key) && e.value == true,
+        )) {
+      return null;
+    }
+    final receipts = s['receipts'];
+    if (!_isObject(receipts) ||
+        !(receipts as Json).entries.every(
+          (e) => e.key.isNotEmpty && _nonEmpty(e.value),
+        )) {
+      return null;
+    }
+    if (!_isLifeImport({'state': s['life'], 'receipts': s['life_receipts']})) {
+      return null;
+    }
+    final diary = s['diary'];
+    if (!_isObject(diary) ||
+        !_keysWithin(diary as Json, ['entries', 'closed'])) {
+      return null;
+    }
+    final days = diary['entries'], closed = diary['closed'];
+    if (!_isObject(days) ||
+        !(days as Json).entries.every(
+          (e) =>
+              _isDiaryEntry(e.value) &&
+              (e.value as Json).containsKey('op') &&
+              e.value['day'] == e.key,
+        )) {
+      return null;
+    }
+    if (!_isObject(closed) ||
+        !(closed as Json).entries.every(
+          (e) => isDay(e.key) && e.value == true,
+        )) {
+      return null;
+    }
+    return checkpoint;
+  } catch (_) {
+    return null;
+  }
+}
+
 List<dynamic> _redactEvidence(Object? evidence) => [
   for (final item in (evidence as List).cast<Json>())
     <String, dynamic>{...item}..remove('quote'),
@@ -980,9 +1197,9 @@ Json? _validOp(Object? raw) {
   }
 }
 
-String? _envelopeId(Object? raw) {
+Json? _envelopeOf(Object? raw) {
   try {
-    return _envelope(raw)?['id'] as String?;
+    return _envelope(raw);
   } catch (_) {
     return null;
   }
@@ -993,21 +1210,41 @@ String? _envelopeId(Object? raw) {
 /// loses its text, and an effective diary.drop blanks that day's text in the
 /// earlier op its `write` names. Invalid ops are returned untouched. Never
 /// throws; idempotent.
-List<Object?> redact(Object? ops) {
+///
+/// §7.1: with [seen], the ids of a checkpoint count as already taken.
+List<Object?> redact(Object? ops, {Object? seen}) {
   if (ops is! List) return [];
+  Object? normalized;
+  try {
+    // Integral doubles (1.0) count as integers, as everywhere (§2).
+    normalized = seen is Map ? _normalize(seen, 1) : null;
+  } catch (_) {
+    normalized = null;
+  }
+  final base = <String, List<List<int>>>{
+    if (_isSeen(normalized))
+      for (final e in (normalized as Map<String, dynamic>).entries)
+        e.key: [
+          for (final range in e.value as List)
+            [(range as List)[0] as int, range[1] as int],
+        ],
+  };
   final list = List<Object?>.of(ops);
   final valid = [for (final raw in list) _validOp(raw)];
   // A forget/delete only triggers redaction when replay would apply it: its id
   // must not have been taken by an earlier envelope-valid op (§3 step 2).
-  final seen = <String>{};
+  final taken = <String>{};
   final triggers = <bool>[];
   for (var i = 0; i < list.length; i += 1) {
-    final id = _envelopeId(list[i]);
-    if (id == null) {
+    final envelope = _envelopeOf(list[i]);
+    if (envelope == null) {
       triggers.add(false);
       continue;
     }
-    final first = seen.add(id);
+    // §7.1: an id the checkpoint has seen is not a first occurrence either.
+    final first =
+        !_inRanges(base[envelope['device']], envelope['n'] as int) &&
+        taken.add(envelope['id'] as String);
     final type = valid[i]?['type'];
     triggers.add(
       first &&

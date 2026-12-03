@@ -438,24 +438,124 @@ const RULES: Record<string, Rule> = {
   },
 }
 
-/** §3 + §5: fold `ops` in the order given. Never throws. */
-export function replay(space: string, ops: unknown): LedgerState {
-  let state = emptyState(space)
-  let dropped = 0
-  const seen = new Set<string>()
+// ---- §7.1 checkpoints ----
+
+/** Seen ids per device as sorted, disjoint, non-touching closed ranges of n. */
+export type Seen = Record<string, [number, number][]>
+
+export interface Checkpoint {
+  state: LedgerState
+  seen: Seen
+}
+
+export function emptyCheckpoint(space: string): Checkpoint {
+  return {state: emptyState(space), seen: {}}
+}
+
+const DEVICE = /^[A-Za-z0-9_-]{1,200}$/
+
+function inRanges(ranges: readonly (readonly [number, number])[] | undefined, n: number): boolean {
+  if (ranges === undefined) return false
+  let lo = 0
+  let hi = ranges.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const [start, end] = ranges[mid]!
+    if (n < start) hi = mid - 1
+    else if (n > end) lo = mid + 1
+    else return true
+  }
+  return false
+}
+
+function seenHas(seen: Seen, op: {device: string, n: number}): boolean {
+  return has(seen, op.device) && inRanges(seen[op.device], op.n)
+}
+
+/** `seen` plus `added` (device, n) pairs, in canonical form. */
+function seenWith(seen: Seen, added: readonly {device: string, n: number}[]): Seen {
+  const byDevice = new Map<string, number[]>()
+  for (const {device, n} of added) {
+    const list = byDevice.get(device) ?? []
+    list.push(n)
+    byDevice.set(device, list)
+  }
+  const out: Seen = {}
+  for (const device of Object.keys(seen)) put(out, device, seen[device]!.map(([a, b]) => [a, b] as [number, number]))
+  for (const [device, ns] of byDevice) {
+    const ranges: [number, number][] = [...(has(out, device) ? out[device]! : []), ...ns.map(n => [n, n] as [number, number])]
+    ranges.sort((a, b) => a[0] - b[0])
+    const merged: [number, number][] = []
+    for (const [a, b] of ranges) {
+      const last = merged[merged.length - 1]
+      if (last !== undefined && a <= last[1] + 1) last[1] = Math.max(last[1], b)
+      else merged.push([a, b])
+    }
+    put(out, device, merged)
+  }
+  return out
+}
+
+function isSeen(value: Json | undefined): value is JsonObject {
+  if (!isObject(value)) return false
+  return Object.entries(value).every(([device, ranges]) => {
+    if (!DEVICE.test(device) || !Array.isArray(ranges) || ranges.length === 0) return false
+    let previous = -1
+    for (const range of ranges) {
+      if (!Array.isArray(range) || range.length !== 2) return false
+      const [a, b] = range
+      if (typeof a !== 'number' || typeof b !== 'number' || !Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return false
+      if (a < 1 || b < a || a <= previous + 1) return false
+      previous = b
+    }
+    return true
+  })
+}
+
+/** §7.1: a checkpoint read back from storage holds for `space`. */
+export function isCheckpoint(space: string, value: unknown): value is Checkpoint {
+  if (!isObject(value) || !keysWithin(value, ['state', 'seen'])) return false
+  const {state, seen} = value
+  // The state may nest one level deeper than an op.
+  if (!isObject(state) || !isJson(state, 0) || !isSeen(seen)) return false
+  if (!keysWithin(state, ['space', 'entries', 'forgotten', 'receipts', 'life', 'life_receipts', 'diary', 'dropped'])) return false
+  if (state.space !== space) return false
+  const {entries, forgotten, receipts, diary, dropped} = state
+  if (typeof dropped !== 'number' || dropped < 0) return false
+  if (!isObject(entries) || !Object.entries(entries).every(([id, entry]) =>
+    isMemoryEntry(entry) && has(entry, 'op') && entry.id === id)) return false
+  if (!isObject(forgotten) || !Object.entries(forgotten).every(([hash, flag]) => isHash(hash) && flag === true)) return false
+  if (!isObject(receipts) || !Object.entries(receipts).every(([ref, op]) => ref !== '' && nonEmpty(op))) return false
+  if (!isLifeImport({state: state.life ?? null, receipts: state.life_receipts ?? null})) return false
+  if (!isObject(diary) || !keysWithin(diary, ['entries', 'closed'])) return false
+  if (!isObject(diary.entries) || !Object.entries(diary.entries).every(([day, entry]) =>
+    isDiaryEntry(entry) && has(entry, 'op') && entry.day === day)) return false
+  return isObject(diary.closed) && Object.entries(diary.closed).every(([day, flag]) => isDay(day) && flag === true)
+}
+
+/**
+ * §7.1: continue from `checkpoint` with `ops` in the order given and return the
+ * new checkpoint. Pure: `checkpoint` is not modified. Never throws.
+ */
+export function replayFrom(checkpoint: Checkpoint, ops: unknown): Checkpoint {
+  let state = copy(checkpoint.state)
+  let dropped = state.dropped
+  const fresh = new Set<string>()
+  const added: {device: string, n: number}[] = []
   for (const raw of Array.isArray(ops) ? ops as unknown[] : []) {
     try {
       const op = envelope(raw)
       if (op === null) {
-        dropped += 1
+        dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)
         continue
       }
-      if (seen.has(op.id)) continue
-      seen.add(op.id)
+      if (fresh.has(op.id) || seenHas(checkpoint.seen, op)) continue
+      fresh.add(op.id)
+      added.push({device: op.device, n: op.n})
       const rule = has(RULES, op.type) ? RULES[op.type]! : null
       if (rule === null) continue
       if (!rule.by.includes(op.by) || !rule.body(op.body)) {
-        dropped += 1
+        dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)
         continue
       }
       const next = copy(state)
@@ -463,11 +563,16 @@ export function replay(space: string, ops: unknown): LedgerState {
       state = next
     } catch {
       // A §3 step-6 refusal (Rejected) or a value too deep to inspect: replay never throws.
-      dropped += 1
+      dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)
     }
   }
   state.dropped = dropped
-  return state
+  return {state, seen: seenWith(checkpoint.seen, added)}
+}
+
+/** §3 + §5: fold `ops` in the order given. Never throws. */
+export function replay(space: string, ops: unknown): LedgerState {
+  return replayFrom(emptyCheckpoint(space), ops).state
 }
 
 function redactEvidence(evidence: Json | undefined): Json[] {
@@ -499,25 +604,27 @@ function validOp(raw: unknown): Op | null {
  * text, and an effective diary.drop blanks that day's text in the earlier op its
  * `write` names. Invalid ops are returned untouched. Never throws; idempotent.
  */
-export function redact(ops: unknown): unknown[] {
+export function redact(ops: unknown, seen: Seen = {}): unknown[] {
   if (!Array.isArray(ops)) return []
   const list = ops as unknown[]
   const valid = list.map(validOp)
   // A forget/delete only triggers redaction when replay would apply it: its id
   // must not have been taken by an earlier envelope-valid op (§3 step 2).
-  const seen = new Set<string>()
+  const taken = new Set<string>()
   const triggers = list.map((raw, index) => {
-    let id: string | null = null
+    let op: Op | null = null
     try {
-      id = envelope(raw)?.id ?? null
+      op = envelope(raw)
     } catch {
-      id = null
+      op = null
     }
-    if (id === null) return false
-    const first = !seen.has(id)
-    seen.add(id)
-    const op = valid[index] ?? null
-    return first && op !== null && (op.type === 'entry.forget' || op.type === 'diary.delete' || op.type === 'diary.drop')
+    if (op === null) return false
+    const id = op.id
+    // §7.1: an id the checkpoint has seen is not a first occurrence either.
+    const first = !taken.has(id) && !seenHas(seen, op)
+    taken.add(id)
+    const type = valid[index]?.type
+    return first && (type === 'entry.forget' || type === 'diary.delete' || type === 'diary.drop')
   })
   const forgotten = new Set<string>()
   const closed = new Set<string>()

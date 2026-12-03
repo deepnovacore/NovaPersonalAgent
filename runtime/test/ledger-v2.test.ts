@@ -2,11 +2,11 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readdirSync, readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
-import {canonical, emptyState, fingerprint, fold, h, isDay, isKind, isTimestamp, keyedId, lifeId, redact, replay, same, squash, textHash, type Json} from '../src/ledger-v2/index.js'
+import {canonical, emptyCheckpoint, emptyState, fingerprint, isCheckpoint, replayFrom, type Checkpoint, type Seen, fold, h, isDay, isKind, isTimestamp, keyedId, lifeId, redact, replay, same, squash, textHash, type Json} from '../src/ledger-v2/index.js'
 
 const root = resolve(import.meta.dirname, '../../../tests/fixtures/personal-agent/v1/contract/ledger')
 const read = (name: string): unknown => JSON.parse(readFileSync(resolve(root, name), 'utf8'))
-const scenarioFiles = readdirSync(root).filter(name => name.endsWith('.json') && name !== 'primitives.json').sort()
+const scenarioFiles = readdirSync(root).filter(name => name.endsWith('.json') && name !== 'primitives.json' && name !== 'checkpoint.json').sort()
 
 interface Case {name: string, space: string, ops: unknown[], state: unknown, redacted_ops?: unknown[], equivalent_ops?: unknown[]}
 interface InOut<I, O> {in: I, out: O}
@@ -159,4 +159,43 @@ test('a __proto__ key is stored as plain data', () => {
   assert.equal(state.dropped, 0)
   assert.deepEqual(Object.keys(state.entries), ['__proto__'])
   assert.equal(Object.getPrototypeOf(state.entries), Object.prototype)
+})
+
+interface CheckpointVectors {
+  continue: {name: string, checkpoint: Checkpoint, ops: unknown[], expect: Checkpoint}[]
+  redact: {name: string, seen: Seen, ops: unknown[], redacted_ops: unknown[]}[]
+  valid: {name: string, space: string, checkpoint: unknown}[]
+  invalid: {name: string, space: string, checkpoint: unknown}[]
+}
+
+test('§7.1 checkpoint vectors', () => {
+  const v = read('checkpoint.json') as CheckpointVectors
+  for (const c of v.continue) {
+    const before = JSON.stringify(c.checkpoint)
+    assert.deepEqual(replayFrom(c.checkpoint, c.ops), c.expect, c.name)
+    assert.equal(JSON.stringify(c.checkpoint), before, `${c.name} (input untouched)`)
+  }
+  for (const c of v.redact) assert.deepEqual(redact(c.ops, c.seen), c.redacted_ops, c.name)
+  for (const c of v.valid) assert.equal(isCheckpoint(c.space, c.checkpoint), true, c.name)
+  for (const c of v.invalid) assert.equal(isCheckpoint(c.space, c.checkpoint), false, c.name)
+  assert.ok(v.invalid.length >= 20)
+})
+
+test('§7.1 every cut of every scenario vector replays to the same checkpoint', () => {
+  let cuts = 0
+  for (const file of scenarioFiles) {
+    for (const c of (read(file) as {cases: Case[]}).cases) {
+      const whole = replayFrom(emptyCheckpoint(c.space), c.ops)
+      assert.deepEqual(whole.state, c.state, `${file}: ${c.name}`)
+      for (let k = 0; k <= c.ops.length; k += 1) {
+        const head = replayFrom(emptyCheckpoint(c.space), c.ops.slice(0, k))
+        assert.ok(isCheckpoint(c.space, JSON.parse(JSON.stringify(head))), `${file}: ${c.name} @${k} valid`)
+        assert.deepEqual(replayFrom(head, c.ops.slice(k)), whole, `${file}: ${c.name} @${k}`)
+        // Redacting only the tail, with the head's seen ids, replays the same.
+        assert.deepEqual(replayFrom(head, redact(c.ops.slice(k), head.seen)), whole, `${file}: ${c.name} @${k} redacted tail`)
+        cuts += 1
+      }
+    }
+  }
+  assert.ok(cuts > 100)
 })

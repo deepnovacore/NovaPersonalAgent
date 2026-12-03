@@ -333,14 +333,18 @@ Map<String, dynamic> reduceLife(
           (kind == 'goal' && p.containsKey('goal_id'))) {
         fail('invalid_field');
       }
+      // Rows are shared with the previous state (the replayer copies only
+      // the lists), so an update replaces the row instead of mutating it.
+      final next = Map<String, dynamic>.of(row);
       for (final key in p.keys) {
         if (!['op', 'kind', 'id', 'expected_version'].contains(key)) {
-          row[key] = p[key];
+          next[key] = p[key];
         }
       }
-      row['version'] = _nextVersion(row);
-      row['updated_at'] = context.at;
-      result = row;
+      next['version'] = _nextVersion(next);
+      next['updated_at'] = context.at;
+      rows[index] = next;
+      result = next;
     }
   }
   if ((state['todos'] as List<dynamic>).length > 1000 ||

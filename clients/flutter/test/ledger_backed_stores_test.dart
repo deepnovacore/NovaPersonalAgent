@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
-import 'package:nova_mobile/ledger/replay.dart' show replay;
+import 'package:nova_mobile/ledger/replay.dart' show replay, replayFrom;
 import 'package:nova_mobile/personal/life_reducer.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:nova_mobile/personal/local_life.dart';
@@ -27,9 +27,10 @@ class _Counting extends MemoryLifePersistence {
 Map<String, dynamic> _file(MemoryLifePersistence disk) =>
     jsonDecode(disk.value!) as Map<String, dynamic>;
 
-/// The state the file's ops replay to, ignoring its cache.
+/// The state the file holds: its checkpoint, then its ops (§7.1).
 Map<String, dynamic> _replayed(MemoryLifePersistence disk) =>
-    replay('local', _file(disk)['ops']);
+    replayFrom('local', _file(disk)['checkpoint'], _file(disk)['ops'])['state']
+        as Map<String, dynamic>;
 
 List<String> _types(MemoryLifePersistence disk) => [
   for (final op in _file(disk)['ops'] as List) (op as Map)['type'] as String,

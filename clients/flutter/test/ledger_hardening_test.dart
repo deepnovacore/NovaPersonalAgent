@@ -2134,15 +2134,20 @@ void _simpleImport() {
           [ObservedSave.duplicate],
         );
       }
+      // §7.1: past Ledger.foldAt ops the log folds into the checkpoint, so
+      // count by n and look at what is left after the fold.
+      final file = jsonDecode(disk.value!) as Map<String, dynamic>;
+      expect(file['n'], 201);
       final ops = opsOf(disk);
-      expect(ops, hasLength(201));
-      expect(ops.where((op) => op['type'] == 'entry.put'), isEmpty);
-      expect(ops.first['body']['puts'], hasLength(1));
-      for (final op in ops.skip(1)) {
+      expect(ops, hasLength(201 % Ledger.foldAt));
+      for (final op in ops) {
         expect(op['type'], 'extract.commit');
         expect(op['body']['puts'], isEmpty);
       }
-      final entry = (replay('local', ops)['entries'] as Map).values.single;
+      final state =
+          replayFrom('local', file['checkpoint'], ops)['state'] as Map;
+      expect(state['receipts'], hasLength(201));
+      final entry = (state['entries'] as Map).values.single;
       expect(entry['evidence'], hasLength(1));
       expect(entry['hashes'], hasLength(1));
       expect(store.active.single.quote, '我住在杭州');
