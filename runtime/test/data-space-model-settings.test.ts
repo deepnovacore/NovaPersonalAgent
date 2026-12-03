@@ -4,8 +4,7 @@ import {chmod, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile} from '
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {loadSettings} from '../src/config/config.js'
-import {HostSecretStore, overlaySpaceSecrets} from '../src/space-host/host-admin.js'
-import {HostModelRoutesStore, hostModelRoutesPath, modelRoutesPatchSchema, overlaySpaceModelRoutes, readHostModelRoutes, seedHostModelRoutes, subscribeHostModelRoutesChanges} from '../src/space-host/model-settings.js'
+import {HostModelRoutesStore, hostModelRoutesPath, modelRoutesPatchSchema, overlaySpaceModelRoutes, readHostModelRoutes, seedHostModelRoutes, subscribeHostModelRoutesChanges} from '../src/data-space/model-settings.js'
 
 const route = {provider: 'deepseek' as const, model: 'deepseek-chat'}
 async function fixture() {
@@ -73,17 +72,14 @@ test('sparse/null patches, serialized CAS, durable replay after intervening edit
 test('operator routes win and lock writes; stored routes and keys become actual runtime settings after restart', async () => {
   const f = await fixture()
   try {
-    const secrets = new HostSecretStore(f.path + '.secrets.json')
-    await secrets.open()
-    const store = new HostModelRoutesStore(f.path, {}, {credentialConfigured: name => !!secrets.value(name)?.trim()})
-    assert.equal(store.view().providers.find(provider => provider.id === 'deepseek')!.usable, false)
-    await assert.rejects(store.configure({expected_version: 0, routes: {conversationText: route}}, 'before-key'), /model_provider_unconfigured/)
-    assert.equal(store.view().version, 0)
-    assert.equal(store.view().providers.find(provider => provider.id === 'deepseek')!.usable, false)
-    await secrets.put('DEEPSEEK_API_KEY', 'new-private-value')
+    const keyless = new HostModelRoutesStore(f.path, {})
+    assert.equal(keyless.view().providers.find(provider => provider.id === 'deepseek')!.usable, false)
+    await assert.rejects(keyless.configure({expected_version: 0, routes: {conversationText: route}}, 'before-key'), /model_provider_unconfigured/)
+    assert.equal(keyless.view().version, 0)
+    const store = new HostModelRoutesStore(f.path, {DEEPSEEK_API_KEY: 'new-private-value'})
     assert.equal(store.view().providers.find(provider => provider.id === 'deepseek')!.usable, true)
     await store.configure({expected_version: 0, routes: {conversationText: route}}, 'after-key')
-    const environment = overlaySpaceModelRoutes(overlaySpaceSecrets({}, f.path), f.path)
+    const environment = overlaySpaceModelRoutes({}, f.path)
     assert.deepEqual(loadSettings({...environment, MEMORY_CONNECTION: 'disabled'}, true).model_routes.conversationText, route)
     const explicit = {MODEL_ROUTES: JSON.stringify({fast: route})}
     assert.equal(overlaySpaceModelRoutes(explicit, f.path), explicit)

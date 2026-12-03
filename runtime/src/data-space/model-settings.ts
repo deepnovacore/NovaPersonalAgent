@@ -95,7 +95,7 @@ export class HostModelRoutesStore {
   readonly #appliedVersion: number
   readonly #environment: NodeJS.ProcessEnv
   #tail: Promise<unknown> = Promise.resolve()
-  constructor(readonly configPath: string, environment: NodeJS.ProcessEnv = process.env, readonly options: {credentialConfigured?: (name: string) => boolean} = {}) {
+  constructor(readonly configPath: string, environment: NodeJS.ProcessEnv = process.env) {
     this.#environment = {...environment}
     const initial: ModelFile = {v: 1, version: 0, routes: {}, applied_ops: []}
     try {this.#state = readFile(configPath) ?? initial} catch (error) {
@@ -109,7 +109,7 @@ export class HostModelRoutesStore {
   #providers() {
     return MODEL_CATALOG_PROVIDERS.map(provider => {
       const metadata = MODEL_ROUTE_PROVIDER_METADATA[provider.id]
-      const configured = !!this.#environment[metadata.keyName]?.trim() || this.options.credentialConfigured?.(metadata.keyName) === true
+      const configured = !!this.#environment[metadata.keyName]?.trim()
       const endpoint = provider.id === 'self-hosted' ? endpointConfigured(this.#environment.SELF_HOSTED_LLM_BASE_URL)
         : provider.id === 'openai-compatible' ? endpointConfigured(this.#environment.OPENAI_COMPATIBLE_BASE_URL) : true
       return {id: provider.id, label: provider.label, keyName: metadata.keyName, keyOptional: metadata.keyOptional, configured, usable: endpoint && (configured || metadata.keyOptional)}

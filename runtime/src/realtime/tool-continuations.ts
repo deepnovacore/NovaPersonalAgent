@@ -1,5 +1,5 @@
 import {memoryRememberSummary} from '../personal-agent/conversation-tool-bridge.js'
-import type {SpaceMobilePort} from '../space-host/mobile-tools.js'
+import type {SpaceMobilePort} from '../core/mobile-tools.js'
 import {scheduledToolResult} from '../personal-agent/scheduled-tool-runtime.js'
 import type {ScheduleAgentController} from '../personal-agent/schedule-agent.js'
 import type {TaskToolHost} from '../core/task-tools.js'

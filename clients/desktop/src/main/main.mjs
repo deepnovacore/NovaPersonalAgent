@@ -28,8 +28,6 @@ import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
-import {createSpaceCreateHandler} from './space-create.mjs'
-import {createTailscaleRelay} from './tailscale-relay.mjs'
 import {createLocalModelService} from './local-models/service.mjs'
 import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
@@ -195,11 +193,9 @@ const packageRoot = resolve(here, '../..')
 const developmentEnvFile = resolve(packageRoot, '../../.env')
 const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
-// Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
 const loadModelRuntime = () => import('@nova-personal-agent/runtime')
 const githubAuth = createGitHubAuth()
-const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
-const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
+const loadDataSpaceRuntime = () => import('@nova-personal-agent/runtime/data-space')
 // Preserve paths and launch flags already normalized by the source launcher.
 for (const name of Object.values(SECRET_ENV_MAP)) {
   if (developmentEnv[name] !== undefined) process.env[name] = developmentEnv[name]
@@ -449,7 +445,7 @@ function managedWorkspacesView() {
 }
 
 function configuredSpaceModelsPath() {
-  return process.env.NOVA_SPACE_HOST_CONFIG || currentSettings?.spaceHostConfigPath || null
+  return process.env.NOVA_SPACE_HOST_CONFIG || null
 }
 
 function projectSpaceModels(value) {
@@ -468,7 +464,7 @@ async function refreshSpaceModels({seed = false, status = true} = {}) {
   const configPath = configuredSpaceModelsPath()
   if (!configPath) { spaceModelsCache = null; spaceModelsAppliedVersion = null; return }
   try {
-    const runtime = await loadSpaceHostRuntime()
+    const runtime = await loadDataSpaceRuntime()
     runtime.readHostSpaceConfig(configPath)
     const operatorRoutes = process.env.MODEL_ROUTES?.trim()
     if (seed && !operatorRoutes) await runtime.seedHostModelRoutes(configPath, currentSettings.modelRoutes)
@@ -1466,13 +1462,6 @@ const workspaceActions = createWorkspaceActions({
 
 async function launchBackend(smokeChannel, onExit) {
   await refreshSpaceModels({seed: true, status: false})
-  const spaceConfig = process.env.NOVA_SPACE_HOST_CONFIG || currentSettings?.spaceHostConfigPath
-  if (spaceConfig && spaceConfig === resolve(app.getPath('userData'), 'space', 'config.json') && existsSync(spaceConfig)) {
-    try {
-      const runtime = await loadSpaceHostRuntime()
-      await tailscaleRelay.restore(runtime.readHostSpaceConfig(spaceConfig).relay_url)
-    } catch { console.error('[desktop-diagnostic] tailscale_relay_restore_failed') }
-  }
   capabilityEditorCache = null
   let launchDocument
   try { launchDocument = readCapabilityDocument(currentSettings, process.env) }
@@ -1550,7 +1539,7 @@ async function launchBackend(smokeChannel, onExit) {
     if (!acceptance && currentSettings?.modelService === 'local') {
       // A Host Space keeps its routes in its own document; local lanes are merged over them.
       const hostRoutes = spec.env.NOVA_SPACE_HOST_CONFIG && !spec.env.MODEL_ROUTES?.trim()
-        ? await loadSpaceHostRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
+        ? await loadDataSpaceRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
         : undefined
       await configureLocalEnvironment(spec.env, currentSettings, {hostRoutes, loadRuntime: loadModelRuntime,
         // A launch that outlives the start of a quit must not load a model the quit would then wait for.
@@ -2359,7 +2348,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:personal', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('connections request rejected')
-    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
+    const allowed = ['state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('connections request rejected')
@@ -2371,12 +2360,6 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!owner) throw new Error('connections unavailable')
     const result = await owner.request(payload.method, payload.params, {timeoutMs: 180000})
     if (owner !== backendControl || generation !== settingsGeneration) throw new Error('connections changed')
-    if (payload.method === 'space.invitation' && result && !result.error) {
-      const value = JSON.stringify(result)
-      if (value.length > 8192) throw new Error('pairing payload too large')
-      const {default: QRCode} = await import('qrcode')
-      return {...result, qr_image: await QRCode.toDataURL(value, {width: 360, margin: 2})}
-    }
     return result
   })
   ipcMain.handle('nova:knowledge:action', async (event, payload) => {
@@ -2466,20 +2449,6 @@ async function startSelectedCamera(camera, smokeChannel) {
       return {ok: true}
     } catch { return {error: 'invalid_voice_preset'} }
   })
-  // The bootstrap token stays in main memory; the reply is {ok} or a closed error code.
-  // The renderer restarts the backend afterwards so NOVA_SPACE_HOST_CONFIG takes effect.
-  ipcMain.handle('nova:space:create', createSpaceCreateHandler({
-    allowed: event => !app.isQuitting && Boolean(settingsWindow) && event.sender === settingsWindow.webContents && event.senderFrame === event.sender.mainFrame,
-    directory: () => resolve(app.getPath('userData'), 'space'),
-    configured: () => Boolean(process.env.NOVA_SPACE_HOST_CONFIG) || (Boolean(currentSettings?.spaceHostConfigPath) && existsSync(currentSettings.spaceHostConfigPath)),
-    loadRuntime: loadSpaceHostRuntime,
-    existingPersonalPath: runtime => {
-      if(backendStatus.state!=='connected')throw Error('space_existing_data_unavailable')
-      return runtime.existingHostPersonalPath(computerLaunchEnvironment)
-    },
-    prepareRelay: () => tailscaleRelay.ensure(),
-    persist: configPath => accessCredentials(() => settingsWriter({spaceHostConfigPath: configPath}, undefined, {preserveSecrets: true})),
-  }))
   // Tests one key from the settings page: the typed value, or the saved one decrypted here. Replies carry a status only.
   ipcMain.handle('nova:settings:test-key', async (event, key, value) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('settings update rejected')
@@ -2514,7 +2483,7 @@ async function startSelectedCamera(camera, smokeChannel) {
     return applyDesktopSettings(payload, restart)
   })
   installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
-  installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadSpaceHostRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
+  installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadDataSpaceRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
     return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
       configureLocal:env=>configureLocalEnvironment(env,currentSettings,{loadRuntime:loadModelRuntime,engine:async({blocked})=>blocked?null:localModels().runningEndpoint(currentSettings)})},messages,signal)
@@ -2943,8 +2912,8 @@ app.on('before-quit', event => {
   // which would otherwise hold the drain for the full load timeout.
   const engine = localModelService
   const engineStop = engine && Promise.race([Promise.resolve(engine.stop()).catch(() => {}), wait(ENGINE_STOP_DEADLINE_MS).then(() => engine.killNow())])
-  const relayDrain = backendDrain.finally(() => Promise.all([tailscaleRelay.close(), engineStop]))
-  const drain = Promise.all([relayDrain, maintenanceDrain, feishuSetupOwner.release()])
+  const engineDrain = backendDrain.finally(() => engineStop)
+  const drain = Promise.all([engineDrain, maintenanceDrain, feishuSetupOwner.release()])
   const resumeQuit = () => { quitDrained = true; sourceSmokeStage('quit_resumed'); app.quit() }
   quitDrain = drain.then(resumeQuit, resumeQuit)
 })

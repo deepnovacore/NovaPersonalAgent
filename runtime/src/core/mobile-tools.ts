@@ -1,7 +1,11 @@
 import {z} from 'zod';
-import {mobileActionSchema} from './contracts.js';
-import type {HostToolSpec} from '../core/work-tools.js';
-import type {JsonValue} from '../core/events.js';
+import type {HostToolSpec} from './work-tools.js';
+import type {JsonValue} from './events.js';
+export const mobileActionSchema=z.discriminatedUnion('tool',[
+ z.object({tool:z.literal('calendar.read'),args:z.object({start:z.string().datetime(),end:z.string().datetime()}).strict()}),
+ z.object({tool:z.literal('reminder.create'),args:z.object({title:z.string().min(1).max(200),due:z.string().datetime()}).strict()}),
+ z.object({tool:z.literal('camera.capture'),args:z.object({prompt:z.string().max(500)}).strict()}),
+]);
 export const spaceMobileArguments=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('list')}).strict(),
  z.object({operation:z.literal('action'),device:z.string().min(1).max(128),action:mobileActionSchema}).strict(),

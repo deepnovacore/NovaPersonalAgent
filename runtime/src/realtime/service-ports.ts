@@ -1,4 +1,4 @@
-import type {SpaceMobilePort} from '../space-host/mobile-tools.js'
+import type {SpaceMobilePort} from '../core/mobile-tools.js'
 import type {RealtimeCapabilities} from './capabilities.js'
 import type {ToolAcceptance,ToolCallReady} from './bridge.js'
 import type {ScheduleAgentController} from '../personal-agent/schedule-agent.js'

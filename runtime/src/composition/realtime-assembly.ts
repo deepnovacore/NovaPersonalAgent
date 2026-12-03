@@ -4,7 +4,8 @@ import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
 export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerifierConsumer} from '../memory/consumer.js'
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
-import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
+import {readHostSpaceConfig} from '../data-space/config.js'
+import {HostModelRoutesStore} from '../data-space/model-settings.js'
 import type {UsageContext} from '../usage/context.js'
 import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
@@ -580,7 +581,7 @@ export class RealtimeAssembly {
         this.#acceptProjectContext(context)
       }
       await this.core.start()
-      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceHost(await loadSpaceHostController(this.personalAgent,memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
     } catch (error) {
       if (this.#state === 'starting') {
@@ -1187,7 +1188,6 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       },
     }}),
     idFactory,
-    spaceMobile:{invoke:(args,context)=>{const host=options.sharedPersonal?.host??assemblyHolder.current?.personalAgent;if(!host)throw Error('personal_store_not_ready');return host.invokeSpaceMobile(args,context)}},
     ...(options.scheduleHost?{scheduleHost:options.scheduleHost}:{}),
     ...(options.scopedTool?{scopedTool:options.scopedTool}:{}),
     ...(options.validateScopedContext?{validateScopedContext:options.validateScopedContext}:{}),

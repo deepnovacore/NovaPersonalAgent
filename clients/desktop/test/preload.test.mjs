@@ -85,7 +85,7 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
   const { exposed, ipcRenderer, invokes } = await loadPreload()
 
   assert.deepEqual(Object.keys(exposed.settings).sort(), [
-    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'spaceCreate', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
+    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
   ])
   assert.ok(Object.isFrozen(exposed.settings))
 
@@ -99,7 +99,6 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
   await exposed.settings.clearAllManagedWorkspaces()
   await exposed.settings.knowledgeAction({action: 'status'})
   await exposed.settings.nativeVoiceCapabilities('personaplex')
-  await exposed.settings.spaceCreate({relayUrl: 'https://relay.example', bootstrapToken: 'x'})
   await exposed.settings.testKey('dashscopeApiKey', '')
   assert.deepEqual(invokes, [
     { channel: 'nova:settings:get', payload: undefined },
@@ -112,7 +111,6 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
     { channel: 'nova:workspaces:clear-all', payload: undefined },
     { channel: 'nova:knowledge:action', payload: {action: 'status'} },
     { channel: 'nova:settings:native-voice', payload: 'personaplex' },
-    { channel: 'nova:space:create', payload: {relayUrl: 'https://relay.example', bootstrapToken: 'x'} },
     { channel: 'nova:settings:test-key', payload: 'dashscopeApiKey' },
   ])
 

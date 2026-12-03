@@ -23,14 +23,13 @@
       "types": "./dist/src/usage/index.d.ts",
       "default": "./dist/src/usage/index.js"
     },
-    "./space-host": {
-      "types": "./dist/src/space-host/config.d.ts",
-      "default": "./dist/src/space-host/config.js"
+    "./data-space": {
+      "types": "./dist/src/data-space/index.d.ts",
+      "default": "./dist/src/data-space/index.js"
     }
   },
   "bin": {
-    "nova-personal-agent-node": "./dist/src/cli.js",
-    "nova-space-host": "./dist/src/space-host/cli.js"
+    "nova-personal-agent-node": "./dist/src/cli.js"
   },
   "files": [
     "scripts/patch-pi-acp.mjs",

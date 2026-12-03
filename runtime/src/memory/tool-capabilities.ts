@@ -1,5 +1,5 @@
 import type {MemoryComposition, Settings} from '../config/config.js'
-import type {HostSpaceConfig} from '../space-host/config.js'
+import type {HostSpaceConfig} from '../data-space/config.js'
 import type {PersonalMemoryResource} from './personal-memory.js'
 import type {PersonalMemoryFactory} from './factory.js'
 

@@ -13,7 +13,6 @@ Object.assign(globalThis, {
 })
 const { render, fireEvent, waitFor, cleanup } = await import('@testing-library/react')
 const { ConnectorsPage } = await import('../src/renderer/react/settings/connectors.tsx')
-const { SpaceHostPanel } = await import('../src/renderer/react/settings/space-host.tsx')
 afterEach(() => cleanup())
 
 function personalState(extra: any = {}) {
@@ -372,58 +371,6 @@ test('飞书未登录与验证失败给出原因和下一步', async () => {
   const w = render(<ConnectorsPage api={unverified.api}/>)
   await waitFor(() => assert.equal(statusOf(w.container, 'feishu'), '需处理'))
   assert.match(description(w.container, 'feishu'), /网络恢复后会自动继续/)
-})
-
-test('Space 与手机面板不再包裹卡片，保留原有配对操作', async () => {
-  const calls: any[] = []
-  const api = {
-    personalCommand: async (method: string, params: any) => {
-      calls.push([method, params])
-      if (method === 'space.status')
-        return { mode: 'host', space: 'safe-space', clients: ['phone'] }
-      if (method === 'space.pairings')
-        return []
-      return {}
-    },
-  }
-  const v = render(<SpaceHostPanel api={api}/>)
-  await waitFor(() => assert.ok(v.getByRole('button', { name: '撤销 phone' })))
-  assert.ok(v.container.querySelector('.space-host-panel'))
-  assert.equal(v.container.querySelector('.im-card'), null, 'Space 页面不应再嵌套 card')
-  assert.ok(v.getByRole('button', { name: '生成一次性配对码' }))
-  assert.ok(v.getByRole('button', { name: '撤销 phone' }))
-  assert.ok(calls.some(([method]) => method === 'space.pairings'))
-})
-
-test('a relay transport failure reads as a stable, actionable message instead of raw fetch text', async () => {
- for (const failure of ['fetch failed', 'Error invoking remote method \'nova:settings:personal\': Error: fetch failed', 'relay_unreachable']) {
-  const api = {personalCommand: async (method: string) => method === 'space.status' ? {mode: 'host', space: 'safe-space', clients: []} : Promise.reject(Error(failure))}
-  const v = render(<SpaceHostPanel api={api}/>)
-  try {
-   await waitFor(() => assert.ok(v.getByText(/无法连接中继服务/u), failure))
-   assert.equal(v.container.textContent?.includes('fetch failed'), false)
-   assert.ok(v.getByRole('button', {name: '重试'}))
-  } finally { v.unmount() }
- }
-})
-
-test('retrying a pairing-code failure actually retries its request; unknown backend errors are not called network outages',async()=>{
- let invitations=0
- const api={personalCommand:async(method:string)=>{
-  if(method==='space.status')return {mode:'host',space:'test',clients:[]}
-  if(method==='space.pairings')return []
-  if(method==='space.invitation'){if(++invitations===1)throw Error('relay_unreachable');return {id:'invite'}}
- }}
- const v=render(<SpaceHostPanel api={api}/>)
- try{
-  await waitFor(()=>assert.ok(v.getByRole('button',{name:'生成一次性配对码'})))
-  fireEvent.click(v.getByRole('button',{name:'生成一次性配对码'}))
-  await waitFor(()=>assert.ok(v.getByRole('button',{name:'重试生成配对码'})))
-  fireEvent.click(v.getByRole('button',{name:'重试生成配对码'}))
-  await waitFor(()=>assert.equal(invitations,2))
- }finally{v.unmount()}
- const bad=render(<SpaceHostPanel api={{personalCommand:async()=>{throw Error('connections request rejected')}}}/>)
- try{await waitFor(()=>assert.ok(bad.getByText(/操作未完成/u)));assert.equal(bad.container.textContent?.includes('无法连接中继'),false)}finally{bad.unmount()}
 })
 
 test('GitHub 仓库最多选 20 个，选满后其余不可选', async () => {

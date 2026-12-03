@@ -1,5 +1,5 @@
 import {FULL_MEMORY_TOOLS, type MemoryToolCapabilities} from '../memory/tool-capabilities.js'
-import {SPACE_MOBILE_TOOL_SPEC} from '../space-host/mobile-tools.js'
+import {SPACE_MOBILE_TOOL_SPEC} from './mobile-tools.js'
 import {explicitMemoryArguments,explicitMemoryLookup} from '../memory/explicit-memory.js'
 /**
  * Compile executor manifests into provider-safe function schemas.

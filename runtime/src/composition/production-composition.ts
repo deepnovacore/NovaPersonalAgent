@@ -1,4 +1,4 @@
-import {readHostSpaceConfig,scopeHostSpaceSettings} from '../space-host/config.js'
+import {readHostSpaceConfig,scopeHostSpaceSettings} from '../data-space/config.js'
 import {UsageLedger} from '../usage/ledger.js'
 import {reportUsage} from '../realtime/usage.js'
 import {homedir} from 'node:os'
@@ -30,8 +30,7 @@ import {randomUUID} from 'node:crypto'
 import {loadCapabilityRegistry} from '../config/capability-registry.js'
 import type {CodingBackendId} from '../config/coding-backends.js'
 import {prepareExternalMcp} from '../executors/mcp.js'
-import {overlaySpaceSecrets} from '../space-host/host-admin.js'
-import {overlaySpaceModelRoutes} from '../space-host/model-settings.js'
+import {overlaySpaceModelRoutes} from '../data-space/model-settings.js'
 import {loadSettings, memoryStatus, requireBlockingCredentials, requireIntegratedRealtime, withoutUncredentialedModules} from '../config/config.js'
 import {requireSelectedCascadedLlmConfig, requireSelectedCascadedRealtimeConfig} from '../config/cascaded-realtime-config.js'
 import {remoteClientMedia} from '../server/server-config.js'
@@ -73,9 +72,8 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   readonly integratedProviders?: IntegratedProviderRegistry
   readonly createServer?: (options: Parameters<NonNullable<DesktopRealtimeOptions['createServer']>>[0], media?: ClientMedia) => ReturnType<NonNullable<DesktopRealtimeOptions['createServer']>>
 }) {
-  // Credentials a Space owner stored from a phone fill only variables the operator left unset.
   const spaceModelConfigPath = operatorEnvironment.NOVA_SPACE_HOST_CONFIG ? resolve(operatorEnvironment.NOVA_SPACE_HOST_CONFIG) : undefined
-  const environment = overlaySpaceModelRoutes(overlaySpaceSecrets(operatorEnvironment, spaceModelConfigPath, onDiagnostic), spaceModelConfigPath)
+  const environment = overlaySpaceModelRoutes(operatorEnvironment, spaceModelConfigPath)
   const baseSettings = loadSettings(environment, !remote)
   const spaceConfigPath=environment.NOVA_SPACE_HOST_CONFIG?resolve(environment.NOVA_SPACE_HOST_CONFIG):undefined
   const spaceConfig=spaceConfigPath?readHostSpaceConfig(spaceConfigPath):undefined
@@ -192,7 +190,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     token,
     stop,
     ...(createServer === undefined ? {} : {createServer: options => createServer(options, media)}),
-    ...(remote ? {transportFailure: 'disconnect' as const} : {spaceVoice: true}),
+    ...(remote ? {transportFailure: 'disconnect' as const} : {}),
     telemetry,
     progressBubbles: settings.progress_bubbles,
     ...(codexResource?.projectView === null || codexResource === null
@@ -209,10 +207,9 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
       })
       const realtimeOptions: BuildProductionRealtimeAssemblyOptions = {
         ...(spaceConfigPath?{spaceHostConfigPath:spaceConfigPath}:{}),
-        // The Space owner projection must read the same environment the operator passed, not the process default.
+        // Space model routes read the same environment the operator passed, not the process default.
         spaceHostEnvironment: operatorEnvironment,
         speechEnvironment: environment,
-        includeSpaceMobile:!!spaceConfig,
         textOnly:!remote,
         nextPlaybackGeneration,
         blackboard: blackboardOptionsFromSettings(settings),
