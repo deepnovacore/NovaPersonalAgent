@@ -26,7 +26,8 @@ class VoiceCryptoError implements Exception {
 /// RFC 8785 subset: sorted object keys (UTF-16 order), arrays, strings,
 /// booleans, null and integers.
 String voiceCanonicalJson(Object? value) {
-  if (value == null || value is bool || value is String) return jsonEncode(value);
+  if (value == null || value is bool || value is String)
+    return jsonEncode(value);
   if (value is int) return value.toString();
   if (value is num) throw const VoiceCryptoError('canonical_number');
   if (value is List) return '[${value.map(voiceCanonicalJson).join(',')}]';
@@ -94,14 +95,20 @@ class VoiceEphemeral {
 
   static Future<VoiceEphemeral> generate() async {
     final pair = await crypto.X25519().newKeyPair();
-    return VoiceEphemeral._(pair, _b64url((await pair.extractPublicKey()).bytes));
+    return VoiceEphemeral._(
+      pair,
+      _b64url((await pair.extractPublicKey()).bytes),
+    );
   }
 
   /// Deterministic ephemeral for test vectors only.
   static Future<VoiceEphemeral> fromSeed(List<int> seed) async {
     if (seed.length != 32) throw const VoiceCryptoError('invalid_seed');
     final pair = await crypto.X25519().newKeyPairFromSeed(seed);
-    return VoiceEphemeral._(pair, _b64url((await pair.extractPublicKey()).bytes));
+    return VoiceEphemeral._(
+      pair,
+      _b64url((await pair.extractPublicKey()).bytes),
+    );
   }
 }
 
@@ -123,13 +130,22 @@ Future<VoiceCallKeys> voiceDeriveCallKeys({
   required String codec,
   required int frameMs,
 }) async {
-  if (contentKey.length != 32) throw const VoiceCryptoError('invalid_content_key');
-  if (startHash.length != 32) throw const VoiceCryptoError('invalid_start_hash');
-  if (frameMs < 1 || frameMs > 0xffff) throw const VoiceCryptoError('invalid_frame_ms');
-  final peerKey = crypto.SimplePublicKey(_decodePublic(peer), type: crypto.KeyPairType.x25519);
+  if (contentKey.length != 32)
+    throw const VoiceCryptoError('invalid_content_key');
+  if (startHash.length != 32)
+    throw const VoiceCryptoError('invalid_start_hash');
+  if (frameMs < 1 || frameMs > 0xffff)
+    throw const VoiceCryptoError('invalid_frame_ms');
+  final peerKey = crypto.SimplePublicKey(
+    _decodePublic(peer),
+    type: crypto.KeyPairType.x25519,
+  );
   List<int> shared;
   try {
-    shared = await (await crypto.X25519().sharedSecretKey(keyPair: own.keyPair, remotePublicKey: peerKey)).extractBytes();
+    shared = await (await crypto.X25519().sharedSecretKey(
+      keyPair: own.keyPair,
+      remotePublicKey: peerKey,
+    )).extractBytes();
   } catch (_) {
     throw const VoiceCryptoError('invalid_shared_secret');
   }
@@ -137,7 +153,8 @@ Future<VoiceCallKeys> voiceDeriveCallKeys({
   for (final byte in shared) {
     nonzero |= byte;
   }
-  if (shared.length != 32 || nonzero == 0) throw const VoiceCryptoError('invalid_shared_secret');
+  if (shared.length != 32 || nonzero == 0)
+    throw const VoiceCryptoError('invalid_shared_secret');
   final frame = Uint8List(2);
   ByteData.sublistView(frame).setUint16(0, frameMs);
   Future<Uint8List> derive(String direction) async {
@@ -152,7 +169,11 @@ Future<VoiceCallKeys> voiceDeriveCallKeys({
       voiceLp(direction),
     ]);
     final key = await crypto.Hkdf(hmac: crypto.Hmac.sha256(), outputLength: 32)
-        .deriveKey(secretKey: crypto.SecretKey(shared), nonce: contentKey, info: info);
+        .deriveKey(
+          secretKey: crypto.SecretKey(shared),
+          nonce: contentKey,
+          info: info,
+        );
     return Uint8List.fromList(await key.extractBytes());
   }
 
@@ -160,7 +181,8 @@ Future<VoiceCallKeys> voiceDeriveCallKeys({
 }
 
 Uint8List _header(int type, int seq) {
-  if (seq < 0 || seq > voiceMaxSeq) throw const VoiceCryptoError('seq_exhausted');
+  if (seq < 0 || seq > voiceMaxSeq)
+    throw const VoiceCryptoError('seq_exhausted');
   final value = Uint8List(voiceHeaderBytes);
   value[0] = 1;
   value[1] = type;
@@ -177,7 +199,8 @@ Uint8List _nonce(int seq) {
 bool _validPlaintext(int type, List<int> plaintext) {
   if (type == voiceFrameKeepalive) return plaintext.isEmpty;
   if (type == voiceFrameAudio) {
-    return plaintext.length >= voiceAudioPrefixBytes + 2 && (plaintext.length - voiceAudioPrefixBytes).isEven;
+    return plaintext.length >= voiceAudioPrefixBytes + 2 &&
+        (plaintext.length - voiceAudioPrefixBytes).isEven;
   }
   if (type == voiceFrameControl) {
     return plaintext.length >= 2 && plaintext.length <= voiceControlMaxBytes;
@@ -187,13 +210,25 @@ bool _validPlaintext(int type, List<int> plaintext) {
 
 final _aes = crypto.AesGcm.with256bits();
 
-Future<Uint8List> voiceSealFrame(List<int> key, int type, int seq, List<int> plaintext) async {
+Future<Uint8List> voiceSealFrame(
+  List<int> key,
+  int type,
+  int seq,
+  List<int> plaintext,
+) async {
   if (key.length != 32) throw const VoiceCryptoError('invalid_key');
-  if (!_validPlaintext(type, plaintext)) throw const VoiceCryptoError('invalid_plaintext');
+  if (!_validPlaintext(type, plaintext))
+    throw const VoiceCryptoError('invalid_plaintext');
   final head = _header(type, seq);
-  final box = await _aes.encrypt(plaintext, secretKey: crypto.SecretKey(key), nonce: _nonce(seq), aad: head);
+  final box = await _aes.encrypt(
+    plaintext,
+    secretKey: crypto.SecretKey(key),
+    nonce: _nonce(seq),
+    aad: head,
+  );
   final frame = _concat([head, box.cipherText, box.mac.bytes]);
-  if (frame.length > voiceMaxFrameBytes) throw const VoiceCryptoError('frame_too_large');
+  if (frame.length > voiceMaxFrameBytes)
+    throw const VoiceCryptoError('frame_too_large');
   return frame;
 }
 
@@ -208,12 +243,18 @@ class VoiceOpenedFrame {
     throw const VoiceCryptoError('invalid_length');
   }
   if (frame[0] != 1) throw const VoiceCryptoError('invalid_version');
-  if (frame[1] != voiceFrameAudio && frame[1] != voiceFrameControl && frame[1] != voiceFrameKeepalive) {
+  if (frame[1] != voiceFrameAudio &&
+      frame[1] != voiceFrameControl &&
+      frame[1] != voiceFrameKeepalive) {
     throw const VoiceCryptoError('invalid_type');
   }
-  if (frame[2] != 0 || frame[3] != 0) throw const VoiceCryptoError('invalid_flags');
-  final seq = ByteData.sublistView(Uint8List.fromList(frame.sublist(4, 12))).getUint64(0);
-  if (seq < 0 || seq > voiceMaxSeq) throw const VoiceCryptoError('seq_exhausted');
+  if (frame[2] != 0 || frame[3] != 0)
+    throw const VoiceCryptoError('invalid_flags');
+  final seq = ByteData.sublistView(
+    Uint8List.fromList(frame.sublist(4, 12)),
+  ).getUint64(0);
+  if (seq < 0 || seq > voiceMaxSeq)
+    throw const VoiceCryptoError('seq_exhausted');
   return (type: frame[1], seq: seq);
 }
 
@@ -226,12 +267,21 @@ Future<VoiceOpenedFrame> voiceOpenFrame(List<int> key, List<int> frame) async {
   );
   List<int> plaintext;
   try {
-    plaintext = await _aes.decrypt(box, secretKey: crypto.SecretKey(key), aad: frame.sublist(0, voiceHeaderBytes));
+    plaintext = await _aes.decrypt(
+      box,
+      secretKey: crypto.SecretKey(key),
+      aad: frame.sublist(0, voiceHeaderBytes),
+    );
   } catch (_) {
     throw const VoiceCryptoError('auth_failed');
   }
-  if (!_validPlaintext(header.type, plaintext)) throw const VoiceCryptoError('invalid_plaintext');
-  return VoiceOpenedFrame(header.type, header.seq, Uint8List.fromList(plaintext));
+  if (!_validPlaintext(header.type, plaintext))
+    throw const VoiceCryptoError('invalid_plaintext');
+  return VoiceOpenedFrame(
+    header.type,
+    header.seq,
+    Uint8List.fromList(plaintext),
+  );
 }
 
 /// One sender per direction: each sequence number is allocated exactly once,
@@ -253,7 +303,8 @@ class VoiceFrameSender {
 
 /// Per-direction receive state; it advances only after a frame authenticates.
 class VoiceFrameReceiver {
-  VoiceFrameReceiver(List<int> key, {this.maxConsecutiveFailures = 8}) : _key = Uint8List.fromList(key);
+  VoiceFrameReceiver(List<int> key, {this.maxConsecutiveFailures = 8})
+    : _key = Uint8List.fromList(key);
   final Uint8List _key;
   final int maxConsecutiveFailures;
   int _highest = -1, _failures = 0;
@@ -268,7 +319,8 @@ class VoiceFrameReceiver {
       if (_seen(seq)) return null;
       opened = await voiceOpenFrame(_key, frame);
     } catch (error) {
-      if (++_failures > maxConsecutiveFailures) throw const VoiceCryptoError('voice_crypto_failed');
+      if (++_failures > maxConsecutiveFailures)
+        throw const VoiceCryptoError('voice_crypto_failed');
       rethrow;
     }
     // The window may have moved while decrypting; re-check before accepting.
@@ -288,7 +340,9 @@ class VoiceFrameReceiver {
   void _accept(int seq) {
     if (seq > _highest) {
       final shift = seq - _highest;
-      _bitmap = shift >= voiceReplayWindow ? BigInt.one : ((_bitmap << shift) | BigInt.one) & _mask;
+      _bitmap = shift >= voiceReplayWindow
+          ? BigInt.one
+          : ((_bitmap << shift) | BigInt.one) & _mask;
       _highest = seq;
     } else {
       _bitmap |= BigInt.one << (_highest - seq);
@@ -299,13 +353,19 @@ class VoiceFrameReceiver {
 }
 
 class VoiceAudioPayload {
-  const VoiceAudioPayload(this.gen, this.nativeSeq, this.sampleOffset, this.pcm);
+  const VoiceAudioPayload(
+    this.gen,
+    this.nativeSeq,
+    this.sampleOffset,
+    this.pcm,
+  );
   final int gen, nativeSeq, sampleOffset;
   final Uint8List pcm;
 }
 
 Uint8List voiceEncodeAudio(VoiceAudioPayload value) {
-  if (value.gen < 0 || value.gen > 0xffff) throw const VoiceCryptoError('invalid_gen');
+  if (value.gen < 0 || value.gen > 0xffff)
+    throw const VoiceCryptoError('invalid_gen');
   final out = Uint8List(voiceAudioPrefixBytes + value.pcm.length);
   final view = ByteData.sublistView(out);
   view.setUint16(0, value.gen);
@@ -316,7 +376,8 @@ Uint8List voiceEncodeAudio(VoiceAudioPayload value) {
 }
 
 VoiceAudioPayload voiceDecodeAudio(Uint8List plaintext) {
-  if (plaintext.length < voiceAudioPrefixBytes + 2 || (plaintext.length - voiceAudioPrefixBytes).isOdd) {
+  if (plaintext.length < voiceAudioPrefixBytes + 2 ||
+      (plaintext.length - voiceAudioPrefixBytes).isOdd) {
     throw const VoiceCryptoError('invalid_plaintext');
   }
   final view = ByteData.sublistView(plaintext);

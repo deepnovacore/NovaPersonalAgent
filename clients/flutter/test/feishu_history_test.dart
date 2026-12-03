@@ -16,56 +16,95 @@ Map<String, dynamic> historical(String id, DateTime date, {int length = 20}) =>
     };
 
 void main() {
-  test('expiry during a page commit preserves resume and final checkpoint', () async {
-    var now = DateTime.utc(2026, 10, 18);
-    final disk = MemoryLifePersistence();
-    final source = SourceStore(disk, now: () => now);
-    await source.bind('fixture:person', 1);
-    await source.select('chat', DateTime.utc(1970));
-    final window = now;
-    await source.ingestPage(source.fence('chat'), [historical('old', DateTime.utc(2020))], nextPage: 'page2', windowEnd: window);
-    final scope = source.checkpoint('chat')['scope_revision'];
-    now = now.add(const Duration(days: 31));
-    await source.ingestPage(source.fence('chat'), [historical('new', DateTime.utc(2021))], nextPage: 'page3', windowEnd: window);
-    expect(source.messages('chat').map((m) => m['message_id']), ['new']);
-    expect((jsonDecode(disk.value!)['messages'] as Map).length, 1);
-    expect(source.checkpoint('chat')['page_token'], 'page3');
-    expect(source.checkpoint('chat')['window_end'], window.toIso8601String());
-    expect(source.checkpoint('chat')['scope_revision'], scope);
-    // Explicit prune must also preserve an active pagination checkpoint.
-    await source.prune();
-    final reopened = SourceStore(disk, now: () => now);
-    await reopened.open();
-    expect(reopened.checkpoint('chat')['page_token'], 'page3');
-    await reopened.ingestPage(reopened.fence('chat'), [], nextPage: null, windowEnd: window);
-    expect(reopened.checkpoint('chat')['read_through'], window.toIso8601String());
-    expect(reopened.checkpoint('chat')['from'], window.toIso8601String());
-    expect(reopened.checkpoint('chat')['scope_revision'], scope);
-    // A later explicit refresh can revisit erased historical content.
-    await reopened.prune();
-    expect(reopened.checkpoint('chat')['from'], DateTime.utc(1970).toIso8601String());
-    expect(reopened.checkpoint('chat')['read_through'], isNull);
-    expect(reopened.checkpoint('chat')['scope_revision'], scope + 1);
-  });
+  test(
+    'expiry during a page commit preserves resume and final checkpoint',
+    () async {
+      var now = DateTime.utc(2026, 10, 18);
+      final disk = MemoryLifePersistence();
+      final source = SourceStore(disk, now: () => now);
+      await source.bind('fixture:person', 1);
+      await source.select('chat', DateTime.utc(1970));
+      final window = now;
+      await source.ingestPage(
+        source.fence('chat'),
+        [historical('old', DateTime.utc(2020))],
+        nextPage: 'page2',
+        windowEnd: window,
+      );
+      final scope = source.checkpoint('chat')['scope_revision'];
+      now = now.add(const Duration(days: 31));
+      await source.ingestPage(
+        source.fence('chat'),
+        [historical('new', DateTime.utc(2021))],
+        nextPage: 'page3',
+        windowEnd: window,
+      );
+      expect(source.messages('chat').map((m) => m['message_id']), ['new']);
+      expect((jsonDecode(disk.value!)['messages'] as Map).length, 1);
+      expect(source.checkpoint('chat')['page_token'], 'page3');
+      expect(source.checkpoint('chat')['window_end'], window.toIso8601String());
+      expect(source.checkpoint('chat')['scope_revision'], scope);
+      // Explicit prune must also preserve an active pagination checkpoint.
+      await source.prune();
+      final reopened = SourceStore(disk, now: () => now);
+      await reopened.open();
+      expect(reopened.checkpoint('chat')['page_token'], 'page3');
+      await reopened.ingestPage(
+        reopened.fence('chat'),
+        [],
+        nextPage: null,
+        windowEnd: window,
+      );
+      expect(
+        reopened.checkpoint('chat')['read_through'],
+        window.toIso8601String(),
+      );
+      expect(reopened.checkpoint('chat')['from'], window.toIso8601String());
+      expect(reopened.checkpoint('chat')['scope_revision'], scope);
+      // A later explicit refresh can revisit erased historical content.
+      await reopened.prune();
+      expect(
+        reopened.checkpoint('chat')['from'],
+        DateTime.utc(1970).toIso8601String(),
+      );
+      expect(reopened.checkpoint('chat')['read_through'], isNull);
+      expect(reopened.checkpoint('chat')['scope_revision'], scope + 1);
+    },
+  );
 
-  test('oversized body records a visible skip and does not stall its page', () async {
-    final now = DateTime.utc(2026, 10, 18);
-    final source = SourceStore(MemoryLifePersistence(), now: () => now);
-    await source.bind('fixture:person', 1);
-    await source.select('chat', DateTime.utc(1970));
-    await source.ingestPage(source.fence('chat'), [
-      historical('oversized', DateTime.utc(2020), length: 16001),
-      historical('normal', DateTime.utc(2021)),
-    ], nextPage: 'page2', windowEnd: now);
-    final large = source.messages('chat').firstWhere((m) => m['message_id'] == 'oversized');
-    expect(large['text'], isNull);
-    expect(large['status'], 'too_large');
-    expect(source.statusCounts, {'too_large': 1, 'available': 1});
-    expect(source.skippedSummary, '1 条正文超过16000字');
-    expect(source.checkpoint('chat')['page_token'], 'page2');
-    await source.grantProcessing('provider', 'profile', true);
-    expect(source.readAuthorizedEvidence('provider', 'profile').map((m) => m['message_id']), ['normal']);
-  });
+  test(
+    'oversized body records a visible skip and does not stall its page',
+    () async {
+      final now = DateTime.utc(2026, 10, 18);
+      final source = SourceStore(MemoryLifePersistence(), now: () => now);
+      await source.bind('fixture:person', 1);
+      await source.select('chat', DateTime.utc(1970));
+      await source.ingestPage(
+        source.fence('chat'),
+        [
+          historical('oversized', DateTime.utc(2020), length: 16001),
+          historical('normal', DateTime.utc(2021)),
+        ],
+        nextPage: 'page2',
+        windowEnd: now,
+      );
+      final large = source
+          .messages('chat')
+          .firstWhere((m) => m['message_id'] == 'oversized');
+      expect(large['text'], isNull);
+      expect(large['status'], 'too_large');
+      expect(source.statusCounts, {'too_large': 1, 'available': 1});
+      expect(source.skippedSummary, '1 条正文超过16000字');
+      expect(source.checkpoint('chat')['page_token'], 'page2');
+      await source.grantProcessing('provider', 'profile', true);
+      expect(
+        source
+            .readAuthorizedEvidence('provider', 'profile')
+            .map((m) => m['message_id']),
+        ['normal'],
+      );
+    },
+  );
 
   test(
     'old message survives paging restart and is usable with fresh access',

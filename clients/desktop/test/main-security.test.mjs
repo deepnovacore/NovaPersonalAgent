@@ -102,6 +102,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:native-audio:terminal',
     'nova:orb-menu:show',
     'nova:orb:dormant',
+    'nova:orch:workspace-directory',
     'nova:personal:article',
     'nova:personal:build-directory',
     'nova:personal:collapsed',

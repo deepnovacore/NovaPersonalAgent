@@ -13,6 +13,7 @@ function regular(path: string): string {
 
 /** Resolve host-installed npm launchers without executing cmd.exe or accepting script-selected argv. */
 export function resolveWindowsAcpLaunch(backend: AcpBackendDefinition, configured: string|undefined, args: readonly string[], env: NodeJS.ProcessEnv): {command:string;args:readonly string[]} {
+  if(backend.id==='codex')throw new Error('Codex ACP Windows launch is not verified')
   const directories=[...(env.PATH??env.Path??'').split(';'), ...(env.APPDATA?[join(env.APPDATA,'npm')]:[])].filter(isAbsolute)
   let candidate=configured
   if(candidate===undefined){

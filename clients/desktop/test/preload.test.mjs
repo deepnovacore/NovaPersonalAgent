@@ -263,3 +263,11 @@ test('preload declares each bridge namespace exactly once', async () => {
     assert.equal(declarations.length, 1, `${namespace} is declared once`)
   }
 })
+
+test('preload exposes the workspace directory chooser through the personal bridge', async () => {
+  const {exposed, invokes} = await loadPreload()
+
+  assert.equal(typeof exposed.personal.chooseWorkspaceDirectory, 'function')
+  await exposed.personal.chooseWorkspaceDirectory()
+  assert.deepEqual(invokes, [{channel: 'nova:orch:workspace-directory', payload: undefined}])
+})

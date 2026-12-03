@@ -442,6 +442,27 @@ class ConversationStore extends ChangeNotifier {
     return true;
   });
 
+  /// Tags the newest untagged user message in [id] whose text is [text]
+  /// (see `message_tags.dart`); false when there is none yet.
+  Future<bool> setUserMessageTag(String id, String text, String tag) =>
+      _write((data) {
+        final row = (data['conversations'] as List)
+            .where((row) => row['id'] == id)
+            .firstOrNull;
+        final messages = row?['messages'];
+        if (messages is! List) return false;
+        for (final message in messages.reversed) {
+          if (message is! Map || message['role'] != 'user') continue;
+          if ((message['content'] as String? ?? '').trim() != text) {
+            return false;
+          }
+          if (message['tag'] != null) return false;
+          message['tag'] = tag;
+          return true;
+        }
+        return false;
+      });
+
   /// Keeps unsent composer text across restarts. Unknown rows are ignored.
   Future<void> saveDraft(String id, String text) => _write((data) {
     final row = (data['conversations'] as List)

@@ -64,6 +64,11 @@ final class Preferences {
   String? get themeMode => storage.getString('theme_mode');
   Future<void> saveThemeMode(String wire) => _saveString('theme_mode', wire);
 
+  /// The accent family: `auto` (follows the persona) or a tint's name.
+  String? get accentChoice => storage.getString('accent_choice');
+  Future<void> saveAccentChoice(String wire) =>
+      _saveString('accent_choice', wire);
+
   /// `small`, `medium` or `large` for the browser picture-in-picture.
   String? get pipSize => storage.getString('pip_size');
   Future<void> savePipSize(String wire) => _saveString('pip_size', wire);
@@ -84,6 +89,22 @@ final class Preferences {
   bool get composerVoice => storage.getBool('composer_voice') ?? true;
   Future<void> saveComposerVoice(bool value) async {
     await storage.setBool('composer_voice', value);
+  }
+
+  /// The call look last chosen: a manifest character id, or absent for voice.
+  String? get avatarCharacter => storage.getString('avatar_character');
+  Future<void> saveAvatarCharacter(String? id) async {
+    if (id == null) {
+      await storage.remove('avatar_character');
+    } else {
+      await _saveString('avatar_character', id);
+    }
+  }
+
+  /// The one-time avatar hint (notice and button dot) has been seen.
+  bool get avatarHintSeen => storage.getBool('avatarHintSeen') ?? false;
+  Future<void> saveAvatarHintSeen() async {
+    await storage.setBool('avatarHintSeen', true);
   }
 
   /// Old credentials and snapshots are deliberately left untouched for recovery.

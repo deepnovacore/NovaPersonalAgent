@@ -67,7 +67,10 @@ void main() {
     expect(stripStageDirections('(x + y) * z'), '(x + y) * z');
     const appendix = 'First part.\n(see Appendix A)\nSecond part.';
     expect(stripStageDirections(appendix), appendix);
-    expect(stripStageDirections('(Optional) Add a title.'), '(Optional) Add a title.');
+    expect(
+      stripStageDirections('(Optional) Add a title.'),
+      '(Optional) Add a title.',
+    );
   });
 
   test('plain English actions still go', () {

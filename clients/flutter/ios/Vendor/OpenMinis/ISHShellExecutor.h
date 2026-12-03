@@ -83,6 +83,8 @@ typedef void (^ISHShellCompletionCallback)(ISHShellExecutionResult *result);
                ownership:(uint64_t *)ownership;
 + (void)killProcessGroup:(int)pid ownership:(uint64_t)ownership;
 + (void)finalizeTimedOutPid:(int)pid ownership:(uint64_t)ownership;
+/// Kills whatever of that execution remains; YES when nothing does.
++ (BOOL)killOwnedExecution:(uint64_t)ownership;
 
 /// Execute an executable with data fed to stdin via pipe.
 /// @param executable Path to executable (e.g., "/bin/sh")

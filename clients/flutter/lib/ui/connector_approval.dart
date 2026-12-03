@@ -133,19 +133,19 @@ ConnectorApproval? connectorApproval(
           t('日历编号：${s('calendar_id')}', 'Calendar ID: ${s('calendar_id')}'),
         if (args.containsKey('start') && args.containsKey('end'))
           t(
-            '时间：${_when(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
-            'When: ${_when(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
+            '时间：${connectorWhen(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
+            'When: ${connectorWhen(args['start'], args['end'], language) ?? '${s('start')} – ${s('end')}'}',
           )
         else ...[
           if (args.containsKey('start'))
             t(
-              '开始改为：${_when(args['start'], null, language) ?? s('start')}',
-              'New start: ${_when(args['start'], null, language) ?? s('start')}',
+              '开始改为：${connectorWhen(args['start'], null, language) ?? s('start')}',
+              'New start: ${connectorWhen(args['start'], null, language) ?? s('start')}',
             ),
           if (args.containsKey('end'))
             t(
-              '结束改为：${_when(args['end'], null, language) ?? s('end')}',
-              'New end: ${_when(args['end'], null, language) ?? s('end')}',
+              '结束改为：${connectorWhen(args['end'], null, language) ?? s('end')}',
+              'New end: ${connectorWhen(args['end'], null, language) ?? s('end')}',
             ),
         ],
         if (args.containsKey('location'))
@@ -162,6 +162,51 @@ ConnectorApproval? connectorApproval(
       s('note'),
       s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
       t('日历', 'Calendar'),
+    ),
+    // Apple connectors: the time and the source come from the arguments that
+    // will run.
+    'alarms.create' => card(
+      t('设置闹钟「${s('title')}」？', 'Set the alarm “${s('title')}”?'),
+      [
+        t(
+          '时间：${connectorWhen(args['fire_date'], null, language) ?? s('fire_date')}',
+          'When: ${connectorWhen(args['fire_date'], null, language) ?? s('fire_date')}',
+        ),
+        t('静音时也会响', 'Rings even when the phone is silent'),
+      ],
+      '',
+      t('设置', 'Set'),
+      t('闹钟', 'Alarms'),
+    ),
+    'alarms.cancel' => card(
+      t('取消这个闹钟？', 'Cancel this alarm?'),
+      [t('只能取消 Nova 设置的闹钟', 'Only alarms Nova set can be cancelled')],
+      '',
+      t('取消闹钟', 'Cancel alarm'),
+      t('闹钟', 'Alarms'),
+    ),
+    'music.play' => card(
+      t('播放这首音乐？', 'Play this music?'),
+      [
+        s('item_id').startsWith('library:')
+            ? t('来源：我的资料库', 'Source: My library')
+            : t(
+                '来源：Apple Music 曲库（需要订阅）',
+                'Source: Apple Music catalogue (needs a subscription)',
+              ),
+      ],
+      '',
+      t('播放', 'Play'),
+      t('音乐', 'Music'),
+    ),
+    'maps.open' => card(
+      args['mode'] == 'directions'
+          ? t('导航到「${s('name')}」？', 'Navigate to “${s('name')}”?')
+          : t('在地图中查看「${s('name')}」？', 'Show “${s('name')}” in Maps?'),
+      [t('会离开 Nova，打开地图 App', 'Leaves Nova and opens the Maps app')],
+      '',
+      t('打开地图', 'Open Maps'),
+      t('地图', 'Maps'),
     ),
     // Runs later without the user, so the card says when, what it may
     // reach and what it may change, from the arguments that will be saved.
@@ -227,22 +272,57 @@ String _scheduleLine(Map<String, dynamic> schedule, String language) {
   return language == 'zh' ? '时间：$when' : 'When: $when';
 }
 
-/// "11月28日 15:00–16:00" in the phone's time zone, or null when unreadable.
-String? _when(Object? start, Object? end, String language) {
+/// A time for a confirm card, in the phone's time zone, or null when
+/// unreadable. Today, tomorrow and the day after read as 今天(周四)07:30 /
+/// "Tomorrow (Thu) 07:30"; later days as 12月7日(周一) 07:30; a day in
+/// another year carries the year; a time already past stays absolute
+/// (no weekday). A range on one day is "…15:00–16:00". Shared by the
+/// calendar and alarm cards; [now] is injectable for tests.
+String? connectorWhen(
+  Object? start,
+  Object? end,
+  String language, {
+  DateTime? now,
+}) {
   final from = start is String ? DateTime.tryParse(start)?.toLocal() : null;
   if (from == null) return null;
   final to = end is String ? DateTime.tryParse(end)?.toLocal() : null;
+  final current = (now ?? DateTime.now()).toLocal();
+  final zh = language == 'zh';
   String two(int value) => value.toString().padLeft(2, '0');
   String clock(DateTime d) => '${two(d.hour)}:${two(d.minute)}';
-  final day = language == 'zh'
-      ? '${from.month}月${from.day}日'
+  final weekday = zh
+      ? '周${const ['一', '二', '三', '四', '五', '六', '日'][from.weekday - 1]}'
+      : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][from.weekday -
+            1];
+  final days = DateTime.utc(
+    from.year,
+    from.month,
+    from.day,
+  ).difference(DateTime.utc(current.year, current.month, current.day)).inDays;
+  final date = zh
+      ? '${from.year == current.year ? '' : '${from.year}年'}${from.month}月${from.day}日'
       : '${from.year}-${two(from.month)}-${two(from.day)}';
-  if (to == null) return '$day ${clock(from)}';
+  final String day;
+  if (from.isBefore(current) || days < 0) {
+    day = date;
+  } else if (days <= 2) {
+    final name = zh
+        ? const ['今天', '明天', '后天'][days]
+        : const ['Today', 'Tomorrow', 'Day after tomorrow'][days];
+    day = zh ? '$name($weekday)' : '$name ($weekday)';
+  } else {
+    day = zh ? '$date($weekday)' : '$date ($weekday)';
+  }
+  final glue = days >= 0 && days <= 2 && zh && !from.isBefore(current)
+      ? ''
+      : ' ';
+  if (to == null) return '$day$glue${clock(from)}';
   final sameDay =
       to.year == from.year && to.month == from.month && to.day == from.day;
   return sameDay
-      ? '$day ${clock(from)}–${clock(to)}'
-      : '$day ${clock(from)} – ${_when(end, null, language)}';
+      ? '$day$glue${clock(from)}–${clock(to)}'
+      : '$day$glue${clock(from)} – ${connectorWhen(end, null, language, now: now)}';
 }
 
 /// The text a write will send, cut at [ConnectorApproval.clipAt] with a

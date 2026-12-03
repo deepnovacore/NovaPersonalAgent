@@ -91,3 +91,16 @@ test('Host Space creation IPC is bound to the settings main frame, a fixed userD
   {handle:(_,fn)=>envReceive=fn},{webContents:sender},createSpaceCreateHandler,resolve,{getPath:()=>userData},{env:{NOVA_SPACE_HOST_CONFIG:'/operator/config.json'}},{},()=>false,async()=>runtime,operation=>operation(),async()=>{})
  assert.deepEqual(await envReceive({sender,senderFrame:'main'},{relayUrl:'https://relay.example',bootstrapToken:token}),{ok:false,error:'space_already_created'})
 })
+
+test('workspace directory IPC accepts only the workbench window and returns just the chosen path',async()=>{
+ const source=await readFile(new URL('../src/main/main.mjs',import.meta.url),'utf8')
+ const block=source.slice(source.indexOf("  ipcMain.handle('nova:orch:workspace-directory'"),source.indexOf("  ipcMain.handle('nova:personal:directory'"))
+ const mainWindow={webContents:{}},settingsWindow={webContents:{}},dialogs=[]
+ let handler
+ new Function('ipcMain','mainWindow','dialog','t',block)({handle:(_,fn)=>{handler=fn}},mainWindow,{showOpenDialog:async(owner,options)=>{dialogs.push({owner,options});return dialogs.length>1?{canceled:true,filePaths:[]}:{canceled:false,filePaths:['/project','/other']}}},text=>'translated:'+text)
+ await assert.rejects(handler({sender:{}}),/rejected/)
+ await assert.rejects(handler({sender:settingsWindow.webContents}),/rejected/)
+ assert.equal(await handler({sender:mainWindow.webContents}),'/project')
+ assert.deepEqual(dialogs[0].options.properties,['openDirectory'])
+ assert.equal(await handler({sender:mainWindow.webContents}),null)
+})

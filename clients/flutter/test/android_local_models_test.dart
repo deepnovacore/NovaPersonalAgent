@@ -30,7 +30,12 @@ void main() {
   test('Android runs its two chat models and the speech models iOS runs', () {
     expect(
       _catalog.models.where((model) => model.runsOnAndroid).map((m) => m.id),
-      [androidLocalLlmId, androidMiniCpmLlmId, iosDefaultAsrId, iosDefaultTtsId],
+      [
+        androidLocalLlmId,
+        androidMiniCpmLlmId,
+        iosDefaultAsrId,
+        iosDefaultTtsId,
+      ],
     );
     for (final id in iosLocalLlmIds) {
       expect(_catalog.find(id)!.runsOnAndroid, isFalse, reason: id);
@@ -239,27 +244,41 @@ void main() {
       final opened = (await runtime.manager())!;
       expect(
         [for (final status in await opened.statuses()) status.id],
-        [androidLocalLlmId, androidMiniCpmLlmId, iosDefaultAsrId, iosDefaultTtsId],
+        [
+          androidLocalLlmId,
+          androidMiniCpmLlmId,
+          iosDefaultAsrId,
+          iosDefaultTtsId,
+        ],
       );
       final qwen = await opened.status(androidLocalLlmId);
-      expect(qwen.totalBytes, _catalog.find(androidLocalLlmId)!.androidDownloadBytes);
+      expect(
+        qwen.totalBytes,
+        _catalog.find(androidLocalLlmId)!.androidDownloadBytes,
+      );
       for (final id in iosLocalLlmIds) {
-        await expectLater(runtime.ensureLlm(id), _code('local_model_unsupported'));
+        await expectLater(
+          runtime.ensureLlm(id),
+          _code('local_model_unsupported'),
+        );
       }
     });
 
-    test('loads Qwen with its picture cap and MiniCPM-V with the GPU encoder', () async {
-      await runtime.manager();
-      await runtime.ensureLlm(androidLocalLlmId);
-      await runtime.ensureLlm(androidMiniCpmLlmId);
-      expect(llm.loads, [
-        (manager.modelDirectory(androidLocalLlmId), 4096),
-        (manager.modelDirectory(androidMiniCpmLlmId), 4096),
-      ]);
-      expect(llm.loadOptions, [
-        (imageMaxTokens: 256, visionGpu: false),
-        (imageMaxTokens: null, visionGpu: true),
-      ]);
-    });
+    test(
+      'loads Qwen with its picture cap and MiniCPM-V with the GPU encoder',
+      () async {
+        await runtime.manager();
+        await runtime.ensureLlm(androidLocalLlmId);
+        await runtime.ensureLlm(androidMiniCpmLlmId);
+        expect(llm.loads, [
+          (manager.modelDirectory(androidLocalLlmId), 4096),
+          (manager.modelDirectory(androidMiniCpmLlmId), 4096),
+        ]);
+        expect(llm.loadOptions, [
+          (imageMaxTokens: 256, visionGpu: false),
+          (imageMaxTokens: null, visionGpu: true),
+        ]);
+      },
+    );
   });
 }

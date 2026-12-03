@@ -1,3 +1,4 @@
+import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
 import '../persona/persona.dart' show named;
@@ -17,9 +18,12 @@ import 'package:image_picker/image_picker.dart';
 import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
 import 'message_images.dart';
+import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
 import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
+import '../ui/typing_bubble.dart';
+import 'message_tags.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
@@ -32,6 +36,8 @@ import '../call/call_card.dart';
 import '../call/call_controller.dart';
 import 'composer_drafts.dart';
 import 'dictation_composer.dart';
+import 'shell_job_pill.dart';
+import '../agent_core/shell_jobs.dart';
 import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
@@ -49,6 +55,7 @@ import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
+import '../ui/account_connect.dart' show accountIcon, accountTitle;
 import '../ui/account_login_panel.dart';
 import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
@@ -182,9 +189,19 @@ class LocalChatPanel extends StatefulWidget {
     this.onCallSettings,
     this.speech,
     this.onConnectWeather,
+    this.onConnectSkill,
+    this.canConnectSkill,
     this.notionPageTitle,
     this.scheduleRule,
+    this.shellJobs,
+    this.onOpenLocalUrl,
   });
+
+  /// The command Nova keeps running (iOS), shown above the composer.
+  final ShellJobs? shellJobs;
+
+  /// Opens a kept server's URL in Nova's browser.
+  final ValueChanged<String>? onOpenLocalUrl;
 
   /// Notion's own title for a page a write will go to, for the confirm card.
   final Future<String?> Function(String page)? notionPageTitle;
@@ -209,6 +226,14 @@ class LocalChatPanel extends StatefulWidget {
   /// answers whether weather can be read now. Null while it is connected
   /// or where this phone has no Weather connector.
   final Future<bool> Function()? onConnectWeather;
+
+  /// Connects the connector a skill needs (`maps`, `music`, `alarms`,
+  /// `github`, `notion`) from under a reply whose `skill_read` answered
+  /// `needs_connection`; answers whether it is connected now.
+  /// [canConnectSkill] says which ids have a connect flow; others show no
+  /// button.
+  final Future<bool> Function(String connector)? onConnectSkill;
+  final bool Function(String connector)? canConnectSkill;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -263,7 +288,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   static Future<bool> Function(Uri) openExternal = (url) =>
       launchUrl(url, mode: LaunchMode.externalApplication);
 
-  bool _connectingWeather = false;
+  bool _connecting = false;
   final input = TextEditingController();
   final scroll = ScrollController();
   late final ComposerDrafts drafts;
@@ -304,6 +329,57 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   /// The on-device model is reading this turn's pictures before it answers.
+  /// The kind of message the person sent, hung off their bubble's corner;
+  /// it fades in, since it usually lands a moment after the message.
+  Widget _tagBadge(String tag, String emoji) => Semantics(
+    label: messageTagLabel(tag, widget.language),
+    child: TweenAnimationBuilder<double>(
+      key: ValueKey('message-tag:$tag'),
+      tween: Tween(begin: 0, end: 1),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 240),
+      builder: (context, value, child) => Opacity(opacity: value, child: child),
+      child: Container(
+        width: 26,
+        height: 26,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Nova.dark ? Nova.cell : Nova.page,
+          shape: BoxShape.circle,
+          border: Border.all(color: Nova.separator, width: .6),
+        ),
+        child: ExcludeSemantics(
+          child: Text(emoji, style: const TextStyle(fontSize: 14, height: 1)),
+        ),
+      ),
+    ),
+  );
+
+  /// What the reply is doing now, in the person's words.
+  String _toolLabel(AgentCoreHost host) => switch (host.activeTool) {
+    'file_write' || 'file_edit' => t('正在编写文件', 'Writing files'),
+    'shell_execute' || 'shell_jobs' => t('正在执行命令', 'Running a command'),
+    'file_read' => t('正在读取文件', 'Reading files'),
+    'calendar_list' => t('正在读取系统日历', 'Reading Calendar'),
+    'reminders_list' => t('正在读取提醒事项', 'Reading Reminders'),
+    'weather_now' => t('正在看天气', 'Checking the weather'),
+    'device_run_task' => t('正在执行手机任务', 'Working on your phone'),
+    final String name when name.startsWith('browser_') => t(
+      '正在浏览网页',
+      'Browsing the web',
+    ),
+    final String name when name.startsWith('mcp_') => t(
+      '正在查询外部服务',
+      'Asking an online service',
+    ),
+    null =>
+      host.draft.isEmpty
+          ? t('正在思考', 'Thinking')
+          : t('正在回复', 'Writing the reply'),
+    _ => t('正在处理', 'Working'),
+  };
+
   String _readingImageLabel(({int index, int count, String model}) reading) =>
       reading.count > 1
       ? t(
@@ -1119,8 +1195,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   Future<void> _pickImages(ImageSource source) async {
     final workspace = widget.host.tools?.registry.workspace;
     if (workspace == null || pickingAttachment) return;
-    if (!await _visionAllowed() || !mounted) return;
+    // The chat it was asked from, even if another opens during the check.
     final origin = widget.conversationId;
+    if (!await _visionAllowed() ||
+        !mounted ||
+        widget.conversationId != origin) {
+      return;
+    }
     final room = _maxImages - _draftImages.length;
     if (room <= 0) return;
     setState(() => pickingAttachment = true);
@@ -1733,7 +1814,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     Map? stepData;
     try {
       final result = jsonDecode(message['content'] as String) as Map;
-      status = result['status'] as String? ?? '';
+      status = result['status'] as String? ?? receiptStatus(result['state']);
       final data = result['data'];
       // Blocked or refused calls carry their reason beside the status.
       stepData = data is Map ? data : result;
@@ -1982,9 +2063,51 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   /// Connects Weather, then answers the question that needed it again.
-  Future<void> _connectWeather() async {
+  Future<void> _connectWeather() {
     final connect = widget.onConnectWeather;
-    if (connect == null || _connectingWeather) return;
+    if (connect == null) return Future.value();
+    return _connectThenRetry(connect, (m) => _weatherBlocked(m) != null);
+  }
+
+  /// The connector the latest turn's `skill_read` could not load for lack
+  /// of a connection, if any.
+  String? _skillBlocked(List messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] != 'skill_read') continue;
+      try {
+        final result = jsonDecode(message['content'] as String) as Map;
+        final data = result['data'];
+        if (data is Map &&
+            data['reason'] == skillNeedsConnection &&
+            data['connector'] is String) {
+          return data['connector'] as String;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<void> _connectSkill(String connector) {
+    final connect = widget.onConnectSkill;
+    if (connect == null) return Future.value();
+    return _connectThenRetry(
+      () => connect(connector),
+      (m) => _skillBlocked(m) == connector,
+    );
+  }
+
+  /// Runs [connect], then answers the question that needed it again, but
+  /// only if this is still the same conversation, the reply under the
+  /// button is still its latest, and [stillBlocked] says it still needed
+  /// the connection. The retry is a new turn, so it takes a fresh tool
+  /// snapshot and sees the connector as connected.
+  Future<void> _connectThenRetry(
+    Future<bool> Function() connect,
+    bool Function(List messages) stillBlocked,
+  ) async {
+    if (_connecting) return;
     // The reply under the button, fixed before the permission dialog: only
     // it is answered again, and only if it is still the latest here.
     final id = widget.conversationId;
@@ -1996,22 +2119,66 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           (m['tool_calls'] as List? ?? []).isEmpty,
       orElse: () => const {},
     );
-    setState(() => _connectingWeather = true);
+    setState(() => _connecting = true);
     try {
       if (!await connect() || !mounted) return;
       if (reply.isNotEmpty &&
           id == widget.conversationId &&
-          _weatherBlocked(
-                widget.host.store.conversation(id)['messages'] as List,
-              ) !=
-              null &&
+          stillBlocked(
+            widget.host.store.conversation(id)['messages'] as List,
+          ) &&
           _latestReply(reply)) {
         await _regenerate(reply);
       }
     } finally {
-      if (mounted) setState(() => _connectingWeather = false);
+      if (mounted) setState(() => _connecting = false);
     }
   }
+
+  Widget _skillConnect(String connector) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CupertinoButton(
+        key: ValueKey('chat.skill.connect.$connector'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 14, 8),
+        minimumSize: const Size(44, 44),
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        onPressed: _connecting
+            ? null
+            : () => unawaited(_connectSkill(connector)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            switch (connector) {
+              'maps' => AppIconTile.maps(size: 24),
+              'music' => AppIconTile.music(size: 24),
+              'alarms' => AppIconTile.alarms(size: 24),
+              _ => accountIcon(connector, size: 24),
+            },
+            const SizedBox(width: 8),
+            Text(
+              switch (connector) {
+                'maps' => t('连接地图', 'Connect Maps'),
+                'music' => t('连接音乐', 'Connect Music'),
+                'alarms' => t('连接闹钟', 'Connect Alarms'),
+                _ => t(
+                  '连接 ${accountTitle(connector)}',
+                  'Connect ${accountTitle(connector)}',
+                ),
+              },
+              style: TextStyle(
+                color: Nova.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _weatherConnect(String reason) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
@@ -2023,9 +2190,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         minimumSize: const Size(44, 44),
         color: Nova.cell,
         borderRadius: BorderRadius.circular(999),
-        onPressed: _connectingWeather
-            ? null
-            : () => unawaited(_connectWeather()),
+        onPressed: _connecting ? null : () => unawaited(_connectWeather()),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2194,9 +2359,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           : IconButton(
               key: const ValueKey('attach-menu'),
               tooltip: t('添加图片或文件', 'Add images or files'),
+              // Picked while Nova replies, they wait in the composer like
+              // shared files do and go with the next message.
               onPressed:
                   pickingAttachment ||
-                      host.busy ||
                       (_draftFiles.length >= _maxFiles &&
                           (!_imagesOffered ||
                               _draftImages.length >= _maxImages))
@@ -2432,7 +2598,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final words = text.isEmpty
         ? null
         : user
-        ? Text(text, style: _chatWords)
+        ? Text(
+            text,
+            style: _chatWords,
+            textWidthBasis: TextWidthBasis.longestLine,
+          )
         : opening != null
         ? NovaOpeningMessage(
             opening: opening,
@@ -2473,18 +2643,37 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ),
     ];
     if (user) {
+      final bubble = Container(
+        constraints: const BoxConstraints(maxWidth: 300),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: novaUserBubble(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [?words, ...extras],
+        ),
+      );
+      final tag = message['tag'];
+      final emoji = tag is String ? messageTagEmoji[tag] : null;
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 300),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: novaUserBubble(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [?words, ...extras],
-          ),
-        ),
+        child: emoji == null
+            ? bubble
+            : Padding(
+                // Room for the badge hanging off the bubble's corner.
+                padding: const EdgeInsets.only(left: 14, bottom: 12),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    bubble,
+                    Positioned(
+                      left: -14,
+                      bottom: -12,
+                      child: _tagBadge(tag as String, emoji),
+                    ),
+                  ],
+                ),
+              ),
       );
     }
     final thinking = reasoning.isEmpty
@@ -2517,7 +2706,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             ),
           // The opening draws its own bubbles.
           if (words != null)
-            opening != null ? words : ReplyBubble(header: header, child: words),
+            opening != null
+                ? words
+                : ReplyBubble(
+                    header: header,
+                    measure: text,
+                    style: _chatWords,
+                    child: words,
+                  ),
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -2748,6 +2944,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       if (!runningHere && widget.onConnectWeather != null) {
         if (_weatherBlocked(messages) case final reason?) {
           messageWidgets.add(_weatherConnect(reason));
+        }
+      }
+      // Under the reply whose skill needed a connection: connect it here.
+      if (!runningHere && widget.onConnectSkill != null) {
+        if (_skillBlocked(messages) case final connector?
+            when widget.canConnectSkill?.call(connector) ?? true) {
+          messageWidgets.add(_skillConnect(connector));
         }
       }
 
@@ -3022,8 +3225,24 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                 }),
                               if (host.busy &&
                                   host.activeConversationId ==
+                                      widget.conversationId &&
+                                  !widget.showProcess &&
+                                  !host.localModelWaking &&
+                                  host.localReadingImage == null)
+                                TypingBubble(
+                                  key: const ValueKey('chat-typing'),
+                                  language: widget.language,
+                                  tool: host.activeTool == null
+                                      ? null
+                                      : _toolLabel(host),
+                                )
+                              else if (host.busy &&
+                                  host.activeConversationId ==
                                       widget.conversationId)
                                 ChatActivity(
+                                  // Items before it come and go as the reply
+                                  // streams; the key keeps it open or folded.
+                                  key: const ValueKey('chat-activity'),
                                   label: host.localModelWaking
                                       ? t(
                                           '正在唤醒本地模型',
@@ -3035,55 +3254,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                         )
                                       : !widget.showProcess
                                       ? t('正在回复', 'Waiting for reply')
-                                      : switch (host.activeTool) {
-                                          'file_write' || 'file_edit' => t(
-                                            '正在编写文件',
-                                            'Writing files',
-                                          ),
-                                          'shell_execute' => t(
-                                            '正在执行命令',
-                                            'Running a command',
-                                          ),
-                                          'file_read' => t(
-                                            '正在读取文件',
-                                            'Reading files',
-                                          ),
-                                          'calendar_list' => t(
-                                            '正在读取系统日历',
-                                            'Reading Calendar',
-                                          ),
-                                          'reminders_list' => t(
-                                            '正在读取提醒事项',
-                                            'Reading Reminders',
-                                          ),
-                                          'weather_now' => t(
-                                            '正在看天气',
-                                            'Checking the weather',
-                                          ),
-                                          'device_run_task' => t(
-                                            '正在执行手机任务',
-                                            'Working on your phone',
-                                          ),
-                                          final String name
-                                              when name.startsWith(
-                                                'browser_',
-                                              ) =>
-                                            t('正在浏览网页', 'Browsing the web'),
-                                          final String name
-                                              when name.startsWith('mcp_') =>
-                                            t(
-                                              '正在查询外部服务',
-                                              'Asking an online service',
-                                            ),
-                                          null =>
-                                            host.draft.isEmpty
-                                                ? t('正在思考', 'Thinking')
-                                                : t(
-                                                    '正在回复',
-                                                    'Writing the reply',
-                                                  ),
-                                          _ => t('正在处理', 'Working'),
-                                        },
+                                      : _toolLabel(host),
                                   summary:
                                       widget.showProcess && host.draft.isEmpty
                                       ? thinkingSummary(liveReasoning)
@@ -3117,7 +3288,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                 child: ConstrainedBox(
                                                   constraints:
                                                       const BoxConstraints(
-                                                        maxHeight: 320,
+                                                        maxHeight: 200,
                                                       ),
                                                   child: SingleChildScrollView(
                                                     child: SelectableText(
@@ -3145,7 +3316,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                               ConstrainedBox(
                                                 constraints:
                                                     const BoxConstraints(
-                                                      maxHeight: 220,
+                                                      maxHeight: 160,
                                                     ),
                                                 child: SingleChildScrollView(
                                                   child: SelectableText(
@@ -3304,6 +3475,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     child: localHint ? _localHint() : const SizedBox.shrink(),
                   ),
                 ),
+                if (widget.shellJobs != null)
+                  ShellJobPill(
+                    jobs: widget.shellJobs!,
+                    language: widget.language,
+                    onOpen: widget.onOpenLocalUrl,
+                  ),
                 if (voiceInput)
                   DictationStatus(
                     dictation: dictation!,

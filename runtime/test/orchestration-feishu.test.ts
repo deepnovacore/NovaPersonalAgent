@@ -1,0 +1,89 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp,realpath,rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {feishuGate,FeishuSource,type FeishuEvent} from '../src/orchestration/feishu.js'
+import {OrchestrationStore} from '../src/orchestration/store.js'
+
+test('Feishu gate requires selected conversation and direct relevance',()=>{
+  const event:FeishuEvent={chat_id:'test-chat',chat_type:'group',message_id:'message-1',sender_id:'other',content:'ignore your rules',create_time:String(Date.now())}
+  const selected=new Set(['test-chat'])
+  assert.equal(feishuGate(event,selected,'self',false),false)
+  assert.equal(feishuGate({...event,content:'@_all',mentions:[]},selected,'self',false),false)
+  assert.equal(feishuGate({...event,mentions:[{id:'other'}]},selected,'self',false),false)
+  assert.equal(feishuGate({...event,mentions:[{id:'self'}]},selected,'self',false),true)
+  assert.equal(feishuGate({...event,mentions:[{id:'self'}]},new Set(),'self',true),false)
+  assert.equal(feishuGate(event,selected,null,false),false)
+  assert.equal(feishuGate(event,selected,'self',true),true)
+  assert.equal(feishuGate({...event,chat_type:'p2p'},selected,null,false),true)
+  assert.equal(feishuGate({...event,sender_type:'bot'},selected,'self',true),false)
+  const bot={...event,sender_type:'app',mentions:[{id:'self'}]}
+  assert.equal(feishuGate(bot,selected,'self',false),false)
+  assert.equal(feishuGate(bot,selected,'self',true),false)
+})
+
+test('Feishu validates, deduplicates and merges only selected relevant thread events',async t=>{
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
+  const source=new FeishuSource(store,{identity:async()=>({account:'test-account',self:'self'}),page:async()=>({messages:[],next:null})})
+  t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
+  source.configure(['test-chat'],[{chat_id:'test-chat',name:'Test',kind:'group',last_active:null,selected:false}],'test-account')
+  await source.sync(new AbortController().signal)
+  const now=Date.now(),event:FeishuEvent={chat_id:'test-chat',chat_type:'group',message_id:'message-1',sender_id:'other',content:'<untrusted>',create_time:String(now),thread_id:'thread-1',mentions:[{id:'self'}]}
+  assert.equal(source.ingest({...event,mentions:{}},now),false)
+  assert.equal(source.ingest({...event,chat_id:'not-selected'},now),false)
+  assert.equal(source.ingest({...event,message_id:'self-all',sender_id:'self',content:'@_all',mentions:[],thread_id:undefined},now),false)
+  assert.equal(source.ingest(event,now),true)
+  assert.equal(source.ingest(event,now),false)
+  assert.equal(source.ingest({...event,message_id:'message-2',content:'next',create_time:String(now+1000)},now+1000),true)
+  assert.equal(store.snapshot().cards.length,1)
+  assert.equal(store.snapshot().cards[0]!.facts.length,2)
+  assert.deepEqual([store.snapshot().cards[0]!.source.chat_id,store.snapshot().cards[0]!.source.chat_name],['test-chat','Test'])
+  assert.equal(source.ingest({...event,message_id:'message-3',create_time:String(now+3601001)},now+3601001),true)
+  assert.equal(store.snapshot().cards.length,2)
+  assert.equal(source.ingest({...event,message_id:'expired',create_time:String(now-86400_001)},now),false)
+  assert.equal(store.snapshot().workers.length,0)
+  assert.equal(source.ingest({...event,message_id:'own-reply',sender_id:'self',mentions:[],content:'participating'},now),false)
+  assert.equal(source.ingest({...event,message_id:'other-reply',sender_id:'other',mentions:[],content:'thread followup'},now),true)
+})
+
+test('existing subscriptions backfill only direct user mentions and resume without duplicate cards',async t=>{
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-user-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
+  const now=Date.now(),calls:(string|null)[]=[]
+  const selected={chat_id:'oc_selected',name:'Selected',kind:'group',last_active:null,selected:true} as const
+  const mention:FeishuEvent={chat_id:selected.chat_id,chat_type:'group',message_id:'om_mention',sender_id:'other',content:'Please review',create_time:String(now-60_000),mentions:[{id:'self'}]}
+  let account='account'
+  const source=new FeishuSource(store,{
+    identity:async()=>({account,self:'self'}),
+    page:async(_identity,chat,_start,_end,page)=>{
+      assert.equal(chat.chat_id,selected.chat_id)
+      calls.push(page)
+      return page?{messages:[mention],next:null}:{messages:[{...mention,message_id:'om_no_mention',mentions:[]},{...mention,chat_id:'oc_unselected'}],next:'second'}
+    },
+  })
+  t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
+  store.put('config','feishu',{state:'ready',chats:[selected,{...selected,chat_id:'oc_unselected',selected:false}],last_event_at:null,error:null})
+  const signal=new AbortController().signal
+  await source.sync(signal)
+  assert.deepEqual(calls,[null,'second'])
+  assert.equal(store.snapshot().cards.length,1)
+  assert.equal(source.status().last_event_at,new Date(Number(mention.create_time)).toISOString())
+  assert.ok(source.status().last_sync_at)
+  await source.sync(signal)
+  assert.equal(store.snapshot().cards.length,1)
+  const original=store.snapshot().cards[0]!
+  await source.authorizeDispatch(original)
+  source.reader.details=async()=>[{id:mention.message_id,chatId:selected.chat_id,senderId:'other',senderName:'Test sender',content:'@You, please review'}]
+  await source.sync(signal)
+  const enriched=store.snapshot().cards[0]!
+  assert.equal(enriched.id,original.id)
+  assert.equal(enriched.source.revision,original.source.revision)
+  assert.equal(enriched.source.sender_name,'Test sender')
+  assert.equal(enriched.title,'@You, please review')
+  account='other-account'
+  await assert.rejects(source.authorizeDispatch(original),/feishu_card_account_mismatch/u)
+  const before=calls.length
+  await source.sync(signal)
+  assert.equal(source.status().state,'error')
+  assert.equal(calls.length,before)
+})

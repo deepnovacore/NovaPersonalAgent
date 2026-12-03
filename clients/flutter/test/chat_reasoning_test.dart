@@ -110,7 +110,9 @@ class ReplacingReasoningModel extends ModelClient {
 Future<void> _pumpPanel(WidgetTester tester, AgentCoreHost host, String id) {
   return tester.pumpWidget(
     MaterialApp(
-      home: Scaffold(body: LocalChatPanel(host: host, conversationId: id)),
+      home: Scaffold(
+        body: LocalChatPanel(host: host, conversationId: id),
+      ),
     ),
   );
 }
@@ -217,9 +219,11 @@ void main() {
     await host.send(id, 'second');
     expect(bodies, hasLength(2));
     final history = bodies[1]['messages'] as List;
-    final assistant = history.firstWhere(
-      (message) => message is Map && message['role'] == 'assistant',
-    ) as Map;
+    final assistant =
+        history.firstWhere(
+              (message) => message is Map && message['role'] == 'assistant',
+            )
+            as Map;
     expect(assistant['content'], '回答');
     expect(assistant.containsKey('reasoning_content'), false);
     expect(assistant.containsKey('reasoning'), false);
@@ -267,43 +271,48 @@ void main() {
     addTearDown(host.dispose);
     await host.send(id, 'do it');
     final messages = store.conversation(id)['messages'] as List;
-    final assistant = messages.firstWhere(
-      (message) =>
-          message is Map &&
-          message['role'] == 'assistant' &&
-          message['tool_calls'] != null,
-    ) as Map;
+    final assistant =
+        messages.firstWhere(
+              (message) =>
+                  message is Map &&
+                  message['role'] == 'assistant' &&
+                  message['tool_calls'] != null,
+            )
+            as Map;
     expect(assistant['reasoning_content'], '先规划工具');
   });
 
-  test('native replacement frames replace reasoning without losing previews', () async {
-    final store = ConversationStore(MemoryPersistence());
-    await store.open();
-    final id = await store.create();
-    final settings = ModelSettings(native: FakeNative());
-    await settings.save(
-      endpoint: 'https://api.deepseek.com/v1',
-      model: 'deepseek-reasoner',
-      key: 'secret',
-    );
-    final model = ReplacingReasoningModel();
-    final host = AgentCoreHost(
-      store: store,
-      settings: settings,
-      clientFactory: () => model,
-    );
-    addTearDown(host.dispose);
-    await host.send(id, 'first');
-    // A replacement without final reasoning keeps the incremental preview.
-    var last = (store.conversation(id)['messages'] as List).last as Map;
-    expect(last['content'], '答案一');
-    expect(last['reasoning_content'], '增量');
-    await host.send(id, 'second');
-    // A replacement with final reasoning installs it instead of appending.
-    last = (store.conversation(id)['messages'] as List).last as Map;
-    expect(last['content'], '答案二');
-    expect(last['reasoning_content'], '完整思考');
-  });
+  test(
+    'native replacement frames replace reasoning without losing previews',
+    () async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final id = await store.create();
+      final settings = ModelSettings(native: FakeNative());
+      await settings.save(
+        endpoint: 'https://api.deepseek.com/v1',
+        model: 'deepseek-reasoner',
+        key: 'secret',
+      );
+      final model = ReplacingReasoningModel();
+      final host = AgentCoreHost(
+        store: store,
+        settings: settings,
+        clientFactory: () => model,
+      );
+      addTearDown(host.dispose);
+      await host.send(id, 'first');
+      // A replacement without final reasoning keeps the incremental preview.
+      var last = (store.conversation(id)['messages'] as List).last as Map;
+      expect(last['content'], '答案一');
+      expect(last['reasoning_content'], '增量');
+      await host.send(id, 'second');
+      // A replacement with final reasoning installs it instead of appending.
+      last = (store.conversation(id)['messages'] as List).last as Map;
+      expect(last['content'], '答案二');
+      expect(last['reasoning_content'], '完整思考');
+    },
+  );
 
   test('checkpoint recovery restores partial reasoning', () async {
     final persistence = MemoryPersistence();
@@ -367,7 +376,10 @@ void main() {
         {
           'id': 'c1',
           'type': 'function',
-          'function': {'name': 'file_read', 'arguments': '{"path":"/workspace"}'},
+          'function': {
+            'name': 'file_read',
+            'arguments': '{"path":"/workspace"}',
+          },
         },
       ],
     });

@@ -35,6 +35,10 @@ import {PosixCodexProcessOwnerFactory} from '../codex/process-owner.js'
 import {acpBackend, resolveAcpLaunch, type AcpLaunchInput} from './backends.js'
 import {prepareAcpMcp, type PreparedAcpMcp} from './mcp.js'
 import {workspaceFileRefs} from '../workspace-refs.js'
+import type {WorkerPermissionRequest} from './worker-types.js'
+import {WorkerTurns} from './worker-turns.js'
+import {verifyCodexWorkerVersion,verifyCodexWorkerMode} from './codex-worker-guard.js'
+import {permissionSummary} from './permission-summary.js'
 
 /** Final-text accumulation bound; evidence admits at most this many original characters. */
 const MAX_TEXT_UNITS = 65_536
@@ -65,6 +69,12 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 export interface AcpTransportOptions extends Omit<AcpLaunchInput, 'env'> {
+  readonly workerPermission?: (request:WorkerPermissionRequest,signal:AbortSignal)=>Promise<boolean>
+  readonly workerSession?: {idleMs?:number;onIdle:()=>void}
+  readonly onMessage?: (text:string)=>void
+  readonly guardParent?: boolean
+  readonly processScope?: string
+  readonly onPermission?: (sessionId:string,toolCallId:string)=>void
   readonly env?: NodeJS.ProcessEnv
   /** Seconds between activity reports, matching CODEX_WORKING_INTERVAL (5–600). */
   readonly workingInterval?: number
@@ -110,6 +120,8 @@ export class AcpTransport implements CodexAppServerTransport {
   readonly #lifetime = new AbortController()
   #failure: CodexTransportError | null = null
   #process: {exit_code: number | null; stop: 'none' | 'terminate' | 'kill'} | undefined
+  #workerTurns:WorkerTurns|null=null
+  #permissionTurn=new AbortController()
 
   constructor(options: AcpTransportOptions) {
     const interval = options.workingInterval ?? 30
@@ -148,7 +160,7 @@ export class AcpTransport implements CodexAppServerTransport {
       }
       const launch = resolveAcpLaunch({...this.#options, cwd: this.#cwd, env: this.#options.env ?? process.env})
       if (process.platform === 'win32' && !this.#options.processFactory) throw new CodexTransportError('unsupported_protocol')
-      const processFactory = scopedAcpProcessFactory(this.#options.processFactory ?? new PosixCodexProcessOwnerFactory())
+      const processFactory = scopedAcpProcessFactory(this.#options.processFactory ?? new PosixCodexProcessOwnerFactory(),this.#options.guardParent,this.#options.processScope)
       {
         const spawning = processFactory.spawn({binary: launch.command, argv: launch.args,
           cwd: this.#cwd, environment: Object.fromEntries(Object.entries(launch.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
@@ -204,6 +216,7 @@ export class AcpTransport implements CodexAppServerTransport {
         protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: {name: 'nova', version: '1'},
       }), deadline)
       if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) throw new CodexTransportError('unsupported_version')
+      if(this.#options.backendId==='codex'&&this.#options.workerApproval)verifyCodexWorkerVersion(initialized.agentInfo?.version)
       for (const server of servers) {
         if ('type' in server && (server.type === 'acp' || !initialized.agentCapabilities?.mcpCapabilities?.[server.type])) {
           throw new CodexTransportError('unsupported_protocol')
@@ -242,6 +255,7 @@ export class AcpTransport implements CodexAppServerTransport {
       const params = {cwd: this.#cwd, mcpServers: [...(this.#options.mcpServers ?? [])]}
       let sessionUpdates: acp.SessionNotification[] = []
       if (this.#resume !== null) {
+        if(this.#options.backendId==='codex'&&this.#options.workerApproval)throw new CodexTransportError('resume_unavailable')
         try { validateThreadId(this.#resume) } catch { throw new CodexTransportError('resume_unavailable') }
         const capabilities = this.#initialized?.agentCapabilities
         this.#session = this.#resume
@@ -261,6 +275,7 @@ export class AcpTransport implements CodexAppServerTransport {
         method = 'session/new'
         try {
           const created = await this.#bounded<acp.NewSessionResponse>(connection.agent.request<acp.NewSessionResponse, acp.NewSessionRequest>('session/new', params), deadline)
+          if(this.#options.backendId==='codex'&&this.#options.workerApproval)verifyCodexWorkerMode(created)
           // Validate with the store's rule before any prompt is written, so a session the store would refuse never runs.
           try { validateThreadId(created.sessionId) } catch { throw new CodexTransportError('server_rejected') }
           if (this.#pendingSessionUpdates.some(update => update.sessionId !== created.sessionId)) throw new CodexTransportError('unexpected_server_request')
@@ -283,10 +298,19 @@ export class AcpTransport implements CodexAppServerTransport {
       // A superseded request throws here, before anything is written.
       deadline.beforeWrite?.()
       method = 'session/prompt'
-      const result = await this.#bounded<acp.PromptResponse>(connection.agent.request<acp.PromptResponse, acp.PromptRequest>('session/prompt', {
-        sessionId, prompt: [{type: 'text', text: this.#resume === null ? input.workOrder :
-          `Current work order for the resumed session:\nRespond to the current work order below. Earlier failed requests are history, not automatically pending work. If this request asks to retry or continue earlier work, use that history and retain its applicable constraints. Keep project-wide instructions, safety, permissions, and existing workspace state.\n\n${input.workOrder}`}],
-      }), promptDeadline, deadline.signal)
+      const prompt=(text:string):Promise<acp.PromptResponse>=>{
+        this.#permissionTurn=new AbortController();this.#text='';this.#tools.clear();this.#turnId=randomUUID()
+        const permissionTurn=this.#permissionTurn
+        return this.#bounded<acp.PromptResponse>(connection.agent.request<acp.PromptResponse, acp.PromptRequest>('session/prompt', {
+          sessionId,prompt:[{type:'text',text}],
+        }),promptDeadline,deadline.signal).finally(()=>permissionTurn.abort())
+      }
+      const workOrder=this.#resume===null?input.workOrder:`Current work order for the resumed session:\nRespond to the current work order below. Earlier failed requests are history, not automatically pending work. If this request asks to retry or continue earlier work, use that history and retain its applicable constraints. Keep project-wide instructions, safety, permissions, and existing workspace state.\n\n${input.workOrder}`
+      let result:acp.PromptResponse
+      if(this.#options.workerSession){
+        this.#workerTurns=new WorkerTurns(()=>connection.agent.notify('session/cancel',{sessionId}),()=>this.#permissionTurn.abort(),this.#options.workerSession.idleMs)
+        result=await this.#workerTurns.run(workOrder,prompt,this.#options.workerSession.onIdle)
+      }else result=await prompt(workOrder)
       if (this.#failure) throw this.#failure
       if (this.#permissionDenied) throw new CodexTransportError('turn_failed', {method: 'session/request_permission', server_code: null, message: 'permission_denied'})
       this.#emitProgress(true)
@@ -313,6 +337,11 @@ export class AcpTransport implements CodexAppServerTransport {
   }
 
   steer(input: SteerInput, deadline: TransportDeadline): Promise<SteerTransportResult> {
+    if(this.#workerTurns){
+      if(deadline.signal?.aborted||deadline.expiresAtMs<=Date.now())return Promise.resolve({code:'unsupported',written:false})
+      const signal=AbortSignal.any([this.#lifetime.signal,AbortSignal.timeout(Math.max(1,deadline.expiresAtMs-Date.now())),...(deadline.signal?[deadline.signal]:[])])
+      return this.#bounded(this.#workerTurns.input(input.instruction,signal),deadline).then(written=>({code:written?'accepted':'unsupported',written}))
+    }
     void input
     void deadline
     // ACP defines no steer operation; enable only a separately verified negotiated extension.
@@ -330,9 +359,16 @@ export class AcpTransport implements CodexAppServerTransport {
     }
     if (params.sessionId !== this.#session) { this.#fail('unexpected_server_request'); return }
     const update = params.update
+    if(this.#options.backendId==='codex'&&this.#options.workerApproval){
+      try{
+        if(update.sessionUpdate==='current_mode_update')verifyCodexWorkerMode({modes:{currentModeId:update.currentModeId}})
+        if(update.sessionUpdate==='config_option_update')verifyCodexWorkerMode({configOptions:update.configOptions},true)
+      }catch{this.#fail('unsupported_protocol');return}
+    }
     this.#activity++
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       this.#text = (this.#text + this.#safeText(update.content.text)).slice(0, MAX_TEXT_UNITS)
+      if(this.#written)this.#options.onMessage?.(this.#safeText(update.content.text).slice(0,8000))
     }
     // Loaded history and reasoning are not observations of the current work. ACP tool
     // notifications use the same public activity channel as app-server tool results.
@@ -465,10 +501,32 @@ export class AcpTransport implements CodexAppServerTransport {
     return result
   }
 
+  #safeObservation(text:string):string {
+    const raw=this.#safeText(redactUrlQueryCredentials(text)),scrubbed=observationSensitivity.scrub('executor_observation',raw)
+    const content=scrubbed.kind==='clean'?raw:scrubbed.kind==='redacted'?scrubbed.value:'[redacted]'
+    const paths=observationPathSensitivity.scrubText('executor_observation',content)
+    return paths.kind==='clean'?content:paths.kind==='redacted'?paths.value:'[redacted]'
+  }
+
   async #permission(params: acp.RequestPermissionRequest, signal: AbortSignal): Promise<acp.RequestPermissionResponse> {
     const cancelled: acp.RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
     // Requests for another session, an ended run or a closed connection never authorize anything.
     if (params.sessionId !== this.#session || !this.#running || this.#lifetime.signal.aborted) return cancelled
+    if(this.#options.workerPermission){
+      const tool=params.toolCall
+      // Codex also labels turn-wide grants (including auto-review) allow_once. Never grant those.
+      const once=params.options.find(option=>option.kind==='allow_once'&&(this.#options.backendId!=='codex'||option.optionId==='allow_once'))
+      const summary=permissionSummary(tool,this.#options.cwd,text=>this.#safeObservation(text))
+      // An approval must cover exactly what was shown; a request too long to show is refused.
+      if(!summary.complete){const decline=params.options.find(option=>option.kind==='reject_once');return decline?{outcome:{outcome:'selected',optionId:decline.optionId}}:cancelled}
+      const turnSignal=AbortSignal.any([signal,this.#lifetime.signal,this.#permissionTurn.signal])
+      const allow=await this.#options.workerPermission({sessionId:params.sessionId,toolCallId:tool.toolCallId,kind:tool.kind??null,summary:summary.text,contained:summary.contained,allowOnce:!!once},turnSignal)
+      const decline=this.#options.backendId==='codex'?params.options.find(option=>option.kind==='reject_once'&&option.optionId==='decline'):undefined
+      const selected=allow?once:decline??params.options.find(option=>option.kind==='reject_once')
+      if(turnSignal.aborted)return cancelled
+      return selected?{outcome:{outcome:'selected',optionId:selected.optionId}}:cancelled
+    }
+    this.#options.onPermission?.(params.sessionId,params.toolCall.toolCallId)
     const options = params.options
     let kind = 'allow_once'
     if (this.#options.permissionMode === 'ask') {
@@ -510,6 +568,7 @@ export class AcpTransport implements CodexAppServerTransport {
   #fail(code: CodexTransportCode): void {
     this.#failure ??= new CodexTransportError(code)
     this.#lifetime.abort()
+    this.#workerTurns?.close()
     // Also reap a failed prewarmed connection when no run is awaiting it.
     queueMicrotask(() => { void this.close('failure').catch(() => undefined) })
   }
@@ -545,6 +604,7 @@ export class AcpTransport implements CodexAppServerTransport {
   async #close(reason: 'shutdown' | 'cancel' | 'failure'): Promise<void> {
     void reason
     this.#lifetime.abort()
+    this.#workerTurns?.close()
     this.#approval?.invalidate('transport_closed')
     if (this.#pendingSpawn) {
       let timer: ReturnType<typeof setTimeout> | undefined

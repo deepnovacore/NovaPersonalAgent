@@ -15,7 +15,7 @@ Future<CallClips?> callClipsFor({
   required PetAvatarStore avatar,
   AssetBundle? bundle,
 }) async {
-    PersonaPreset? preset;
+  PersonaPreset? preset;
   for (final candidate in publicPersonaPresets) {
     if (candidate.id == (presetId ?? 'nova')) preset = candidate;
   }

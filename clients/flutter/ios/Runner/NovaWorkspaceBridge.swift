@@ -7,24 +7,46 @@ final class NovaWorkspaceBridge {
   private let initialization = DispatchQueue(label:"nova.workspace.initialize")
   private var spaceId: String?
   private var scopeObserver: NSObjectProtocol?
+  private var jobsObserver: NSObjectProtocol?
+  /// Only the app's own engine keeps jobs; the headless schedule engine never does.
+  private let keepsJobs: Bool
   private var ready = false // main queue only
   private let owner = UUID().uuidString
   private var executions = Set<String>() // owned by this Flutter engine
   private func nativeID(_ id: String) -> String { owner + "-" + id }
   private var isChinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") ?? false }
   private func tr(_ zh: String, _ en: String) -> String { isChinese ? zh : en }
-  init(messenger: FlutterBinaryMessenger) {
+  init(messenger: FlutterBinaryMessenger, keepsJobs: Bool = true) {
+    self.keepsJobs = keepsJobs
     channel = FlutterMethodChannel(name:"nova/workspace/v1", binaryMessenger:messenger)
     channel.setMethodCallHandler { [weak self] call, reply in self?.handle(call, reply:reply) }
     scopeObserver = NotificationCenter.default.addObserver(forName: NovaSpaceScope.changed, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }
       self.ready = false
-      for id in self.executions { _ = NovaShellRuntime.cancelID(self.nativeID(id)) }
+      self.stopWork()
+    }
+    if keepsJobs {
+      jobsObserver = NotificationCenter.default.addObserver(forName: .NovaShellJobsChanged, object: nil, queue: .main) { [weak self] note in
+        self?.channel.invokeMethod("jobs_changed", arguments: ["jobs": note.userInfo?["jobs"] ?? []])
+      }
     }
   }
-  deinit {
-    if let observer = scopeObserver { NotificationCenter.default.removeObserver(observer) }
+  deinit { close() }
+  private func stopWork() {
     for id in executions { _ = NovaShellRuntime.cancelID(nativeID(id)) }
+    if keepsJobs { NovaShellRuntime.stopAllJobs() }
+  }
+  private var closed = false
+  /// The engine is going away: stop what it started and answer nothing more.
+  /// The app delegate outlives its engine, so this cannot wait for deinit.
+  func close() {
+    guard !closed else { return }
+    closed = true
+    ready = false
+    channel.setMethodCallHandler(nil)
+    if let observer = scopeObserver { NotificationCenter.default.removeObserver(observer); scopeObserver = nil }
+    if let observer = jobsObserver { NotificationCenter.default.removeObserver(observer); jobsObserver = nil }
+    stopWork()
   }
   private func handle(_ call: FlutterMethodCall, reply: @escaping FlutterResult) {
     let args = call.arguments as? [String:Any] ?? [:]
@@ -71,10 +93,42 @@ final class NovaWorkspaceBridge {
           }
         }
       } catch { reply(FlutterError(code:"invalid_execution",message:"Invalid workspace command arguments.",details:nil)) }
+    case "start_job":
+      guard keepsJobs else { reply(FlutterError(code:"keep_running_unavailable",message:nil,details:nil)); return }
+      guard ready, spaceId == (try? NovaSpaceScope.standaloneID()) else { reply(FlutterError(code:"runtime_not_initialized",message:"Initialize the workspace first.",details:nil)); return }
+      guard let request = try? NovaWorkspaceRequest(args), let port = NovaWorkspaceRequest.port(args["port"]) else {
+        reply(FlutterError(code:"invalid_execution",message:"Invalid workspace command arguments.",details:nil)); return
+      }
+      NovaShellRuntime.startJob(withRequestID:request.id, command:request.command, cwd:request.cwd, environment:request.environment, port:port, startup:request.timeout) { value in
+        DispatchQueue.main.async { reply(value) }
+      }
+    case "stop_job":
+      // A cancelled start names its request, so it never stops a later job.
+      let jobID = args["job_id"] as? String, requestID = args["request_id"] as? String
+      guard keepsJobs, jobID.map(NovaWorkspaceRequest.validID) ?? true, requestID.map(NovaWorkspaceRequest.validID) ?? true else {
+        reply(["stopped":false, "status":"no_matching_job"]); return
+      }
+      NovaShellRuntime.stopJobID(jobID, requestID:requestID) { outcome in
+        DispatchQueue.main.async { reply(["stopped":outcome == "stopped", "status":outcome]) }
+      }
+    case "restart_job":
+      guard keepsJobs, ready else { reply(FlutterError(code:"keep_running_unavailable",message:nil,details:nil)); return }
+      NovaShellRuntime.restartLastJob { value in DispatchQueue.main.async { reply(value) } }
+    case "list_jobs":
+      reply(["jobs": keepsJobs ? NovaShellRuntime.jobs() : []])
     case "cancel":
       guard let id = args["id"] as? String, NovaWorkspaceRequest.validID(id) else { reply(["accepted":false]); return }
       reply(["accepted":executions.contains(id) && NovaShellRuntime.cancelID(nativeID(id))])
     default: reply(FlutterMethodNotImplemented)
     }
   }
+}
+
+/// Published on the engine's registrar so Flutter tells the bridge when the
+/// engine detaches; the app delegate keeps the bridge past that.
+final class NovaWorkspaceDetach: NSObject, FlutterPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {}
+  private let detached: () -> Void
+  init(_ detached: @escaping () -> Void) { self.detached = detached }
+  func detachFromEngine(for registrar: FlutterPluginRegistrar) { detached() }
 }

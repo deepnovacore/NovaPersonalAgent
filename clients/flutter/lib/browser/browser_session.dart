@@ -140,6 +140,17 @@ class BrowserSession {
     }
   }
 
+  /// Opens [url] for the user and hands them the page full screen, as when
+  /// they tap a local server Nova keeps running. Does nothing while the
+  /// agent is using the browser.
+  Future<bool> openForUser(String url) async {
+    if (_running) return false;
+    final result = await run('browser.navigate', {'url': url});
+    if (result['status'] == 'failed') return false;
+    _takeOver();
+    return true;
+  }
+
   /// Hides the picture once the agent has finished. The page stays loaded.
   void rest() {
     if (_running) return;

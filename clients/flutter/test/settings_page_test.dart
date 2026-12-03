@@ -4,6 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_mobile/ui/components.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/settings_page.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -72,5 +74,61 @@ void main() {
     await tester.tap(find.text('锁定'));
     await tester.pumpAndSettle();
     expect(opened, ['language']);
+  });
+
+  testWidgets('groups tint their icons and the identity card leads', (
+    tester,
+  ) async {
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    var looks = 0;
+    late BuildContext home;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Builder(
+          builder: (context) {
+            home = context;
+            return const Scaffold(body: Text('home'));
+          },
+        ),
+      ),
+    );
+    unawaited(
+      showSettingsPage(
+        home,
+        language: () => 'zh',
+        header: () => SettingsIdentityCard(
+          avatar: avatar,
+          name: 'Nova',
+          where: '在这台手机上',
+          language: 'zh',
+          onDevice: true,
+          onTap: () => looks++,
+        ),
+        sections: () => [
+          SettingsSection('对话', [
+            ('language', '语言', LucideIcons.globe),
+          ], hue: NovaHue.conversation),
+          SettingsSection('数据', [('sync', '本机事项', LucideIcons.refreshCw)]),
+        ],
+        onOpen: (_) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tiles = tester
+        .widgetList<NovaIconTile>(find.byType(NovaIconTile))
+        .toList();
+    expect(tiles.map((t) => t.color), [NovaHue.conversation, null]);
+
+    expect(find.text('在这台手机上 · 本地模型'), findsOneWidget);
+    final card = tester.getRect(
+      find.byKey(const ValueKey('settings.identity')),
+    );
+    expect(card.top, lessThan(tester.getRect(find.text('对话')).top));
+    await tester.tap(find.text('Nova'));
+    await tester.pump();
+    expect(looks, 1);
   });
 }

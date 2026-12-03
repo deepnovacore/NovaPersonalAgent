@@ -216,11 +216,7 @@ void main() {
       ],
     );
     // A non-verbatim quote is removed; the fact is kept.
-    final loose = normalizeTimelineBrief(
-      brief('e1', '验证已经通过'),
-      ['e1'],
-      source,
-    );
+    final loose = normalizeTimelineBrief(brief('e1', '验证已经通过'), ['e1'], source);
     expect((loose['facts'] as List).single.containsKey('quote'), isFalse);
     expect(
       () => normalizeTimelineBrief(brief('e2', '其他事项'), ['e1'], source),
@@ -272,22 +268,19 @@ void main() {
       );
     },
   );
-  test(
-    'oversized topic is skipped whole by timeline group fitting',
-    () {
-      final records = [
-        {'evidence_id': 'e1', 'created_at': '2026-01-01', 'text': 'a' * 48000},
-        {'evidence_id': 'e2', 'created_at': '2026-01-02', 'text': 'completed'},
-        {'evidence_id': 'e3', 'created_at': '2026-01-03', 'text': 'new topic'},
-      ];
-      final fitted = fitTimelineGroups([
-        ['e1', 'e2'],
-        ['e3'],
-      ], records);
-      expect(fitted.groups, [
-        ['e3'],
-      ]);
-      expect(fitted.skipped, 1);
-    },
-  );
+  test('oversized topic is skipped whole by timeline group fitting', () {
+    final records = [
+      {'evidence_id': 'e1', 'created_at': '2026-01-01', 'text': 'a' * 48000},
+      {'evidence_id': 'e2', 'created_at': '2026-01-02', 'text': 'completed'},
+      {'evidence_id': 'e3', 'created_at': '2026-01-03', 'text': 'new topic'},
+    ];
+    final fitted = fitTimelineGroups([
+      ['e1', 'e2'],
+      ['e3'],
+    ], records);
+    expect(fitted.groups, [
+      ['e3'],
+    ]);
+    expect(fitted.skipped, 1);
+  });
 }
