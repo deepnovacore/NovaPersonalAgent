@@ -11,7 +11,7 @@ import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _approvedSha256 =
-    'fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2';
+    '731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e';
 const _approvedIOSAsset =
     'packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png';
 

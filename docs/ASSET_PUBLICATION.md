@@ -321,10 +321,10 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
-| `clients/flutter/assets/pets/nova.png` | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
-| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
-| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | Nova v5-1 idle loop, replaced on 2026-12-03 (see below) | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png`~~ (identical copy) | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png`~~ (identical copy) | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
 | ~~`clients/flutter/assets/personas/sprig.webp`~~ | 芽芽 full-body idle loop, replaced on 2026-11-28 (see below) | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
 | `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
 | `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
@@ -348,8 +348,8 @@ The 芽芽 reference portrait was made with Codex's built-in image generation an
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
-| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the chest; the owner asked for no hand gesture) | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
+| ~~`clients/flutter/assets/personas/calls/nova-listening.webp`~~ | Nova v5-1 listening, replaced on 2026-12-03 | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
+| ~~`clients/flutter/assets/personas/calls/nova-speaking.webp`~~ | Nova v5-1 speaking (paws stay on the chest; the owner asked for no hand gesture), replaced on 2026-12-03 | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
 | `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop (head close-up) | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
 | `clients/flutter/assets/personas/calls/sprig-listening.webp` | 芽芽 listening | `3449bdeaa7d81a4aab1ad8a334b6aed683e12d867b46791b01e143005e30c3d7` |
 | `clients/flutter/assets/personas/calls/sprig-speaking.webp` | 芽芽 speaking | `9ddf88999e46a38a9a32a5b4b18b5a327761b5ccfe261c69b54d08cb73fb347e` |
@@ -366,7 +366,7 @@ On 2026-11-30 the owner chose, from a design board, option B for the meet-your-a
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `f17d0ed71c3dace38466d4259100e0f296d2c934c31be7c634fc4ae92bfd04bb` |
+| ~~`clients/flutter/assets/personas/cutout/nova-listening.webp`~~ | Nova v5-1 listening, matted, replaced on 2026-12-03 | `f17d0ed71c3dace38466d4259100e0f296d2c934c31be7c634fc4ae92bfd04bb` |
 | `clients/flutter/assets/personas/cutout/sprig-listening.webp` | 芽芽 listening, matted | `1c57bc7e20ac93079441957d0b986edd7091d55fe7f01e2d1ec2a47c7e862d42` |
 | `clients/flutter/assets/personas/cutout/mallow-listening.webp` | 棉棉 listening, matted | `53fa6f4678fdb72d39b13e32f1a86f66e3a0f92d2052d67f62ddb890e599f0de` |
 | `clients/flutter/assets/personas/cutout/pip-listening.webp` | 啾啾 listening, matted | `3c26ff037f62032ea29dbfe5b7ba463bdd8580e00b1853abf917cc622f099b2c` |
@@ -409,6 +409,24 @@ On 2026-12-01 the Chinese `a2-chat-tools.webp` and `a5-profile.webp` were replac
 | `assets/gallery/launch/zh/t2-models.webp` | `2cec65791328bfd18110a7f03935c282f811ed62b2e9e31286d102f3e8f97502` |
 
 New captures, crops or re-encodes need separate review.
+
+## Soft-clay beaver Nova (2026-12-03)
+
+On 2026-12-03 the owner replaced the v5-1 Nova (2026-11-28) with a new soft-clay beaver so that Nova matches the 芽芽, 棉棉 and 啾啾 templates: a round dusty slate-blue beaver with a cream muzzle and belly, hugging an amber star, framed as a front-facing half-body bust that fills most of the frame. The owner felt the v5-1 Nova was too small in its frame, flat next to the other templates and on an unattractive cream ground; the new one sits on a pale cool blue ground (`#e8f0f9`) instead. The owner picked candidate C from four, asked for a bigger half-body framing without the tail and without teeth (version C1), then picked one of three idle loops and approved the listening and speaking loops, for public `v1.0.0dev` source. Nova is an original character; the 芽芽 and 棉棉 portraits only set the series style.
+
+The portrait was made with Codex's built-in image generation (1254 px). Every loop was made with MiniMax H3 (`fl2va`, the C1 portrait at 768 px as both first and last frame, 480p, which H3 rendered as 480×480, 4 s, 50 steps, seed 20261127), then cut to 14 fps at 320×320 and saved as a looping WebP with no audio (idle quality 70, call loops quality 64). Unlike v5-1, the Nova still is the C1 portrait itself scaled to 512×512, because the loop's first frame is only 480 px; the loops start and end on that same portrait. The matted listening loop was made from the new listening loop with the `matte()` function of `clients/flutter/tool/cutout_personas.py` at Nova's tolerance; frame count and timing are unchanged. Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop (breathing, one blink) | `7601b810ce0b0b53d5b5ec4cd7ab0e51f48467e2845fc2c6d97ccc912ef0e2b0` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `8694affb6dd7251cec2304a1f65ba57ec1cef0ad04fabc88eb685c3cd306d89f` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the star; no hand gesture) | `6597a14e3b63163beb4d8ff97ac57344c90ff180dee7077d1d47a13472b8adc8` |
+| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `311c7f8243db2aa4c2c092980d8bdeb92c2a7e5014f57b287672b7e9ede7651e` |
+
+The v5-1 Nova files stay in Git history only and are not referenced by any current source. The README screenshots and posters of 2026-12-01 still show the v5-1 Nova; that approved use is unchanged until they are recaptured. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 
