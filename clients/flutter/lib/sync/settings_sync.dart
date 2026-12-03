@@ -116,6 +116,9 @@ class SettingsSyncModel implements LogModel {
       : 'auto';
   final Json _state;
 
+  /// The Space's values as this model last saw them.
+  Map<String, Object?> get values => Map<String, Object?>.from(_formal);
+
   /// Formal values, including keys this device has no place for.
   Map get _formal => _state['settings'] as Map;
 

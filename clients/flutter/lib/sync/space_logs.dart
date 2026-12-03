@@ -122,6 +122,20 @@ class SpaceLogs {
     File('${directory.path}/$_pushMarker').writeAsStringSync('1', flush: true);
   }
 
+  /// The Space's synced settings, read without touching this device (the
+  /// join flow compares them before the logs are attached; board C ③).
+  static Future<Map<String, Object?>> peekSettings(SpaceSync sync) async {
+    final model = SettingsSyncModel(const _NoSettings());
+    final log = OpLog.open(
+      name: 'settings',
+      space: sync.hubSpace,
+      model: model,
+      options: sync.logOptions((_) {}),
+    );
+    await log.pull(sync.session.log('settings'));
+    return model.values;
+  }
+
   /// The same, for logs already attached; a round follows.
   void pushSettings() {
     settings?.pushLocal();
@@ -145,4 +159,12 @@ class SpaceLogs {
     for (final log in logs)
       if (log.model case final SettingsSyncModel m) m,
   ].firstOrNull;
+}
+
+class _NoSettings implements SettingsBinding {
+  const _NoSettings();
+  @override
+  Map<String, Object?> read() => {};
+  @override
+  Future<void> write(Map<String, Object?> values) async {}
 }
