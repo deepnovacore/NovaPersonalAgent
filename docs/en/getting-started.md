@@ -101,18 +101,11 @@ Desktop launches into one of three views, controlled by the `startupView` settin
 
 - **Personal memory** is on by default and stored locally in the unified memory ledger; inspect, correct or forget entries from the Workbench's Profile page. mem0 remains available as an explicit alternative. See [personal memory](personal-memory.md).
 - **Document knowledge** is enabled in capability settings. Review the data-processing notice before importing files; embedding sends text to your configured model service.
-- **Phones (NovaCore)**: see [Pair a phone](#pair-a-phone) below, or the [mobile guide](iphone.md) for what a paired phone can do.
+- **Phones (NovaCore)**: see [Phones and other devices](#phones-and-other-devices) below.
 
-## Pair a phone
+## Phones and other devices
 
-Nova runs on your computer (the Host); the NovaCore app on iOS or Android connects to it as a Client. Pairing takes one QR code.
-
-1. On the desktop, open **Settings → Devices**. Under **Connection**, keep **Tailscale automatic setup** (both devices must sign in to the same Tailscale network, with MagicDNS and HTTPS certificates enabled) or choose **Advanced: existing relay**, then choose **Create Space**. To use data already on this computer, set **Space data** to **Connect existing data on this computer**; the default is **Start a new Space**.
-2. Under **Connect your phone**, choose **Create one-time pairing code**.
-3. In NovaCore, create a Space, choose **Connect to a computer**, and scan the code.
-4. On the desktop, **A phone wants to connect** appears by itself. Compare the fingerprint with the one on the phone and choose **It matches, connect**.
-
-The first confirmed phone becomes the Space owner. See [Connect a phone](iphone.md) for what a Client can and cannot do, and [Space / Host / Client](space-host-client.md) for the full setup.
+NovaCore on iOS and Android runs on its own; see the [mobile guide](iphone.md). To use one Space on several devices, connect them through your own sync server; see [Multiple devices](multi-device.md). The desktop Devices settings page is still being designed.
 
 ## Troubleshooting
 

@@ -9,9 +9,12 @@ Create a deployment JSON file outside the repository:
   "dataDirectory": "/data",
   "bootstrapTokenFile": "/run/secrets/relay-bootstrap",
   "bind": "127.0.0.1",
-  "port": 8080
+  "port": 8080,
+  "openSpaceCreation": true
 }
 ```
+
+`openSpaceCreation: true` lets any device create a Space with a signed genesis record; phones need it, since they hold no bootstrap credential. Without it, only callers with the bootstrap token can create Spaces.
 
 The bootstrap file must contain at least 24 random characters; distribute it only to operators authorized to create Spaces. The CLI uses a restrictive umask and persists membership/session and log SQLite databases under `dataDirectory`. Do not delete/reuse a Space's database namespace to reset capacity. Device private keys and content keys stay on devices, never in these deployment files.
 
