@@ -1170,7 +1170,7 @@ void main() {
 
       final ios = describe(ownPages: true);
       expect(ios, contains('nova-file:///workspace'));
-      expect(ios, contains('localhost'));
+      expect(ios, contains('stops when that command ends'));
       final android = describe(ownPages: false);
       expect(android, isNot(contains('nova-file')));
       expect(android, isNot(contains('localhost')));
