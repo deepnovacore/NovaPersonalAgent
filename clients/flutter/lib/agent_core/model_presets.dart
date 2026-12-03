@@ -141,11 +141,20 @@ class ModelPreset {
   }
 
   static ModelPreset? byId(String id) {
-    for (final preset in modelPresets) {
+    for (final preset in [...modelPresets, deepSeekAccountPreset]) {
       if (preset.id == id) return preset;
     }
     return null;
   }
+
+  /// The preset an account sign-in of kind [auth] belongs to: its name,
+  /// models and fixed API. Looked up from the recorded kind, never from an
+  /// address; null for a pasted key.
+  static ModelPreset? forAccount(CredentialAuth auth) => switch (auth) {
+    CredentialAuth.deepSeekAccount => deepSeekAccountPreset,
+    CredentialAuth.kimiAccount => byId('kimi-coding'),
+    CredentialAuth.bearer => null,
+  };
 
   static String _normalize(String endpoint) => endpoint
       .trim()

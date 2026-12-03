@@ -235,6 +235,12 @@ class SubscriptionAccounts {
 
   FlutterSecureStorage get _storage => settings.storage;
 
+  /// Like the other sign-ins' tokens: readable only while this device is
+  /// unlocked, and never restored to another device.
+  static const _iosStorage = IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  );
+
   static bool _signingIn = false;
   static int _attempt = 0;
   static Completer<void>? _abandoned;
@@ -410,6 +416,31 @@ class SubscriptionAccounts {
       server.listen((incoming) async {
         final uri = incoming.uri;
         final values = uri.queryParametersAll;
+        // Refused on the Platform's page: the sign-in ends now, not at the
+        // timeout.
+        final refusal = uri.queryParameters['error'];
+        if (incoming.method == 'GET' &&
+            uri.path == '/oauth/callback' &&
+            values.values.every((v) => v.length == 1) &&
+            uri.queryParameters['state'] == state &&
+            refusal != null &&
+            !returned.isCompleted) {
+          returned.completeError(
+            AgentFailure(
+              refusal == 'access_denied'
+                  ? 'deepseek_account_authorization_declined'
+                  : 'deepseek_account_unavailable',
+            ),
+          );
+          incoming.response
+            ..headers.contentType = ContentType.html
+            ..headers.set('Cache-Control', 'no-store')
+            ..write(
+              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+            );
+          await incoming.response.close();
+          return;
+        }
         if (incoming.method != 'GET' ||
             uri.path != '/oauth/callback' ||
             values.values.any((v) => v.length != 1) ||
@@ -665,15 +696,17 @@ class SubscriptionAccounts {
   }
 
   Future<String> _deviceId() async {
-    final saved = await _storage.read(key: deviceKey);
+    final saved = await _storage.read(key: deviceKey, iOptions: _iosStorage);
     if (saved != null && saved.isNotEmpty) return saved;
     final id = _random(16);
-    if (!settings.headless) await _storage.write(key: deviceKey, value: id);
+    if (!settings.headless) {
+      await _storage.write(key: deviceKey, value: id, iOptions: _iosStorage);
+    }
     return id;
   }
 
   Future<Map<String, dynamic>> _tokens() async {
-    final raw = await _storage.read(key: tokensKey);
+    final raw = await _storage.read(key: tokensKey, iOptions: _iosStorage);
     if (raw == null) return {};
     try {
       return (jsonDecode(raw) as Map).cast<String, dynamic>();
@@ -704,13 +737,21 @@ class SubscriptionAccounts {
   Future<void> _writeToken(String credentialId, AccountToken token) async {
     final all = await _tokens();
     all[credentialId] = token.toJson();
-    await _storage.write(key: tokensKey, value: jsonEncode(all));
+    await _storage.write(
+      key: tokensKey,
+      value: jsonEncode(all),
+      iOptions: _iosStorage,
+    );
   }
 
   Future<void> _deleteToken(String credentialId) async {
     final all = await _tokens();
     if (all.remove(credentialId) == null) return;
-    await _storage.write(key: tokensKey, value: jsonEncode(all));
+    await _storage.write(
+      key: tokensKey,
+      value: jsonEncode(all),
+      iOptions: _iosStorage,
+    );
   }
 
   /// Opens [page] and, with [leavingAbandons], treats closing it (iOS) or

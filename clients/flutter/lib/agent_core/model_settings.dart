@@ -269,7 +269,7 @@ class ModelSettings {
         await validateSelection();
         return config;
       }
-      final config = await readApiKey();
+      final config = await readApiKey(allowRefresh: allowRefresh);
       // An account that became active while the API record was read (Undo
       // restores the account before the record), or any selection write
       // meanwhile (an Undo rolled back, even to nothing), means the answer
@@ -432,7 +432,8 @@ class ModelSettings {
     } catch (e) {
       // The projection is a cache; the next foreground read() refreshes it.
       if (e is AgentFailure &&
-          e.code == 'chatgpt_foreground_refresh_required') {
+          (e.code == 'chatgpt_foreground_refresh_required' ||
+              e.code == 'kimi_code_foreground_refresh_required')) {
         return;
       }
       // Only what this Undo wrote: a model picked since stays.
@@ -448,10 +449,16 @@ class ModelSettings {
 
   /// A signed-in account's token, renewed when it is about to expire; a
   /// pasted key as is.
-  Future<String> _freshKey(ProviderCredential credential) =>
-      SubscriptionAccounts(this).freshKey(credential, canWrite: !headless);
+  /// Without [allowRefresh] (Undo) an expired Kimi token is reported, never
+  /// renewed over the network.
+  Future<String> _freshKey(
+    ProviderCredential credential, {
+    bool allowRefresh = true,
+  }) => SubscriptionAccounts(
+    this,
+  ).freshKey(credential, canWrite: allowRefresh && !headless);
 
-  Future<ModelConfiguration?> readApiKey() async {
+  Future<ModelConfiguration?> readApiKey({bool allowRefresh = true}) async {
     try {
       final value = await _readRecord();
       if (value == null) return null;
@@ -474,7 +481,7 @@ class ModelSettings {
       return ModelConfiguration(
         endpoint: endpoint,
         model: value['model'] as String,
-        key: await _freshKey(credential),
+        key: await _freshKey(credential, allowRefresh: allowRefresh),
         protocol: ModelProtocol.values.byName(
           value['protocol'] as String? ?? 'chatCompletions',
         ),
