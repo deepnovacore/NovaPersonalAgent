@@ -55,7 +55,12 @@ class PromptFeatures {
       phoneApps: phoneApps,
       deviceTask: names.contains('device_run_task'),
       web: names.contains('web_search') || names.contains('browser_navigate'),
-      maps: names.any((n) => n is String && n.startsWith('mcp_')),
+      // The built-in Amap server belongs to the Map skill, whose body
+      // carries its guidance; other remote servers use this one.
+      maps: names.any(
+        (n) =>
+            n is String && n.startsWith('mcp_') && !n.startsWith('mcp_amap_'),
+      ),
     );
   }
 
@@ -104,6 +109,19 @@ const workspaceSkillBody =
 
 /// What `skill_read` returns for a remote MCP server: the maps guidance.
 const mcpSkillBody = _maps1;
+
+/// The Map skill: Apple Maps (maps_*) and the built-in Amap lookups
+/// (mcp_amap_*) share it, each present only while it is connected.
+const mapSkillBody =
+    'Places, addresses, routes and travel lookups. The maps_* tools are the user\'s Apple Maps and exist only while Maps is connected; the mcp_amap_* tools are Amap lookups and exist only while Amap is set up. Use whichever are offered. Prefer Apple Maps for places, addresses and routes (maps_search, maps_geocode, maps_directions). Use Amap only for what Apple Maps cannot answer (weather, transit times, or a place it did not find), and say so when you fall back. To take the user somewhere, call maps_open instead of writing a link. A lookup that fails changed nothing; say what could not be looked up. If only Amap is available and a lookup gave a place the user will go to, end the reply with one link on its own line, built only from the returned name and coordinates: https://uri.amap.com/navigation?to=<longitude>,<latitude>,<url-encoded name>&mode=car&callnative=1 (or https://uri.amap.com/marker?position=<longitude>,<latitude>&name=<url-encoded name>&callnative=1 to just show it); never invent coordinates. ';
+
+/// The Music skill: Apple Music through the system player.
+const musicSkillBody =
+    'The music_* tools play Apple Music on this phone. Look in the user\'s own library first (music_library); music_catalog_search finds songs in the Apple Music catalogue, which only play with a subscription, and a library id and a catalogue id are different things, so pass an id exactly as returned. music_play asks the user to confirm on screen, so do not ask in chat; started false means nothing is playing yet (for example no subscription), so say so. music_pause and music_seek act at once. ';
+
+/// The Alarms skill: one-time alarms through AlarmKit.
+const alarmsSkillBody =
+    'The alarms_* tools set one-time alarms that ring even when the phone is silent. Work out fire_date from the current date and time you were given, with the UTC offset, and ask if the time is unclear. Only alarms Nova set can be listed or cancelled; alarms from the Clock app cannot. Creating and cancelling ask the user to confirm on screen, so do not ask in chat. ';
 
 /// Third-party text reduced to one plain label: no control characters,
 /// markup or list/heading leaders, one space between words, capped at

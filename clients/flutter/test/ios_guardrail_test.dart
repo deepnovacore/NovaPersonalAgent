@@ -115,10 +115,13 @@ void main() {
         PermissionPart.photos: PermissionStatus.restricted,
         PermissionPart.location: PermissionStatus.granted,
       });
-      expect(
-        (await backend.request(SystemPermission.photos)).keys,
-        PermissionPart.values,
-      );
+      expect((await backend.request(SystemPermission.photos)).keys, [
+        PermissionPart.calendar,
+        PermissionPart.reminders,
+        PermissionPart.notifications,
+        PermissionPart.photos,
+        PermissionPart.location,
+      ]);
       expect(agent.calls, ['permissionStatus', 'requestPermission']);
     },
   );

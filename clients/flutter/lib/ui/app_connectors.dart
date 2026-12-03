@@ -59,6 +59,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             // was built (a retried open, say).
             _photoChanges,
             ?_weather,
+            ..._apple.values,
             ..._accounts,
           ]),
           builder: (context, _) => ConnectorsPage(
@@ -78,6 +79,11 @@ extension _ConnectorRoutes on _WorkbenchShellState {
               onOpenPhotos: _openPhotoSettings,
               weather: _weather,
               onConnectWeather: () => unawaited(_connectWeather()),
+              apple: _apple,
+              onConnectApple: (kind) {
+                final connector = _apple[kind];
+                if (connector != null) unawaited(_connectApple(connector));
+              },
             ),
             mcpHub: _mcp,
             onAddBailianKey: _addBailianKey,
@@ -144,6 +150,67 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     _weather = WeatherConnector(permissions: _permissions)
       ..addListener(_weatherChanged);
     unawaited(_weather!.load());
+  }
+
+  /// The Apple Maps, Music and Alarms connectors of this Space (iOS
+  /// standalone only). Reading the saved choice never asks for anything.
+  void _openApple() {
+    if (_apple.isNotEmpty) return;
+    for (final kind in AppleConnectorKind.values) {
+      final connector = AppleConnector(kind: kind, permissions: _permissions)
+        ..addListener(_weatherChanged);
+      _apple[kind] = connector;
+      unawaited(connector.load());
+    }
+  }
+
+  /// A connector's tool runner for the chat. It always exists on this
+  /// phone and answers `not_connected` itself while the connector is off;
+  /// whether the tools are defined at all is decided by [_connectorStates],
+  /// read for every request, because the registry outlives a connect.
+  Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)
+  _appleTool(AppleConnectorKind kind) =>
+      (tool, args) async =>
+          await _apple[kind]?.call(tool, args) ??
+          {'available': false, 'reason': '${kind.name}_not_connected'};
+
+  /// The connectors that exist on this phone and whether each is connected:
+  /// the Apple ones that this iOS supports (Alarms needs iOS 26), GitHub
+  /// and Notion. Connector skills follow this.
+  Map<String, bool> _connectorStates() => {
+    for (final entry in _apple.entries)
+      if (entry.value.supported) entry.key.name: entry.value.connected,
+    for (final account in _accounts)
+      account.id: account.state == AccountState.on,
+  };
+
+  /// Connect under a reply whose skill needed it. True once the connector
+  /// is connected.
+  Future<bool> _connectForSkill(String id) async {
+    final apple = AppleConnectorKind.values.where((k) => k.name == id);
+    if (apple.isNotEmpty) {
+      final connector = _apple[apple.first];
+      if (connector == null) return false;
+      if (!connector.connected) await _connectApple(connector);
+      return connector.connected;
+    }
+    final account = _accounts.where((a) => a.id == id).firstOrNull;
+    if (account == null) return false;
+    if (account.state != AccountState.on) await _connectAccount(account);
+    return account.state == AccountState.on;
+  }
+
+  /// Which connectors a reply can offer a Connect button for.
+  bool _canConnectForSkill(String id) => _connectorStates().containsKey(id);
+
+  /// Connect on a Maps, Music or Alarms row, or under a reply that needed
+  /// it. [AppleConnector.connect] asks iOS right away (Music: MusicKit), so
+  /// the first play never stalls on a permission dialog; a permission iOS
+  /// already refused cannot be asked again, so the tap goes to Settings.
+  Future<void> _connectApple(AppleConnector connector) async {
+    final refused = connector.permission == PermissionStatus.denied;
+    await connector.connect();
+    if (refused) unawaited(openAppSystemSettings());
   }
 
   void _weatherChanged() {

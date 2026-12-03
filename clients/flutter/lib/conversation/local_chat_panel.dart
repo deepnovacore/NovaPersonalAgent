@@ -18,6 +18,7 @@ import 'package:image_picker/image_picker.dart';
 import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
 import 'message_images.dart';
+import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
 import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
 import '../ui/theme.dart';
@@ -50,6 +51,7 @@ import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
+import '../ui/account_connect.dart' show accountIcon, accountTitle;
 import '../ui/account_login_panel.dart';
 import '../agent_core/openrouter_account.dart';
 import '../ui/provider_credentials_sheet.dart';
@@ -183,6 +185,8 @@ class LocalChatPanel extends StatefulWidget {
     this.onCallSettings,
     this.speech,
     this.onConnectWeather,
+    this.onConnectSkill,
+    this.canConnectSkill,
     this.notionPageTitle,
     this.scheduleRule,
   });
@@ -210,6 +214,14 @@ class LocalChatPanel extends StatefulWidget {
   /// answers whether weather can be read now. Null while it is connected
   /// or where this phone has no Weather connector.
   final Future<bool> Function()? onConnectWeather;
+
+  /// Connects the connector a skill needs (`maps`, `music`, `alarms`,
+  /// `github`, `notion`) from under a reply whose `skill_read` answered
+  /// `needs_connection`; answers whether it is connected now.
+  /// [canConnectSkill] says which ids have a connect flow; others show no
+  /// button.
+  final Future<bool> Function(String connector)? onConnectSkill;
+  final bool Function(String connector)? canConnectSkill;
 
   /// Extra room below the last message while something drawn over the list
   /// (the browser's question strip) would otherwise cover it.
@@ -264,7 +276,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   static Future<bool> Function(Uri) openExternal = (url) =>
       launchUrl(url, mode: LaunchMode.externalApplication);
 
-  bool _connectingWeather = false;
+  bool _connecting = false;
   final input = TextEditingController();
   final scroll = ScrollController();
   late final ComposerDrafts drafts;
@@ -1988,9 +2000,51 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   /// Connects Weather, then answers the question that needed it again.
-  Future<void> _connectWeather() async {
+  Future<void> _connectWeather() {
     final connect = widget.onConnectWeather;
-    if (connect == null || _connectingWeather) return;
+    if (connect == null) return Future.value();
+    return _connectThenRetry(connect, (m) => _weatherBlocked(m) != null);
+  }
+
+  /// The connector the latest turn's `skill_read` could not load for lack
+  /// of a connection, if any.
+  String? _skillBlocked(List messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] != 'skill_read') continue;
+      try {
+        final result = jsonDecode(message['content'] as String) as Map;
+        final data = result['data'];
+        if (data is Map &&
+            data['reason'] == skillNeedsConnection &&
+            data['connector'] is String) {
+          return data['connector'] as String;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<void> _connectSkill(String connector) {
+    final connect = widget.onConnectSkill;
+    if (connect == null) return Future.value();
+    return _connectThenRetry(
+      () => connect(connector),
+      (m) => _skillBlocked(m) == connector,
+    );
+  }
+
+  /// Runs [connect], then answers the question that needed it again, but
+  /// only if this is still the same conversation, the reply under the
+  /// button is still its latest, and [stillBlocked] says it still needed
+  /// the connection. The retry is a new turn, so it takes a fresh tool
+  /// snapshot and sees the connector as connected.
+  Future<void> _connectThenRetry(
+    Future<bool> Function() connect,
+    bool Function(List messages) stillBlocked,
+  ) async {
+    if (_connecting) return;
     // The reply under the button, fixed before the permission dialog: only
     // it is answered again, and only if it is still the latest here.
     final id = widget.conversationId;
@@ -2002,22 +2056,66 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           (m['tool_calls'] as List? ?? []).isEmpty,
       orElse: () => const {},
     );
-    setState(() => _connectingWeather = true);
+    setState(() => _connecting = true);
     try {
       if (!await connect() || !mounted) return;
       if (reply.isNotEmpty &&
           id == widget.conversationId &&
-          _weatherBlocked(
-                widget.host.store.conversation(id)['messages'] as List,
-              ) !=
-              null &&
+          stillBlocked(
+            widget.host.store.conversation(id)['messages'] as List,
+          ) &&
           _latestReply(reply)) {
         await _regenerate(reply);
       }
     } finally {
-      if (mounted) setState(() => _connectingWeather = false);
+      if (mounted) setState(() => _connecting = false);
     }
   }
+
+  Widget _skillConnect(String connector) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CupertinoButton(
+        key: ValueKey('chat.skill.connect.$connector'),
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 14, 8),
+        minimumSize: const Size(44, 44),
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(999),
+        onPressed: _connecting
+            ? null
+            : () => unawaited(_connectSkill(connector)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            switch (connector) {
+              'maps' => AppIconTile.maps(size: 24),
+              'music' => AppIconTile.music(size: 24),
+              'alarms' => AppIconTile.alarms(size: 24),
+              _ => accountIcon(connector, size: 24),
+            },
+            const SizedBox(width: 8),
+            Text(
+              switch (connector) {
+                'maps' => t('连接地图', 'Connect Maps'),
+                'music' => t('连接音乐', 'Connect Music'),
+                'alarms' => t('连接闹钟', 'Connect Alarms'),
+                _ => t(
+                  '连接 ${accountTitle(connector)}',
+                  'Connect ${accountTitle(connector)}',
+                ),
+              },
+              style: TextStyle(
+                color: Nova.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _weatherConnect(String reason) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
@@ -2029,9 +2127,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         minimumSize: const Size(44, 44),
         color: Nova.cell,
         borderRadius: BorderRadius.circular(999),
-        onPressed: _connectingWeather
-            ? null
-            : () => unawaited(_connectWeather()),
+        onPressed: _connecting ? null : () => unawaited(_connectWeather()),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2766,6 +2862,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       if (!runningHere && widget.onConnectWeather != null) {
         if (_weatherBlocked(messages) case final reason?) {
           messageWidgets.add(_weatherConnect(reason));
+        }
+      }
+      // Under the reply whose skill needed a connection: connect it here.
+      if (!runningHere && widget.onConnectSkill != null) {
+        if (_skillBlocked(messages) case final connector?
+            when widget.canConnectSkill?.call(connector) ?? true) {
+          messageWidgets.add(_skillConnect(connector));
         }
       }
 
