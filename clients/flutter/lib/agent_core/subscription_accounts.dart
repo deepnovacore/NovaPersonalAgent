@@ -86,7 +86,8 @@ KimiDeviceCode parseKimiDeviceCode(Object? body) {
       !_isToken(device) ||
       page == null ||
       page.scheme != 'https' ||
-      page.host.isEmpty) {
+      page.userInfo.isNotEmpty ||
+      !(page.host == 'kimi.com' || page.host.endsWith('.kimi.com'))) {
     throw const AgentFailure('kimi_code_response_invalid');
   }
   int seconds(Object? value, int fallback) =>
@@ -99,6 +100,8 @@ KimiDeviceCode parseKimiDeviceCode(Object? body) {
     expiresIn: Duration(seconds: seconds(body['expires_in'], 900)),
   );
 }
+
+String _keyHash(String key) => sha256.convert(utf8.encode(key)).toString();
 
 /// An access token and how to renew it.
 class AccountToken {
@@ -114,13 +117,13 @@ class AccountToken {
 
   /// Renewed once half its life (at least five minutes) is left, as kimi-cli does.
   bool needsRefresh(DateTime now) {
-    final margin = Duration(
-      seconds: max(300, lifetime.inSeconds ~/ 2),
-    );
+    final margin = Duration(seconds: max(300, lifetime.inSeconds ~/ 2));
     return !now.isBefore(expiresAt.subtract(margin));
   }
 
   Map<String, Object?> toJson() => {
+    // Which key this renews: a key pasted over the sign-in no longer matches.
+    'for_key': _keyHash(access),
     'refresh_token': refresh,
     'expires_at': expiresAt.millisecondsSinceEpoch,
     'lifetime': lifetime.inSeconds,
@@ -161,11 +164,13 @@ String pickKimiModel(Object? body) {
 /// biz_data: …}}`; anything else is a failure whose details stay unreported.
 Object? parseDeepSeekEnvelope(AccountResponse response) {
   final body = response.body;
-  if (response.status == 401) throw const AgentFailure('deepseek_account_expired');
+  if (response.status == 401)
+    throw const AgentFailure('deepseek_account_expired');
   if (response.status != 200 || body is! Map) {
     throw const AgentFailure('deepseek_account_unavailable');
   }
-  if (body['code'] == 40003) throw const AgentFailure('deepseek_account_expired');
+  if (body['code'] == 40003)
+    throw const AgentFailure('deepseek_account_expired');
   final data = body['data'];
   if (body['code'] != 0 || data is! Map || data['biz_code'] != 0) {
     throw const AgentFailure('deepseek_account_unavailable');
@@ -192,7 +197,9 @@ Map<String, String> deepSeekClientHeaders(String language, Duration offset) => {
   'x-client-bundle-id': '',
   'x-client-platform': 'web',
   'x-client-version': _appVersion,
-  'x-client-locale': language.toLowerCase().startsWith('zh') ? 'zh_CN' : 'en_US',
+  'x-client-locale': language.toLowerCase().startsWith('zh')
+      ? 'zh_CN'
+      : 'en_US',
   'x-client-timezone-offset': '${offset.inSeconds}',
 };
 
@@ -298,7 +305,13 @@ class SubscriptionAccounts {
     );
     _ensureCurrent(attempt);
     onCode?.call(code);
-    final opened = await _watchBrowser(code.verificationUri);
+    // The answer comes by polling, not by a redirect: leaving the page (to
+    // copy the code, or back to Nova) is not giving up. The card's own
+    // Cancel ends it.
+    final opened = await _watchBrowser(
+      code.verificationUri,
+      leavingAbandons: false,
+    );
     try {
       final token = await _orAbandoned(_pollKimi(code, attempt));
       _ensureCurrent(attempt);
@@ -376,129 +389,125 @@ class SubscriptionAccounts {
   /// Signs in to a DeepSeek Platform account in the browser and moves the
   /// conversation to it. The Platform redirects back to a one-off listener on
   /// this device; the token it issues is paid from the account balance.
-  Future<void> signInDeepSeek({void Function()? onCommit}) =>
-      _exclusive((attempt) async {
-        final servers = <HttpServer>[];
-        BrowserReturn? opened;
-        HttpResponse? held;
-        Uri? completion;
-        try {
-          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-          servers.add(server);
-          final redirect = 'http://127.0.0.1:${server.port}/oauth/callback';
-          final state = _random(), verifier = _random(64);
-          final returned = Completer<String>();
-          returned.future.ignore();
-          server.listen((incoming) async {
-            final uri = incoming.uri;
-            final values = uri.queryParametersAll;
-            if (incoming.method != 'GET' ||
-                uri.path != '/oauth/callback' ||
-                values.values.any((v) => v.length != 1) ||
-                uri.queryParameters['state'] != state ||
-                (uri.queryParameters['code'] ?? '').isEmpty ||
-                returned.isCompleted) {
-              incoming.response.statusCode = 400;
-              await incoming.response.close();
-              return;
-            }
-            // Answered once the code is exchanged: with the Platform's own
-            // completion page, or a note to go back to Nova.
-            held = incoming.response;
-            returned.complete(uri.queryParameters['code']);
-          });
-          final headers = deepSeekClientHeaders(
-            language,
-            clock().timeZoneOffset,
-          );
-          final init = parseDeepSeekEnvelope(
-            await request(
-              Uri.parse('$deepSeekPlatformOrigin/auth-api/v0/dsh/auth_init'),
-              json: {
-                'code_challenge': pkceChallenge(verifier),
-                'code_challenge_method': 'S256',
-                'state': state,
-                'redirect_uri': redirect,
-                'locale': headers['x-client-locale'],
-                'login_source': 'web',
-              },
-              headers: headers,
-            ),
-          );
-          if (init is! Map) {
-            throw const AgentFailure('deepseek_account_unavailable');
-          }
-          final page = deepSeekPage(init['authorize_url'], '/dsh/authorize');
-          _ensureCurrent(attempt);
-          opened = await _watchBrowser(page);
-          final String code;
-          try {
-            code = await _orAbandoned(returned.future).timeout(timeout);
-          } on TimeoutException {
-            throw const AgentFailure('deepseek_account_sign_in_timeout');
-          }
-          _ensureCurrent(attempt);
-          final exchanged = parseDeepSeekEnvelope(
-            await request(
-              Uri.parse(
-                '$deepSeekPlatformOrigin/auth-api/v0/dsh/auth_exchange',
-              ),
-              json: {
-                'code': code,
-                'code_verifier': verifier,
-                'redirect_uri': redirect,
-                'device_id': await _deviceId(),
-                'device_model': '${Platform.operatingSystem}-nova',
-                'os_version': Platform.operatingSystemVersion,
-              },
-              headers: headers,
-            ),
-          );
-          final token = exchanged is Map ? exchanged['token'] : null;
-          if (!_isToken(token)) {
-            throw const AgentFailure('deepseek_account_unavailable');
-          }
-          try {
-            completion = deepSeekPage(
-              (exchanged as Map)['authorized_url'],
-              '/dsh/authorized',
-            );
-          } on AgentFailure {
-            completion = null;
-          }
-          _ensureCurrent(attempt);
-          onCommit?.call();
-          await settings.save(
-            endpoint: deepSeekAccountPreset.endpoint,
-            model: deepSeekAccountPreset.recommendedModels.first,
-            key: token as String,
-          );
-        } finally {
-          opened?.stop();
-          final response = held;
-          if (response != null) {
-            try {
-              if (completion != null) {
-                response.statusCode = HttpStatus.found;
-                response.headers.set('Location', completion.toString());
-              } else {
-                response.headers.contentType = ContentType.html;
-                response.write(
-                  '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
-                );
-              }
-              response.headers.set('Cache-Control', 'no-store');
-              await response.close();
-            } catch (_) {}
-          }
-          for (final server in servers) {
-            await server.close(force: true);
-          }
-          try {
-            await closeBrowser();
-          } catch (_) {}
+  Future<void> signInDeepSeek({void Function()? onCommit}) => _exclusive((
+    attempt,
+  ) async {
+    final servers = <HttpServer>[];
+    BrowserReturn? opened;
+    HttpResponse? held;
+    Uri? completion;
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      servers.add(server);
+      final redirect = 'http://127.0.0.1:${server.port}/oauth/callback';
+      final state = _random(), verifier = _random(64);
+      final returned = Completer<String>();
+      returned.future.ignore();
+      server.listen((incoming) async {
+        final uri = incoming.uri;
+        final values = uri.queryParametersAll;
+        if (incoming.method != 'GET' ||
+            uri.path != '/oauth/callback' ||
+            values.values.any((v) => v.length != 1) ||
+            uri.queryParameters['state'] != state ||
+            (uri.queryParameters['code'] ?? '').isEmpty ||
+            returned.isCompleted) {
+          incoming.response.statusCode = 400;
+          await incoming.response.close();
+          return;
         }
+        // Answered once the code is exchanged: with the Platform's own
+        // completion page, or a note to go back to Nova.
+        held = incoming.response;
+        returned.complete(uri.queryParameters['code']);
       });
+      final headers = deepSeekClientHeaders(language, clock().timeZoneOffset);
+      final init = parseDeepSeekEnvelope(
+        await request(
+          Uri.parse('$deepSeekPlatformOrigin/auth-api/v0/dsh/auth_init'),
+          json: {
+            'code_challenge': pkceChallenge(verifier),
+            'code_challenge_method': 'S256',
+            'state': state,
+            'redirect_uri': redirect,
+            'locale': headers['x-client-locale'],
+            'login_source': 'web',
+          },
+          headers: headers,
+        ),
+      );
+      if (init is! Map) {
+        throw const AgentFailure('deepseek_account_unavailable');
+      }
+      final page = deepSeekPage(init['authorize_url'], '/dsh/authorize');
+      _ensureCurrent(attempt);
+      opened = await _watchBrowser(page);
+      final String code;
+      try {
+        code = await _orAbandoned(returned.future).timeout(timeout);
+      } on TimeoutException {
+        throw const AgentFailure('deepseek_account_sign_in_timeout');
+      }
+      _ensureCurrent(attempt);
+      final exchanged = parseDeepSeekEnvelope(
+        await request(
+          Uri.parse('$deepSeekPlatformOrigin/auth-api/v0/dsh/auth_exchange'),
+          json: {
+            'code': code,
+            'code_verifier': verifier,
+            'redirect_uri': redirect,
+            'device_id': await _deviceId(),
+            'device_model': '${Platform.operatingSystem}-nova',
+            'os_version': Platform.operatingSystemVersion,
+          },
+          headers: headers,
+        ),
+      );
+      final token = exchanged is Map ? exchanged['token'] : null;
+      if (!_isToken(token)) {
+        throw const AgentFailure('deepseek_account_unavailable');
+      }
+      try {
+        completion = deepSeekPage(
+          (exchanged as Map)['authorized_url'],
+          '/dsh/authorized',
+        );
+      } on AgentFailure {
+        completion = null;
+      }
+      _ensureCurrent(attempt);
+      onCommit?.call();
+      await settings.save(
+        endpoint: deepSeekAccountPreset.endpoint,
+        model: deepSeekAccountPreset.recommendedModels.first,
+        key: token as String,
+      );
+    } finally {
+      opened?.stop();
+      final response = held;
+      if (response != null) {
+        try {
+          if (completion != null) {
+            response.statusCode = HttpStatus.found;
+            response.headers.set('Location', completion.toString());
+          } else {
+            response.headers.contentType = ContentType.html;
+            response.write(
+              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+            );
+          }
+          response.headers.set('Cache-Control', 'no-store');
+          await response.close();
+        } catch (_) {}
+      }
+      for (final server in servers) {
+        await server.close(force: true);
+      }
+      try {
+        await closeBrowser();
+      } catch (_) {}
+    }
+  });
 
   // ── Keeping a token fresh, signing out ──
 
@@ -514,8 +523,23 @@ class SubscriptionAccounts {
         ProviderCredentials.scopeForEndpoint(kimiCodeEndpoint)) {
       return credential.key;
     }
-    final saved = await _readToken(credential.id);
-    if (saved == null) return credential.key;
+    final saved = await _readToken(credential.id, credential.key);
+    if (saved == null) {
+      // The record renews another key: a call alongside may have renewed it
+      // already. The key stored now decides, not this older copy.
+      if (await _readToken(credential.id) != null) {
+        final current = await settings.credentials.resolve(
+          credential.endpoint,
+          credentialId: credential.id,
+        );
+        if (current != null &&
+            current.id == credential.id &&
+            current.key != credential.key) {
+          return freshKey(current, canWrite: canWrite);
+        }
+      }
+      return credential.key;
+    }
     final now = clock();
     if (!saved.needsRefresh(now)) return credential.key;
     if (!canWrite) {
@@ -530,7 +554,10 @@ class SubscriptionAccounts {
         });
   }
 
-  Future<String> _refresh(ProviderCredential credential, AccountToken saved) async {
+  Future<String> _refresh(
+    ProviderCredential credential,
+    AccountToken saved,
+  ) async {
     _deviceIdCache ??= await _deviceId();
     final AccountResponse answer;
     try {
@@ -564,6 +591,12 @@ class SubscriptionAccounts {
       protocol: credential.protocol,
     );
     await _writeToken(credential.id, token);
+    // The native engines read the key from the projection, not the store.
+    // Not awaited: this renewal may itself run inside a projection (reading
+    // the key to project it), which waiting on another would deadlock.
+    unawaited(
+      settings.refreshApiKeyProjection(credential.id).catchError((Object _) {}),
+    );
     return token.access;
   }
 
@@ -642,9 +675,14 @@ class SubscriptionAccounts {
     }
   }
 
-  Future<AccountToken?> _readToken(String credentialId) async {
+  /// The sign-in behind [key] (any key when null), or null. One that renews
+  /// another key (a plain key pasted over the sign-in, or a key already
+  /// renewed by a call running alongside) is left alone: renewing it would
+  /// replace [key]. A record without `for_key` names no key and renews none.
+  Future<AccountToken?> _readToken(String credentialId, [String? key]) async {
     final entry = (await _tokens())[credentialId];
     if (entry is! Map) return null;
+    if (key != null && entry['for_key'] != _keyHash(key)) return null;
     final refresh = entry['refresh_token'], at = entry['expires_at'];
     final lifetime = entry['lifetime'];
     if (refresh is! String || at is! int || lifetime is! int) return null;
@@ -668,17 +706,23 @@ class SubscriptionAccounts {
     await _storage.write(key: tokensKey, value: jsonEncode(all));
   }
 
-  /// Opens [page] and treats closing it (iOS) or coming back to Nova without
-  /// finishing (Android) as abandoning the sign-in.
-  Future<BrowserReturn?> _watchBrowser(Uri page) async {
+  /// Opens [page] and, with [leavingAbandons], treats closing it (iOS) or
+  /// coming back to Nova without finishing (Android) as abandoning the
+  /// sign-in.
+  Future<BrowserReturn?> _watchBrowser(
+    Uri page, {
+    bool leavingAbandons = true,
+  }) async {
     BrowserReturn? backedOut;
-    if (!Platform.isIOS) backedOut = BrowserReturn.watch(cancelSignIn);
+    if (leavingAbandons && !Platform.isIOS) {
+      backedOut = BrowserReturn.watch(cancelSignIn);
+    }
     final opened = await openBrowser(page);
     if (!opened) {
       backedOut?.stop();
       throw const AgentFailure('account_browser_unavailable');
     }
-    if (Platform.isIOS) {
+    if (leavingAbandons && Platform.isIOS) {
       _browserChannel.setMethodCallHandler((call) async {
         if (call.method == 'closed') cancelSignIn();
       });
@@ -709,7 +753,8 @@ class SubscriptionAccounts {
     Map<String, Object?>? json,
     Map<String, String> headers = const {},
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
     try {
       return await (() async {
         final post = form != null || json != null;

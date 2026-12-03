@@ -265,6 +265,27 @@ class _AccountLoginPanelState extends State<AccountLoginPanel> {
         'Couldn’t reach the service. Check the network and try again.',
       );
     }
+    if (code == 'account_sign_in_pending') {
+      return t(
+        '另一个登录还在进行，先完成或取消它。',
+        'Another sign-in is still open. Finish or cancel it first.',
+      );
+    }
+    if (code == 'account_browser_unavailable') {
+      return t('打不开登录页面，请重试。', 'Couldn’t open the sign-in page. Try again.');
+    }
+    if (code.endsWith('_sign_in_expired') ||
+        code.endsWith('_account_expired')) {
+      return t('登录已过期，请重新登录。', 'The sign-in expired. Sign in again.');
+    }
+    if (code.endsWith('_unavailable') ||
+        code.endsWith('_response_invalid') ||
+        code.endsWith('_response_too_large')) {
+      return t(
+        '服务暂时不可用，请稍后再试。',
+        'The service isn’t available right now. Try again later.',
+      );
+    }
     if (code.startsWith('openrouter_http_4')) {
       return t(
         'OpenRouter 没有确认这次登录，请重新登录。',
@@ -658,9 +679,8 @@ class _DeviceCode extends StatelessWidget {
                   ),
                   TextButton(
                     key: ValueKey('account.$id.copy'),
-                    onPressed: () => Clipboard.setData(
-                      ClipboardData(text: code.userCode),
-                    ),
+                    onPressed: () =>
+                        Clipboard.setData(ClipboardData(text: code.userCode)),
                     style: TextButton.styleFrom(
                       backgroundColor: Nova.wash,
                       foregroundColor: Nova.accentInk,
@@ -916,8 +936,14 @@ class OpenRouterLogin implements KeyAccountLogin {
 /// membership's coding quota) or a DeepSeek Platform account (its balance).
 /// Signing in leaves the token as the provider's key, so the rest is the
 /// ordinary API-key route at [endpoint].
-class PlanAccountLogin implements KeyAccountLogin, DeviceCodeLogin {
-  PlanAccountLogin.kimi(this.accounts) : route = AccountRoute.kimiCode;
+class PlanAccountLogin implements KeyAccountLogin {
+  PlanAccountLogin._(this.accounts, this.route);
+
+  /// Kimi signs in with a device code, which the card shows while it waits.
+  factory PlanAccountLogin.kimi(SubscriptionAccounts accounts) =
+      _KimiAccountLogin;
+
+  /// DeepSeek signs in by a browser redirect: no code to show.
   PlanAccountLogin.deepSeek(this.accounts) : route = AccountRoute.deepSeek;
   final SubscriptionAccounts accounts;
   @override
@@ -930,9 +956,6 @@ class PlanAccountLogin implements KeyAccountLogin, DeviceCodeLogin {
   String get _defaultModel => _kimi
       ? ModelPreset.byId('kimi-coding')!.recommendedModels.first
       : deepSeekAccountPreset.recommendedModels.first;
-
-  @override
-  final ValueNotifier<KimiDeviceCode?> pendingCode = ValueNotifier(null);
 
   @override
   String get badge => _kimi ? 'K' : 'DS';
@@ -950,10 +973,8 @@ class PlanAccountLogin implements KeyAccountLogin, DeviceCodeLogin {
   };
 
   @override
-  Stream<void> get changes => StreamGroupLite.merge([
-    settings.changes,
-    ProviderCredentials.changes,
-  ]);
+  Stream<void> get changes =>
+      StreamGroupLite.merge([settings.changes, ProviderCredentials.changes]);
 
   /// The model the conversation uses on this route now, or null when it is
   /// on something else.
@@ -987,33 +1008,15 @@ class PlanAccountLogin implements KeyAccountLogin, DeviceCodeLogin {
   }
 
   @override
-  Future<void> signIn({VoidCallback? onCommit}) async {
-    if (!_kimi) return accounts.signInDeepSeek(onCommit: onCommit);
-    try {
-      await accounts.signInKimi(
-        onCode: (code) => pendingCode.value = code,
-        onCommit: onCommit,
-      );
-    } finally {
-      pendingCode.value = null;
-    }
-  }
+  Future<void> signIn({VoidCallback? onCommit}) =>
+      accounts.signInDeepSeek(onCommit: onCommit);
 
   @override
   void cancelSignIn() => accounts.cancelSignIn();
 
   @override
-  Future<void> reopen() async {
-    final code = pendingCode.value;
-    if (code != null) await accounts.openBrowser(code.verificationUri);
-  }
-
-  @override
-  Future<void> use() => settings.save(
-    endpoint: endpoint,
-    model: _defaultModel,
-    key: '',
-  );
+  Future<void> use() =>
+      settings.save(endpoint: endpoint, model: _defaultModel, key: '');
 
   @override
   Future<LoginModels> models() async {
@@ -1044,6 +1047,32 @@ class PlanAccountLogin implements KeyAccountLogin, DeviceCodeLogin {
   String signOutWarning(String language) => language == 'zh'
       ? '退出后，这台设备上的 $title 登录会删除，用到它的设置（包括其他空间）随之停用；正在用它对话的话，会改回体验模型。'
       : 'Signing out removes the $title sign-in from this device, and settings that use it (other Spaces too) stop working; a conversation using it goes back to the trial model.';
+}
+
+class _KimiAccountLogin extends PlanAccountLogin implements DeviceCodeLogin {
+  _KimiAccountLogin(SubscriptionAccounts accounts)
+    : super._(accounts, AccountRoute.kimiCode);
+
+  @override
+  final ValueNotifier<KimiDeviceCode?> pendingCode = ValueNotifier(null);
+
+  @override
+  Future<void> signIn({VoidCallback? onCommit}) async {
+    try {
+      await accounts.signInKimi(
+        onCode: (code) => pendingCode.value = code,
+        onCommit: onCommit,
+      );
+    } finally {
+      pendingCode.value = null;
+    }
+  }
+
+  @override
+  Future<void> reopen() async {
+    final code = pendingCode.value;
+    if (code != null) await accounts.openBrowser(code.verificationUri);
+  }
 }
 
 /// The account cards in the order the reader's language puts first: the

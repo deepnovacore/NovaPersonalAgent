@@ -1,9 +1,12 @@
+import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/agent_core/browser_return.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
@@ -150,6 +153,56 @@ void main() {
       expect(config.key, 'access-1');
     });
 
+    test(
+      'leaving for the browser and coming back does not end the sign-in',
+      () async {
+        final binding = TestWidgetsFlutterBinding.ensureInitialized();
+        final grace = BrowserReturn.grace;
+        addTearDown(() => BrowserReturn.grace = grace);
+        BrowserReturn.grace = const Duration(milliseconds: 1);
+        final settings = ModelSettings(native: _Native());
+        var polled = 0;
+        final accounts = SubscriptionAccounts(
+          settings,
+          clock: () => now,
+          // While approval is pending the person goes to copy the code and
+          // comes back, well past the grace a redirect sign-in allows.
+          sleep: (_) async {
+            binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+            binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          },
+          openBrowser: (_) async => true,
+          closeBrowser: () async {},
+          request: (uri, {form, json, headers = const {}}) async {
+            switch (uri.path) {
+              case '/api/oauth/device_authorization':
+                return _ok({
+                  'user_code': 'ABCD',
+                  'device_code': 'dev',
+                  'verification_uri_complete': 'https://www.kimi.com/d',
+                });
+              case '/api/oauth/token':
+                if (polled++ == 0) {
+                  return (
+                    status: 400,
+                    body: {'error': 'authorization_pending'},
+                  );
+                }
+                return _ok({
+                  'access_token': 'access-1',
+                  'refresh_token': 'refresh-1',
+                  'expires_in': 900,
+                });
+            }
+            return (status: 404, body: null);
+          },
+        );
+        await accounts.signInKimi();
+        expect((await settings.read())!.key, 'access-1');
+      },
+    );
+
     test('a declined approval stops without storing anything', () async {
       final settings = ModelSettings(native: _Native());
       final accounts = SubscriptionAccounts(
@@ -281,6 +334,7 @@ void main() {
         key: SubscriptionAccounts.tokensKey,
         value: jsonEncode({
           credential.id: {
+            'for_key': sha256.convert(utf8.encode('access-1')).toString(),
             'refresh_token': 'r',
             'expires_at': now.millisecondsSinceEpoch,
             'lifetime': 900,
@@ -293,6 +347,93 @@ void main() {
       );
       // The record is gone, so the key is no longer treated as renewable.
       expect(await accounts.freshKey(credential), 'access-1');
+    });
+
+    test(
+      'an older copy of a renewed key is answered with the key now',
+      () async {
+        final settings = ModelSettings(native: _Native());
+        final accounts = SubscriptionAccounts(
+          settings,
+          clock: () => now,
+          request: (uri, {form, json, headers = const {}}) =>
+              throw StateError('no request expected'),
+        );
+        await settings.save(
+          endpoint: kimiCodeEndpoint,
+          model: 'kimi-for-coding',
+          key: 'access-1',
+        );
+        final old = (await settings.credentials.resolve(kimiCodeEndpoint))!;
+        await settings.credentials.save(
+          id: old.id,
+          endpoint: old.endpoint,
+          key: 'access-2',
+          protocol: old.protocol,
+        );
+        await settings.storage.write(
+          key: SubscriptionAccounts.tokensKey,
+          value: jsonEncode({
+            old.id: {
+              'for_key': sha256.convert(utf8.encode('access-2')).toString(),
+              'refresh_token': 'r',
+              'expires_at': now
+                  .add(const Duration(hours: 1))
+                  .millisecondsSinceEpoch,
+              'lifetime': 3600,
+            },
+          }),
+        );
+        expect(await accounts.freshKey(old), 'access-2');
+      },
+    );
+
+    test('a key pasted over the sign-in is never renewed over', () async {
+      final settings = ModelSettings(native: _Native());
+      final accounts = SubscriptionAccounts(
+        settings,
+        clock: () => now,
+        request: (uri, {form, json, headers = const {}}) =>
+            throw StateError('no request expected'),
+      );
+      await settings.save(
+        endpoint: kimiCodeEndpoint,
+        model: 'kimi-for-coding',
+        key: 'pasted-key',
+      );
+      final credential = (await settings.credentials.resolve(
+        kimiCodeEndpoint,
+      ))!;
+      await settings.storage.write(
+        key: SubscriptionAccounts.tokensKey,
+        value: jsonEncode({
+          credential.id: {
+            'for_key': sha256.convert(utf8.encode('access-1')).toString(),
+            'refresh_token': 'r',
+            'expires_at': now.millisecondsSinceEpoch,
+            'lifetime': 900,
+          },
+        }),
+      );
+      expect(await accounts.freshKey(credential), 'pasted-key');
+    });
+
+    test('a device-code page off Kimi\'s own site is refused', () {
+      for (final page in [
+        'https://kimi.com.evil.example/d',
+        'https://user@www.kimi.com/d',
+        'http://www.kimi.com/d',
+      ]) {
+        expect(
+          () => parseKimiDeviceCode({
+            'user_code': 'A',
+            'device_code': 'dev',
+            'verification_uri_complete': page,
+          }),
+          throwsA(isA<AgentFailure>()),
+          reason: page,
+        );
+      }
     });
 
     test('the headless engine never renews an expired token', () async {
@@ -309,6 +450,7 @@ void main() {
         key: SubscriptionAccounts.tokensKey,
         value: jsonEncode({
           credential.id: {
+            'for_key': sha256.convert(utf8.encode('access-1')).toString(),
             'refresh_token': 'r',
             'expires_at': now.millisecondsSinceEpoch,
             'lifetime': 900,
@@ -373,109 +515,121 @@ void main() {
       }
     });
 
-    test('signing in exchanges the callback code and uses the account', () async {
-      final settings = ModelSettings(native: _Native());
-      final bodies = <String, Map<String, Object?>>{};
-      String? browserAnswer;
-      final accounts = SubscriptionAccounts(
-        settings,
-        clock: () => now,
-        openBrowser: (page) async {
-          expect(page.path, '/dsh/authorize');
-          final init = bodies['auth_init']!;
-          final callback = Uri.parse(init['redirect_uri'] as String);
-          unawaited(
-            _redirect(
-              callback.replace(
-                queryParameters: {'code': 'c0de', 'state': init['state']},
+    test(
+      'signing in exchanges the callback code and uses the account',
+      () async {
+        final settings = ModelSettings(native: _Native());
+        final bodies = <String, Map<String, Object?>>{};
+        String? browserAnswer;
+        final accounts = SubscriptionAccounts(
+          settings,
+          clock: () => now,
+          openBrowser: (page) async {
+            expect(page.path, '/dsh/authorize');
+            final init = bodies['auth_init']!;
+            final callback = Uri.parse(init['redirect_uri'] as String);
+            unawaited(
+              _redirect(
+                callback.replace(
+                  queryParameters: {'code': 'c0de', 'state': init['state']},
+                ),
+              ).then((answer) => browserAnswer = answer),
+            );
+            return true;
+          },
+          closeBrowser: () async {},
+          request: (uri, {form, json, headers = const {}}) async {
+            final method = uri.pathSegments.last;
+            bodies[method] = json!;
+            expect(headers['x-client-platform'], 'web');
+            return switch (method) {
+              'auth_init' => _ok(
+                _envelope({
+                  'authorize_url':
+                      'https://platform.deepseek.com/dsh/authorize?id=9',
+                  'authorize_id': '9',
+                  'expires_in': 600,
+                }),
               ),
-            ).then((answer) => browserAnswer = answer),
-          );
-          return true;
-        },
-        closeBrowser: () async {},
-        request: (uri, {form, json, headers = const {}}) async {
-          final method = uri.pathSegments.last;
-          bodies[method] = json!;
-          expect(headers['x-client-platform'], 'web');
-          return switch (method) {
-            'auth_init' => _ok(
+              'auth_exchange' => _ok(
+                _envelope({
+                  'token': 'dsh-token',
+                  'authorized_url':
+                      'https://platform.deepseek.com/dsh/authorized',
+                }),
+              ),
+              _ => throw StateError('unexpected $uri'),
+            };
+          },
+        );
+        await accounts.signInDeepSeek();
+        final init = bodies['auth_init']!;
+        expect(init['code_challenge_method'], 'S256');
+        expect(init['redirect_uri'], startsWith('http://127.0.0.1:'));
+        expect(bodies['auth_exchange']!['code'], 'c0de');
+        expect(
+          pkceChallenge(bodies['auth_exchange']!['code_verifier'] as String),
+          init['code_challenge'],
+        );
+        final config = await settings.read();
+        expect(config!.endpoint, deepSeekAccountPreset.endpoint);
+        expect(config.key, 'dsh-token');
+        expect(config.authHeaders, {'x-dsh-auth-token': 'dsh-token'});
+        expect(config.toJson()['auth_header'], 'x-dsh-auth-token');
+        await pumpEventQueue();
+        expect(browserAnswer, contains('302'));
+        expect(
+          browserAnswer,
+          matches(
+            RegExp(
+              r'location: https://platform\.deepseek\.com/dsh/authorized',
+              caseSensitive: false,
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'a forged callback is refused and the sign-in can be cancelled',
+      () async {
+        final settings = ModelSettings(native: _Native());
+        String? forged;
+        late SubscriptionAccounts accounts;
+        accounts = SubscriptionAccounts(
+          settings,
+          clock: () => now,
+          openBrowser: (page) async {
+            scheduleMicrotask(() async {
+              forged = await _redirect(
+                Uri.parse(
+                  'http://127.0.0.1:${_port!}/oauth/callback?code=x&state=wrong',
+                ),
+              );
+              accounts.cancelSignIn();
+            });
+            return true;
+          },
+          closeBrowser: () async {},
+          request: (uri, {form, json, headers = const {}}) async {
+            _port = Uri.parse(json!['redirect_uri'] as String).port;
+            return _ok(
               _envelope({
-                'authorize_url':
-                    'https://platform.deepseek.com/dsh/authorize?id=9',
-                'authorize_id': '9',
+                'authorize_url': 'https://platform.deepseek.com/dsh/authorize',
+                'authorize_id': '1',
                 'expires_in': 600,
               }),
-            ),
-            'auth_exchange' => _ok(
-              _envelope({
-                'token': 'dsh-token',
-                'authorized_url': 'https://platform.deepseek.com/dsh/authorized',
-              }),
-            ),
-            _ => throw StateError('unexpected $uri'),
-          };
-        },
-      );
-      await accounts.signInDeepSeek();
-      final init = bodies['auth_init']!;
-      expect(init['code_challenge_method'], 'S256');
-      expect(init['redirect_uri'], startsWith('http://127.0.0.1:'));
-      expect(bodies['auth_exchange']!['code'], 'c0de');
-      expect(
-        pkceChallenge(bodies['auth_exchange']!['code_verifier'] as String),
-        init['code_challenge'],
-      );
-      final config = await settings.read();
-      expect(config!.endpoint, deepSeekAccountPreset.endpoint);
-      expect(config.key, 'dsh-token');
-      expect(config.authHeaders, {'x-dsh-auth-token': 'dsh-token'});
-      expect(config.toJson()['auth_header'], 'x-dsh-auth-token');
-      await pumpEventQueue();
-      expect(browserAnswer, contains('302'));
-      expect(
-        browserAnswer,
-        matches(RegExp(r'location: https://platform\.deepseek\.com/dsh/authorized', caseSensitive: false)),
-      );
-    });
-
-    test('a forged callback is refused and the sign-in can be cancelled', () async {
-      final settings = ModelSettings(native: _Native());
-      String? forged;
-      late SubscriptionAccounts accounts;
-      accounts = SubscriptionAccounts(
-        settings,
-        clock: () => now,
-        openBrowser: (page) async {
-          scheduleMicrotask(() async {
-            forged = await _redirect(
-              Uri.parse(
-                'http://127.0.0.1:${_port!}/oauth/callback?code=x&state=wrong',
-              ),
             );
-            accounts.cancelSignIn();
-          });
-          return true;
-        },
-        closeBrowser: () async {},
-        request: (uri, {form, json, headers = const {}}) async {
-          _port = Uri.parse(json!['redirect_uri'] as String).port;
-          return _ok(
-            _envelope({
-              'authorize_url': 'https://platform.deepseek.com/dsh/authorize',
-              'authorize_id': '1',
-              'expires_in': 600,
-            }),
-          );
-        },
-      );
-      await expectLater(
-        accounts.signInDeepSeek(),
-        _code('account_sign_in_cancelled'),
-      );
-      expect(forged, startsWith('HTTP/1.1 400'));
-      expect(await settings.read(), isNull);
-    });
+          },
+        );
+        await expectLater(
+          accounts.signInDeepSeek(),
+          _code('account_sign_in_cancelled'),
+        );
+        expect(forged, startsWith('HTTP/1.1 400'));
+        expect(await settings.read(), isNull);
+      },
+    );
   });
 
   test('pasted keys keep the Bearer header', () {

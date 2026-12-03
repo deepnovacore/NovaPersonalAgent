@@ -1739,6 +1739,18 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '网络暂时不可用，进度已保存。',
       'The network is unavailable. Progress was saved.',
     ),
+    'kimi_code_sign_in_expired' || 'deepseek_account_expired' => t(
+      '账号登录已过期。去「设置 › 模型服务 › 账号」重新登录。',
+      'The account sign-in expired. Sign in again in Settings › Model services › Account.',
+    ),
+    'kimi_code_foreground_refresh_required' => t(
+      'Kimi Code 的登录需要在打开 Nova 时续期，打开 App 后再试。',
+      'The Kimi Code sign-in renews only while Nova is open. Open the app and try again.',
+    ),
+    'kimi_code_unavailable' || 'deepseek_account_unavailable' => t(
+      '账号服务暂时不可用，过一会儿再试，或者换个模型。',
+      'The account service isn’t available right now. Try again later, or switch models.',
+    ),
     'kimi_code_plan_required' => t(
       '这个 Kimi 账号没有 Kimi Code 会员额度。开通会员后再试，或在「设置 › 模型服务」换一个模型。',
       'This Kimi account has no Kimi Code plan. Subscribe and try again, or pick another model in Settings › Model services.',
