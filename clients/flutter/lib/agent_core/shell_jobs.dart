@@ -65,9 +65,10 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
   final WorkspaceNativeCall? _native;
   bool _attached = false;
 
-  /// Whether the chat shows its strip for a job (running, or just stopped
-  /// with Restart), so floating things above the composer keep clear of it.
-  final pillShown = ValueNotifier<bool>(false);
+  /// The height of the chat's strip for a job (running, or just stopped with
+  /// Restart), 0 without one, so floating things above the composer keep
+  /// clear of it.
+  final pillExtent = ValueNotifier<double>(0);
 
   Future<Map<String, dynamic>> _call(
     String method,
@@ -122,8 +123,8 @@ class ShellJobs extends ValueNotifier<ShellJob?> {
     } on PlatformException {
       return null;
     } on MissingPluginException {
-      // No native side keeps jobs here at all.
-      return const [];
+      // No native side answered: what runs is not known either.
+      return null;
     }
   }
 

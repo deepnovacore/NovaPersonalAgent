@@ -41,6 +41,7 @@
 @property BOOL cleared;  // every process it started is confirmed gone
 @property BOOL stopping; // a stop, replacement or expiry ended it
 @property BOOL ready;    // its port answered (or it settled without one)
+@property BOOL settled;  // its start has replied; until then the reply owns its logs
 @property int exitCode;
 @property dispatch_semaphore_t done;
 @end
@@ -50,6 +51,9 @@ NSNotificationName const NovaShellJobsChangedNotification = @"NovaShellJobsChang
 NSTimeInterval const NovaShellJobLifetime = 30 * 60;
 static NovaShellJob *currentJob; // jobQueue only
 static NovaShellJob *lastStopped; // jobQueue only; what a restart repeats
+// jobQueue only. A job that ended without every process confirmed gone;
+// nothing new starts until a sweep finds it empty.
+static NovaShellJob *uncleared;
 static dispatch_queue_t jobQueue;
 static NSMutableDictionary<NSString *, NovaShellRun *> *runs;
 static NSString *mountedWorkspace;
@@ -187,7 +191,13 @@ static void announceJobs(void) {
 // confirmed it (a descendant outlived the sweep); sweep again before saying so.
 static BOOL jobCleared(NovaShellJob *job) {
     if (!job.cleared && [ISHShellExecutor killOwnedExecution:job.ownership]) job.cleared = YES;
+    if (!job.cleared) uncleared = job;
     return job.cleared;
+}
+// jobQueue only. Whether a new job may start: nothing earlier remains.
+static BOOL earlierCleared(void) {
+    if (uncleared && jobCleared(uncleared)) uncleared = nil;
+    return uncleared == nil;
 }
 // jobQueue only. Kills the job's whole execution, waits briefly for it and
 // says whether it is confirmed gone.
@@ -302,13 +312,14 @@ static NSMutableDictionary *jobFailure(NSString *message) {
     NSString *replacedID = nil;
     NovaShellJob *replaced = currentJob;
     if (replaced) {
-        BOOL cleared = killJob(replaced); retireJob(replaced); announceJobs();
+        killJob(replaced); retireJob(replaced); announceJobs();
         replacedID = replaced.jobID; released = replaced.port;
-        if (!cleared) {
-            NSMutableDictionary *response = jobFailure(@"The running command could not be confirmed stopped; its processes may still be running, so nothing new was started.");
-            response[@"replaced_job_id"] = replacedID;
-            completion(response); return;
-        }
+    }
+    // Never a second copy beside processes that may still be running.
+    if (!earlierCleared()) {
+        NSMutableDictionary *response = jobFailure(@"The previous command could not be confirmed stopped and is still being cleaned up; nothing new was started. Try again in a moment.");
+        if (replacedID) response[@"replaced_job_id"] = replacedID;
+        completion(response); return;
     }
     // The job just stopped may still hold its own port for a moment; anything
     // else on it is refused at once.
@@ -339,7 +350,10 @@ static NSMutableDictionary *jobFailure(NSString *message) {
         ended.exited = YES;
         dispatch_semaphore_signal(ended.done);
         dispatch_async(jobQueue, ^{
+            // Until its start replies, that reply reads the logs and retires it.
+            if (!ended.settled) return;
             BOOL wasCurrent = currentJob == ended;
+            jobCleared(ended);
             retireJob(ended);
             if (wasCurrent) announceJobs();
         });
@@ -363,7 +377,20 @@ static NSMutableDictionary *jobFailure(NSString *message) {
             if (port > 0 && (listening = loopbackListening(port))) break;
             usleep(100000);
         }
+        if (port > 0 && !listening) {
+            // A server that answers after the reply still gets its URL.
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                while (!job.exited && !job.stopping) {
+                    if (loopbackListening(port)) {
+                        dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
+                        return;
+                    }
+                    usleep(500000);
+                }
+            });
+        }
         dispatch_async(jobQueue, ^{
+            job.settled = YES;
             NSMutableDictionary *response = [@{@"status":@"failed",@"stdout":@"",@"stderr":@"",@"exit_code":NSNull.null,@"truncated":@NO} mutableCopy];
             if (replacedID) response[@"replaced_job_id"] = replacedID;
             if (job.stopping) {
@@ -372,9 +399,9 @@ static NSMutableDictionary *jobFailure(NSString *message) {
             } else if (job.exited) {
                 // It ended on its own: an ordinary result, nothing kept, unless
                 // what it started could not be confirmed gone.
+                response[@"truncated"] = @(readLogs(job.directory, response));
                 response[@"status"] = jobCleared(job) ? @"completed" : @"outcome_unknown";
                 response[@"exit_code"] = exitStatus(job.exitCode);
-                response[@"truncated"] = @(readLogs(job.directory, response));
                 retireJob(job);
                 announceJobs();
             } else {
@@ -408,12 +435,12 @@ static NSMutableDictionary *jobFailure(NSString *message) {
     dispatch_async(jobQueue, ^{
         NovaShellJob *last = lastStopped;
         if (!last) { completion(jobFailure(@"Nothing to restart.")); return; }
-        // Never a second copy beside one that may still be running.
-        if (!jobCleared(last)) { completion(jobFailure(@"The stopped command is still being cleaned up; try again in a moment.")); return; }
         lastStopped = nil;
         [self launchJobCommand:last.command cwd:last.cwd environment:last.environment port:last.port startup:60 released:last.port requestID:nil completion:^(NSDictionary *response) {
-            // A restart that did not come back can be tried again.
-            if (![response[@"status"] isEqual:@"running"] && !lastStopped) lastStopped = last;
+            // A restart that did not come back can be tried again; one that
+            // was stopped (a Space change, a newer start) cannot.
+            NSString *status = response[@"status"];
+            if (![status isEqual:@"running"] && ![status isEqual:@"cancelled"] && !lastStopped) lastStopped = last;
             completion(response);
         }];
     });

@@ -9,9 +9,6 @@ import '../ui/theme.dart';
 /// How long "stopped · restart" stays after the user stops a job.
 const shellJobUndoWindow = Duration(seconds: 4);
 
-/// The height the strip adds above the composer: its top gap and one row.
-const shellJobPillExtent = 6.0 + 36.0;
-
 /// The strip above the composer while Nova keeps a command running: a dot,
 /// what runs and an ×. Tapping opens a server in Nova's browser, or shows a
 /// command in full; × stops it at once and offers a restart for a few
@@ -39,8 +36,13 @@ class _ShellJobPillState extends State<ShellJobPill> {
   /// The job the user just stopped, while the restart offer stands.
   ShellJob? _stopped;
 
-  /// The last restart from the offer did not bring the job back.
-  bool _restartFailed = false;
+  /// Why the stopped row says more than "stopped": `unconfirmed` when the
+  /// stop could not confirm every process exited, `failed` when a restart
+  /// did not come back.
+  String? _note;
+
+  /// A stop is under way; × waits for its answer.
+  bool _stopping = false;
   Timer? _undo;
   bool _expanded = false;
 
@@ -67,16 +69,19 @@ class _ShellJobPillState extends State<ShellJobPill> {
     _undo?.cancel();
     final jobs = widget.jobs;
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => jobs.pillShown.value = false,
+      (_) => jobs.pillExtent.value = 0,
     );
     super.dispose();
   }
 
-  /// Tells others whether the strip shows, after the frame that drew it.
-  void _report(bool shown) {
-    if (widget.jobs.pillShown.value == shown) return;
+  /// Tells others how tall the strip is once it is laid out (after each
+  /// build and when its size animation ends), so the browser picture keeps
+  /// clear of it however many lines it shows.
+  void _report() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.jobs.pillShown.value = shown;
+      if (!mounted) return;
+      final shown = widget.jobs.value != null || _stopped != null;
+      widget.jobs.pillExtent.value = shown ? (context.size?.height ?? 0) : 0;
     });
   }
 
@@ -92,10 +97,10 @@ class _ShellJobPillState extends State<ShellJobPill> {
     });
   }
 
-  void _offerRestart(ShellJob job, {bool failed = false}) {
+  void _offerRestart(ShellJob job, {String? note}) {
     setState(() {
       _stopped = job;
-      _restartFailed = failed;
+      _note = note;
     });
     _undo?.cancel();
     _undo = Timer(shellJobUndoWindow, () {
@@ -103,9 +108,18 @@ class _ShellJobPillState extends State<ShellJobPill> {
     });
   }
 
+  /// Offers the restart only once the stop answers, and says so when its
+  /// processes could not all be confirmed gone. A stop that did not happen
+  /// leaves the running row as it is.
   Future<void> _stop(ShellJob job) async {
-    _offerRestart(job);
-    await widget.jobs.stop(job.id);
+    setState(() => _stopping = true);
+    final outcome = await widget.jobs.stopJob(job.id);
+    if (!mounted) return;
+    setState(() => _stopping = false);
+    if (outcome == 'stopped') _offerRestart(job);
+    if (outcome == 'cleanup_unconfirmed') {
+      _offerRestart(job, note: 'unconfirmed');
+    }
   }
 
   Future<void> _restart() async {
@@ -116,7 +130,7 @@ class _ShellJobPillState extends State<ShellJobPill> {
     // A restart that did not come back says so and can be tried again,
     // rather than the strip silently going away.
     if (!started && mounted && job != null && widget.jobs.value == null) {
-      _offerRestart(job, failed: true);
+      _offerRestart(job, note: 'failed');
     }
   }
 
@@ -140,8 +154,9 @@ class _ShellJobPillState extends State<ShellJobPill> {
     } else {
       child = const SizedBox.shrink(key: ValueKey('shellJob.none'));
     }
-    _report(job != null || _stopped != null);
+    _report();
     return AnimatedSize(
+      onEnd: _report,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       alignment: Alignment.bottomCenter,
@@ -236,7 +251,7 @@ class _ShellJobPillState extends State<ShellJobPill> {
               iconSize: 16,
               color: Nova.secondary,
               icon: const Icon(LucideIcons.x),
-              onPressed: () => unawaited(_stop(job)),
+              onPressed: _stopping ? null : () => unawaited(_stop(job)),
             ),
           ],
         ),
@@ -251,9 +266,14 @@ class _ShellJobPillState extends State<ShellJobPill> {
         Padding(
           padding: const EdgeInsets.only(left: 16),
           child: Text(
-            _restartFailed
-                ? t('没能重新启动', 'Couldn\'t restart')
-                : t('已停止', 'Stopped'),
+            switch (_note) {
+              'failed' => t('没能重新启动', 'Couldn\'t restart'),
+              'unconfirmed' => t(
+                '已停止，但没能确认进程都已退出',
+                'Stopped, but not every process was confirmed gone',
+              ),
+              _ => t('已停止', 'Stopped'),
+            },
             key: const ValueKey('shellJob.stoppedLabel'),
             style: TextStyle(color: Nova.secondary, fontSize: 13.5),
           ),

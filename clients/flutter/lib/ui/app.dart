@@ -69,7 +69,6 @@ import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/shell_jobs.dart';
-import '../conversation/shell_job_pill.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -3936,8 +3935,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ),
           if (browser != null)
             Positioned.fill(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: ShellJobs.instance.pillShown,
+              child: ValueListenableBuilder<double>(
+                valueListenable: ShellJobs.instance.pillExtent,
                 builder: (context, pill, _) => BrowserOverlay(
                   key: const ValueKey('browser-overlay'),
                   state: browser!.view,
@@ -3951,9 +3950,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   bottomInset: fullCall
                       ? MediaQuery.paddingOf(context).bottom + 150
                       : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                            (chatShown
-                                ? 78 + (pill ? shellJobPillExtent : 0)
-                                : 8),
+                            (chatShown ? 78 + pill : 8),
                 ),
               ),
             ),

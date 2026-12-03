@@ -385,6 +385,13 @@ void main() {
   });
 
   group('ShellJobs', () {
+    test('a list no platform answered is unknown, not empty', () async {
+      final jobs = ShellJobs(
+        (method, args) async => throw MissingPluginException(),
+      );
+      expect(await jobs.refresh(), isNull);
+    });
+
     test('mirrors native lists and clears on stop', () async {
       final jobs = ShellJobs(native);
       expect(jobs.value, isNull);
@@ -521,23 +528,66 @@ void main() {
       await tester.pump(shellJobUndoWindow);
     });
 
-    testWidgets('says while it shows, so the browser picture keeps clear', (
+    testWidgets('reports its height, so the browser picture keeps clear', (
       tester,
     ) async {
       final jobs = ShellJobs(native);
       await tester.pumpWidget(app(jobs));
       await tester.pump();
-      expect(jobs.pillShown.value, isFalse);
-      jobs.update([_job]);
+      expect(jobs.pillExtent.value, 0);
+      jobs.update([
+        {
+          'job_id': 'job-2',
+          'command': List.filled(12, 'python3 worker.py --flag').join(' '),
+        },
+      ]);
       await tester.pumpAndSettle();
-      expect(jobs.pillShown.value, isTrue);
+      final row = jobs.pillExtent.value;
+      expect(row, greaterThan(36));
+      // Expanded to several lines, it reports the taller height.
+      await tester.tap(find.byKey(const ValueKey('shellJob.label')));
+      await tester.pumpAndSettle();
+      expect(jobs.pillExtent.value, greaterThan(row + 10));
       await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
       await tester.pumpAndSettle();
       // Restart sits where the picture would; it stays clear until it goes.
-      expect(jobs.pillShown.value, isTrue);
+      expect(jobs.pillExtent.value, greaterThan(0));
       await tester.pump(shellJobUndoWindow);
       await tester.pumpAndSettle();
-      expect(jobs.pillShown.value, isFalse);
+      expect(jobs.pillExtent.value, 0);
+    });
+
+    testWidgets('offers the restart only once the stop answers', (
+      tester,
+    ) async {
+      final answer = Completer<Map<String, dynamic>>();
+      final jobs = ShellJobs(
+        (method, args) async =>
+            method == 'stop_job' ? answer.future : native(method, args),
+      )..update([_job]);
+      await tester.pumpWidget(app(jobs));
+      await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('shellJob.restart')), findsNothing);
+      expect(find.textContaining('本地服务运行中'), findsOneWidget);
+      answer.complete({'stopped': false, 'status': 'cleanup_unconfirmed'});
+      await tester.pumpAndSettle();
+      expect(find.text('已停止，但没能确认进程都已退出'), findsOneWidget);
+      expect(find.byKey(const ValueKey('shellJob.restart')), findsOneWidget);
+      await tester.pump(shellJobUndoWindow);
+    });
+
+    testWidgets('a stop that did not happen leaves it running', (tester) async {
+      final jobs = ShellJobs(
+        (method, args) async => method == 'stop_job'
+            ? throw PlatformException(code: 'boom')
+            : native(method, args),
+      )..update([_job]);
+      await tester.pumpWidget(app(jobs));
+      await tester.tap(find.byKey(const ValueKey('shellJob.stop')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('本地服务运行中'), findsOneWidget);
+      expect(find.text('已停止'), findsNothing);
     });
 
     testWidgets('a job ending on its own just leaves', (tester) async {

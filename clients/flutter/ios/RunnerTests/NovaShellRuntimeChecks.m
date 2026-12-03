@@ -64,7 +64,11 @@ static void finish(int pid, int status) { finishWith(pid, status, ISHShellExecut
     int pid = nextPid++; *ownership = pid;
     @synchronized(running) { running[@(pid)] = completion; }
     NSArray *words = [command componentsSeparatedByString:@" "];
-    if ([words.firstObject isEqual:@"exit"]) {
+    if ([words.firstObject isEqual:@"fail"]) {
+        // Writes its reason to stderr and ends at once, before any port wait.
+        [@"boom" writeToFile:[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"stderr"] atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        dispatch_async(dispatch_get_global_queue(0,0), ^{ finish(pid, [words[1] intValue] << 8); });
+    } else if ([words.firstObject isEqual:@"exit"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100*NSEC_PER_MSEC), dispatch_get_global_queue(0,0), ^{ finish(pid, [words[1] intValue] << 8); });
     } else if ([words.firstObject isEqual:@"dirty"]) {
         @synchronized(running) { [stuck addObject:@(pid)]; }
@@ -213,6 +217,8 @@ static void checkJobs(void) {
     NSDictionary *stubborn = start(@"stuck", 0, 1);
     NSCAssert([stubborn[@"status"] isEqual:@"running"], @"stuck start: %@", stubborn);
     NSCAssert([stopFor(nil, nil) isEqual:@"cleanup_unconfirmed"], @"unconfirmed stop reported as stopped");
+    NSDictionary *second = start(@"serve 18749", 18749, 5);
+    NSCAssert([second[@"status"] isEqual:@"failed"] && [second[@"stderr"] containsString:@"confirmed stopped"], @"started beside unconfirmed processes: %@", second);
     NSDictionary *early = restart();
     NSCAssert([early[@"status"] isEqual:@"failed"] && [early[@"stderr"] containsString:@"cleaned up"], @"restarted beside a live copy: %@", early);
     [stuck removeAllObjects];
@@ -223,6 +229,33 @@ static void checkJobs(void) {
     NSCAssert([blocked[@"status"] isEqual:@"failed"] && [blocked[@"stderr"] containsString:@"confirmed stopped"], @"replaced an unconfirmed job: %@", blocked);
     NSCAssert(NovaShellRuntime.jobs.count == 0, @"unconfirmed job still listed");
     [stuck removeAllObjects];
+
+    // A command that fails at once still reports why.
+    NSDictionary *failed = start(@"fail 2", 18752, 5);
+    NSCAssert([failed[@"status"] isEqual:@"completed"] && [failed[@"exit_code"] intValue] == 2 && [failed[@"stderr"] isEqual:@"boom"], @"early exit lost its logs: %@", failed);
+
+    // A server that answers after its reply still gets its URL.
+    NSDictionary *tardy = start(@"serve 18751 1500", 18751, 0.5);
+    NSCAssert([tardy[@"status"] isEqual:@"running"] && !tardy[@"url"], @"tardy reply: %@", tardy);
+    until = [NSDate dateWithTimeIntervalSinceNow:4];
+    while (!NovaShellRuntime.jobs.firstObject[@"url"] && until.timeIntervalSinceNow > 0) spin(0.05);
+    NSCAssert([NovaShellRuntime.jobs.firstObject[@"url"] isEqual:@"http://localhost:18751/"], @"late port never got its URL: %@", NovaShellRuntime.jobs);
+    NSCAssert(stop(nil), @"tardy stop");
+
+    // A Space change during a restart does not bring the restart back.
+    // It answers 1.5 s after each launch, so the restart is still waiting.
+    NSCAssert([start(@"serve 18750 1500", 18750, 5)[@"status"] isEqual:@"running"], @"restart subject");
+    NSCAssert(stop(nil), @"restart subject stop");
+    spin(0.8);
+    __block NSDictionary *interrupted;
+    [NovaShellRuntime restartLastJobWithCompletion:^(NSDictionary *r) { interrupted = r; }];
+    spin(0.3);
+    [NovaShellRuntime stopAllJobs];
+    until = [NSDate dateWithTimeIntervalSinceNow:6];
+    while (!interrupted && until.timeIntervalSinceNow > 0) spin(0.05);
+    NSCAssert([interrupted[@"status"] isEqual:@"cancelled"], @"interrupted restart: %@", interrupted);
+    NSDictionary *revived = restart();
+    NSCAssert([revived[@"status"] isEqual:@"failed"] && [revived[@"stderr"] containsString:@"Nothing to restart"], @"Space change revived a restart: %@", revived);
 
     begin(nil, @"serve 18748 60000", 18748, 30, ^(NSDictionary *r) {});
     spin(0.2);
