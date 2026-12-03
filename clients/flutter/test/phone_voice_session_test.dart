@@ -394,7 +394,7 @@ void main() {
     );
   }
 
-  for (final mode in SpaceMode.values) {
+  for (final mode in [SpaceMode.standalone]) {
     test(
       '$mode voice memory advertisement and summary are mode gated',
       () async {
@@ -440,21 +440,6 @@ void main() {
             provider.instructions,
             contains('Memory tools are separate from task control'),
           );
-        } else {
-          expect(provider.instructions, isNot(contains('green tea')));
-          expect(provider.instructions, isNot(contains('memory_remember')));
-          final baseline =
-              jsonDecode(
-                    await File(
-                      'test/fixtures/phone_voice_client_instructions.json',
-                    ).readAsString(),
-                  )
-                  as String;
-          final normalized = provider.instructions.replaceFirst(
-            RegExp(r'Current device local date and time: [^ ]+\. Use '),
-            'Current device local date and time: <time>. Use ',
-          );
-          expect(normalized, baseline);
         }
         await session.stop();
         bridge.dispose();

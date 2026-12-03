@@ -18,6 +18,7 @@ import {initializeSourceState,correctionProcessingGrant,isCurrentEvidence,allows
 import {sourceOperation} from './source-operations.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
 import {initializeSourceProcessing,sourceProcessingOperation} from './source-processing.js'
+import {initializeSpaceMirror,mirrorOutbound,spaceMirrorOperation} from './space-mirror.js'
 
 const id = z.string().min(1).max(512)
 const date = z.iso.datetime({offset:true})
@@ -96,6 +97,7 @@ export function initializeMemory(database:LedgerDatabase):void {
     CREATE TABLE IF NOT EXISTS memory_extractions(evidence_id TEXT NOT NULL,attempt_id TEXT NOT NULL,payload_json TEXT NOT NULL,PRIMARY KEY(evidence_id,attempt_id));`)
   initializeSourceProcessing(database)
   initializeEngineOutbox(database)
+  initializeSpaceMirror(database)
 }
 const DIARY_EVIDENCE_PER_DAY=64
 const scrubber = new SensitiveContentPolicy()
@@ -165,7 +167,7 @@ function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
   const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
   return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
 }
-export type MemoryOperation = 'engine_outbox'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
+export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
   const deferFiles=operation==='explicit_write'&&z.boolean().parse(value.defer_files??false)
@@ -182,6 +184,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
     let result:unknown=null
     switch(operation){
       case 'engine_outbox':result=engineOutboxOperation(db,input);break
+      case 'space_ledger':result=spaceMirrorOperation(db,input);break
       case 'explicit_begin':case 'explicit_write':case 'explicit_lookup':result=explicitMemoryOperation(db,operation,input,(op,v)=>memoryOperation(db,op,v,false));break
       case 'space_source_input':case 'space_source_snapshot':result=spaceSourceOperation(db,operation,input,(op,v)=>memoryOperation(db,op,v,false));break
       case 'source_search':result=searchSourceEvidence(db,input);break;
@@ -447,6 +450,8 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       }
       default:throw new Error('STORE_INVALID_OPERATION')
     }
+    // 13-desktop-spec §3.1: local revisions reach the Space ledger before they commit.
+    if(transaction&&!ledgerOnly)mirrorOutbound(db)
     if(transaction){validateMemoryFiles(db);db.exec('COMMIT');committed=true;if(!ledgerOnly&&!deferFiles)flushMemoryFiles(db)}
     return result
   }catch(error){if(transaction&&!committed)db.exec('ROLLBACK');throw error}
@@ -469,6 +474,8 @@ export function reconcileMemoryFiles(db:LedgerDatabase):void {
    if(inheritedGrant){const sourceId=prefix+'manual:'+contentHash(edit.entry_id),revision=readProcessingGrant(db,sourceId)?.revision??0;memoryOperation(db,'source_grant',{source_id:sourceId,expected_revision:revision,grant:{...inheritedGrant,revision:revision+1}},false)}
    write(db,CandidateSchema.parse({entry_id:edit.entry_id,expected_revision:edit.expected_revision,kind:previous.kind,origin:'stated',written_by:'user_correction',evidence_refs:[evidenceId],entity_refs:previous.entity_refs,content:edit.content,valid_until:previous.valid_until,recorded_at:now}))
   }
+  // Hand edits reach the Space ledger as the user's own ops (13 §3.4).
+  mirrorOutbound(db)
   validateMemoryFiles(db);db.exec('COMMIT');committed=true;flushMemoryFiles(db)
  }catch(error){if(!committed)db.exec('ROLLBACK');throw error}
 }

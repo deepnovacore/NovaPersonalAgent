@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {subscribeHostModelRoutesChanges} from '../space-host/model-settings.js'
+import {subscribeHostModelRoutesChanges} from '../data-space/model-settings.js'
 import {personalCommandSchema} from '../personal-agent/contracts.js'
 import type {PersonalCommandContext} from '../personal-agent/host.js'
 import {BlockingConfigurationError, type memoryStatus} from '../config/config.js'
@@ -128,7 +128,7 @@ export function desktopBudgetFailure(error: unknown): DesktopCapabilityState | u
 
 /** The settings window may manage Space pairing, sources, connectors and discovery scheduling; nothing that reads memory, feeds or conversations. */
 export const PERSONAL_SETTINGS_METHODS: readonly string[] = Object.freeze([
-  'space.status', 'space.models.status', 'space.models.configure', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke',
+  'space.models.status', 'space.models.configure',
   'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete',
   'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent',
   'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete',

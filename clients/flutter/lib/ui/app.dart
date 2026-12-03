@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
+import '../memory/memory_page.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
@@ -68,6 +69,7 @@ import '../agent/phone_run.dart';
 import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
+import '../agent_core/shell_jobs.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -151,6 +153,7 @@ import 'quick_entry_page.dart';
 import 'dev_test_cases.dart';
 import '../experience/get_started.dart';
 import '../conversation/task_titles.dart';
+import '../conversation/message_tags.dart';
 import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
@@ -161,6 +164,7 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -239,12 +243,14 @@ class NovaApp extends StatelessWidget {
   static final _sharedIdeas = SharedIdeas();
 
   /// The palette chosen in Settings, laid over [child] (the navigator).
-  Widget _appearance(Widget? child) => ValueListenableBuilder<ThemeMode>(
-    valueListenable: NovaAppearance.theme,
-    builder: (context, mode, _) {
-      final forced = NovaAppearance.brightnessFor(mode);
+  Widget _appearance(Widget? child) => ListenableBuilder(
+    listenable: Listenable.merge([NovaAppearance.theme, NovaAppearance.accent]),
+    builder: (context, _) {
+      final forced = NovaAppearance.brightnessFor(NovaAppearance.theme.value);
+      final tint = NovaAppearance.accent.value;
       final app = NovaBrightness(
         brightness: forced,
+        tint: tint,
         child: SharedIdeasScope(
           notifier: _sharedIdeas,
           // A Builder so the background re-reads the palette when it flips.
@@ -256,7 +262,12 @@ class NovaApp extends StatelessWidget {
       );
       // Always wrapped, so switching modes never remounts the navigator.
       return Theme(
-        data: forced == null ? Theme.of(context) : novaTheme(forced),
+        data: forced == null && tint == NovaTint.nova
+            ? Theme.of(context)
+            : novaTheme(
+                forced ?? MediaQuery.platformBrightnessOf(context),
+                tint,
+              ),
         child: app,
       );
     },
@@ -295,10 +306,6 @@ class NovaApp extends StatelessWidget {
             phoneChannel: phoneChannel,
           )
         : SpaceRoot(
-            // Null in production: each Client Space screen opens its own
-            // native audio port, since one ChannelAudio owns the channel.
-            audio: audio,
-            requestMicrophone: requestMicrophone,
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,
@@ -464,6 +471,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
   TaskTitler? _taskTitler;
+  MessageTagger? _messageTagger;
   AgentCoreHost? _hintHost;
   LocalMemoryStore? _localMemory;
 
@@ -503,13 +511,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _memoryObserverTimer = Timer(_memoryObserverIdle, () {
       if (!mounted) return;
       if (ModelActivity.busy) return _scheduleMemoryObserver();
+      if (!BackgroundGate.allows(BackgroundWork.extraction)) return;
       unawaited(_memoryObserver?.run());
     });
   }
 
   void _memoryObserverNow() {
     _memoryObserverTimer?.cancel();
-    if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+    if (mounted &&
+        !ModelActivity.busy &&
+        BackgroundGate.allows(BackgroundWork.extraction)) {
+      unawaited(_memoryObserver?.run());
+    }
   }
 
   /// The conversation on screen at the last build, null when none was.
@@ -805,6 +818,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         policy: BrowserPolicy(ownPages: Platform.isIOS),
       )..onUserStop = _stopBrowserTurn;
     }
+    // Native tells the chat when the command Nova keeps running changes.
+    if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     // At once, so the Space this one replaces never lends it its sources.
@@ -1228,7 +1243,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
-                    shell: workspace == null ? null : WorkspaceShell(workspace),
+                    shell: workspace == null
+                        ? null
+                        : WorkspaceShell(
+                            workspace,
+                            keepRunning: Platform.isIOS,
+                          ),
                     queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
@@ -1300,10 +1320,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _hintHost?.removeListener(_hintToolsOnDevice);
         _hintHost = host..addListener(_hintToolsOnDevice);
         _taskTitler?.dispose();
+        _messageTagger?.dispose();
         _taskTitler = TaskTitler(
           host,
           model: settingsDiaryModel(host.settings),
           language: () => language,
+        );
+        _messageTagger?.dispose();
+        _messageTagger = MessageTagger(
+          host,
+          model: settingsDiaryModel(host.settings),
         );
         _taskNotifier = TaskOutcomeNotifier(
           host,
@@ -2332,6 +2358,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onNova: () => unawaited(_openNova()),
+      onMemory: switch (_localMemory) {
+        final memory? when memory.available && !_experience => () => unawaited(
+          _openMemory(memory),
+        ),
+        _ => null,
+      },
+      memoryCount: _localMemory?.active.length,
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -2845,6 +2878,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  Future<void> _openMemory(LocalMemoryStore memory) async {
+    await openMemoryPage(
+      context,
+      store: memory,
+      language: language,
+      assistantName: _assistantName,
+    );
+    if (!mounted) return;
+    _profileChanges.value++;
+    setState(() => _profileRevision++);
+  }
+
   /// The empty profile's way in: Nova opens the conversation in the main
   /// chat, so the user answers a question instead of writing an essay.
   Future<void> _chatAboutYou() async {
@@ -2968,6 +3013,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
       : localConversation.currentState?.dictating == true
       ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : !kIsWeb && Platform.isIOS
+      ? ShellJobs.instance.leaveLoss(language)
       : null;
 
   @override
@@ -3042,6 +3089,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _petAvatarStore?.dispose();
     _taskNotifier?.dispose();
     _taskTitler?.dispose();
+    _messageTagger?.dispose();
     _hintHost?.removeListener(_hintToolsOnDevice);
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());
@@ -3750,6 +3798,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    shellJobs: Platform.isIOS
+                                        ? ShellJobs.instance
+                                        : null,
+                                    onOpenLocalUrl: (url) =>
+                                        unawaited(browser?.openForUser(url)),
                                     onLocalModels:
                                         !kIsWeb &&
                                             (Platform.isIOS ||
@@ -3950,18 +4003,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             ),
           if (browser != null)
             Positioned.fill(
-              child: BrowserOverlay(
-                key: const ValueKey('browser-overlay'),
-                state: browser!.view,
-                reserve: _chatReserve,
-                webView: (_) => browserPlatformView(),
-                language: language,
-                topInset: MediaQuery.paddingOf(context).top + 64,
-                // Clear of the call controls, or the tab bar and composer.
-                bottomInset: fullCall
-                    ? MediaQuery.paddingOf(context).bottom + 150
-                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                          (chatShown ? 78 : 8),
+              child: ValueListenableBuilder<double>(
+                valueListenable: ShellJobs.instance.pillExtent,
+                builder: (context, pill, _) => BrowserOverlay(
+                  key: const ValueKey('browser-overlay'),
+                  state: browser!.view,
+                  reserve: _chatReserve,
+                  webView: (_) => browserPlatformView(),
+                  language: language,
+                  topInset: MediaQuery.paddingOf(context).top + 64,
+                  // Clear of the call controls, or the tab bar, the composer
+                  // and the strip of a kept server above it (its × and
+                  // Restart sit where the picture would).
+                  bottomInset: fullCall
+                      ? MediaQuery.paddingOf(context).bottom + 150
+                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                            (chatShown ? 78 + pill : 8),
+                ),
               ),
             ),
         ],

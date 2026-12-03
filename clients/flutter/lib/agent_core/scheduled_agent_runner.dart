@@ -1,4 +1,3 @@
-import '../space/space_storage.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/widgets.dart';
@@ -19,6 +18,7 @@ import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
 import '../services/preferences.dart' show savedAppLanguage;
+import '../sync/background_owner.dart';
 
 /// Deletes one run's task conversation and tool journal from secure storage.
 Future<void> purgeScheduleRunStorage(String runId) async {
@@ -86,9 +86,6 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     bool headless = false,
     AgentWorkspace? workspace,
   }) async {
-    if (SpaceStorage.active?.mode == SpaceMode.client) {
-      throw StateError('client_runtime_forbidden');
-    }
     final nativeWake = ScheduleWake();
     await nativeWake.acquire(headless: headless);
     try {
@@ -158,9 +155,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> wake() {
-    if (_disposed || SpaceStorage.active?.mode == SpaceMode.client) {
+    if (_disposed) {
       return Future.value();
     }
+    if (!BackgroundGate.allows(BackgroundWork.all)) return Future.value();
     return _wakeInFlight ??= _wake().whenComplete(() => _wakeInFlight = null);
   }
 

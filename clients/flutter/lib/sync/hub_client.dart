@@ -77,10 +77,7 @@ class HubClient {
               'POST',
               '/v1/chain/spaces',
               body: {'record': genesis},
-              headers: {
-                if (bootstrapToken != null)
-                  'x-relay-bootstrap-token': bootstrapToken,
-              },
+              headers: {'x-relay-bootstrap-token': ?bootstrapToken},
             )
             as Map,
       );
@@ -101,8 +98,9 @@ class HubClient {
               as Map;
       final records = (page['records'] as List).cast<String>();
       out.addAll(records);
-      if (records.isEmpty || after + out.length >= (page['length'] as int))
+      if (records.isEmpty || after + out.length >= (page['length'] as int)) {
         return out;
+      }
     }
   }
 
@@ -144,10 +142,15 @@ class HubSession {
     required this.space,
     required this.device,
     required this.keys,
+    this.kind,
   });
   final HubClient client;
   final String space, device;
   final KeyPairs keys;
+
+  /// 'phone' or 'desktop', told to the hub for background ownership (S7).
+  final String? kind;
+  Map<String, String> get _headers => {'x-nova-device-kind': ?kind};
   String? _token;
   int _expiresAt = 0;
 
@@ -205,22 +208,45 @@ class HubSession {
         path,
         body: body,
         token: await _login(),
+        headers: _headers,
       );
     } on HubFailure catch (failure) {
       if (failure.status != 401) rethrow;
       forget();
-      return client.request(method, path, body: body, token: await _login());
+      return client.request(
+        method,
+        path,
+        body: body,
+        token: await _login(),
+        headers: _headers,
+      );
     }
   }
 
+  /// Valid for 10 minutes (S2 board A ③a).
   Future<Json> createInvitation() async => Map<String, dynamic>.from(
-    await call('POST', '/v1/chain/invitations', body: {}) as Map,
+    await call('POST', '/v1/chain/invitations', body: {'ttlMs': 600000}) as Map,
   );
 
   Future<List<Json>> joinRequests() async => [
     for (final r in await call('GET', '/v1/chain/requests') as List)
       Map<String, dynamic>.from(r as Map),
   ];
+
+  /// When each member last reached the hub, and its kind (S7).
+  /// With the hub's own clock.
+  Future<(Map<String, ({int at, String? kind})>, int)> seen() async {
+    final r = await call('GET', '/v1/chain/seen') as Map;
+    final devices = {
+      for (final e in (r['devices'] as Map).entries)
+        e.key as String: (
+          at: (e.value as Map)['at'] as int,
+          kind: e.value['kind'] as String?,
+        ),
+    };
+    // A hub from before the clock was added: this device's own.
+    return (devices, r['now'] as int? ?? DateTime.now().millisecondsSinceEpoch);
+  }
 
   LogHub log(String name) => LogHub(this, name);
 }

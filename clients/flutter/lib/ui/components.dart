@@ -983,48 +983,75 @@ Future<String?> editTextSheet(
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
-    builder: (context) => UnsavedGuard(
-      dirty: dirty,
-      language: language,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetHeader(
-              title: title,
-              cancel: tr(language, 'Cancel'),
-              done: tr(language, 'Save'),
-              onDone: () => Navigator.pop(context, controller.text.trim()),
-            ),
-            // Header stays pinned; the field scrolls when the keyboard leaves little room.
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                child: TextField(
-                  controller: controller,
-                  autofocus: true,
-                  maxLength: limit,
-                  minLines: lines,
-                  maxLines: math.max(lines, 6),
-                  style: const TextStyle(fontSize: 16, height: 1.4),
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    counterStyle: TextStyle(color: Nova.tertiary, fontSize: 12),
+    builder: (context) => _DisposesWithSheet(
+      controller: controller,
+      child: UnsavedGuard(
+        dirty: dirty,
+        language: language,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SheetHeader(
+                title: title,
+                cancel: tr(language, 'Cancel'),
+                done: tr(language, 'Save'),
+                onDone: () => Navigator.pop(context, controller.text.trim()),
+              ),
+              // Header stays pinned; the field scrolls when the keyboard leaves little room.
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  child: TextField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLength: limit,
+                    minLines: lines,
+                    maxLines: math.max(lines, 6),
+                    style: const TextStyle(fontSize: 16, height: 1.4),
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      counterStyle: TextStyle(
+                        color: Nova.tertiary,
+                        fontSize: 12,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
   );
-  // The sheet's reverse animation may still read the controller this frame.
-  WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
   return result;
+}
+
+/// Disposes [controller] when the sheet's content leaves the tree: only then
+/// has its closing animation stopped reading it. A keyboard that is still
+/// going down keeps that animation running well past the next frame.
+class _DisposesWithSheet extends StatefulWidget {
+  const _DisposesWithSheet({required this.controller, required this.child});
+  final TextEditingController controller;
+  final Widget child;
+
+  @override
+  State<_DisposesWithSheet> createState() => _DisposesWithSheetState();
+}
+
+class _DisposesWithSheetState extends State<_DisposesWithSheet> {
+  @override
+  void dispose() {
+    widget.controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class SheetHeader extends StatelessWidget {

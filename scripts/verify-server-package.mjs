@@ -29,17 +29,11 @@ async function exchange(port, path, frame) {
 try {
   const packageRoot = resolve(dirname(await realpath(executable)), '..')
   // Resolve from the installed runtime, never from this repository's workspace.
-  const configEntry = join(packageRoot, 'runtime/dist/src/space-host/config.js')
+  const configEntry = join(packageRoot, 'runtime/dist/src/data-space/config.js')
   const installedRequire = createRequire(configEntry)
   const {RelayServer} = await import(pathToFileURL(installedRequire.resolve('@nova-personal-agent/relay/server')))
-  const {initializeHostSpace, readHostSpaceConfig} = await import(pathToFileURL(configEntry))
-  const relay = new RelayServer({securityPath: ':memory:', mailboxPath: ':memory:', bootstrapToken: 'installed-package-smoke-bootstrap-credential'})
-  try {
-    const relayUrl = await relay.listen()
-    const configPath = join(root, 'space-host.json')
-    const initialized = await initializeHostSpace({configPath, personalPath: join(root, 'personal.json'), relayUrl, bootstrapToken: 'installed-package-smoke-bootstrap-credential'})
-    assert.equal(readHostSpaceConfig(configPath).space, initialized.space)
-  } finally { await relay.close() }
+  const relay = new RelayServer({securityPath: ':memory:', spaceLogPath: ':memory:', bootstrapToken: 'installed-package-smoke-bootstrap-credential'})
+  try { assert.match(await relay.listen(), /^http:/u) } finally { await relay.close() }
   const {loadProjectNativeHostFromResources} = await import(pathToFileURL(join(packageRoot, 'runtime/dist/src/projects/project-native-resource.js')))
   const {loadCodexSandboxProbeFromResources} = await import(pathToFileURL(join(packageRoot, 'runtime/dist/src/executors/codex/production-host.js')))
   const nativeOptions = {resourcesPath: join(packageRoot, 'resources'), platform: process.platform, arch: process.arch, electronAbi: process.versions.modules}

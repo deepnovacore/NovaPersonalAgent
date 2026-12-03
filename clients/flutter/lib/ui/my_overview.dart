@@ -24,7 +24,15 @@ class MyOverview extends StatelessWidget {
     this.assistantName = 'Nova',
     this.personaSummary,
     this.onEditName,
+    this.onMemory,
+    this.memoryCount,
   });
+
+  /// Opens the memory page; with it the Nova card splits into 人设 and 记忆.
+  final VoidCallback? onMemory;
+
+  /// How many things are remembered, for the 记忆 card.
+  final int? memoryCount;
 
   /// Changes what Nova calls the user, from the pencil beside 「关于小雨」.
   final VoidCallback? onEditName;
@@ -68,7 +76,13 @@ class MyOverview extends StatelessWidget {
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          if (onNova != null) ...[_nova(), const SizedBox(height: 14)],
+          if (onNova != null && onMemory != null) ...[
+            _companion(),
+            const SizedBox(height: 14),
+          ] else if (onNova != null) ...[
+            _nova(),
+            const SizedBox(height: 14),
+          ],
           _knowledge(context),
           const SizedBox(height: 14),
           if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
@@ -88,6 +102,125 @@ class MyOverview extends StatelessWidget {
       ),
     );
   }
+
+  /// Nova itself, with its two ways in: who it is (人设, the persona page)
+  /// and what it remembers (记忆).
+  Widget _companion() => Container(
+    decoration: BoxDecoration(
+      color: Nova.wash,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            if (avatar != null) ...[
+              SizedBox.square(dimension: 64, child: avatar),
+              const SizedBox(width: 14),
+            ],
+            Expanded(
+              child: Text(
+                assistantName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: NovaText.heading,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _entryCard(
+                  key: const ValueKey('my-overview-nova'),
+                  title: t('人设', 'Persona'),
+                  detail: personaSummary ?? t('定制你的伙伴', 'Make it yours'),
+                  icon: LucideIcons.heart,
+                  hue: NovaHue.devices,
+                  onTap: onNova!,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _entryCard(
+                  key: const ValueKey('my-overview-memory'),
+                  title: t('记忆', 'Memory'),
+                  detail: switch (memoryCount) {
+                    null || 0 => t('还没记住什么', 'Nothing yet'),
+                    final n => t('记得 $n 件事', n == 1 ? '1 thing' : '$n things'),
+                  },
+                  icon: LucideIcons.messageCircle,
+                  hue: NovaHue.conversation,
+                  onTap: onMemory!,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _entryCard({
+    required Key key,
+    required String title,
+    required String detail,
+    required IconData icon,
+    required Color hue,
+    required VoidCallback onTap,
+  }) => Semantics(
+    button: true,
+    child: Material(
+      color: Nova.cell,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(icon, size: 22, color: hue),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   /// Nova itself: the one way into its portrait, name and personality.
   Widget _nova() => Semantics(

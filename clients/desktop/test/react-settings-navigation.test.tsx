@@ -15,7 +15,7 @@ test('the rail orders API keys before models and splits MCP out below 执行器'
  try{
   await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'))
   const rail=[...v.container.querySelectorAll('#settings-nav .nav-item')].map(node=>node.textContent)
-  assert.deepEqual(rail,['通用','简报','主题','用量','API 密钥','模型','技能','执行器','MCP','连接器','设备','权限','隐私与数据','知识库'])
+  assert.deepEqual(rail,['通用','简报','主题','用量','API 密钥','模型','技能','执行器','MCP','连接器','权限','隐私与数据','知识库'])
   assert.equal(v.container.querySelector('#category-codex'),null,'编程 is no longer a top-level tab')
   // 执行器 only offers coding in v1.0; Loop Camera (vision) controls are hidden.
   fireEvent.click(v.container.querySelector('#category-capabilities')!)

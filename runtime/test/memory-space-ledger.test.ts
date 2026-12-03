@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import {test, type TestContext} from 'node:test'
+import {spawn} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join, resolve} from 'node:path'
+import {createInterface} from 'node:readline'
+import {DatabaseSync} from 'node:sqlite'
+import {MemoryLedgerStore} from '../src/memory-ledger/store.js'
+import {replayFrom} from '../src/ledger-v2/replay.js'
+import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
+import {contentHash, type EntryRevision} from '../src/memory-substrate/store.js'
+import type {ExplicitMemoryReceipt} from '../src/memory/explicit-memory.js'
+
+// 13-desktop-spec §3, §5: the desktop memory on the Space ledger.
+
+const prefix = `personal:${createHash('sha256').update('user').digest('hex')}:`
+const consumer = 'chat', now = '2026-12-03T10:00:00.000Z'
+const grant = {revision: 1, scope_revision: 0, extraction_provider: 'fixture', embedding_provider: null, conversation_providers: [consumer]}
+
+function fixture(t: TestContext, name = 'a') {
+  const root = mkdtempSync(join(tmpdir(), `nova-space-ledger-${name}-`)), path = join(root, 'ledger.sqlite')
+  let db!: DatabaseSync
+  const open = () => {
+    const store = new MemoryLedgerStore(path, p => db = new DatabaseSync(p), {spaceDirectory: path + '.space'})
+    store.open()
+    store.memory('enable_files', {})
+    return store
+  }
+  const f = {root, path, store: open(), db: () => db, reopen: () => {
+    f.store.close()
+    f.store = open()
+  }}
+  t.after(() => {
+    f.store.close()
+    rmSync(root, {recursive: true, force: true})
+  })
+  return f
+}
+
+const configure = (store: MemoryLedgerStore) => store.memory('space_ledger', {action: 'configure', prefix, grant: {...grant, extraction_provider: null}}) as {imported: number}
+
+function remember(store: MemoryLedgerStore, index: number, text = `Synthetic fact ${index}`): ExplicitMemoryReceipt {
+  const turn = {sourceId: `turn-${index}`, text, occurredAt: now}, id = `${prefix}e:${index}`
+  store.memory('explicit_begin', {prefix, turn})
+  return store.memory('explicit_write', {prefix, turn, requestId: `write-${index}`, consumer, arguments: {action: 'set', kind: 'fact', text, quote: text}, grant,
+    evidence: {id, source_id: `${prefix}explicit:${index}`, source_kind: 'user_correction', locator: id, observed_at: now, recorded_at: now, raw_text: text, hash: contentHash(id), trust: 'trusted_user'}, automaticHash: contentHash(text)}) as ExplicitMemoryReceipt
+}
+
+function latest(db: DatabaseSync, entryId: string): EntryRevision | null {
+  const row = db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? ORDER BY revision DESC LIMIT 1').get(entryId)
+  return row ? JSON.parse(String(row.payload_json)) as EntryRevision : null
+}
+
+/** The ledger file on disk (version 2 while local), replayed. */
+function ledgerFile(path: string) {
+  const file = JSON.parse(readFileSync(path + '.space/ledger.json', 'utf8')) as {checkpoint: Parameters<typeof replayFrom>[0], ops: {type: string, by: string}[]}
+  return {state: replayFrom(file.checkpoint, file.ops).state, ops: file.ops}
+}
+
+const texts = (state: ReturnType<typeof ledgerFile>['state']) =>
+  Object.values(state.entries).filter(e => e.deleted === null).map(e => (e.content as {text: string}).text).sort()
+
+test('existing memory is imported once; later writes and purges become ledger ops', t => {
+  const f = fixture(t)
+  const first = remember(f.store, 1), second = remember(f.store, 2)
+  assert.equal(first.state, 'committed')
+  // No configuration yet: the memory stays local and no ledger file is written.
+  assert.equal(existsSync(f.path + '.space/ledger.json'), false)
+  assert.equal(configure(f.store).imported, 2)
+  let ledger = ledgerFile(f.path)
+  assert.deepEqual(texts(ledger.state), ['Synthetic fact 1', 'Synthetic fact 2'])
+  assert.ok(Object.values(ledger.state.entries).every(e => e.written_by === 'user' && e.origin === 'stated'))
+  // Evidence leaves as reference and hash only.
+  assert.ok(Object.values(ledger.state.entries).every(e => (e.evidence as {quote?: string}[]).every(item => item.quote === undefined)))
+
+  f.reopen()
+  assert.equal(configure(f.store).imported, 0)
+  remember(f.store, 3, 'Prefers green tea')
+  ledger = ledgerFile(f.path)
+  assert.deepEqual(texts(ledger.state), ['Prefers green tea', 'Synthetic fact 1', 'Synthetic fact 2'])
+  assert.equal(ledger.ops.filter(op => op.type === 'import').length, 1)
+  assert.deepEqual(ledger.ops.at(-1), {...ledger.ops.at(-1), type: 'entry.put', by: 'user'})
+  assert.equal(ledger.state.dropped, 0)
+
+  const entryId = second.id
+  const revision = latest(f.db(), entryId)!.revision
+  f.store.memory('purge', {entry_prefix: prefix, request_id: 'forget-2', selection: {kind: 'entry', id: entryId, expected_revision: revision}})
+  ledger = ledgerFile(f.path)
+  assert.deepEqual(texts(ledger.state), ['Prefers green tea', 'Synthetic fact 1'])
+  assert.equal(ledger.state.entries[entryId.slice(prefix.length)]!.deleted, 'user')
+  assert.ok(Object.keys(ledger.state.forgotten).length > 0)
+  // §6: the forgotten text is not on disk in the ledger file.
+  assert.doesNotMatch(readFileSync(f.path + '.space/ledger.json', 'utf8'), /Synthetic fact 2/u)
+})
+
+test('ledger changes from other devices are written back as revisions, without echo', t => {
+  const f = fixture(t)
+  configure(f.store)
+  const ledger = spaceLedgerOf(f.db())!
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: 'phone-1', kind: 'preference', origin: 'stated', content: {text: 'Likes hiking'}, evidence: []}})
+  ledger.append({type: 'diary.write', by: 'model', body: {day: '2026-12-01', text: 'A quiet day.', sources: [], generated_at: now}})
+  const before = ledger.state()
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+  const row = latest(f.db(), `${prefix}phone-1`)!
+  assert.equal(row.kind, 'preference')
+  assert.equal(row.written_by, 'user_correction')
+  assert.equal(row.content.text, 'Likes hiking')
+  assert.equal(latest(f.db(), `${prefix}diary:2026-12-01`)!.content.text, 'A quiet day.')
+  // Nothing went back out: the ledger did not change.
+  assert.deepEqual(spaceLedgerOf(f.db())!.state(), before)
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: []})
+
+  // A forget on another device purges the entry here.
+  ledger.append({type: 'entry.forget', by: 'user', body: {entry: 'phone-1'}})
+  assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: [`${prefix}phone-1`]})
+})
+
+const hubServer = process.env.NOVA_TEST_RELAY_SERVER
+test('two desktops share memory through a real hub', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), b = fixture(t, 'b')
+  remember(a.store, 1, 'Allergic to peanuts')
+  configure(a.store)
+  configure(b.store)
+  remember(b.store, 2, 'Plays the cello')
+  const created = await a.store.space({action: 'create', hubUrl})
+  assert.equal(created.mode, 'synced', JSON.stringify(created))
+  assert.match(created.recoveryCode as string, /^[A-Z2-9]{24}$/u)
+  const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+  const joining = await b.store.space({action: 'join', invitation}) as {code: string}
+  const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string, code: string}[]}
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0]!.code, joining.code)
+  await a.store.space({action: 'admit', device: requests[0]!.device})
+  const joined = await b.store.space({action: 'join_poll'})
+  assert.equal(joined.admitted, true, JSON.stringify(joined))
+  // B read A's memory and merged its own; A hears of B's on its next round.
+  const textsOf = (db: DatabaseSync) => db.prepare(`SELECT payload_json FROM memory_revisions WHERE entry_id>=? AND entry_id<?`).all(prefix, prefix + '\u{10ffff}')
+    .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
+  await b.store.space({action: 'sync'})
+  assert.deepEqual([...new Set(textsOf(b.db()))].sort(), ['Allergic to peanuts', 'Plays the cello'])
+  await a.store.space({action: 'sync'})
+  assert.deepEqual([...new Set(textsOf(a.db()))].sort(), ['Allergic to peanuts', 'Plays the cello'])
+  const status = await a.store.space({action: 'status'})
+  assert.equal((status.members as string[]).length, 2)
+})

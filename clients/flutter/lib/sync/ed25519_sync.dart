@@ -79,8 +79,9 @@ abstract final class SyncEd25519 {
     List<int> signatureBytes,
     List<int> publicKeyBytes,
   ) {
-    if (publicKeyBytes.length != 32 || signatureBytes.length != 64)
+    if (publicKeyBytes.length != 32 || signatureBytes.length != 64) {
       return false;
+    }
 
     // Decompress `a`
     final a = _pointDecompress(publicKeyBytes);

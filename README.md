@@ -17,7 +17,7 @@
 [![YouTube](https://img.shields.io/badge/YouTube-宣传片-FF0000?logo=youtube&logoColor=white)](https://youtu.be/YHziCK_cKbQ)
 
 
-**NearSide APP：这可能是第一个纯手机本地闭环的 Personal Agent，也可能是 iOS 上最硬核的本地 Personal Agent。**
+**NearSide APP 更新：首个纯手机本地闭环的 Personal Agent。**
 
 本地优先（全能力端侧支持）、能打电话（实时语音对话）、边干活边聊（前后脑架构）、越聊越懂你（时间线抽取、长期记忆）。无需云电脑或远程沙箱，支持设备接力。
 
@@ -107,7 +107,7 @@ npa doctor
 
 如需运行桌面端编码任务，请提前安装并登录所选编码 Agent（默认 Codex；仅在使用 Codex 后端时需要安装）。
 
-**跨设备 Space：** 手机与电脑默认各自独立运行，无需中继。如需多端接力，可在桌面或无头服务器启动 Host，其他设备经端到端加密 Relay（自托管或 Tailscale 自动配置，仅转发密文）接入。详见 [Space 指南](docs/zh-CN/space-host-client.md) 与 [Relay 说明](relay/README.md)。
+**多设备空间：** 手机与电脑默认各自独立运行，无需服务器。想让几台设备共用一个空间，部署一个同步服务器（只存密文），在设备页扫码加入即可。详见[多设备](docs/zh-CN/multi-device.md)与 [hub 说明](relay/README.md)。
 
 ### 3.2 从源码开发
 
@@ -174,7 +174,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 |---|---|
 | [文档首页](docs/zh-CN/README.md) | 完整文档地图 |
 | [上手指南](docs/zh-CN/getting-started.md) | 安装、凭据配置与源码运行 |
-| [Space / Host / Client](docs/zh-CN/space-host-client.md) · [Relay](relay/README.md) · [NearSide 手机端](docs/zh-CN/iphone.md) | 设备配对与 Host 部署 |
+| [多设备](docs/zh-CN/multi-device.md) · [Hub](relay/README.md) · [NearSide 手机端](docs/zh-CN/iphone.md) | 多设备空间与同步服务器 |
 | [Workbench](docs/zh-CN/workbench.md) · [任务](docs/zh-CN/tasks.md) · [个人记忆](docs/zh-CN/personal-memory.md) | 主窗口、交办的任务与记忆管理 |
 | [执行器](docs/zh-CN/executors/overview.md) · [编码 Agent](docs/zh-CN/executors/coding.md) · [资料来源与连接器](docs/zh-CN/sources-and-connectors.md) | Nova 能做什么、能读取哪些资料 |
 | [支持矩阵](docs/zh-CN/support-matrix.md) · [设置](docs/zh-CN/settings.md) | 服务商、模型与配置 |

@@ -288,7 +288,6 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('nova:personal:directory'),
     openFeishuVerification: url => ipcRenderer.invoke('nova:personal:feishu-verification', url),
     knowledgeAction: payload => ipcRenderer.invoke('nova:knowledge:action', payload),
-    spaceCreate: request => ipcRenderer.invoke('nova:space:create', request),
     localModels: (command, id) => ipcRenderer.invoke('nova:local-models:command', command, id),
     onLocalModelEvent: callback => {
       if (typeof callback !== 'function') return () => {}

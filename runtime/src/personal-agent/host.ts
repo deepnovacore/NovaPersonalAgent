@@ -1,11 +1,10 @@
+import type {BackgroundWork} from '../ledger-v2/background-owner.js'
 import type {ContextReply} from '../orchestration/context-worker.js'
 import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
 import {abortable} from '../core/camera-session.js'
 import {contextDependenciesSchema,emptyContextDependencies,mergeContextDependencies,type ContextDependencies} from './context-dependencies.js'
 import {lifestyleNewsInterests} from '../news/interests.js';
 import {chatFailure,type ChatFailure} from './chat-failure.js';
-import type {JsonValue} from '../core/events.js';
-import {spaceMobileArguments} from '../space-host/mobile-tools.js';
 import {COMPUTER_VISION_REQUIRED_MESSAGE} from './computer-use/contract.js'
 import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import {computerUseCommandSchema,type ComputerUseState,type ComputerUseCommandResult,type ComputerPreflightItem} from './computer-use/contract.js'
@@ -36,8 +35,7 @@ import {SourceProcessingAgent} from './source-processing-agent.js';
 import {BackgroundJobLedger,RECORD_ONLY} from './background-job.js';
 import {notificationResultText,notificationTaskWaitingText} from '../notifications/content.js';
 import {NotificationService} from '../notifications/service.js';
-import type {SpaceHostController} from '../space-host/config.js';
-import {spaceRelayNotificationAdapter} from '../notifications/adapters/space-relay.js';
+import type {HostModelRoutesStore} from '../data-space/model-settings.js';
 import {novaNotificationAdapter} from '../notifications/adapters/nova.js';
 import {feedNotification,feedNotificationKey,feedSourceId} from '../notifications/feed.js';
 import {goalCheckinSource,type NotificationChannelAdapter,type NotificationInput} from '../notifications/contracts.js';
@@ -80,10 +78,7 @@ import type {UnifiedRetrieval,UnifiedRetrievalResult} from '../memory/retrieval.
 import {validateMemoryOverview, type MemoryOverview} from './memory-overview.js';
 import {personalFeedIdForAffordance,type ContextView} from '../core/context-view.js';
 import { createHash, randomUUID } from 'node:crypto';
-import {AudioOwnerArbiter} from '../space-host/audio-owner.js';
-import type {SpaceVoiceHostPort,VoiceReceipts} from '../space-host/voice.js';
-import type {PlaybackFrame} from '../realtime/playback.js';
-export interface SpaceVoiceSink {onAudioFrame(frame:PlaybackFrame):void;onAudioClear(utteranceId:string,generationEpoch:number):void;onAudioAlert(utteranceId:string|null,generationEpoch:number|null):void;onAudioTerminal(utteranceId:string,generationEpoch:number):void}
+import {AudioOwnerArbiter} from './audio-owner.js';
 import { z } from 'zod';
 import type { PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
@@ -158,6 +153,8 @@ export interface PersonalFeishu {
     close(): Promise<void>;
 }
 export interface HostOptions {
+    /** S7: whether this device does that background work in a synced Space (absent: always). */
+    backgroundAllowed?:(work:BackgroundWork)=>boolean;
     readingCopiesDirectory?: string;
     explicitMemoryConsumer?:()=>string|undefined;
     discoveryMemoryConsumer?:()=>string|undefined;
@@ -672,7 +669,7 @@ export class PersonalAgentHost {
     scheduledTaskTick():Promise<void>{
         const operation=this.#scheduledTail.then(async()=>{
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
-            await this.sourceProcessingAgent.tick();await this.schedules.claimDue();await this.#reconcileScheduledRuns()
+            if(this.options.backgroundAllowed?.('extraction')!==false)await this.sourceProcessingAgent.tick();if(this.options.backgroundAllowed?.('all')!==false)await this.schedules.claimDue();await this.#reconcileScheduledRuns()
             for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
                 // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
@@ -972,10 +969,9 @@ export class PersonalAgentHost {
     #voiceTransition=false;
     #clearingConversations=new Set<string>();
     #conversationEmit:((frame:Record<string,unknown>)=>void)|undefined;
-    #spaceHost:SpaceHostController|undefined;
-    setSpaceHost(controller:SpaceHostController){if(this.#opened)throw Error('space_host_already_started');this.#spaceHost=controller}
-    async invokeSpaceMobile(raw:unknown,context:{request_id:string;stillWanted:()=>boolean}):Promise<JsonValue>{const args=spaceMobileArguments.parse(raw),space=this.#spaceHost?.service;if(!space)throw Error('space_host_unconfigured');if(!context.stillWanted())throw Error('superseded');if(args.operation==='list')return {devices:this.#spaceHost!.status().clients};if(args.operation==='result')return space.mobileResult(args.action_id) as JsonValue??{status:'pending'};return {...await space.requestMobileAction(args.device,args.action,60000,hash(context.request_id)),status:'pending'}}
-    spaceHostStatus(){return this.#spaceHost?.status()??{mode:'independent'}}
+    #spaceModels:HostModelRoutesStore|undefined;
+    /** Model routes of an isolated data space (NOVA_SPACE_HOST_CONFIG), edited from the desktop. */
+    setSpaceModels(store:HostModelRoutesStore){if(this.#opened)throw Error('space_models_already_started');this.#spaceModels=store}
     #spaceFrameListeners=new Set<(frame:Record<string,unknown>)=>void>();
     subscribeSpaceFrames(listener:(frame:Record<string,unknown>)=>void):()=>void{this.#spaceFrameListeners.add(listener);return()=>this.#spaceFrameListeners.delete(listener)}
     spaceChatMessages(){return this.#state.conversations.items.filter(item=>item.kind!=='schedule'&&item.kind!=='build').flatMap(item=>item.messages.map(message=>({...structuredClone(message),status:message.generation_status??message.delivery??'completed'})))}
@@ -1178,33 +1174,9 @@ export class PersonalAgentHost {
     })}
     rememberWorkOwner(id:string,conversationId:string,approvalId?:string):Promise<void>{return this.#serial(async()=>{const next=structuredClone(this.#state);if(!next.conversations.items.some(item=>item.id===conversationId))return;next.conversations.work_owners[id]=conversationId;if(approvalId)next.conversations.approval_owners[approvalId]=conversationId;for(const owners of [next.conversations.work_owners,next.conversations.approval_owners])for(const key of Object.keys(owners).slice(0,-1024))delete owners[key];await this.#commit(next)})}
     voiceService(){const id=this.#state.conversations.voice_id??(this.#presentationMode==='orb'?this.#orbVoiceBinding.conversation_id:null);return id&&this.#conversationPool?.hasVoice(id)?this.#conversationPool.service(id):undefined}
-    /** Host-wide audio owner shared by desktop, the legacy LAN phone and Space voice calls. */
+    /** Host-wide audio owner shared by desktop and the LAN phone. */
     readonly audioOwner=new AudioOwnerArbiter();
-    #remoteVoice:string|null=null;#spaceVoiceEnabled=false;#spaceVoiceAdmission:string|undefined;#spaceVoiceSink:SpaceVoiceSink|undefined;
-    /** Conversation whose voice call may play while the window is backgrounded (Space voice, approved decision 5). */
-    remoteVoiceConversationId():string|null{return this.#remoteVoice}
-    /** The desktop composition enables Space voice; the headless server does not (deferred to Phase 5). */
-    enableSpaceVoice():void{this.#spaceVoiceEnabled=true}
-    setSpaceVoiceSink(sink:SpaceVoiceSink|undefined):void{this.#spaceVoiceSink=sink}
-    /** Audio sink while a Space call owns audio. */
-    spaceVoiceSink():SpaceVoiceSink|undefined{return this.audioOwner.spaceDevice===undefined?undefined:this.#spaceVoiceSink}
-    spaceVoicePort():SpaceVoiceHostPort|undefined{
-        if(!this.#spaceVoiceEnabled)return undefined;
-        const command=async(id:string,enabled:boolean)=>{const result=await this.command({type:'personal.command',request_id:randomUUID(),method:'conversations.voice',params:{id,enabled,...(enabled?{voice_mode:'chat'}:{})}},{client_id:'space:voice'}) as {ok?:boolean;error?:string};if(!result.ok)throw Error(typeof result.error==='string'&&/^[a-z_]{1,64}$/u.test(result.error)?result.error:'voice_unavailable')};
-        return {
-            arbiter:this.audioOwner,
-            requireChat:id=>{const row=this.conversationSnapshot(0).items.find(item=>item.id===id);if(!row)throw Error('conversation_not_found');if(!['chat','topic'].includes(row.kind)||(row.mode??'chat')!=='chat')throw Error('conversation_read_only')},
-            voiceConversationId:()=>this.#state.conversations.voice_id??null,
-            // Admission re-checks chat-only inside the same command that starts voice, so a conversation
-            // switched to plan (or another kind) during the join is refused rather than forced into chat voice.
-            startVoice:async id=>{this.#spaceVoiceAdmission=id;try{await command(id,true)}finally{this.#spaceVoiceAdmission=undefined}},
-            stopVoice:id=>command(id,false),
-            sendAudio:(id,pcm)=>this.sendConversationAudio(id,pcm),
-            receipts:():VoiceReceipts|undefined=>this.voiceService(),
-            setRemoteVoice:id=>{this.#remoteVoice=id},
-        };
-    }
-    async sendConversationAudio(id:string,pcm:Uint8Array):Promise<void>{if(this.#presentationMode==='background'&&this.#remoteVoice!==id)throw Error('presentation_hidden');if(this.#state.conversations.voice_id!==id)throw Error('voice_not_owned');await this.#conversationPool?.sendAudio(id,pcm)}
+    async sendConversationAudio(id:string,pcm:Uint8Array):Promise<void>{if(this.#presentationMode==='background')throw Error('presentation_hidden');if(this.#state.conversations.voice_id!==id)throw Error('voice_not_owned');await this.#conversationPool?.sendAudio(id,pcm)}
     async #conversationCommand(method:string,p:Record<string,unknown>):Promise<unknown>{
         if(typeof p.id==='string'&&this.#state.conversations.items.some(item=>item.id===p.id&&item.kind==='schedule'))throw Error('hidden_conversation');
         if(method==='conversations.targets'){return {targets:await this.#codingTargets?.list()??[],executors:this.#workbenchExecutors,local_build_supported:['darwin','win32'].includes(process.platform)}}
@@ -1226,7 +1198,6 @@ export class PersonalAgentHost {
             // Starting voice clears the conversation runtime; on the active Build that would abort
             // its in-flight run. Voice on other conversations stays available during a Build.
             if(q.enabled&&item.kind==='build'&&this.activeLocalBuild()?.id===item.id)throw Error('conversation_busy');
-            if(q.enabled&&this.#spaceVoiceAdmission===q.id&&(!['chat','topic'].includes(item.kind)||(item.mode??'chat')!=='chat'))throw Error('conversation_read_only');
             const c=this.#state.conversations;
             const voiceMode=q.voice_mode??(this.#presentationMode==='orb'&&this.#orbVoiceBinding.conversation_id===q.id?this.#orbVoiceBinding.voice_mode:item.kind==='build'?'build':item.mode??'chat');
             if(q.enabled){
@@ -1529,13 +1500,13 @@ export class PersonalAgentHost {
           while(this.#timelineEpoch!==checked)await check().done
         }
         await stillAuthorized();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();await progress?.(partial)},{...(run??{scope:'local',force:false}),beforeModelCall:stillAuthorized});await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),spaceRelayNotificationAdapter(()=>this.#spaceHost?.service),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
           await authorize();signal.throwIfAborted();return result;
-        }:undefined,()=>{this.#notify();this.#seedNews()},{job:()=>this.jobs.job('profile-warmup',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),participants:options.profileParticipantMessages===true,report:result=>appendAcceptanceCounts('profile_result',{['outcome_'+result.outcome]:1,latency_ms:result.latency_ms,items:result.items})}); this.workbenchContext=options.generateWorkbench?new DailyWorkbench({path:options.path+'.workbench-daily.json',legacyPath:options.path+'.context.json',generate:options.generateWorkbench,life:()=>this.life,changed:()=>this.#notify(),inputs:()=>this.#timelineInputs(),inputsReady:()=>this.#memoryReady,scope:()=>options.userScope+':'+this.#timelineScope(),timezone:()=>dailyBriefSettings(this.#state.settings).timezone,now:()=>this.#now(),ready:()=>this.#workbenchReady(),job:()=>this.jobs.job('workbench',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}):new WorkbenchContext(options.path+'.context.json',!options.memory()?.sourceProcessing&&options.generateContext?async(entries,signal)=>{const refs=[...new Set(entries.flatMap(entry=>entry.refs.map(ref=>ref.entry_id)))];const current=await this.#generationMemories(refs);const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[])];const authorized=entries.filter(entry=>entry.refs.every(ref=>allowed.some(item=>item.id===ref.entry_id&&item.version===ref.version)));signal.throwIfAborted();appendAcceptanceCounts('context_model',{eligible_candidates:authorized.length,model_calls:1});return withModelPurpose('context',()=>options.generateContext!(authorized,signal))}:undefined,()=>this.#notify(),{job:()=>this.jobs.job('context-cards',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.projectDigests=new ProjectDigests(options.path+'.project-digests.json',options.generateDigests&&!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?(projects,signal)=>{const authorize=()=>{const allowed=new Map((this.#sources?.contextEntries?.()??[]).map(entry=>[entry.id,entry.version]));if(projects.some(project=>project.documents.some(d=>allowed.get(d.entry_id)!==d.version)))throw Error('processing_consent_required')};try{authorize()}catch(error){return Promise.reject(error instanceof Error?error:Error('processing_consent_required'))}appendAcceptanceCounts('digest_model',{projects:projects.length,model_calls:1});return withModelPurpose('digest',()=>options.generateDigests!(projects,signal,authorize))}:undefined,()=>this.#digestsChanged(),{job:()=>this.jobs.job('project-digests',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),report:result=>appendAcceptanceCounts('digest_result',{['outcome_'+result.outcome]:1,projects:result.projects,digests:result.digests,latency_ms:result.latency_ms})}); this.#store = new PersonalStore(options.path); this.tasks=new TaskService(options.path+'.tasks.json',()=>this.#contextAuthorityChanged(),taskId=>{if(this.#recovering||this.#recoveryBlocked.has(taskId))throw new TaskExecutionRejected('task_recovery_blocked')}); this.schedules=new ScheduleService(options.path+'.schedules.json',()=>this.#contextAuthorityChanged(),()=>this.#now()); // Only source processing shows its runs to clients (the profile status); the other jobs' records are bookkeeping.
-      this.jobs=new BackgroundJobLedger(options.path+'.jobs.json',job=>{if(job==='source-processing')this.#notify()},()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
+        }:undefined,()=>{this.#notify();this.#seedNews()},{job:()=>this.jobs.job('profile-warmup',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),...(options.backgroundAllowed?{allowed:()=>options.backgroundAllowed!('all')}:{}),participants:options.profileParticipantMessages===true,report:result=>appendAcceptanceCounts('profile_result',{['outcome_'+result.outcome]:1,latency_ms:result.latency_ms,items:result.items})}); this.workbenchContext=options.generateWorkbench?new DailyWorkbench({path:options.path+'.workbench-daily.json',legacyPath:options.path+'.context.json',generate:options.generateWorkbench,life:()=>this.life,changed:()=>this.#notify(),inputs:()=>this.#timelineInputs(),inputsReady:()=>this.#memoryReady,scope:()=>options.userScope+':'+this.#timelineScope(),timezone:()=>dailyBriefSettings(this.#state.settings).timezone,now:()=>this.#now(),ready:()=>this.#workbenchReady(),job:()=>this.jobs.job('workbench',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}):new WorkbenchContext(options.path+'.context.json',!options.memory()?.sourceProcessing&&options.generateContext?async(entries,signal)=>{const refs=[...new Set(entries.flatMap(entry=>entry.refs.map(ref=>ref.entry_id)))];const current=await this.#generationMemories(refs);const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[])];const authorized=entries.filter(entry=>entry.refs.every(ref=>allowed.some(item=>item.id===ref.entry_id&&item.version===ref.version)));signal.throwIfAborted();appendAcceptanceCounts('context_model',{eligible_candidates:authorized.length,model_calls:1});return withModelPurpose('context',()=>options.generateContext!(authorized,signal))}:undefined,()=>this.#notify(),{job:()=>this.jobs.job('context-cards',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.projectDigests=new ProjectDigests(options.path+'.project-digests.json',options.generateDigests&&!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?(projects,signal)=>{const authorize=()=>{const allowed=new Map((this.#sources?.contextEntries?.()??[]).map(entry=>[entry.id,entry.version]));if(projects.some(project=>project.documents.some(d=>allowed.get(d.entry_id)!==d.version)))throw Error('processing_consent_required')};try{authorize()}catch(error){return Promise.reject(error instanceof Error?error:Error('processing_consent_required'))}appendAcceptanceCounts('digest_model',{projects:projects.length,model_calls:1});return withModelPurpose('digest',()=>options.generateDigests!(projects,signal,authorize))}:undefined,()=>this.#digestsChanged(),{job:()=>this.jobs.job('project-digests',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),report:result=>appendAcceptanceCounts('digest_result',{['outcome_'+result.outcome]:1,projects:result.projects,digests:result.digests,latency_ms:result.latency_ms})}); this.#store = new PersonalStore(options.path); this.tasks=new TaskService(options.path+'.tasks.json',()=>this.#contextAuthorityChanged(),taskId=>{if(this.#recovering||this.#recoveryBlocked.has(taskId))throw new TaskExecutionRejected('task_recovery_blocked')}); this.schedules=new ScheduleService(options.path+'.schedules.json',()=>this.#contextAuthorityChanged(),()=>this.#now()); // Only source processing shows its runs to clients (the profile status); the other jobs' records are bookkeeping.
+      this.jobs=new BackgroundJobLedger(options.path+'.jobs.json',job=>{if(job==='source-processing')this.#notify()},()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),...(options.backgroundAllowed?{allowed:()=>options.backgroundAllowed!('all')}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
     get path(): string { return this.options.path; }
     connectionChanged(): void { this.#timelineInvalidated();this.#contextAuthorityChanged(); }
     setConnectors(connectors: PersonalFeishu): void { this.#connectors = connectors; }
@@ -1657,7 +1628,6 @@ export class PersonalAgentHost {
             for (const item of this.#state.feed) {
                 if (item.lifecycle === 'active' && item.user_state !== 'dismissed' && (!item.snooze_until || Date.parse(item.snooze_until) <= this.#now().getTime()) && this.#proactiveAdmitted(item)) await this.#pool(item);
             }
-            await this.#spaceHost?.open();
             this.#readingCopies?.start();
             if(!deferBackground)this.startBackgroundWork();
             this.#orchestration.start();
@@ -1709,7 +1679,6 @@ export class PersonalAgentHost {
     }
     async #close(): Promise<void> {
         await this.#orchestration?.close();this.#orchestration=undefined;
-        await this.#spaceHost?.close();
         this.#opened = false;
         this.#sourceReady = false;
         this.#memoryReady = false;
@@ -2708,7 +2677,7 @@ export class PersonalAgentHost {
     #taskInputRuns=new Set<Promise<unknown>>();
     #readRuns=new Set<Promise<unknown>>();
     /** Snapshot reads (no connector or CLI work; only the usual receipt is written) must not wait behind a slow command. The pairing poll asks the relay, so it must not hold one up either. */
-    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return ORCHESTRATION_READ_METHODS.has(command.method)||command.method==='orch.worker.cancel'||command.method==='state'||command.method==='space.pairings'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='persona.avatar.get'||command.method==='persona.draft'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
+    static #bypassRead(command:{method:string;params:Record<string,unknown>}):boolean{return ORCHESTRATION_READ_METHODS.has(command.method)||command.method==='orch.worker.cancel'||command.method==='state'||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='voice_messages.audio'||command.method==='persona.avatar.get'||command.method==='persona.draft'||command.method==='feishu.status'&&command.params.cached===true&&Object.keys(command.params).length===1}
     command(raw: unknown, context?:PersonalCommandContext): Promise<unknown> { const parsed = personalCommandSchema.parse(raw);
         if(PersonalAgentHost.#bypassRead(parsed)){if(!this.#opened||this.#readRuns.size>=8)return Promise.resolve({ type: 'personal.result', request_id: parsed.request_id, ok: false, error: 'unavailable' });const run=this.#executeCommand(parsed,context);this.#readRuns.add(run);void run.finally(()=>this.#readRuns.delete(run)).catch(()=>{ /* caller receives rejection */ });return run}
         if (!this.#opened || this.#pendingCommands >= 8)
@@ -2740,23 +2709,16 @@ export class PersonalAgentHost {
         const client=context?.client_id;
         if((scheduleCommand||taskCommand||command.method==='conversations.approve')&&!client)return {type:'personal.result',request_id:command.request_id,ok:false,error:'unauthenticated'};
         const receiptId=scoped?hash({client:client??null,request:command.request_id}):command.request_id;
-        const taskRead=ORCHESTRATION_READ_METHODS.has(command.method)||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='space.pairings'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
+        const taskRead=ORCHESTRATION_READ_METHODS.has(command.method)||command.method==='artifacts.list'||command.method==='artifacts.preview'||command.method==='space.models.status'||command.method==='tasks.get'||command.method==='tasks.list'||['schedules.list','schedules.get','schedules.history','schedules.presets','schedules.preview'].includes(command.method);
         const payload=scoped?hash(canonicalJson(command)):hash(command),prior=taskRead?undefined:this.#state.receipts[receiptId];
         if(prior&&command.method==='identity.configure'&&command.params.user_name!==undefined&&prior.payload===payload&&!(prior.result as {identity_pending?:boolean})?.identity_pending){try{await this.synchronizePreferredName();return prior.result}catch(error){return {type:'personal.result',request_id:command.request_id,ok:false,error:error instanceof Error?error.message:'unavailable'}}}
         if(prior&&!(command.method==='identity.configure'&&prior.payload===payload&&(prior.result as {identity_pending?:boolean})?.identity_pending))
         return prior.payload === payload ? prior.result : { type: 'personal.result', request_id: command.request_id, ok: false, error: scoped?'request_conflict':'request_id_conflict' }; let result: unknown,inputStatus:'failed'|'unknown'='failed'; try {
         let data: unknown;
         const m = this.options.memory(), p = command.params;
-        if(command.method==='space.status'){data=this.spaceHostStatus()}
-        else if(command.method.startsWith('space.')){if(!this.#spaceHost)throw Error('space_host_unconfigured');
-            if(command.method==='space.models.status'){z.object({}).strict().parse(p);data=this.#spaceHost.modelsStatus()}
-            else if(command.method==='space.models.configure')data=await this.#spaceHost.configureModels(p,'desktop:'+command.request_id);
-            else if(command.method==='space.invitation')data=await this.#spaceHost.invitation();
-            else if(command.method==='space.pairings')data=await this.#spaceHost.pairings();
-            else if(command.method==='space.confirm_pairing'){const q=z.object({id:z.string(),fingerprint:z.string()}).strict().parse(p);data=await this.#spaceHost.confirmPairing(q.id,q.fingerprint)}
-            else if(command.method==='space.revoke'){const q=z.object({device:z.string()}).strict().parse(p);data=await this.#spaceHost.revoke(q.device)}
-            else if(command.method==='space.mobile_action'){const q=z.object({device:z.string(),action:z.unknown()}).strict().parse(p);data=await this.#spaceHost.service!.requestMobileAction(q.device,q.action)}
-            else if(command.method==='space.mobile_result'){const q=z.object({action_id:z.string()}).strict().parse(p);data=this.#spaceHost.service!.mobileResult(q.action_id)}
+        if(command.method==='space.models.status'||command.method==='space.models.configure'){if(!this.#spaceModels)throw Error('space_models_unconfigured');
+            if(command.method==='space.models.status'){z.object({}).strict().parse(p);data=this.#spaceModels.view()}
+            else{data=await this.#spaceModels.configure(p,'desktop:'+command.request_id);this.connectionChanged()}
         }
         else if(command.method==='notifications.configure'){const q=z.object({binding_id:z.string()}).strict().parse(p);await this.configureNotifications(q.binding_id);data=this.notifications.snapshot();}
         else if(command.method==='notifications.retry'){const q=z.object({id:z.string(),confirm_unknown:z.boolean().optional()}).strict().parse(p);await this.notifications.retry(q.id,q.confirm_unknown);await this.flushNotifications();data=this.notifications.snapshot();}

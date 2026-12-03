@@ -19,6 +19,12 @@ import Foundation
     precondition(NovaWorkspaceRequest.validRoot(root.appendingPathComponent("nova-workspace").path, support:root))
     precondition(!NovaWorkspaceRequest.validRoot("/tmp/nova-workspace", support:root))
     precondition(NovaWorkspaceRequest.quote("a'b") == "'a'\\''b'")
+    // A kept job's port: absent is none; only unprivileged integers pass.
+    precondition(NovaWorkspaceRequest.port(nil) == 0)
+    precondition(NovaWorkspaceRequest.port(NSNumber(value:8000)) == 8000)
+    for bad: Any in [NSNumber(value:80), NSNumber(value:65536), NSNumber(value:8000.5), NSNumber(value:true), "8000"] {
+      precondition(NovaWorkspaceRequest.port(bad) == nil, "accepted port \(bad)")
+    }
     print("NovaWorkspaceRequestChecks passed")
   }
 }

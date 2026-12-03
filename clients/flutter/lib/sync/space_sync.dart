@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -9,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../ledger/ledger.dart';
 import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
+import 'background_owner.dart';
 import 'device_identity.dart';
 import 'hub_client.dart';
 import 'member_chain.dart';
@@ -154,6 +154,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     space: hubSpace,
     device: device,
     keys: keys,
+    kind: Platform.isIOS || Platform.isAndroid ? 'phone' : 'desktop',
   );
 
   MemberChain get chain => identity.chain;
@@ -177,8 +178,22 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     'chain': chain.records,
   };
 
-  Future<void> _persist() =>
-      store.write(_key(localSpace), jsonEncode(_binding()));
+  Future<void> _persist() async {
+    await store.write(_key(localSpace), jsonEncode(_binding()));
+    await _rewriteOwners();
+  }
+
+  /// After the members changed, before the next election: a sole member
+  /// keeps everything, anyone else keeps only an election's result. Never
+  /// fails the caller; a missing file errs on the side of a local Space.
+  Future<void> _rewriteOwners() async {
+    try {
+      await _writeOwners({
+        for (final w in BackgroundWork.values)
+          w.name: chain.members.length <= 1 || (_decidedAt != null && owns(w)),
+      });
+    } catch (_) {}
+  }
 
   /// The binding of [localSpace], or null for a local-only Space.
   static Future<SpaceSync?> load(
@@ -212,8 +227,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   }
 
   /// Forgets the binding (sync turned off, or this device removed).
-  static Future<void> unbind(String localSpace, BindingStore store) =>
-      store.write(_key(localSpace), null);
+  /// Forgets the binding; with [directory], also the owner decision, so the
+  /// Space is plain local again for the headless engine.
+  static Future<void> unbind(
+    String localSpace,
+    BindingStore store, {
+    Directory? directory,
+  }) async {
+    await store.write(_key(localSpace), null);
+    if (directory != null) {
+      final file = File('${directory.path}/sync-owner.json');
+      if (file.existsSync()) await file.delete();
+    }
+  }
 
   // ---- LedgerSyncSetup ----
 
@@ -223,6 +249,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     counters: _FileCounters(File('${directory.path}/sync-counters.json')),
     save: save,
     owner: isOwner,
+    ownerNow: () => owns(BackgroundWork.all),
   );
 
   /// Writes the periodic snapshot (11 §7); refined by the background-work
@@ -392,11 +419,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// New chain records and the content keys they carry.
   Future<void> refreshChain() async {
     final records = await client.readChain(hubSpace);
-    if (records.length < chain.length)
+    if (records.length < chain.length) {
       throw const ChainFailure('chain_shortened');
+    }
     for (var i = 0; i < chain.length; i++) {
-      if (records[i] != chain.records[i])
+      if (records[i] != chain.records[i]) {
         throw const ChainFailure('chain_forked');
+      }
     }
     if (records.length == chain.length) return;
     final next = MemberChain.replay(records);
@@ -406,6 +435,102 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   }
 
   bool get removed => !chain.members.containsKey(device);
+
+  // ---- background work (S7) ----
+
+  /// 'auto' or a member's device id; the Space's setting, set from the
+  /// settings log (S6).
+  String ownerPreference = 'auto';
+
+
+  /// The owner of each kind of work as last decided with fresh hub data,
+  /// and when.
+  final _owners = <BackgroundWork, String?>{};
+  DateTime? _decidedAt;
+
+  File get _ownerFile => File('${directory.path}/sync-owner.json');
+
+  /// Whether this device does [work]. A sole member always does; otherwise
+  /// only after a round decided so while online. Offline, a decision lasts
+  /// only as long as another device would wait before taking over, so two
+  /// devices never both do the work.
+  bool owns(BackgroundWork work) {
+    if (removed || chain.members.length <= 1) return true;
+    final at = _decidedAt;
+    if (at == null) return cachedOwns(directory, work) ?? false;
+    return _owners[work] == device &&
+        DateTime.now().difference(at) <= offlineGrace;
+  }
+
+  /// How long an owner that cannot reach the hub keeps working: no longer
+  /// than the shortest takeover, so a device taking over and a returning
+  /// one overlap at most this long (S7).
+  static const offlineGrace = extractionTakeover;
+
+  String? ownerOf(BackgroundWork work) => _owners[work];
+
+  /// The last decision written for [directory], for the headless engine,
+  /// which opens no hub link. Null when the Space has never synced.
+  static bool? cachedOwns(Directory directory, BackgroundWork work) {
+    try {
+      final file = File('${directory.path}/sync-owner.json');
+      if (!file.existsSync()) return null;
+      final v = jsonDecode(file.readAsStringSync()) as Map;
+      if (v[work.name] != true) return false;
+      // A sole member has nobody to hand the work to.
+      if (v['sole'] == true) return true;
+      final at = v['at'];
+      return at is int &&
+          DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at)) <=
+              offlineGrace;
+    } catch (_) {
+      // Unreadable: a synced Space errs on not doing the work.
+      return false;
+    }
+  }
+
+  /// A binding exists from here on: until a round decides, only a sole
+  /// member does background work, for the headless engine too.
+  Future<void> _writeOwners(Map<String, bool> owns) async {
+    final temporary = File('${_ownerFile.path}.writing');
+    await temporary.parent.create(recursive: true);
+    await temporary.writeAsString(
+      jsonEncode({
+        ...owns,
+        'sole': chain.members.length <= 1,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      }),
+      flush: true,
+    );
+    await temporary.rename(_ownerFile.path);
+  }
+
+  /// Never fails the round: a hub without the route, or a failed read,
+  /// leaves the last decision to age out.
+  Future<void> _decideOwners() async {
+    final Map<String, SeenDevice> seen;
+    final int hubNow;
+    try {
+      (seen, hubNow) = await session.seen();
+    } catch (_) {
+      return;
+    }
+    // Freshness by the hub's clock: a phone's clock may be off.
+    final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
+    for (final work in BackgroundWork.values) {
+      _owners[work] = backgroundOwner(
+        members: chain.members.keys,
+        seen: seen,
+        preference: ownerPreference,
+        now: now,
+        work: work,
+      );
+    }
+    _decidedAt = DateTime.now();
+    await _writeOwners({
+      for (final w in BackgroundWork.values) w.name: owns(w),
+    });
+  }
 
   // ---- schedule ----
 
@@ -465,6 +590,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// every round (see sync/space_logs.dart).
   final logs = <OpLog>[];
 
+
   OpLogOptions logOptions(void Function(Json file) save) =>
       OpLogOptions(identity: identity, save: save, owner: isOwner);
 
@@ -488,6 +614,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       for (final log in logs) {
         await log.sync(session.log(log.name));
       }
+      await _decideOwners();
       health = SyncHealth.synced;
       lastError = null;
       lastSynced = DateTime.now();

@@ -1,0 +1,362 @@
+import {createHash} from 'node:crypto'
+import {z} from 'zod'
+import type {LedgerDatabase} from '../memory-ledger/store.js'
+import {canonicalJson} from '../text/canonical-json.js'
+import type {Json, JsonObject} from '../ledger-v2/primitives.js'
+import type {LedgerState} from '../ledger-v2/replay.js'
+import type {LedgerOpSpec, SpaceLedger} from '../ledger-v2/space-ledger.js'
+import {diaryText} from './diary.js'
+import {queueMemoryFiles} from './file-authority.js'
+import {processingGrantSchema} from './source-state.js'
+import {EntryRevisionSchema, EvidenceRecordSchema, type EntryRevision} from './store.js'
+
+// 13-desktop-spec.md §3: the desktop memory on the Space ledger. The ledger is the authority for the Space's personal
+// memory and diary; the SQLite revisions (and the Markdown files projected from them) are this device's working copy.
+// Local writes become ledger ops before their transaction commits (outbound); ledger changes from other devices are
+// written back as revisions (inbound). `space_mirror` remembers, per entry, the revision and the ledger op that are
+// known to agree, so neither direction echoes the other.
+
+/** 13 §2: the entry kinds that live in the ledger. Workspace kinds stay device-local (D17); life kinds wait on §4. */
+export const SPACE_KINDS = new Set(['fact', 'preference', 'plan', 'concern', 'commitment', 'entity', 'topic', 'soul'])
+const HEX64 = /^[0-9a-f]{64}$/u
+const ledgers = new WeakMap<LedgerDatabase, SpaceLedger>()
+const configSchema = z.object({prefix: z.string().regex(/^personal:[a-f0-9]{64}:$/u), grant: processingGrantSchema.nullable()}).strict()
+type Config = z.infer<typeof configSchema>
+
+export function attachSpaceLedger(db: LedgerDatabase, ledger: SpaceLedger | null): void {
+  if (ledger === null) ledgers.delete(db)
+  else ledgers.set(db, ledger)
+}
+
+export function spaceLedgerOf(db: LedgerDatabase): SpaceLedger | null {
+  const ledger = ledgers.get(db)
+  return ledger?.available === true && !ledger.busy ? ledger : null
+}
+
+/** A purge made while a sync round is out: its forget is sent by the next outbound pass. */
+const PURGE_PENDING = -2
+
+export function initializeSpaceMirror(db: LedgerDatabase): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS space_mirror(entry_id TEXT PRIMARY KEY,revision INTEGER NOT NULL,op TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS space_mirror_config(slot INTEGER PRIMARY KEY CHECK(slot=1),payload_json TEXT NOT NULL);`)
+}
+
+function readConfig(db: LedgerDatabase): Config | null {
+  const row = db.prepare('SELECT payload_json FROM space_mirror_config WHERE slot=1').get()
+  return row ? configSchema.parse(JSON.parse(String(row.payload_json))) : null
+}
+
+/** An op id read from the ledger state ('' when absent). */
+const opOf = (value: Json | undefined): string => typeof value === 'string' ? value : ''
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+const iso = (value: unknown): string => {
+  const time = typeof value === 'string' ? Date.parse(value) : Number.NaN
+  return new Date(Number.isFinite(time) ? time : 0).toISOString()
+}
+
+/** §2 value domain of the ledger (09): integers only, no undefined. Fractions are dropped, not rounded. */
+function ledgerJson(value: unknown): Json | undefined {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : undefined
+  if (Array.isArray(value)) return value.map(ledgerJson).filter((item): item is Json => item !== undefined)
+  if (typeof value === 'object') {
+    const out: JsonObject = {}
+    for (const [key, item] of Object.entries(value)) {
+      const converted = ledgerJson(item)
+      if (converted !== undefined) out[key] = converted
+    }
+    return out
+  }
+  return undefined
+}
+
+function latest(db: LedgerDatabase, entryId: string): EntryRevision | null {
+  const row = db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? ORDER BY revision DESC LIMIT 1').get(entryId)
+  return row ? EntryRevisionSchema.parse(JSON.parse(String(row.payload_json))) : null
+}
+
+function mirrored(db: LedgerDatabase, entryId: string): {revision: number, op: string} | null {
+  const row = db.prepare('SELECT revision,op FROM space_mirror WHERE entry_id=?').get(entryId)
+  return row ? {revision: Number(row.revision), op: String(row.op)} : null
+}
+
+function remember(db: LedgerDatabase, entryId: string, revision: number, op: string): void {
+  db.prepare('INSERT INTO space_mirror VALUES(?,?,?) ON CONFLICT(entry_id) DO UPDATE SET revision=excluded.revision,op=excluded.op').run(entryId, revision, op)
+}
+
+/** 13 §2.3: evidence goes out as reference and hash only; quotes and raw text stay on this device. */
+function evidenceOf(db: LedgerDatabase, refs: readonly string[]): JsonObject[] {
+  return refs.map(ref => {
+    const row = db.prepare('SELECT hash FROM memory_evidence WHERE id=?').get(ref)
+    const hash = row ? String(row.hash) : ''
+    return HEX64.test(hash) ? {ref, hash} : {ref}
+  })
+}
+
+function diaryOp(row: EntryRevision, state: LedgerState, day: string): LedgerOpSpec | null {
+  const current = state.diary.entries[day]
+  if (row.op === 'tombstone') {
+    if (row.written_by === 'user_correction') return state.diary.closed[day] === true ? null : {type: 'diary.delete', by: 'user', body: {day}}
+    return current === undefined ? null : {type: 'diary.drop', by: 'system', body: {day, write: current.op as string}}
+  }
+  // 09 §5.6: the first diary of a day wins; a day already written or closed is not offered again.
+  if (current !== undefined || state.diary.closed[day] === true || typeof row.content.text !== 'string') return null
+  const sources = Array.isArray(row.content.sources) ? row.content.sources.filter((item): item is string => typeof item === 'string' && item !== '') : []
+  return {type: 'diary.write', by: 'model', body: {day, text: diaryText(row.content.text), sources, generated_at: iso(row.content.generated_at ?? row.recorded_at)}}
+}
+
+function entryOp(db: LedgerDatabase, row: EntryRevision, state: LedgerState, id: string): LedgerOpSpec | null {
+  const current = state.entries[id]
+  const byUser = row.written_by === 'user_correction'
+  if (row.op === 'tombstone') {
+    if (byUser) return current === undefined || current.deleted === 'user' ? null : {type: 'entry.forget', by: 'user', body: {entry: id}}
+    if (current?.deleted !== null || current.written_by === 'user') return null
+    return {type: 'entry.retire', by: 'model', body: {entry: id, base: current.op as string}}
+  }
+  const body: JsonObject = {
+    entry: id, kind: row.kind, origin: row.origin, content: ledgerJson(row.content) as JsonObject,
+    evidence: evidenceOf(db, row.evidence_refs), valid_until: row.valid_until === null ? null : iso(row.valid_until),
+  }
+  if (!byUser && current !== undefined) body.base = current.op as string
+  return {type: 'entry.put', by: byUser ? 'user' : 'model', body, at: iso(row.recorded_at)}
+}
+
+/**
+ * Outbound (13 §3.1): every revision of a ledger kind that the mirror has not seen becomes one ledger op, inside the
+ * caller's transaction. A refused op leaves the ledger's version standing: the next inbound pass writes it back.
+ */
+export function mirrorOutbound(db: LedgerDatabase): void {
+  const ledger = spaceLedgerOf(db)
+  const config = ledger === null ? null : readConfig(db)
+  if (ledger === null || config === null) return
+  const rows = db.prepare(`SELECT r.payload_json FROM memory_revisions r
+    JOIN (SELECT entry_id,MAX(revision) revision FROM memory_revisions WHERE entry_id>=? AND entry_id<? GROUP BY entry_id) l USING(entry_id,revision)
+    LEFT JOIN space_mirror m ON m.entry_id=r.entry_id WHERE m.revision IS NOT r.revision ORDER BY r.entry_id`)
+    .all(config.prefix, config.prefix + '\u{10ffff}').map(row => EntryRevisionSchema.parse(JSON.parse(String(row.payload_json))))
+  const pendingPurges = db.prepare('SELECT entry_id FROM space_mirror WHERE revision=?').all(PURGE_PENDING).map(row => String(row.entry_id))
+  if (pendingPurges.length > 0) mirrorPurge(db, pendingPurges)
+  for (const row of rows) {
+    const id = row.entry_id.slice(config.prefix.length)
+    const diary = row.kind === 'diary' && id.startsWith('diary:') ? id.slice('diary:'.length) : null
+    if (diary === null && !SPACE_KINDS.has(row.kind)) {
+      // Device-local kinds (13 §2.1) are marked seen so later passes skip them.
+      remember(db, row.entry_id, row.revision, '')
+      continue
+    }
+    const state = ledger.state()
+    const spec = diary !== null ? diaryOp(row, state, diary) : entryOp(db, row, state, id)
+    const applied = spec !== null && ledger.append(spec).outcome !== 'dropped'
+    const after = ledger.state()
+    const op = diary !== null ? after.diary.entries[diary]?.op : after.entries[id]?.op
+    // Agreement is recorded only when the ledger took this revision (or already held it): otherwise inbound restores.
+    remember(db, row.entry_id, row.revision, applied || spec === null ? opOf(op) : '')
+  }
+}
+
+/** Outbound for a permanent purge (13 §3.3): the purged entries are forgotten in the Space too. */
+export function mirrorPurge(db: LedgerDatabase, entryIds: readonly string[]): void {
+  const attached = ledgers.get(db)
+  const config = attached?.available === true ? readConfig(db) : null
+  if (attached === undefined || config === null) return
+  if (attached.busy) {
+    for (const entryId of entryIds) if (entryId.startsWith(config.prefix)) remember(db, entryId, PURGE_PENDING, '')
+    return
+  }
+  const ledger = attached
+  for (const entryId of entryIds) {
+    if (!entryId.startsWith(config.prefix)) continue
+    const id = entryId.slice(config.prefix.length)
+    const state = ledger.state()
+    if (id.startsWith('diary:')) {
+      const day = id.slice('diary:'.length)
+      if (state.diary.closed[day] !== true) ledger.append({type: 'diary.delete', by: 'user', body: {day}})
+    } else if (state.entries[id] !== undefined && state.entries[id].deleted !== 'user') {
+      ledger.append({type: 'entry.forget', by: 'user', body: {entry: id}})
+    }
+    const after = ledger.state()
+    remember(db, entryId, -1, opOf(id.startsWith('diary:') ? after.diary.entries[id.slice(6)]?.op : after.entries[id]?.op))
+  }
+}
+
+function spaceEvidence(db: LedgerDatabase, config: Config, id: string, item: JsonObject): string {
+  const sourceId = `${config.prefix}space:ledger`
+  const evidenceId = `${config.prefix}space:e:${sha256(`${id}\u0000${opOf(item.op)}`)}`
+  const content = (item.content ?? {}) as JsonObject
+  const text = typeof content.text === 'string' ? content.text : typeof item.text === 'string' ? item.text : null
+  const at = iso(item.updated_at ?? item.generated_at)
+  const record = EvidenceRecordSchema.parse({
+    id: evidenceId, source_id: sourceId, source_kind: item.written_by === 'user' ? 'user_correction' : 'conversation',
+    locator: id, observed_at: at, recorded_at: at, raw_text: text, hash: sha256(canonicalJson(item)),
+    trust: item.origin === 'inferred' || item.day !== undefined ? 'trusted_system' : 'trusted_user',
+  })
+  db.prepare('INSERT OR IGNORE INTO memory_evidence(id,source_id,hash,payload_json) VALUES(?,?,?,?)').run(record.id, record.source_id, record.hash, canonicalJson(record))
+  // 13 §2.4: processing consent is Space-level: the Space's own data may be used as this device's memories are.
+  if (config.grant !== null) db.prepare('INSERT INTO source_grants(source_id,payload_json) VALUES(?,?) ON CONFLICT(source_id) DO UPDATE SET payload_json=excluded.payload_json').run(sourceId, canonicalJson(config.grant))
+  return evidenceId
+}
+
+function writeRevision(db: LedgerDatabase, revision: Omit<EntryRevision, 'revision' | 'supersedes'>, current: EntryRevision | null, op: string): void {
+  const next = EntryRevisionSchema.parse({...revision, revision: (current?.revision ?? 0) + 1, supersedes: current?.revision ?? null})
+  db.prepare('INSERT INTO memory_revisions VALUES(?,?,?)').run(next.entry_id, next.revision, canonicalJson(next))
+  db.prepare('DELETE FROM memory_vectors WHERE entry_id=?').run(next.entry_id)
+  remember(db, next.entry_id, next.revision, op)
+  queueMemoryFiles(db)
+}
+
+const DESKTOP_KINDS = new Set([...SPACE_KINDS, 'memory_summary'])
+
+/**
+ * Inbound (13 §3.2): writes the ledger's entries and diary days that changed elsewhere into this device's revisions.
+ * Returns the entries the user forgot on another device: the caller purges them locally (13 §3.3).
+ */
+export function mirrorInbound(db: LedgerDatabase): string[] {
+  const ledger = spaceLedgerOf(db)
+  const config = ledger === null ? null : readConfig(db)
+  if (ledger === null || config === null) return []
+  const state = ledger.state()
+  const purge: string[] = []
+  for (const [id, entry] of Object.entries(state.entries)) {
+    const kind = entry.kind as string
+    if (!DESKTOP_KINDS.has(kind) || id.startsWith('diary:')) continue
+    const entryId = config.prefix + id
+    const known = mirrored(db, entryId)
+    if (known?.op === entry.op) continue
+    const current = latest(db, entryId)
+    if (current !== null && current.kind !== kind) {
+      remember(db, entryId, current.revision, opOf(entry.op))
+      continue
+    }
+    if (entry.deleted === 'user') {
+      if (current !== null && current.op !== 'tombstone') purge.push(entryId)
+      else remember(db, entryId, current?.revision ?? -1, opOf(entry.op))
+      continue
+    }
+    if (entry.deleted === 'system') {
+      if (current === null || current.op === 'tombstone') remember(db, entryId, current?.revision ?? -1, opOf(entry.op))
+      else writeRevision(db, {...current, written_by: 'merge', op: 'tombstone', content: {}, recorded_at: iso(entry.updated_at)}, current, opOf(entry.op))
+      continue
+    }
+    writeRevision(db, {
+      entry_id: entryId, kind, origin: entry.origin as 'stated' | 'inferred',
+      written_by: entry.written_by === 'user' ? 'user_correction' : 'merge',
+      evidence_refs: [spaceEvidence(db, config, id, entry)], entity_refs: current?.entity_refs ?? [],
+      content: entry.content as EntryRevision['content'], valid_until: (entry.valid_until as string | null) ?? null,
+      op: current === null || current.op === 'tombstone' ? 'add' : 'update', recorded_at: iso(entry.updated_at),
+    }, current, opOf(entry.op))
+  }
+  const days = new Set([...Object.keys(state.diary.entries), ...Object.keys(state.diary.closed)])
+  for (const row of db.prepare("SELECT DISTINCT entry_id FROM memory_revisions WHERE entry_id>=? AND entry_id<?").all(`${config.prefix}diary:`, `${config.prefix}diary:\u{10ffff}`)) {
+    days.add(String(row.entry_id).slice(`${config.prefix}diary:`.length))
+  }
+  for (const day of days) {
+    const entryId = `${config.prefix}diary:${day}`
+    const entry = state.diary.entries[day]
+    const op = entry === undefined ? (state.diary.closed[day] === true ? `closed:${day}` : '') : opOf(entry.op)
+    const known = mirrored(db, entryId)
+    if (known === null && op === '') continue
+    if (known?.op === op) continue
+    const current = latest(db, entryId)
+    if (entry === undefined) {
+      if (known === null || current === null || current.op === 'tombstone') {
+        remember(db, entryId, current?.revision ?? -1, op)
+        continue
+      }
+      if (state.diary.closed[day] === true) {
+        purge.push(entryId)
+        continue
+      }
+      writeRevision(db, {...current, written_by: 'merge', op: 'tombstone', content: {}, recorded_at: new Date().toISOString()}, current, op)
+      continue
+    }
+    // A diary this device wrote for the same day before it heard of the Space's is replaced: first wins (09 §5.6).
+    const sources = (entry.sources as string[]).slice(0, 16)
+    writeRevision(db, {
+      entry_id: entryId, kind: 'diary', origin: 'inferred', written_by: 'merge',
+      evidence_refs: [spaceEvidence(db, config, `diary:${day}`, entry)], entity_refs: [],
+      content: {text: entry.text as string, day, basis: [], sources: sources.length > 0 ? sources : ['space:ledger'], generated_at: iso(entry.generated_at)},
+      valid_until: null, op: current === null || current.op === 'tombstone' ? 'add' : 'update', recorded_at: iso(entry.generated_at),
+    }, current, op)
+  }
+  return purge
+}
+
+/** Marks a locally purged entry as agreeing with the ledger's forget. */
+export function mirrorPurged(db: LedgerDatabase, entryId: string): void {
+  const ledger = spaceLedgerOf(db)
+  const config = ledger === null ? null : readConfig(db)
+  if (ledger === null || config === null) return
+  const id = entryId.slice(config.prefix.length)
+  const state = ledger.state()
+  const op = id.startsWith('diary:') ? (state.diary.closed[id.slice(6)] === true ? `closed:${id.slice(6)}` : '') : opOf(state.entries[id]?.op)
+  remember(db, entryId, -1, op)
+}
+
+/**
+ * 13 §5 (S5c): the first time this device's memory meets an empty ledger, all of it goes in as one `import` op. Only
+ * what the ledger can hold goes: workspace and life kinds stay out, a revision that does not convert is skipped.
+ */
+export function importIntoLedger(db: LedgerDatabase): number {
+  const ledger = spaceLedgerOf(db)
+  const config = ledger === null ? null : readConfig(db)
+  if (ledger === null || config === null || ledger.local.desktop_import === true) return 0
+  const state = ledger.state()
+  if (Object.keys(state.entries).length > 0 || Object.keys(state.diary.entries).length > 0) {
+    ledger.setLocal('desktop_import', true)
+    return 0
+  }
+  const rows = db.prepare(`SELECT r.payload_json FROM memory_revisions r
+    JOIN (SELECT entry_id,MAX(revision) revision FROM memory_revisions WHERE entry_id>=? AND entry_id<? GROUP BY entry_id) l USING(entry_id,revision)
+    ORDER BY r.entry_id`).all(config.prefix, config.prefix + '\u{10ffff}').map(row => EntryRevisionSchema.parse(JSON.parse(String(row.payload_json))))
+  const created = new Map<string, string>()
+  for (const row of db.prepare('SELECT entry_id,MIN(revision) revision FROM memory_revisions WHERE entry_id>=? AND entry_id<? GROUP BY entry_id').all(config.prefix, config.prefix + '\u{10ffff}')) {
+    const first = db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? AND revision=?').get(String(row.entry_id), Number(row.revision))
+    if (first) created.set(String(row.entry_id), iso(EntryRevisionSchema.parse(JSON.parse(String(first.payload_json))).recorded_at))
+  }
+  const memory: JsonObject[] = []
+  const entries: JsonObject[] = []
+  const imported: EntryRevision[] = []
+  for (const row of rows) {
+    const id = row.entry_id.slice(config.prefix.length)
+    if (row.kind === 'diary' && id.startsWith('diary:')) {
+      if (row.op === 'tombstone' || typeof row.content.text !== 'string') continue
+      const day = id.slice('diary:'.length)
+      const sources = Array.isArray(row.content.sources) ? row.content.sources.filter((item): item is string => typeof item === 'string' && item !== '') : []
+      entries.push({id: `diary:${day}`, day, text: diaryText(row.content.text), sources, generated_at: iso(row.content.generated_at ?? row.recorded_at)})
+      imported.push(row)
+      continue
+    }
+    if (!SPACE_KINDS.has(row.kind) || row.op === 'tombstone') continue
+    const evidence = evidenceOf(db, row.evidence_refs)
+    const hashes = [...new Set(evidence.flatMap(item => typeof item.hash === 'string' ? [item.hash] : []))].sort()
+    memory.push({
+      id, kind: row.kind, origin: row.origin, written_by: row.written_by === 'user_correction' ? 'user' : 'model', deleted: null,
+      content: ledgerJson(row.content) as JsonObject, evidence, hashes, valid_until: row.valid_until === null ? null : iso(row.valid_until),
+      created_at: created.get(row.entry_id) ?? iso(row.recorded_at), updated_at: iso(row.recorded_at),
+    })
+    imported.push(row)
+  }
+  const body: JsonObject = {}
+  if (memory.length > 0) body.memory = memory
+  if (entries.length > 0) body.diary = {entries, closed: {}}
+  if (Object.keys(body).length > 0) {
+    const result = ledger.append({type: 'import', by: 'system', body})
+    if (result.outcome === 'applied') {
+      for (const row of imported) remember(db, row.entry_id, row.revision, result.id)
+    }
+  }
+  ledger.setLocal('desktop_import', true)
+  return imported.length
+}
+
+/** `space_ledger` memory operation: configuration from the resource and the inbound pass after a sync round. */
+export function spaceMirrorOperation(db: LedgerDatabase, input: unknown): unknown {
+  const value = z.discriminatedUnion('action', [
+    z.object({action: z.literal('configure'), prefix: configSchema.shape.prefix, grant: processingGrantSchema.nullable()}).strict(),
+    z.object({action: z.literal('pull')}).strict(),
+  ]).parse(input)
+  if (value.action === 'configure') {
+    db.prepare('INSERT INTO space_mirror_config VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET payload_json=excluded.payload_json').run(canonicalJson({prefix: value.prefix, grant: value.grant}))
+    return {imported: importIntoLedger(db)}
+  }
+  return {purge: mirrorInbound(db)}
+}

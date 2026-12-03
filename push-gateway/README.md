@@ -67,14 +67,6 @@ Deliver that invitation to the intended Client within 15 minutes. Protect the is
 
 Provider classes accept an injected HTTP boundary for offline contract tests. APNs uses Node HTTP/2 plus JOSE ES256 provider JWTs; FCM exchanges a JOSE RS256 service-account assertion for a cached OAuth token and sends data-only HTTP v1 messages. MiPush calls its registration-ID v3 endpoint using the approved public channel. Regional MiPush endpoint selection is available in its constructor and must match the publisher account.
 
-The full real-loopback contract can be run against isolated compiled outputs:
-
-```sh
-node push-gateway/test/host-integration.mjs --gateway-output /absolute/gateway-output --runtime-output /absolute/runtime-output
-```
-
-It runs real Client registration HTTP, Host encryption, gateway authentication, duplicate suppression and revocation up to an injected provider boundary. It proves no device delivery.
-
 The Android production AES-GCM core also compiles and runs independently of an Android SDK against a JOSE-generated JWE, including tampered tag/AAD and IV-bound rejection:
 
 ```sh

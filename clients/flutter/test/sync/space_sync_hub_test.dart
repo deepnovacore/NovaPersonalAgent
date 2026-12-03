@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/background_owner.dart';
 import 'package:nova_mobile/sync/hub_client.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
 
@@ -151,6 +152,19 @@ void main() {
       await syncA.syncLedger(a.ledger!);
       expect(a.texts(), ['coffee', 'tea']);
       expect(a.todos(), ['bread', 'milk']);
+
+      // S7: both phones were just seen; they agree on one owner, by id.
+      final first = ([syncA.device, syncB.device]..sort()).first;
+      for (final s in [syncA, syncB]) {
+        for (final work in BackgroundWork.values) {
+          expect(s.ownerOf(work), first);
+          expect(s.owns(work), s.device == first);
+        }
+      }
+      expect(
+        SpaceSync.cachedOwns(a.dir, BackgroundWork.all),
+        syncA.device == first,
+      );
 
       // A binding survives a restart.
       final reloaded = (await SpaceSync.load(
