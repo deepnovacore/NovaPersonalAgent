@@ -2,7 +2,7 @@ import {NATIVE_VOICE_PROVIDERS} from '../src/renderer/native-voice.mjs'
 import * as compatibleProviders from '../src/renderer/compatible-providers.mjs'
 import * as voicePreset from '../src/renderer/voice-preset.mjs'
 import {createStartupNotice, startupMessage} from '../src/renderer/startup-notice.mjs'
-import {t, setLanguage, localizeDocument, currentLanguage} from '../src/renderer/locale.mjs'
+import {t, setLanguage, localizeDocument, currentLanguage, shown} from '../src/renderer/locale.mjs'
 import {frontendUsageText, renderFrontendUsage} from '../src/renderer/frontend-usage.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -273,7 +273,7 @@ test('a failed restart retains drafts and secrets for recovery', async () => {
   assert.equal(controller.dirty, true)
   assert.deepEqual(controller.snapshot().drafts, {palette: 'graphite'})
   assert.deepEqual(result.acceptedSecrets, [])
-  assert.equal(statuses.at(-1), '未生效，已保留上次设置；请恢复后端')
+  assert.equal(shown(statuses.at(-1)), '未生效，已保留上次设置；请恢复后端')
   assert.deepEqual(notices, ['restart_failed'])
 })
 
@@ -727,7 +727,7 @@ test('a stale capability document keeps its draft and asks the user to reopen se
   controller.stage({capabilitiesDocument: {version: 1, frontbrainToolBudget: 6}})
   assert.equal((await controller.save()).saved, false)
   assert.equal(controller.snapshot().dirty, true)
-  assert.match(note, /关闭并重新打开设置/u)
+  assert.match(shown(note), /关闭并重新打开设置/u)
 })
 
 test('every settings block belongs to exactly one sidebar category', () => {

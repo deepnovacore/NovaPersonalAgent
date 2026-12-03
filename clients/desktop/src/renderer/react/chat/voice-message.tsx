@@ -56,8 +56,8 @@ function placeholder(seed:string){let h=2166136261;for(const ch of seed)h=Math.i
 export function formatDuration(ms:number){const seconds=Math.max(1,Math.round((Number.isFinite(ms)?ms:0)/1000));return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`}
 
 type Props={c:any,message:any,children?:React.ReactNode,footer?:React.ReactNode}
-export function VoiceMessage({c,message,children,footer}:Props){
- const {voice}=message,conversationId:string=message.conversation_id??c.selectedId,id:string=message.id
+export function VoiceMessage({c,message:voiceMessage,children,footer}:Props){
+ const {voice}=voiceMessage,conversationId:string=voiceMessage.conversation_id??c.selectedId,id:string=voiceMessage.id
  const key=conversationId+'\n'+id,[status,setStatus]=useState<'idle'|'loading'|'playing'>('idle'),[progress,setProgress]=useState(0),[error,setError]=useState(''),[expanded,setExpanded]=useState(false),[heard,setHeard]=useState(()=>isHeard(id)),[note,setNote]=useState(''),[peaks,setPeaks]=useState<number[]>(()=>cached(key)?.peaks??placeholder(key))
  const menu=useContextMenu(),generation=useRef(0),request=useRef<AbortController|null>(null),playback=useRef<PcmPlayback|null>(null),live=Boolean(c.voiceId||c.isVoiceConversation||c.dictationId||c.capturePending)
  const hear=()=>{markHeard(id);setHeard(true)}

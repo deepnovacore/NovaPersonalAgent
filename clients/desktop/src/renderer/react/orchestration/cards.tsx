@@ -38,8 +38,8 @@ export function OrchCardView({card}:{card:OrchCard}){
    if(action==='run'&&feishu&&result?.worker_id)openWorker(result.worker_id)
    else if(action==='run'&&result?.task_id)await openTask?.(result.task_id,result.worker_id)}
   catch(e){
-   const message=errorText(e),code=Object.keys(FEISHU_ERROR).find(code=>message.includes(code))
-   setError(/revision/i.test(message)?message('卡片已更新，请查看最新内容后再操作。'):feishu&&code?message(FEISHU_ERROR[code]):message)
+   const raw=errorText(e),code=Object.keys(FEISHU_ERROR).find(code=>raw.includes(code))
+   setError(/revision/i.test(raw)?message('卡片已更新，请查看最新内容后再操作。'):feishu&&code?message(FEISHU_ERROR[code]):raw)
   }
   finally{inFlight.current=false;setBusy(null)}
  }
