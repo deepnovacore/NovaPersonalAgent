@@ -7,6 +7,9 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/conversation_sync.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/settings_sync.dart';
+import 'package:nova_mobile/persona/persona.dart';
+import 'package:nova_mobile/persona/user_name.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/sync_fake_hub.dart';
 
@@ -514,4 +517,98 @@ void main() {
     expect(b.texts(), ['assistant:$text']);
     expect(a.texts(), ['assistant:$text']);
   });
+
+  test(
+    '"use this device\'s settings" writes the device\'s values over the Space\'s',
+    () async {
+      final (hub, a, _) = await _pair();
+      a.settings.values['user_name'] = 'Yu';
+      a.settings.values['persona'] = {'style': 'calm'};
+      a.settings.values[backgroundOwnerKey] = 'a';
+      await a.round();
+      final c = _Device('c', hub, a.keys);
+      c.settings.values['user_name'] = 'Mine';
+      // Equal to the Space's: written again all the same.
+      c.settings.values['persona'] = {'style': 'calm'};
+      c.settings.values[backgroundOwnerKey] = 'auto';
+      await c.open();
+      final model = c.settingsLog.model as SettingsSyncModel;
+      model.pushLocal();
+      final before = c.settingsHub.entries.length;
+      await c.round();
+      expect(model.pushPending, isFalse);
+      expect(c.settings.values['user_name'], 'Mine');
+      await a.round();
+      expect(a.settings.values['user_name'], 'Mine');
+      expect(model.backgroundOwner, 'a');
+      expect(a.settings.values[backgroundOwnerKey], 'a');
+      // FakeIdentity seals base64 of [epoch, ad, plaintext, nonce].
+      final sent = [
+        for (final item in c.settingsHub.entries.skip(before))
+          if (item.entry['from'] == 'c')
+            for (final op
+                in (jsonDecode(
+                          (jsonDecode(
+                                    utf8.decode(
+                                      base64Decode(
+                                        item.entry['body'] as String,
+                                      ),
+                                    ),
+                                  )
+                                  as List)[2]
+                              as String,
+                        )
+                        as Map)['ops']
+                    as List)
+              if (op['type'] == 'setting.set') op['key'],
+      ];
+      expect(sent, containsAll(['user_name', 'persona']));
+      expect(sent, isNot(contains(backgroundOwnerKey)));
+    },
+  );
+
+  test(
+    'the phone keeps the assistant name and persona in its own stores',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final names = UserNameStore();
+      await names.load();
+      final persona = PersonaStore();
+      await persona.load();
+      final binding = PhoneSettingsBinding(names, persona);
+      expect(binding.read()['assistant_name'], isNull);
+      expect(binding.read()['persona'], isNull);
+      await binding.write({
+        'user_name': '小雨',
+        'assistant_name': '芽芽',
+        'persona': {
+          'style': 'warm and brief',
+          'preset': 'calm',
+          'strength': 'standard',
+          'scopes': ['chat', 'diary'],
+        },
+      });
+      expect(names.name, '小雨');
+      expect(persona.persona.name, '芽芽');
+      expect(persona.persona.style, 'warm and brief');
+      expect(persona.persona.strength, PersonaStrength.standard);
+      expect(persona.persona.scopes, {PersonaScope.chat, PersonaScope.diary});
+      expect(binding.read()['persona'], {
+        'style': 'warm and brief',
+        'preset': 'calm',
+        'strength': 'standard',
+        'scopes': ['chat', 'diary'],
+      });
+      // A desktop value carries only style and template: the rest stays.
+      await binding.write({
+        'persona': {'style': 'plain'},
+      });
+      expect(persona.persona.style, 'plain');
+      expect(persona.persona.name, '芽芽');
+      expect(persona.persona.strength, PersonaStrength.standard);
+      await binding.write({'assistant_name': null, 'persona': null});
+      expect(persona.persona.name, defaultAssistantName);
+      expect(binding.read()['persona'], isNull);
+    },
+  );
 }

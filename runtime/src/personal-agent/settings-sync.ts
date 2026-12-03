@@ -16,6 +16,8 @@ const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
   return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') ? o as unknown as DeviceInfo : null
 }
+/** "Use this device's settings" leaves out the owner choice and the device entries. */
+const pushedKey = (key: string): boolean => key !== BACKGROUND_OWNER_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
 const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || (key.startsWith(DEVICE_KEY_PREFIX) && key.length > DEVICE_KEY_PREFIX.length))
 
 export interface SettingsBinding {
@@ -35,15 +37,20 @@ export class SettingsSyncModel implements LogModel {
    * `base`: per key, the local value as of the last time it matched the Space (sorted JSON). A key
    * without one was never reconciled: on joining, the Space's value wins over this device's own.
    */
-  readonly #state: {settings: Record<string, unknown>, base: Record<string, string>}
+  readonly #state: {settings: Record<string, unknown>, base: Record<string, string>, push?: boolean}
   constructor(readonly binding: SettingsBinding, state?: Obj | null, readonly device?: string, public self?: DeviceInfo) {
     this.#state = (state as {settings: Record<string, unknown>, base: Record<string, string>} | undefined) ?? {settings: {}, base: {}}
     this.#state.base ??= {}
   }
 
   #unsent(local: Record<string, unknown>, key: string): boolean {
-    return key in local && key in this.#state.base && canon(local[key]) !== this.#state.base[key]
+    return key in local && ((this.pushPending && pushedKey(key)) || (key in this.#state.base && canon(local[key]) !== this.#state.base[key]))
   }
+
+  /** Whether "use this device's settings" asked the next round to write all of this device's values (14 §3.3). */
+  get pushPending(): boolean { return this.#state.push === true }
+  /** 14 §3.3: the next round writes every value of this device, even those equal to the Space's, and keeps them over what it reads first. */
+  pushLocal(): void { this.#state.push = true }
 
   /** Runs `change`; if it fails the state is as before, so the engine can apply the same ops again. */
   async #guard(change: () => Promise<void>): Promise<void> {
@@ -84,15 +91,17 @@ export class SettingsSyncModel implements LogModel {
   async changes(): Promise<Obj[]> {
     const ops: Obj[] = []
     const local = this.binding.read()
+    const push = this.pushPending
+    delete this.#state.push
     if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
     for (const [key, value] of Object.entries(local)) {
       if (!syncedKey(key)) continue
       // Only this device writes its own entry.
       if (key.startsWith(DEVICE_KEY_PREFIX) && key !== DEVICE_KEY_PREFIX + this.device) continue
-      const now = canon(value)
-      if (this.#state.base[key] === now) continue
+      const now = canon(value), forced = push && pushedKey(key)
+      if (this.#state.base[key] === now && !forced) continue
       this.#state.base[key] = now
-      if (now === canon(this.#state.settings[key])) continue
+      if (now === canon(this.#state.settings[key]) && !forced) continue
       ops.push({type: 'setting.set', key, value: value ?? null})
       this.#state.settings[key] = value ?? null
     }
@@ -129,7 +138,9 @@ export class SettingsSyncModel implements LogModel {
 export function personalSettingsView(settings: PersonalSettings): Record<string, unknown> {
   const pick = (value: unknown): unknown => value === undefined ? null : value
   return {
-    user_name: pick(settings.user_name), assistant_name: pick(settings.assistant_name), persona: pick(settings.persona),
+    user_name: pick(settings.user_name), assistant_name: pick(settings.assistant_name),
+    // The portable part only: the avatar is a local file and the version a local counter.
+    persona: settings.persona ? {style: settings.persona.style, ...(settings.persona.preset ? {preset: settings.persona.preset} : {})} : null,
     quiet_hours: settings.quiet_start || settings.quiet_end ? {start: pick(settings.quiet_start), end: pick(settings.quiet_end)} : null,
     briefing: {outlook_enabled: pick(settings.briefing_outlook_enabled), review_enabled: pick(settings.briefing_review_enabled),
       outlook_time: pick(settings.briefing_outlook_time), review_time: pick(settings.briefing_review_time), weekdays: pick(settings.briefing_weekdays)},
@@ -146,7 +157,14 @@ export function applyPersonalSettings(settings: PersonalSettings, values: Record
   for (const [key, value] of Object.entries(values)) {
     const group = (value ?? {}) as Record<string, unknown>
     switch (key) {
-      case 'user_name': case 'assistant_name': case 'persona': case 'voice_message_frequency': case 'diary_enabled': case 'news_rank_fallback': put(key, value); break
+      case 'persona': {
+        if (value === null || value === undefined) { delete next.persona; break }
+        const current = settings.persona
+        next.persona = {...(current?.avatar ? {avatar: current.avatar} : {}), style: typeof group.style === 'string' ? group.style : '',
+          ...(typeof group.preset === 'string' ? {preset: group.preset} : {}), version: (current?.version ?? settings.persona_base_version ?? 0) + 1}
+        break
+      }
+      case 'user_name': case 'assistant_name': case 'voice_message_frequency': case 'diary_enabled': case 'news_rank_fallback': put(key, value); break
       case 'proactive_daily_cap': if (typeof value === 'number') next.proactive_daily_cap = value; break
       case 'quiet_hours': put('quiet_start', group.start); put('quiet_end', group.end); break
       case 'briefing': put('briefing_outlook_enabled', group.outlook_enabled); put('briefing_review_enabled', group.review_enabled)

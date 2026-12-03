@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs'
+import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile} from '../ledger-v2/op-log.js'
@@ -37,6 +37,17 @@ export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
   return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, log: name => sync.session.log(name)}
+}
+
+const PUSH_MARKER = 'settings-push'
+
+/**
+ * 14 §3.3, for the join flow: the next settings round writes all of this desktop's settings to the Space instead
+ * of taking the Space's. The marker stays until a round has sent them.
+ */
+export function useThisDeviceSettings(directory: string): void {
+  mkdirSync(directory, {recursive: true})
+  writeFileAtomic(join(directory, PUSH_MARKER), '1')
 }
 
 /** What this desktop says about itself on the devices page. */
@@ -133,9 +144,12 @@ export class SpaceLogs {
       return
     }
     const logs = this.#open(link)
+    const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
+    if (existsSync(marker)) settings.pushLocal()
     try {
       await logs.conversations.sync(link.log('conversations'))
       await logs.settings.sync(link.log('settings'))
+      if (!settings.pushPending) rmSync(marker, {force: true})
       this.lastError = null
     } catch (error) {
       this.lastError = error instanceof OpLogStop ? error.reason : error instanceof Error ? error.message : String(error)

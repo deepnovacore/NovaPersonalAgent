@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
-import {SpaceLogs, OWNER_PREFERENCE_FILE, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
+import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
@@ -81,6 +81,36 @@ test('without a binding the logs stay idle', async () => {
     assert.equal(logs.settings, null)
     await host.close()
   } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('the join flow can choose this desktop\'s settings before the logs first run', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const desktop = async (name: string) => {
+    const directory = join(root, name)
+    const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: name, identity: new FakeIdentity(name, keys), isOwner: name === 'a', log: log => hubs[log as keyof typeof hubs].as(name)}
+    return {directory, host, logs: new SpaceLogs({directory, host, link: () => link})}
+  }
+  const a = await desktop('a'), b = await desktop('b')
+  try {
+    await a.host.syncSettings().write({user_name: 'Space'})
+    await a.logs.round()
+    await b.host.syncSettings().write({user_name: 'Mine'})
+    useThisDeviceSettings(b.directory)
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    assert.equal(b.host.syncSettings().read().user_name, 'Mine')
+    await assert.rejects(readFile(join(b.directory, 'settings-push')))
+    await a.logs.round()
+    assert.equal(a.host.syncSettings().read().user_name, 'Mine')
+  } finally {
+    await a.host.close()
+    await b.host.close()
     await rm(root, {recursive: true, force: true})
   }
 })

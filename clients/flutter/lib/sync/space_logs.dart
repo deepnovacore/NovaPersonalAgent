@@ -86,8 +86,13 @@ class SpaceLogs {
       for (final log in logs)
         if (log.model case final SettingsSyncModel m) m,
     ].firstOrNull;
+    // "Use this device's settings", chosen before the logs were attached
+    // (the join flow): the marker stays until a round has sent the values.
+    final marker = File('${directory.path}/$_pushMarker');
+    if (model != null && marker.existsSync()) model.pushLocal();
     void adopt() {
       if (model == null) return;
+      if (!model.pushPending && marker.existsSync()) marker.deleteSync();
       sync.ownerPreference = model.backgroundOwner;
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,
@@ -104,6 +109,23 @@ class SpaceLogs {
       if (sync.afterLogs == adopt) sync.afterLogs = null;
       sync.logs.removeWhere(logs.contains);
     });
+  }
+
+  static const _pushMarker = 'settings-push';
+
+  /// 14 §3.3, for the join flow: the next settings round writes all of this
+  /// device's settings to the Space instead of taking the Space's. Call it
+  /// before the Space's logs are attached (or on [SpaceLogs.pushSettings]
+  /// once they are).
+  static void useThisDeviceSettings(Directory directory) {
+    directory.createSync(recursive: true);
+    File('${directory.path}/$_pushMarker').writeAsStringSync('1', flush: true);
+  }
+
+  /// The same, for logs already attached; a round follows.
+  void pushSettings() {
+    settings?.pushLocal();
+    sync.nudge();
   }
 
   /// What this device says about itself on the devices page.

@@ -311,3 +311,29 @@ test('the schedule backup holds conversations inline and stays readable after a 
   const backup = JSON.parse(await readFile(path + '.before-schedules.json', 'utf8')) as {conversations: {items: {title: string}[]}}
   assert.equal(backup.conversations.items[1]!.title, 'gone soon')
 })
+
+test('"use this device\'s settings" writes the desktop\'s values over the Space\'s, not the owner choice', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.settings.values = {user_name: 'Yu', 'background.owner': 'a', diary_enabled: true}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  c.settings.values = {user_name: 'Mine', 'background.owner': 'auto', diary_enabled: true}
+  const model = c.settingsLog.model as SettingsSyncModel
+  model.pushLocal()
+  await c.round()
+  assert.equal(model.pushPending, false)
+  assert.equal(c.settings.values.user_name, 'Mine')
+  await a.round()
+  assert.equal(a.settings.values.user_name, 'Mine')
+  assert.equal(a.settings.values['background.owner'], 'a')
+  assert.equal(model.backgroundOwner, 'a')
+  assert.ok(settingsHub.plaintext().includes('diary_enabled'))
+})
+
+test('the desktop persona travels as style and template, keeping its avatar and version', () => {
+  const settings = {...initialState().settings, persona: {style: 'warm', preset: 'calm', avatar: {sha256: 'a'.repeat(64), mime: 'image/png' as const}, version: 4}}
+  assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
+  const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
+  assert.deepEqual(next.persona, {avatar: settings.persona.avatar, style: 'plain', version: 5})
+  assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
+})
