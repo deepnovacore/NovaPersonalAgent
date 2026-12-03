@@ -21,8 +21,14 @@ class NovaSection extends StatelessWidget {
     this.onHeaderTap,
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    this.raised = false,
   });
   final List<Widget> children;
+
+  /// Lifts the rows off a non-white ground ([novaBackground]) as a
+  /// [NovaLevel.resting] card, its header a step bolder. The list clips its
+  /// rows, which would clip a shadow too, so the card is drawn around it.
+  final bool raised;
   final String? header, footer;
   final Widget? trailing;
   final VoidCallback? onHeaderTap;
@@ -32,15 +38,8 @@ class NovaSection extends StatelessWidget {
   /// section sits on [Nova.sheet].
   final Color? surface;
   @override
-  Widget build(BuildContext context) => CupertinoListSection.insetGrouped(
-    backgroundColor: Colors.transparent,
-    decoration: BoxDecoration(
-      color: surface ?? Nova.cell,
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-    ),
-    separatorColor: Nova.separator,
-    margin: margin,
-    header: header == null
+  Widget build(BuildContext context) {
+    final headerWidget = header == null
         ? null
         : GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -53,19 +52,63 @@ class NovaSection extends StatelessWidget {
                     style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: raised ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),
                 ),
                 ?trailing,
               ],
             ),
-          ),
-    footer: footer == null
+          );
+    final footerWidget = footer == null
         ? null
-        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13)),
-    children: children,
-  );
+        : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13));
+    final list = CupertinoListSection.insetGrouped(
+      backgroundColor: Colors.transparent,
+      decoration: BoxDecoration(
+        color: surface ?? Nova.cell,
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      separatorColor: Nova.separator,
+      margin: raised ? EdgeInsets.zero : margin,
+      header: raised ? null : headerWidget,
+      footer: raised ? null : footerWidget,
+      children: children,
+    );
+    if (!raised) return list;
+    final contrast = MediaQuery.highContrastOf(context);
+    return Padding(
+      padding: margin,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The list's own inset-grouped header margin, less [margin].
+          if (headerWidget != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 4, 6),
+              child: headerWidget,
+            ),
+          DecoratedBox(
+            decoration: novaSurface(
+              context,
+              level: NovaLevel.resting,
+              radius: BorderRadius.circular(NovaRadius.panel),
+            ),
+            // Inside the hairline, so the rows don't paint over it.
+            child: Padding(
+              padding: EdgeInsets.all(contrast ? 1 : .6),
+              child: list,
+            ),
+          ),
+          if (footerWidget != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(4, 6, 4, 0),
+              child: footerWidget,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class NovaTile extends StatelessWidget {
@@ -403,8 +446,9 @@ class NovaSwitchRow extends StatelessWidget {
 
 /// Quiet recessed well behind a row icon.
 ///
-/// Icons read in body ink on [Nova.inset]; pass [color] only when the row
-/// carries a meaning (danger, warning), which tints both icon and well.
+/// Icons read in body ink on [Nova.inset]. [color] tints both icon and well:
+/// a meaning (danger, warning) or the row's group ([NovaHue]). High contrast
+/// adds an edge in the same colour.
 class NovaIconTile extends StatelessWidget {
   const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
@@ -414,6 +458,9 @@ class NovaIconTile extends StatelessWidget {
     decoration: BoxDecoration(
       color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
       borderRadius: BorderRadius.circular(NovaRadius.control),
+      border: color != null && MediaQuery.highContrastOf(context)
+          ? Border.all(color: color!)
+          : null,
     ),
     child: SizedBox(
       width: 30,

@@ -1329,6 +1329,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       if (_voiceAvailable(c.state) || voiceCall?.busy == true)
         NovaDrawerItem(
           id: 'call',
+          hue: NovaHue.conversation,
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
           label: t('电话', 'Call'),
@@ -1346,6 +1347,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       if (_diaries(c.state) != null)
         NovaDrawerItem(
           id: 'diary',
+          hue: NovaHue.conversation,
           icon: LucideIcons.notebookPen,
           label: t('日记', 'Diary'),
           subtitle: switch (_diaries(c.state)?.firstOrNull) {
@@ -1356,12 +1358,14 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
         ),
       NovaDrawerItem(
         id: 'about_you',
+        hue: NovaHue.conversation,
         icon: LucideIcons.userRound,
         label: aboutUserTitle(language),
         onTap: () => unawaited(_openProfile(c)),
       ),
       NovaDrawerItem(
         id: 'news',
+        hue: NovaHue.outside,
         icon: LucideIcons.newspaper,
         label: t('资讯', 'News'),
         onTap: () => unawaited(
@@ -1370,6 +1374,7 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       ),
       NovaDrawerItem(
         id: 'abilities',
+        hue: NovaHue.models,
         icon: LucideIcons.sparkles,
         label: t('能力', 'Abilities'),
         onTap: null,
@@ -2803,18 +2808,19 @@ class _SpaceClientScreenState extends State<SpaceClientScreen> {
       SettingsSection(t('模型与密钥', 'Models and keys'), [
         ('model_services', t('模型服务', 'Model services'), LucideIcons.server),
         ('api_keys', t('API 密钥', 'API keys'), LucideIcons.lock),
-      ]),
+      ], hue: NovaHue.models),
       if (_voiceMessages != null)
         SettingsSection(t('对话', 'Conversation'), [
           ('speech', t('语音播放', 'Voice playback'), LucideIcons.volume2),
-        ]),
+        ], hue: NovaHue.conversation),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: false),
+        hue: NovaHue.appearance,
       ),
       SettingsSection(t('空间与电脑', 'Space and computer'), [
         ('devices', t('设备', 'Devices'), LucideIcons.monitor),
-      ]),
+      ], hue: NovaHue.devices),
     ],
     onOpen: (id) => _openSetting(c, id),
   );
