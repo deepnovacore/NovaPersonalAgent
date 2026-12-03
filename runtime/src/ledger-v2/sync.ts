@@ -340,6 +340,38 @@ function inSeen(checkpoint: Checkpoint, device: string, n: number): boolean {
   return checkpoint.seen[device]!.some(([a, b]) => n >= a && n <= b)
 }
 
+/**
+ * 11 §10, D18: what a joining device brings into the Space it joins: the user's own memories and forgets, life rows,
+ * the profile and the diary. The joined Space wins every collision (replay `merge`). null when nothing.
+ */
+export function mergeBodyOf(state: LedgerState): JsonObject | null {
+  const strip = (value: JsonObject): JsonObject => {
+    const {op: _op, ...rest} = clone(value)
+    return rest
+  }
+  const memory = Object.values(state.entries).filter(e => e.written_by === 'user' && e.deleted === null).map(strip)
+  const forgotten = Object.keys(state.forgotten)
+  const life: JsonObject = {}
+  for (const key of ['todos', 'ideas', 'goals'] as const) {
+    if (state.life[key].length > 0) life[key] = clone(state.life[key])
+  }
+  const profile = state.life.profile
+  if (typeof profile.version === 'number' && profile.version > 0) life.about = {about: profile.about ?? '', version: profile.version}
+  const days = Object.values(state.diary.entries).map(strip)
+  const closed = state.diary.closed
+  const body: JsonObject = {}
+  if (memory.length > 0) body.memory = memory
+  if (forgotten.length > 0) body.forgotten = forgotten
+  if (Object.keys(life).length > 0) body.life = life
+  if (days.length > 0 || Object.keys(closed).length > 0) {
+    const diary: JsonObject = {}
+    if (days.length > 0) diary.entries = days
+    if (Object.keys(closed).length > 0) diary.closed = clone(closed)
+    body.diary = diary
+  }
+  return Object.keys(body).length === 0 ? null : body
+}
+
 // ---- the ledger ----
 
 export class SyncLedger {
@@ -391,6 +423,23 @@ export class SyncLedger {
     return new SyncLedger(SyncLedger.blank(space, options.identity.device, 'pre'), options)
   }
 
+  /**
+   * 11 §2 "upgrade from v2": an existing single-device ledger, its whole state folded into the checkpoint (seen keeps
+   * every old id), local only until the first connection sends it as the genesis.
+   */
+  static adopt(space: string, checkpoint: Checkpoint, local: JsonObject, options: SyncOptions): SyncLedger {
+    if (options.counters.read() === null) options.counters.write({n: 0, t: 0})
+    const file = SyncLedger.blank(space, options.identity.device, 'none')
+    const next = clone(checkpoint)
+    next.state.space = space
+    file.checkpoint = next
+    file.n = opMaxN(next.seen, options.identity.device)
+    file.local = clone(local)
+    const ledger = new SyncLedger(file, options)
+    ledger.save()
+    return ledger
+  }
+
   static open(file: SyncFile, options: SyncOptions): SyncLedger {
     const ledger = new SyncLedger(clone(file), options)
     // 11 §8: a hub-connected file whose device id is not this key's was copied here.
@@ -419,6 +468,40 @@ export class SyncLedger {
 
   get connected(): boolean {
     return this.file.genesis.state !== 'none'
+  }
+
+  /** Own ops or records not on the hub yet. */
+  get hasUnsent(): boolean {
+    const state = this.file.genesis.state
+    return this.file.pending.length > 0 || this.file.outbox.length > 0 || (state !== 'done' && state !== 'pre')
+  }
+
+  /** The Space's genesis has been sent (or read) and closed. */
+  get reachedGenesis(): boolean {
+    return this.file.genesis.state === 'done'
+  }
+
+  /** The n the next own op will get. */
+  get nextN(): number {
+    return this.file.n + 1
+  }
+
+  get local(): JsonObject {
+    return clone(this.file.local)
+  }
+
+  /** One file-local value (not synced); null removes it. */
+  setLocal(key: string, value: Json | null): void {
+    const next = {...this.file.local}
+    if (value === null) delete next[key]
+    else next[key] = clone(value)
+    this.file.local = next
+    this.save()
+  }
+
+  /** The shown state with its seen ids, as a checkpoint. */
+  head(): Checkpoint {
+    return replayFrom(replayFrom(this.file.checkpoint, this.file.confirmed), this.file.pending)
   }
 
   /** 11 §2: the state shown = checkpoint, then confirmed, then pending. */

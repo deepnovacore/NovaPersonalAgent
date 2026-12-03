@@ -1,0 +1,183 @@
+import {signCompact, type JsonRecord, type KeyPairs} from './sync-crypto.js'
+import type {AppendResult, Hub, HubEntry, HubPage, HubSnapshot, HubStatus} from './sync.js'
+
+// 12 §4: the relay's member-chain and log routes, mirroring clients/flutter/lib/sync/hub_client.dart. One HubClient per
+// hub address; HubSession logs one device of one Space in; LogHub is the sync engine's Hub for one of the Space's logs.
+
+export class HubFailure extends Error {
+  constructor(readonly code: string, readonly status = 0) {
+    super(code)
+  }
+
+  /** The hub could not be reached at all (as opposed to a refusal). */
+  get unreachable(): boolean {
+    return this.status === 0
+  }
+}
+
+export type Fetch = typeof fetch
+
+export class HubClient {
+  readonly base: URL
+  constructor(base: string, private readonly fetcher: Fetch = fetch) {
+    this.base = new URL(base)
+  }
+
+  async request(method: string, path: string, options: {body?: unknown, token?: string, headers?: Record<string, string>} = {}): Promise<unknown> {
+    const headers: Record<string, string> = {...options.headers}
+    if (options.token !== undefined) headers.authorization = `Bearer ${options.token}`
+    if (options.body !== undefined) headers['content-type'] = 'application/json'
+    let response: Response
+    let text: string
+    try {
+      response = await this.fetcher(new URL(path, this.base), {
+        method, headers, redirect: 'manual',
+        ...(options.body === undefined ? {} : {body: JSON.stringify(options.body)}),
+        signal: AbortSignal.timeout(60_000),
+      })
+      text = await response.text()
+    } catch {
+      throw new HubFailure('unreachable')
+    }
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch {
+      throw new HubFailure('invalid_response', response.status)
+    }
+    if (response.status !== 200) {
+      const code = value !== null && typeof value === 'object' && typeof (value as {error?: unknown}).error === 'string' ? (value as {error: string}).error : 'hub_error'
+      throw new HubFailure(code, response.status)
+    }
+    return value
+  }
+
+  // ---- member chain: signed records are their own authority ----
+
+  async createSpace(genesis: string, bootstrapToken?: string): Promise<JsonRecord> {
+    return await this.request('POST', '/v1/chain/spaces', {
+      body: {record: genesis},
+      ...(bootstrapToken === undefined ? {} : {headers: {'x-relay-bootstrap-token': bootstrapToken}}),
+    }) as JsonRecord
+  }
+
+  async appendChain(record: string): Promise<JsonRecord> {
+    return await this.request('POST', '/v1/chain', {body: {record}}) as JsonRecord
+  }
+
+  /** The whole chain from `after`. */
+  async readChain(space: string, after = 0): Promise<string[]> {
+    const out: string[] = []
+    for (;;) {
+      const page = await this.request('GET', `/v1/chain?space=${encodeURIComponent(space)}&after=${after + out.length}`) as {records: string[], length: number}
+      out.push(...page.records)
+      if (page.records.length === 0 || after + out.length >= page.length) return out
+    }
+  }
+
+  /** A new device asks to join with an invitation secret (12 §1.3). */
+  async requestJoin(input: {invitationId: string, secret: string, device: string, keys: KeyPairs}): Promise<JsonRecord> {
+    const value = {
+      invitationId: input.invitationId,
+      secret: input.secret,
+      device: input.device,
+      signingPublicKey: input.keys.signingPublic,
+      encryptionPublicKey: input.keys.encryptionPublic,
+      business_versions: [1],
+    }
+    const proof = signCompact(JSON.stringify({v: 1, purpose: 'pair-request', ...value}), input.keys.seed, 'nova-control+jws')
+    return await this.request('POST', '/v1/chain/requests', {body: {...value, proof}}) as JsonRecord
+  }
+}
+
+/** One device of one Space, logged in on demand. */
+export class HubSession {
+  private token: string | null = null
+  private expiresAt = 0
+
+  constructor(readonly client: HubClient, readonly space: string, readonly device: string, readonly keys: KeyPairs) {}
+
+  private async login(): Promise<string> {
+    if (this.token !== null && this.expiresAt > Date.now() + 30_000) return this.token
+    const challenge = await this.client.request('POST', '/v1/auth/challenge', {body: {space: this.space, device: this.device}}) as Record<string, unknown>
+    if (challenge.space !== this.space || challenge.device !== this.device) throw new HubFailure('challenge_binding')
+    const proof = signCompact(JSON.stringify({
+      v: 1, purpose: 'relay-login', challengeId: challenge.id, nonce: challenge.nonce, space: this.space,
+      device: this.device, epoch: challenge.epoch, expiresAt: challenge.expiresAt,
+    }), this.keys.seed, 'nova-control+jws')
+    const session = await this.client.request('POST', '/v1/auth/session', {body: {challengeId: challenge.id, proof}}) as {token: string, expiresAt: number}
+    this.token = session.token
+    this.expiresAt = session.expiresAt
+    return this.token
+  }
+
+  forget(): void {
+    this.token = null
+    this.expiresAt = 0
+  }
+
+  /** An authenticated call; a session made stale by a rekey logs in again once. */
+  async call(method: string, path: string, body?: unknown): Promise<unknown> {
+    const options = (token: string) => ({token, ...(body === undefined ? {} : {body})})
+    try {
+      return await this.client.request(method, path, options(await this.login()))
+    } catch (error) {
+      if (!(error instanceof HubFailure) || error.status !== 401) throw error
+      this.forget()
+      return await this.client.request(method, path, options(await this.login()))
+    }
+  }
+
+  async createInvitation(): Promise<{id: string, secret: string}> {
+    return await this.call('POST', '/v1/chain/invitations', {}) as {id: string, secret: string}
+  }
+
+  async joinRequests(): Promise<JsonRecord[]> {
+    return await this.call('GET', '/v1/chain/requests') as JsonRecord[]
+  }
+
+  log(name: string): LogHub {
+    return new LogHub(this, name)
+  }
+}
+
+/** The sync engine's hub for one log (11 §13, 12 §2). */
+export class LogHub implements Hub {
+  constructor(readonly session: HubSession, readonly name: string) {}
+
+  private get path(): string {
+    return `/v1/logs/${this.name}`
+  }
+
+  async append(entry: HubEntry): Promise<AppendResult> {
+    const r = await this.session.call('POST', this.path, entry) as {status: string, seq?: number, overQuota?: boolean}
+    if (r.status === 'ok' || r.status === 'duplicate') return {status: r.status, seq: r.seq ?? 0, overQuota: r.overQuota === true}
+    return {status: r.status as 'compacted' | 'conflict' | 'capacity' | 'rate'}
+  }
+
+  async read(after: number, limit: number): Promise<HubPage | 'cursor_expired'> {
+    try {
+      return await this.session.call('GET', `${this.path}?after=${after}&limit=${limit}`) as HubPage
+    } catch (error) {
+      if (error instanceof HubFailure && error.code === 'cursor_expired') return 'cursor_expired'
+      throw error
+    }
+  }
+
+  async status(): Promise<HubStatus> {
+    const r = await this.session.call('GET', `${this.path}/status`) as HubStatus
+    return {lastSeq: r.lastSeq, floorSeq: r.floorSeq, snapshotSeq: r.snapshotSeq, maxT: r.maxT, tailBytes: r.tailBytes, overQuota: r.overQuota === true}
+  }
+
+  async getSnapshot(): Promise<HubSnapshot | null> {
+    return (await this.session.call('GET', `${this.path}/snapshot`) as {snapshot: HubSnapshot | null}).snapshot
+  }
+
+  async putSnapshot(snapshot: HubSnapshot, compactThrough: number): Promise<'ok' | 'stale'> {
+    return (await this.session.call('PUT', `${this.path}/snapshot`, {snapshot, compactThrough}) as {status: 'ok' | 'stale'}).status
+  }
+
+  async deleteSpace(expectLastSeq: number): Promise<'ok' | 'changed' | 'not_sole'> {
+    return (await this.session.call('DELETE', `${this.path}?expect=${expectLastSeq}`) as {status: 'ok' | 'changed' | 'not_sole'}).status
+  }
+}
