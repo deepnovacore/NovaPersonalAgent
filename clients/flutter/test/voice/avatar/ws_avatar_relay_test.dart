@@ -339,6 +339,40 @@ void main() {
     expect(AvatarWire.decodeAudio(received[2] as List<int>).epoch, 1);
     expect(events.whereType<AvatarRelayFrame>().single.frame.epoch, 1);
   });
+  test(
+    'a refused upgrade counts as unauthorized and renews the lease',
+    () async {
+      await relay.close();
+      var renewals = 0;
+      relay = WsAvatarRelay(
+        uri: Uri.parse('ws://unused.invalid'),
+        token: 'old-lease',
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+        character: 'test-character',
+        connector: (_) => Future.error(const AvatarRelayRefused()),
+        renewLease: () async {
+          renewals++;
+          return (
+            token: 'new-lease',
+            expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+          );
+        },
+      );
+      final reasons = <String>[];
+      relay.events.listen((event) {
+        if (event is AvatarRelayClosed) reasons.add(event.reason);
+      });
+      await relay.connect();
+      await until(() => reasons.isNotEmpty);
+      expect(reasons, ['relay_unauthorized']);
+      expect(renewals, 0);
+      await relay.reconnect();
+      await until(() => reasons.length == 2);
+      expect(renewals, 1);
+      expect(reasons.last, 'relay_auth_failed');
+    },
+  );
+
   test('injected asynchronous connector failure is sanitized', () async {
     await relay.close();
     final failure = Completer<WebSocket>();
