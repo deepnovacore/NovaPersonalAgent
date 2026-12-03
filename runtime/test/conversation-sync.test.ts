@@ -378,3 +378,28 @@ test('a session the phone created untitled keeps the desktop placeholder local, 
   await b.round()
   assert.equal(b.conversations.current.items.find(i => i.id === 'chat:trip')!.title, 'Trip')
 })
+
+test('a record from a sender the chain does not know yet stops the pull and is read once it is known', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  class Gated extends FakeIdentity {
+    known = new Set(['a', 'b'])
+    override verify(entry: Parameters<FakeIdentity['verify']>[0]): boolean { return this.known.has(entry.from) && super.verify(entry) }
+  }
+  const identity = new Gated('b', keys)
+  const b = device(hub, settingsHub, keys, 'b')
+  b.log = OpLog.open({name: 'conversations', space: hub.space, model: new ConversationSyncModel(b.conversations, null, opBudget()), options: {identity, save: () => {}}})
+  const c = device(hub, settingsHub, keys, 'c')
+  await say(a.conversations, 'chat:main', 'user', 'from a')
+  await a.round()
+  await say(c.conversations, 'chat:main', 'user', 'from c')
+  await c.round()
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  // What came before is taken; c's record is not passed over.
+  assert.deepEqual(texts(b), ['user:from a'])
+  const stopped = b.log.cursor
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  assert.equal(b.log.cursor, stopped)
+  identity.known.add('c')
+  await b.log.sync(hub.as('b'))
+  assert.deepEqual(texts(b), ['user:from a', 'user:from c'])
+})

@@ -52,7 +52,7 @@ export interface OpLogFile {
 /** The largest op, as UTF-8 JSON, that always fits one record: models split longer content (14 §2.2). */
 export const opBudget = (maxEntryBytes = 64 * 1024): number => Math.floor((maxEntryBytes - 2048) * 3 / 4)
 
-/** Why a round stopped short: `newer`, `missing_key`, `hub_reset`, `capacity`, `bad_snapshot`. */
+/** Why a round stopped short: `newer`, `missing_key`, `unverified`, `hub_reset`, `capacity`, `bad_snapshot`. */
 export class OpLogStop extends Error {
   constructor(readonly reason: string) { super(`op_log_stop:${reason}`) }
 }
@@ -170,7 +170,10 @@ export class OpLog {
 
   #expand(entry: HubEntry, applied: Record<string, number>, readBack: Set<number>): LoggedOp[] {
     if (entry.space !== this.space || typeof entry.from !== 'string' || typeof entry.id !== 'string' ||
-      !Number.isInteger(entry.epoch) || typeof entry.body !== 'string' || !this.#identity.verify(entry)) return []
+      !Number.isInteger(entry.epoch) || typeof entry.body !== 'string') return []
+    // A sender this device's chain does not know yet (it just joined) or a signature that fails: stop here and read
+    // it again once the chain is refreshed, rather than skipping it for good.
+    if (!this.#identity.verify(entry)) throw new OpLogStop('unverified')
     const own = entry.from === this.#identity.device
     if (own) {
       const t = Number(recordId.exec(entry.id)?.[1] ?? NaN)

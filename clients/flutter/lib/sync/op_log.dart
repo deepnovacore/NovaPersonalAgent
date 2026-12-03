@@ -76,7 +76,8 @@ class OpLogOptions {
 class OpLogStop implements Exception {
   const OpLogStop(this.reason);
 
-  /// `newer` (update the app), `missing_key`, `hub_reset`, `capacity`.
+  /// `newer` (update the app), `missing_key`, `unverified`, `hub_reset`,
+  /// `capacity`.
   final String reason;
   @override
   String toString() => 'OpLogStop($reason)';
@@ -250,10 +251,13 @@ class OpLog {
         from is! String ||
         id is! String ||
         epoch is! int ||
-        entry['body'] is! String ||
-        !_identity.verify(entry)) {
+        entry['body'] is! String) {
       return const [];
     }
+    // A sender this device's chain does not know yet (it just joined) or a
+    // signature that fails: stop here and read it again once the chain is
+    // refreshed, rather than skipping it for good.
+    if (!_identity.verify(entry)) throw const OpLogStop('unverified');
     final own = from == _identity.device;
     if (own) {
       final t = int.tryParse(_recordId.firstMatch(id)?.group(1) ?? '');

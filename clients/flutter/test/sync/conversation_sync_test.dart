@@ -673,4 +673,55 @@ void main() {
     await binding.write({'assistant_name': '${'x' * 60}!'});
     expect(persona.persona.name, 'Mo');
   });
+
+  test('a record from a sender the chain does not know yet stops the pull '
+      'and is read once it is known', () async {
+    final (hub, a, _) = await _pair();
+    final c = await _Device('c', hub, a.keys).open();
+    final identity = _Gated('b', a.keys);
+    final store = ConversationStore(_Memory());
+    await store.open();
+    await store.ensureMain();
+    final log = OpLog.open(
+      name: 'conversations',
+      space: hub.space,
+      model: ConversationSyncModel(store, opBudget: 46000),
+      options: OpLogOptions(identity: identity, save: (_) {}),
+    );
+    List<String> texts() => [
+      for (final m
+          in store.conversation(ConversationStore.mainId)['messages'] as List)
+        '${m['content']}',
+    ];
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'from a',
+    });
+    await a.round();
+    await c.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'from c',
+    });
+    await c.round();
+    final unverified = throwsA(
+      isA<OpLogStop>().having((e) => e.reason, 'reason', 'unverified'),
+    );
+    await expectLater(log.sync(hub.as('b')), unverified);
+    // What came before is taken; c's record is not passed over.
+    expect(texts(), ['from a']);
+    final stopped = log.cursor;
+    await expectLater(log.sync(hub.as('b')), unverified);
+    expect(log.cursor, stopped);
+    identity.known.add('c');
+    await log.sync(hub.as('b'));
+    expect(texts(), ['from a', 'from c']);
+  });
+}
+
+class _Gated extends FakeIdentity {
+  _Gated(super.device, super.keys);
+  final known = {'a', 'b'};
+  @override
+  bool verify(Map<String, dynamic> entry) =>
+      known.contains(entry['from']) && super.verify(entry);
 }
