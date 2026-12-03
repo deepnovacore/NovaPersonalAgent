@@ -112,6 +112,16 @@ class ModelConfiguration {
     'model': model,
     'key': key,
     'protocol': protocol.name,
+    'auth_header': ?authHeader,
+  };
+
+  /// Header that carries [key] instead of `Authorization: Bearer`.
+  String? get authHeader =>
+      isLocal ? null : ModelPreset.forEndpoint(endpoint)?.authHeader;
+
+  /// The request headers that carry [key].
+  Map<String, String> get authHeaders => {
+    authHeader ?? 'Authorization': authHeader == null ? 'Bearer $key' : key,
   };
 
   /// Header name the provider requires for a conversation session id, if any.
@@ -212,7 +222,7 @@ class ModelClient {
       final request = await http.postUrl(configuration.requestUri);
       request.followRedirects = false;
       request.headers.contentType = ContentType.json;
-      request.headers.set('Authorization', 'Bearer ${configuration.key}');
+      configuration.authHeaders.forEach(request.headers.set);
       request.headers.set('Accept', 'text/event-stream');
       final sessionHeader = configuration.sessionHeader;
       if (sessionHeader != null) request.headers.set(sessionHeader, sessionId);
@@ -248,8 +258,17 @@ class ModelClient {
           detail = Map<String, dynamic>.from(jsonDecode(body) as Map);
         } catch (_) {}
         final failure = responseFailure(detail);
+        final uri = configuration.requestUri;
+        // Kimi Code answers 403 to a signed-in account whose membership has
+        // no coding quota.
+        final kimiPlanMissing =
+            response.statusCode == 403 &&
+            uri.host == 'api.kimi.com' &&
+            uri.path.startsWith('/coding/');
         throw ModelRequestFailure(
-          failure.code == 'model_response_failed'
+          kimiPlanMissing
+              ? 'kimi_code_plan_required'
+              : failure.code == 'model_response_failed'
               ? 'model_http_${response.statusCode}'
               : failure.code,
           status: response.statusCode,

@@ -6,6 +6,7 @@ import '../agent/local_agent.dart';
 import 'model_client.dart';
 import 'chatgpt_accounts.dart';
 import 'provider_credentials.dart';
+import 'subscription_accounts.dart';
 
 enum ModelPurpose { conversationText, support }
 
@@ -102,7 +103,7 @@ class ModelSettings {
       return ModelConfiguration(
         endpoint: draft['endpoint'] as String,
         model: draft['model'] as String,
-        key: credential.key,
+        key: await _freshKey(credential),
         protocol: protocol,
       );
     } on AgentFailure {
@@ -442,6 +443,11 @@ class ModelSettings {
     }
   }
 
+  /// A signed-in account's token, renewed when it is about to expire; a
+  /// pasted key as is.
+  Future<String> _freshKey(ProviderCredential credential) =>
+      SubscriptionAccounts(this).freshKey(credential, canWrite: !headless);
+
   Future<ModelConfiguration?> readApiKey() async {
     try {
       final value = await _readRecord();
@@ -465,7 +471,7 @@ class ModelSettings {
       return ModelConfiguration(
         endpoint: endpoint,
         model: value['model'] as String,
-        key: credential.key,
+        key: await _freshKey(credential),
         protocol: ModelProtocol.values.byName(
           value['protocol'] as String? ?? 'chatCompletions',
         ),

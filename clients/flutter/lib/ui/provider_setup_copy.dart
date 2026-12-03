@@ -20,6 +20,22 @@ class ProviderSetupCopy {
   String get chatGptRowSubtitle =>
       t('用 Plus / Pro 套餐的额度', 'Use your Plus / Pro plan allowance');
   String get inUse => t('正在使用', 'In use');
+  String get planBilling => t('套餐', 'Plan');
+  String get payAsYouGoBilling => t('按量', 'Pay as you go');
+
+  /// Says how the saved key will be paid for, where the provider sells both.
+  String? billingNote(ModelPreset? preset) =>
+      switch (ModelPreset.billingOf(preset?.id)) {
+        Billing.plan => t(
+          '按${preset!.label('zh')}的套餐额度用，不从余额扣费。',
+          'Uses your ${preset.label('en')} quota, not your balance.',
+        ),
+        Billing.payAsYouGo => t(
+          '按量付费，用量从账户余额扣。',
+          'Pay as you go: usage comes out of your account balance.',
+        ),
+        null => null,
+      };
   String get manageCredentials => t('管理服务密钥', 'Manage provider credentials');
 
   // Form.

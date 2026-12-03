@@ -132,11 +132,13 @@ import Network
         }
         guard call.method == "open", let args = call.arguments as? [String:Any],
               let text = args["url"] as? String, let url = URL(string:text),
-              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter
-              // and Notion's MCP consent page.
+              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter,
+              // Kimi Code, DeepSeek Platform and Notion's MCP consent page.
               url.scheme == "https",
               (url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")
                 || (url.host == "openrouter.ai" && url.path == "/auth")
+                || (url.host == "www.kimi.com" && url.path == "/code/authorize_device")
+                || (url.host == "platform.deepseek.com" && url.path == "/dsh/authorize")
                 || (url.host == "mcp.notion.com" && url.path == "/authorize"),
               self.chatGptBrowser == nil,
               let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else { reply(false); return }

@@ -18,7 +18,7 @@ import 'nova_notice.dart';
 
 /// An account route the conversation can run on: signed in from the
 /// "Account" segment rather than set up with a pasted key.
-enum AccountRoute { chatGpt, openRouter }
+enum AccountRoute { chatGpt, openRouter, kimiCode, deepSeek }
 
 /// Builds the "Account" segment of the page. The panel calls [onInUse] with
 /// the account route in use after each change, or null when none is.
@@ -415,8 +415,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     if (route != null && route != _accountInUse) _dropUndo();
     setState(() {
       _accountInUse = route;
-      // The OpenRouter route replaced whatever record was stored.
-      if (route == AccountRoute.openRouter) _localStored = false;
+      // A key-based account route replaced whatever record was stored.
+      if (route != null && route != AccountRoute.chatGpt) {
+        _localStored = false;
+      }
     });
     // The panel's first word only confirms what the page opened with.
     final confirming = !_heardFromAccounts && route == widget.accountInUse;

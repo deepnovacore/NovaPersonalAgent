@@ -51,6 +51,7 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import '../ui/account_login_panel.dart';
 import '../agent_core/openrouter_account.dart';
+import '../agent_core/subscription_accounts.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
@@ -81,17 +82,22 @@ Future<void> showLocalModelSettings(
   final openRouter = OpenRouterAccount(settings);
   // Made once: the panel rebuilds while busy, and a cancel must reach the
   // very instance whose sign-in is running.
-  final services = <LoginService>[
+  final plans = SubscriptionAccounts(settings, language: language);
+  final services = orderedLoginServices([
     ChatGptLogin(settings),
     OpenRouterLogin(openRouter),
-  ];
-  final AccountRoute? accountInUse = support
-      ? null
-      : await settings.chatGpt.active() != null
-      ? AccountRoute.chatGpt
-      : await openRouter.modelInUse() != null
-      ? AccountRoute.openRouter
-      : null;
+    PlanAccountLogin.kimi(plans),
+    PlanAccountLogin.deepSeek(plans),
+  ], language);
+  AccountRoute? accountInUse;
+  if (!support) {
+    for (final service in services) {
+      if ((await service.status()).phase == LoginPhase.inUse) {
+        accountInUse = service.route;
+        break;
+      }
+    }
+  }
   // Null off iOS and Android; background work never runs on device, so only
   // the conversation lane offers it. Android's manager has no chat model, so
   // the editor offers none there.
@@ -1651,6 +1657,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     'network_unavailable' => t(
       '网络暂时不可用，进度已保存。',
       'The network is unavailable. Progress was saved.',
+    ),
+    'kimi_code_plan_required' => t(
+      '这个 Kimi 账号没有 Kimi Code 会员额度。开通会员后再试，或在「设置 › 模型服务」换一个模型。',
+      'This Kimi account has no Kimi Code plan. Subscribe and try again, or pick another model in Settings › Model services.',
     ),
     'model_http_401' || 'model_http_403' => t(
       '模型服务不认这把钥匙。去「设置 › 模型服务」看看密钥对不对。',

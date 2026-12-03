@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/openrouter_account.dart';
+import 'package:nova_mobile/agent_core/subscription_accounts.dart';
+import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/ui/account_login_panel.dart';
 import 'package:nova_mobile/ui/model_settings_editor.dart';
@@ -98,6 +101,31 @@ class _Service implements LoginService {
   }
 }
 
+/// A service that shows a device code while it waits.
+class _CodeService extends _Service implements DeviceCodeLogin {
+  _CodeService() : super(AccountRoute.kimiCode);
+  @override
+  final ValueNotifier<KimiDeviceCode?> pendingCode = ValueNotifier(null);
+  var reopened = 0;
+  @override
+  String get title => 'Kimi Code';
+  @override
+  Future<void> reopen() async => reopened++;
+  @override
+  Future<void> signIn({VoidCallback? onCommit}) {
+    pendingCode.value = KimiDeviceCode(
+      userCode: 'ABCD-1234',
+      deviceCode: 'dev',
+      verificationUri: Uri.parse('https://www.kimi.com/d'),
+      interval: const Duration(seconds: 5),
+      expiresIn: const Duration(minutes: 10),
+    );
+    return super.signIn(onCommit: onCommit).whenComplete(
+      () => pendingCode.value = null,
+    );
+  }
+}
+
 Finder _key(String name) => find.byKey(ValueKey(name));
 
 Future<List<AccountRoute?>> _pump(
@@ -132,6 +160,7 @@ String _status(WidgetTester tester, String id) =>
     tester.widget<Text>(_key('account.$id.status')).data!;
 
 void main() {
+  _planTests();
   testWidgets('signed out: one card per service, each offers 登录', (
     tester,
   ) async {
@@ -568,4 +597,91 @@ class _DetailService extends OpenRouterLogin {
 
   @override
   Future<void> signOut() async => signOuts++;
+}
+
+void _planTests() {
+  testWidgets('a device sign-in shows its code to copy and its page again', (
+    tester,
+  ) async {
+    final kimi = _CodeService();
+    await _pump(tester, [kimi, _Service(AccountRoute.openRouter)]);
+    await tester.tap(_key('account.kimiCode.signin'));
+    await tester.pump();
+    expect(_status(tester, 'kimiCode'), '在打开的页面上确认这串代码…');
+    expect(find.text('ABCD-1234'), findsOneWidget);
+    expect(_key('account.kimiCode.copy'), findsOneWidget);
+    await tester.tap(_key('account.kimiCode.reopen'));
+    expect(kimi.reopened, 1);
+    kimi.pendingSignIn!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('ABCD-1234'), findsNothing);
+    expect(_status(tester, 'kimiCode'), '正在使用');
+  });
+
+  test('the China services lead for Chinese readers only', () {
+    final services = [
+      for (final route in AccountRoute.values) _Service(route),
+    ];
+    expect(
+      orderedLoginServices(services, 'zh').map((s) => s.route),
+      [
+        AccountRoute.kimiCode,
+        AccountRoute.deepSeek,
+        AccountRoute.chatGpt,
+        AccountRoute.openRouter,
+      ],
+    );
+    expect(
+      orderedLoginServices(services, 'en').map((s) => s.route),
+      [
+        AccountRoute.chatGpt,
+        AccountRoute.openRouter,
+        AccountRoute.kimiCode,
+        AccountRoute.deepSeek,
+      ],
+    );
+  });
+
+  group('plan accounts', () {
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+      SpaceStorage.active = null;
+    });
+
+    test('a saved account is in use, signed in, then signed out', () async {
+      final settings = ModelSettings(native: _Native());
+      final accounts = SubscriptionAccounts(settings);
+      final deepSeek = PlanAccountLogin.deepSeek(accounts);
+      final kimi = PlanAccountLogin.kimi(accounts);
+      expect((await deepSeek.status()).phase, LoginPhase.signedOut);
+      await settings.save(
+        endpoint: kimiCodeEndpoint,
+        model: 'kimi-for-coding',
+        key: 'kimi-token',
+      );
+      await settings.save(
+        endpoint: 'https://api.deepseek.com/v1',
+        model: 'deepseek-flash',
+        key: 'dsh-token',
+      );
+      final inUse = await deepSeek.status();
+      expect(inUse.phase, LoginPhase.inUse);
+      expect(inUse.model, 'deepseek-flash');
+      expect((await kimi.status()).phase, LoginPhase.signedIn);
+      // Switching back keeps Kimi's own key and its usual model.
+      await kimi.use();
+      expect((await kimi.status()).model, 'kimi-for-coding');
+      expect((await settings.read())!.key, 'kimi-token');
+      await deepSeek.chooseModel('deepseek-v4-pro');
+      expect((await deepSeek.status()).model, 'deepseek-v4-pro');
+      expect((await deepSeek.models()).all.map((m) => m.$1), [
+        'deepseek-flash',
+        'deepseek-v4-pro',
+      ]);
+      await deepSeek.signOut();
+      expect((await deepSeek.status()).phase, LoginPhase.signedOut);
+      expect(await settings.read(), isNull);
+      expect((await kimi.status()).phase, LoginPhase.signedIn);
+    });
+  });
 }

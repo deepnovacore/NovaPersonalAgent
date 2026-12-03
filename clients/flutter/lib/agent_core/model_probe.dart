@@ -650,3 +650,14 @@ Future<ProviderTestResult> probeListedModels({
   }
   return ProviderTestDone(null, rejected);
 }
+
+/// Reads a probe sent to a coding plan's address. Any answer means the plan
+/// serves this account; Zhipu's 429 with code 1113 means the account has no
+/// plan. Anything else (offline, another error) proves neither.
+PlanAnswer planAnswer(ProbeResult result) => switch (result) {
+  ProbeToolCalled() || ProbeNoToolCall() => PlanAnswer.hasPlan,
+  ProbeFailed(error: ModelRequestFailure(status: 429, :final body?))
+      when RegExp(r'"code"\s*:\s*"?1113"?').hasMatch(body) =>
+    PlanAnswer.noPlan,
+  _ => PlanAnswer.unknown,
+};
