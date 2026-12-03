@@ -919,7 +919,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               .catchError((Object _) {}),
         ),
       )..start(avatar: petAvatarStore);
-    } else if (companion != null && Platform.isIOS) {
+    } else if (companion != null && !kIsWeb && Platform.isIOS) {
       // The call's picture-in-picture shows the selected persona's portrait.
       unawaited(
         bindTaskAvatar(
@@ -1238,7 +1238,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         ? null
                         : WorkspaceShell(
                             workspace,
-                            keepRunning: Platform.isIOS,
+                            keepRunning: !kIsWeb && Platform.isIOS,
                           ),
                     queryNative: iosTasks == null && !android
                         ? null
@@ -3766,7 +3766,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
-                                    shellJobs: Platform.isIOS
+                                    shellJobs: !kIsWeb && Platform.isIOS
                                         ? ShellJobs.instance
                                         : null,
                                     onOpenLocalUrl: (url) =>
