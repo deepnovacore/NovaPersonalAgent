@@ -416,11 +416,13 @@ class LocalModelManager {
     return false;
   }
 
-  /// Stops the pack from starting anything more, then deletes each of [ids] in turn.
-  Future<void> removePack(List<String> ids) async {
+  /// Stops the pack from starting anything more, then deletes each of [ids] in turn. With
+  /// [partialOnly] only unfinished downloads go: an earlier version still on the phone (see
+  /// [outdated]) stays usable.
+  Future<void> removePack(List<String> ids, {bool partialOnly = false}) async {
     _packs[_packKey(ids)]?.paused = true;
     for (final id in ids) {
-      await remove(id);
+      await remove(id, partialOnly: partialOnly);
     }
   }
 
@@ -510,11 +512,26 @@ class LocalModelManager {
     if (key != null) await transport.cancel(key);
   }
 
+  /// Ids whose removal under way keeps the installed files.
+  final _partialRemovals = <String>{};
+
   /// Deletes a model and its partial files; downloads of the same model are refused until it finishes.
-  Future<void> remove(String id) {
+  /// With [partialOnly] the installed (or [outdated]) files are kept and only the unfinished download
+  /// goes.
+  Future<void> remove(String id, {bool partialOnly = false}) {
     model(id);
     final pending = _removals[id];
-    if (pending != null) return pending;
+    if (pending != null) {
+      // A full removal asked during a partial one runs once that is done.
+      if (!partialOnly && _partialRemovals.contains(id)) {
+        return pending.then(
+          (_) => remove(id),
+          onError: (Object _) => remove(id),
+        );
+      }
+      return pending;
+    }
+    if (partialOnly) _partialRemovals.add(id);
     final removal =
         () async {
           final active = _active[id];
@@ -523,17 +540,28 @@ class LocalModelManager {
             await active.future.then((_) {}, onError: (_) {});
           }
           _errors.remove(id);
-          for (final path in [partialDirectory(id), modelDirectory(id)]) {
+          for (final path in [
+            partialDirectory(id),
+            if (!partialOnly) modelDirectory(id),
+          ]) {
             final directory = Directory(path);
             if (await directory.exists()) {
               await directory.delete(recursive: true);
             }
           }
-          _emit(LocalModelStateEvent(id, LocalModelState.absent));
+          _emit(
+            LocalModelStateEvent(
+              id,
+              partialOnly && installed(id)
+                  ? LocalModelState.installed
+                  : LocalModelState.absent,
+            ),
+          );
         }()
         // A block body: returning the removed future would make whenComplete wait on itself.
         .whenComplete(() {
           _removals.remove(id);
+          _partialRemovals.remove(id);
         });
     _removals[id] = removal;
     return removal;

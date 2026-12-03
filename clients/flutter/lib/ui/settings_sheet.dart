@@ -105,6 +105,7 @@ class SettingsGroup extends StatelessWidget {
           leading: NovaIconTile(row.$3, color: hue),
           title: row.$2,
           titleDetail: details[row.$1],
+          muted: disabled.contains(row.$1),
           subtitle: subtitles[row.$1] == null ? null : Text(subtitles[row.$1]!),
           trailing: selected == null
               ? const CupertinoListTileChevron()

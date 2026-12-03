@@ -305,7 +305,9 @@ class _AccentPickerState extends State<AccentPicker> {
     Color c(int light, int night) => Color(dark ? night : light);
     final accent = c(shown.accent, shown.darkAccent);
     return SafeArea(
-      child: Padding(
+      // Large text or a landscape phone: the sheet scrolls instead of
+      // overflowing.
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -337,7 +339,7 @@ class _AccentPickerState extends State<AccentPicker> {
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Nova.cell,
+                  color: Nova.sheetCell,
                   borderRadius: BorderRadius.circular(18),
                 ),
                 child: Column(
@@ -444,7 +446,7 @@ class _AccentPickerState extends State<AccentPicker> {
                     shape: BoxShape.circle,
                     color: ring,
                     border: selected
-                        ? Border.all(color: Nova.page, width: 3)
+                        ? Border.all(color: Nova.sheet, width: 3)
                         : null,
                     boxShadow: selected
                         ? [BoxShadow(color: ring, spreadRadius: 2)]

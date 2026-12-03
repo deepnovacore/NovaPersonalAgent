@@ -13,21 +13,33 @@ import '../ui/profile/pending_forget.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
 
-/// Opens the list of what the assistant remembers.
+/// Opens the list of what the assistant remembers. Returns once a forget
+/// still inside its undo window is written too, so a count read right after
+/// is already right.
 Future<void> openMemoryPage(
   BuildContext context, {
   required LocalMemoryStore store,
   required String language,
   String assistantName = 'Nova',
-}) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    builder: (_) => MemoryPage(
-      store: store,
-      language: language,
-      assistantName: assistantName,
-    ),
-  ),
-);
+}) async {
+  // Owned here: the page is disposed only after its exit animation, well
+  // after the caller has gone on.
+  final pending = PendingForget();
+  try {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MemoryPage(
+          store: store,
+          language: language,
+          assistantName: assistantName,
+          pending: pending,
+        ),
+      ),
+    );
+  } finally {
+    await pending.flush();
+  }
+}
 
 /// Everything remembered, newest first: tap one to reword it, swipe it away
 /// to forget it (with undo), + to write one, and export the lot as Markdown.
@@ -37,28 +49,32 @@ class MemoryPage extends StatefulWidget {
     required this.store,
     required this.language,
     this.assistantName = 'Nova',
+    this.pending,
   });
   final LocalMemoryStore store;
   final String language;
   final String assistantName;
+
+  /// The forget waiting out its undo window, when whoever opened the page
+  /// writes it on leaving; otherwise the page keeps its own.
+  final PendingForget? pending;
 
   @override
   State<MemoryPage> createState() => _MemoryPageState();
 }
 
 class _MemoryPageState extends State<MemoryPage> {
-  late final _pending = PendingForget(
-    onError: (_) => _notice(
-      t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?'),
-      tone: NovaNoticeTone.error,
-    ),
-  );
+  late final _pending = widget.pending ?? PendingForget();
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   @override
   void initState() {
     super.initState();
+    _pending.onError = (_) => _notice(
+      t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?'),
+      tone: NovaNoticeTone.error,
+    );
     _pending.addListener(_changed);
   }
 
@@ -70,7 +86,11 @@ class _MemoryPageState extends State<MemoryPage> {
   void dispose() {
     _pending.removeListener(_changed);
     NovaFloatingNotice.dismiss();
-    _pending.dispose();
+    if (widget.pending == null) {
+      _pending.dispose();
+    } else {
+      unawaited(_pending.flush());
+    }
     super.dispose();
   }
 
@@ -114,6 +134,9 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (!mounted || text == null || text.trim().isEmpty) return;
     try {
+      // A forget still inside its undo window frees its place first: at the
+      // limit, adding right after forgetting must not say memory is full.
+      await _pending.flush();
       await widget.store.addManual(text);
     } catch (error) {
       _notice(_failure(error), tone: NovaNoticeTone.error);
@@ -133,6 +156,7 @@ class _MemoryPageState extends State<MemoryPage> {
     // Clearing the words is forgetting it, with the same undo.
     if (text.trim().isEmpty) return _forget(entry);
     try {
+      await _pending.flush();
       await widget.store.update(entry.id, text);
     } catch (error) {
       _notice(_failure(error), tone: NovaNoticeTone.error);
