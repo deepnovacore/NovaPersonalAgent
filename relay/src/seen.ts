@@ -16,6 +16,9 @@ export class SeenDevices {
     devices.set(p.device,{at:this.now(),kind:stated ?? devices.get(p.device)?.kind ?? null});
   }
 
+  /** The hub's clock, which devices compare `at` against. */
+  time():number {return this.now();}
+
   list(p:RelayPrincipal):Record<string,SeenDevice> {
     return Object.fromEntries(this.spaces.get(p.space) ?? []);
   }

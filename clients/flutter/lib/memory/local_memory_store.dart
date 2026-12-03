@@ -536,6 +536,9 @@ final class LocalMemoryStore {
     }
   }
 
+  /// Whether an extraction round, on any device, already read [ref].
+  bool receipted(String ref) => _ledger.receipts.containsKey(ref);
+
   /// The folded texts of the live facts, whoever wrote them: an observation
   /// (always a fact) folding the same is a duplicate (§8).
   Set<String> _liveFacts() => {

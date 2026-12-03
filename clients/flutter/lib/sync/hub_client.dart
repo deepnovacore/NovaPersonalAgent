@@ -150,9 +150,7 @@ class HubSession {
 
   /// 'phone' or 'desktop', told to the hub for background ownership (S7).
   final String? kind;
-  Map<String, String> get _headers => {
-    'x-nova-device-kind': ?kind,
-  };
+  Map<String, String> get _headers => {'x-nova-device-kind': ?kind};
   String? _token;
   int _expiresAt = 0;
 
@@ -236,15 +234,17 @@ class HubSession {
   ];
 
   /// When each member last reached the hub, and its kind (S7).
-  Future<Map<String, ({int at, String? kind})>> seen() async {
+  /// With the hub's own clock.
+  Future<(Map<String, ({int at, String? kind})>, int)> seen() async {
     final r = await call('GET', '/v1/chain/seen') as Map;
-    return {
+    final devices = {
       for (final e in (r['devices'] as Map).entries)
         e.key as String: (
           at: (e.value as Map)['at'] as int,
           kind: e.value['kind'] as String?,
         ),
     };
+    return (devices, r['now'] as int);
   }
 
   LogHub log(String name) => LogHub(this, name);

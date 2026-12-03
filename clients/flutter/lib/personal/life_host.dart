@@ -115,7 +115,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       // A binding saved by the join flow before this Space's ledger was
       // open: the join finishes here, merging what this device had.
       if (ledger.syncLedger == null) {
-        await ledger.startSync(setup: link, join: true);
+        // The creator stopped between saving the binding and adopting its
+        // data as the genesis: it adopts now, nothing else could have.
+        final creating =
+            link.chain.length == 1 && link.chain.creator == link.device;
+        await ledger.startSync(setup: link, join: !creating);
         _checkActive();
       }
       link.attach(ledger);

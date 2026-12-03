@@ -79,6 +79,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     try {
       final next = await SpaceSync.requestJoin(invitation);
       if (!mounted) return;
+      if (!mounted) return;
       setState(() {
         pending = next;
         busy = false;
@@ -98,6 +99,13 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
               )
             : t('没能加入（${failure.code}）', 'Couldn’t join (${failure.code})');
       });
+    } catch (_) {
+      // A code that decodes but names no usable hub.
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        error = t('这不是诺诺的加入码', 'That isn’t a Nova join code');
+      });
     }
   }
 
@@ -112,7 +120,18 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         store: const KeychainBindingStore(),
         directory: widget.directory,
       );
-      if (!mounted) return;
+      if (!mounted || pending != current) {
+        // Cancelled while the answer was on its way: drop the binding so
+        // the Space is not joined behind the user's back.
+        if (sync != null) {
+          await SpaceSync.unbind(
+            widget.localSpace,
+            const KeychainBindingStore(),
+            directory: widget.directory,
+          );
+        }
+        return;
+      }
       if (sync != null) {
         _poll?.cancel();
         Navigator.pop(context, sync);
@@ -175,7 +194,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
 
   Future<void> _paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (text != null) await _read(text);
+    if (text != null && mounted) await _read(text);
   }
 
   @override

@@ -112,6 +112,7 @@ class SyncOptions {
     required this.save,
     this.maxEntryBytes = 64 * 1024,
     this.owner = false,
+    this.ownerNow,
     this.foldAt = 128,
     this.snapshotEvery = 512,
     this.snapshotBytes = 1024 * 1024,
@@ -129,6 +130,11 @@ class SyncOptions {
 
   /// Background-work owner: writes the periodic snapshot (11 §7).
   final bool owner;
+
+  /// Asked at each snapshot duty instead of [owner] when set: ownership
+  /// can move while the ledger is open (S7).
+  final bool Function()? ownerNow;
+  bool get isOwner => ownerNow?.call() ?? owner;
 
   /// Fold `confirmed` into the checkpoint at this length (09 §7.1).
   final int foldAt;
@@ -1637,7 +1643,7 @@ class SyncLedger {
     _settleOwed(status);
     final due =
         _owed.isNotEmpty ||
-        (_options.owner &&
+        (_options.isOwner &&
             (status.lastSeq - status.snapshotSeq > _options.snapshotEvery ||
                 status.tailBytes > _options.snapshotBytes));
     if (!due) return;

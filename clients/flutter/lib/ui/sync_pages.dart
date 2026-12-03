@@ -300,6 +300,15 @@ class _AddDevicePageState extends State<AddDevicePage> {
   Future<void> _check() async {
     final current = invitation;
     if (_asking || current == null || !mounted) return;
+    _asking = true;
+    try {
+      await _checkRequests(current);
+    } finally {
+      _asking = false;
+    }
+  }
+
+  Future<void> _checkRequests(JoinInvitation current) async {
     final List<Json> requests;
     try {
       requests = await widget.sync.joinRequests();
@@ -309,8 +318,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
     for (final request in requests) {
       // Requests carry no invitation id: a request made with another
       // invitation shows different digits and is turned down.
-      if (!_seen.add(request['device'] as String) || !mounted) continue;
-      _asking = true;
+      final device = request['device'] as String;
+      if (!_seen.add(device) || !mounted) continue;
       final code = joinCode(
         current.secret,
         Map<String, dynamic>.from(request['signingPublicKey'] as Map),
@@ -322,7 +331,9 @@ class _AddDevicePageState extends State<AddDevicePage> {
         try {
           await widget.sync.admit(request);
           if (mounted) Navigator.pop(context, true);
-        } catch (failure) {
+        } catch (_) {
+          // Offered again on the next tick.
+          _seen.remove(device);
           if (mounted) {
             setState(
               () =>
@@ -341,7 +352,6 @@ class _AddDevicePageState extends State<AddDevicePage> {
           );
         });
       }
-      _asking = false;
       return;
     }
   }

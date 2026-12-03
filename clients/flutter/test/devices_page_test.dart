@@ -73,5 +73,7 @@ void main() {
       expect(code, isNot(matches(RegExp('[01OIL]'))));
       expect(parseRecoveryCode(formatRecoveryCode(code).toLowerCase()), code);
     }
+    // Codes issued before L was dropped still work.
+    expect(parseRecoveryCode('LLLL-AAAA-BBBB-CCCC-DDDD-EEEE'), isNotNull);
   });
 }

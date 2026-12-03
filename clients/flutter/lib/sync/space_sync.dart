@@ -177,8 +177,15 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     'chain': chain.records,
   };
 
-  Future<void> _persist() =>
-      store.write(_key(localSpace), jsonEncode(_binding()));
+  Future<void> _persist() async {
+    if (!_ownerFile.existsSync()) {
+      await _writeOwners({
+        for (final w in BackgroundWork.values)
+          w.name: chain.members.length <= 1,
+      });
+    }
+    await store.write(_key(localSpace), jsonEncode(_binding()));
+  }
 
   /// The binding of [localSpace], or null for a local-only Space.
   static Future<SpaceSync?> load(
@@ -212,8 +219,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   }
 
   /// Forgets the binding (sync turned off, or this device removed).
-  static Future<void> unbind(String localSpace, BindingStore store) =>
-      store.write(_key(localSpace), null);
+  /// Forgets the binding; with [directory], also the owner decision, so the
+  /// Space is plain local again for the headless engine.
+  static Future<void> unbind(
+    String localSpace,
+    BindingStore store, {
+    Directory? directory,
+  }) async {
+    await store.write(_key(localSpace), null);
+    if (directory != null) {
+      final file = File('${directory.path}/sync-owner.json');
+      if (file.existsSync()) await file.delete();
+    }
+  }
 
   // ---- LedgerSyncSetup ----
 
@@ -223,6 +241,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     counters: _FileCounters(File('${directory.path}/sync-counters.json')),
     save: save,
     owner: isOwner,
+    ownerNow: () => isOwner || owns(BackgroundWork.all),
   );
 
   /// Writes the periodic snapshot (11 §7); refined by the background-work
@@ -415,19 +434,24 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// settings log (S6).
   String ownerPreference = 'auto';
 
-  /// The owner of each kind of work as last decided with fresh hub data.
+  /// The owner of each kind of work as last decided with fresh hub data,
+  /// and when.
   final _owners = <BackgroundWork, String?>{};
+  DateTime? _decidedAt;
 
   File get _ownerFile => File('${directory.path}/sync-owner.json');
 
   /// Whether this device does [work]. A sole member always does; otherwise
-  /// only after a round decided so while online, kept while offline.
-  bool owns(BackgroundWork work) =>
-      removed ||
-      chain.members.length <= 1 ||
-      (_owners.containsKey(work)
-          ? _owners[work] == device
-          : cachedOwns(directory, work) ?? false);
+  /// only after a round decided so while online. Offline, a decision lasts
+  /// only as long as another device would wait before taking over, so two
+  /// devices never both do the work.
+  bool owns(BackgroundWork work) {
+    if (removed || chain.members.length <= 1) return true;
+    final at = _decidedAt;
+    if (at == null) return cachedOwns(directory, work) ?? false;
+    return _owners[work] == device &&
+        DateTime.now().difference(at) <= takeoverAfter(work);
+  }
 
   String? ownerOf(BackgroundWork work) => _owners[work];
 
@@ -438,15 +462,33 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final file = File('${directory.path}/sync-owner.json');
       if (!file.existsSync()) return null;
       final v = jsonDecode(file.readAsStringSync()) as Map;
-      return v[work.name] == true;
+      if (v[work.name] != true) return false;
+      final at = v['at'];
+      return at is int &&
+          DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at)) <=
+              takeoverAfter(work);
     } catch (_) {
-      return null;
+      // Unreadable: a synced Space errs on not doing the work.
+      return false;
     }
   }
 
+  /// A binding exists from here on: until a round decides, only a sole
+  /// member does background work, for the headless engine too.
+  Future<void> _writeOwners(Map<String, bool> owns) async {
+    final temporary = File('${_ownerFile.path}.writing');
+    await temporary.parent.create(recursive: true);
+    await temporary.writeAsString(
+      jsonEncode({...owns, 'at': DateTime.now().millisecondsSinceEpoch}),
+      flush: true,
+    );
+    await temporary.rename(_ownerFile.path);
+  }
+
   Future<void> _decideOwners() async {
-    final seen = await session.seen();
-    final now = DateTime.now();
+    final (seen, hubNow) = await session.seen();
+    // Freshness by the hub's clock: a phone's clock may be off.
+    final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
     for (final work in BackgroundWork.values) {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,
@@ -456,12 +498,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         work: work,
       );
     }
-    final temporary = File('${_ownerFile.path}.writing');
-    await temporary.writeAsString(
-      jsonEncode({for (final w in BackgroundWork.values) w.name: owns(w)}),
-      flush: true,
-    );
-    await temporary.rename(_ownerFile.path);
+    _decidedAt = DateTime.now();
+    await _writeOwners({
+      for (final w in BackgroundWork.values) w.name: owns(w),
+    });
   }
 
   // ---- schedule ----

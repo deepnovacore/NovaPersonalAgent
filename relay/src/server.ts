@@ -230,7 +230,7 @@ export class RelayServer {
         const p = this.security.authenticate(req.headers.authorization);
         this.seen.touch(p,req.headers['x-nova-device-kind']);
         switch (route) {
-          case 'GET /v1/chain/seen': result = {devices:this.seen.list(p)};break;
+          case 'GET /v1/chain/seen': result = {devices:this.seen.list(p),now:this.seen.time()};break;
           case 'GET /v1/mailbox': {
             const after = this.integer(url.searchParams.get('after'));const limit = this.integer(url.searchParams.get('limit'));
             result = this.mailbox.read(p,{maxBytes:this.options.maxResponseBytes-256,...(after === undefined ? {} : {after}),...(limit === undefined ? {} : {limit})});break;

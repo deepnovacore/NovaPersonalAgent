@@ -216,7 +216,9 @@ String formatRecoveryCode(String code) => [
 /// The code as typed: case, spaces and dashes ignored; null when invalid.
 String? parseRecoveryCode(String typed) {
   final code = typed.toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
-  if (code.length != 24 || code.split('').any((c) => !_alphabet.contains(c))) {
+  // Codes made before L was dropped still parse.
+  if (code.length != 24 ||
+      code.split('').any((c) => c != 'L' && !_alphabet.contains(c))) {
     return null;
   }
   return code;
