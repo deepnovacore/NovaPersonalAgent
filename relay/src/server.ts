@@ -3,7 +3,8 @@ import {createServer, type IncomingMessage, type ServerResponse, type Server} fr
 import {createServer as createSecureServer, type ServerOptions as TlsOptions} from 'node:https';
 import type {AddressInfo} from 'node:net';
 import {SpaceLogStore, type SpaceLogOptions} from './space-log.js';
-import {RelayError, type RelayPrincipal, type SpaceLogEntry, type SpaceLogSnapshot} from './protocol.js';
+import {PushWake, type PushWakeOptions} from './push.js';
+import {RelayError, type SpaceLogEntry, type SpaceLogSnapshot} from './protocol.js';
 import {SecurityStore} from './security.js';
 import {canonicalAddress,sourceAddress,trustedAddresses} from './source-address.js';
 
@@ -35,12 +36,8 @@ export interface RelayServerOptions {
   spaceLog?: SpaceLogOptions;
   /** Test/operator clock shared by security and log state. Defaults to Date.now. */
   clock?: () => number;
-  /**
-   * "New data" wakeup (S8): invoked after a new log entry is durably appended, with no content, so a
-   * deployment can send a content-free push to the Space's other devices. Never awaited; a failure
-   * changes nothing.
-   */
-  onLogAppend?: (principal: RelayPrincipal, log: string, seq: number) => void | Promise<void>;
+  /** "New data" wakeups through a push gateway (12-hub-spec §2.7); off when absent. */
+  push?: PushWakeOptions;
 }
 interface RateBucket {start: number; count: number}
 const loopback = (host: string): boolean => ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
@@ -50,6 +47,7 @@ export class RelayServer {
   readonly security: SecurityStore;
   readonly spaceLog: SpaceLogStore;
   readonly seen: SeenDevices;
+  readonly push: PushWake | null;
   readonly http: Server;
   private readonly rates = new Map<string, RateBucket>();
   private readonly trustedProxies:ReadonlySet<string>;
@@ -72,6 +70,7 @@ export class RelayServer {
     this.security = new SecurityStore(options.securityPath,{bootstrapToken:options.bootstrapToken,...(options.openSpaceCreation?{openSpaceCreation:true}:{}),...(options.clock===undefined?{}:{now:options.clock})});
     this.spaceLog = new SpaceLogStore(options.spaceLogPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
     this.seen = new SeenDevices(options.clock ?? Date.now,options.spaceLogPath);
+    this.push = options.push ? new PushWake(options.spaceLogPath,(space,device) => this.security.isMember(space,device),options.push) : null;
     const listener = (req: IncomingMessage,res: ServerResponse): void => {void this.route(req,res);};
     this.http = options.tls ? createSecureServer(options.tls,listener) : createServer(listener);
     this.http.maxConnections = this.options.maxConnections;
@@ -113,7 +112,7 @@ export class RelayServer {
       await new Promise<void>((resolve,reject) => this.http.close(error => {
         if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error); else resolve();
       }));
-    } finally {this.security.close(); this.spaceLog.close(); this.seen.close();}
+    } finally {this.security.close(); this.spaceLog.close(); this.seen.close(); this.push?.close();}
   }
   private source(req:IncomingMessage):string {
     let value=this.requestSources.get(req);if(value===undefined){value=sourceAddress(req,this.trustedProxies);this.requestSources.set(req,value);}return value;
@@ -178,7 +177,7 @@ export class RelayServer {
         this.rate(req,true);
         const body = await this.body(req);
         if (route === 'POST /v1/chain/spaces') result = this.security.createChainSpace(String(body.record ?? ''),String(req.headers['x-relay-bootstrap-token'] ?? ''));
-        else if (route === 'POST /v1/chain') result = this.security.appendChain(String(body.record ?? ''));
+        else if (route === 'POST /v1/chain') {result = this.security.appendChain(String(body.record ?? ''));this.push?.prune((result as {space:string}).space);}
         else if (route === 'POST /v1/chain/requests') result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
         else if (route === 'POST /v1/auth/challenge') result = this.security.beginLogin(String(body.space ?? ''),String(body.device ?? ''));
         else result = this.security.completeLogin(body as unknown as Parameters<SecurityStore['completeLogin']>[0]);
@@ -189,7 +188,7 @@ export class RelayServer {
           case 'GET /v1/chain/seen': result = {devices:this.seen.list(p),now:this.seen.time()};break;
           case 'POST /v1/logs/:log': {
             const appended = this.spaceLog.append(p,log,await this.body(req) as unknown as SpaceLogEntry);result = appended;
-            if (appended.status === 'ok' && this.options.onLogAppend) this.wake(p,log,appended.seq);
+            if (appended.status === 'ok') this.push?.logAppended(p);
             break;
           }
           case 'GET /v1/logs/:log': {
@@ -205,6 +204,13 @@ export class RelayServer {
           case 'DELETE /v1/logs/:log': result = {status:this.spaceLog.deleteLog(p,log,this.integer(url.searchParams.get('expect')) ?? 0)};break;
           case 'POST /v1/chain/invitations': result = this.security.createInvitation(p,await this.body(req));break;
           case 'GET /v1/chain/requests': result = this.security.pendingPairings(p);break;
+          case 'PUT /v1/push': {
+            const body = await this.body(req);
+            if (this.push) this.push.register(p,body);
+            result = {status:this.push ? 'ok' : 'disabled'};break;
+          }
+          case 'POST /v1/push/grant': result = this.push ? {grant:this.push.grant(p,(this.options.clock ?? Date.now)())} : {status:'disabled'};break;
+          case 'DELETE /v1/push': this.push?.unregister(p);result = {status:'ok'};break;
           default: throw new RelayError('invalid_route');
         }
       }
@@ -227,9 +233,5 @@ export class RelayServer {
     if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small','snapshot_stale','chain_conflict','space_exists','device_exists','chain_capacity','last_member'].includes(code)) return 409;
     if (/auth|session|token|signature|proof|revoked|epoch|forbidden|host_required|inactive|unknown_device/.test(code)) return 401;
     return 400;
-  }
-  private wake(p: RelayPrincipal,log: string,seq: number): void {
-    // A failed wake never rolls back the append or changes its HTTP outcome.
-    try {void Promise.resolve(this.options.onLogAppend!(p,log,seq)).catch(() => {});} catch {/* Best effort. */}
   }
 }

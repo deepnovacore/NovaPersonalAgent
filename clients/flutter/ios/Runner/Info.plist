@@ -7,7 +7,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>
-	<array><string>fetch</string><string>audio</string></array>
+	<array><string>fetch</string><string>audio</string><string>remote-notification</string></array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>When you ask about your schedule in a conversation, NearSide reads your calendar. It asks you before changing anything.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>

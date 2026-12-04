@@ -1,197 +1,188 @@
-import {DatabaseSync} from 'node:sqlite';
-import {randomBytes} from 'node:crypto';
-import {mintInvitation} from '../src/admission.js';
-import type {RegistrationInput} from '../src/gateway.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
-import {Gateway, createGatewayServer} from '../src/gateway.js';
-import type {PushMessage, PushProvider} from '../src/providers.js';
-const jwe = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AAAAAAAAAAAAAAAA.AAAA.AAAAAAAAAAAAAAAAAAAAAA';
-const registerTimes=new WeakMap<Gateway,()=>number>();
-const credentials=new WeakMap<Gateway,Map<string,string>>();
-function install(gateway:Gateway,now=Date.now()){const credential=randomBytes(32).toString('base64url');gateway.enroll(mintInvitation('install-admission-key-at-least-32-chars',{now}),credential);return credential}
-function register(gateway:Gateway,input:RegistrationInput){let map=credentials.get(gateway);if(!map){map=new Map();credentials.set(gateway,map)}let credential=map.get(input.token);if(!credential){credential=install(gateway,registerTimes.get(gateway)?.()??Date.now());map.set(input.token,credential)}return gateway.register(input,credential)}
-function fixture(provider?: PushProvider, limits?: {perHandle: number; global: number}) {
- const dir = mkdtempSync(join(tmpdir(),'nova-push-'));
- const sent: PushMessage[] = [];
- const gateway = new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:provider ?? {send:async m=>{sent.push(m);return {status:'accepted'};}}},...(limits?{limits}:{})});
- return {gateway,sent,dir,close:()=>{gateway.close();rmSync(dir,{recursive:true,force:true});}};
+import type {AddressInfo} from 'node:net';
+import {Gateway, createGatewayServer, type GatewayOptions} from '../src/gateway.js';
+import type {PushProvider, PushStatus, WakeMessage} from '../src/providers.js';
+import {generateKeyPairSync} from 'node:crypto';
+import {grant, hub, subject} from './grants.js';
+/** A registration body with a fresh valid grant (its own subject unless given). */
+const g = <T extends object>(input: T, sub = subject(), iat = Date.now()) => ({...input, grant: grant({sub, iat, exp: iat + 600_000})});
+
+function fixture(options: Partial<GatewayOptions> = {}, status: PushStatus = 'accepted') {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-push-'));
+  const sent: WakeMessage[] = [];
+  const provider: PushProvider = {send: async m => {sent.push(m);return {status};}};
+  const gateway = new Gateway({statePath: join(dir, 'state'), providers: {fcm: provider, apns: provider}, hubKeys: [hub.publicKey], ...options});
+  return {gateway, sent, dir, close: () => {gateway.close();rmSync(dir, {recursive: true, force: true});}};
 }
-test('opaque handle credentials isolate device tokens and persist across restart',async()=>{
- const f=fixture();
- try {
- const reg=register(f.gateway,{provider:'fcm',token:'private-device-token'});
- assert.ok(!JSON.stringify(reg).includes('private-device-token'));
- assert.equal((await f.gateway.push({...reg,notificationId:'n-1',ciphertext:jwe})).status,'accepted');
- await assert.rejects(f.gateway.push({...reg,credential:'wrong',notificationId:'n-2',ciphertext:jwe}),/unauthorized/);
- f.gateway.close();
- const reopened=new Gateway({statePath:join(f.dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:{send:async()=>({status:'accepted'})}}});
- assert.equal((await reopened.push({...reg,notificationId:'n-1',ciphertext:jwe})).status,'accepted');
- assert.ok(!readFileSync(join(f.dir,'state.json.sqlite'),'utf8').includes(reg.credential));
- reopened.close();
- }finally{f.close();}
-});
-test('unknown provider result is persisted and never blindly retried',async()=>{
- let calls=0;const f=fixture({send:async()=>{calls++;throw new Error('sensitive-provider-body');}});
- try{const reg=register(f.gateway,{provider:'fcm',token:'token'});
- const message={...reg,notificationId:'n-1',ciphertext:jwe};
- assert.deepEqual(await f.gateway.push(message),{status:'unknown',retryable:false});
- assert.deepEqual(await f.gateway.push(message),{status:'unknown',retryable:false});assert.equal(calls,1);
- }finally{f.close();}
-});
-test('invalid token is unregistered and cannot send again',async()=>{
- const f=fixture({send:async()=>({status:'invalid_token'})});
- try{const reg=register(f.gateway,{provider:'fcm',token:'token'});assert.equal((await f.gateway.push({...reg,notificationId:'n-1',ciphertext:jwe})).status,'invalid_token');
- await assert.rejects(f.gateway.push({...reg,notificationId:'n-2',ciphertext:jwe}),/unauthorized/);
- }finally{f.close();}
-});
-test('quotas survive new handles for same device and enforce global cap',async()=>{
- const f=fixture(undefined,{perHandle:1,global:2});
- try{const a=register(f.gateway,{provider:'fcm',token:'same-token'});
- assert.equal((await f.gateway.push({...a,notificationId:'n-1',ciphertext:jwe})).status,'accepted');
- const b=register(f.gateway,{provider:'fcm',token:'same-token'});
- assert.equal((await f.gateway.push({...b,notificationId:'n-2',ciphertext:jwe})).status,'quota_exceeded');
- const c=register(f.gateway,{provider:'fcm',token:'another-token'});
- assert.equal((await f.gateway.push({...c,notificationId:'n-3',ciphertext:jwe})).status,'accepted');
- assert.throws(()=>register(f.gateway,{provider:'fcm',token:'third-token'}),/installation_capacity/);
- }finally{f.close();}
-});
-test('HTTP server authenticates registration and scoped sends and rejects plaintext/SpaceID',async()=>{
- const f=fixture();const server=createServer(createGatewayServer(f.gateway));
- await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
- const address=server.address();assert.ok(address && typeof address!=='string');const url=`http://127.0.0.1:${address.port}`;
- const call=async(path:string,body:unknown,key:string)=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${key}`},body:JSON.stringify(body)});
- try{
- assert.equal((await call('/v1/registrations',{provider:'fcm',token:'token'},'wrong')).status,401);
- assert.equal((await call('/v1/registrations',{provider:'fcm',token:'token'},'install-admission-key-at-least-32-chars')).status,401);
- const installationCredential=randomBytes(32).toString('base64url');assert.equal((await call('/v1/installations',{credential:installationCredential},mintInvitation('install-admission-key-at-least-32-chars'))).status,201);
- const response=await call('/v1/registrations',{provider:'fcm',token:'token'},installationCredential);assert.equal(response.status,201);
- const reg=await response.json() as {handle:string;credential:string};
- assert.equal((await call('/v1/push',{handle:reg.handle,notificationId:'n-1',ciphertext:'private text'},reg.credential)).status,400);
- assert.equal((await call('/v1/push',{handle:reg.handle,notificationId:'n-1',ciphertext:jwe,spaceId:'secret'},reg.credential)).status,400);
- assert.equal((await call('/v1/push',{handle:reg.handle,notificationId:'n-1',ciphertext:jwe},reg.credential)).status,200);
- assert.equal(f.sent.length,1);
- }finally{await new Promise<void>((r,e)=>server.close(err=>err?e(err):r()));f.close();}
-});
-test('MiPush caps a device at five daily attempts across handles',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-mipush-'));let calls=0;let now=Date.UTC(2026,9,23);
- const gateway=new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{mipush:{send:async()=>{calls++;return {status:'accepted'};}}},now:()=>now});registerTimes.set(gateway,()=>now);
- try {for(let i=0;i<6;i++){const r=register(gateway,{provider:'mipush',token:'same-device'});assert.equal((await gateway.push({...r,notificationId:`n-${i}`,ciphertext:jwe})).status,i===5?'quota_exceeded':'accepted');}
- assert.equal(calls,5);now+=86400000;const r=register(gateway,{provider:'mipush',token:'same-device'});assert.equal((await gateway.push({...r,notificationId:'new-day',ciphertext:jwe})).status,'accepted');
- }finally{gateway.close();rmSync(dir,{recursive:true,force:true});}
-});
-test('simultaneous duplicate sends reserve before provider I/O',async()=>{
- let complete!:(r:{status:'accepted'})=>void;let calls=0;const f=fixture({send:async()=>{calls++;return new Promise(r=>{complete=r;});}});
- try {const r=register(f.gateway,{provider:'fcm',token:'token'});const input={...r,notificationId:'dup',ciphertext:jwe};const first=f.gateway.push(input);
- assert.equal((await f.gateway.push(input)).status,'unknown');complete({status:'accepted'});assert.equal((await first).status,'accepted');assert.equal(calls,1);
- await assert.rejects(f.gateway.push({...input,ciphertext:jwe.replace('.AAAA.','.BBBB.')}),/notification_conflict/);
- }finally{f.close();}
-});
-test('rejects clear metadata in JWE headers and nonopaque notification identifiers',async()=>{
- const f=fixture();try{const reg=register(f.gateway,{provider:'fcm',token:'token'});
- const header=Buffer.from(JSON.stringify({alg:'dir',enc:'A256GCM',kid:'private-space-id'})).toString('base64url');
- await assert.rejects(f.gateway.push({...reg,notificationId:'n-1',ciphertext:header+jwe.slice(jwe.indexOf('.'))}),/invalid_push/);
- await assert.rejects(f.gateway.push({...reg,notificationId:'private / SpaceID',ciphertext:jwe}),/invalid_push/);
- }finally{f.close();}
-});
-test('MiPush five-attempt budget cannot reset across a UTC midnight within 24 hours',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-mipush-roll-'));let now=Date.UTC(2026,9,23,23);
- const gateway=new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{mipush:{send:async()=>({status:'accepted'})}},now:()=>now});registerTimes.set(gateway,()=>now);
- try {const r=register(gateway,{provider:'mipush',token:'same-device'});for(let i=0;i<5;i++)await gateway.push({...r,notificationId:`n-${i}`,ciphertext:jwe});now+=2*3600_000;
- assert.equal((await gateway.push({...r,notificationId:'tomorrow',ciphertext:jwe})).status,'quota_exceeded');
- }finally{gateway.close();rmSync(dir,{recursive:true,force:true});}
-});
-test('one install can hold independent live handles for multiple Spaces sharing device quota',async()=>{
- const f=fixture(undefined,{perHandle:2,global:10});try{
- const a=register(f.gateway,{provider:'fcm',token:'same-install'}),b=register(f.gateway,{provider:'fcm',token:'same-install'});
- assert.notEqual(a.handle,b.handle);
- assert.equal((await f.gateway.push({...a,notificationId:'space-a',ciphertext:jwe})).status,'accepted');
- assert.equal((await f.gateway.push({...b,notificationId:'space-b',ciphertext:jwe})).status,'accepted');
- assert.equal((await f.gateway.push({...a,notificationId:'space-a-2',ciphertext:jwe})).status,'quota_exceeded');
- f.gateway.unregister(a.handle,a.credential);
- assert.equal((await f.gateway.push({...b,notificationId:'space-b',ciphertext:jwe})).status,'accepted');
- }finally{f.close();}
-});
-test('token rotation preserves handle credentials and per-handle quota',async()=>{
- const f=fixture(undefined,{perHandle:1,global:10});const server=createServer(createGatewayServer(f.gateway));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
- const address=server.address();assert.ok(address&&typeof address!=='string');const base=`http://127.0.0.1:${address.port}`;
- try{const reg=register(f.gateway,{provider:'fcm',token:'old-token'});
- assert.equal((await f.gateway.push({...reg,notificationId:'n1',ciphertext:jwe})).status,'accepted');
- const response=await fetch(base+'/v1/registrations/'+reg.handle,{method:'PUT',headers:{authorization:`Bearer ${reg.credential}`,'content-type':'application/json'},body:JSON.stringify({provider:'fcm',token:'new-token'})});assert.equal(response.status,200);
- assert.equal((await f.gateway.push({...reg,notificationId:'n2',ciphertext:jwe})).status,'quota_exceeded');
- }finally{await new Promise<void>((r,e)=>server.close(err=>err?e(err):r()));f.close();}
-});
-test('stale invalid-token feedback during rotation does not revoke the updated handle',async()=>{
- let complete!:(r:{status:'invalid_token'})=>void;let calls=0;
- const f=fixture({send:async()=>{calls++;return calls===1?new Promise(r=>{complete=r;}):{status:'accepted'};}});
- try{const r=register(f.gateway,{provider:'fcm',token:'old-token'});const pending=f.gateway.push({...r,notificationId:'n1',ciphertext:jwe});
- f.gateway.updateRegistration(r.handle,r.credential,{provider:'fcm',token:'new-token'});complete({status:'invalid_token'});
- assert.equal((await pending).status,'rejected');assert.equal((await f.gateway.push({...r,notificationId:'n2',ciphertext:jwe})).status,'accepted');
- }finally{f.close();}
+
+test('a wake reaches the registered token; the handle and credential reveal nothing of it', async () => {
+  const f = fixture();
+  try {
+    const r = f.gateway.register(g({provider: 'apns', token: 'private-device-token', environment: 'sandbox'}));
+    assert.match(r.handle, /^[\w-]{43}$/);
+    assert.ok(!JSON.stringify(r).includes('private-device-token'));
+    assert.deepEqual(await f.gateway.wake(r.handle, r.credential), {status: 'accepted'});
+    assert.deepEqual(f.sent, [{token: 'private-device-token', handle: r.handle, environment: 'sandbox'}]);
+    await assert.rejects(f.gateway.wake(r.handle, 'wrong'), /unauthorized/);
+    await assert.rejects(f.gateway.wake('not-a-handle', r.credential), /unauthorized/);
+    assert.ok(!readFileSync(join(f.dir, 'state.sqlite'), 'latin1').includes(r.credential));
+  } finally {f.close();}
 });
 
-test('one-time invitation exchange resumes only its original credential and never accepts the issuer key for registration',()=>{
- const f=fixture();try{const invitation=mintInvitation('install-admission-key-at-least-32-chars'),credential=randomBytes(32).toString('base64url');
- const first=f.gateway.enroll(invitation,credential);assert.equal(f.gateway.enroll(invitation,credential).installationId,first.installationId);
- assert.throws(()=>f.gateway.enroll(invitation,randomBytes(32).toString('base64url')),/invitation_used/);
- assert.throws(()=>f.gateway.register({provider:'fcm',token:'fake'},'install-admission-key-at-least-32-chars'),/unauthorized/);
- const input={provider:'fcm' as const,token:'token',registrationId:'client-persisted-registration-id'};
- const a=f.gateway.register(input,credential),b=f.gateway.register(input,credential);assert.deepEqual(a,b);
- assert.throws(()=>f.gateway.register({...input,token:'different'},credential),/registration_conflict/);
- }finally{f.close()}
-});
-test('token and handle multiplication cannot spend another admitted installation reserved daily budget',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-budget-'));let sends=0;
- const gateway=new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:{send:async()=>{sends++;return {status:'accepted'}}}},limits:{perHandle:100,global:6},installationDailyLimit:3});
- try{const attacker=install(gateway),legitimate=install(gateway);assert.throws(()=>install(gateway),/installation_capacity/);
- const first=gateway.register({provider:'fcm',token:'fake-1'},attacker),second=gateway.register({provider:'fcm',token:'fake-2'},attacker),good=gateway.register({provider:'fcm',token:'real'},legitimate);
- for(let n=0;n<3;n++)assert.equal((await gateway.push({...first,notificationId:'a'+n,ciphertext:jwe})).status,'accepted');
- assert.equal((await gateway.push({...second,notificationId:'b',ciphertext:jwe})).status,'quota_exceeded');
- gateway.updateRegistration(first.handle,first.credential,{provider:'fcm',token:'fake-rotated'});
- assert.equal((await gateway.push({...first,notificationId:'c',ciphertext:jwe})).status,'quota_exceeded');
- for(let n=0;n<3;n++)assert.equal((await gateway.push({...good,notificationId:'g'+n,ciphertext:jwe})).status,'accepted');
- assert.equal(sends,6);
- }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
-});
-test('lease GC bounds receipt history without making unknown or revoked requests sendable again',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-receipt-gc-'));let now=Date.now(),calls=0;
- const path=join(dir,'state.json');const gateway=new Gateway({statePath:path,admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:{send:async()=>{calls++;return {status:'unknown'}}}},now:()=>now,registrationTtlMs:60_000});
- const db=new DatabaseSync(path+'.sqlite',{readOnly:true});
- try{const credential=install(gateway,now),input={provider:'fcm' as const,token:'token',registrationId:'persisted-request-id'};let old:{handle:string;credential:string}|undefined;
- for(let iteration=0;iteration<35;iteration++){
-  const r=gateway.register(input,credential);if(old){assert.notEqual(r.handle,old.handle);await assert.rejects(gateway.push({...old,notificationId:'same',ciphertext:jwe}),/unauthorized/)}
-  assert.equal((await gateway.push({...r,notificationId:'same',ciphertext:jwe})).status,'unknown');assert.equal((await gateway.push({...r,notificationId:'same',ciphertext:jwe})).status,'unknown');
-  assert.equal(Number(db.prepare('SELECT count(*) AS n FROM receipts').get()!.n),1);old=r;if(iteration<34)now+=86400_000;
- }
- assert.equal(calls,35);assert.equal(Number(db.prepare('SELECT count(*) AS n FROM registrations').get()!.n),1);
- gateway.unregister(old!.handle,old!.credential);assert.equal(Number(db.prepare('SELECT count(*) AS n FROM receipts').get()!.n),0);
- }finally{db.close();gateway.close();rmSync(dir,{recursive:true,force:true})}
-});
-test('HTTP admission limit is enforced before reading an unauthenticated enrollment body',async()=>{
- const f=fixture(),server=createServer(createGatewayServer(f.gateway,{enrollmentsPerMinute:1}));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const address=server.address();assert.ok(address&&typeof address!=='string');const url=`http://127.0.0.1:${address.port}/v1/installations`;
- try{assert.equal((await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({credential:'a'.repeat(43)})})).status,401);assert.equal((await fetch(url,{method:'POST',body:'not JSON'})).status,429)}finally{await new Promise<void>(r=>server.close(()=>r()));f.close()}
-});
-test('APNs invalid-token feedback is isolated by sandbox versus production environment',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-apns-env-'));const gateway=new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{apns:{send:async m=>({status:m.environment==='sandbox'?'invalid_token':'accepted'})}}});
- try{const credential=install(gateway),sandbox=gateway.register({provider:'apns',token:'same-token',environment:'sandbox'},credential),production=gateway.register({provider:'apns',token:'same-token',environment:'production'},credential);
- assert.equal((await gateway.push({...sandbox,notificationId:'sandbox',ciphertext:jwe})).status,'invalid_token');assert.equal((await gateway.push({...production,notificationId:'production',ciphertext:jwe})).status,'accepted');
- }finally{gateway.close();rmSync(dir,{recursive:true,force:true})}
+test('registrations survive a restart; a second process on the same state is refused', async () => {
+  const f = fixture();
+  try {
+    const r = f.gateway.register(g({provider: 'fcm', token: 't'}));
+    assert.throws(() => new Gateway({statePath: join(f.dir, 'state'), providers: {}, hubKeys: [hub.publicKey]}), /locked/);
+    f.gateway.close();
+    const reopened = new Gateway({statePath: join(f.dir, 'state'), providers: {fcm: {send: async () => ({status: 'accepted'})}}, hubKeys: [hub.publicKey]});
+    try {assert.deepEqual(await reopened.wake(r.handle, r.credential), {status: 'accepted'});} finally {reopened.close();}
+  } finally {f.close();}
 });
 
-test('a lost enrollment response is recoverable by its credential after invitation expiry, without accepting expired invitations',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-enroll-recovery-'));let now=Date.now();const gateway=new Gateway({statePath:join(dir,'state.json'),admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:{send:async()=>({status:'accepted'})}},now:()=>now});
- const credential=randomBytes(32).toString('base64url'),invitation=mintInvitation('install-admission-key-at-least-32-chars',{now}),first=gateway.enroll(invitation,credential);
- const server=createServer(createGatewayServer(gateway));await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const address=server.address();assert.ok(address&&typeof address!=='string');const url=`http://127.0.0.1:${address.port}/v1/installation`;
- try{now+=16*60_000;assert.throws(()=>gateway.enroll(invitation,credential),/invalid_invitation/);const response=await fetch(url,{headers:{authorization:`Bearer ${credential}`}});assert.equal(response.status,200);assert.equal((await response.json() as {installationId:string}).installationId,first.installationId);assert.equal((await fetch(url,{headers:{authorization:'Bearer wrong'}})).status,401);
- now+=30*86400_000+1;assert.equal((await fetch(url,{headers:{authorization:`Bearer ${credential}`}})).status,401);
- }finally{await new Promise<void>(r=>server.close(()=>r()));gateway.close();rmSync(dir,{recursive:true,force:true})}
+test('renew rotates the token and extends the lease under the same handle', async () => {
+  let now = 1_000_000;
+  const f = fixture({now: () => now, leaseMs: 10_000});
+  try {
+    const sub = subject();
+    const at = (t: number) => grant({sub, iat: t, exp: t + 600_000});
+    const r = f.gateway.register(g({provider: 'fcm', token: 'old'}, sub, now));
+    now += 9_000;
+    assert.deepEqual(f.gateway.renew(r.handle, r.credential, {...{provider: 'fcm', token: 'new'}, grant: at(now)}), {handle: r.handle, expiresAt: now + 10_000});
+    now += 9_000;
+    await f.gateway.wake(r.handle, r.credential);
+    assert.equal(f.sent[0]!.token, 'new');
+    assert.throws(() => f.gateway.renew(r.handle, 'wrong', {...{provider: 'fcm', token: 'x'}, grant: at(now)}), /unauthorized/);
+    assert.throws(() => f.gateway.renew(r.handle, r.credential, {...{provider: 'mipush', token: 'x'}, grant: at(now)} as never), /invalid_registration/);
+    now += 10_000;
+    await assert.rejects(f.gateway.wake(r.handle, r.credential), /unauthorized/);
+  } finally {f.close();}
 });
-test('restart refuses to lower the global capacity below already reserved installation budgets',()=>{
- const dir=mkdtempSync(join(tmpdir(),'nova-budget-config-')),path=join(dir,'state.json'),options={statePath:path,admissionKey:'install-admission-key-at-least-32-chars',providers:{fcm:{send:async()=>({status:'accepted' as const})}},installationDailyLimit:3,limits:{perHandle:3,global:6}};
- const gateway=new Gateway(options);install(gateway);install(gateway);gateway.close();
- try{assert.throws(()=>new Gateway({...options,limits:{perHandle:3,global:3}}),/configured_capacity_below_reservations/);const recovered=new Gateway(options);recovered.close()}finally{rmSync(dir,{recursive:true,force:true})}
+
+test('unregister and invalid-token feedback stop every handle of that token', async () => {
+  const f = fixture({}, 'invalid_token');
+  try {
+    const a = f.gateway.register(g({provider: 'fcm', token: 'same'}));
+    const b = f.gateway.register(g({provider: 'fcm', token: 'same'}));
+    const other = f.gateway.register(g({provider: 'fcm', token: 'other'}));
+    f.gateway.unregister(other.handle, other.credential);
+    await assert.rejects(f.gateway.wake(other.handle, other.credential), /unauthorized/);
+    assert.deepEqual(await f.gateway.wake(a.handle, a.credential), {status: 'invalid_token'});
+    await assert.rejects(f.gateway.wake(b.handle, b.credential), /unauthorized/);
+  } finally {f.close();}
+});
+
+test('a device token keeps at most handlesPerDevice handles, evicting the oldest', async () => {
+  let now = 1_000_000;
+  const f = fixture({handlesPerDevice: 2, now: () => now});
+  try {
+    const first = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));now++;
+    const second = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));now++;
+    const third = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));
+    await assert.rejects(f.gateway.wake(first.handle, first.credential), /unauthorized/);
+    for (const r of [second, third]) assert.equal((await f.gateway.wake(r.handle, r.credential)).status, 'accepted');
+  } finally {f.close();}
+});
+
+test('daily quotas per handle, per device token and in total; spent before the provider answers', async () => {
+  let calls = 0;
+  const f = fixture({limits: {perHandle: 1, perDevice: 2, global: 3}});
+  const failing = fixture({limits: {perHandle: 1}});
+  try {
+    const a = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const b = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const c = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const d = f.gateway.register(g({provider: 'fcm', token: 'two'}));
+    const e = f.gateway.register(g({provider: 'fcm', token: 'three'}));
+    assert.equal((await f.gateway.wake(a.handle, a.credential)).status, 'accepted');
+    assert.equal((await f.gateway.wake(a.handle, a.credential)).status, 'quota_exceeded');
+    assert.equal((await f.gateway.wake(b.handle, b.credential)).status, 'accepted');
+    assert.equal((await f.gateway.wake(c.handle, c.credential)).status, 'quota_exceeded');
+    assert.equal((await f.gateway.wake(d.handle, d.credential)).status, 'accepted');
+    assert.equal((await f.gateway.wake(e.handle, e.credential)).status, 'quota_exceeded');
+    assert.equal(f.sent.length, 3);
+    const throwing = new Gateway({statePath: join(failing.dir, 'other'), providers: {fcm: {send: async () => {calls++;throw new Error('provider-secret-body');}}}, hubKeys: [hub.publicKey], limits: {perHandle: 1}});
+    try {
+      const r = throwing.register(g({provider: 'fcm', token: 'x'}));
+      assert.deepEqual(await throwing.wake(r.handle, r.credential), {status: 'unknown'});
+      assert.deepEqual(await throwing.wake(r.handle, r.credential), {status: 'quota_exceeded'});
+      assert.equal(calls, 1);
+    } finally {throwing.close();}
+  } finally {f.close();failing.close();}
+});
+
+test('registration validates provider, token and fields', () => {
+  const f = fixture();
+  const only = fixture();
+  try {
+    for (const bad of [{provider: 'mipush', token: 't'}, {provider: 'fcm', token: ''}, {provider: 'fcm', token: 'x'.repeat(4097)},
+      {provider: 'apns', token: 't', environment: 'staging'}, {provider: 'fcm', token: 't', extra: 1}]) {
+      assert.throws(() => f.gateway.register(bad as never), /invalid_registration|invalid_fields/);
+    }
+    const apnsOnly = new Gateway({statePath: join(only.dir, 'apns'), providers: {apns: {send: async () => ({status: 'accepted'})}}, hubKeys: [hub.publicKey]});
+    try {assert.throws(() => apnsOnly.register(g({provider: 'fcm', token: 't'})), /invalid_registration/);} finally {apnsOnly.close();}
+  } finally {f.close();only.close();}
+});
+
+test('HTTP contract: register, wake, renew, unregister; old routes are gone', async () => {
+  const f = fixture();
+  const server = createServer(createGatewayServer(f.gateway));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (method: string, path: string, body?: object, token?: string) => {
+    const response = await fetch(base + path, {method, headers: {'content-type': 'application/json', ...(token ? {authorization: `Bearer ${token}`} : {})}, ...(body ? {body: JSON.stringify(body)} : {})});
+    return {status: response.status, body: await response.json() as Record<string, unknown>};
+  };
+  try {
+    assert.equal((await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device'})).status, 401);
+    assert.equal((await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device', grant: 'forged.grant'})).status, 401);
+    const sub = subject();
+    const created = await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device', grant: grant({sub})});
+    assert.equal(created.status, 201);
+    const {handle, credential} = created.body as {handle: string; credential: string};
+    assert.deepEqual(await call('POST', '/v1/wake', {handle}, credential), {status: 200, body: {status: 'accepted'}});
+    assert.equal((await call('POST', '/v1/wake', {handle}, 'wrong')).status, 401);
+    assert.equal((await call('POST', '/v1/wake', {handle, ciphertext: 'x'}, credential)).status, 400);
+    assert.equal((await call('PUT', `/v1/registrations/${handle}`, {provider: 'fcm', token: 'rotated', grant: grant({sub})}, credential)).status, 200);
+    assert.equal((await call('POST', '/v1/push', {handle}, credential)).status, 404);
+    assert.equal((await call('POST', '/v1/installations', {credential: 'x'})).status, 404);
+    assert.deepEqual(await call('DELETE', `/v1/registrations/${handle}`, undefined, credential), {status: 200, body: {status: 'unregistered'}});
+    assert.equal((await call('POST', '/v1/wake', {handle}, credential)).status, 401);
+    assert.deepEqual(f.sent.map(m => m.token), ['device']);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    f.close();
+  }
+});
+
+test('registration needs a valid grant from a trusted hub; one handle per subject', async () => {
+  const f = fixture();
+  const stranger = generateKeyPairSync('ed25519');
+  try {
+    const now = Date.now();
+    const input = {provider: 'fcm' as const, token: 't'};
+    for (const bad of [undefined, '', 'x.y', grant({}, stranger.privateKey), grant({exp: now - 1}), grant({iat: now - 1_000, exp: now + 15 * 60_000}),
+      grant({iat: now + 120_000, exp: now + 300_000}), grant({v: 2}), grant({sub: 'short'}), grant({}).slice(0, -2) + 'AA']) {
+      assert.throws(() => f.gateway.register({...input, grant: bad} as never), /invalid_grant/);
+    }
+    // A second trusted hub key is accepted too.
+    const second = new Gateway({statePath: join(f.dir, 'two'), providers: {fcm: {send: async () => ({status: 'accepted'})}}, hubKeys: [stranger.publicKey, hub.publicKey]});
+    try {second.register({...input, grant: grant()});} finally {second.close();}
+    // Registering again under the same subject replaces the earlier handle.
+    const sub = subject();
+    const first = f.gateway.register({...input, grant: grant({sub})});
+    const again = f.gateway.register({...input, grant: grant({sub})});
+    await assert.rejects(f.gateway.wake(first.handle, first.credential), /unauthorized/);
+    assert.equal((await f.gateway.wake(again.handle, again.credential)).status, 'accepted');
+    // Renewal needs a grant for the same subject: a removed device gets none, another device's does not fit.
+    assert.throws(() => f.gateway.renew(again.handle, again.credential, {...input, grant: grant()}), /invalid_grant/);
+    assert.throws(() => f.gateway.renew(again.handle, again.credential, {...input, grant: grant({sub, exp: now - 1})}), /invalid_grant/);
+    f.gateway.renew(again.handle, again.credential, {...input, grant: grant({sub})});
+    assert.throws(() => new Gateway({statePath: join(f.dir, 'none'), providers: {}, hubKeys: []}), /no_hub_keys/);
+  } finally {f.close();}
 });

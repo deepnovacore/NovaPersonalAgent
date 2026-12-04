@@ -77,6 +77,14 @@ export class RelayClient {
   async deleteLog(log: string, expectLastSeq: number): Promise<'ok'|'changed'|'not_sole'> {
     return (await this.request<{status:'ok'|'changed'|'not_sole'}>('DELETE',`/v1/logs/${log}?expect=${expectLastSeq}`)).status;
   }
+  /** This device's "new data" wake target (12-hub-spec §2.7); null removes it. */
+  async setPushTarget(target: {handle:string;credential:string}|null): Promise<'ok'|'disabled'> {
+    return (await this.request<{status:'ok'|'disabled'}>(target ? 'PUT' : 'DELETE','/v1/push',target ?? undefined)).status;
+  }
+  /** A short-lived gateway registration grant, or null when the hub sends no wakeups (12-hub-spec §2.7). */
+  async pushGrant(): Promise<string|null> {
+    return (await this.request<{grant?:string}>('POST','/v1/push/grant',{})).grant ?? null;
+  }
   createChainInvitation(options: {ttlMs?:number}={}): Promise<Invitation> {return this.request('POST','/v1/chain/invitations',options);}
   chainRequests(): Promise<PairingRequest[]> {return this.request('GET','/v1/chain/requests');}
   /** Member chain (12-hub-spec §1). Signed records are their own authority, so these calls carry no session. */

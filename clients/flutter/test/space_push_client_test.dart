@@ -1,0 +1,311 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/space/push_client.dart';
+import 'package:nova_mobile/sync/space_sync.dart' show BindingStore;
+
+class _Bindings implements BindingStore {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String? value) async =>
+      value == null ? values.remove(key) : values[key] = value;
+}
+
+class _Platform implements PushPlatform {
+  _Platform(this.current);
+  Map<String, dynamic>? current;
+  final controller = StreamController<Map<String, dynamic>>.broadcast();
+  final done = <(int, bool)>[];
+  var asked = 0;
+  @override
+  Future<Map<String, dynamic>?> token() async {
+    asked++;
+    return current;
+  }
+
+  @override
+  Stream<Map<String, dynamic>> get events => controller.stream;
+  @override
+  Future<void> wakeDone({required int id, required bool synced}) async =>
+      done.add((id, synced));
+}
+
+/// The gateway's side of 12 §2.7, recording each call.
+class _Gateway {
+  final calls = <String>[];
+  final bodies = <Map<String, dynamic>?>[];
+  var next = 0;
+  final live = <String, String>{};
+  Object? fail;
+
+  Future<Map<String, dynamic>> call(
+    String method,
+    Uri url, {
+    String? token,
+    Map<String, dynamic>? body,
+  }) async {
+    expect(url.origin, 'https://push.example.invalid');
+    calls.add('$method ${url.path}');
+    final grant = body?['grant'];
+    bodies.add(body == null ? null : ({...body}..remove('grant')));
+    if (fail != null) throw fail!;
+    if (method != 'DELETE' &&
+        !(grant is String && grant.startsWith('grant-'))) {
+      throw const PushGatewayFailure(401);
+    }
+    if (method == 'POST') {
+      final handle = 'h${next++}';
+      live[handle] = 'c$handle';
+      return {'handle': handle, 'credential': 'c$handle', 'expiresAt': 0};
+    }
+    final handle = url.pathSegments.last;
+    if (live[handle] != token) throw const PushGatewayFailure(401);
+    if (method == 'DELETE') live.remove(handle);
+    return {'handle': handle};
+  }
+}
+
+void main() {
+  late _Bindings store;
+  late _Platform platform;
+  late _Gateway gateway;
+  late List<Map<String, String>> hub;
+  late int rounds;
+  late int grants;
+  var hubDisabled = false;
+  Object? grantFailure;
+  late DateTime now;
+  Object? roundFailure;
+
+  SpacePush push({String gatewayUrl = 'https://push.example.invalid'}) =>
+      SpacePush(
+        localSpace: 'space-1',
+        store: store,
+        setHubTarget: (target) async => hub.add(target),
+        getGrant: () async {
+          grants++;
+          if (grantFailure != null) throw grantFailure!;
+          return hubDisabled ? null : 'grant-$grants';
+        },
+        onWake: () async {
+          rounds++;
+          if (roundFailure != null) throw roundFailure!;
+        },
+        gatewayUrl: gatewayUrl,
+        platform: platform,
+        request: gateway.call,
+        now: () => now,
+      );
+
+  setUp(() {
+    store = _Bindings();
+    platform = _Platform({'provider': 'fcm', 'token': 'device-token'});
+    gateway = _Gateway();
+    hub = [];
+    rounds = 0;
+    grants = 0;
+    hubDisabled = false;
+    grantFailure = null;
+    now = DateTime.utc(2026, 12, 3);
+    roundFailure = null;
+  });
+
+  test('without a configured gateway nothing is asked or sent', () async {
+    await push(gatewayUrl: '').start();
+    expect(platform.asked, 0);
+    expect(gateway.calls, isEmpty);
+    expect(platform.controller.hasListener, isFalse);
+  });
+
+  test(
+    'registers the token and hands the hub only the handle and credential',
+    () async {
+      final p = push();
+      await p.start();
+      expect(gateway.calls, ['POST /v1/registrations']);
+      expect(gateway.bodies.single, {
+        'provider': 'fcm',
+        'token': 'device-token',
+      });
+      expect(hub, [
+        {'handle': 'h0', 'credential': 'ch0'},
+      ]);
+      expect(hub.single.values, isNot(contains('device-token')));
+      final saved = jsonDecode(store.values['nova.push.wake.space-1']!) as Map;
+      expect(saved['handle'], 'h0');
+      p.stop();
+
+      // The next open within a day: nothing to renew.
+      gateway.calls.clear();
+      final again = push();
+      await again.start();
+      expect(gateway.calls, isEmpty);
+      expect(hub, hasLength(1));
+      again.stop();
+
+      // A day later the lease is renewed under the same handle, and the hub told again.
+      now = now.add(const Duration(days: 1));
+      final later = push();
+      await later.start();
+      expect(gateway.calls, ['PUT /v1/registrations/h0']);
+      expect(hub.last, {'handle': 'h0', 'credential': 'ch0'});
+      later.stop();
+    },
+  );
+
+  test(
+    'a new token renews the same handle; a refused handle registers anew',
+    () async {
+      final p = push();
+      await p.start();
+      platform.controller.add({
+        'type': 'token',
+        'provider': 'fcm',
+        'token': 'rotated',
+      });
+      await pumpEventQueue();
+      await p.register({'provider': 'fcm', 'token': 'rotated'});
+      expect(gateway.calls, [
+        'POST /v1/registrations',
+        'PUT /v1/registrations/h0',
+      ]);
+      expect(gateway.bodies.last, {'provider': 'fcm', 'token': 'rotated'});
+      expect(hub.map((t) => t['handle']), ['h0', 'h0']);
+
+      // The gateway dropped h0 (a dead token): a fresh handle reaches the hub.
+      gateway.live.clear();
+      await p.register({'provider': 'fcm', 'token': 'third'});
+      expect(gateway.calls.skip(2), [
+        'PUT /v1/registrations/h0',
+        'POST /v1/registrations',
+      ]);
+      expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+      p.stop();
+    },
+  );
+
+  test(
+    'APNs registrations name the environment the build is signed for',
+    () async {
+      platform.current = {'provider': 'apns', 'token': 'apns-token'};
+      final p = push();
+      await p.start();
+      // Tests run in debug mode: a development-signed build.
+      expect(gateway.bodies.single, {
+        'provider': 'apns',
+        'token': 'apns-token',
+        'environment': 'sandbox',
+      });
+      p.stop();
+    },
+  );
+
+  test('a token that arrives later is registered then', () async {
+    platform.current = null;
+    final p = push();
+    await p.start();
+    expect(gateway.calls, isEmpty);
+    platform.controller.add({
+      'type': 'token',
+      'provider': 'fcm',
+      'token': 'late',
+    });
+    await pumpEventQueue();
+    expect(gateway.calls, ['POST /v1/registrations']);
+    expect(hub, hasLength(1));
+    p.stop();
+  });
+
+  test(
+    'a failing gateway or hub is skipped and retried on the next open',
+    () async {
+      gateway.fail = const PushGatewayFailure(503);
+      final p = push();
+      await p.start();
+      expect(hub, isEmpty);
+      expect(store.values, isEmpty);
+      p.stop();
+      gateway.fail = null;
+      final again = push();
+      await again.start();
+      expect(hub, hasLength(1));
+      again.stop();
+    },
+  );
+
+  test('a wakeup runs one sync round and closes the OS window', () async {
+    final p = push();
+    await p.start();
+    platform.controller.add({'type': 'wake', 'id': 1});
+    await pumpEventQueue();
+    expect(rounds, 1);
+    expect(platform.done, [(1, true)]);
+
+    roundFailure = StateError('offline');
+    platform.controller.add({'type': 'wake', 'id': 2});
+    await pumpEventQueue();
+    expect(rounds, 2);
+    expect(platform.done, [(1, true), (2, false)]);
+
+    // Android's "messages were dropped": a round, no window to close.
+    roundFailure = null;
+    platform.controller.add({'type': 'syncRequired'});
+    await pumpEventQueue();
+    expect(rounds, 3);
+    expect(platform.done, hasLength(2));
+
+    // Stopped (sync detached): wakeups no longer reach this Space.
+    p.stop();
+    platform.controller.add({'type': 'wake'});
+    await pumpEventQueue();
+    expect(rounds, 3);
+  });
+
+  test('only an HTTPS (or loopback) gateway is used', () async {
+    expect(SpacePush.usableGateway('https://push.example.invalid'), isTrue);
+    expect(SpacePush.usableGateway('http://127.0.0.1:8788'), isTrue);
+    expect(SpacePush.usableGateway('http://push.example.invalid'), isFalse);
+    expect(SpacePush.usableGateway('push.example.invalid'), isFalse);
+    await push(gatewayUrl: 'http://push.example.invalid').start();
+    expect(platform.asked, 0);
+    await expectLater(
+      gatewayRequest(
+        'POST',
+        Uri.parse('http://push.example.invalid/v1/registrations'),
+      ),
+      throwsA(isA<PushGatewayFailure>()),
+    );
+  });
+
+  test('a return to the foreground renews once a day is up', () async {
+    final p = push();
+    await p.start();
+    await p.refresh();
+    expect(gateway.calls, ['POST /v1/registrations']);
+    now = now.add(const Duration(days: 1));
+    await p.refresh();
+    expect(gateway.calls, [
+      'POST /v1/registrations',
+      'PUT /v1/registrations/h0',
+    ]);
+    p.stop();
+    await p.refresh();
+    expect(gateway.calls, hasLength(2));
+  });
+
+  test('forget drops the gateway handle and the local record', () async {
+    final p = push();
+    await p.start();
+    p.stop();
+    await SpacePush.forget('space-1', store, request: gateway.call);
+    expect(gateway.calls.last, 'DELETE /v1/registrations/h0');
+    expect(gateway.live, isEmpty);
+    expect(store.values, isEmpty);
+    // Nothing registered: nothing to do, and never a throw.
+    await SpacePush.forget('space-1', store, request: gateway.call);
+    expect(gateway.calls, hasLength(2));
+  });
+}

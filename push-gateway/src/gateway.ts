@@ -1,110 +1,102 @@
-import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {chmodSync,mkdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {dirname} from 'node:path';
 import type {IncomingMessage,ServerResponse,RequestListener} from 'node:http';
 import type {ProviderName,PushProvider,PushStatus} from './providers.js';
-import {GatewayStore,MAX_LEASE_MS,deviceIdentity,type Registration,type Installation} from './store.js';
+import {GatewayStore,MAX_LEASE_MS,deviceIdentity,type Registration} from './store.js';
 import {GatewayHttpGuard,GatewayHttpError,type GatewayHttpOptions} from './http-policy.js';
-import {verifyInvitation} from './admission.js';
-export interface GatewayOptions {statePath:string;admissionKey:string;providers:Partial<Record<ProviderName,PushProvider>>;limits?:{perHandle:number;global:number};installationDailyLimit?:number;registrationLimit?:number;registrationTtlMs?:number;now?:()=>number}
-export interface RegistrationInput {provider:ProviderName;token:string;environment?:'sandbox'|'production';registrationId?:string}
-export interface PushInput {handle:string;credential:string;notificationId:string;ciphertext:string;expiresAt?:number}
+import {verifyGrant} from './grant.js';
+import type {KeyObject} from 'node:crypto';
+export interface GatewayOptions {
+ statePath:string;providers:Partial<Record<ProviderName,PushProvider>>;
+ /** Hub signing keys whose registration grants are accepted (12-hub-spec §2.7); deployment configuration. */
+ hubKeys:readonly KeyObject[];
+ /** Daily wake attempts per handle, per device token and in total. */
+ limits?:{perHandle?:number;perDevice?:number;global?:number};
+ /** Live handles one device token may hold (one per synced Space); the oldest is evicted beyond it. */
+ handlesPerDevice?:number;registrationLimit?:number;leaseMs?:number;now?:()=>number;
+}
+export interface RegistrationInput {provider:ProviderName;token:string;environment?:'sandbox'|'production';grant:string}
 export class GatewayError extends Error {constructor(readonly status:number,code:string){super(code);}}
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const opaque=()=>randomBytes(32).toString('base64url');
 const equal=(a:string,b:string)=>timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));
 function exact(obj:object,keys:string[]) {if(Object.keys(obj).some(k=>!keys.includes(k)))throw new GatewayError(400,'invalid_fields');}
-function validString(value:unknown,max:number):value is string{return typeof value==='string' && value.length>0 && value.length<=max;}
-function validJwe(value:string) {
- if(!/^[\w-]+\.[\w-]*\.[\w-]+\.[\w-]+\.[\w-]+$/.test(value))return false;
- try {const h=JSON.parse(Buffer.from(value.split('.')[0]!,'base64url').toString()) as {alg?:string;enc?:string};return Object.keys(h).length===2&&h.alg==='dir'&&h.enc==='A256GCM';}catch{return false;}
-}
+const HANDLE=/^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * "New data" wake gateway (12-hub-spec §2.7). A device holding a grant from a trusted hub registers its push token and
+ * gets an opaque handle plus a credential; whoever holds both (the device's hub) may wake it. The gateway never learns Spaces or device ids, and the
+ * hub never learns the token.
+ */
 export class Gateway {
  private readonly store:GatewayStore;private closed=false;private readonly owner:DatabaseSync;private cleanupAt=0;
- private readonly leaseMs:number;private readonly globalLimit:number;private readonly installationLimit:number;
+ private readonly leaseMs:number;private readonly limits:{perHandle:number;perDevice:number;global:number};
  constructor(private readonly options:GatewayOptions) {
-  if(options.admissionKey.length<32)throw new Error('admission_key_too_short');
-  this.globalLimit=options.limits?.global??10_000;this.installationLimit=options.installationDailyLimit??options.limits?.perHandle??100;this.leaseMs=options.registrationTtlMs??MAX_LEASE_MS;
-  for(const value of [options.limits?.perHandle??100,this.globalLimit,this.installationLimit,options.registrationLimit??100_000,this.leaseMs])if(!Number.isSafeInteger(value)||value<1)throw new Error('invalid_limits');
-  if(this.leaseMs>MAX_LEASE_MS||this.installationLimit>this.globalLimit)throw new Error('invalid_limits');
+  this.limits={perHandle:options.limits?.perHandle??100,perDevice:options.limits?.perDevice??200,global:options.limits?.global??100_000};
+  this.leaseMs=options.leaseMs??MAX_LEASE_MS;
+  for(const value of [...Object.values(this.limits),options.handlesPerDevice??16,options.registrationLimit??100_000,this.leaseMs])if(!Number.isSafeInteger(value)||value<1)throw new Error('invalid_limits');
+  if(this.leaseMs>MAX_LEASE_MS)throw new Error('invalid_limits');
+  if(!options.hubKeys.length)throw new Error('no_hub_keys');
   mkdirSync(dirname(options.statePath),{recursive:true,mode:0o700});
   // A connection-lifetime SQLite owner lock is released by the OS after SIGKILL.
   // A separate lock database leaves the data WAL readable for backup/inspection.
   this.owner=new DatabaseSync(options.statePath+'.owner.sqlite');chmodSync(options.statePath+'.owner.sqlite',0o600);
-  try {this.owner.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS owner(value INTEGER)');this.store=new GatewayStore(options.statePath,this.now(),this.globalLimit)}catch(error){this.owner.close();throw error}
+  try {this.owner.exec('PRAGMA busy_timeout=0; PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS owner(value INTEGER)');this.store=new GatewayStore(options.statePath,this.now())}catch(error){this.owner.close();throw error}
  }
  private now(){return (this.options.now??Date.now)()}
  private maintain(now=this.now()){if(this.closed)throw Error('gateway_closed');if(now>=this.cleanupAt){this.store.cleanup(now);this.cleanupAt=now+60_000}}
  close(){if(this.closed)return;this.closed=true;this.store.close();this.owner.close()}
- enroll(invitation:string,credential:string):{installationId:string;expiresAt:number} {
-  if(!/^[A-Za-z0-9_-]{43}$/.test(credential))throw new GatewayError(400,'invalid_installation_credential');
-  const now=this.now();this.maintain(now);let claim:ReturnType<typeof verifyInvitation>;
-  try{claim=verifyInvitation(this.options.admissionKey,invitation,now)}catch{throw new GatewayError(401,'invalid_invitation')}
-  const credentialHash=hash(credential);
-  return this.store.transaction(()=>{
-   const prior=this.store.db.prepare('SELECT installation_id,credential_hash FROM invitations WHERE id=?').get(claim.id);
-   if(prior){if(prior.installation_id!==claim.installationId||!equal(String(prior.credential_hash),credentialHash))throw new GatewayError(401,'invitation_used');const installation=this.store.installation(claim.installationId);if(!installation)throw new GatewayError(401,'invalid_invitation');this.store.touchInstallation(installation.id,now);return {installationId:installation.id,expiresAt:now+MAX_LEASE_MS}}
-   if(this.store.installationByCredential(credentialHash)||this.store.installation(claim.installationId))throw new GatewayError(409,'installation_exists');
-   if(this.store.reservedBudget()+this.installationLimit>this.globalLimit)throw new GatewayError(429,'installation_capacity');
-   this.store.putInstallation({id:claim.installationId,credentialHash,lastSeenAt:now,dailyLimit:this.installationLimit});
-   this.store.db.prepare('INSERT INTO invitations(id,installation_id,credential_hash,expires_at) VALUES(?,?,?,?)').run(claim.id,claim.installationId,credentialHash,claim.expiresAt);
-   return {installationId:claim.installationId,expiresAt:now+MAX_LEASE_MS};
-  });
+ private validate(input:RegistrationInput){
+  if(!input||typeof input!=='object')throw new GatewayError(400,'invalid_registration');exact(input,['provider','token','environment','grant']);
+  if(!['apns','fcm'].includes(input.provider)||!this.options.providers[input.provider]||typeof input.token!=='string'||!input.token||input.token.length>4096||(input.environment!==undefined&&!['sandbox','production'].includes(input.environment)))throw new GatewayError(400,'invalid_registration');
  }
- private installation(credential:string,now=this.now()):Installation {
-  this.maintain(now);const installation=this.store.installationByCredential(hash(credential));
-  if(!installation||installation.lastSeenAt<=now-MAX_LEASE_MS)throw new GatewayError(401,'unauthorized');return installation;
- }
- installationInfo(credential:string):{installationId:string;expiresAt:number} {const now=this.now(),installation=this.installation(credential,now);this.store.touchInstallation(installation.id,now);return {installationId:installation.id,expiresAt:now+MAX_LEASE_MS}}
- private validateRegistration(input:RegistrationInput){exact(input,['provider','token','environment','registrationId']);if(!['apns','fcm','mipush'].includes(input.provider)||!this.options.providers[input.provider]||!validString(input.token,4096)||(input.environment!==undefined&&!['sandbox','production'].includes(input.environment))||(input.registrationId!==undefined&&!/^[A-Za-z0-9_-]{16,128}$/.test(input.registrationId)))throw new GatewayError(400,'invalid_registration')}
- register(input:RegistrationInput,installationCredential:string):{handle:string;credential:string;expiresAt:number} {
-  const now=this.now(),installation=this.installation(installationCredential,now);this.validateRegistration(input);
-  const requestId=input.registrationId??opaque(),requestDigest=hash(JSON.stringify([input.provider,input.token,input.environment??null]));
-  const credentialFor=(handle:string)=>createHmac('sha256',installationCredential).update('push-handle\0'+handle).digest('base64url');
-  return this.store.transaction(()=>{
-   const previous=this.store.registrationByRequest(installation.id,requestId);
-   if(previous&&previous.expiresAt>now){if(previous.requestDigest!==requestDigest)throw new GatewayError(409,'registration_conflict');this.store.touchInstallation(installation.id,now);return {handle:previous.handle,credential:credentialFor(previous.handle),expiresAt:previous.expiresAt}}
-   if(previous)this.store.removeRegistration(previous.handle);
-   if(this.store.registrationCount(installation.id)>=16)throw new GatewayError(429,'installation_handle_limit');
-   if(this.store.registrationCount()>=(this.options.registrationLimit??100_000))throw new GatewayError(429,'registration_limit');
-   const handle=opaque(),credential=credentialFor(handle),expiresAt=now+this.leaseMs;
-   this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),device:deviceIdentity(input),credentialHash:hash(credential),installationId:installation.id,expiresAt,requestId,requestDigest});this.store.touchInstallation(installation.id,now);return {handle,credential,expiresAt};
-  });
- }
- updateRegistration(handle:string,credential:string,input:RegistrationInput) {
-  const now=this.now(),old=this.authenticate(handle,credential,now);this.validateRegistration(input);if(input.registrationId!==undefined)throw new GatewayError(400,'invalid_fields');
-  const {environment:_environment,...base}=old;
-  this.store.transaction(()=>{this.store.putRegistration({...base,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),device:deviceIdentity(input)});this.store.touchInstallation(old.installationId,now)});return {status:'updated',handle,expiresAt:old.expiresAt};
+ private subject(input:RegistrationInput,now:number):string {
+  const subject=verifyGrant(input.grant,this.options.hubKeys,now);if(!subject)throw new GatewayError(401,'invalid_grant');return subject;
  }
  private authenticate(handle:string,credential:string,now=this.now()):Registration {
-  this.maintain(now);const r=this.store.registration(handle);if(!r||r.expiresAt<=now||!equal(r.credentialHash,hash(credential)))throw new GatewayError(401,'unauthorized');const installation=this.store.installation(r.installationId);if(!installation||installation.lastSeenAt<=now-MAX_LEASE_MS)throw new GatewayError(401,'unauthorized');return r;
+  this.maintain(now);const r=HANDLE.test(handle)?this.store.registration(handle):undefined;
+  if(!r||r.expiresAt<=now||!equal(r.credentialHash,hash(credential)))throw new GatewayError(401,'unauthorized');return r;
+ }
+ register(input:RegistrationInput):{handle:string;credential:string;expiresAt:number} {
+  const now=this.now();this.maintain(now);this.validate(input);const subject=this.subject(input,now);
+  const device=deviceIdentity(input),handle=opaque(),credential=opaque(),expiresAt=now+this.leaseMs;
+  return this.store.transaction(()=>{
+   this.store.removeSubject(subject);
+   // A reinstall or a lost response leaves an orphan handle: evict the oldest rather than lock the device out.
+   const live=this.store.deviceHandles(device),cap=this.options.handlesPerDevice??16;
+   for(const old of live.slice(0,Math.max(0,live.length-cap+1)))this.store.removeRegistration(old);
+   if(this.store.registrationCount()>=(this.options.registrationLimit??100_000))throw new GatewayError(429,'registration_limit');
+   this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:hash(credential),device,subject,expiresAt});
+   return {handle,credential,expiresAt};
+  });
+ }
+ /** Token rotation and lease renewal; the handle and credential the hub holds stay valid. */
+ renew(handle:string,credential:string,input:RegistrationInput):{handle:string;expiresAt:number} {
+  const now=this.now(),old=this.authenticate(handle,credential,now);this.validate(input);
+  // A removed device gets no new grant from its hub, so its lease runs out.
+  if(this.subject(input,now)!==old.subject)throw new GatewayError(401,'invalid_grant');
+  const expiresAt=now+this.leaseMs;
+  this.store.transaction(()=>this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:old.credentialHash,device:deviceIdentity(input),subject:old.subject,expiresAt}));
+  return {handle,expiresAt};
  }
  unregister(handle:string,credential:string){this.authenticate(handle,credential);this.store.removeRegistration(handle)}
- async push(input:PushInput):Promise<{status:PushStatus;retryable:false}> {
-  exact(input,['handle','credential','notificationId','ciphertext','expiresAt']);
-  if(!validString(input.handle,128)||!validString(input.credential,128)||!validString(input.notificationId,128)||!/^[A-Za-z0-9_-]+$/.test(input.notificationId)||!validString(input.ciphertext,3000)||!validJwe(input.ciphertext)||(input.expiresAt!==undefined&&!Number.isSafeInteger(input.expiresAt)))throw new GatewayError(400,'invalid_push');
-  const now=this.now(),registration=this.authenticate(input.handle,input.credential,now),receiptKey=hash(input.handle+'\0'+input.notificationId),digest=hash(JSON.stringify([input.ciphertext,input.expiresAt??null]));
-  const receipt=this.store.receipt(receiptKey);if(receipt){if(receipt.digest!==digest)throw new GatewayError(409,'notification_conflict');return {status:receipt.status,retryable:false}}
-  const expiresAt=Math.min(input.expiresAt??now+86400_000,now+86400_000);if(expiresAt<=now)return {status:'rejected',retryable:false};
-  this.store.touchInstallation(registration.installationId,now);
-  const day=new Date(now).toISOString().slice(0,10),installation=this.store.installation(registration.installationId)!;
+ async wake(handle:string,credential:string):Promise<{status:PushStatus}> {
+  const now=this.now(),registration=this.authenticate(handle,credential,now);
+  const day=new Date(now).toISOString().slice(0,10);
+  const scopes:[string,number][]=[['global',this.limits.global],['h:'+handle,this.limits.perHandle],['d:'+registration.device,this.limits.perDevice]];
+  // Quota is spent before provider I/O: an ambiguous send still counts.
   const reserved=this.store.transaction(()=>{
-   if(registration.provider==='mipush'&&(['handle','device','installation_id'] as const).some((column)=>this.store.mipushCount(column,column==='handle'?input.handle:column==='device'?registration.device:registration.installationId,now)>=5))return false;
-   const scopes:[string,number][]=[['global',this.globalLimit],['h:'+input.handle,this.options.limits?.perHandle??100],['d:'+registration.device,this.options.limits?.perHandle??100],['i:'+registration.installationId,installation.dailyLimit]];
    if(scopes.some(([scope,limit])=>this.store.quota(day,scope)>=limit))return false;
-   for(const [scope] of scopes)this.store.incrementQuota(day,scope);
-   if(registration.provider==='mipush')this.store.recordMiPush(receiptKey,registration,now);
-   this.store.reserveReceipt(receiptKey,input.handle,digest);this.store.touchInstallation(registration.installationId,now);return true;
+   for(const [scope] of scopes)this.store.incrementQuota(day,scope);return true;
   });
-  if(!reserved)return {status:'quota_exceeded',retryable:false};
+  if(!reserved)return {status:'quota_exceeded'};
   let status:PushStatus='unknown';
-  try{status=(await this.options.providers[registration.provider]!.send({token:registration.token,handle:input.handle,notificationId:input.notificationId,ciphertext:input.ciphertext,expiresAt,...(registration.environment?{environment:registration.environment}:{})})).status}catch{}
-  this.store.transaction(()=>{
-   if(status==='invalid_token'){if(this.store.registration(input.handle)?.device!==registration.device)status='rejected';else this.store.removeDevice(registration.device)}
-   // A concurrent revocation/lease expiry may already have removed the receipt; never resurrect it.
-   this.store.finishReceipt(receiptKey,status);
-  });return {status,retryable:false};
+  try{status=(await this.options.providers[registration.provider]!.send({token:registration.token,handle,...(registration.environment?{environment:registration.environment}:{})})).status}catch{}
+  // Every Space's handle on that token is dead; a concurrent renew to a new token keeps its handle.
+  if(status==='invalid_token')this.store.transaction(()=>{if(this.store.registration(handle)?.device===registration.device)this.store.removeDevice(registration.device)});
+  return {status};
  }
 }
 async function body(req:IncomingMessage):Promise<Record<string,unknown>> {
@@ -118,12 +110,10 @@ export function createGatewayServer(gateway:Gateway,options:GatewayHttpOptions={
   try {
    guard.check(req,res);
    const auth=/^Bearer ([^ ]+)$/.exec(req.headers.authorization??'')?.[1]??'';
-   if(req.method==='GET'&&req.url==='/v1/installation'){reply(200,gateway.installationInfo(auth));return}
-   if(req.method==='POST'&&req.url==='/v1/installations'){const value=await body(req);exact(value,['credential']);if(typeof value.credential!=='string')throw new GatewayError(400,'invalid_installation_credential');reply(201,gateway.enroll(auth,value.credential));return}
-   if(req.method==='POST'&&req.url==='/v1/registrations'){reply(201,gateway.register(await body(req) as unknown as RegistrationInput,auth));return}
-   if(req.method==='POST'&&req.url==='/v1/push'){const value=await body(req);exact(value,['handle','notificationId','ciphertext','expiresAt']);reply(200,await gateway.push({...value,credential:auth} as unknown as PushInput));return}
+   if(req.method==='POST'&&req.url==='/v1/registrations'){reply(201,gateway.register(await body(req) as unknown as RegistrationInput));return}
+   if(req.method==='POST'&&req.url==='/v1/wake'){const value=await body(req);exact(value,['handle']);reply(200,await gateway.wake(String(value.handle??''),auth));return}
    const handle=/^\/v1\/registrations\/([\w-]{43})$/.exec(req.url??'')?.[1];
-   if(req.method==='PUT'&&handle){reply(200,gateway.updateRegistration(handle,auth,await body(req) as unknown as RegistrationInput));return}
+   if(req.method==='PUT'&&handle){reply(200,gateway.renew(handle,auth,await body(req) as unknown as RegistrationInput));return}
    if(req.method==='DELETE'&&handle){gateway.unregister(handle,auth);reply(200,{status:'unregistered'});return}
    reply(404,{error:'not_found'});
   }catch(e){reply(e instanceof GatewayError||e instanceof GatewayHttpError?e.status:500,{error:e instanceof GatewayError||e instanceof GatewayHttpError?e.message:'gateway_error'})}
