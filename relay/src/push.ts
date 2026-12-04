@@ -1,3 +1,4 @@
+import {createHash,createPrivateKey,sign,type KeyObject} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {RelayError, type RelayPrincipal} from './protocol.js';
 
@@ -9,12 +10,16 @@ import {RelayError, type RelayPrincipal} from './protocol.js';
 export interface PushWakeOptions {
   /** The deployment's push gateway: HTTPS, or HTTP on loopback for local development. */
   gatewayUrl: string;
+  /** Ed25519 private key (PEM or KeyObject) signing registration grants; the gateway trusts its public half. */
+  grantKey: KeyObject | string;
   /** One wake per device per window; writes inside it are merged into one trailing wake. */
   intervalMs?: number;
   fetch?: typeof fetch;
 }
 
 const OPAQUE = /^[A-Za-z0-9_-]{43}$/;
+/** How long a registration grant is valid. */
+export const GRANT_MS = 10 * 60_000;
 const loopback = (host: string): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 
 export class PushWake {
@@ -22,6 +27,7 @@ export class PushWake {
   private readonly gateway: URL;
   private readonly intervalMs: number;
   private readonly request: typeof fetch;
+  private readonly grantKey: KeyObject;
   private readonly windows = new Map<string, {timer: ReturnType<typeof setTimeout>; pending: boolean; retry: boolean}>();
   private readonly inFlight = new Set<Promise<void>>();
   private closed = false;
@@ -34,9 +40,21 @@ export class PushWake {
     this.intervalMs = options.intervalMs ?? 30_000;
     if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1) throw new RelayError('invalid_options');
     this.request = options.fetch ?? fetch;
+    try {this.grantKey = typeof options.grantKey === 'string' ? createPrivateKey(options.grantKey) : options.grantKey;} catch {throw new RelayError('invalid_push_grant_key');}
+    if (this.grantKey.type !== 'private' || this.grantKey.asymmetricKeyType !== 'ed25519') throw new RelayError('invalid_push_grant_key');
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS push_targets(space TEXT NOT NULL,device TEXT NOT NULL,handle TEXT NOT NULL,credential TEXT NOT NULL,PRIMARY KEY(space,device));`);
+  }
+
+  /**
+   * A short-lived grant letting the caller (an authenticated current member) register or renew with the gateway.
+   * The subject hides the Space and device from the gateway yet binds the grant to both (12-hub-spec §2.7).
+   */
+  grant(p: RelayPrincipal, now = Date.now()): string {
+    const sub = createHash('sha256').update(`nova-push-grant\0${p.space}\0${p.device}`).digest('base64url');
+    const body = Buffer.from(JSON.stringify({v: 1, sub, iat: now, exp: now + GRANT_MS})).toString('base64url');
+    return `${body}.${sign(null, Buffer.from(`nova-push-grant-v1.${body}`), this.grantKey).toString('base64url')}`;
   }
 
   /** The caller's wake target for this Space, replacing any earlier one. */

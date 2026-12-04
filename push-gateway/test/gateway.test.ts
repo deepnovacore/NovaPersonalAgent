@@ -7,19 +7,23 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {Gateway, createGatewayServer, type GatewayOptions} from '../src/gateway.js';
 import type {PushProvider, PushStatus, WakeMessage} from '../src/providers.js';
+import {generateKeyPairSync} from 'node:crypto';
+import {grant, hub, subject} from './grants.js';
+/** A registration body with a fresh valid grant (its own subject unless given). */
+const g = <T extends object>(input: T, sub = subject(), iat = Date.now()) => ({...input, grant: grant({sub, iat, exp: iat + 600_000})});
 
 function fixture(options: Partial<GatewayOptions> = {}, status: PushStatus = 'accepted') {
   const dir = mkdtempSync(join(tmpdir(), 'nova-push-'));
   const sent: WakeMessage[] = [];
   const provider: PushProvider = {send: async m => {sent.push(m);return {status};}};
-  const gateway = new Gateway({statePath: join(dir, 'state'), providers: {fcm: provider, apns: provider}, ...options});
+  const gateway = new Gateway({statePath: join(dir, 'state'), providers: {fcm: provider, apns: provider}, hubKeys: [hub.publicKey], ...options});
   return {gateway, sent, dir, close: () => {gateway.close();rmSync(dir, {recursive: true, force: true});}};
 }
 
 test('a wake reaches the registered token; the handle and credential reveal nothing of it', async () => {
   const f = fixture();
   try {
-    const r = f.gateway.register({provider: 'apns', token: 'private-device-token', environment: 'sandbox'});
+    const r = f.gateway.register(g({provider: 'apns', token: 'private-device-token', environment: 'sandbox'}));
     assert.match(r.handle, /^[\w-]{43}$/);
     assert.ok(!JSON.stringify(r).includes('private-device-token'));
     assert.deepEqual(await f.gateway.wake(r.handle, r.credential), {status: 'accepted'});
@@ -33,10 +37,10 @@ test('a wake reaches the registered token; the handle and credential reveal noth
 test('registrations survive a restart; a second process on the same state is refused', async () => {
   const f = fixture();
   try {
-    const r = f.gateway.register({provider: 'fcm', token: 't'});
-    assert.throws(() => new Gateway({statePath: join(f.dir, 'state'), providers: {}}), /locked/);
+    const r = f.gateway.register(g({provider: 'fcm', token: 't'}));
+    assert.throws(() => new Gateway({statePath: join(f.dir, 'state'), providers: {}, hubKeys: [hub.publicKey]}), /locked/);
     f.gateway.close();
-    const reopened = new Gateway({statePath: join(f.dir, 'state'), providers: {fcm: {send: async () => ({status: 'accepted'})}}});
+    const reopened = new Gateway({statePath: join(f.dir, 'state'), providers: {fcm: {send: async () => ({status: 'accepted'})}}, hubKeys: [hub.publicKey]});
     try {assert.deepEqual(await reopened.wake(r.handle, r.credential), {status: 'accepted'});} finally {reopened.close();}
   } finally {f.close();}
 });
@@ -45,14 +49,16 @@ test('renew rotates the token and extends the lease under the same handle', asyn
   let now = 1_000_000;
   const f = fixture({now: () => now, leaseMs: 10_000});
   try {
-    const r = f.gateway.register({provider: 'fcm', token: 'old'});
+    const sub = subject();
+    const at = (t: number) => grant({sub, iat: t, exp: t + 600_000});
+    const r = f.gateway.register(g({provider: 'fcm', token: 'old'}, sub, now));
     now += 9_000;
-    assert.deepEqual(f.gateway.renew(r.handle, r.credential, {provider: 'fcm', token: 'new'}), {handle: r.handle, expiresAt: now + 10_000});
+    assert.deepEqual(f.gateway.renew(r.handle, r.credential, {...{provider: 'fcm', token: 'new'}, grant: at(now)}), {handle: r.handle, expiresAt: now + 10_000});
     now += 9_000;
     await f.gateway.wake(r.handle, r.credential);
     assert.equal(f.sent[0]!.token, 'new');
-    assert.throws(() => f.gateway.renew(r.handle, 'wrong', {provider: 'fcm', token: 'x'}), /unauthorized/);
-    assert.throws(() => f.gateway.renew(r.handle, r.credential, {provider: 'mipush', token: 'x'} as never), /invalid_registration/);
+    assert.throws(() => f.gateway.renew(r.handle, 'wrong', {...{provider: 'fcm', token: 'x'}, grant: at(now)}), /unauthorized/);
+    assert.throws(() => f.gateway.renew(r.handle, r.credential, {...{provider: 'mipush', token: 'x'}, grant: at(now)} as never), /invalid_registration/);
     now += 10_000;
     await assert.rejects(f.gateway.wake(r.handle, r.credential), /unauthorized/);
   } finally {f.close();}
@@ -61,9 +67,9 @@ test('renew rotates the token and extends the lease under the same handle', asyn
 test('unregister and invalid-token feedback stop every handle of that token', async () => {
   const f = fixture({}, 'invalid_token');
   try {
-    const a = f.gateway.register({provider: 'fcm', token: 'same'});
-    const b = f.gateway.register({provider: 'fcm', token: 'same'});
-    const other = f.gateway.register({provider: 'fcm', token: 'other'});
+    const a = f.gateway.register(g({provider: 'fcm', token: 'same'}));
+    const b = f.gateway.register(g({provider: 'fcm', token: 'same'}));
+    const other = f.gateway.register(g({provider: 'fcm', token: 'other'}));
     f.gateway.unregister(other.handle, other.credential);
     await assert.rejects(f.gateway.wake(other.handle, other.credential), /unauthorized/);
     assert.deepEqual(await f.gateway.wake(a.handle, a.credential), {status: 'invalid_token'});
@@ -75,9 +81,9 @@ test('a device token keeps at most handlesPerDevice handles, evicting the oldest
   let now = 1_000_000;
   const f = fixture({handlesPerDevice: 2, now: () => now});
   try {
-    const first = f.gateway.register({provider: 'fcm', token: 't'});now++;
-    const second = f.gateway.register({provider: 'fcm', token: 't'});now++;
-    const third = f.gateway.register({provider: 'fcm', token: 't'});
+    const first = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));now++;
+    const second = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));now++;
+    const third = f.gateway.register(g({provider: 'fcm', token: 't'}, subject(), now));
     await assert.rejects(f.gateway.wake(first.handle, first.credential), /unauthorized/);
     for (const r of [second, third]) assert.equal((await f.gateway.wake(r.handle, r.credential)).status, 'accepted');
   } finally {f.close();}
@@ -88,11 +94,11 @@ test('daily quotas per handle, per device token and in total; spent before the p
   const f = fixture({limits: {perHandle: 1, perDevice: 2, global: 3}});
   const failing = fixture({limits: {perHandle: 1}});
   try {
-    const a = f.gateway.register({provider: 'fcm', token: 'one'});
-    const b = f.gateway.register({provider: 'fcm', token: 'one'});
-    const c = f.gateway.register({provider: 'fcm', token: 'one'});
-    const d = f.gateway.register({provider: 'fcm', token: 'two'});
-    const e = f.gateway.register({provider: 'fcm', token: 'three'});
+    const a = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const b = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const c = f.gateway.register(g({provider: 'fcm', token: 'one'}));
+    const d = f.gateway.register(g({provider: 'fcm', token: 'two'}));
+    const e = f.gateway.register(g({provider: 'fcm', token: 'three'}));
     assert.equal((await f.gateway.wake(a.handle, a.credential)).status, 'accepted');
     assert.equal((await f.gateway.wake(a.handle, a.credential)).status, 'quota_exceeded');
     assert.equal((await f.gateway.wake(b.handle, b.credential)).status, 'accepted');
@@ -100,9 +106,9 @@ test('daily quotas per handle, per device token and in total; spent before the p
     assert.equal((await f.gateway.wake(d.handle, d.credential)).status, 'accepted');
     assert.equal((await f.gateway.wake(e.handle, e.credential)).status, 'quota_exceeded');
     assert.equal(f.sent.length, 3);
-    const throwing = new Gateway({statePath: join(failing.dir, 'other'), providers: {fcm: {send: async () => {calls++;throw new Error('provider-secret-body');}}}, limits: {perHandle: 1}});
+    const throwing = new Gateway({statePath: join(failing.dir, 'other'), providers: {fcm: {send: async () => {calls++;throw new Error('provider-secret-body');}}}, hubKeys: [hub.publicKey], limits: {perHandle: 1}});
     try {
-      const r = throwing.register({provider: 'fcm', token: 'x'});
+      const r = throwing.register(g({provider: 'fcm', token: 'x'}));
       assert.deepEqual(await throwing.wake(r.handle, r.credential), {status: 'unknown'});
       assert.deepEqual(await throwing.wake(r.handle, r.credential), {status: 'quota_exceeded'});
       assert.equal(calls, 1);
@@ -118,8 +124,8 @@ test('registration validates provider, token and fields', () => {
       {provider: 'apns', token: 't', environment: 'staging'}, {provider: 'fcm', token: 't', extra: 1}]) {
       assert.throws(() => f.gateway.register(bad as never), /invalid_registration|invalid_fields/);
     }
-    const apnsOnly = new Gateway({statePath: join(only.dir, 'apns'), providers: {apns: {send: async () => ({status: 'accepted'})}}});
-    try {assert.throws(() => apnsOnly.register({provider: 'fcm', token: 't'}), /invalid_registration/);} finally {apnsOnly.close();}
+    const apnsOnly = new Gateway({statePath: join(only.dir, 'apns'), providers: {apns: {send: async () => ({status: 'accepted'})}}, hubKeys: [hub.publicKey]});
+    try {assert.throws(() => apnsOnly.register(g({provider: 'fcm', token: 't'})), /invalid_registration/);} finally {apnsOnly.close();}
   } finally {f.close();only.close();}
 });
 
@@ -133,13 +139,16 @@ test('HTTP contract: register, wake, renew, unregister; old routes are gone', as
     return {status: response.status, body: await response.json() as Record<string, unknown>};
   };
   try {
-    const created = await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device'});
+    assert.equal((await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device'})).status, 401);
+    assert.equal((await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device', grant: 'forged.grant'})).status, 401);
+    const sub = subject();
+    const created = await call('POST', '/v1/registrations', {provider: 'fcm', token: 'device', grant: grant({sub})});
     assert.equal(created.status, 201);
     const {handle, credential} = created.body as {handle: string; credential: string};
     assert.deepEqual(await call('POST', '/v1/wake', {handle}, credential), {status: 200, body: {status: 'accepted'}});
     assert.equal((await call('POST', '/v1/wake', {handle}, 'wrong')).status, 401);
     assert.equal((await call('POST', '/v1/wake', {handle, ciphertext: 'x'}, credential)).status, 400);
-    assert.equal((await call('PUT', `/v1/registrations/${handle}`, {provider: 'fcm', token: 'rotated'}, credential)).status, 200);
+    assert.equal((await call('PUT', `/v1/registrations/${handle}`, {provider: 'fcm', token: 'rotated', grant: grant({sub})}, credential)).status, 200);
     assert.equal((await call('POST', '/v1/push', {handle}, credential)).status, 404);
     assert.equal((await call('POST', '/v1/installations', {credential: 'x'})).status, 404);
     assert.deepEqual(await call('DELETE', `/v1/registrations/${handle}`, undefined, credential), {status: 200, body: {status: 'unregistered'}});
@@ -149,4 +158,31 @@ test('HTTP contract: register, wake, renew, unregister; old routes are gone', as
     await new Promise(resolve => server.close(resolve));
     f.close();
   }
+});
+
+test('registration needs a valid grant from a trusted hub; one handle per subject', async () => {
+  const f = fixture();
+  const stranger = generateKeyPairSync('ed25519');
+  try {
+    const now = Date.now();
+    const input = {provider: 'fcm' as const, token: 't'};
+    for (const bad of [undefined, '', 'x.y', grant({}, stranger.privateKey), grant({exp: now - 1}), grant({iat: now - 1_000, exp: now + 15 * 60_000}),
+      grant({iat: now + 120_000, exp: now + 300_000}), grant({v: 2}), grant({sub: 'short'}), grant({}).slice(0, -2) + 'AA']) {
+      assert.throws(() => f.gateway.register({...input, grant: bad} as never), /invalid_grant/);
+    }
+    // A second trusted hub key is accepted too.
+    const second = new Gateway({statePath: join(f.dir, 'two'), providers: {fcm: {send: async () => ({status: 'accepted'})}}, hubKeys: [stranger.publicKey, hub.publicKey]});
+    try {second.register({...input, grant: grant()});} finally {second.close();}
+    // Registering again under the same subject replaces the earlier handle.
+    const sub = subject();
+    const first = f.gateway.register({...input, grant: grant({sub})});
+    const again = f.gateway.register({...input, grant: grant({sub})});
+    await assert.rejects(f.gateway.wake(first.handle, first.credential), /unauthorized/);
+    assert.equal((await f.gateway.wake(again.handle, again.credential)).status, 'accepted');
+    // Renewal needs a grant for the same subject: a removed device gets none, another device's does not fit.
+    assert.throws(() => f.gateway.renew(again.handle, again.credential, {...input, grant: grant()}), /invalid_grant/);
+    assert.throws(() => f.gateway.renew(again.handle, again.credential, {...input, grant: grant({sub, exp: now - 1})}), /invalid_grant/);
+    f.gateway.renew(again.handle, again.credential, {...input, grant: grant({sub})});
+    assert.throws(() => new Gateway({statePath: join(f.dir, 'none'), providers: {}, hubKeys: []}), /no_hub_keys/);
+  } finally {f.close();}
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash, generateKeyPairSync} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
@@ -342,7 +342,7 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     securityPath: join(dir, 'security.sqlite'),
     spaceLogPath: join(dir, 'mailbox.sqlite.log.sqlite'),
     bootstrapToken,
-    push: {gatewayUrl: 'https://push.example.invalid', intervalMs: 1, fetch: async (_url, init) => {
+    push: {gatewayUrl: 'https://push.example.invalid', grantKey: generateKeyPairSync('ed25519').privateKey, intervalMs: 1, fetch: async (_url, init) => {
       wakes.push(JSON.parse(String(init!.body)).handle);
       return Response.json({status: 'accepted'});
     }},
@@ -375,6 +375,7 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     const key = w.contentKeys.get(1)!;
     assert.equal(await ca.setPushTarget(target('A')), 'ok');
     assert.equal(await cb.setPushTarget(target('B')), 'ok');
+    assert.match((await cb.pushGrant())!, /^[\w-]+\.[\w-]+$/);
     const entry = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: b!.device, epoch: 1, body: Buffer.from('c2VjcmV0', 'base64').toString('base64')}, b!.signingPrivateKey);
     await assert.rejects(() => cb.appendLog('ledger', {...entry, body: 'dGFtcGVyZWQ='}), /signature/);
     assert.deepEqual(await cb.appendLog('ledger', entry), {status: 'ok', seq: 1});
@@ -397,6 +398,8 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     w.accepted(removal);
     w.members.delete(b!.device);
     await assert.rejects(() => cb.readLog('ledger'), /device_inactive|unauthorized/);
+    // A removed device gets no new registration grant, so its gateway lease runs out.
+    await assert.rejects(() => cb.pushGrant(), /device_inactive|unauthorized/);
     // A's session is at the old epoch; the client logs in again at the new one.
     await assert.rejects(() => ca.logStatus('ledger'), /unauthorized/);
     assert.equal((await ca.logStatus('ledger')).lastSeq, 1);

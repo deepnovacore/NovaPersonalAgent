@@ -69,6 +69,7 @@ class SpacePush {
     required this.localSpace,
     required this.store,
     required this.setHubTarget,
+    required this.getGrant,
     required this.onWake,
     this.gatewayUrl = configuredPushGateway,
     this.platform = const NativePushPlatform(),
@@ -82,6 +83,10 @@ class SpacePush {
 
   /// Hands the hub `{handle, credential}` (12 §2.7, `PUT /v1/push`).
   final Future<void> Function(Map<String, String> target) setHubTarget;
+
+  /// A short-lived registration grant from the hub (12 §2.7,
+  /// `POST /v1/push/grant`); null when the hub sends no wakeups.
+  final Future<String?> Function() getGrant;
 
   /// One sync round; concurrent wakes may share it.
   final Future<void> Function() onWake;
@@ -199,6 +204,11 @@ class SpacePush {
           at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
         return;
       }
+      // The gateway registers only members its trusted hub vouches for; a
+      // removed device gets no grant and its lease runs out.
+      final grant = await getGrant();
+      if (grant == null) return;
+      final body = {...wanted, 'grant': grant};
       final base = Uri.parse(gatewayUrl);
       if (saved != null) {
         try {
@@ -206,7 +216,7 @@ class SpacePush {
             'PUT',
             base.resolve('/v1/registrations/${saved['handle']}'),
             token: saved['credential'] as String,
-            body: wanted,
+            body: body,
           );
         } on PushGatewayFailure catch (failure) {
           // Expired or dropped (a dead token): start over.
@@ -218,7 +228,7 @@ class SpacePush {
         final created = await request(
           'POST',
           base.resolve('/v1/registrations'),
-          body: wanted,
+          body: body,
         );
         saved = {
           'handle': created['handle'] as String,

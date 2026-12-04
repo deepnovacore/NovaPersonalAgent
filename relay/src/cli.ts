@@ -27,10 +27,14 @@ export interface RelayDeploymentConfig {
   maxRateSources?: number;
   /** Push gateway for "new data" wakeups (12-hub-spec §2.7); off when absent. */
   pushGatewayUrl?: string;
+  /** Ed25519 private key (PEM) signing gateway registration grants; required with pushGatewayUrl. Give the
+   * gateway its public half (`openssl pkey -in key.pem -pubout`). */
+  pushGrantKeyFile?: string;
 }
 export function loadDeploymentConfig(path: string): RelayServerOptions {
   const config=JSON.parse(readFileSync(path,'utf8')) as RelayDeploymentConfig;
   if (!config || typeof config.dataDirectory!=='string' || typeof config.bootstrapTokenFile!=='string') throw new Error('dataDirectory and bootstrapTokenFile are required');
+  if ((config.pushGatewayUrl===undefined)!==(config.pushGrantKeyFile===undefined)) throw new Error('pushGatewayUrl and pushGrantKeyFile must be configured together');
   if (config.tlsCertificateFile && !config.tlsKeyFile || config.tlsKeyFile && !config.tlsCertificateFile) throw new Error('TLS certificate and key must be configured together');
   process.umask(0o077);
   const directory=resolve(config.dataDirectory);mkdirSync(directory,{recursive:true,mode:0o700});
@@ -53,7 +57,7 @@ export function loadDeploymentConfig(path: string): RelayServerOptions {
     ...(config.globalRequestsPerMinute===undefined?{}:{globalRequestsPerMinute:config.globalRequestsPerMinute}),
     ...(config.globalBootstrapPerMinute===undefined?{}:{globalBootstrapPerMinute:config.globalBootstrapPerMinute}),
     ...(config.maxRateSources===undefined?{}:{maxRateSources:config.maxRateSources}),
-    ...(config.pushGatewayUrl===undefined?{}:{push:{gatewayUrl:config.pushGatewayUrl}})};
+    ...(config.pushGatewayUrl===undefined?{}:{push:{gatewayUrl:config.pushGatewayUrl,grantKey:readFileSync(config.pushGrantKeyFile ?? '','utf8')}})};
 }
 export async function main(args=process.argv.slice(2)):Promise<void> {
   if (args.length!==2 || args[0]!=='--config' || !args[1]) throw new Error('Usage: nova-relay --config /path/to/deployment.json');

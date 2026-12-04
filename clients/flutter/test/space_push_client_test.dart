@@ -49,8 +49,13 @@ class _Gateway {
   }) async {
     expect(url.origin, 'https://push.example.invalid');
     calls.add('$method ${url.path}');
-    bodies.add(body);
+    final grant = body?['grant'];
+    bodies.add(body == null ? null : ({...body}..remove('grant')));
     if (fail != null) throw fail!;
+    if (method != 'DELETE' &&
+        !(grant is String && grant.startsWith('grant-'))) {
+      throw const PushGatewayFailure(401);
+    }
     if (method == 'POST') {
       final handle = 'h${next++}';
       live[handle] = 'c$handle';
@@ -69,6 +74,9 @@ void main() {
   late _Gateway gateway;
   late List<Map<String, String>> hub;
   late int rounds;
+  late int grants;
+  var hubDisabled = false;
+  Object? grantFailure;
   late DateTime now;
   Object? roundFailure;
 
@@ -77,6 +85,11 @@ void main() {
         localSpace: 'space-1',
         store: store,
         setHubTarget: (target) async => hub.add(target),
+        getGrant: () async {
+          grants++;
+          if (grantFailure != null) throw grantFailure!;
+          return hubDisabled ? null : 'grant-$grants';
+        },
         onWake: () async {
           rounds++;
           if (roundFailure != null) throw roundFailure!;
@@ -93,6 +106,9 @@ void main() {
     gateway = _Gateway();
     hub = [];
     rounds = 0;
+    grants = 0;
+    hubDisabled = false;
+    grantFailure = null;
     now = DateTime.utc(2026, 12, 3);
     roundFailure = null;
   });

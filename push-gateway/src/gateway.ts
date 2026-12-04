@@ -6,14 +6,18 @@ import type {IncomingMessage,ServerResponse,RequestListener} from 'node:http';
 import type {ProviderName,PushProvider,PushStatus} from './providers.js';
 import {GatewayStore,MAX_LEASE_MS,deviceIdentity,type Registration} from './store.js';
 import {GatewayHttpGuard,GatewayHttpError,type GatewayHttpOptions} from './http-policy.js';
+import {verifyGrant} from './grant.js';
+import type {KeyObject} from 'node:crypto';
 export interface GatewayOptions {
  statePath:string;providers:Partial<Record<ProviderName,PushProvider>>;
+ /** Hub signing keys whose registration grants are accepted (12-hub-spec §2.7); deployment configuration. */
+ hubKeys:readonly KeyObject[];
  /** Daily wake attempts per handle, per device token and in total. */
  limits?:{perHandle?:number;perDevice?:number;global?:number};
  /** Live handles one device token may hold (one per synced Space); the oldest is evicted beyond it. */
  handlesPerDevice?:number;registrationLimit?:number;leaseMs?:number;now?:()=>number;
 }
-export interface RegistrationInput {provider:ProviderName;token:string;environment?:'sandbox'|'production'}
+export interface RegistrationInput {provider:ProviderName;token:string;environment?:'sandbox'|'production';grant:string}
 export class GatewayError extends Error {constructor(readonly status:number,code:string){super(code);}}
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const opaque=()=>randomBytes(32).toString('base64url');
@@ -22,8 +26,8 @@ function exact(obj:object,keys:string[]) {if(Object.keys(obj).some(k=>!keys.incl
 const HANDLE=/^[A-Za-z0-9_-]{43}$/;
 
 /**
- * "New data" wake gateway (12-hub-spec §2.7). A device registers its push token and gets an opaque handle plus a
- * credential; whoever holds both (the device's hub) may wake it. The gateway never learns Spaces or device ids, and the
+ * "New data" wake gateway (12-hub-spec §2.7). A device holding a grant from a trusted hub registers its push token and
+ * gets an opaque handle plus a credential; whoever holds both (the device's hub) may wake it. The gateway never learns Spaces or device ids, and the
  * hub never learns the token.
  */
 export class Gateway {
@@ -34,6 +38,7 @@ export class Gateway {
   this.leaseMs=options.leaseMs??MAX_LEASE_MS;
   for(const value of [...Object.values(this.limits),options.handlesPerDevice??16,options.registrationLimit??100_000,this.leaseMs])if(!Number.isSafeInteger(value)||value<1)throw new Error('invalid_limits');
   if(this.leaseMs>MAX_LEASE_MS)throw new Error('invalid_limits');
+  if(!options.hubKeys.length)throw new Error('no_hub_keys');
   mkdirSync(dirname(options.statePath),{recursive:true,mode:0o700});
   // A connection-lifetime SQLite owner lock is released by the OS after SIGKILL.
   // A separate lock database leaves the data WAL readable for backup/inspection.
@@ -44,30 +49,36 @@ export class Gateway {
  private maintain(now=this.now()){if(this.closed)throw Error('gateway_closed');if(now>=this.cleanupAt){this.store.cleanup(now);this.cleanupAt=now+60_000}}
  close(){if(this.closed)return;this.closed=true;this.store.close();this.owner.close()}
  private validate(input:RegistrationInput){
-  if(!input||typeof input!=='object')throw new GatewayError(400,'invalid_registration');exact(input,['provider','token','environment']);
+  if(!input||typeof input!=='object')throw new GatewayError(400,'invalid_registration');exact(input,['provider','token','environment','grant']);
   if(!['apns','fcm'].includes(input.provider)||!this.options.providers[input.provider]||typeof input.token!=='string'||!input.token||input.token.length>4096||(input.environment!==undefined&&!['sandbox','production'].includes(input.environment)))throw new GatewayError(400,'invalid_registration');
+ }
+ private subject(input:RegistrationInput,now:number):string {
+  const subject=verifyGrant(input.grant,this.options.hubKeys,now);if(!subject)throw new GatewayError(401,'invalid_grant');return subject;
  }
  private authenticate(handle:string,credential:string,now=this.now()):Registration {
   this.maintain(now);const r=HANDLE.test(handle)?this.store.registration(handle):undefined;
   if(!r||r.expiresAt<=now||!equal(r.credentialHash,hash(credential)))throw new GatewayError(401,'unauthorized');return r;
  }
  register(input:RegistrationInput):{handle:string;credential:string;expiresAt:number} {
-  const now=this.now();this.maintain(now);this.validate(input);
+  const now=this.now();this.maintain(now);this.validate(input);const subject=this.subject(input,now);
   const device=deviceIdentity(input),handle=opaque(),credential=opaque(),expiresAt=now+this.leaseMs;
   return this.store.transaction(()=>{
+   this.store.removeSubject(subject);
    // A reinstall or a lost response leaves an orphan handle: evict the oldest rather than lock the device out.
    const live=this.store.deviceHandles(device),cap=this.options.handlesPerDevice??16;
    for(const old of live.slice(0,Math.max(0,live.length-cap+1)))this.store.removeRegistration(old);
    if(this.store.registrationCount()>=(this.options.registrationLimit??100_000))throw new GatewayError(429,'registration_limit');
-   this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:hash(credential),device,expiresAt});
+   this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:hash(credential),device,subject,expiresAt});
    return {handle,credential,expiresAt};
   });
  }
  /** Token rotation and lease renewal; the handle and credential the hub holds stay valid. */
  renew(handle:string,credential:string,input:RegistrationInput):{handle:string;expiresAt:number} {
   const now=this.now(),old=this.authenticate(handle,credential,now);this.validate(input);
+  // A removed device gets no new grant from its hub, so its lease runs out.
+  if(this.subject(input,now)!==old.subject)throw new GatewayError(401,'invalid_grant');
   const expiresAt=now+this.leaseMs;
-  this.store.transaction(()=>this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:old.credentialHash,device:deviceIdentity(input),expiresAt}));
+  this.store.transaction(()=>this.store.putRegistration({handle,provider:input.provider,token:input.token,...(input.environment?{environment:input.environment}:{}),credentialHash:old.credentialHash,device:deviceIdentity(input),subject:old.subject,expiresAt}));
   return {handle,expiresAt};
  }
  unregister(handle:string,credential:string){this.authenticate(handle,credential);this.store.removeRegistration(handle)}

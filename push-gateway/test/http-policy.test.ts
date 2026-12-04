@@ -28,3 +28,10 @@ test('a hub\'s wakes are not limited per source, only globally',()=>{
  guard.check(request('192.0.2.9',undefined,'/v1/registrations'),response());
  assert.throws(()=>guard.check(request('192.0.2.9',undefined,'/v1/registrations'),response()),/request_limit/);
 });
+test('hub keys: only Ed25519 PEM public keys are trusted',async()=>{
+ const {parseHubKeys}=await import('../src/grant.js');const {generateKeyPairSync}=await import('node:crypto');
+ const pem=(t:'ed25519'|'ec')=>(t==='ec'?generateKeyPairSync('ec',{namedCurve:'P-256'}):generateKeyPairSync('ed25519')).publicKey.export({type:'spki',format:'pem'}).toString();
+ assert.equal(parseHubKeys(pem('ed25519')+'\n'+pem('ed25519')).length,2);
+ assert.throws(()=>parseHubKeys(''),/invalid_hub_keys/);
+ assert.throws(()=>parseHubKeys(pem('ec')),/invalid_hub_keys/);
+});

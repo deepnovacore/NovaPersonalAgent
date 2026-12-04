@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {PushWake} from '../src/push.js';
+import {createHash,generateKeyPairSync,verify} from 'node:crypto';
+import {GRANT_MS,PushWake} from '../src/push.js';
+
+const hubKey = generateKeyPairSync('ed25519');
+const grantKey = hubKey.privateKey;
 import type {RelayPrincipal} from '../src/protocol.js';
 import {RelayServer} from '../src/server.js';
 
@@ -13,6 +17,7 @@ function fixture(reply: (handle: string) => Response | Promise<Response> = () =>
   const calls: {handle: string; authorization: string; url: string}[] = [];
   const push = new PushWake(':memory:', (space, device) => space === 'space-1' && members.has(device), {
     gatewayUrl: 'https://push.example.invalid/base/',
+    grantKey,
     intervalMs,
     fetch: async (url, init) => {
       const handle = JSON.parse(String(init!.body)).handle as string;
@@ -139,11 +144,28 @@ test('prune drops the targets of devices no longer in the chain', async () => {
   } finally {f.push.close();}
 });
 
+test('a grant binds a hashed Space and device, is signed by the hub key and lives ten minutes', () => {
+  const f = fixture();
+  try {
+    const now = 1_800_000_000_000;
+    const grant = f.push.grant(principal('a'), now);
+    const [body, signature] = grant.split('.');
+    assert.ok(verify(null, Buffer.from(`nova-push-grant-v1.${body}`), hubKey.publicKey, Buffer.from(signature!, 'base64url')));
+    const claims = JSON.parse(Buffer.from(body!, 'base64url').toString());
+    assert.deepEqual(claims, {v: 1, sub: createHash('sha256').update('nova-push-grant\0space-1\0a').digest('base64url'), iat: now, exp: now + GRANT_MS});
+    assert.ok(!grant.includes('space-1') && !Buffer.from(body!, 'base64url').toString().includes('space-1'));
+    assert.notEqual(JSON.parse(Buffer.from(f.push.grant(principal('b'), now).split('.')[0]!, 'base64url').toString()).sub, claims.sub);
+  } finally {f.push.close();}
+});
+
 test('the gateway must be HTTPS except on loopback', () => {
   for (const gatewayUrl of ['http://push.example.invalid', 'ftp://x', 'not a url']) {
-    assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl}), /invalid_push_gateway/);
+    assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl, grantKey}), /invalid_push_gateway/);
   }
-  new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788'}).close();
+  new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788', grantKey}).close();
+  assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788', grantKey: hubKey.publicKey}), /invalid_push_grant_key/);
+  assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788', grantKey: generateKeyPairSync('ec', {namedCurve: 'P-256'}).privateKey}), /invalid_push_grant_key/);
+  assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788', grantKey: 'not a key'}), /invalid_push_grant_key/);
 });
 
 test('without a gateway the hub answers disabled and keeps nothing', async () => {

@@ -209,6 +209,7 @@ export class RelayServer {
             if (this.push) this.push.register(p,body);
             result = {status:this.push ? 'ok' : 'disabled'};break;
           }
+          case 'POST /v1/push/grant': result = this.push ? {grant:this.push.grant(p,(this.options.clock ?? Date.now)())} : {status:'disabled'};break;
           case 'DELETE /v1/push': this.push?.unregister(p);result = {status:'ok'};break;
           default: throw new RelayError('invalid_route');
         }

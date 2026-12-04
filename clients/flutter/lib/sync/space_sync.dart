@@ -584,6 +584,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         localSpace: localSpace,
         store: store,
         setHubTarget: (target) => session.call('PUT', '/v1/push', body: target),
+        getGrant: () async =>
+            ((await session.call('POST', '/v1/push/grant', body: const {}))
+                    as Map)['grant']
+                as String?,
         onWake: () async {
           await wake();
           if (health != SyncHealth.synced) throw StateError('$lastError');
