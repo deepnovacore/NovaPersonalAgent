@@ -43,9 +43,13 @@ class Store implements CredentialBinding {
   values: LocalCredentials = {}
   /** Ids this device has no place for. */
   refuse = new Set<string>()
+  unmanaged?: () => ReadonlySet<string>
+  /** Writing this id fails, after the ones before it were stored. */
+  failOn?: string | undefined
   async read(): Promise<LocalCredentials> { return structuredClone(this.values) }
   async write(values: Record<string, {kind: string, value: Obj} | null>): Promise<void> {
     for (const [id, v] of Object.entries(values)) {
+      if (id === this.failOn) throw Error('offline')
       if (this.refuse.has(id)) continue
       if (v === null) delete this.values[id]
       else this.values[id] = structuredClone(v)
@@ -134,6 +138,115 @@ test('a value this device has no place for stays in the log only and is never se
   assert.equal(b.credentials.entry(minimax)?.generation, 1)
   await a.round()
   assert.deepEqual(a.store.values[minimax]?.value.key, 'mm')
+})
+
+test('a device that joins holding a key the Space removed drops it; one added after that is sent', async () => {
+  const {a, b} = pair()
+  a.store.values[deepseek] = key('old')
+  await a.round()
+  delete a.store.values[deepseek]
+  await a.round()
+  b.store.values[deepseek] = key('old')
+  await b.round()
+  await b.round()
+  assert.equal(b.store.values[deepseek], undefined)
+  await a.round()
+  assert.equal(a.store.values[deepseek], undefined)
+
+  b.store.values[deepseek] = key('new')
+  await b.round()
+  await a.round()
+  assert.deepEqual(a.store.values[deepseek], key('new'))
+  assert.equal(a.credentials.entry(deepseek)?.generation, 3)
+})
+
+test('an id the device leaves to another sign-in is not removed by its absence', async () => {
+  const {a, b} = pair()
+  const github = 'connector.github', unmanaged = new Set<string>()
+  a.store.unmanaged = () => unmanaged
+  a.store.values[github] = {kind: 'connector', value: {token: 'gho'}}
+  await a.round()
+  await b.round()
+  delete a.store.values[github]
+  unmanaged.add(github)
+  await a.round()
+  await b.round()
+  assert.deepEqual(b.store.values[github], {kind: 'connector', value: {token: 'gho'}})
+  assert.equal(a.credentials.entry(github)?.deleted, undefined)
+})
+
+test('a failed adoption keeps the round\'s own changes for the next round', async () => {
+  const {a, b} = pair()
+  const openai = apiKeyId('https://api.openai.com/v1')
+  a.store.values[deepseek] = key('space')
+  await a.round()
+  // b knows the Space's entry but never held it, so its own key is adopted over.
+  b.store.refuse.add(deepseek)
+  await b.round()
+  b.store.refuse.clear()
+  b.store.values[deepseek] = key('mine')
+  b.store.values[openai] = {kind: 'api_key', value: {endpoint: 'https://api.openai.com/v1', key: 'sk-o'}}
+  const write = b.store.write.bind(b.store)
+  b.store.write = async () => { throw Error('offline') }
+  await assert.rejects(b.credentials.changes())
+  b.store.write = write
+  await b.round()
+  await a.round()
+  assert.deepEqual(a.store.values[openai]?.value.key, 'sk-o')
+  assert.deepEqual(b.store.values[deepseek], key('space'))
+})
+
+test('a write that fails halfway keeps what it stored as reconciled: a removal from elsewhere still lands', async () => {
+  const {a, b} = pair()
+  const openai = apiKeyId('https://api.openai.com/v1')
+  const o = (k: string) => ({kind: 'api_key', value: {endpoint: 'https://api.openai.com/v1', key: k}})
+  a.store.values[deepseek] = key('v1')
+  a.store.values[openai] = o('v1')
+  await a.round()
+  await b.round()
+  a.store.values[deepseek] = key('v2')
+  a.store.values[openai] = o('v2')
+  await a.round()
+  b.store.failOn = openai
+  let saves = 0
+  b.credentials.onLanded = () => { saves += 1 }
+  await assert.rejects(b.round())
+  assert.deepEqual(b.store.values[deepseek], key('v2'))
+  // Saved at once, so a restart before the retry keeps it.
+  assert.equal(saves, 1)
+  delete a.store.values[deepseek]
+  await a.round()
+  b.store.failOn = undefined
+  await b.round()
+  await a.round()
+  assert.equal(b.store.values[deepseek], undefined)
+  assert.equal(a.store.values[deepseek], undefined)
+  assert.deepEqual(b.store.values[openai], o('v2'))
+})
+
+test('taken up again after a spell unmanaged, an id takes the Space value', async () => {
+  const {a, b} = pair()
+  const github = 'connector.github', unmanaged = new Set<string>()
+  const gho = (t: string) => ({kind: 'connector', value: {token: t}})
+  a.store.unmanaged = () => unmanaged
+  b.store.values[github] = gho('one')
+  await b.round()
+  await a.round()
+  delete b.store.values[github]
+  await b.round()
+  await a.round()
+  assert.equal(a.store.values[github], undefined)
+  unmanaged.add(github)
+  await a.round()
+  b.store.values[github] = gho('two')
+  await b.round()
+  await a.round()
+  unmanaged.clear()
+  a.store.values[github] = gho('mine')
+  await a.round()
+  await b.round()
+  assert.deepEqual(a.store.values[github], gho('two'))
+  assert.deepEqual(b.store.values[github], gho('two'))
 })
 
 const account = chatGptId('user-1')

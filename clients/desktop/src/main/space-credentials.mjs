@@ -54,6 +54,9 @@ export function localCredentials({secrets = {}, githubAuth = 'token', chatgpt = 
   return out
 }
 
+/** Ids this desktop holds no value for by choice: their absence is not a removal (GitHub through `gh`). */
+export const unmanagedCredentials = ({githubAuth = 'token'} = {}) => githubAuth === 'token' ? [] : [connectorId('github')]
+
 /**
  * What values arriving from the log change here: `secrets` is a settings patch (an empty string clears a slot),
  * `upsert` ChatGPT accounts to store, `remove` ChatGPT subjects to drop. Values this desktop has no place for, or
@@ -95,7 +98,8 @@ export async function spaceCredentialsKey(file, codec) {
   if (!codec.available()) return null
   try {
     const key = Buffer.from(codec.decrypt(await readFile(file)), 'base64')
-    if (key.length === 32) return key.toString('base64')
+    // Damaged: never replaced, which would lose the engine file sealed with it.
+    return key.length === 32 ? key.toString('base64') : null
   } catch (error) {
     if (error.code !== 'ENOENT') return null
   }

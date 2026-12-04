@@ -17,6 +17,9 @@ export interface CredentialBinding {
   read(): Promise<LocalCredentials>
   /** null removes. Values this device has no place for are ignored. */
   write(values: Record<string, {kind: string, value: Obj} | null>): Promise<void>
+  /** Ids this device holds no value for right now by choice (the desktop's GitHub sign-in through `gh`): their
+   * absence is not a removal, and values arriving for them are not applied. */
+  unmanaged?(): ReadonlySet<string>
 }
 
 const hash16 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
@@ -48,11 +51,17 @@ export function validCredentialOp(op: Obj): boolean {
 export const credentialWins = (generation: number, current: CredentialEntry | undefined): boolean =>
   current === undefined || generation >= current.generation
 
+/** A baseline meaning "reconciled to no value": the Space's entry is a removal and this device holds none. */
+const ABSENT = ''
 interface CredentialsState {credentials: Record<string, CredentialEntry>, base: Record<string, string>}
 
 export class CredentialsModel implements LogModel {
   readonly #state: CredentialsState
   readonly #listeners = new Set<() => void>()
+  /** Baselines for what a failed write did store, kept over the rollback that follows. */
+  #landed: Record<string, string | null> | null = null
+  /** Set by the log's owner: save the engine file now, since a rollback kept baselines a restart must not lose. */
+  onLanded: (() => void) | null = null
 
   constructor(readonly binding: CredentialBinding, state?: Obj | null) {
     const saved = state as Partial<CredentialsState> | null | undefined
@@ -77,19 +86,33 @@ export class CredentialsModel implements LogModel {
   #unsent(local: LocalCredentials, id: string): boolean {
     const base = this.#state.base[id]
     if (base === undefined) return false
+    if (base === ABSENT) return id in local
     return !(id in local) || canonCredential(local[id]!.value) !== base
   }
 
   async changes(): Promise<Obj[]> {
-    const local = await this.binding.read(), ops: Obj[] = [], adopt: Record<string, {kind: string, value: Obj}> = {}
+    // Nothing is kept unless the adoptions below are written: a failure leaves the changes for the next round.
+    const saved = structuredClone(this.#state)
+    try { return await this.#changes() } catch (error) {
+      this.#state.credentials = saved.credentials
+      this.#state.base = saved.base
+      this.#keepLanded()
+      throw error
+    }
+  }
+
+  async #changes(): Promise<Obj[]> {
+    const local = await this.binding.read(), ops: Obj[] = [], adopt: Record<string, {kind: string, value: Obj} | null> = {}
     const credentials = this.#state.credentials, base = this.#state.base
+    const unmanaged = this.binding.unmanaged?.() ?? new Set<string>()
     for (const [id, {kind, value}] of Object.entries(local)) {
       if (credentialKind(id) !== kind || !object(value) || Buffer.byteLength(canonCredential(value)) > CREDENTIAL_VALUE_MAX) continue
       const now = canonCredential(value), entry = credentials[id]
       if (base[id] === now) continue
       // Never reconciled (a device that just joined): the Space's value wins over this device's own.
-      if (base[id] === undefined && entry && !entry.deleted) {
-        if (canonCredential(entry.value) === now) base[id] = now
+      if (base[id] === undefined && entry) {
+        if (entry.deleted) adopt[id] = null
+        else if (canonCredential(entry.value) === now) base[id] = now
         else adopt[id] = {kind, value: entry.value!}
         continue
       }
@@ -100,9 +123,15 @@ export class CredentialsModel implements LogModel {
     }
     for (const id of Object.keys(base)) {
       if (id in local) continue
-      delete base[id]
       const entry = credentials[id]
-      if (!entry || entry.deleted) continue
+      // Taken up again later, it is reconciled afresh: the Space's value wins.
+      if (unmanaged.has(id) || !entry) {
+        delete base[id]
+        continue
+      }
+      if (base[id] === ABSENT) continue
+      base[id] = ABSENT
+      if (entry.deleted) continue
       const generation = entry.generation + 1
       ops.push({type: 'credential.delete', credential: id, kind: entry.kind, generation})
       credentials[id] = {kind: entry.kind, generation, deleted: true}
@@ -114,23 +143,49 @@ export class CredentialsModel implements LogModel {
   /** Writes formal values to the device and records which it now holds. */
   async #write(out: Record<string, {kind: string, value: Obj} | null>): Promise<void> {
     if (Object.keys(out).length === 0) return
-    await this.binding.write(out)
-    const now = await this.binding.read()
-    for (const [id, value] of Object.entries(out)) {
-      if (value === null) {
-        if (!(id in now)) delete this.#state.base[id]
-      } else if (id in now && canonCredential(now[id]!.value) === canonCredential(value.value)) {
-        this.#state.base[id] = canonCredential(value.value)
-      }
+    try { await this.binding.write(out) } catch (error) {
+      // Part of it may be stored: those baselines must survive the rollback, or a stored Space value would read as
+      // this device's own change.
+      // Unreadable: nothing counts as stored, the previous baselines stand.
+      const now = await this.binding.read().catch(() => null)
+      this.#landed = now === null ? null : this.#stored(out, now)
+      throw error
     }
+    for (const [id, base] of Object.entries(this.#stored(out, await this.binding.read()))) {
+      if (base !== null) this.#state.base[id] = base
+    }
+  }
+
+  /** The baseline each written value now has on the device; null for one not stored. */
+  #stored(out: Record<string, {kind: string, value: Obj} | null>, now: LocalCredentials): Record<string, string | null> {
+    const stored: Record<string, string | null> = {}
+    for (const [id, value] of Object.entries(out)) {
+      stored[id] = value === null ? (id in now ? null : ABSENT)
+        : id in now && canonCredential(now[id]!.value) === canonCredential(value.value) ? canonCredential(value.value) : null
+    }
+    return stored
+  }
+
+  #keepLanded(): void {
+    let kept = false
+    for (const [id, base] of Object.entries(this.#landed ?? {})) {
+      if (base === null) continue
+      this.#state.base[id] = base
+      kept = true
+    }
+    this.#landed = null
+    if (kept) this.onLanded?.()
   }
 
   /** What the device should hold for a formal entry it has no unsent change for; undefined when it already does. */
   #wanted(local: LocalCredentials, id: string, entry: CredentialEntry): {kind: string, value: Obj} | null | undefined {
     if (this.#unsent(local, id)) return undefined
     if (entry.deleted) {
-      // A removal reaches only a value this device reconciled; one it brought itself is sent next round.
-      return id in local && this.#state.base[id] !== undefined ? null : undefined
+      // A removal reaches a value this device reconciled, and one it held before it ever reconciled (a device that
+      // just joined takes the Space's word); one added after the removal is sent next round.
+      if (id in local) return null
+      this.#state.base[id] = ABSENT
+      return undefined
     }
     if (id in local && canonCredential(local[id]!.value) === canonCredential(entry.value)) {
       this.#state.base[id] = canonCredential(entry.value)
@@ -145,6 +200,7 @@ export class CredentialsModel implements LogModel {
     try { changed = await change() } catch (error) {
       this.#state.credentials = saved.credentials
       this.#state.base = saved.base
+      this.#keepLanded()
       throw error
     }
     if (changed) for (const listener of this.#listeners) listener()
@@ -168,9 +224,11 @@ export class CredentialsModel implements LogModel {
 
   async #reconcile(ids: Iterable<string>): Promise<void> {
     const local = await this.binding.read(), out: Record<string, {kind: string, value: Obj} | null> = {}
+    const unmanaged = this.binding.unmanaged?.() ?? new Set<string>()
     for (const id of ids) {
       const entry = this.#state.credentials[id]
       if (!entry) continue
+      if (unmanaged.has(id)) continue
       const wanted = this.#wanted(local, id, entry)
       if (wanted !== undefined) out[id] = wanted
     }

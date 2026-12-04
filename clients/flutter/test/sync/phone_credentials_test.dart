@@ -47,8 +47,12 @@ void main() {
       }),
     });
     ChatGptAccounts.refreshGate = null;
+    ChatGptAccounts.afterRefresh = null;
   });
-  tearDown(() => ChatGptAccounts.refreshGate = null);
+  tearDown(() {
+    ChatGptAccounts.refreshGate = null;
+    ChatGptAccounts.afterRefresh = null;
+  });
 
   test(
     'pasted keys, the account and the GitHub token in log form; values from the log land here',
@@ -111,6 +115,79 @@ void main() {
       await binding.write({chatGptId('subject'): null});
       expect((await binding.read()).containsKey(chatGptId('subject')), isFalse);
       await expectLater(accounts.credentials(), throwsA(isA<AgentFailure>()));
+    },
+  );
+
+  test(
+    'the active account changing while the gate decides: decided again for the new one',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({
+        ChatGptAccounts.storageKey: jsonEncode({
+          'active': 'oaiapp_test',
+          'accounts': [
+            _account(),
+            {..._account(client: 'oaiapp_b'), 'subject': 'subject-b'},
+          ],
+        }),
+      });
+      final refreshed = <String>[];
+      var after = 0;
+      final accounts = ChatGptAccounts(
+        request: (uri, {form, bearer}) async {
+          refreshed.add(form!['client_id']!);
+          return {
+            'access_token': 'new-access',
+            'refresh_token': 'new-refresh',
+            'token_type': 'Bearer',
+            'expires_in': 3600,
+          };
+        },
+      );
+      ChatGptAccounts.afterRefresh = () => after++;
+      final asked = <String>[];
+      ChatGptAccounts.refreshGate = (subject) async {
+        asked.add(subject);
+        if (asked.length == 1) {
+          final data = await accounts.read();
+          data['active'] = 'oaiapp_b';
+          await const FlutterSecureStorage().write(
+            key: ChatGptAccounts.storageKey,
+            value: jsonEncode(data),
+          );
+        }
+        return 'refresh';
+      };
+      expect((await accounts.credentials())['client_id'], 'oaiapp_b');
+      expect(asked, ['subject', 'subject-b']);
+      expect(refreshed, ['oaiapp_b']);
+      expect(after, 1);
+    },
+  );
+
+  test(
+    'GitHub offline goes up so the value is applied again; a refused token does not',
+    () async {
+      var status = 0;
+      final github = GitHubConnector(
+        persistence: _Memory(),
+        http: (method, uri, {headers = const {}, json, form}) async =>
+            (status: status, body: {'login': 'octo'}, headers: null),
+      );
+      final binding = PhoneCredentialBinding(
+        keys: ProviderCredentials(),
+        github: github,
+      );
+      final value = {
+        connectorId('github'): (kind: 'connector', value: {'token': 'gho_x'}),
+      };
+      status = 502;
+      await expectLater(binding.write(value), throwsA(isA<ConnectorFailure>()));
+      status = 401;
+      await binding.write(value);
+      expect(github.syncedToken, isNull);
+      status = 200;
+      await binding.write(value);
+      expect(github.syncedToken, 'gho_x');
     },
   );
 

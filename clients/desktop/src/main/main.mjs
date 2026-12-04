@@ -3,7 +3,7 @@ import {installExperienceIpc} from './experience-ipc.mjs'
 import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
-import {chatGptId, localCredentials, planCredentialWrites, spaceCredentialsKey} from './space-credentials.mjs'
+import {chatGptId, localCredentials, planCredentialWrites, spaceCredentialsKey, unmanagedCredentials} from './space-credentials.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {createGitHubAuth} from './github-cli.mjs'
 import {isClearableSecret} from '../renderer/compatible-providers.mjs'
@@ -1216,6 +1216,11 @@ function createTray() {
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
 function decryptSecretsForSpawn(settings, codec, auth) {
+  const decrypted = decryptSavedSecrets(settings, codec)
+  return (auth ?? githubAuth).apply(settings, withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv))
+}
+/** The saved secret slots only, never the environment or a dotenv file. */
+function decryptSavedSecrets(settings, codec) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
@@ -1232,7 +1237,7 @@ function decryptSecretsForSpawn(settings, codec, auth) {
       decrypted[key] = plaintext
     }
   }
-  return (auth ?? githubAuth).apply(settings, withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv))
+  return decrypted
 }
 
 let chatGptAccounts, chatGptBroker
@@ -1240,19 +1245,22 @@ const chatGptFile = () => resolve(app.getPath('userData'), 'chatgpt-accounts.enc
 // 17 §5: the Space's credentials log runs in the runtime; main owns what it syncs (saved keys, ChatGPT accounts).
 const spaceCredentialsKeyFile = () => path.join(app.getPath('userData'), 'space-credentials.key')
 async function localSpaceCredentials() {
-  const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec))
+  // 17 §2: what this desktop saved, not keys it only finds in its shell environment.
+  const secrets = await accessCredentials(() => decryptSavedSecrets(currentSettings, secretCodec))
   const chatgpt = existsSync(chatGptFile()) ? (await getChatGptAccounts()).syncRecords() : []
   return localCredentials({secrets, githubAuth: currentSettings.githubAuth, chatgpt})
 }
-/** Tells the runtime this desktop's synced credentials; `ack` answers one of its writes. */
-async function pushSpaceCredentials(ack) {
+/** Tells the runtime this desktop's synced credentials; `answer` answers one of its writes ({ack} or {failed}). */
+async function pushSpaceCredentials(answer = {}) {
   const control = backendControl
   if (!control || !spaceCredentialsEnabled) return
-  try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), ...(ack ? {ack} : {})}) }
+  try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), unmanaged: unmanagedCredentials({githubAuth: currentSettings.githubAuth}), ...answer}) }
   catch { console.error('[desktop-diagnostic] space_credentials_push_failed') }
 }
 async function writeSpaceCredentials({id, values}) {
   try {
+    // Synced keys are only ever stored sealed: with the keychain gone, no answer, and the write is tried again.
+    if (!secretCodec.available()) throw Error('secure_storage_unavailable')
     const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
     const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
     const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
@@ -1262,16 +1270,20 @@ async function writeSpaceCredentials({id, values}) {
     }
     if (accounts && (plan.upsert.length > 0 || plan.remove.length > 0)) await accounts.applySynced(plan.upsert, plan.remove)
     sendToSettings('nova:settings:changed', settingsView())
-    await pushSpaceCredentials(id)
+    await pushSpaceCredentials({ack: id})
   } catch {
-    // No answer: the runtime's write times out and the log applies the same values again next round.
+    // Answered with what is stored now (part of it may be): the log applies the rest again next round.
     console.error('[desktop-diagnostic] space_credentials_write_failed')
+    await pushSpaceCredentials({failed: id})
   }
 }
 /** 17 §4: before a ChatGPT refresh, whether this desktop refreshes or another device already did. */
 async function claimSpaceCredentialRefresh(account) {
   const control = backendControl
-  if (!control || !spaceCredentialsEnabled || backendStatus.state !== 'connected') return 'refresh'
+  if (!spaceCredentialsEnabled) return 'refresh'
+  // The runtime decides (it knows whether this desktop is in a Space and with whom); while it is restarting a
+  // refresh here could race another device's with the same rotating token, so this one fails and is retried.
+  if (!control || backendStatus.state !== 'connected') throw Error('credential_refresh_unavailable')
   const reply = await control.request('space.credentials.claim', {credential: chatGptId(account.subject)}, {timeoutMs: 60_000})
   if (reply?.decision === 'refresh' || reply?.decision === 'updated') return reply.decision
   throw Error('credential_refresh_unavailable')
@@ -2586,7 +2598,7 @@ async function startSelectedCamera(camera, smokeChannel) {
     }
     const result = await applyDesktopSettings(payload, restart)
     // A key saved here goes to the Space's credentials log (17 §3.1).
-    if (result?.saved !== false && payload?.settingsPatch?.secrets) void pushSpaceCredentials()
+    if (result?.saved !== false && (payload?.settingsPatch?.secrets || payload?.settingsPatch?.githubAuth !== undefined)) void pushSpaceCredentials()
     return result
   })
   // Renderers ask on start and on focus, so a window that missed a pushed change catches up.

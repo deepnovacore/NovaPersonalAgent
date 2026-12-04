@@ -343,31 +343,39 @@ class ChatGptAccounts {
   /// fails the refresh. Set by the app while the Space's logs are attached.
   static Future<String> Function(String subject)? refreshGate;
 
+  /// Called after this device refreshed tokens while [refreshGate] is set, so
+  /// a device waiting for them gets them soon (17 §4).
+  static void Function()? afterRefresh;
+
   Future<Map<String, dynamic>> credentials({bool allowRefresh = true}) async {
     final gate = refreshGate;
-    final first = await _exclusive(
-      () =>
-          _credentials(allowRefresh, gate == null ? _Gate.refresh : _Gate.ask),
-    );
-    if (first case final Map<String, dynamic> account) return account;
-    final String decision;
-    try {
-      decision = await gate!(first as String);
-    } catch (_) {
-      throw const AgentFailure('chatgpt_refresh_failed');
+    var mode = gate == null ? _Gate.refresh : _Gate.ask;
+    String? decidedFor;
+    for (;;) {
+      final result = await _exclusive(
+        () => _credentials(allowRefresh, mode, decidedFor),
+      );
+      if (result case final Map<String, dynamic> account) return account;
+      // Asked first, or the active account changed while the gate decided
+      // for another one: decide for this one.
+      final subject = result as String;
+      try {
+        mode = await gate!(subject) == 'updated' ? _Gate.none : _Gate.refresh;
+      } catch (_) {
+        throw const AgentFailure('chatgpt_refresh_failed');
+      }
+      decidedFor = subject;
     }
-    return await _exclusive(
-          () => _credentials(
-            allowRefresh,
-            decision == 'updated' ? _Gate.none : _Gate.refresh,
-          ),
-        )
-        as Map<String, dynamic>;
   }
 
   /// The active account, refreshed when due; with [_Gate.ask] a due refresh
-  /// returns the account's subject instead, for [refreshGate].
-  Future<Object> _credentials(bool allowRefresh, _Gate gate) async {
+  /// returns the account's subject instead, for [refreshGate], as it does
+  /// when a decision was made for another account than [decidedFor].
+  Future<Object> _credentials(
+    bool allowRefresh,
+    _Gate gate, [
+    String? decidedFor,
+  ]) async {
     final data = await read();
     final accounts = data['accounts'] as List;
     final index = accounts.indexWhere((a) => a['client_id'] == data['active']);
@@ -385,6 +393,11 @@ class ChatGptAccounts {
         throw const AgentFailure('chatgpt_sign_in_required');
       }
       if (gate == _Gate.ask && account['subject'] is String) {
+        return account['subject'] as String;
+      }
+      if (decidedFor != null &&
+          account['subject'] != decidedFor &&
+          account['subject'] is String) {
         return account['subject'] as String;
       }
       // Another device refreshed, yet what arrived is due too.
@@ -411,6 +424,7 @@ class ChatGptAccounts {
         account = _tokens(tokens, account);
         accounts[index] = account;
         await _save(data);
+        if (decidedFor != null) afterRefresh?.call();
       } on AgentFailure catch (failure) {
         if (const [
           'invalid_grant',
@@ -465,7 +479,8 @@ class ChatGptAccounts {
         final next = {
           ...old,
           ...record,
-          'email': record['email'] ?? old['email'],
+          // Absent stays absent: what is read back is what arrived (17 §3.1).
+          'email': record['email'],
           'model': old['model'],
         }..removeWhere((_, v) => v == null);
         for (final key in ['refresh_token', 'id_token']) {

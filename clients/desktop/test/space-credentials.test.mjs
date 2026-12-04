@@ -4,7 +4,7 @@ import {mkdtemp, rm, readFile, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {ChatGptAccounts} from '../src/main/chatgpt-auth.mjs'
-import {API_KEY_SLOTS, apiKeyId, chatGptId, connectorId, localCredentials, planCredentialWrites, spaceCredentialsKey} from '../src/main/space-credentials.mjs'
+import {API_KEY_SLOTS, apiKeyId, chatGptId, connectorId, localCredentials, planCredentialWrites, spaceCredentialsKey, unmanagedCredentials} from '../src/main/space-credentials.mjs'
 
 // 17-credential-sync-spec.md §2 and §5 on the desktop's main process.
 
@@ -60,6 +60,14 @@ test('the sealing key is made once and kept sealed', async t => {
   // A damaged file is never replaced: the engine file sealed with it would be lost.
   await writeFile(file, 'garbage')
   assert.equal(await spaceCredentialsKey(file, {...codec, decrypt: () => { throw Error('bad') }}), null)
+  await writeFile(file, codec.encrypt(Buffer.alloc(8).toString('base64')))
+  assert.equal(await spaceCredentialsKey(file, codec), null)
+  assert.match(String(await readFile(file)), /^sealed:AAAA/u)
+})
+
+test('GitHub through gh is not this desktop\'s to share, and its absence is not a removal', () => {
+  assert.deepEqual(unmanagedCredentials({githubAuth: 'token'}), [])
+  assert.deepEqual(unmanagedCredentials({githubAuth: 'gh'}), [connectorId('github')])
 })
 
 const signedIn = (dir, extra = {}) => {
@@ -75,16 +83,31 @@ const expiring = {subject: 'user-1', clientId: 'c1', email: 'a@b.c', accessToken
 test('an account from the Space is stored by subject; a sign-out elsewhere drops its tokens', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'nova-space-cred-'))
   t.after(() => rm(dir, {recursive: true, force: true}))
-  let saved = 0
-  const {accounts} = signedIn(dir, {onSaved: () => { saved += 1 }})
+  let saved = 0, changed = 0
+  const {accounts} = signedIn(dir, {onSaved: () => { saved += 1 }, onAccountChanged: () => { changed += 1 }})
   await accounts.load()
   saved = 0
+  // Without an email, none is stored: what is read back is what arrived.
+  const {email: _, ...noEmail} = expiring
+  await accounts.applySynced([noEmail], [])
+  assert.equal(accounts.syncRecords()[0].email, undefined)
+  assert.equal(accounts.view().accounts[0].email, 'ChatGPT')
+  await accounts.applySynced([expiring], [])
+  assert.equal(accounts.syncRecords()[0].email, 'a@b.c')
+  // An email dropped elsewhere is dropped here too.
+  await accounts.applySynced([noEmail], [])
+  assert.equal(accounts.syncRecords()[0].email, undefined)
   await accounts.applySynced([expiring], [])
   await accounts.configure({active: 'c1'})
+  // Fresh tokens for the active account leave running requests alone.
+  changed = 0
+  await accounts.applySynced([{...expiring, accessToken: 'fresher'}], [])
+  assert.equal(changed, 0)
   // Another device signed the same person in with its own client: one account, the newer client, still active.
   await accounts.applySynced([{...expiring, clientId: 'c9', accessToken: 'other', expiresAt: Date.now() + 3600_000}], [])
   assert.deepEqual(accounts.syncRecords().map(a => [a.clientId, a.accessToken]), [['c9', 'other']])
   assert.equal(accounts.view().active, 'c9')
+  assert.equal(changed, 1)
   assert.equal(await accounts.accessToken(), 'other')
   await accounts.applySynced([], ['user-1'])
   assert.deepEqual(accounts.syncRecords(), [])

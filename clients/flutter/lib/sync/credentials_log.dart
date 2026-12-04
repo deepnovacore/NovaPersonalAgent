@@ -96,6 +96,14 @@ class CredentialsModel implements LogModel {
   late Map<String, String> _base;
   final _listeners = <void Function()>{};
 
+  /// Baselines for what a failed write did store, kept over the rollback
+  /// that follows.
+  Map<String, String?>? _landed;
+
+  /// Set by the log's owner: save the engine file now, since a rollback kept
+  /// baselines a restart must not lose.
+  void Function()? onLanded;
+
   @override
   Json get state => {'credentials': _credentials, 'base': _base};
 
@@ -118,15 +126,35 @@ class CredentialsModel implements LogModel {
   bool erases(Json op) =>
       op['type'] == 'credential.set' || op['type'] == 'credential.delete';
 
+  /// A baseline meaning "reconciled to no value": the Space's entry is a
+  /// removal and this device holds none.
+  static const _absent = '';
+
   bool _unsent(Map<String, LocalCredential> local, String id) {
     final base = _base[id];
     if (base == null) return false;
+    if (base == _absent) return local.containsKey(id);
     final mine = local[id];
     return mine == null || canonCredential(mine.value) != base;
   }
 
   @override
   Future<List<Json>> changes() async {
+    // Nothing is kept unless the adoptions are written: a failure leaves the
+    // changes for the next round.
+    final saved = _copy(state);
+    try {
+      return await _changes();
+    } catch (_) {
+      final restored = CredentialsModel(binding, state: saved);
+      _credentials = restored._credentials;
+      _base = restored._base;
+      _keepLanded();
+      rethrow;
+    }
+  }
+
+  Future<List<Json>> _changes() async {
     final local = await binding.read();
     final ops = <Json>[];
     final adopt = <String, LocalCredential?>{};
@@ -138,8 +166,10 @@ class CredentialsModel implements LogModel {
       final entry = _credentials[id];
       if (_base[id] == now) continue;
       // Never reconciled (a device that just joined): the Space's value wins.
-      if (_base[id] == null && entry != null && entry['deleted'] != true) {
-        if (canonCredential(entry['value']) == now) {
+      if (_base[id] == null && entry != null) {
+        if (entry['deleted'] == true) {
+          adopt[id] = null;
+        } else if (canonCredential(entry['value']) == now) {
           _base[id] = now;
         } else {
           adopt[id] = (kind: kind, value: _copy(entry['value']));
@@ -163,10 +193,14 @@ class CredentialsModel implements LogModel {
       _base[id] = now;
     }
     for (final id in _base.keys.toList()) {
-      if (local.containsKey(id)) continue;
-      _base.remove(id);
+      if (local.containsKey(id) || _base[id] == _absent) continue;
       final entry = _credentials[id];
-      if (entry == null || entry['deleted'] == true) continue;
+      if (entry == null) {
+        _base.remove(id);
+        continue;
+      }
+      _base[id] = _absent;
+      if (entry['deleted'] == true) continue;
       final generation = _generation(entry['generation']) + 1;
       ops.add({
         'type': 'credential.delete',
@@ -187,16 +221,52 @@ class CredentialsModel implements LogModel {
   /// Writes formal values to the device and records which it now holds.
   Future<void> _write(Map<String, LocalCredential?> out) async {
     if (out.isEmpty) return;
-    await binding.write(out);
-    final now = await binding.read();
-    for (final MapEntry(key: id, :value) in out.entries) {
-      if (value == null) {
-        if (!now.containsKey(id)) _base.remove(id);
-      } else if (now[id] != null &&
-          canonCredential(now[id]!.value) == canonCredential(value.value)) {
-        _base[id] = canonCredential(value.value);
+    try {
+      await binding.write(out);
+    } catch (_) {
+      // Part of it may be stored: those baselines must survive the rollback,
+      // or a stored Space value would read as this device's own change.
+      // Unreadable: nothing counts as stored, the previous baselines stand.
+      try {
+        _landed = _stored(out, await binding.read());
+      } catch (_) {
+        _landed = null;
       }
+      rethrow;
     }
+    for (final MapEntry(key: id, value: base) in _stored(
+      out,
+      await binding.read(),
+    ).entries) {
+      if (base != null) _base[id] = base;
+    }
+  }
+
+  /// The baseline each written value now has on the device; null for one
+  /// not stored.
+  Map<String, String?> _stored(
+    Map<String, LocalCredential?> out,
+    Map<String, LocalCredential> now,
+  ) => {
+    for (final MapEntry(key: id, :value) in out.entries)
+      id: value == null
+          ? (now.containsKey(id) ? null : _absent)
+          : now[id] != null &&
+                canonCredential(now[id]!.value) == canonCredential(value.value)
+          ? canonCredential(value.value)
+          : null,
+  };
+
+  void _keepLanded() {
+    var kept = false;
+    for (final MapEntry(key: id, value: base)
+        in (_landed ?? const <String, String?>{}).entries) {
+      if (base == null) continue;
+      _base[id] = base;
+      kept = true;
+    }
+    _landed = null;
+    if (kept) onLanded?.call();
   }
 
   /// What the device should hold for a formal entry it has no unsent change
@@ -208,9 +278,12 @@ class CredentialsModel implements LogModel {
   ) {
     if (_unsent(local, id)) return (false, null);
     if (entry['deleted'] == true) {
-      // A removal reaches only a value this device reconciled; one it brought
-      // itself is sent next round.
-      return (local.containsKey(id) && _base.containsKey(id), null);
+      // A removal reaches a value this device reconciled, and one it held
+      // before it ever reconciled (a device that just joined takes the
+      // Space's word); one added after the removal is sent next round.
+      if (local.containsKey(id)) return (true, null);
+      _base[id] = _absent;
+      return (false, null);
     }
     final mine = local[id];
     if (mine != null &&
@@ -233,6 +306,7 @@ class CredentialsModel implements LogModel {
       final restored = CredentialsModel(binding, state: saved);
       _credentials = restored._credentials;
       _base = restored._base;
+      _keepLanded();
       rethrow;
     }
     if (changed) {

@@ -287,6 +287,9 @@ export class SpaceLogs {
       // 17 §5: sealed, since it holds the values themselves.
       credentials: this.options.credentials ? open('credentials', 'credentials-sync.json', state => new CredentialsModel(this.options.credentials!.binding, state), this.options.credentials.key) : null,
     }
+    const credentials = this.#logs.credentials
+    // 17 §3.1: baselines kept over a failed round's rollback are saved once that round has ended.
+    if (credentials) (credentials.model as CredentialsModel).onLanded = () => { if (this.#logs?.credentials === credentials) void credentials.persist() }
     const work = this.#logs.work
     // A model kept from before a rebind must not overwrite the current log's file.
     ;(work.model as WorkModel).onWrite = () => {

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/provider_credentials.dart';
+import '../connectors/account_connector.dart';
 import '../connectors/github/github_connector.dart';
 import '../ledger/replay.dart' show Json;
 import 'credentials_log.dart';
@@ -165,9 +166,17 @@ class PhoneCredentialBinding implements CredentialBinding {
           } else if (_isToken(value.value['token'])) {
             await github!.adopt(value.value['token'] as String);
           }
-        } catch (e) {
-          // Offline or refused: not held, so tried again with the next value.
-          debugPrint('credentials: GitHub token not stored ($e)');
+        } on ConnectorFailure catch (e) {
+          // Refused by GitHub: not held. Offline or rate limited goes up, so
+          // the round fails and the value is applied again next round.
+          if (!const [
+            'unauthorized',
+            'forbidden',
+            'invalid_response',
+          ].contains(e.code)) {
+            rethrow;
+          }
+          debugPrint('credentials: GitHub token not stored (${e.code})');
         }
       }
     }

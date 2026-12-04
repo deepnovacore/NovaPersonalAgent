@@ -59,14 +59,15 @@ export class ChatGptAccounts {
   async applySynced(upsert,remove){
     await this.load()
     this.#applying=true
+    const activeBefore=this.#activeKey()
     try{
       for(const record of upsert){
         const existing=this.#state.accounts.find(a=>a.subject===record.subject)
-        const next={clientId:record.clientId,subject:record.subject,email:record.email??existing?.email??'ChatGPT',accessToken:record.accessToken,
+        const next={clientId:record.clientId,subject:record.subject,...(record.email!==undefined?{email:record.email}:{}),accessToken:record.accessToken,
           ...(record.refreshToken?{refreshToken:record.refreshToken}:{}),...(record.idToken?{idToken:record.idToken}:{}),scopes:record.scopes??[],expiresAt:record.expiresAt}
         if(existing){
           if(this.#state.active===existing.clientId)this.#state.active=next.clientId
-          for(const key of ['accessToken','refreshToken','idToken'])delete existing[key]
+          for(const key of ['accessToken','refreshToken','idToken','email'])delete existing[key]
           Object.assign(existing,next)
         }else this.#state.accounts.push(next)
         const kept=existing??next
@@ -80,10 +81,16 @@ export class ChatGptAccounts {
       }
       await this.#save()
     }finally{this.#applying=false}
-    this.onAccountChanged()
+    // Fresh tokens for the same account (another device refreshed) leave requests running; a change of account or
+    // a sign-out elsewhere stops them.
+    if(this.#activeKey()!==activeBefore)this.onAccountChanged()
+  }
+  #activeKey(){
+    const account=this.#state?.accounts.find(a=>a.clientId===this.#state.active)
+    return account?.accessToken?`${account.clientId}|${account.subject}`:null
   }
   view() {
-    return {active:this.#state?.active??null,accounts:(this.#state?.accounts??[]).map(a=>({id:a.clientId,email:a.email,connected:!!a.accessToken,planEnabled:a.scopes?.includes('chatgpt.tokens.use.direct')===true})),
+    return {active:this.#state?.active??null,accounts:(this.#state?.accounts??[]).map(a=>({id:a.clientId,email:a.email??'ChatGPT',connected:!!a.accessToken,planEnabled:a.scopes?.includes('chatgpt.tokens.use.direct')===true})),
       useModels:this.#state?.useModels===true,useCodex:this.#state?.useCodex===true,model:this.#state?.model??'',pending:!!this.#pending}
   }
   async #json(url,options={}) {

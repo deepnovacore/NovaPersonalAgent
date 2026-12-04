@@ -33,6 +33,8 @@ class _None implements CredentialBinding {
 class _Store implements CredentialBinding {
   final values = <String, LocalCredential>{};
   final refuse = <String>{};
+  var failWrites = false;
+  String? failOn;
   @override
   Future<Map<String, LocalCredential>> read() async => {
     for (final e in values.entries)
@@ -40,7 +42,9 @@ class _Store implements CredentialBinding {
   };
   @override
   Future<void> write(Map<String, LocalCredential?> changes) async {
+    if (failWrites) throw StateError('offline');
     for (final MapEntry(key: id, :value) in changes.entries) {
+      if (id == failOn) throw StateError('offline');
       if (refuse.contains(id)) continue;
       if (value == null) {
         values.remove(id);
@@ -228,6 +232,88 @@ void main() {
       expect(b.store.values[notion], isNull);
       await a.round();
       expect(a.store.values[notion]?.value['token'], 't');
+    },
+  );
+
+  test(
+    'a device that joins holding a key the Space removed drops it; one added after that is sent',
+    () async {
+      final (a, b, _) = _pair();
+      a.store.values[_deepseek] = _key('old');
+      await a.round();
+      a.store.values.remove(_deepseek);
+      await a.round();
+      b.store.values[_deepseek] = _key('old');
+      await b.round();
+      await b.round();
+      expect(b.store.values[_deepseek], isNull);
+      await a.round();
+      expect(a.store.values[_deepseek], isNull);
+
+      b.store.values[_deepseek] = _key('new');
+      await b.round();
+      await a.round();
+      expect(_local(a.store.values[_deepseek]), _local(_key('new')));
+      expect(a.credentials.entry(_deepseek)?['generation'], 3);
+    },
+  );
+
+  test(
+    "a failed adoption keeps the round's own changes for the next round",
+    () async {
+      final (a, b, _) = _pair();
+      final openai = apiKeyId('https://api.openai.com/v1');
+      a.store.values[_deepseek] = _key('space');
+      await a.round();
+      b.store.refuse.add(_deepseek);
+      await b.round();
+      b.store.refuse.clear();
+      b.store.values[_deepseek] = _key('mine');
+      b.store.values[openai] = (
+        kind: 'api_key',
+        value: {'endpoint': 'https://api.openai.com/v1', 'key': 'sk-o'},
+      );
+      b.store.failWrites = true;
+      await expectLater(b.credentials.changes(), throwsA(isA<StateError>()));
+      b.store.failWrites = false;
+      await b.round();
+      await a.round();
+      expect(a.store.values[openai]?.value['key'], 'sk-o');
+      expect(_local(b.store.values[_deepseek]), _local(_key('space')));
+    },
+  );
+
+  test(
+    'a write that fails halfway keeps what it stored as reconciled: a removal from elsewhere still lands',
+    () async {
+      final (a, b, _) = _pair();
+      final openai = apiKeyId('https://api.openai.com/v1');
+      LocalCredential o(String k) => (
+        kind: 'api_key',
+        value: {'endpoint': 'https://api.openai.com/v1', 'key': k},
+      );
+      a.store.values[_deepseek] = _key('v1');
+      a.store.values[openai] = o('v1');
+      await a.round();
+      await b.round();
+      a.store.values[_deepseek] = _key('v2');
+      a.store.values[openai] = o('v2');
+      await a.round();
+      b.store.failOn = openai;
+      var saves = 0;
+      b.credentials.onLanded = () => saves++;
+      await expectLater(b.round(), throwsA(isA<StateError>()));
+      // Saved at once, so a restart before the retry keeps it.
+      expect(saves, 1);
+      expect(_local(b.store.values[_deepseek]), _local(_key('v2')));
+      a.store.values.remove(_deepseek);
+      await a.round();
+      b.store.failOn = null;
+      await b.round();
+      await a.round();
+      expect(b.store.values[_deepseek], isNull);
+      expect(a.store.values[_deepseek], isNull);
+      expect(_local(b.store.values[openai]), _local(o('v2')));
     },
   );
 

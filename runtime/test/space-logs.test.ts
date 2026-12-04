@@ -178,6 +178,16 @@ test('a settings value this desktop cannot hold stays out, and the rest applies'
   }
 })
 
+test('17: a write main could not finish is answered with what it stored, and fails', async () => {
+  const id = apiKeyId('https://api.deepseek.com'), stored = {[id]: {kind: 'api_key', value: {endpoint: 'https://api.deepseek.com', key: 'sk-1'}}}
+  const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(randomBytes(32), message => {
+    queueMicrotask(() => bridge.receive({values: stored, failed: (message as {id: string}).id}))
+  })
+  bridge.receive({values: {}})
+  await assert.rejects(bridge.binding.write({[id]: stored[id]!, 'chatgpt.x': null}), /credentials_write_failed/u)
+  assert.deepEqual(await bridge.binding.read(), stored)
+})
+
 test('17: credentials ride the rounds once the binding is ready, and their engine file is sealed', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}

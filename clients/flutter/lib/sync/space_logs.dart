@@ -240,24 +240,31 @@ class SpaceLogs {
       });
     }
 
+    final model = CredentialsModel(binding, state: saved?['model'] as Json?);
     final log = OpLog.open(
       name: 'credentials',
       space: sync.hubSpace,
-      model: CredentialsModel(binding, state: saved?['model'] as Json?),
+      model: model,
       options: sync.logOptions(save),
       file: saved,
     );
+    // 17 §3.1: baselines kept over a failed round's rollback are saved once
+    // that round has ended.
+    model.onLanded = () => unawaited(log.persist());
     logs.add(log);
     sync.logs.add(log);
     final listening = changes?.listen((_) => sync.nudge());
     ChatGptAccounts.refreshGate = (subject) async =>
         (await refresher.decide(chatGptId(subject))).name;
+    // A round after any current one: a device waiting for these tokens.
+    ChatGptAccounts.afterRefresh = sync.roundNow;
     _detachCredentials = () {
       closed = true;
       unawaited(listening?.cancel());
       sync.logs.remove(log);
       logs.remove(log);
       ChatGptAccounts.refreshGate = null;
+      ChatGptAccounts.afterRefresh = null;
     };
     sync.nudge();
   }

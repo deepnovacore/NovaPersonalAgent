@@ -25,8 +25,9 @@ function localValues(v: unknown): LocalCredentials | null {
 
 export class DesktopCredentialBridge implements SpaceCredentials {
   #local: LocalCredentials | null = null
+  #unmanaged: ReadonlySet<string> = new Set()
   readonly #listeners = new Set<() => void>()
-  readonly #acks = new Map<string, () => void>()
+  readonly #acks = new Map<string, (failed: boolean) => void>()
 
   constructor(readonly key: Buffer, private readonly post: (message: unknown) => void) {}
 
@@ -40,12 +41,15 @@ export class DesktopCredentialBridge implements SpaceCredentials {
         reject(Error('credentials_write_timeout'))
       }, WRITE_TIMEOUT_MS)
       timer.unref()
-      this.#acks.set(id, () => {
+      this.#acks.set(id, failed => {
         clearTimeout(timer)
-        resolve()
+        // Failed partway: the values just received say what was stored.
+        if (failed) reject(Error('credentials_write_failed'))
+        else resolve()
       })
       this.post({type: 'nova.space.credentials.write', id, values})
     }),
+    unmanaged: (): ReadonlySet<string> => this.#unmanaged,
   }
 
   ready(): boolean { return this.#local !== null }
@@ -55,16 +59,18 @@ export class DesktopCredentialBridge implements SpaceCredentials {
     return () => this.#listeners.delete(listener)
   }
 
-  /** `space.credentials.local {values, ack?}` from main. */
+  /** `space.credentials.local {values, unmanaged?, ack? | failed?}` from main: `failed` answers a write that did not complete. */
   receive(params: unknown): {ok: true} {
     const p = object(params) ? params : {}
     const values = localValues(p.values)
     if (values === null) throw Error('invalid_credentials')
     this.#local = values
-    const ack = typeof p.ack === 'string' ? this.#acks.get(p.ack) : undefined
+    this.#unmanaged = new Set(Array.isArray(p.unmanaged) ? p.unmanaged.filter((id): id is string => credentialKind(id) !== null) : [])
+    const answered = typeof p.ack === 'string' ? p.ack : typeof p.failed === 'string' ? p.failed : undefined
+    const ack = answered !== undefined ? this.#acks.get(answered) : undefined
     if (ack) {
-      this.#acks.delete(p.ack as string)
-      ack()
+      this.#acks.delete(answered!)
+      ack(answered === p.failed)
     } else {
       // A change of main's own (a key saved, a token refreshed): the next round sends it.
       for (const listener of this.#listeners) listener()
