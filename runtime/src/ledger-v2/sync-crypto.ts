@@ -1,4 +1,4 @@
-import {createCipheriv, createDecipheriv, createECDH, createHash, createPrivateKey, createPublicKey, hkdfSync, randomBytes, sign, verify, type KeyObject} from 'node:crypto'
+import {createCipheriv, createDecipheriv, createECDH, createHash, createPrivateKey, createPublicKey, hkdfSync, randomBytes, sign, timingSafeEqual, verify, type KeyObject} from 'node:crypto'
 
 // Synchronous crypto of the unified Space (11 §1, 12 §1): record sealing, detached signatures the relay verifies,
 // content-key delivery JWEs and the recovery code's keys. Byte-compatible with clients/flutter/lib/sync/sync_crypto.dart
@@ -203,6 +203,49 @@ function concatKdf(z: Buffer): Buffer {
 
 const KW_IV = Buffer.from('a6a6a6a6a6a6a6a6', 'hex')
 
+// RFC 3394 AES key wrap over single-block AES-256-ECB. Node's 'id-aes256-wrap' cipher is OpenSSL-only: Electron's
+// BoringSSL does not have it ("Unknown cipher"), and Web Crypto's AES-KW is async while the member chain is not.
+const aesBlock = (kek: Buffer, block: Buffer, decrypt: boolean): Buffer => {
+  const c = decrypt ? createDecipheriv('aes-256-ecb', kek, null) : createCipheriv('aes-256-ecb', kek, null)
+  c.setAutoPadding(false)
+  return Buffer.concat([c.update(block), c.final()])
+}
+
+/** RFC 3394 §2.2.1 wrap; `key` is a multiple of 8 bytes, at least 16. */
+export function aesKeyWrap(kek: Buffer, key: Buffer): Buffer {
+  if (key.length < 16 || key.length % 8 !== 0) throw new Error('aes_kw_length')
+  const n = key.length / 8
+  let a: Buffer = Buffer.from(KW_IV)
+  const r = Array.from({length: n}, (_, i) => key.subarray(i * 8, i * 8 + 8))
+  for (let j = 0; j <= 5; j++) {
+    for (let i = 0; i < n; i++) {
+      const b = aesBlock(kek, Buffer.concat([a, r[i]!]), false)
+      a = b.subarray(0, 8)
+      a.writeBigUInt64BE(a.readBigUInt64BE() ^ BigInt(n * j + i + 1))
+      r[i] = b.subarray(8)
+    }
+  }
+  return Buffer.concat([a, ...r])
+}
+
+/** RFC 3394 §2.2.2 unwrap; throws when the integrity check fails. */
+export function aesKeyUnwrap(kek: Buffer, wrapped: Buffer): Buffer {
+  if (wrapped.length < 24 || wrapped.length % 8 !== 0) throw new Error('aes_kw_length')
+  const n = wrapped.length / 8 - 1
+  let a: Buffer = Buffer.from(wrapped.subarray(0, 8))
+  const r = Array.from({length: n}, (_, i) => wrapped.subarray(8 + i * 8, 16 + i * 8))
+  for (let j = 5; j >= 0; j--) {
+    for (let i = n - 1; i >= 0; i--) {
+      a.writeBigUInt64BE(a.readBigUInt64BE() ^ BigInt(n * j + i + 1))
+      const b = aesBlock(kek, Buffer.concat([a, r[i]!]), true)
+      a = b.subarray(0, 8)
+      r[i] = b.subarray(8)
+    }
+  }
+  if (!timingSafeEqual(a, KW_IV)) throw new Error('aes_kw_integrity')
+  return Buffer.concat(r)
+}
+
 function agree(privateD: string, x: string, y: string): Buffer {
   const ecdh = createECDH('prime256v1')
   ecdh.setPrivateKey(unb64u(privateD))
@@ -213,8 +256,7 @@ export function wrapForRecipient(payload: JsonRecord, recipientEncryptionPublic:
   const ephemeral = KeyPairs.generate()
   const z = agree(ephemeral.encryption.d!, recipientEncryptionPublic.x!, recipientEncryptionPublic.y!)
   const cek = randomBytes(32)
-  const wrap = createCipheriv('id-aes256-wrap', concatKdf(z), KW_IV)
-  const encryptedKey = Buffer.concat([wrap.update(cek), wrap.final()])
+  const encryptedKey = aesKeyWrap(concatKdf(z), cek)
   const protectedHeader = b64u(Buffer.from(JSON.stringify({alg: 'ECDH-ES+A256KW', enc: 'A256GCM', epk: ephemeral.encryptionPublic})))
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', cek, iv)
@@ -232,8 +274,7 @@ export function unwrapForMe(jwe: string, encryptionPrivate: Jwk): JsonRecord | n
     if (head.alg !== 'ECDH-ES+A256KW' || head.enc !== 'A256GCM') return null
     if (typeof head.epk?.x !== 'string' || typeof head.epk.y !== 'string') return null
     const z = agree(encryptionPrivate.d!, head.epk.x, head.epk.y)
-    const unwrap = createDecipheriv('id-aes256-wrap', concatKdf(z), KW_IV)
-    const cek = Buffer.concat([unwrap.update(unb64u(parts[1]!)), unwrap.final()])
+    const cek = aesKeyUnwrap(concatKdf(z), unb64u(parts[1]!))
     const decipher = createDecipheriv('aes-256-gcm', cek, unb64u(parts[2]!))
     decipher.setAAD(Buffer.from(parts[0]!, 'ascii'))
     decipher.setAuthTag(unb64u(parts[4]!))

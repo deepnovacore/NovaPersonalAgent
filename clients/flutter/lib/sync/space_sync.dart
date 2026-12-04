@@ -264,8 +264,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       if (raw != null) hubSpace = (jsonDecode(raw) as Map)['space'] as String?;
     } catch (_) {}
     await store.write(_key(localSpace), null);
-    if (hubSpace != null)
+    if (hubSpace != null) {
       await store.write(credentialsStorageKey(hubSpace), null);
+    }
     await SpacePush.forget(localSpace, store);
     if (directory == null) return;
     for (final name in [

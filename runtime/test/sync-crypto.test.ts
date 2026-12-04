@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {b64u, KeyPairs, openRecord, parseRecoveryCode, formatRecoveryCode, newRecoveryCode, recoveryKeys, sealRecord, signDetached, unwrapForMe, verifyCompact, verifyDetached, wrapForRecipient} from '../src/ledger-v2/sync-crypto.js'
+import {createCipheriv, getCiphers, randomBytes} from 'node:crypto'
+import {aesKeyUnwrap, aesKeyWrap, b64u, KeyPairs, openRecord, parseRecoveryCode, formatRecoveryCode, newRecoveryCode, recoveryKeys, sealRecord, signDetached, unwrapForMe, verifyCompact, verifyDetached, wrapForRecipient} from '../src/ledger-v2/sync-crypto.js'
 import {joinCode} from '../src/ledger-v2/space-sync.js'
 
 // Byte compatibility with clients/flutter/lib/sync/sync_crypto.dart. Every expected value below was produced by the
@@ -45,4 +46,33 @@ test('round trips and recovery code parsing', () => {
   const code = newRecoveryCode()
   assert.equal(parseRecoveryCode(formatRecoveryCode(code).toLowerCase()), code)
   assert.equal(parseRecoveryCode('ABCD-1234'), null)
+})
+
+// RFC 3394 §4.3, §4.5, §4.6 (256-bit KEK). The wrap runs on AES-256-ECB because Electron's BoringSSL has no
+// 'id-aes256-wrap'; the desktop-electron-crypto test runs these paths in the Electron binary itself.
+test('AES key wrap matches the RFC 3394 vectors and refuses tampered input', () => {
+  const kek = Buffer.from('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', 'hex')
+  const vectors: [string, string][] = [
+    ['00112233445566778899aabbccddeeff', '64e8c3f9ce0f5ba263e9777905818a2a93c8191e7d6e8ae7'],
+    ['00112233445566778899aabbccddeeff0001020304050607', 'a8f9bc1612c68b3ff6e6f4fbe30e71e4769c8b80a32cb8958cd5d17d6b254da1'],
+    ['00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f', '28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21'],
+  ]
+  for (const [key, wrapped] of vectors) {
+    assert.equal(aesKeyWrap(kek, Buffer.from(key, 'hex')).toString('hex'), wrapped)
+    assert.equal(aesKeyUnwrap(kek, Buffer.from(wrapped, 'hex')).toString('hex'), key)
+    const bad = Buffer.from(wrapped, 'hex')
+    bad[bad.length - 1]! ^= 1
+    assert.throws(() => aesKeyUnwrap(kek, bad), /aes_kw_integrity/u)
+  }
+  assert.throws(() => aesKeyWrap(kek, Buffer.alloc(12)), /aes_kw_length/u)
+})
+
+test('AES key wrap is byte-identical to OpenSSL id-aes256-wrap where the platform has it', {skip: !getCiphers().includes('id-aes256-wrap')}, () => {
+  for (let i = 0; i < 200; i++) {
+    const kek = randomBytes(32), key = randomBytes(16 + 8 * (i % 5))
+    const w = createCipheriv('id-aes256-wrap', kek, Buffer.from('a6a6a6a6a6a6a6a6', 'hex'))
+    const native = Buffer.concat([w.update(key), w.final()])
+    assert.deepEqual(aesKeyWrap(kek, key), native)
+    assert.deepEqual(aesKeyUnwrap(kek, native), key)
+  }
 })
