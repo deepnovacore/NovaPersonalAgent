@@ -1,0 +1,905 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../ledger/ledger.dart';
+import '../ledger/replay.dart' show isValidOp;
+import '../ledger/sync.dart';
+import '../space/push_client.dart';
+import 'background_owner.dart';
+import 'device_calls.dart';
+import 'device_identity.dart';
+import 'hub_client.dart';
+import 'live_channel.dart';
+import 'member_chain.dart';
+import 'op_log.dart';
+import 'sync_crypto.dart';
+
+// One Space's link to its hub (11, 12): the device's keys, the member chain,
+// the content keys, and the sync rounds of its logs. Holds no ledger state of
+// its own: the ledger file is the engine's.
+
+/// The hub a new Space uses unless the user enters another: deployment
+/// configuration, empty in public source.
+const configuredHub = String.fromEnvironment('NOVA_HUB_URL');
+
+/// Where a binding is kept: the device keychain, this device only.
+abstract interface class BindingStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String? value);
+}
+
+class KeychainBindingStore implements BindingStore {
+  const KeychainBindingStore();
+  static const _storage = FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.unlocked_this_device,
+    ),
+  );
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+  @override
+  Future<void> write(String key, String? value) => value == null
+      ? _storage.delete(key: key)
+      : _storage.write(key: key, value: value);
+}
+
+/// What a QR code carries for a new device (12 §1.3).
+class JoinInvitation {
+  const JoinInvitation({
+    required this.hub,
+    required this.space,
+    required this.id,
+    required this.secret,
+  });
+  final String hub, space, id, secret;
+
+  String encode() => jsonEncode({
+    'v': 1,
+    'hub': hub,
+    'space': space,
+    'id': id,
+    'secret': secret,
+  });
+
+  static JoinInvitation? decode(String text) {
+    try {
+      final v = jsonDecode(text);
+      if (v is! Map || v['v'] != 1) return null;
+      return JoinInvitation(
+        hub: v['hub'] as String,
+        space: v['space'] as String,
+        id: v['id'] as String,
+        secret: v['secret'] as String,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// 12 §1.3: both ends compute six digits from the invitation secret and the
+/// new device's public keys; the hub never compares them.
+String joinCode(String secret, Json signingPublic, Json encryptionPublic) {
+  final digest = sha256b64u(
+    utf8.encode(
+      '$secret|${signingPublic['x']}|${encryptionPublic['x']}|${encryptionPublic['y']}',
+    ),
+  );
+  final n = unb64u(digest).take(4).fold<int>(0, (a, b) => (a << 8) | b);
+  return (n % 1000000).toString().padLeft(6, '0');
+}
+
+class _FileCounters implements CounterStore {
+  _FileCounters(this.file);
+  final File file;
+  @override
+  ({int n, int t})? read() {
+    try {
+      if (!file.existsSync()) return null;
+      final v = jsonDecode(file.readAsStringSync()) as Map;
+      return (n: v['n'] as int, t: v['t'] as int);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void write(({int n, int t}) value) {
+    file.parent.createSync(recursive: true);
+    final temporary = File('${file.path}.writing');
+    temporary.writeAsStringSync(
+      jsonEncode({'n': value.n, 't': value.t}),
+      flush: true,
+    );
+    temporary.renameSync(file.path);
+  }
+}
+
+enum SyncHealth { local, syncing, synced, offline, failed }
+
+class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
+  SpaceSync._({
+    required this.localSpace,
+    required this.store,
+    required this.directory,
+    required this.hubUrl,
+    required this.hubSpace,
+    required this.device,
+    required this.keys,
+    required MemberChain chain,
+    required Map<int, Uint8List> contentKeys,
+    HttpClient? http,
+  }) : client = HubClient(Uri.parse(hubUrl), http: http),
+       identity = DeviceSyncIdentity(
+         device: device,
+         keys: keys,
+         chain: chain,
+         contentKeys: contentKeys,
+       );
+
+  final String localSpace;
+  final BindingStore store;
+  final Directory directory;
+  final String hubUrl;
+  @override
+  final String hubSpace;
+  @override
+  final String device;
+  final KeyPairs keys;
+  final HubClient client;
+  final DeviceSyncIdentity identity;
+  late final session = HubSession(
+    client,
+    space: hubSpace,
+    device: device,
+    keys: keys,
+    kind: Platform.isIOS || Platform.isAndroid ? 'phone' : 'desktop',
+  );
+
+  MemberChain get chain => identity.chain;
+  SyncHealth health = SyncHealth.synced;
+  String? lastError;
+  DateTime? lastSynced;
+
+  static String _key(String localSpace) => 'nova.sync.binding.$localSpace';
+
+  // ---- persistence ----
+
+  Json _binding() => {
+    'v': 1,
+    'hub': hubUrl,
+    'space': hubSpace,
+    'device': device,
+    'keys': {'signing': keys.signing, 'encryption': keys.encryption},
+    'content_keys': {
+      for (final e in identity.contentKeys.entries) '${e.key}': b64u(e.value),
+    },
+    'chain': chain.records,
+  };
+
+  Future<void> _persist() async {
+    await store.write(_key(localSpace), jsonEncode(_binding()));
+    await _rewriteOwners();
+  }
+
+  /// After the members changed, before the next election: a sole member
+  /// keeps everything, anyone else keeps only an election's result. Never
+  /// fails the caller; a missing file errs on the side of a local Space.
+  Future<void> _rewriteOwners() async {
+    try {
+      await _writeOwners({
+        for (final w in BackgroundWork.values)
+          w.name: chain.members.length <= 1 || (_decidedAt != null && owns(w)),
+      });
+    } catch (_) {}
+  }
+
+  /// How many devices share [localSpace], from the stored member chain;
+  /// null for a local-only Space (Board C ④).
+  static Future<int?> memberCount(String localSpace, BindingStore store) async {
+    final raw = await store.read(_key(localSpace));
+    if (raw == null) return null;
+    try {
+      final chain = (jsonDecode(raw) as Map<String, dynamic>)['chain'] as List;
+      return MemberChain.replay(chain.cast<String>()).members.length;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The binding of [localSpace], or null for a local-only Space.
+  static Future<SpaceSync?> load(
+    String localSpace, {
+    required BindingStore store,
+    required Directory directory,
+    HttpClient? http,
+  }) async {
+    final raw = await store.read(_key(localSpace));
+    if (raw == null) return null;
+    final v = jsonDecode(raw) as Map<String, dynamic>;
+    final k = v['keys'] as Map;
+    return SpaceSync._(
+      localSpace: localSpace,
+      store: store,
+      directory: directory,
+      hubUrl: v['hub'] as String,
+      hubSpace: v['space'] as String,
+      device: v['device'] as String,
+      keys: KeyPairs(
+        signing: Map<String, dynamic>.from(k['signing'] as Map),
+        encryption: Map<String, dynamic>.from(k['encryption'] as Map),
+      ),
+      chain: MemberChain.replay((v['chain'] as List).cast<String>()),
+      contentKeys: {
+        for (final e in (v['content_keys'] as Map).entries)
+          int.parse(e.key as String): unb64u(e.value as String),
+      },
+      http: http,
+    );
+  }
+
+  /// Forgets the binding (sync turned off, or this device removed).
+  /// Forgets the binding; with [directory], also the owner decision, so the
+  /// Space is plain local again for the headless engine.
+  static Future<void> unbind(
+    String localSpace,
+    BindingStore store, {
+    Directory? directory,
+  }) async {
+    await store.write(_key(localSpace), null);
+    await SpacePush.forget(localSpace, store);
+    if (directory != null) {
+      final file = File('${directory.path}/sync-owner.json');
+      if (file.existsSync()) await file.delete();
+    }
+  }
+
+  // ---- LedgerSyncSetup ----
+
+  @override
+  SyncOptions options(void Function(Json file) save) => SyncOptions(
+    identity: identity,
+    counters: _FileCounters(File('${directory.path}/sync-counters.json')),
+    save: save,
+    owner: isOwner,
+    ownerNow: () => owns(BackgroundWork.all),
+  );
+
+  /// Writes the periodic snapshot (11 §7); refined by the background-work
+  /// owner setting (S7).
+  bool get isOwner =>
+      chain.creator == device ||
+      chain.members.length == 1 ||
+      !chain.members.containsKey(chain.creator);
+
+  // ---- create, join, recover ----
+
+  static String _newDevice() => b64u(randomBytes(16));
+
+  /// A new Space on [hubUrl] from this device; the ledger's data becomes its
+  /// genesis on the first round. Returns the binding and the recovery code,
+  /// shown once (S2 board A).
+  static Future<(SpaceSync, String)> create({
+    required String localSpace,
+    required String hubUrl,
+    required BindingStore store,
+    required Directory directory,
+    String? bootstrapToken,
+    HttpClient? http,
+  }) async {
+    final device = _newDevice();
+    final keys = KeyPairs.generate();
+    final code = newRecoveryCode();
+    final recovery = recoveryKeys(code);
+    final contentKey = randomBytes(32);
+    final me = ChainMember(device, keys.signingPublic, keys.encryptionPublic);
+    final genesis = MemberChain.genesis(
+      creator: me,
+      creatorKeys: keys,
+      recovery: recovery,
+      contentKey: contentKey,
+    );
+    final client = HubClient(Uri.parse(hubUrl), http: http);
+    await client.createSpace(genesis, bootstrapToken: bootstrapToken);
+    final chain = MemberChain.replay([genesis]);
+    final sync = SpaceSync._(
+      localSpace: localSpace,
+      store: store,
+      directory: directory,
+      hubUrl: hubUrl,
+      hubSpace: chain.space,
+      device: device,
+      keys: keys,
+      chain: chain,
+      contentKeys: {1: contentKey},
+      http: http,
+    );
+    await sync._persist();
+    return (sync, code);
+  }
+
+  /// A pending join: this device asked, an existing member confirms (12 §1.3).
+  static Future<PendingJoin> requestJoin(
+    JoinInvitation invitation, {
+    HttpClient? http,
+  }) async {
+    final device = _newDevice();
+    final keys = KeyPairs.generate();
+    final client = HubClient(Uri.parse(invitation.hub), http: http);
+    await client.requestJoin(
+      invitationId: invitation.id,
+      secret: invitation.secret,
+      device: device,
+      keys: keys,
+    );
+    return PendingJoin(invitation, device, keys, client);
+  }
+
+  /// 12 §1.1 `recover`: the recovery code admits this device and rekeys.
+  static Future<SpaceSync> recover({
+    required String localSpace,
+    required String hubUrl,
+    required String hubSpace,
+    required String code,
+    required BindingStore store,
+    required Directory directory,
+    HttpClient? http,
+  }) async {
+    final parsed = parseRecoveryCode(code);
+    if (parsed == null) throw const ChainFailure('wrong_recovery_code');
+    final recovery = recoveryKeys(parsed);
+    final client = HubClient(Uri.parse(hubUrl), http: http);
+    final device = _newDevice();
+    final keys = KeyPairs.generate();
+    final me = ChainMember(device, keys.signingPublic, keys.encryptionPublic);
+    late MemberChain chain;
+    // Another write may get there first (12 §1.2 chain_conflict): read the
+    // chain again and retry once.
+    for (var attempt = 0; ; attempt++) {
+      chain = await _readChain(client, hubSpace);
+      if (chain.recoverySigning['x'] != recovery.signingPublic['x']) {
+        throw const ChainFailure('wrong_recovery_code');
+      }
+      final record = chain.recover(
+        recovery: recovery,
+        device: me,
+        newKey: randomBytes(32),
+      );
+      try {
+        await client.appendChain(record);
+      } on HubFailure catch (failure) {
+        if (failure.code != 'chain_conflict' || attempt > 0) rethrow;
+        continue;
+      }
+      chain.apply(record);
+      break;
+    }
+    final old = chain.keysFor(recoveryRecipient, recovery.encryption);
+    final sync = SpaceSync._(
+      localSpace: localSpace,
+      store: store,
+      directory: directory,
+      hubUrl: hubUrl,
+      hubSpace: hubSpace,
+      device: device,
+      keys: keys,
+      chain: chain,
+      contentKeys: {...old, ...chain.keysFor(device, keys.encryption)},
+      http: http,
+    );
+    await sync._persist();
+    return sync;
+  }
+
+  /// The chain of [space] from [client]; a chain of another Space (a hub
+  /// serving its own genesis) is refused.
+  static Future<MemberChain> _readChain(HubClient client, String space) async {
+    final chain = MemberChain.replay(await client.readChain(space));
+    if (chain.space != space) throw const ChainFailure('chain_forked');
+    return chain;
+  }
+
+  // ---- members ----
+
+  /// A QR invitation for a new device.
+  Future<JoinInvitation> invite() async {
+    final v = await session.createInvitation();
+    return JoinInvitation(
+      hub: hubUrl,
+      space: hubSpace,
+      id: v['id'] as String,
+      secret: v['secret'] as String,
+    );
+  }
+
+  Future<List<Json>> joinRequests() => session.joinRequests();
+
+  /// Admits a requesting device after the six digits matched (12 §1.3).
+  Future<void> admit(Json request) => _chainWrite(
+    () => chain.add(
+      signer: device,
+      signerKeys: keys,
+      device: ChainMember.fromJson(request),
+      keys: identity.contentKeys,
+    ),
+  );
+
+  /// Removes a device and rekeys (12 §1.1). Removing this device leaves the
+  /// Space on this phone local-only.
+  Future<void> remove(String member) => _chainWrite(
+    () => chain.remove(
+      signer: device,
+      signerKeys: keys,
+      device: member,
+      newKey: randomBytes(32),
+    ),
+  );
+
+  /// Reads the chain again and retries once when another write got there
+  /// first (12 §1.2 chain_conflict).
+  Future<void> _chainWrite(String Function() build) async {
+    for (var attempt = 0; ; attempt++) {
+      await refreshChain();
+      try {
+        await client.appendChain(build());
+        break;
+      } on HubFailure catch (failure) {
+        if (failure.code != 'chain_conflict' || attempt > 0) rethrow;
+      }
+    }
+    await refreshChain();
+    session.forget();
+  }
+
+  /// New chain records and the content keys they carry.
+  Future<void> refreshChain() async {
+    final records = await client.readChain(hubSpace);
+    if (records.length < chain.length) {
+      throw const ChainFailure('chain_shortened');
+    }
+    for (var i = 0; i < chain.length; i++) {
+      if (records[i] != chain.records[i]) {
+        throw const ChainFailure('chain_forked');
+      }
+    }
+    if (records.length == chain.length) return;
+    final next = MemberChain.replay(records);
+    identity.update(next, next.keysFor(device, keys.encryption));
+    await _persist();
+    notifyListeners();
+  }
+
+  bool get removed => !chain.members.containsKey(device);
+
+  // ---- background work (S7) ----
+
+  /// 'auto' or a member's device id; the Space's setting, set from the
+  /// settings log (S6).
+  String ownerPreference = 'auto';
+
+  /// Members' own names for themselves, from the settings log (14 §3.1).
+  Map<String, String> deviceNames = const {};
+
+  /// The owner of each kind of work as last decided with fresh hub data,
+  /// and when.
+  final _owners = <BackgroundWork, String?>{};
+
+  /// Time since the last decision, on a monotonic clock: setting the wall
+  /// clock back must not stretch the offline grace.
+  Stopwatch? _decidedAt;
+
+  File get _ownerFile => File('${directory.path}/sync-owner.json');
+
+  /// Whether this device does [work]. A sole member always does; otherwise
+  /// only after a round decided so while online. Offline, a decision lasts
+  /// only as long as another device would wait before taking over, so two
+  /// devices never both do the work.
+  bool owns(BackgroundWork work) {
+    if (removed || chain.members.length <= 1) return true;
+    final at = _decidedAt;
+    if (at == null) return cachedOwns(directory, work) ?? false;
+    return _owners[work] == device && at.elapsed <= offlineGrace;
+  }
+
+  /// How long an owner that cannot reach the hub keeps working: no longer
+  /// than the shortest takeover, so a device taking over and a returning
+  /// one overlap at most this long (S7).
+  static const offlineGrace = extractionTakeover;
+
+  String? ownerOf(BackgroundWork work) => _owners[work];
+
+  /// The last decision written for [directory], for the headless engine,
+  /// which opens no hub link. Null when the Space has never synced.
+  static bool? cachedOwns(Directory directory, BackgroundWork work) {
+    try {
+      final file = File('${directory.path}/sync-owner.json');
+      if (!file.existsSync()) return null;
+      final v = jsonDecode(file.readAsStringSync()) as Map;
+      if (v[work.name] != true) return false;
+      // A sole member has nobody to hand the work to.
+      if (v['sole'] == true) return true;
+      final at = v['at'];
+      if (at is! int) return false;
+      // A decision dated in the future means the clock went back: it no
+      // longer says how old it is.
+      final age = DateTime.now().millisecondsSinceEpoch - at;
+      return age >= 0 && age <= offlineGrace.inMilliseconds;
+    } catch (_) {
+      // Unreadable: a synced Space errs on not doing the work.
+      return false;
+    }
+  }
+
+  /// A binding exists from here on: until a round decides, only a sole
+  /// member does background work, for the headless engine too.
+  Future<void> _writeOwners(Map<String, bool> owns) async {
+    // Its own temporary file: a member change and a round may write at once.
+    final temporary = File('${_ownerFile.path}.${b64u(randomBytes(6))}');
+    await temporary.parent.create(recursive: true);
+    await temporary.writeAsString(
+      jsonEncode({
+        ...owns,
+        'sole': chain.members.length <= 1,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      }),
+      flush: true,
+    );
+    await temporary.rename(_ownerFile.path);
+  }
+
+  /// Never fails the round: a hub without the route, or a failed read,
+  /// leaves the last decision to age out.
+  Future<void> _decideOwners() async {
+    final Map<String, SeenDevice> seen;
+    final int hubNow;
+    try {
+      (seen, hubNow) = await session.seen();
+    } catch (_) {
+      return;
+    }
+    // Freshness by the hub's clock: a phone's clock may be off.
+    final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
+    for (final work in BackgroundWork.values) {
+      _owners[work] = backgroundOwner(
+        members: chain.members.keys,
+        seen: seen,
+        preference: ownerPreference,
+        now: now,
+        work: work,
+      );
+    }
+    _decidedAt = Stopwatch()..start();
+    await _writeOwners({
+      for (final w in BackgroundWork.values) w.name: owns(w),
+    });
+  }
+
+  // ---- schedule ----
+
+  Ledger? _attached;
+  Timer? _debounce, _periodic;
+  bool _foreground = true;
+  SpacePush? _push;
+
+  /// 12 §7: "new entry" hints start a round at once while in the foreground;
+  /// the minute timer stays as the fallback.
+  LiveChannel? _live;
+
+  /// 12 §7.1: calls to and from the other online devices, over [_live].
+  DeviceCalls? _calls;
+  Timer? _hint;
+
+  /// Whether the live channel is up (tests and diagnostics).
+  bool get liveConnected => _live?.connected ?? false;
+
+  /// Rounds for [ledger]: soon after a local write, on [foreground], on a
+  /// hub hint, every minute while in the foreground, and on a "new data"
+  /// wakeup (12 §2.7).
+  void attach(Ledger ledger) {
+    detach();
+    // A link made while the app was backgrounded must not open a socket.
+    try {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != null) _foreground = state == AppLifecycleState.resumed;
+    } catch (_) {
+      /* No binding (tests): keep the default. */
+    }
+    _attached = ledger..addListener(_written);
+    _periodic = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_foreground) unawaited(syncLedger(ledger));
+    });
+    late final DeviceCalls calls;
+    late final LiveChannel live;
+    live = LiveChannel(
+      session,
+      // A round syncs the ledger and then every other log (14).
+      onLog: (_, _) => _hinted(),
+      onFrame: (frame) => calls.receive(frame),
+      onState: (connected) {
+        if (!connected) {
+          calls.disconnected();
+        } else if (live.epoch != _newestKeys()?.epoch) {
+          // The hub is on a newer epoch than the keys here: a round that
+          // starts after this (one already running may have read the old
+          // chain) fetches the rekey, so calls work at once.
+          _hinted();
+        }
+      },
+    );
+    calls = DeviceCalls(live, _newestKeys, _served);
+    _live = live;
+    _calls = calls;
+    if (_foreground && !removed) _live!.start();
+    unawaited(syncLedger(ledger));
+    unawaited(
+      (_push = SpacePush(
+        localSpace: localSpace,
+        store: store,
+        setHubTarget: (target) => session.call('PUT', '/v1/push', body: target),
+        getGrant: () async =>
+            ((await session.call('POST', '/v1/push/grant', body: const {}))
+                    as Map)['grant']
+                as String?,
+        onWake: () async {
+          await wake();
+          if (health != SyncHealth.synced) throw StateError('$lastError');
+        },
+      )).start(),
+    );
+  }
+
+  void detach() {
+    _attached?.removeListener(_written);
+    _attached = null;
+    _debounce?.cancel();
+    _periodic?.cancel();
+    _hint?.cancel();
+    _hint = null;
+    _live?.stop();
+    _live = null;
+    _calls = null;
+    _push?.stop();
+    _push = null;
+  }
+
+  /// Calls [method] on another online device of this Space (12 §7.1);
+  /// throws [DeviceCallError].
+  Future<Object?> callDevice(
+    String to,
+    String method,
+    Object? params, {
+    Duration timeout = const Duration(seconds: 30),
+  }) {
+    final calls = _calls;
+    if (calls == null) {
+      return Future.error(const DeviceCallError('offline'));
+    }
+    return calls.call(to, method, params, timeout: timeout);
+  }
+
+  CallKeys? _newestKeys() {
+    final keys = identity.contentKeys;
+    if (keys.isEmpty) return null;
+    final epoch = keys.keys.reduce((a, b) => a > b ? a : b);
+    return (
+      space: hubSpace,
+      device: device,
+      epoch: epoch,
+      key: keys[epoch]!,
+      seed: this.keys.seed,
+      signer: (device) => chain.members[device]?.signingPublic['x'] as String?,
+    );
+  }
+
+  /// What other devices may call here. P3 adds the published tools; until
+  /// then only reachability.
+  Future<Object?> _served(String from, String method, Object? params) async {
+    if (method == 'ping') return const <String, Object?>{};
+    throw const DeviceCallError('unknown_method');
+  }
+
+  /// One round now, for a wakeup; nothing while no ledger is attached.
+  Future<void> wake() {
+    final ledger = _attached;
+    return ledger == null ? Future.value() : syncLedger(ledger);
+  }
+
+  void foreground(bool value) {
+    _foreground = value;
+    if (value) {
+      // A removed phone stops logging in; the next round reports it.
+      if (!removed) _live?.start();
+    } else {
+      _live?.stop();
+      _hint?.cancel();
+      _hint = null;
+    }
+    if (value && _attached != null) unawaited(syncLedger(_attached!));
+    if (value) unawaited(_push?.refresh());
+  }
+
+  /// A hint earns a round that starts after it: if one is already running
+  /// it may have read the log before the hint's entry, so wait for it to end.
+  /// Cancelled with the channel (detach, background).
+  void _hinted() {
+    _hint ??= Timer(const Duration(milliseconds: 200), () {
+      _hint = null;
+      final ledger = _attached;
+      if (ledger == null || !_foreground) return;
+      if (_round != null) {
+        _hinted();
+        return;
+      }
+      unawaited(syncLedger(ledger));
+    });
+  }
+
+  void _written() {
+    final ledger = _attached;
+    if (ledger?.syncLedger?.hasUnsent != true) return;
+    nudge();
+  }
+
+  /// A round soon, e.g. after a conversation or setting changed (14 §5).
+  void nudge() {
+    final ledger = _attached;
+    if (ledger == null) return;
+    _debounce?.cancel();
+    _debounce = Timer(
+      const Duration(seconds: 2),
+      () => unawaited(syncLedger(ledger)),
+    );
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    detach();
+    super.dispose();
+  }
+
+  /// A round still in flight when the link is disposed finishes silently.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  // ---- conversations and settings (14) ----
+
+  /// The `conversations` and `settings` logs, synced after the ledger in
+  /// every round (see sync/space_logs.dart).
+  final logs = <OpLog>[];
+
+  /// Runs after the logs synced and before owners are decided, so a new
+  /// owner setting counts in the same round.
+  void Function()? afterLogs;
+
+  OpLogOptions logOptions(void Function(Json file) save) => OpLogOptions(
+    identity: identity,
+    save: save,
+    owner: isOwner,
+    ownerNow: () => owns(BackgroundWork.all),
+  );
+
+  // ---- rounds ----
+
+  Future<void>? _round;
+
+  /// One sync round of the ledger log (11 §4); concurrent calls share it.
+  Future<void> syncLedger(Ledger ledger) =>
+      _round ??= _syncLedger(ledger).whenComplete(() => _round = null);
+
+  Future<void> _syncLedger(Ledger ledger) async {
+    health = SyncHealth.syncing;
+    notifyListeners();
+    try {
+      await refreshChain();
+      if (removed) {
+        _live?.stop();
+        throw const ChainFailure('device_removed');
+      }
+      final hub = session.log('ledger');
+      await ledger.runSync((engine) => engine.sync(hub));
+      await _applyPendingMerge(ledger);
+      // One log stopping (capacity, a key not fetched yet) does not hold
+      // back the others or the owner decision; the round still reports it.
+      Object? stopped;
+      for (final log in logs) {
+        try {
+          await log.sync(session.log(log.name));
+        } catch (failure) {
+          stopped ??= failure;
+        }
+      }
+      afterLogs?.call();
+      await _decideOwners();
+      if (stopped != null) throw stopped;
+      health = SyncHealth.synced;
+      lastError = null;
+      lastSynced = DateTime.now();
+    } on HubFailure catch (failure) {
+      health = failure.unreachable ? SyncHealth.offline : SyncHealth.failed;
+      lastError = failure.code;
+    } on OpLogStop catch (failure) {
+      health = SyncHealth.failed;
+      lastError = failure.reason;
+    } on ChainFailure catch (failure) {
+      health = SyncHealth.failed;
+      lastError = failure.code;
+    } catch (error) {
+      health = SyncHealth.failed;
+      lastError = '$error';
+    }
+    notifyListeners();
+  }
+
+  /// 11 §10: once the Space joined has been read, this device's own data is
+  /// merged into it as one `merge` op.
+  Future<void> _applyPendingMerge(Ledger ledger) async {
+    final engine = ledger.syncLedger;
+    final body = engine?.local['pending_merge'];
+    if (engine == null || body == null || !engine.reachedGenesis) return;
+    final probe = {
+      'id': 'x:1',
+      'device': 'x',
+      'n': 1,
+      'at': '2026-01-01T00:00:00.000Z',
+      'by': 'system',
+      'type': 'merge',
+      'body': body,
+    };
+    if (isValidOp(probe)) {
+      await ledger.append(
+        type: 'merge',
+        by: 'system',
+        body: Map<String, dynamic>.from(body as Map),
+      );
+    }
+    await ledger.setLocal('pending_merge', null);
+  }
+}
+
+/// A device waiting for a member to admit it.
+class PendingJoin {
+  PendingJoin(this.invitation, this.device, this.keys, this.client);
+  final JoinInvitation invitation;
+  final String device;
+  final KeyPairs keys;
+  final HubClient client;
+
+  /// The six digits this device shows.
+  String get code =>
+      joinCode(invitation.secret, keys.signingPublic, keys.encryptionPublic);
+
+  /// The binding once admitted; null while still waiting.
+  Future<SpaceSync?> poll({
+    required String localSpace,
+    required BindingStore store,
+    required Directory directory,
+    HttpClient? http,
+  }) async {
+    final chain = await SpaceSync._readChain(client, invitation.space);
+    if (!chain.members.containsKey(device)) return null;
+    final sync = SpaceSync._(
+      localSpace: localSpace,
+      store: store,
+      directory: directory,
+      hubUrl: invitation.hub,
+      hubSpace: invitation.space,
+      device: device,
+      keys: keys,
+      chain: chain,
+      contentKeys: chain.keysFor(device, keys.encryption),
+      http: http,
+    );
+    await sync._persist();
+    return sync;
+  }
+}

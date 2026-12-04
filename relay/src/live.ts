@@ -1,167 +1,139 @@
-import {assertId, assertPrincipal, encodeEnvelope, RelayError, validateEnvelope} from './protocol.js';
-import type {RelayAuthority, RelayEnvelope, RelayPrincipal} from './protocol.js';
+import {RelayError, type RelayPrincipal} from './protocol.js';
 
-export interface LiveReceiver {
-  /** Resolves when the transport accepts the frame, NOT when the client persists it.
-   * The adapter must not retain unbounded buffers; close must abort pending I/O. */
-  send(envelope: RelayEnvelope): Promise<void>;
-  close(reason: string): void;
-}
-export interface LiveConnection {
-  heartbeat(): void;
-  close(): void;
-}
+/**
+ * Live channel (15-phase3-plan §1, 12-hub-spec §7): device-to-device frames between online members of one Space,
+ * plus content-free "log has a new entry" hints. Memory only: nothing is stored, a frame for an offline device is
+ * refused at once, and a reconnect replays nothing. Anything that must survive goes through the logs.
+ */
 export interface LiveOptions {
-  clock?: () => number;
-  heartbeatMs?: number;
-  maxStreamTtlMs?: number;
-  maxMessageBytes?: number;
-  /** Limits include the currently in-flight write. */
-  maxQueueMessages?: number;
-  maxQueueBytes?: number;
-  maxConnections?: number;
-}
-interface Pending { principal: RelayPrincipal; envelope: RelayEnvelope; bytes: number }
-interface Connection {
-  key: string;
-  principal: RelayPrincipal;
-  receiver: LiveReceiver;
-  deadline: number;
-  queue: Pending[];
-  messages: number;
-  bytes: number;
-  pumping: boolean;
-  closed: boolean;
+  /** Longest accepted `body` (base64 text). */
+  maxFrameBytes?: number;
+  /** A recipient whose socket already buffers more than this gets `busy` instead of the frame. */
+  maxBufferedBytes?: number;
+  /** Frames one connection may send per minute. */
+  framesPerMinute?: number;
 }
 
-/** In-memory transport only. It neither persists nor acknowledges messages. Even
- * successful writes may be lost; final replies must separately go through Mailbox
- * and its durable cursor/ACK protocol. Streams are never replayed on reconnect.
- * Invoke sweep periodically from the service to close idle sockets proactively;
- * all device operations independently enforce expiry without relying on a timer. */
-export class LiveRelay {
-  private readonly connections = new Map<string, Connection>();
-  private readonly options: Required<LiveOptions>;
-  private lastNow = 0;
+/** One connected device as the hub sees it; the server binds it to a WebSocket. */
+export interface LivePeer {
+  readonly principal: RelayPrincipal;
+  /** Whether the transport is still open (not closing or closed). */
+  open(): boolean;
+  /** Bytes the transport still holds for this peer. */
+  buffered(): number;
+  /** False when the transport is no longer open and nothing was queued. */
+  send(text: string): boolean;
+  close(code: number, reason: string): void;
+}
 
-  constructor(private readonly authority: RelayAuthority, options: LiveOptions = {}) {
-    if (!authority || typeof authority.assertActive !== 'function' || typeof authority.assertCanSend !== 'function') {
-      throw new RelayError('authority_required');
+export type LiveAck = 'sent' | 'offline' | 'busy';
+interface Attached {peer: LivePeer; windowStart: number; frames: number}
+
+const FRAME_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const DEVICE_ID = /^[A-Za-z0-9_-]{1,256}$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+export class LiveHub {
+  readonly maxFrameBytes: number;
+  private readonly maxBufferedBytes: number;
+  private readonly framesPerMinute: number;
+  private readonly spaces = new Map<string, Map<string, Attached>>();
+  constructor(options: LiveOptions = {}, private readonly now: () => number = Date.now) {
+    this.maxFrameBytes = options.maxFrameBytes ?? 256 * 1024;
+    this.maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
+    this.framesPerMinute = options.framesPerMinute ?? 1200;
+    for (const value of [this.maxFrameBytes, this.maxBufferedBytes, this.framesPerMinute]) {
+      if (!Number.isSafeInteger(value) || value < 1) throw new RelayError('invalid_options');
     }
-    this.options = {clock: Date.now, heartbeatMs: 30_000, maxStreamTtlMs: 60_000,
-      maxMessageBytes: 512 * 1024, maxQueueMessages: 64, maxQueueBytes: 1024 * 1024,
-      maxConnections: 1024, ...options};
-    for (const [key, value] of Object.entries(this.options)) {
-      if (key !== 'clock' && (!Number.isSafeInteger(value) || Number(value) <= 0)) throw new RelayError('invalid_limit');
-    }
-    if (typeof this.options.clock !== 'function') throw new RelayError('invalid_clock');
   }
 
-  connect(principal: RelayPrincipal, receiver: LiveReceiver): LiveConnection {
-    const p = this.authenticate(principal);
-    this.sweep();
-    const key = this.key(p.space, p.device);
-    const prior = this.connections.get(key);
-    if (!prior && this.connections.size >= this.options.maxConnections) throw new RelayError('connection_limit');
-    if (prior) this.drop(prior, 'replaced');
-    const connection: Connection = {key, principal: p, receiver, deadline: this.now() + this.options.heartbeatMs,
-      queue: [], messages: 0, bytes: 0, pumping: false, closed: false};
-    this.connections.set(key, connection);
-    return Object.freeze({
-      heartbeat: () => {
-        this.authenticate(p);
-        if (!this.current(connection)) throw new RelayError('stale_connection');
-        connection.deadline = this.now() + this.options.heartbeatMs;
-      },
-      close: () => { this.authenticate(p); this.drop(connection, 'disconnected'); },
-    });
+  /** Registers a device; a newer connection of the same device replaces the older one. Returns the detach. */
+  attach(peer: LivePeer): () => void {
+    const {space, device} = peer.principal;
+    let devices = this.spaces.get(space);
+    if (!devices) {devices = new Map();this.spaces.set(space, devices);}
+    const previous = devices.get(device);
+    const entry: Attached = {peer, windowStart: this.now(), frames: 0};
+    devices.set(device, entry);
+    // The replaced peer is already out of the map, so nothing reaches it while its close handshake runs.
+    if (previous) previous.peer.close(4000, 'replaced');
+    peer.send(JSON.stringify({type: 'ready', device, epoch: peer.principal.epoch}));
+    return () => this.drop(peer);
   }
 
-  presence(principal: RelayPrincipal, device: string): boolean {
-    const p = this.authenticate(principal);
-    assertId(device);
-    const connection = this.connections.get(this.key(p.space, device));
-    return connection !== undefined && this.current(connection);
+  /** Removes `peer` if it is still the registered connection of its device. */
+  private drop(peer: LivePeer): void {
+    const {space, device} = peer.principal;
+    const current = this.spaces.get(space);
+    if (current?.get(device)?.peer !== peer) return;
+    current.delete(device);
+    if (!current.size) this.spaces.delete(space);
   }
 
-  /** Accepts only streams; mailbox envelopes must use durable Mailbox.
-   * Returns after bounded enqueue, not delivery or persistence. Rejection at
-   * later dequeue (expiry/revocation) drops that frame, without an offline queue. */
-  send(principal: RelayPrincipal, envelope: RelayEnvelope): void {
-    const p = this.authenticate(principal);
-    const bytes = validateEnvelope(envelope, p, this.options.maxMessageBytes);
-    const snapshot: RelayEnvelope = Object.freeze(JSON.parse(encodeEnvelope(envelope)) as RelayEnvelope);
-    this.authority.assertCanSend(p, snapshot);
-    if (snapshot.chan !== 'stream') throw new RelayError('stream_required');
+  /** Counts one frame of any kind (data or ping) against the connection's budget; refuses a peer that stopped reading. */
+  private spend(from: LivePeer): void {
+    const entry = this.spaces.get(from.principal.space)?.get(from.principal.device);
+    if (entry?.peer !== from) throw new RelayError('inactive');
     const now = this.now();
-    if (snapshot.expiresAt !== null && snapshot.expiresAt <= now) throw new RelayError('expired');
-    if (snapshot.chan === 'stream' && snapshot.expiresAt! - now > this.options.maxStreamTtlMs) throw new RelayError('ttl_too_long');
-    const connection = this.connections.get(this.key(p.space, snapshot.to));
-    if (!connection || !this.current(connection)) throw new RelayError('offline');
-    if (connection.messages + 1 > this.options.maxQueueMessages || connection.bytes + bytes > this.options.maxQueueBytes) {
-      this.drop(connection, 'backpressure');
-      throw new RelayError('backpressure');
+    if (now - entry.windowStart >= 60_000) {entry.windowStart = now;entry.frames = 0;}
+    if (++entry.frames > this.framesPerMinute) throw new RelayError('rate_limited');
+    if (from.buffered() > this.maxBufferedBytes) throw new RelayError('backpressure');
+  }
+
+  /** A control frame (ping) from `from`: budgeted like data. Throws when the caller must close. */
+  control(from: LivePeer): void {this.spend(from);}
+
+  /** Handles one text frame from `from`. Throws `RelayError` for a malformed or over-budget frame (the caller closes). */
+  receive(from: LivePeer, text: string): void {
+    this.spend(from);
+    let frame: unknown;
+    try {frame = JSON.parse(text);} catch {throw new RelayError('invalid_frame');}
+    if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new RelayError('invalid_frame');
+    const {type, to, id, body, ...rest} = frame as Record<string, unknown>;
+    if (type !== 'send' || Object.keys(rest).length || typeof to !== 'string' || !DEVICE_ID.test(to) ||
+      typeof id !== 'string' || !FRAME_ID.test(id) || typeof body !== 'string') throw new RelayError('invalid_frame');
+    if (body.length > this.maxFrameBytes) throw new RelayError('message_too_large');
+    if (body.length % 4 !== 0 || !BASE64.test(body) || Buffer.from(body, 'base64').toString('base64') !== body) {
+      throw new RelayError('invalid_frame');
     }
-    connection.queue.push({principal: p, envelope: snapshot, bytes});
-    connection.messages++;
-    connection.bytes += bytes;
-    if (!connection.pumping) {
-      // pump has a rejection handler even if a clock/authority/transport throws.
-      void this.pump(connection).catch(() => this.drop(connection, 'transport_failed'));
+    from.send(JSON.stringify({type: 'ack', id, status: this.deliver(from.principal, to, id, body)}));
+  }
+
+  private deliver(from: RelayPrincipal, to: string, id: string, body: string): LiveAck {
+    if (to === from.device) return 'offline';
+    const target = this.spaces.get(from.space)?.get(to)?.peer;
+    // A recipient on another epoch holds a stale session and cannot open the body anyway; it reconnects soon.
+    if (!target || target.principal.epoch !== from.epoch || !target.open()) return 'offline';
+    if (target.buffered() > this.maxBufferedBytes) return 'busy';
+    return target.send(JSON.stringify({type: 'frame', from: from.device, epoch: from.epoch, id, body})) ? 'sent' : 'offline';
+  }
+
+  /** Tells every other online device of the Space that `log` reached `seq`. No content. */
+  announce(from: RelayPrincipal, log: string, seq: number): void {
+    const devices = this.spaces.get(from.space);
+    if (!devices) return;
+    const text = JSON.stringify({type: 'log', log, seq});
+    for (const [device, {peer}] of devices) {
+      if (device === from.device || peer.buffered() > this.maxBufferedBytes) continue;
+      try {peer.send(text);} catch {/* The socket's own error path detaches it. */}
     }
   }
 
-  /** Trusted service maintenance, not a device endpoint. */
-  sweep(): void {
-    for (const connection of this.connections.values()) this.current(connection);
-  }
-
-  private authenticate(principal: RelayPrincipal): RelayPrincipal {
-    const snapshot = Object.freeze({space: principal.space, device: principal.device, epoch: principal.epoch});
-    assertPrincipal(snapshot);
-    this.authority.assertActive(snapshot);
-    return snapshot;
-  }
-  private now(): number {
-    const now = this.options.clock();
-    if (!Number.isSafeInteger(now) || now < 0) throw new RelayError('invalid_clock');
-    this.lastNow = Math.max(this.lastNow, now);
-    return this.lastNow;
-  }
-  private key(space: string, device: string): string { return `${space}:${device}`; }
-  private current(connection: Connection): boolean {
-    if (connection.closed || this.connections.get(connection.key) !== connection) return false;
-    if (connection.deadline <= this.now()) { this.drop(connection, 'heartbeat_expired'); return false; }
-    try { this.authority.assertActive(connection.principal); }
-    catch { this.drop(connection, 'revoked'); return false; }
-    return true;
-  }
-  private drop(connection: Connection, reason: string): void {
-    if (connection.closed) return;
-    connection.closed = true;
-    if (this.connections.get(connection.key) === connection) this.connections.delete(connection.key);
-    connection.queue.length = 0;
-    connection.messages = 0;
-    connection.bytes = 0;
-    try { connection.receiver.close(reason); } catch { /* Transport cleanup must not corrupt relay state. */ }
-  }
-  private async pump(connection: Connection): Promise<void> {
-    connection.pumping = true;
-    try {
-      while (this.current(connection)) {
-        const pending = connection.queue.shift();
-        if (!pending) return;
-        try {
-          const {principal, envelope} = pending;
-          if (envelope.expiresAt !== null && envelope.expiresAt <= this.now()) continue;
-          try { this.authority.assertActive(principal); this.authority.assertCanSend(principal, envelope); }
-          catch { continue; }
-          await connection.receiver.send(envelope);
-        } finally {
-          if (!connection.closed) { connection.messages--; connection.bytes -= pending.bytes; }
-        }
+  /**
+   * Closes every peer (of `space`, or of all Spaces) for which `valid` is false or throws: expired session, removed
+   * device, new epoch. The peer leaves the map first, so it neither sends nor receives while its socket closes.
+   */
+  sweep(valid: (peer: LivePeer) => boolean, space?: string): void {
+    const groups = space === undefined ? [...this.spaces.values()] : [this.spaces.get(space) ?? new Map<string, Attached>()];
+    for (const devices of groups) {
+      for (const {peer} of [...devices.values()]) {
+        let ok = false;
+        try {ok = valid(peer);} catch {ok = false;}
+        if (!ok) {this.drop(peer);peer.close(4401, 'unauthorized');}
       }
-    } catch { this.drop(connection, 'transport_failed'); }
-    finally { connection.pumping = false; }
+    }
   }
+
+  /** Online devices of a Space (tests and diagnostics). */
+  online(space: string): string[] {return [...(this.spaces.get(space)?.keys() ?? [])];}
 }

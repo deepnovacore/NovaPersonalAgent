@@ -97,30 +97,25 @@ function readJson(fs, path) {
 }
 
 /**
- * Desktop settings fields and Space host `personal_path` values that point into the legacy root, as planned
+ * Desktop settings fields and Space config `personal_path` values that point into the legacy root, as planned
  * rewrites. The runtime compares a Space's `personal_path` literally, so an existing-data Space must follow the move.
  */
 export function planPathRewrites({home, platform = process.platform, environment = process.env, fs = nodeFs} = {}) {
   const paths = {home, ...dataRootPaths(home)}
   const rewrites = []
-  // Rewrite target -> file to read while planning. A dry run plans before the data moves, so a rebased file that
-  // is not there yet is read from its legacy location; the rewrite still targets the rebased path that the real
-  // migration writes after the move.
-  const spaceConfigs = new Map()
-  if (environment.NOVA_SPACE_HOST_CONFIG) spaceConfigs.set(environment.NOVA_SPACE_HOST_CONFIG, environment.NOVA_SPACE_HOST_CONFIG)
+  const spaceConfigs = new Set()
+  if (environment.NOVA_SPACE_HOST_CONFIG) spaceConfigs.add(environment.NOVA_SPACE_HOST_CONFIG)
   for (const profile of desktopProfileDirectories({platform, home, environment})) {
-    const profileConfig = join(profile, 'space', 'config.json')
-    spaceConfigs.set(profileConfig, profileConfig)
+    spaceConfigs.add(join(profile, 'space', 'config.json'))
     const file = join(profile, SETTINGS_FILE)
     const settings = readJson(fs, file)
     if (settings === null || typeof settings !== 'object') continue
-    if (typeof settings.spaceHostConfigPath === 'string' && settings.spaceHostConfigPath !== '') spaceConfigs.set(rebaseValue(settings.spaceHostConfigPath, paths), settings.spaceHostConfigPath)
     const fields = Object.entries(settings).filter(([, value]) => rebaseValue(value, paths) !== value)
       .map(([key, value]) => ({key, from: value, to: rebaseValue(value, paths)}))
     if (fields.length > 0) rewrites.push({kind: 'settings', file, fields})
   }
-  for (const [file, original] of spaceConfigs) {
-    const config = readJson(fs, file) ?? (original === file ? null : readJson(fs, original))
+  for (const file of spaceConfigs) {
+    const config = readJson(fs, file)
     const next = rebaseValue(config?.personal_path, paths)
     if (config !== null && next !== config.personal_path) rewrites.push({kind: 'space', file, fields: [{key: 'personal_path', from: config.personal_path, to: next}]})
   }

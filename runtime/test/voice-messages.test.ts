@@ -9,8 +9,6 @@ import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {PersonalStore,initialState,type PersonalState} from '../src/personal-agent/store.js'
 import {conversationMessageSchema,conversationSchema,createConversation} from '../src/personal-agent/conversations.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
-import {displaySnapshot} from '../src/space-host/projection.js'
-import {settingsView} from '../src/space-host/host-admin.js'
 import {loadSettings} from '../src/config/config.js'
 import {resolveSpeech} from '../src/speech/config.js'
 import {loadSpeechSettings,speechSettings} from '../src/speech/settings.js'
@@ -218,7 +216,7 @@ test('a retry does not synthesize again and replaced text drops the voice and it
  }finally{await f.close()}
 })
 
-test('clear, delete and 512-message truncation remove the audio after the commit',async()=>{
+test('clear removes the audio after the commit; a long conversation is no longer truncated (14 §4)',async()=>{
  const speech=fakeSpeech({bytes:4800}),f=await fixture({frequency:'always',speech:speech.port})
  try{
   await f.notify();assert.equal((await f.files()).length,1)
@@ -231,7 +229,7 @@ test('clear, delete and 512-message truncation remove the audio after the commit
   main.messages=[{id:'old-voice',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'old',voice:{script:'old',duration_ms:100},created_at:at},...Array.from({length:511},(_,i)=>({id:'m'+i,conversation_id:'chat:main',role:'assistant' as const,text:'x',created_at:at}))]
   await new VoiceStore(join(dir,'personal.json.voice')).write(old,pcmOf(960))
  }})
- try{assert.deepEqual(await t.files(),[old+'.pcm']);await t.notify('Truncating');assert.equal(t.main().length,512);assert.ok(!t.main().some(m=>m.id==='old-voice'));assert.ok(!(await t.files()).includes(old+'.pcm'),'truncated message loses its audio')}finally{await t.close()}
+ try{assert.deepEqual(await t.files(),[old+'.pcm']);await t.notify('No cap');assert.equal(t.main().length,513);assert.ok(t.main().some(m=>m.id==='old-voice'));assert.ok((await t.files()).includes(old+'.pcm'),'the old message keeps its audio')}finally{await t.close()}
 })
 
 test('startup sweeps orphan audio but never a live file, a file being written, or a young temporary file',async()=>{
@@ -271,18 +269,8 @@ test('schema: voice is optional, strict and bounded; old stores load; settings a
   const snapshot=f.host.snapshot();assert.equal(snapshot.capabilities.voice_messages,true);assert.equal(snapshot.settings.voice_message_frequency,'sometimes')
   assert.equal((await f.host.command({type:'personal.command',request_id:'bad',method:'discovery.configure',params:{voice_message_frequency:'sometimes-ish'}}) as {ok:boolean}).ok,false)
   assert.equal((await f.host.command({type:'personal.command',request_id:'set',method:'discovery.configure',params:{voice_message_frequency:'often'}}) as {ok:boolean}).ok,true)
-  assert.equal(f.host.snapshot().settings.voice_message_frequency,'often');assert.equal((settingsView(f.host).discovery as Record<string,unknown>).voice_message_frequency,'often');assert.equal((settingsView(f.host).discovery as Record<string,unknown>).voice_messages_available,true,'a phone may offer the frequency')
+  assert.equal(f.host.snapshot().settings.voice_message_frequency,'often')
   assert.equal((await f.store.read()).settings.voice_message_frequency,'often')
- }finally{await f.close()}
-})
-
-test('Space chat rows carry only script and duration, and only when present',async()=>{
- const speech=fakeSpeech({rewrite:()=>'短句。'}),f=await fixture({frequency:'always',speech:speech.port})
- try{
-  await f.notify();const rows=displaySnapshot(f.host).chat as {voice?:Record<string,unknown>;role:string}[]
-  const voiced=rows.filter(row=>row.voice);assert.equal(voiced.length,1);assert.deepEqual(voiced[0]!.voice,{script:'短句。',duration_ms:Math.round(96000/48)})
-  assert.ok(!JSON.stringify(rows).includes('pcm'));assert.ok(rows.filter(row=>!row.voice).every(row=>!('voice' in row)))
-  assert.ok(JSON.stringify(rows).length<4096,'a voiced row stays small')
  }finally{await f.close()}
 })
 

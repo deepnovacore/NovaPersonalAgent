@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     permission:kind=>ipcRenderer.invoke('nova:welcome:permission',kind),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:welcome:changed',listener);return()=>ipcRenderer.removeListener('nova:welcome:changed',listener)},
   }),
+  space: Object.freeze({action:input=>ipcRenderer.invoke('nova:space:action',input)}),
   experience: Object.freeze({
     list:()=>ipcRenderer.invoke('nova:experience:list'),
     select:id=>ipcRenderer.invoke('nova:experience:select',id),
@@ -300,7 +301,6 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('nova:personal:directory'),
     openFeishuVerification: url => ipcRenderer.invoke('nova:personal:feishu-verification', url),
     knowledgeAction: payload => ipcRenderer.invoke('nova:knowledge:action', payload),
-    spaceCreate: request => ipcRenderer.invoke('nova:space:create', request),
     localModels: (command, id) => ipcRenderer.invoke('nova:local-models:command', command, id),
     onLocalModelEvent: callback => {
       if (typeof callback !== 'function') return () => {}

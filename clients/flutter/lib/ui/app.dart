@@ -164,6 +164,9 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import '../sync/settings_sync.dart';
+import '../sync/space_logs.dart';
+import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -305,10 +308,6 @@ class NovaApp extends StatelessWidget {
             phoneChannel: phoneChannel,
           )
         : SpaceRoot(
-            // Null in production: each Client Space screen opens its own
-            // native audio port, since one ChannelAudio owns the channel.
-            audio: audio,
-            requestMicrophone: requestMicrophone,
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,
@@ -523,13 +522,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _memoryObserverTimer = Timer(_memoryObserverIdle, () {
       if (!mounted) return;
       if (ModelActivity.busy) return _scheduleMemoryObserver();
+      if (!BackgroundGate.allows(BackgroundWork.extraction)) return;
       unawaited(_memoryObserver?.run());
     });
   }
 
   void _memoryObserverNow() {
     _memoryObserverTimer?.cancel();
-    if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+    if (mounted &&
+        !ModelActivity.busy &&
+        BackgroundGate.allows(BackgroundWork.extraction)) {
+      unawaited(_memoryObserver?.run());
+    }
   }
 
   /// The conversation on screen at the last build, null when none was.
@@ -1057,10 +1061,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (!mounted) return;
       final spaceMode = SpaceStorage.scope?.mode;
       if (spaceMode == SpaceMode.standalone) {
+        // The Space ledger, unless a test injected the life repository.
+        final shared = await lifeHost.openLedger();
+        if (!mounted) return;
         final directory = await SpaceStorage.directory();
-        localMemory = LocalMemoryStore(
-          FileLifePersistence(File('${directory.path}/local_memory.json')),
-        );
+        localMemory = shared != null
+            ? LocalMemoryStore.onLedger(shared)
+            : LocalMemoryStore(
+                FileLifePersistence(
+                  File('${directory.path}/local_memory.json'),
+                ),
+              );
         await localMemory.open();
         if (!mounted) return;
       }
@@ -1299,6 +1310,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        _attachSpaceLogs();
         _selectionChanges?.cancel();
         _selectionChanges = host.settings.changes.listen(
           (_) => _selectionChanged(),
@@ -1678,7 +1690,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    _attachSpaceLogs();
     if (mounted) setState(() {});
+  }
+
+  /// 14: the conversation and settings logs ride on the Space's hub link
+  /// once both the link and the conversation store are here.
+  SpaceLogs? _spaceLogs;
+  void _attachSpaceLogs() {
+    final sync = lifeHost.sync, store = agentCore?.store;
+    final current = _spaceLogs;
+    if (current != null &&
+        identical(current.sync, sync) &&
+        identical(current.store, store)) {
+      return;
+    }
+    current?.detach();
+    _spaceLogs = null;
+    if (sync == null || store == null) return;
+    _spaceLogs = SpaceLogs.attach(
+      sync,
+      store: store,
+      directory: sync.directory,
+      settings: PhoneSettingsBinding(UserNameStore.shared, PersonaStore.shared),
+      settingsChanges: Listenable.merge([
+        UserNameStore.shared,
+        PersonaStore.shared,
+      ]),
+      self: SpaceLogs.thisDevice(),
+    );
   }
 
   void _avatarChanged() {
@@ -2195,27 +2235,50 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final complete = settingsDiaryModel(host.settings);
     final request = settingsDiaryStreamModel(host.settings);
 
-    final diary = LocalDiary(
-      persistence: FileLifePersistence(
-        File('${directory.path}/local-diary.json'),
-      ),
-      enabled: preferences?.dailyDiary ?? true,
-      material: () =>
-          lifeHost.repo == null || (memory != null && !memory.available)
-          ? null
-          : diaryMaterial(
-              conversations: host.store,
-              life: lifeHost.snapshot(),
-              memory: memory,
+    DiaryMaterial? material() =>
+        lifeHost.repo == null || (memory != null && !memory.available)
+        ? null
+        : diaryMaterial(
+            conversations: host.store,
+            life: lifeHost.snapshot(),
+            memory: memory,
+          );
+    final shared = await lifeHost.openLedger();
+    if (!mounted) return;
+    final diary = shared != null
+        ? LocalDiary.onLedger(
+            shared,
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          )
+        : LocalDiary(
+            persistence: FileLifePersistence(
+              File('${directory.path}/local-diary.json'),
             ),
-      model: complete,
-      streamModel: request,
-    );
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          );
     try {
       await lifeHost.open();
       await diary.open();
     } catch (_) {
       diary.dispose();
+      // An unavailable ledger: open again once it opens (a retry or a reset).
+      if (shared != null && !shared.available) {
+        void retry() {
+          if (!shared.available) return;
+          shared.removeListener(retry);
+          if (mounted && _diary == null) {
+            unawaited(_openDiary(host, memory).catchError((Object _) {}));
+          }
+        }
+
+        shared.addListener(retry);
+      }
       rethrow;
     }
     if (!mounted) {
@@ -3036,6 +3099,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _spaceLogs?.detach();
+    _spaceLogs = null;
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();

@@ -324,13 +324,13 @@ class AgentCoreHost extends ChangeNotifier {
     ModelClient Function()? clientFactory,
     Listenable? profileAccessChanged,
   }) async {
-    if (SpaceStorage.active?.mode == SpaceMode.client) {
-      throw StateError('client_runtime_forbidden');
-    }
     final directory = await SpaceStorage.directory();
     final store = ConversationStore(
       FileLifePersistence(
         File('${directory.path}/local-conversations-v1.json'),
+      ),
+      files: DirectoryConversationFiles(
+        Directory('${directory.path}/conversations'),
       ),
     );
     await store.open();

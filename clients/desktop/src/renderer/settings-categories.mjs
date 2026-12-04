@@ -21,7 +21,8 @@ export const SETTINGS_CATEGORIES = Object.freeze([
   Object.freeze({id: 'capabilities', get label() { return t("执行器") }, sections: Object.freeze(['capabilities-section','codex-projects'])}),
   Object.freeze({id: 'mcp', get label() { return t("MCP") }, sections: Object.freeze(['mcp-section'])}),
   Object.freeze({id: 'connectors', get label() { return t("连接器") }, sections: Object.freeze(['im-section','connections-section'])}),
-  Object.freeze({id: 'space', get label() { return t("设备") }, sections: Object.freeze([])}),
+  // The unified Space's members, drawn by react/settings/devices.tsx (board C).
+  Object.freeze({id: 'devices', get label() { return t("设备") }, sections: Object.freeze([])}),
   Object.freeze({id: 'permissions', get label() { return t("权限") }, sections: Object.freeze(['desktop-permissions-section','codex-approval-section'])}),
   Object.freeze({id: 'privacy', get label() { return t("隐私与数据") }, sections: Object.freeze(['privacy-section'])}),
   Object.freeze({id: 'knowledge', get label() { return t("知识库") }, sections: Object.freeze(['knowledge-section'])}),
@@ -30,8 +31,6 @@ export const SETTINGS_CATEGORIES = Object.freeze([
 /** Old deep links keep working after the settings categories were split. */
 const CATEGORY_ALIASES = Object.freeze({
   im: 'connectors',
-  hub: 'space',
-  phone: 'space',
   connections: 'connectors',
   pipeline: 'models',
   codex: 'capabilities',

@@ -106,7 +106,7 @@ For desktop coding tasks, install and sign in to your preferred coding agent (Co
 
 **Upgrading & data directory:** Quit Nova and rerun the install command; settings and data carry over. Fresh installs store data in `~/.nova-personal-agent`; an existing `~/.nova-audio-agent` continues to work, with optional migration via `npa migrate-data [--dry-run]` ([details](docs/en/configuration.md#local-data-location)). Pin a specific release with `nova-personal-agent@1.1.0`. State files are versioned, so back up and run `npa reset-state` before downgrading.
 
-**Multi-device Space:** Phone and desktop run standalone out of the box, no relay required. To hand off across devices, run a desktop or headless Host and pair other devices through an end-to-end encrypted relay (self-hosted or auto-configured over Tailscale; ciphertext only). See the [Space guide](docs/en/space-host-client.md) and [relay docs](relay/README.md).
+**Multi-device Space:** Phone and desktop run standalone out of the box, no server required. To share one Space between devices, deploy a sync server (it stores only ciphertext) and scan to join from the Devices page. See [Multiple devices](docs/en/multi-device.md) and the [hub docs](relay/README.md).
 
 ### 3.2 Develop from source
 
@@ -171,7 +171,7 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 |---|---|
 | [Documentation home](docs/en/README.md) | The full documentation map |
 | [Getting started](docs/en/getting-started.md) | Install, credentials and running from source |
-| [Space / Host / Client](docs/en/space-host-client.md) · [Relay](relay/README.md) · [NearSide mobile](docs/en/iphone.md) | Pairing devices and running a Host |
+| [Multiple devices](docs/en/multi-device.md) · [Hub](relay/README.md) · [NearSide mobile](docs/en/iphone.md) | Multi-device Spaces and the sync server |
 | [Workbench](docs/en/workbench.md) · [Tasks](docs/en/tasks.md) · [Personal memory](docs/en/personal-memory.md) | The main window, delegated work and memory controls |
 | [Executors](docs/en/executors/overview.md) · [Coding agents](docs/en/executors/coding.md) · [Sources and connectors](docs/en/sources-and-connectors.md) | What Nova can do and what it may read |
 | [Support matrix](docs/en/support-matrix.md) · [Settings](docs/en/settings.md) | Providers, models and configuration |

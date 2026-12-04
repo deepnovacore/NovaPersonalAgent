@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../context/local_publication.dart';
+import '../ledger/ledger.dart';
 import '../space/space_storage.dart';
 import '../context/secure_persistence.dart';
 
@@ -11,6 +12,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import '../agent/life_tool_bridge.dart';
 import 'local_life.dart';
+import '../sync/background_owner.dart';
+import '../sync/space_sync.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
 
@@ -36,6 +39,19 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   );
   bool publicationReady = false;
   LocalLife? repo;
+
+  /// The Space's one ledger (09-ledger-spec.md §7), shared by life, memory
+  /// and diary. Null when a repository is injected.
+  Ledger? ledger;
+  Future<Ledger?>? _ledgerCreating;
+
+  /// The Space's hub link (11, 12); null while it is local only.
+  SpaceSync? sync;
+  bool Function(BackgroundWork)? _gate;
+
+  /// Life failed to open on an unavailable ledger: reopen once it opens.
+  bool _awaitingLedger = false;
+  static const ledgerFile = 'ledger-v1.json';
   PersonalStore? store;
   LifeToolBridge? _bridge;
   Future<void>? _opening;
@@ -52,28 +68,139 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     if (!_disposed) notifyListeners();
   }
 
+  /// A failed open is not cached: the next call tries again.
   Future<void> open() {
     _checkActive();
-    return _opening ??= _open();
+    final opening = _opening ??= _open();
+    opening.catchError((Object _) {
+      if (identical(_opening, opening)) _opening = null;
+    });
+    return opening;
+  }
+
+  /// The ledger of the Space stored in [directory], with its legacy files
+  /// (§8). [space] null is the unscoped fixture directory.
+  static Ledger spaceLedger(
+    Directory directory,
+    String? space, {
+    bool readOnly = false,
+  }) => Ledger(
+    FileLifePersistence(File('${directory.path}/$ledgerFile')),
+    space: space ?? 'local',
+    legacy: LedgerLegacy.files(directory),
+    readOnly: readOnly,
+  );
+
+  /// Opens the Space ledger, created once per host, migrating the legacy
+  /// files on the first writable open (§8). Never throws for bad data: check
+  /// [Ledger.available]. Null only when a repository is injected; throws
+  /// once disposed. A ledger unavailable for a reason other than damaged
+  /// data (a competing writer, an unknown identity, a failed read) is opened
+  /// again by the next call; its views follow it.
+  Future<Ledger?> openLedger() async {
+    _checkActive();
+    final creating = _ledgerCreating ??= _createLedger();
+    final Ledger? ledger;
+    try {
+      ledger = await creating;
+    } catch (_) {
+      if (identical(_ledgerCreating, creating)) _ledgerCreating = null;
+      rethrow;
+    }
+    if (ledger == null) return null;
+    await ledger.open();
+    _checkActive();
+    final link = sync;
+    if (link != null && ledger.available && !backgroundReader) {
+      // A binding saved by the join flow before this Space's ledger was
+      // open: the join finishes here, merging what this device had.
+      if (ledger.syncLedger == null) {
+        // The creator stopped between saving the binding and adopting its
+        // data as the genesis: it adopts now, nothing else could have.
+        final creating =
+            link.chain.length == 1 && link.chain.creator == link.device;
+        await ledger.startSync(setup: link, join: !creating);
+        _checkActive();
+      }
+      link.attach(ledger);
+    }
+    return ledger;
+  }
+
+  Future<Ledger?> _createLedger() async {
+    if (_provided != null) return null;
+    final directory = await SpaceStorage.directory(space: _spaceScope);
+    // Null means "injected repository" to callers, which then fall back to
+    // the private per-file stores; a disposed host must not look like that.
+    _checkActive();
+    // S7: in a synced Space only the owner does background work; the
+    // headless engine goes by the last decision the app wrote.
+    BackgroundGate.allows = _gate = backgroundReader
+        ? (work) => SpaceSync.cachedOwns(directory, work) ?? true
+        : (work) => sync?.owns(work) ?? true;
+    if (!backgroundReader && _spaceScope != null) {
+      try {
+        sync = await SpaceSync.load(
+          _spaceScope.id,
+          store: const KeychainBindingStore(),
+          directory: directory,
+        );
+      } catch (_) {
+        // Keys unreadable now (locked device): a synced file stays closed
+        // until the next open, never treated as damage.
+      }
+      _checkActive();
+    }
+    return ledger =
+        spaceLedger(
+            directory,
+            _spaceScope?.id,
+            // The headless engine reads beside the app's writer (§7).
+            readOnly: backgroundReader,
+          )
+          ..syncSetup = sync
+          ..addListener(_ledgerChanged);
+  }
+
+  /// Once the ledger becomes available (a retried open, an explicit reset)
+  /// life opens again in this session; memory and diary views on the same
+  /// ledger follow it.
+  void _ledgerChanged() {
+    if (!_awaitingLedger || _disposed || ledger?.available != true) return;
+    _awaitingLedger = false;
+    repo?.dispose();
+    repo = null;
+    error = null;
+    _opening = null;
+    unawaited(open().catchError((Object _) {}));
   }
 
   Future<void> _open() async {
+    // This open, not a notification during it, retries life.
+    _awaitingLedger = false;
     try {
-      final local =
-          _provided ??
-          LocalLife(
-            FileLifePersistence(
-              File(
-                '${(await SpaceStorage.directory(space: _spaceScope)).path}/local-life-v2.json',
-              ),
-            ),
-          );
+      final LocalLife local;
+      if (_provided case final provided?) {
+        local = provided;
+      } else {
+        final ledger = await openLedger();
+        if (ledger == null) return;
+        local = LocalLife.onLedger(ledger);
+      }
       if (_disposed) {
         local.dispose();
         return;
       }
       repo = local;
-      if (!local.ready) await local.open();
+      if (!local.ready) {
+        try {
+          await local.open();
+        } catch (_) {
+          // Reopened once the ledger opens: after a reset, or a retried open.
+          _awaitingLedger = ledger?.available == false;
+          rethrow;
+        }
+      }
       _checkActive();
       // Injected Life repositories may omit News (e.g. background/test hosts).
       if (!backgroundReader && (_provided == null || _providedNews != null)) {
@@ -117,8 +244,21 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
                   AppLifecycleState.resumed,
         ),
       );
+      error = null;
       _notify();
     } catch (_) {
+      // Leave nothing half-open behind for the retry.
+      store?.dispose();
+      store = null;
+      if (_provided == null) {
+        repo?.removeListener(_changed);
+        repo?.dispose();
+        repo = null;
+      }
+      if (_providedNews == null) {
+        news?.dispose();
+        news = null;
+      }
       error = '本机事项暂不可用，请重试。';
       _notify();
       rethrow;
@@ -132,6 +272,45 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     unawaited(news?.setForeground(state == AppLifecycleState.resumed));
+    sync?.foreground(state == AppLifecycleState.resumed);
+  }
+
+  /// Where the join flow keeps this Space's binding (S2 board A ③).
+  String get syncSpaceId => _spaceScope?.id ?? 'local';
+  Future<Directory> syncDirectory() =>
+      SpaceStorage.directory(space: _spaceScope);
+
+  /// Turns sync on for this Space on [hubUrl] (S2 board A): this device's
+  /// data becomes the new Space's genesis. Returns the recovery code, shown
+  /// once.
+  Future<String> createSyncedSpace(String hubUrl) async {
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    final directory = await syncDirectory();
+    final (link, code) = await SpaceSync.create(
+      localSpace: syncSpaceId,
+      hubUrl: hubUrl,
+      store: const KeychainBindingStore(),
+      directory: directory,
+    );
+    await ledger.startSync(setup: link);
+    sync = link..attach(ledger);
+    _notify();
+    return code;
+  }
+
+  /// Finishes a join or a recovery (S2 board A): the Space joined is read
+  /// from the hub and this device's own data is merged into it.
+  Future<void> joinSyncedSpace(SpaceSync link) async {
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    await ledger.startSync(setup: link, join: true);
+    sync = link..attach(ledger);
+    _notify();
   }
 
   LocalLife get _ready {
@@ -177,6 +356,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     publication.removeListener(_notify);
     publication.dispose();
     repo?.dispose();
+    sync?.dispose();
+    if (identical(BackgroundGate.allows, _gate)) BackgroundGate.reset();
+    // After the views on it.
+    ledger?.removeListener(_ledgerChanged);
+    ledger?.dispose();
     super.dispose();
   }
 }

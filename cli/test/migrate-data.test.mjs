@@ -284,43 +284,26 @@ test('a legacy root that is a link the user created is never migrated', t => {
   assert.deepEqual(resolveDataRoot(directory), {root: join(directory, '.nova-audio-agent'), legacy: true})
 })
 
-test('dry run previews the rewrite of a Space config that still lives in the legacy root', t => {
-  const {directory, legacy, root} = fixture(t)
-  const profile = join(directory, 'Library', 'Application Support', 'Nova Audio Agent Ambient Orb')
-  const legacyConfig = join(legacy, 'space', 'config.json'), movedConfig = join(root, 'space', 'config.json')
-  const settingsPath = join(profile, 'ambient-orb-settings.json')
-  write(legacyConfig, JSON.stringify({v: 2, mode: 'host', data_mode: 'existing', space: 's', personal_path: join(legacy, 'blackboard.sqlite.personal.json'), members: []}))
-  fs.chmodSync(legacyConfig, 0o600)
-  write(settingsPath, JSON.stringify({version: 5, spaceHostConfigPath: legacyConfig}))
-  fs.chmodSync(settingsPath, 0o600)
-  const dry = run(directory, {dryRun: true})
-  assert.match(dry.output, /update  .*space.config\.json: personal_path/u)
-  assert.equal(fs.existsSync(movedConfig), false)
-  assert.equal(JSON.parse(fs.readFileSync(legacyConfig, 'utf8')).personal_path, join(legacy, 'blackboard.sqlite.personal.json'))
-  assert.equal(run(directory).code, 0)
-  assert.equal(JSON.parse(fs.readFileSync(movedConfig, 'utf8')).personal_path, join(root, 'blackboard.sqlite.personal.json'))
-})
-
 test('settings and an existing-data Space config follow the move and match the runtime comparison', t => {
   const {directory, legacy, root} = fixture(t)
   const profile = join(directory, 'Library', 'Application Support', 'Nova Audio Agent Ambient Orb')
   const configPath = join(profile, 'space', 'config.json'), settingsPath = join(profile, 'ambient-orb-settings.json')
   write(configPath, JSON.stringify({v: 2, mode: 'host', data_mode: 'existing', space: 's', personal_path: join(legacy, 'blackboard.sqlite.personal.json'), members: []}))
   fs.chmodSync(configPath, 0o600)
-  write(settingsPath, JSON.stringify({version: 5, spaceHostConfigPath: configPath, knowledgePath: join(legacy, 'kb', 'k.sqlite'), codexManagedRoot: '~/.nova-audio-agent/workspaces', codexWorkspace: join(directory, 'projects'), secrets: {a: {enc: 'safeStorage', data: 'c2VhbGVk'}}}))
+  write(settingsPath, JSON.stringify({version: 5, knowledgePath: join(legacy, 'kb', 'k.sqlite'), codexManagedRoot: '~/.nova-audio-agent/workspaces', codexWorkspace: join(directory, 'projects'), secrets: {a: {enc: 'safeStorage', data: 'c2VhbGVk'}}}))
   fs.chmodSync(settingsPath, 0o600)
   const dry = run(directory, {dryRun: true})
   assert.match(dry.output, /update  .*config\.json: personal_path/u)
   assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).personal_path, join(legacy, 'blackboard.sqlite.personal.json'))
   assert.equal(run(directory).code, 0)
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-  // space-host/config.ts scopeHostSpaceSettings: resolve(expanded blackboard_path) + '.personal.json', compared literally.
+  // data-space/config.ts scopeHostSpaceSettings: resolve(expanded blackboard_path) + '.personal.json', compared literally.
   const blackboard = resolve(defaultDataPath('blackboard.sqlite', directory).replace(/^~(?=\/)/u, directory))
   assert.equal(config.personal_path, `${blackboard}.personal.json`)
   assert.equal(config.personal_path, join(root, 'blackboard.sqlite.personal.json'))
   assert.equal(fs.readFileSync(config.personal_path, 'utf8'), '{"goals":[1]}')
   const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
-  assert.deepEqual(settings, {version: 5, spaceHostConfigPath: configPath, knowledgePath: join(root, 'kb', 'k.sqlite'), codexManagedRoot: '~/.nova-personal-agent/workspaces', codexWorkspace: join(directory, 'projects'), secrets: {a: {enc: 'safeStorage', data: 'c2VhbGVk'}}})
+  assert.deepEqual(settings, {version: 5, knowledgePath: join(root, 'kb', 'k.sqlite'), codexManagedRoot: '~/.nova-personal-agent/workspaces', codexWorkspace: join(directory, 'projects'), secrets: {a: {enc: 'safeStorage', data: 'c2VhbGVk'}}})
   // Windows has no POSIX permission bits: stat reports 0o666/0o444 regardless of chmod.
   if (process.platform !== 'win32') {
     assert.equal(fs.statSync(configPath).mode & 0o777, 0o600)

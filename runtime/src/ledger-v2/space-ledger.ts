@@ -1,0 +1,337 @@
+import {randomBytes} from 'node:crypto'
+import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
+import {dirname} from 'node:path'
+import {canonical, type Json, type JsonObject} from './primitives.js'
+import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {mergeBodyOf, SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
+
+// The single writer of one Space's ledger file on the desktop (09 §7, 11 §2), mirroring the Dart `Ledger`:
+// a local Space keeps the version 2 file (checkpoint + ops + local); a synced Space's file is the engine's version 3.
+// Synchronous file I/O: the desktop holds one writer per file and the files are small.
+
+/** How a synced Space's ledger reaches the engine (11 §2). */
+export interface LedgerSyncSetup {
+  readonly hubSpace: string
+  readonly device: string
+  options(save: (file: SyncFile) => void): SyncOptions
+}
+
+export type LedgerOutcome = 'applied' | 'unchanged' | 'dropped'
+
+export interface LedgerAppend {
+  id: string
+  outcome: LedgerOutcome
+  at: string
+  /** For a life.apply: the receipt its request left in the state. */
+  lifeReceipt?: JsonObject
+}
+
+export interface LedgerOpSpec {
+  type: string
+  by: By
+  body: JsonObject
+  at?: string
+}
+
+export class LedgerFailure extends Error {
+  constructor(readonly code: 'ledger_unavailable' | 'ledger_busy' | 'batch_rejected') {
+    super(code)
+  }
+}
+
+interface FileV2 {
+  schema_version: 2
+  space: string
+  device: string
+  n: number
+  checkpoint: Checkpoint
+  ops: Op[]
+  local: JsonObject
+}
+
+const FOLD_AT = 128
+const REDACTING = new Set(['entry.forget', 'diary.delete', 'diary.drop'])
+const DEVICE = /^[A-Za-z0-9_-]{1,200}$/
+
+export function writeFileAtomic(path: string, text: string, mode?: number): void {
+  mkdirSync(dirname(path), {recursive: true})
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.writing`
+  writeFileSync(temporary, text, mode === undefined ? undefined : {mode})
+  renameSync(temporary, path)
+  if (mode !== undefined) chmodSync(path, mode)
+}
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
+function isV3(raw: string): boolean {
+  if (!raw.includes('"genesis"')) return false
+  try {
+    const data = JSON.parse(raw) as Record<string, unknown>
+    return data.schema_version === 3 && typeof data.genesis === 'object' && Array.isArray(data.confirmed) && Number.isSafeInteger(data.cursor)
+  } catch {
+    return false
+  }
+}
+
+export class SpaceLedger {
+  private sync: SyncLedger | null = null
+  private file: FileV2 | null = null
+  private head: Checkpoint | null = null
+  private listeners = new Set<() => void>()
+  private running = false
+  /** Set when the file exists but cannot be read: never overwritten. */
+  unavailable: string | null = null
+
+  constructor(
+    readonly path: string,
+    readonly space: string,
+    public syncSetup: LedgerSyncSetup | null = null,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** The sync engine of a synced Space; null for a local-only ledger. */
+  get syncLedger(): SyncLedger | null {
+    return this.sync
+  }
+
+  /** A sync round is out: the engine's file must not take writes until it is back (Dart runs both in one queue). */
+  get busy(): boolean {
+    return this.running
+  }
+
+  get available(): boolean {
+    return this.unavailable === null && (this.sync !== null || this.file !== null)
+  }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener()
+  }
+
+  // ---- open ----
+
+  open(): void {
+    this.sync = null
+    this.file = null
+    this.head = null
+    this.unavailable = null
+    if (!existsSync(this.path)) {
+      this.file = {schema_version: 2, space: this.space, device: randomBytes(12).toString('base64url'), n: 0, checkpoint: emptyCheckpoint(this.space), ops: [], local: {}}
+      this.head = this.file.checkpoint
+      return
+    }
+    const raw = readFileSync(this.path, 'utf8')
+    if (isV3(raw)) {
+      // A synced file without its setup (keys not loaded): not damage, just not open.
+      if (this.syncSetup === null) {
+        this.unavailable = 'sync_setup_missing'
+        return
+      }
+      this.adoptEngine(SyncLedger.open(JSON.parse(raw) as SyncFile, this.syncSetup.options(file => this.saveSynced(file))))
+      return
+    }
+    try {
+      const data = JSON.parse(raw) as FileV2
+      if (data.schema_version !== 2 || data.space !== this.space || !DEVICE.test(data.device) || !Number.isSafeInteger(data.n) ||
+        !isCheckpoint(this.space, data.checkpoint) || !Array.isArray(data.ops) || typeof data.local !== 'object' || data.local === null) {
+        throw new Error('invalid')
+      }
+      this.file = data
+      this.head = replayFrom(data.checkpoint, data.ops)
+    } catch {
+      this.unavailable = 'ledger_damaged'
+    }
+  }
+
+  private adoptEngine(sync: SyncLedger): void {
+    this.sync = sync
+    this.file = null
+    this.head = sync.head()
+  }
+
+  private saveSynced(file: SyncFile): void {
+    writeFileAtomic(this.path, JSON.stringify(file))
+  }
+
+  private requireOpen(): void {
+    if (!this.available) throw new LedgerFailure('ledger_unavailable')
+  }
+
+  // ---- reads ----
+
+  state(): LedgerState {
+    this.requireOpen()
+    return this.checkpoint().state
+  }
+
+  checkpoint(): Checkpoint {
+    this.requireOpen()
+    this.head ??= this.sync !== null ? this.sync.head() : replayFrom(this.file!.checkpoint, this.file!.ops)
+    return this.head
+  }
+
+  get local(): JsonObject {
+    this.requireOpen()
+    return this.sync !== null ? this.sync.local : clone(this.file!.local)
+  }
+
+  /** Called after a sync round: the engine's state may have moved. */
+  refresh(): void {
+    if (this.sync === null) return
+    this.head = this.sync.head()
+    this.notify()
+  }
+
+  // ---- writes ----
+
+  append(spec: LedgerOpSpec): LedgerAppend {
+    return this.appendAll([spec])[0]!
+  }
+
+  /**
+   * Appends `ops` in order through the single writer in one write (09 §7). A dropped or unchanged op is not
+   * persisted and does not stop the rest. With `allOrNothing`, any op not applied means nothing is written.
+   */
+  appendAll(specs: readonly LedgerOpSpec[], options: {allOrNothing?: boolean} = {}): LedgerAppend[] {
+    this.requireOpen()
+    if (this.running) throw new LedgerFailure('ledger_busy')
+    const device = this.sync !== null ? this.syncSetup!.device : this.file!.device
+    let n = this.sync !== null ? this.sync.nextN - 1 : this.file!.n
+    let head = this.checkpoint()
+    const results: LedgerAppend[] = []
+    const stored: Op[] = []
+    for (const spec of specs) {
+      const at = spec.at ?? this.now().toISOString()
+      const op: Op = {id: `${device}:${n + 1}`, device, n: n + 1, at, by: spec.by, type: spec.type, body: clone(spec.body)}
+      if (opEnvelope(op) === null) {
+        results.push({id: op.id, outcome: 'dropped', at})
+        continue
+      }
+      const next = replayFrom(head, [op])
+      if (next.state.dropped > head.state.dropped) {
+        results.push({id: op.id, outcome: 'dropped', at})
+        continue
+      }
+      if (canonical(next.state as unknown as Json) === canonical(head.state as unknown as Json)) {
+        results.push({id: op.id, outcome: 'unchanged', at, ...this.receipt(head, op)})
+        continue
+      }
+      if (op.type === 'extract.commit') {
+        // 09 §5.4 writer's duty: a put rejected as final never reaches the disk with its text.
+        const body = op.body as JsonObject
+        const puts = (body.puts as JsonObject[]).filter(put => next.state.entries[put.entry as string]?.op === op.id)
+        if (puts.length !== (body.puts as JsonObject[]).length) op.body = {...body, puts}
+      }
+      head = replayFrom(head, [op])
+      n += 1
+      stored.push(op)
+      results.push({id: op.id, outcome: 'applied', at, ...this.receipt(head, op)})
+    }
+    if (options.allOrNothing === true && results.some(r => r.outcome !== 'applied')) throw new LedgerFailure('batch_rejected')
+    if (stored.length === 0) return results
+    if (this.sync !== null) {
+      for (const op of stored) {
+        const written = this.sync.write({by: op.by, type: op.type, body: op.body, at: op.at})
+        if (written.id !== op.id) throw new Error('ledger_sync_id')
+      }
+      this.head = this.sync.head()
+    } else {
+      const file = this.file!
+      const ops = [...file.ops, ...stored]
+      const fold = ops.length >= FOLD_AT || stored.some(op => REDACTING.has(op.type))
+      // 09 §6/§7.1: a forget, delete or drop folds the log, so no erased text stays on disk.
+      const nextFile: FileV2 = fold ? {...file, n, checkpoint: head, ops: []} : {...file, n, ops}
+      writeFileAtomic(this.path, JSON.stringify(nextFile))
+      this.file = nextFile
+      this.head = head
+    }
+    this.notify()
+    return results
+  }
+
+  private receipt(head: Checkpoint, op: Op): {lifeReceipt?: JsonObject} {
+    if (op.type !== 'life.apply') return {}
+    const receipt = head.state.life_receipts[(op.body as JsonObject).request as string]
+    return receipt === undefined ? {} : {lifeReceipt: clone(receipt)}
+  }
+
+  /** One file-local value (not synced); null removes it. */
+  setLocal(key: string, value: Json | null): void {
+    this.requireOpen()
+    if (this.sync !== null) {
+      this.sync.setLocal(key, value)
+      return
+    }
+    const local = {...this.file!.local}
+    if (value === null) delete local[key]
+    else local[key] = clone(value)
+    const nextFile = {...this.file!, local}
+    if (existsSync(this.path) || Object.keys(local).length > 0) writeFileAtomic(this.path, JSON.stringify(nextFile))
+    this.file = nextFile
+  }
+
+  /** Writes the local file now (an empty, never-written ledger has no file). */
+  flush(): void {
+    if (this.file !== null && !existsSync(this.path)) writeFileAtomic(this.path, JSON.stringify(this.file))
+  }
+
+  // ---- sync (11 §2) ----
+
+  /**
+   * Turns this local ledger into a synced one: the whole state goes into the engine's checkpoint and becomes the
+   * genesis on the first connection. `join`: start from the hub instead and merge this device's data once read.
+   */
+  startSync(setup: LedgerSyncSetup, join = false): void {
+    this.requireOpen()
+    if (this.sync !== null) return
+    this.syncSetup = setup
+    const file = this.file!
+    const checkpoint = replayFrom(file.checkpoint, file.ops)
+    const options = setup.options(next => this.saveSynced(next))
+    let sync: SyncLedger
+    if (join) {
+      sync = SyncLedger.join(setup.hubSpace, options)
+      const merge = mergeBodyOf(checkpoint.state)
+      for (const [key, value] of Object.entries(file.local)) sync.setLocal(key, value)
+      if (merge !== null) sync.setLocal('pending_merge', merge)
+      if (merge === null && Object.keys(file.local).length === 0) writeFileAtomic(this.path, JSON.stringify(sync.snapshotFile()))
+    } else {
+      sync = SyncLedger.adopt(setup.hubSpace, checkpoint, file.local, options)
+    }
+    this.adoptEngine(sync)
+    this.notify()
+  }
+
+  /** Leaves sync: the shown state becomes a local version 2 file again (this device removed, or sync turned off). */
+  stopSync(): void {
+    if (this.sync === null) return
+    const head = this.sync.head()
+    head.state.space = this.space
+    const local = this.sync.local
+    delete local.pending_merge
+    const file: FileV2 = {schema_version: 2, space: this.space, device: randomBytes(12).toString('base64url'), n: 0, checkpoint: head, ops: [], local}
+    writeFileAtomic(this.path, JSON.stringify(file))
+    this.sync = null
+    this.syncSetup = null
+    this.file = file
+    this.head = head
+    this.notify()
+  }
+
+  /** Runs one engine task (a sync round or a pull), then refreshes the shown state. */
+  async runSync(task: (sync: SyncLedger) => Promise<void>): Promise<void> {
+    const sync = this.sync
+    if (sync === null || !this.available || this.running) return
+    this.running = true
+    try {
+      await task(sync)
+    } finally {
+      this.running = false
+      this.refresh()
+    }
+  }
+}

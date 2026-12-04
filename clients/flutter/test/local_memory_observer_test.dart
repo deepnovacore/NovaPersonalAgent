@@ -297,22 +297,24 @@ void main() {
           _msg(2, 'chat:b', _t0 - _minute, '周末练手冲咖啡'),
           _msg(3, 'chat:c', _t0, '最近在学古诗词朗诵'),
         ];
-        // A round never ends inside a millisecond: it runs past maxBatches.
-        await observer(maxBatches: 1).run();
-        expect(calls, hasLength(2));
-        expect(through(), _t0 - _minute);
-        // Interrupted between the two: the millisecond is read again.
-        watermark.value = null;
-        calls.clear();
+        // Interrupted between two batches of one millisecond: the
+        // watermark stays before it.
         busy = () => calls.length == 1;
         await observer().run();
         expect(calls, hasLength(1));
         expect(through(), _t0 - _minute - 1);
+        // The next round reads the rest; what was read carries a receipt in
+        // the ledger and is not read again.
         busy = null;
+        calls.clear();
         await observer().run();
         expect(
           calls.any((c) => '${c.turns.last['content']}'.contains('手冲咖啡')),
           isTrue,
+        );
+        expect(
+          calls.any((c) => '${c.turns.last['content']}'.contains('后端开发')),
+          isFalse,
         );
         expect(through(), _t0);
       },

@@ -6,6 +6,10 @@ import {recordWorkspaceRevision} from '../memory-substrate/workspace.js'
 import {migrateLegacyMemory} from '../memory-substrate/migration.js'
 import {initializeMemory, memoryOperation, type MemoryOperation} from '../memory-substrate/store.js'
 import {initializeSourceState,assertSourceStateSchema} from '../memory-substrate/source-state.js'
+import {DesktopSpace} from '../memory-substrate/desktop-space.js'
+import {mirrorPurge} from '../memory-substrate/space-mirror.js'
+import type {JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
+import {DeviceCallError} from '../ledger-v2/device-calls.js'
 
 import { z } from 'zod'
 
@@ -153,6 +157,8 @@ export type WorkspaceCard = LogicalWorkspace | WorkspaceInstance
 
 export interface MemoryLedgerStoreOptions {
   readonly memoryLockWaitMs?: number
+  /** 13-desktop-spec §6: where the Space ledger, its binding and counters live. Unset: no Space ledger. */
+  readonly spaceDirectory?: string
 }
 
 export type MemoryLedgerStoreErrorCode =
@@ -218,6 +224,8 @@ export class MemoryLedgerStore {
   #recallAuthorityRevision = 0
   #recallAuthorityEpoch = 0
   readonly #fileRepository: MarkdownRepository
+  readonly #spaceDirectory: string | undefined
+  #space: DesktopSpace | undefined
 
   constructor(
     path: string,
@@ -227,6 +235,7 @@ export class MemoryLedgerStore {
     this.#path = path
     this.#fileRepository = new MarkdownRepository(path+'.memory',{lockWaitMs:options.memoryLockWaitMs??MEMORY_LOCK_WAIT_MS})
     this.#databaseFactory = databaseFactory
+    this.#spaceDirectory = options.spaceDirectory
   }
 
   open(): void {this.withMemoryFilesLock(()=>this.#openLocked())}
@@ -263,6 +272,10 @@ export class MemoryLedgerStore {
       // timeout, while BEGIN IMMEDIATE itself waits correctly.
       database.exec('PRAGMA journal_mode=WAL')
       this.#database = database
+      if (this.#spaceDirectory !== undefined) {
+        this.#space = new DesktopSpace(this.#spaceDirectory, {memory: (operation, input) => this.memory(operation, input), database: () => this.#database})
+        this.#space.open(database)
+      }
     } catch (error) {
       try {
         if (database && trackingAuthority) {
@@ -361,7 +374,7 @@ export class MemoryLedgerStore {
         this.#joinMemoryFileAuthority()
         return {flushed:flushMemoryFiles(this.#requireDatabase())}
       }
-      if(operation==='purge')return purgeEntry(this.#requireDatabase(),this.#path,input)
+      if(operation==='purge'){const result=purgeEntry(this.#requireDatabase(),this.#path,input);mirrorPurge(this.#requireDatabase(),result.removed_entry_ids);return result}
       if(operation==='purge_index_complete')return completePurgeIndex(this.#requireDatabase(),this.#path,input)
       if(operation==='purge_status')return purgeStatus(this.#requireDatabase(),z.object({entry_prefix:z.string().min(1)}).strict().parse(input).entry_prefix,this.#path)
       this.#joinMemoryFileAuthority()
@@ -389,9 +402,23 @@ export class MemoryLedgerStore {
   syncMemoryFiles():void {if(this.#database){this.#joinMemoryFileAuthority();reconcileMemoryFiles(this.#database)}}
   flushMemoryFiles():void {if(this.#database)flushMemoryFiles(this.#database)}
 
+  /** The desktop's Space actions (13 §6); asynchronous, answered outside the request queue. */
+  async space(input: unknown): Promise<JsonRecord> {
+    if (this.#space === undefined || this.#database === undefined) return {error: 'space_unavailable'}
+    return await this.#space.action(input)
+  }
+
+  /** Calls `method` on another online device of the Space (12 §7.1); rejects with a DeviceCallError. */
+  callDevice(to: string, method: string, params: JsonValue, timeoutMs?: number): Promise<JsonValue> {
+    if (this.#space === undefined) return Promise.reject(new DeviceCallError('offline'))
+    return this.#space.callDevice(to, method, params, timeoutMs)
+  }
+
   close(): void {
     if (this.#database === undefined) return
     const database = this.#database
+    this.#space?.close(database)
+    this.#space = undefined
     this.#recallAuthorityRevision = this.#readRecallAuthorityRevision(database)
     this.#recallAuthorityEpoch = this.#readRecallAuthorityEpoch(database)
     this.#database = undefined

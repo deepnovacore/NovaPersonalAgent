@@ -19,8 +19,3 @@ for(const name of ['relay','push-gateway','runtime']){
   if(result.error)throw result.error;if(result.status!==0)process.exit(result.status??1);
  }
 }
-const integration=spawnSync(process.execPath,[join(repo,'push-gateway/test/host-integration.mjs'),
- '--gateway-output',join(out,'node_modules/@nova-personal-agent/push-gateway/dist'),
- '--runtime-output',join(out,'node_modules/@nova-personal-agent/runtime/dist')],{cwd:repo,stdio:'inherit'});
-if(integration.error)throw integration.error;
-if(integration.status!==0)process.exit(integration.status??1);

@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "Authenticated opaque relay with encrypted mailbox delivery, pairing and live streams",
+  "description": "Blind hub: member signing chain, encrypted Space logs and login",
   "engines": {
     "node": ">=22.13.0"
   },
@@ -25,8 +25,9 @@
     "./client": "./dist/src/client.js",
     "./crypto": "./dist/src/crypto.js",
     "./security": "./dist/src/security.js",
-    "./pairing": "./dist/src/pairing.js",
     "./protocol": "./dist/src/protocol.js",
+    "./chain": "./dist/src/chain.js",
+    "./space-log": "./dist/src/space-log.js",
     "./server": "./dist/src/server.js"
   },
   "bin": {

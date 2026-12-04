@@ -2,9 +2,7 @@ package com.nova.nova_mobile
 
 import android.Manifest
 import android.app.Activity
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -54,6 +52,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                         reply.success(null)
                     } catch (_: Exception) { reply.error("push_key_unavailable", null, null) }
                 }
+                "wakeDone" -> { (args["id"] as? Number)?.let { finishWake(it.toInt()) }; reply.success(null) }
                 "removeSpace" -> { (args["handle"] as? String)?.let { NovaPushCrypto.remove(app, it) }; reply.success(null) }
                 else -> reply.notImplemented()
             }
@@ -79,7 +78,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
     fun close() { permissionReply?.error("activity_closed", null, null); permissionReply = null; sink = null }
     companion object {
         private const val permissionCode = 7430
-        private var sink: EventChannel.EventSink? = null
+        @Volatile private var sink: EventChannel.EventSink? = null
         private val pending = mutableListOf<Map<String, String>>()
         private val main = Handler(Looper.getMainLooper())
         private var initialized = false
@@ -95,6 +94,23 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                     .setApiKey(BuildConfig.NOVA_FCM_API_KEY).setProjectId(BuildConfig.NOVA_FCM_PROJECT_ID).setGcmSenderId(BuildConfig.NOVA_FCM_SENDER_ID).build()) } catch (_: Exception) { }
             }
         }
+        private var wakeID = 0
+        private var wakeLatch: java.util.concurrent.CountDownLatch? = null
+        /** Called on FCM's worker thread: blocks, keeping the process awake, until Dart answers
+         * `wakeDone` for this wakeup or about 20 seconds pass. */
+        fun wake() {
+            val latch: java.util.concurrent.CountDownLatch
+            val id: Int
+            synchronized(this) {
+                if (sink == null) return
+                wakeLatch?.countDown()
+                wakeID += 1; id = wakeID
+                latch = java.util.concurrent.CountDownLatch(1); wakeLatch = latch
+            }
+            main.post { sink?.success(mapOf("type" to "wake", "id" to id)) ?: finishWake(id) }
+            latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        @Synchronized fun finishWake(id: Int) { if (id == wakeID) { wakeLatch?.countDown(); wakeLatch = null } }
         fun emit(event: Map<String, String>) { main.post { val current = sink; if (current != null) current.success(event) else synchronized(pending) { pending.add(event); if (pending.size > 32) pending.removeAt(0) } } }
         fun token(context: Context, provider: String, token: String) {
             context.getSharedPreferences("nova_push", Context.MODE_PRIVATE).edit().putString("${provider}_token", token).apply()
@@ -110,22 +126,6 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
             (vendor?.get("handle") as? String)?.let { event["handle"] = it }
             intent.getStringExtra("nova_push_handle")?.let { event["handle"] = it }
             intent.removeExtra("nova_notification_id"); intent.removeExtra("nova_push_handle"); emit(event)
-        }
-        fun notify(context: Context, data: Map<String, String>) {
-            val id = data["notificationId"]?.takeIf { it.length <= 128 } ?: return
-            val handle = data["handle"]?.takeIf { it.length <= 128 } ?: return
-            val decoded = try { NovaPushCrypto.decrypt(context, handle, data["ciphertext"] ?: "") } catch (_: Exception) { Pair("Nova", "Open Nova to view new updates.") }
-            val manager = context.getSystemService(NotificationManager::class.java)
-            if (!manager.areNotificationsEnabled()) return
-            val channel = "nova_space_updates"
-            if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channel, "Space updates", NotificationManager.IMPORTANCE_DEFAULT))
-            val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("nova_notification_id", id).putExtra("nova_push_handle", handle)
-            // Extras are not part of PendingIntent identity: use an opaque URI to keep distinct notifications distinct.
-            intent.data = android.net.Uri.parse("nova-push://open/" + android.net.Uri.encode(handle) + "/" + android.net.Uri.encode(id))
-            val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val builder = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(context, channel) else android.app.Notification.Builder(context)
-            try { manager.notify("$handle:$id", 0, builder.setSmallIcon(com.nova.nova_mobile.R.drawable.ic_stat_nova).setContentTitle(decoded.first).setContentText(decoded.second).setContentIntent(pending).setAutoCancel(true).build()) } catch (_: SecurityException) { }
         }
     }
 }

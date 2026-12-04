@@ -145,7 +145,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:setup:save',
     'nova:setup:status',
     'nova:setup:test-key',
-    'nova:space:create',
+    'nova:space:action',
     'nova:visor:configure',
     'nova:visor:get',
     'nova:visor:refresh',
@@ -871,7 +871,7 @@ test('quit kills a local engine that does not stop before its deadline', async (
   const deadline = Number(source.match(/^const ENGINE_STOP_DEADLINE_MS = (\d+)$/m)[1])
   let beforeQuit, releaseDeadline, kills = 0, quits = 0
   const context = vm.createContext({
-    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
+    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}},
     app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
     settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,

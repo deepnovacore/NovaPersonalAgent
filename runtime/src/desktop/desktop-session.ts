@@ -1579,15 +1579,13 @@ export interface BuildDesktopRealtimeCompositionOptions {
     cameraTransport: CameraCaptureTransport,
   ) => RealtimeAssembly
   readonly telemetry?: RealtimeTelemetry
-  /** Space voice calls (desktop Host only; the headless server defers them to Phase 5). */
-  readonly spaceVoice?: boolean
   readonly projectView?: ProjectConfirmationView
   readonly approvalView?: ExecutorApprovalView
   readonly createServer?: DesktopRealtimeOptions['createServer']
   readonly transportFailure?: DesktopRealtimeOptions['transportFailure']
 }
 
-/** Playback sink: the renderer bridge, or the Space voice bridge while a Space call owns audio. */
+/** Playback sink: the renderer bridge of the side that owns audio. */
 export type DesktopAudioSink = Pick<DesktopSocketBridge, 'onAudioFrame' | 'onAudioClear' | 'onAudioAlert' | 'onAudioTerminal'>
 
 export interface DesktopRealtimeComposition {
@@ -1610,11 +1608,9 @@ export function buildDesktopRealtimeComposition(
   let audioClosing = 0
   const voiceOperations = new Map<string,Promise<unknown>>()
   const audioBridge = (): DesktopAudioSink | undefined => {
-    const space = holder.realtime?.personalAgent.spaceVoiceSink()
-    if (space) return space
     return audioClosing ? undefined : audioOwner === 'phone' ? phone?.bridge : holder.desktop?.bridge
   }
-  // Local owners also hold the Host-wide arbiter lease, so a Space call can never start under them.
+  // Local owners also hold the Host-wide arbiter lease.
   let localLease: number | undefined
   const syncArbiter = () => {
     const arbiter = holder.realtime?.personalAgent.audioOwner
@@ -1629,7 +1625,6 @@ export function buildDesktopRealtimeComposition(
   const effectivePresentation = () => [...presentation.values()].includes('workbench') ? 'workbench' : [...presentation.values()].includes('orb') ? 'orb' : 'background'
   const claimAudio = (side: 'desktop' | 'phone') => {
     if (audioClosing || (audioOwner !== null && audioOwner !== side)) throw Error('voice_not_owned')
-    if (holder.realtime?.personalAgent.audioOwner.spaceDevice !== undefined) throw Error('voice_not_owned')
     audioOwner = side
     syncArbiter()
   }
@@ -1638,8 +1633,6 @@ export function buildDesktopRealtimeComposition(
     const params = input.params ?? {}
     const priorOwner = audioOwner
     if (input.method === 'conversations.voice') {
-      // The local desktop always takes over a Space call (approved decision 4); the legacy LAN phone does not.
-      if (params.enabled === true && side === 'desktop') await requireRealtime().personalAgent.audioOwner.takeOver('taken_over')
       if (params.enabled === true) { try { claimAudio(side) } catch { return {type:'personal.result',request_id:input.request_id,ok:false,error:'voice_not_owned'} } }
       else if (audioOwner !== side) return {type:'personal.result',request_id:input.request_id,ok:false,error:'voice_not_owned'}
     }
@@ -1754,10 +1747,9 @@ export function buildDesktopRealtimeComposition(
     onProjectView: view => requireDesktop().bridge.onProjectView(view),
   }, cameraTransport)
   holder.realtime = realtime
-  if (options.spaceVoice === true) realtime.personalAgent.enableSpaceVoice()
   const endpointOptions = (side: 'desktop' | 'phone'): DesktopRealtimeOptions => ({
     token: options.token,
-    ownsAudio: () => !audioClosing && holder.realtime?.personalAgent.audioOwner.spaceDevice === undefined && (audioOwner === side || (side === 'desktop' && audioOwner === null)),
+    ownsAudio: () => !audioClosing && (audioOwner === side || (side === 'desktop' && audioOwner === null)),
     ...(options.transportFailure === undefined ? {} : {transportFailure: options.transportFailure}),
     service: realtime.service,
     conversationService:id=>realtime.personalAgent.conversationService(id),

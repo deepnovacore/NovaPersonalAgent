@@ -311,7 +311,7 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 
 ## Persona templates (2026-11-26)
 
-The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay in their own Space and devices; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
 
 ## Redrawn Nova and persona templates (2026-11-27, Nova replaced 2026-11-28)
 

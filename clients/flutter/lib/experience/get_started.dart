@@ -67,7 +67,7 @@ class GetStartedFlow extends StatefulWidget {
     super.key,
     required this.language,
     required this.onCreate,
-    required this.onConnectComputer,
+    required this.onScanToJoin,
     required this.onExperienceCode,
     required this.onApiKey,
     required this.onLocalModel,
@@ -77,7 +77,7 @@ class GetStartedFlow extends StatefulWidget {
 
   /// Makes the first Space with [preset], its assistant called [name].
   final Future<void> Function(PersonaPreset preset, String name) onCreate;
-  final VoidCallback onConnectComputer;
+  final VoidCallback onScanToJoin;
 
   /// Runs the experience code dialog; true when a code was redeemed.
   final Future<bool> Function(BuildContext context) onExperienceCode;
@@ -115,7 +115,7 @@ class _GetStartedFlowState extends State<GetStartedFlow> {
       await widget.onCreate(preset, name);
       if (mounted) setState(() => step = 3);
     },
-    onConnectComputer: widget.onConnectComputer,
+    onScanToJoin: widget.onScanToJoin,
   );
 
   Widget _card(

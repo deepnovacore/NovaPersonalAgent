@@ -16,6 +16,8 @@ export interface MemoryLedgerWorker {
 
 export interface MemoryLedgerClientOptions {
   readonly memoryLockWaitMs?: number
+  /** 13-desktop-spec §6: enables the Space ledger, kept in this directory. */
+  readonly spaceDirectory?: string
   readonly workerFactory?: (url: URL, options: WorkerOptions) => MemoryLedgerWorker
 }
 
@@ -131,7 +133,7 @@ const recallAuthorityMutations = new Set<MemoryOperation>([
   'commit_consolidation', 'life_load', 'life_mutate', 'life_capture_im', 'append_evidence', 'merge',
   'delete_source', 'forget', 'record_extraction', 'record_evidence_batch',
   'migrate_legacy', 'source_connection', 'source_apply_page', 'invalidate_evidence',
-  'source_grant', 'commit_extraction',
+  'source_grant', 'commit_extraction', 'space_ledger',
 ])
 
 export class MemoryLedgerClient {
@@ -140,7 +142,10 @@ export class MemoryLedgerClient {
   readonly #workerData: {
     readonly path: string
     readonly memoryLockWaitMs?: number
+    readonly spaceDirectory?: string
   }
+  /** Space requests answered out of order, outside the queue (13 §6). */
+  readonly #outOfBand = new Map<number, (value: unknown) => void>()
   #worker: MemoryLedgerWorker
   #authorizationFence = randomUUID()
   readonly #pending = new Map<number, PendingRequest>()
@@ -164,6 +169,7 @@ export class MemoryLedgerClient {
     this.#workerData = {
       path,
       ...(options.memoryLockWaitMs === undefined ? {} : {memoryLockWaitMs: options.memoryLockWaitMs}),
+      ...(options.spaceDirectory === undefined ? {} : {spaceDirectory: options.spaceDirectory}),
     }
     this.#workerFactory = options.workerFactory
       ?? ((url: URL, configured: WorkerOptions) => new Worker(url, configured))
@@ -198,6 +204,22 @@ export class MemoryLedgerClient {
     this.#recallAuthorityRevision++
     return this.#request('memory', {memoryOperation: operation, input}, value => value, priorityRank[priority], options.signal)
       .finally(() => { this.#recallAuthorityRevision++ })
+  }
+
+  /** One of the desktop's Space actions (13 §6). Resolves with `{error}` on failure; never queues behind memory work. */
+  space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    if (this.#closed || this.#failed) return Promise.resolve({error: 'space_unavailable'})
+    const requestId = this.#nextRequestId
+    this.#nextRequestId += 1
+    return new Promise(resolve => {
+      this.#outOfBand.set(requestId, value => resolve(isRecord(value) ? value : {error: 'space_action_failed'}))
+      try {
+        this.#worker.postMessage({kind: 'request', request_id: requestId, operation: 'space', input})
+      } catch {
+        this.#outOfBand.delete(requestId)
+        resolve({error: 'space_unavailable'})
+      }
+    })
   }
 
   async open(): Promise<void> {
@@ -374,6 +396,8 @@ export class MemoryLedgerClient {
   }
 
   #rejectAll(error: MemoryLedgerClientError): void {
+    for (const resolve of this.#outOfBand.values()) resolve({error: 'space_unavailable'})
+    this.#outOfBand.clear()
     this.#queue.length = 0
     this.#inService = null
     for (const pending of this.#pending.values()) pending.reject(error)
@@ -394,6 +418,12 @@ export class MemoryLedgerClient {
       this.#observedAuthorityEpoch = response.authority_epoch
     }
     if (response.authority_changed) this.#recallAuthorityRevision++
+    const outOfBand = this.#outOfBand.get(response.request_id)
+    if (outOfBand !== undefined) {
+      this.#outOfBand.delete(response.request_id)
+      outOfBand(response.ok ? response.result : {error: 'space_action_failed'})
+      return
+    }
     if (this.#dropped.delete(response.request_id)) {
       // An abandoned read finished late; free its service slot without delivering a result.
       if (this.#inService === response.request_id) this.#inService = null

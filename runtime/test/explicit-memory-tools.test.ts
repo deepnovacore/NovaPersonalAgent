@@ -104,7 +104,7 @@ test('production composition delivers value-free traces and explicit tool receip
 import {FULL_MEMORY_TOOLS, NO_MEMORY_TOOLS, deriveMemoryToolCapabilities, planMemoryToolCapabilities, resolveMemoryToolCapabilities} from '../src/memory/tool-capabilities.js'
 import {buildCascadedRealtimeAssembly, buildTextRealtimeAssembly, buildQwenRealtimeAssembly} from '../src/composition/cascaded-realtime-assembly.js'
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
-import type {HostSpaceConfig} from '../src/space-host/config.js'
+import type {HostSpaceConfig} from '../src/data-space/config.js'
 import {composeRealtime, plannedMemoryTools} from '../src/composition/realtime-assembly.js'
 
 const fixtureGateway = {async *stream() {await Promise.reject(Error('unused'))}, complete() {throw Error('unused')}}

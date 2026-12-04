@@ -10,8 +10,8 @@ import '../context/profile_text.dart';
 const defaultAssistantName = 'Nova';
 
 /// What copy calls the assistant right now. The shell in front sets it (the
-/// standalone persona, or a Space host's name); copy that is not handed a name
-/// reads it through [named].
+/// standalone persona); copy that is not handed a name reads it through
+/// [named].
 String activeAssistantName = defaultAssistantName;
 
 /// Nova's Chinese name (approved 2026-11-28, docs/ASSET_PUBLICATION.md).

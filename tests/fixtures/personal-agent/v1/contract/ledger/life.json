@@ -1,0 +1,4800 @@
+{
+ "description": "\u00a75.5 life.apply {request, input}. A request already in life_receipts is a no-op when fingerprint(input) matches the stored hash and is refused otherwise. Otherwise input is reduced exactly as reduceLife in clients/flutter/lib/personal/life_reducer.dart, with the \u00a75.5 deltas: created_at/updated_at come from the op's at; new ids are lifeId(request); update, profile and convert skip expected_version when by=user; update and profile always set version = current + 1; undo_create ignores the request version and requires the row to be at version 1 now (and a goal to have no linked todos/ideas); convert of an already converted idea returns the existing row without created; there is no inner receipts object. A fresh convert reports created: true. Title trimming uses the \u00a72 whitespace set. Any refusal adds one to dropped and leaves life and life_receipts unchanged. Expected states follow the Dart reducer and were checked against its source by hand.",
+ "cases": [
+  {
+   "name": "create a todo, an idea and a goal; trim the title; fresh ids from lifeId(request)",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r-todo",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "  Buy milk\u3000",
+       "note": " 2L ",
+       "importance": "high",
+       "due": "2026-12-05"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "r-idea",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Learn Go",
+       "success_criteria": "",
+       "due": null
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "system",
+     "type": "life.apply",
+     "body": {
+      "request": "r-goal",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Run 10k",
+       "success_criteria": "under 60 min",
+       "importance": "normal"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r-todo2",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Shoes",
+       "goal_id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r-idea2",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Trail run",
+       "goal_id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c",
+       "note": ""
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "0a0f4dc505e548acf7fa10d260ac01d78a1b18056b5b058be16610338db61bd6",
+       "version": 1,
+       "title": "Buy milk",
+       "note": " 2L ",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "importance": "high",
+       "status": "open",
+       "due": "2026-12-05",
+       "goal_id": null,
+       "idea_id": null
+      },
+      {
+       "id": "7c7dddc98ebb284c1b65abe10c80e79d8d459cb9681b666748edd6f53132a909",
+       "version": 1,
+       "title": "Shoes",
+       "note": "",
+       "created_at": "2026-12-02T08:00:04.000Z",
+       "updated_at": "2026-12-02T08:00:04.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c",
+       "idea_id": null
+      }
+     ],
+     "ideas": [
+      {
+       "id": "58c5b382433a5dc5c6e4c001c03ba8d6d736d60e4d159ac99e34ae33f543d7c6",
+       "version": 1,
+       "title": "Learn Go",
+       "note": "",
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "status": "active",
+       "goal_id": null
+      },
+      {
+       "id": "6b9101023b481f02a093c8ecdf6eed6632163cc2a58d73c1382fb4db8d02d783",
+       "version": 1,
+       "title": "Trail run",
+       "note": "",
+       "created_at": "2026-12-02T08:00:05.000Z",
+       "updated_at": "2026-12-02T08:00:05.000Z",
+       "status": "active",
+       "goal_id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c"
+      }
+     ],
+     "goals": [
+      {
+       "id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c",
+       "version": 1,
+       "title": "Run 10k",
+       "note": "",
+       "created_at": "2026-12-02T08:00:03.000Z",
+       "updated_at": "2026-12-02T08:00:03.000Z",
+       "importance": "normal",
+       "status": "active",
+       "success_criteria": "under 60 min",
+       "idea_id": null
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "r-todo": {
+      "hash": "2bd2a023821e8bcf3ca067cf4c5ba9020f32e3b1f1945333f5df630a34cdbee7",
+      "result": {
+       "id": "0a0f4dc505e548acf7fa10d260ac01d78a1b18056b5b058be16610338db61bd6",
+       "version": 1
+      }
+     },
+     "r-idea": {
+      "hash": "c17202b9554f04c3c05380c38a2970d8bbbc9ca9ca28f892c4d5e44da3e4dbe1",
+      "result": {
+       "id": "58c5b382433a5dc5c6e4c001c03ba8d6d736d60e4d159ac99e34ae33f543d7c6",
+       "version": 1
+      }
+     },
+     "r-goal": {
+      "hash": "38bd5bc59e966edf5153170e03ddd2e7503ca9774048a651ff25ebe055d2cf80",
+      "result": {
+       "id": "5cc40166083f9998d60f2278c1981f0a3a2f2f46d679bc644cac2ebe8177159c",
+       "version": 1
+      }
+     },
+     "r-todo2": {
+      "hash": "ef73497c1b0f9de3edab247a0884b8273b42700dbb44b06d3cb095cb55981787",
+      "result": {
+       "id": "7c7dddc98ebb284c1b65abe10c80e79d8d459cb9681b666748edd6f53132a909",
+       "version": 1
+      }
+     },
+     "r-idea2": {
+      "hash": "c0f9d60b7700f459f4d89d3102eb7b5cea79801d25478b0f64178f889099bb1b",
+      "result": {
+       "id": "6b9101023b481f02a093c8ecdf6eed6632163cc2a58d73c1382fb4db8d02d783",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 0
+   }
+  },
+  {
+   "name": "create validation failures are dropped",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "extra": 1
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a2",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": " \u3000\t "
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a3",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a4",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a5",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "importance": null
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a6",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "due": "2026-02-30"
+      }
+     }
+    },
+    {
+     "id": "d1:7",
+     "device": "d1",
+     "n": 7,
+     "at": "2026-12-02T08:00:07.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a7",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "ok",
+       "due": "2026-12-01"
+      }
+     }
+    },
+    {
+     "id": "d1:8",
+     "device": "d1",
+     "n": 8,
+     "at": "2026-12-02T08:00:08.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a8",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "success_criteria": "x"
+      }
+     }
+    },
+    {
+     "id": "d1:9",
+     "device": "d1",
+     "n": 9,
+     "at": "2026-12-02T08:00:09.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a9",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "ok",
+       "goal_id": "g"
+      }
+     }
+    },
+    {
+     "id": "d1:10",
+     "device": "d1",
+     "n": 10,
+     "at": "2026-12-02T08:00:10.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a10",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "goal_id": "missing"
+      }
+     }
+    },
+    {
+     "id": "d1:11",
+     "device": "d1",
+     "n": 11,
+     "at": "2026-12-02T08:00:11.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a11",
+      "input": {
+       "op": "create",
+       "kind": "task",
+       "title": "ok"
+      }
+     }
+    },
+    {
+     "id": "d1:12",
+     "device": "d1",
+     "n": 12,
+     "at": "2026-12-02T08:00:12.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a12",
+      "input": {
+       "op": "create",
+       "title": "ok"
+      }
+     }
+    },
+    {
+     "id": "d1:13",
+     "device": "d1",
+     "n": 13,
+     "at": "2026-12-02T08:00:13.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a13",
+      "input": {
+       "op": "delete",
+       "kind": "todo",
+       "id": "x"
+      }
+     }
+    },
+    {
+     "id": "d1:14",
+     "device": "d1",
+     "n": 14,
+     "at": "2026-12-02T08:00:14.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a14",
+      "input": {
+       "kind": "todo",
+       "title": "ok"
+      }
+     }
+    },
+    {
+     "id": "d1:15",
+     "device": "d1",
+     "n": 15,
+     "at": "2026-12-02T08:00:15.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a15",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "note": null
+      }
+     }
+    },
+    {
+     "id": "d1:16",
+     "device": "d1",
+     "n": 16,
+     "at": "2026-12-02T08:00:16.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a16",
+      "input": {
+       "op": "create",
+       "kind": "todo"
+      }
+     }
+    },
+    {
+     "id": "d1:17",
+     "device": "d1",
+     "n": 17,
+     "at": "2026-12-02T08:00:17.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a17",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok",
+       "importance": "low"
+      }
+     }
+    },
+    {
+     "id": "d1:18",
+     "device": "d1",
+     "n": 18,
+     "at": "2026-12-02T08:00:18.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a18",
+      "input": {
+       "op": "create",
+       "kind": 7,
+       "title": "ok"
+      }
+     }
+    },
+    {
+     "id": "d1:19",
+     "device": "d1",
+     "n": 19,
+     "at": "2026-12-02T08:00:19.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok"
+      }
+     }
+    },
+    {
+     "id": "d1:20",
+     "device": "d1",
+     "n": 20,
+     "at": "2026-12-02T08:00:20.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a19",
+      "input": []
+     }
+    },
+    {
+     "id": "d1:21",
+     "device": "d1",
+     "n": 21,
+     "at": "2026-12-02T08:00:21.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a20",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "ok"
+      },
+      "extra": 1
+     }
+    },
+    {
+     "id": "d1:22",
+     "device": "d1",
+     "n": 22,
+     "at": "2026-12-02T08:00:22.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a21",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+      }
+     }
+    },
+    {
+     "id": "d1:23",
+     "device": "d1",
+     "n": 23,
+     "at": "2026-12-02T08:00:23.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "a22",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "\u0085Tea\u0085"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "ea00d1a0450c556a8e3289e1eb7f382e55ffe744ecce982f3e2b1a6f4d21db35",
+       "version": 1,
+       "title": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+       "note": "",
+       "created_at": "2026-12-02T08:00:22.000Z",
+       "updated_at": "2026-12-02T08:00:22.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null
+      },
+      {
+       "id": "e2a8db59374ecd02f11773fa882efcbecd498bdb277d89f5b007f7d3a2b4333a",
+       "version": 1,
+       "title": "\u0085Tea\u0085",
+       "note": "",
+       "created_at": "2026-12-02T08:00:23.000Z",
+       "updated_at": "2026-12-02T08:00:23.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null
+      }
+     ],
+     "ideas": [],
+     "goals": [],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "a21": {
+      "hash": "a667f2f65a07b5ddb8d5e95e0e85cfb9c450c12653809e0b8f8a203d7277d4f4",
+      "result": {
+       "id": "ea00d1a0450c556a8e3289e1eb7f382e55ffe744ecce982f3e2b1a6f4d21db35",
+       "version": 1
+      }
+     },
+     "a22": {
+      "hash": "95ca45a57b0a35f51788c1a0c2cbf9c2874a6e65c5a9a5d147c2f3f4e5397750",
+      "result": {
+       "id": "e2a8db59374ecd02f11773fa882efcbecd498bdb277d89f5b007f7d3a2b4333a",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 21
+   }
+  },
+  {
+   "name": "a repeated request with the same input fingerprint is a no-op; with a different input it is refused",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Buy milk"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r1",
+      "input": {
+       "title": "Buy milk",
+       "kind": "todo",
+       "op": "create"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "r1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Buy bread"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "r1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": " Buy milk"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+       "version": 1,
+       "title": "Buy milk",
+       "note": "",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null
+      }
+     ],
+     "ideas": [],
+     "goals": [],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "r1": {
+      "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+      "result": {
+       "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 2
+   }
+  },
+  {
+   "name": "update: users skip expected_version, others must match; version is current + 1; updated fields are copied",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Buy milk"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "u1",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 1,
+       "status": "doing"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "u2",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 1,
+       "title": " Buy oat milk ",
+       "importance": "high",
+       "due": "2026-12-24",
+       "note": "n"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "u3",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 2,
+       "status": "done"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "u4",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "status": "waiting",
+       "due": null
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "system",
+     "type": "life.apply",
+     "body": {
+      "request": "u5",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 4,
+       "status": "cancelled"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 5,
+       "title": "Buy oat milk",
+       "note": "n",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:06.000Z",
+       "status": "cancelled",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null,
+       "importance": "high"
+      }
+     ],
+     "ideas": [],
+     "goals": [],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "t1": {
+      "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1
+      }
+     },
+     "u1": {
+      "hash": "7a735fd6552e4b3be87cccc84d2a5dec19dad927ce5194c812a2fa7cb2d4dc05",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 2
+      }
+     },
+     "u2": {
+      "hash": "2cfff9b2c87d478bc0207f2557457fca099bdd7e9fd3fd02591f2619c6e9eb93",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 3
+      }
+     },
+     "u4": {
+      "hash": "2e30f40ae818f7c22d0d2808fdd3c6904bb591414f22663b1984bd321dd9b27f",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 4
+      }
+     },
+     "u5": {
+      "hash": "7f90fe8c52431c7c506e0cdd806f4df8af25312afe052039ea88d35ae8de934c",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 5
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 1
+   }
+  },
+  {
+   "name": "update validation failures are dropped",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Buy milk"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i1",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Idea"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "g1",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Goal"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v1",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "status": "active"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v2",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "due": null
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v3",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "success_criteria": ""
+      }
+     }
+    },
+    {
+     "id": "d1:7",
+     "device": "d1",
+     "n": 7,
+     "at": "2026-12-02T08:00:07.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v4",
+      "input": {
+       "op": "update",
+       "kind": "goal",
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "goal_id": null
+      }
+     }
+    },
+    {
+     "id": "d1:8",
+     "device": "d1",
+     "n": 8,
+     "at": "2026-12-02T08:00:08.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v5",
+      "input": {
+       "op": "update",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "status": "done"
+      }
+     }
+    },
+    {
+     "id": "d1:9",
+     "device": "d1",
+     "n": 9,
+     "at": "2026-12-02T08:00:09.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v6",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "status": "archived"
+      }
+     }
+    },
+    {
+     "id": "d1:10",
+     "device": "d1",
+     "n": 10,
+     "at": "2026-12-02T08:00:10.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v7",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "missing",
+       "status": "done"
+      }
+     }
+    },
+    {
+     "id": "d1:11",
+     "device": "d1",
+     "n": 11,
+     "at": "2026-12-02T08:00:11.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v8",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "title": "  "
+      }
+     }
+    },
+    {
+     "id": "d1:12",
+     "device": "d1",
+     "n": 12,
+     "at": "2026-12-02T08:00:12.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v9",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "status": null
+      }
+     }
+    },
+    {
+     "id": "d1:13",
+     "device": "d1",
+     "n": 13,
+     "at": "2026-12-02T08:00:13.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v10",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "status": "archived",
+       "goal_id": null
+      }
+     }
+    },
+    {
+     "id": "d1:14",
+     "device": "d1",
+     "n": 14,
+     "at": "2026-12-02T08:00:14.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "v11",
+      "input": {
+       "op": "update",
+       "kind": "goal",
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "status": "completed",
+       "success_criteria": "done when done"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1,
+       "title": "Buy milk",
+       "note": "",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null
+      }
+     ],
+     "ideas": [
+      {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 2,
+       "title": "Idea",
+       "note": "",
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:13.000Z",
+       "status": "archived",
+       "goal_id": null
+      }
+     ],
+     "goals": [
+      {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 2,
+       "title": "Goal",
+       "note": "",
+       "created_at": "2026-12-02T08:00:03.000Z",
+       "updated_at": "2026-12-02T08:00:14.000Z",
+       "status": "completed",
+       "success_criteria": "done when done",
+       "idea_id": null
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "t1": {
+      "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1
+      }
+     },
+     "i1": {
+      "hash": "ff7a81e6a6572989c6d5dc132be76eb46c288e56d6cb93a9265bee048d2fb10f",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 1
+      }
+     },
+     "g1": {
+      "hash": "f40f457796e1dae75e97dc00a5a540ca31af4af822632091f43a96595f068080",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1
+      }
+     },
+     "v10": {
+      "hash": "07dd950265185e162abd16fb355a7652562dce1ed0907f72d56bb3e170b61a3f",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 2
+      }
+     },
+     "v11": {
+      "hash": "6ebdafae8f3f01568675957e74caa4681ed36dd2197634cabdc047ac6fe24b99",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 2
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 9
+   }
+  },
+  {
+   "name": "an archived goal may stay a todo's goal on update but cannot be newly linked",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "g1",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Goal"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Linked",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "ga",
+      "input": {
+       "op": "update",
+       "kind": "goal",
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "status": "archived"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "u1",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "title": "Still linked"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t2",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "New",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i2",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "New idea",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 2,
+       "title": "Still linked",
+       "note": "",
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:04.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "idea_id": null
+      }
+     ],
+     "ideas": [],
+     "goals": [
+      {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 2,
+       "title": "Goal",
+       "note": "",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:03.000Z",
+       "status": "archived",
+       "success_criteria": "",
+       "idea_id": null
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "g1": {
+      "hash": "f40f457796e1dae75e97dc00a5a540ca31af4af822632091f43a96595f068080",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1
+      }
+     },
+     "t1": {
+      "hash": "0c490790cb1fb2b225f16780e441b5c333df6e23992b696240a71462b9d30232",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1
+      }
+     },
+     "ga": {
+      "hash": "b06101d2256c33a4ea896f83aa8d0115eec8088ee3d3ec01c8560e2fb9abe6ce",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 2
+      }
+     },
+     "u1": {
+      "hash": "00a856293276ada9b92a782525913bf332322ed28426242936c84026df973fd6",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 2
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 2
+   }
+  },
+  {
+   "name": "convert: a fresh conversion reports created; a model convert must match the idea version, a user convert ignores it; converting again returns the existing row without created and without a version check; an archived idea cannot be freshly converted",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "g1",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Goal"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i1",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Write a blog",
+       "note": "about ledgers",
+       "importance": "high",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "c-stale",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "todo",
+       "expected_version": 2
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "c1",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "c2",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "todo",
+       "expected_version": 99
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "iv",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "title": "Write a blog post"
+      }
+     }
+    },
+    {
+     "id": "d1:7",
+     "device": "d1",
+     "n": 7,
+     "at": "2026-12-02T08:00:07.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "c3",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "goal",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:8",
+     "device": "d1",
+     "n": 8,
+     "at": "2026-12-02T08:00:08.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "c4",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "idea",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:9",
+     "device": "d1",
+     "n": 9,
+     "at": "2026-12-02T08:00:09.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "c5",
+      "input": {
+       "op": "convert",
+       "id": "missing",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:10",
+     "device": "d1",
+     "n": 10,
+     "at": "2026-12-02T08:00:10.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "ia",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "status": "archived"
+      }
+     }
+    },
+    {
+     "id": "d1:11",
+     "device": "d1",
+     "n": 11,
+     "at": "2026-12-02T08:00:11.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "c6",
+      "input": {
+       "op": "convert",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:12",
+     "device": "d1",
+     "n": 12,
+     "at": "2026-12-02T08:00:12.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i2",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Archived idea"
+      }
+     }
+    },
+    {
+     "id": "d1:13",
+     "device": "d1",
+     "n": 13,
+     "at": "2026-12-02T08:00:13.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i2a",
+      "input": {
+       "op": "update",
+       "kind": "idea",
+       "id": "420fce314175df402adbeae3cfbbb85665b72d8b9bc2346f463e32a82f64b114",
+       "status": "archived"
+      }
+     }
+    },
+    {
+     "id": "d1:14",
+     "device": "d1",
+     "n": 14,
+     "at": "2026-12-02T08:00:14.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "c7",
+      "input": {
+       "op": "convert",
+       "id": "420fce314175df402adbeae3cfbbb85665b72d8b9bc2346f463e32a82f64b114",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+       "version": 1,
+       "title": "Write a blog",
+       "note": "about ledgers",
+       "created_at": "2026-12-02T08:00:04.000Z",
+       "updated_at": "2026-12-02T08:00:04.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "idea_id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45"
+      }
+     ],
+     "ideas": [
+      {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 3,
+       "title": "Write a blog post",
+       "note": "about ledgers",
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:10.000Z",
+       "importance": "high",
+       "status": "archived",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      },
+      {
+       "id": "420fce314175df402adbeae3cfbbb85665b72d8b9bc2346f463e32a82f64b114",
+       "version": 2,
+       "title": "Archived idea",
+       "note": "",
+       "created_at": "2026-12-02T08:00:12.000Z",
+       "updated_at": "2026-12-02T08:00:13.000Z",
+       "status": "archived",
+       "goal_id": null
+      }
+     ],
+     "goals": [
+      {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1,
+       "title": "Goal",
+       "note": "",
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "status": "active",
+       "success_criteria": "",
+       "idea_id": null
+      },
+      {
+       "id": "7c1c97df17c066924822b0af09a65251554962c61e23329aed04cd19020dc3b8",
+       "version": 1,
+       "title": "Write a blog post",
+       "note": "about ledgers",
+       "created_at": "2026-12-02T08:00:07.000Z",
+       "updated_at": "2026-12-02T08:00:07.000Z",
+       "status": "active",
+       "success_criteria": "",
+       "idea_id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45"
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "g1": {
+      "hash": "f40f457796e1dae75e97dc00a5a540ca31af4af822632091f43a96595f068080",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1
+      }
+     },
+     "i1": {
+      "hash": "cb18993ae17e7727899995a9c6fc5bf979b3cb7925a4fe5873a0b415d430dcc1",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 1
+      }
+     },
+     "c1": {
+      "hash": "bc127e19c56134a6e8a8d41ae6d0d4d3c2ee147bb60ce215ed5052bb517fb32d",
+      "result": {
+       "id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+       "version": 1,
+       "created": true
+      }
+     },
+     "c2": {
+      "hash": "d624c5ef62780852eff407bf0f11dede8891a208f32e47c1083c41248e9144b1",
+      "result": {
+       "id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+       "version": 1
+      }
+     },
+     "iv": {
+      "hash": "2ae4ae62727d3f5a7a4d9875711bca43a4159095bc764ece0fd6aca48792beeb",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 2
+      }
+     },
+     "c3": {
+      "hash": "bf41b5592485ea03c05773fd97e8118a6b30523c6860228ba831dcb1d2992878",
+      "result": {
+       "id": "7c1c97df17c066924822b0af09a65251554962c61e23329aed04cd19020dc3b8",
+       "version": 1,
+       "created": true
+      }
+     },
+     "ia": {
+      "hash": "871875bfe284917529348ae3f0527ae1e01595a45c6b76609a5f5eb31a90e4a1",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 3
+      }
+     },
+     "c6": {
+      "hash": "bc127e19c56134a6e8a8d41ae6d0d4d3c2ee147bb60ce215ed5052bb517fb32d",
+      "result": {
+       "id": "d0f631ca1ddba8db3bcfcb9e057cdc98d0379f1bee00e75a545147a27dadd982",
+       "version": 1
+      }
+     },
+     "i2": {
+      "hash": "7c513957134044a161550a41baf6d82b5e7cec8f90d5af826c5fbd610c1274d7",
+      "result": {
+       "id": "420fce314175df402adbeae3cfbbb85665b72d8b9bc2346f463e32a82f64b114",
+       "version": 1
+      }
+     },
+     "i2a": {
+      "hash": "f2850dc618a70725521b34ac82bce1612f799d05872db5863c72bff88f4a9dcf",
+      "result": {
+       "id": "420fce314175df402adbeae3cfbbb85665b72d8b9bc2346f463e32a82f64b114",
+       "version": 2
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 4
+   }
+  },
+  {
+   "name": "undo_create: the request version is ignored; the row must be at version 1 now and a goal must have no links",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t1",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Undo me"
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "t2",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Edited"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "e2",
+      "input": {
+       "op": "update",
+       "kind": "todo",
+       "id": "c44474038d459e40e4714afefa7bf8dae9f9834b22f5e8ec1dd434ecb62b512e",
+       "title": "Edited once"
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "x2",
+      "input": {
+       "op": "undo_create",
+       "kind": "todo",
+       "id": "c44474038d459e40e4714afefa7bf8dae9f9834b22f5e8ec1dd434ecb62b512e",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "x1",
+      "input": {
+       "op": "undo_create",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 7
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "g1",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Goal"
+      }
+     }
+    },
+    {
+     "id": "d1:7",
+     "device": "d1",
+     "n": 7,
+     "at": "2026-12-02T08:00:07.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "i1",
+      "input": {
+       "op": "create",
+       "kind": "idea",
+       "title": "Linked idea",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     }
+    },
+    {
+     "id": "d1:8",
+     "device": "d1",
+     "n": 8,
+     "at": "2026-12-02T08:00:08.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "xg",
+      "input": {
+       "op": "undo_create",
+       "kind": "goal",
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:9",
+     "device": "d1",
+     "n": 9,
+     "at": "2026-12-02T08:00:09.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "xi",
+      "input": {
+       "op": "undo_create",
+       "kind": "idea",
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:10",
+     "device": "d1",
+     "n": 10,
+     "at": "2026-12-02T08:00:10.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "xm",
+      "input": {
+       "op": "undo_create",
+       "kind": "todo",
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:11",
+     "device": "d1",
+     "n": 11,
+     "at": "2026-12-02T08:00:11.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "g2",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Lonely goal"
+      }
+     }
+    },
+    {
+     "id": "d1:12",
+     "device": "d1",
+     "n": 12,
+     "at": "2026-12-02T08:00:12.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "xg2",
+      "input": {
+       "op": "undo_create",
+       "kind": "goal",
+       "id": "4d2f4b668cfc48e6059d36e91326bf87de39ba819f35450477bc1ce614a63bbd"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "c44474038d459e40e4714afefa7bf8dae9f9834b22f5e8ec1dd434ecb62b512e",
+       "version": 2,
+       "title": "Edited once",
+       "note": "",
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:03.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null
+      }
+     ],
+     "ideas": [
+      {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 1,
+       "title": "Linked idea",
+       "note": "",
+       "created_at": "2026-12-02T08:00:07.000Z",
+       "updated_at": "2026-12-02T08:00:07.000Z",
+       "status": "active",
+       "goal_id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038"
+      }
+     ],
+     "goals": [
+      {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1,
+       "title": "Goal",
+       "note": "",
+       "created_at": "2026-12-02T08:00:06.000Z",
+       "updated_at": "2026-12-02T08:00:06.000Z",
+       "status": "active",
+       "success_criteria": "",
+       "idea_id": null
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "t1": {
+      "hash": "4d8d8216efaac1c2c879e2abebcf4a3464d4ae32349a53041898386f1a41a64d",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1
+      }
+     },
+     "t2": {
+      "hash": "9e9665ecd333f6f46c8a33ea7a19329d698adb9a7d5e2a6e292b1233cd0f3252",
+      "result": {
+       "id": "c44474038d459e40e4714afefa7bf8dae9f9834b22f5e8ec1dd434ecb62b512e",
+       "version": 1
+      }
+     },
+     "e2": {
+      "hash": "e7030f89c9cfad45c820d01d3948527cae97661fd63ecebd46c9ea20235c4058",
+      "result": {
+       "id": "c44474038d459e40e4714afefa7bf8dae9f9834b22f5e8ec1dd434ecb62b512e",
+       "version": 2
+      }
+     },
+     "x1": {
+      "hash": "716b0200e322ccc45d0ba3ebc64ad3befb382b9222d44216c0f5007222b593e8",
+      "result": {
+       "id": "628b49d96dcde97a430dd4f597705899e09a968f793491e4b704cae33a40dc02",
+       "version": 1
+      }
+     },
+     "g1": {
+      "hash": "f40f457796e1dae75e97dc00a5a540ca31af4af822632091f43a96595f068080",
+      "result": {
+       "id": "711430f6164e93803d93428bc1fab80f41e213bb197689307de8606d437c3038",
+       "version": 1
+      }
+     },
+     "i1": {
+      "hash": "63f9fd90a1e6163d25aa3a3b9b845e71012d6f7f10107a7571c82ea8f9c28d80",
+      "result": {
+       "id": "4cd9b7672d7fbee8fb51fb1e049f690342035f543a8efe734b7b5ffb0c154a45",
+       "version": 1
+      }
+     },
+     "g2": {
+      "hash": "51536bd667b182a68e6f90d48199a6742c4b636a3c946e57978a01dadde05d86",
+      "result": {
+       "id": "4d2f4b668cfc48e6059d36e91326bf87de39ba819f35450477bc1ce614a63bbd",
+       "version": 1
+      }
+     },
+     "xg2": {
+      "hash": "e182754f09930fe85a1f8855a5ddff3eab257b1db119cd2bd11142dba59db0fd",
+      "result": {
+       "id": "4d2f4b668cfc48e6059d36e91326bf87de39ba819f35450477bc1ce614a63bbd",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 4
+   }
+  },
+  {
+   "name": "profile: users skip expected_version; others must match; version is current + 1",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "p1",
+      "input": {
+       "op": "profile",
+       "about": "  I run. ",
+       "expected_version": 7
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "p2",
+      "input": {
+       "op": "profile",
+       "about": "stale",
+       "expected_version": 0
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "model",
+     "type": "life.apply",
+     "body": {
+      "request": "p3",
+      "input": {
+       "op": "profile",
+       "about": "Runner",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "p4",
+      "input": {
+       "op": "profile",
+       "about": "Runner and reader"
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "p5",
+      "input": {
+       "op": "profile",
+       "expected_version": 3
+      }
+     }
+    },
+    {
+     "id": "d1:6",
+     "device": "d1",
+     "n": 6,
+     "at": "2026-12-02T08:00:06.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "p6",
+      "input": {
+       "op": "profile",
+       "about": 5,
+       "expected_version": 3
+      }
+     }
+    },
+    {
+     "id": "d1:7",
+     "device": "d1",
+     "n": 7,
+     "at": "2026-12-02T08:00:07.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "p7",
+      "input": {
+       "op": "profile",
+       "about": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     }
+    },
+    {
+     "id": "d1:8",
+     "device": "d1",
+     "n": 8,
+     "at": "2026-12-02T08:00:08.000Z",
+     "by": "system",
+     "type": "life.apply",
+     "body": {
+      "request": "p8",
+      "input": {
+       "op": "profile",
+       "about": ""
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [],
+     "ideas": [],
+     "goals": [],
+     "profile": {
+      "about": "Runner and reader",
+      "version": 3
+     }
+    },
+    "life_receipts": {
+     "p1": {
+      "hash": "edf4110bb14b5cae4710d79de08dbeabf1a1fb4fceaccc25d365a7d0c01338a3",
+      "result": {
+       "id": "profile",
+       "version": 1
+      }
+     },
+     "p3": {
+      "hash": "f9d76693d39eda3a08de8cb513b5169bf40c29fafaad5ac32cb3933be6fad77c",
+      "result": {
+       "id": "profile",
+       "version": 2
+      }
+     },
+     "p4": {
+      "hash": "b283bdc21699c798cbda1d227a71e5f191d40a8abc0df4dfc99e733a8d55deb2",
+      "result": {
+       "id": "profile",
+       "version": 3
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 5
+   }
+  },
+  {
+   "name": "store capacity: a 201st goal is refused",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "system",
+     "type": "import",
+     "body": {
+      "life": {
+       "state": {
+        "todos": [],
+        "ideas": [],
+        "goals": [
+         {
+          "id": "g0",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g1",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g2",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g3",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g4",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g5",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g6",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g7",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g8",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g9",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g10",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g11",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g12",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g13",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g14",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g15",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g16",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g17",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g18",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g19",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g20",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g21",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g22",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g23",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g24",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g25",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g26",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g27",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g28",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g29",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g30",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g31",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g32",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g33",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g34",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g35",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g36",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g37",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g38",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g39",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g40",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g41",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g42",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g43",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g44",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g45",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g46",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g47",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g48",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g49",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g50",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g51",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g52",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g53",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g54",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g55",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g56",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g57",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g58",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g59",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g60",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g61",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g62",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g63",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g64",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g65",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g66",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g67",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g68",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g69",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g70",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g71",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g72",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g73",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g74",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g75",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g76",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g77",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g78",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g79",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g80",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g81",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g82",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g83",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g84",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g85",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g86",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g87",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g88",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g89",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g90",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g91",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g92",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g93",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g94",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g95",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g96",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g97",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g98",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g99",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g100",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g101",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g102",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g103",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g104",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g105",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g106",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g107",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g108",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g109",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g110",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g111",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g112",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g113",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g114",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g115",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g116",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g117",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g118",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g119",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g120",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g121",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g122",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g123",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g124",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g125",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g126",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g127",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g128",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g129",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g130",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g131",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g132",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g133",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g134",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g135",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g136",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g137",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g138",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g139",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g140",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g141",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g142",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g143",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g144",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g145",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g146",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g147",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g148",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g149",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g150",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g151",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g152",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g153",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g154",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g155",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g156",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g157",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g158",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g159",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g160",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g161",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g162",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g163",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g164",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g165",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g166",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g167",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g168",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g169",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g170",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g171",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g172",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g173",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g174",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g175",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g176",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g177",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g178",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g179",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g180",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g181",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g182",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g183",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g184",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g185",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g186",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g187",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g188",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g189",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g190",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g191",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g192",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g193",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g194",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g195",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g196",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g197",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g198",
+          "version": 1,
+          "status": "active"
+         },
+         {
+          "id": "g199",
+          "version": 1,
+          "status": "active"
+         }
+        ],
+        "profile": {
+         "about": "",
+         "version": 0
+        }
+       },
+       "receipts": {}
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "one-more",
+      "input": {
+       "op": "create",
+       "kind": "goal",
+       "title": "Too many"
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "todo-ok",
+      "input": {
+       "op": "create",
+       "kind": "todo",
+       "title": "Fine",
+       "goal_id": "g199"
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "id": "d2a7f86159077c84cd5a0bc45a7c729a07368a48d8075c009a8bf02e307d0f12",
+       "version": 1,
+       "title": "Fine",
+       "note": "",
+       "created_at": "2026-12-02T08:00:03.000Z",
+       "updated_at": "2026-12-02T08:00:03.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": "g199",
+       "idea_id": null
+      }
+     ],
+     "ideas": [],
+     "goals": [
+      {
+       "id": "g0",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g1",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g2",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g3",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g4",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g5",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g6",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g7",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g8",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g9",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g10",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g11",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g12",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g13",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g14",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g15",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g16",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g17",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g18",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g19",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g20",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g21",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g22",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g23",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g24",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g25",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g26",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g27",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g28",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g29",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g30",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g31",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g32",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g33",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g34",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g35",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g36",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g37",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g38",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g39",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g40",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g41",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g42",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g43",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g44",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g45",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g46",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g47",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g48",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g49",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g50",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g51",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g52",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g53",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g54",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g55",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g56",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g57",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g58",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g59",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g60",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g61",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g62",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g63",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g64",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g65",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g66",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g67",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g68",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g69",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g70",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g71",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g72",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g73",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g74",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g75",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g76",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g77",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g78",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g79",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g80",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g81",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g82",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g83",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g84",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g85",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g86",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g87",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g88",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g89",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g90",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g91",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g92",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g93",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g94",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g95",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g96",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g97",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g98",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g99",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g100",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g101",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g102",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g103",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g104",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g105",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g106",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g107",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g108",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g109",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g110",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g111",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g112",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g113",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g114",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g115",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g116",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g117",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g118",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g119",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g120",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g121",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g122",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g123",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g124",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g125",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g126",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g127",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g128",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g129",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g130",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g131",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g132",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g133",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g134",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g135",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g136",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g137",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g138",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g139",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g140",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g141",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g142",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g143",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g144",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g145",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g146",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g147",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g148",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g149",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g150",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g151",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g152",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g153",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g154",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g155",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g156",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g157",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g158",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g159",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g160",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g161",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g162",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g163",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g164",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g165",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g166",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g167",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g168",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g169",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g170",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g171",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g172",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g173",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g174",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g175",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g176",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g177",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g178",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g179",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g180",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g181",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g182",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g183",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g184",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g185",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g186",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g187",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g188",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g189",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g190",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g191",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g192",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g193",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g194",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g195",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g196",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g197",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g198",
+       "version": 1,
+       "status": "active"
+      },
+      {
+       "id": "g199",
+       "version": 1,
+       "status": "active"
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "todo-ok": {
+      "hash": "95d017c38b08c1e5c9acba6b6c8d6dfa6070e249450a950b6ac2b0588213e40b",
+      "result": {
+       "id": "d2a7f86159077c84cd5a0bc45a7c729a07368a48d8075c009a8bf02e307d0f12",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 1
+   }
+  },
+  {
+   "name": "convert matches an existing row by news_source.article_id and copies provenance fields on a fresh conversion; Dart null == null quirk: an idea whose news_source lacks article_id matches any target row without one",
+   "space": "s1",
+   "ops": [
+    {
+     "id": "d1:1",
+     "device": "d1",
+     "n": 1,
+     "at": "2026-12-02T08:00:01.000Z",
+     "by": "system",
+     "type": "import",
+     "body": {
+      "life": {
+       "state": {
+        "todos": [
+         {
+          "version": 1,
+          "title": "t",
+          "note": "",
+          "created_at": "2026-12-02T08:00:00.000Z",
+          "updated_at": "2026-12-02T08:00:00.000Z",
+          "status": "open",
+          "due": null,
+          "goal_id": null,
+          "idea_id": null,
+          "id": "todo-news",
+          "news_source": {
+           "article_id": "a1",
+           "title": "News"
+          }
+         },
+         {
+          "version": 1,
+          "title": "t",
+          "note": "",
+          "created_at": "2026-12-02T08:00:00.000Z",
+          "updated_at": "2026-12-02T08:00:00.000Z",
+          "status": "open",
+          "due": null,
+          "goal_id": null,
+          "idea_id": null,
+          "id": "todo-plain"
+         }
+        ],
+        "ideas": [
+         {
+          "version": 1,
+          "title": "t",
+          "note": "",
+          "created_at": "2026-12-02T08:00:00.000Z",
+          "updated_at": "2026-12-02T08:00:00.000Z",
+          "status": "active",
+          "goal_id": null,
+          "id": "idea-news",
+          "news_source": {
+           "article_id": "a1"
+          }
+         },
+         {
+          "version": 1,
+          "title": "Prov",
+          "note": "n",
+          "created_at": "2026-12-02T08:00:00.000Z",
+          "updated_at": "2026-12-02T08:00:00.000Z",
+          "status": "active",
+          "goal_id": null,
+          "id": "idea-prov",
+          "provenance_refs": [
+           "m1"
+          ],
+          "sources": [
+           {
+            "kind": "chat",
+            "id": "c1"
+           }
+          ],
+          "news_source": {
+           "article_id": "a2"
+          }
+         },
+         {
+          "version": 1,
+          "title": "t",
+          "note": "",
+          "created_at": "2026-12-02T08:00:00.000Z",
+          "updated_at": "2026-12-02T08:00:00.000Z",
+          "status": "active",
+          "goal_id": null,
+          "id": "idea-no-article",
+          "news_source": {}
+         }
+        ],
+        "goals": [],
+        "profile": {
+         "about": "",
+         "version": 0
+        }
+       },
+       "receipts": {}
+      }
+     }
+    },
+    {
+     "id": "d1:2",
+     "device": "d1",
+     "n": 2,
+     "at": "2026-12-02T08:00:02.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "cn",
+      "input": {
+       "op": "convert",
+       "id": "idea-news",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:3",
+     "device": "d1",
+     "n": 3,
+     "at": "2026-12-02T08:00:03.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "cp",
+      "input": {
+       "op": "convert",
+       "id": "idea-prov",
+       "target": "goal",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:4",
+     "device": "d1",
+     "n": 4,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "cq",
+      "input": {
+       "op": "convert",
+       "id": "idea-no-article",
+       "target": "goal",
+       "expected_version": 1
+      }
+     }
+    },
+    {
+     "id": "d1:5",
+     "device": "d1",
+     "n": 5,
+     "at": "2026-12-02T08:00:05.000Z",
+     "by": "user",
+     "type": "life.apply",
+     "body": {
+      "request": "cr",
+      "input": {
+       "op": "convert",
+       "id": "idea-no-article",
+       "target": "todo",
+       "expected_version": 1
+      }
+     }
+    }
+   ],
+   "state": {
+    "space": "s1",
+    "entries": {},
+    "forgotten": {},
+    "receipts": {},
+    "life": {
+     "todos": [
+      {
+       "version": 1,
+       "title": "t",
+       "note": "",
+       "created_at": "2026-12-02T08:00:00.000Z",
+       "updated_at": "2026-12-02T08:00:00.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null,
+       "id": "todo-news",
+       "news_source": {
+        "article_id": "a1",
+        "title": "News"
+       }
+      },
+      {
+       "version": 1,
+       "title": "t",
+       "note": "",
+       "created_at": "2026-12-02T08:00:00.000Z",
+       "updated_at": "2026-12-02T08:00:00.000Z",
+       "status": "open",
+       "due": null,
+       "goal_id": null,
+       "idea_id": null,
+       "id": "todo-plain"
+      }
+     ],
+     "ideas": [
+      {
+       "version": 1,
+       "title": "t",
+       "note": "",
+       "created_at": "2026-12-02T08:00:00.000Z",
+       "updated_at": "2026-12-02T08:00:00.000Z",
+       "status": "active",
+       "goal_id": null,
+       "id": "idea-news",
+       "news_source": {
+        "article_id": "a1"
+       }
+      },
+      {
+       "version": 1,
+       "title": "Prov",
+       "note": "n",
+       "created_at": "2026-12-02T08:00:00.000Z",
+       "updated_at": "2026-12-02T08:00:00.000Z",
+       "status": "active",
+       "goal_id": null,
+       "id": "idea-prov",
+       "provenance_refs": [
+        "m1"
+       ],
+       "sources": [
+        {
+         "kind": "chat",
+         "id": "c1"
+        }
+       ],
+       "news_source": {
+        "article_id": "a2"
+       }
+      },
+      {
+       "version": 1,
+       "title": "t",
+       "note": "",
+       "created_at": "2026-12-02T08:00:00.000Z",
+       "updated_at": "2026-12-02T08:00:00.000Z",
+       "status": "active",
+       "goal_id": null,
+       "id": "idea-no-article",
+       "news_source": {}
+      }
+     ],
+     "goals": [
+      {
+       "id": "e44b4bd707c540bca8615b21f850fb41e02029701df241d179c1a5f3acbf5bf1",
+       "version": 1,
+       "title": "Prov",
+       "note": "n",
+       "created_at": "2026-12-02T08:00:03.000Z",
+       "updated_at": "2026-12-02T08:00:03.000Z",
+       "provenance_refs": [
+        "m1"
+       ],
+       "sources": [
+        {
+         "kind": "chat",
+         "id": "c1"
+        }
+       ],
+       "news_source": {
+        "article_id": "a2"
+       },
+       "status": "active",
+       "success_criteria": "",
+       "idea_id": "idea-prov"
+      },
+      {
+       "id": "b79b5ab81f291e0d8ac4eab37e0e26b2a83e73b294f9ba97cf38de2b8a49e0a8",
+       "version": 1,
+       "title": "t",
+       "note": "",
+       "created_at": "2026-12-02T08:00:04.000Z",
+       "updated_at": "2026-12-02T08:00:04.000Z",
+       "news_source": {},
+       "status": "active",
+       "success_criteria": "",
+       "idea_id": "idea-no-article"
+      }
+     ],
+     "profile": {
+      "about": "",
+      "version": 0
+     }
+    },
+    "life_receipts": {
+     "cn": {
+      "hash": "685b0fd7f98684d206e7d3f69a6b50b08aedaa649734a055447628eea0cefe84",
+      "result": {
+       "id": "todo-news",
+       "version": 1
+      }
+     },
+     "cp": {
+      "hash": "0c863e8540ce07c42931cb03b15d203f137b4033c3ba0315e3c32fa8c1403b22",
+      "result": {
+       "id": "e44b4bd707c540bca8615b21f850fb41e02029701df241d179c1a5f3acbf5bf1",
+       "version": 1,
+       "created": true
+      }
+     },
+     "cq": {
+      "hash": "9e03b216fdb4fbddaad8364d6481883ccdc4540ff8cb38a34540c7ad295c2b39",
+      "result": {
+       "id": "b79b5ab81f291e0d8ac4eab37e0e26b2a83e73b294f9ba97cf38de2b8a49e0a8",
+       "version": 1,
+       "created": true
+      }
+     },
+     "cr": {
+      "hash": "af0d74c7165e4162ee93fb8905309d6c7b278cca3f2e86da7dc53c6ba8e82b2a",
+      "result": {
+       "id": "todo-plain",
+       "version": 1
+      }
+     }
+    },
+    "diary": {
+     "entries": {},
+     "closed": {}
+    },
+    "dropped": 0
+   }
+  }
+ ]
+}

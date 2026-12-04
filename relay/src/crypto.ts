@@ -2,7 +2,7 @@
 import {createPublicKey,createPrivateKey,generateKeyPairSync,randomBytes,randomUUID,verify,createHash} from 'node:crypto';
 import {openSync,closeSync,writeFileSync,readFileSync,fsyncSync,renameSync,chmodSync,unlinkSync} from 'node:fs';
 import {CompactEncrypt,compactDecrypt,CompactSign,importJWK,type JWK} from 'jose';
-import {assertId,RelayError,type RelayEnvelope} from './protocol.js';
+import {assertId,RelayError,type RelayEnvelope,type SpaceLogEntry,type SpaceLogSnapshot} from './protocol.js';
 export type {JWK} from 'jose';
 export interface DeviceIdentity {
  device:string; signingPublicKey:JWK; signingPrivateKey:JWK; encryptionPublicKey:JWK; encryptionPrivateKey:JWK;
@@ -48,18 +48,71 @@ function verifyJws(compact:string,key:JWK,typ:string):Buffer {
 export function verifyControl(proof:string,key:JWK):unknown {
  try{return JSON.parse(verifyJws(proof,key,'nova-control+jws').toString());}catch{throw new RelayError('invalid_signature');}
 }
+async function signDetachedPayload(payload: string, privateKey: JWK, typ: string): Promise<string> {
+ const compact=await new CompactSign(Buffer.from(payload)).setProtectedHeader({alg:'EdDSA',typ}).sign(await importJWK(privateKey,'EdDSA'));
+ return Buffer.from(compact).toString('base64');
+}
+function verifyDetachedPayload(sig: string, expectedPayload: string, key: JWK, typ: string): void {
+ try {
+  if(typeof sig!=='string'||Buffer.from(sig,'base64').toString('base64')!==sig)throw 0;
+  if(verifyJws(Buffer.from(sig,'base64').toString(),key,typ).toString()!==expectedPayload)throw 0;
+ }catch{throw new RelayError('invalid_signature');}
+}
+/**
+ * Log records and snapshots use a detached JWS (RFC 7515 Appendix F): `sig` is base64 of `header..signature`, so its
+ * size does not grow with the payload. The verifier rebuilds the payload from the received fields.
+ */
+async function signDetached(payload: string, privateKey: JWK, typ: string): Promise<string> {
+ const compact=await new CompactSign(Buffer.from(payload)).setProtectedHeader({alg:'EdDSA',typ}).sign(await importJWK(privateKey,'EdDSA'));
+ const parts=compact.split('.');return Buffer.from(`${parts[0]}..${parts[2]}`).toString('base64');
+}
+function verifyDetached(sig: string, payload: string, key: JWK, typ: string): void {
+ try {
+  if(typeof sig!=='string'||sig.length>1024||Buffer.from(sig,'base64').toString('base64')!==sig)throw 0;
+  const parts=Buffer.from(sig,'base64').toString().split('.');if(parts.length!==3||parts[1]!=='')throw 0;
+  verifyJws(`${parts[0]}.${Buffer.from(payload).toString('base64url')}.${parts[2]}`,key,typ);
+ }catch{throw new RelayError('invalid_signature');}
+}
 export function envelopePayload(e:Omit<RelayEnvelope,'sig'>):string {
  return JSON.stringify({v:e.v,space:e.space,id:e.id,from:e.from,to:e.to,chan:e.chan,epoch:e.epoch,expiresAt:e.expiresAt,body:e.body});
 }
 export async function signEnvelope(e:Omit<RelayEnvelope,'sig'>,privateKey:JWK):Promise<RelayEnvelope> {
- const compact=await new CompactSign(Buffer.from(envelopePayload(e))).setProtectedHeader({alg:'EdDSA',typ:'nova-envelope+jws'}).sign(await importJWK(privateKey,'EdDSA'));
- return {...e,sig:Buffer.from(compact).toString('base64')};
+ return {...e,sig:await signDetachedPayload(envelopePayload(e),privateKey,'nova-envelope+jws')};
 }
 export function verifyEnvelope(e:RelayEnvelope,key:JWK):void {
- try {
-  if(typeof e.sig!=='string'||Buffer.from(e.sig,'base64').toString('base64')!==e.sig)throw 0;
-  if(verifyJws(Buffer.from(e.sig,'base64').toString(),key,'nova-envelope+jws').toString()!==envelopePayload(e))throw 0;
- }catch{throw new RelayError('invalid_signature');}
+ verifyDetachedPayload(e.sig,envelopePayload(e),key,'nova-envelope+jws');
+}
+export function logEntryPayload(e:Omit<SpaceLogEntry,'sig'>):string {
+ return JSON.stringify({v:e.v,space:e.space,id:e.id,from:e.from,epoch:e.epoch,body:e.body});
+}
+export async function signLogEntry(e:Omit<SpaceLogEntry,'sig'>,privateKey:JWK):Promise<SpaceLogEntry> {
+ return {...e,sig:await signDetached(logEntryPayload(e),privateKey,'nova-log+jws')};
+}
+export function verifyLogEntry(e:SpaceLogEntry,key:JWK):void {
+ verifyDetached(e.sig,logEntryPayload(e),key,'nova-log+jws');
+}
+export function logSnapshotPayload(s:Omit<SpaceLogSnapshot,'sig'>):string {
+ return JSON.stringify({v:s.v,space:s.space,snapshotSeq:s.snapshotSeq,from:s.from,epoch:s.epoch,parts:[...s.parts]});
+}
+export async function signLogSnapshot(s:Omit<SpaceLogSnapshot,'sig'>,privateKey:JWK):Promise<SpaceLogSnapshot> {
+ return {...s,sig:await signDetached(logSnapshotPayload(s),privateKey,'nova-snapshot+jws')};
+}
+export function verifyLogSnapshot(s:SpaceLogSnapshot,key:JWK):void {
+ verifyDetached(s.sig,logSnapshotPayload(s),key,'nova-snapshot+jws');
+}
+/** Member chain records (12-hub-spec §1.1): a compact JWS whose payload is the record JSON. */
+export async function signChainRecord(record:unknown,privateKey:JWK):Promise<string> {
+ return new CompactSign(Buffer.from(JSON.stringify(record))).setProtectedHeader({alg:'EdDSA',typ:'nova-chain+jws'}).sign(await importJWK(privateKey,'EdDSA'));
+}
+/** The payload bytes of a chain record, verified against the signer's key. */
+export function verifyChainRecord(jws:string,key:JWK):Buffer {
+ try{return verifyJws(jws,key,'nova-chain+jws');}catch{throw new RelayError('invalid_signature');}
+}
+/** The unverified payload of a chain record, to find out who signed it. */
+export function chainRecordPayload(jws:string):Buffer {
+ if(typeof jws!=='string'||jws.length>262_144)throw new RelayError('invalid_chain_record');
+ const parts=jws.split('.');if(parts.length!==3||Buffer.from(parts[1]!,'base64url').toString('base64url')!==parts[1])throw new RelayError('invalid_chain_record');
+ return Buffer.from(parts[1]!,'base64url');
 }
 function contentKey(key:Uint8Array):void {if(!(key instanceof Uint8Array)||key.length!==32)throw new RelayError('invalid_content_key');}
 export async function encryptBody(value:unknown,key:Uint8Array):Promise<string> {

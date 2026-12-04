@@ -1,0 +1,1874 @@
+{
+  "description": "11-sync-spec: scripted devices against an in-process hub. Every device must end in expect.state (dropped ignored), with no pending ops and no SECRET text in any file or on the hub.",
+  "scenarios": [
+    {
+      "name": "a local ledger becomes the genesis and a joining device reads it",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:01.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "likes green tea"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "likes green tea"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:02.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "Buy milk"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 3
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "e1": {
+              "id": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": null,
+              "content": {
+                "text": "likes green tea"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "likes green tea"
+                }
+              ],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:01.000Z",
+              "updated_at": "2026-12-02T08:00:01.000Z",
+              "op": "A:1"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "Buy milk",
+                "note": "",
+                "created_at": "2026-12-02T08:00:02.000Z",
+                "updated_at": "2026-12-02T08:00:02.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r1": {
+              "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "offline edits converge; the user edit wins over a stale model write",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:03.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "v1"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "v1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": true
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:04.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "user says v2"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "user says v2"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "B",
+          "op": {
+            "by": "model",
+            "at": "2026-12-02T08:00:05.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "inferred",
+              "content": {
+                "text": "model guess"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "model guess"
+                }
+              ],
+              "base": "A:2"
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "B",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:06.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r2",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "Call mum"
+              }
+            }
+          }
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": false
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "e1": {
+              "id": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": null,
+              "content": {
+                "text": "user says v2"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "user says v2"
+                }
+              ],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:03.000Z",
+              "updated_at": "2026-12-02T08:00:04.000Z",
+              "op": "A:2"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1,
+                "title": "Call mum",
+                "note": "",
+                "created_at": "2026-12-02T08:00:06.000Z",
+                "updated_at": "2026-12-02T08:00:06.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r2": {
+              "hash": "556b3ab3595d3c52492ecbb58f8f83be287964c3c1fbde8ef02036d08a423902",
+              "result": {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "two devices convert the same idea offline; only the first in hub order takes effect",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:07.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r-i",
+              "input": {
+                "op": "create",
+                "kind": "idea",
+                "title": "Learn Go"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": true
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:08.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "conv-a",
+              "input": {
+                "op": "convert",
+                "id": "c9ecbcc47fc573a349668c1e71670548e6a0d52cfcbbb249142246fb19648b5b",
+                "target": "todo"
+              }
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "B",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:09.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "conv-b",
+              "input": {
+                "op": "convert",
+                "id": "c9ecbcc47fc573a349668c1e71670548e6a0d52cfcbbb249142246fb19648b5b",
+                "target": "todo"
+              }
+            }
+          }
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": false
+        },
+        {
+          "do": "sync",
+          "dev": "B"
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {},
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "449370cc308b740954bdff539142e4fbba116bfec3bfd4b2f729d6691c2f4641",
+                "version": 1,
+                "title": "Learn Go",
+                "note": "",
+                "created_at": "2026-12-02T08:00:09.000Z",
+                "updated_at": "2026-12-02T08:00:09.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": "c9ecbcc47fc573a349668c1e71670548e6a0d52cfcbbb249142246fb19648b5b"
+              }
+            ],
+            "ideas": [
+              {
+                "id": "c9ecbcc47fc573a349668c1e71670548e6a0d52cfcbbb249142246fb19648b5b",
+                "version": 1,
+                "title": "Learn Go",
+                "note": "",
+                "created_at": "2026-12-02T08:00:07.000Z",
+                "updated_at": "2026-12-02T08:00:07.000Z",
+                "status": "active",
+                "goal_id": null
+              }
+            ],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r-i": {
+              "hash": "6af9f3cc6e2a38847308d7ae36dc6a2747d135f19fe962b3f3cf6f8eb506dc24",
+              "result": {
+                "id": "c9ecbcc47fc573a349668c1e71670548e6a0d52cfcbbb249142246fb19648b5b",
+                "version": 1
+              }
+            },
+            "conv-b": {
+              "hash": "a66d6b46131f9d696404df9dc2ae4104ad81198e54aa158a4602b6bf657f9b90",
+              "result": {
+                "id": "449370cc308b740954bdff539142e4fbba116bfec3bfd4b2f729d6691c2f4641",
+                "version": 1,
+                "created": true
+              }
+            },
+            "conv-a": {
+              "hash": "a66d6b46131f9d696404df9dc2ae4104ad81198e54aa158a4602b6bf657f9b90",
+              "result": {
+                "id": "449370cc308b740954bdff539142e4fbba116bfec3bfd4b2f729d6691c2f4641",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "a lost ack is retried with the same bytes and applied once",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "dropAck",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:10.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "Buy milk"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {},
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "Buy milk",
+                "note": "",
+                "created_at": "2026-12-02T08:00:10.000Z",
+                "updated_at": "2026-12-02T08:00:10.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r1": {
+              "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "forgetting offline erases at once and the hub is compacted past it",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:11.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "SECRET-ONE"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "SECRET-ONE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:12.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e2",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "SECRET-TWO"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e2",
+                  "quote": "SECRET-TWO"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:13.000Z",
+            "type": "entry.forget",
+            "body": {
+              "entry": "e1"
+            }
+          }
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:14.000Z",
+            "type": "entry.forget",
+            "body": {
+              "entry": "e2"
+            }
+          }
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "e1": {
+              "id": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": "user",
+              "content": {},
+              "evidence": [],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:11.000Z",
+              "updated_at": "2026-12-02T08:00:13.000Z",
+              "op": "A:3"
+            },
+            "e2": {
+              "id": "e2",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": "user",
+              "content": {},
+              "evidence": [],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:12.000Z",
+              "updated_at": "2026-12-02T08:00:14.000Z",
+              "op": "A:4"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {},
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "an erase after a lost ack drops the sealed bytes and does not resend what landed",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "dropAck",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:15.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "SECRET-ACK"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "SECRET-ACK"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:16.000Z",
+            "type": "entry.forget",
+            "body": {
+              "entry": "e1"
+            }
+          }
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "e1": {
+              "id": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": "user",
+              "content": {},
+              "evidence": [],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:15.000Z",
+              "updated_at": "2026-12-02T08:00:16.000Z",
+              "op": "A:2"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {},
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "a device behind the compaction point starts again from the snapshot",
+      "creator": {
+        "dev": "A",
+        "options": {
+          "owner": true,
+          "snapshotEvery": 3
+        }
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:17.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r0",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 0"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:18.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 1"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:19.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r2",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 2"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:20.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r3",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 3"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:21.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r4",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 4"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:22.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r5",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 5"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:23.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r6",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 6"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:24.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r7",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "task 7"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "offline",
+          "dev": "B",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {},
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "dd191696e15e2ee293410d02454c5f9461a2249dee6d57c75f264eaeb83a3782",
+                "version": 1,
+                "title": "task 0",
+                "note": "",
+                "created_at": "2026-12-02T08:00:17.000Z",
+                "updated_at": "2026-12-02T08:00:17.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "task 1",
+                "note": "",
+                "created_at": "2026-12-02T08:00:18.000Z",
+                "updated_at": "2026-12-02T08:00:18.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1,
+                "title": "task 2",
+                "note": "",
+                "created_at": "2026-12-02T08:00:19.000Z",
+                "updated_at": "2026-12-02T08:00:19.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+                "version": 1,
+                "title": "task 3",
+                "note": "",
+                "created_at": "2026-12-02T08:00:20.000Z",
+                "updated_at": "2026-12-02T08:00:20.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "a2ec8adac7fd24b4b7a8edd89d06990579f6123f5724a14b47ee4bddfb2ba572",
+                "version": 1,
+                "title": "task 4",
+                "note": "",
+                "created_at": "2026-12-02T08:00:21.000Z",
+                "updated_at": "2026-12-02T08:00:21.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "5eb242aeb68552862913d602cff36deb4cafc18a46cfdea393b4bc1c6917a669",
+                "version": 1,
+                "title": "task 5",
+                "note": "",
+                "created_at": "2026-12-02T08:00:22.000Z",
+                "updated_at": "2026-12-02T08:00:22.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "25f1c790f16f423d2f942b70378ed075972ab0affbf3f35f12e015c13f29406f",
+                "version": 1,
+                "title": "task 6",
+                "note": "",
+                "created_at": "2026-12-02T08:00:23.000Z",
+                "updated_at": "2026-12-02T08:00:23.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "dbb7b294e78f1c47d4a10d160442fb6a276ea0eedd9ca7c7206731f29257b511",
+                "version": 1,
+                "title": "task 7",
+                "note": "",
+                "created_at": "2026-12-02T08:00:24.000Z",
+                "updated_at": "2026-12-02T08:00:24.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r0": {
+              "hash": "93e341be45078a3696c38a78b71564a96294212041cd31a6ca666d4182c535a6",
+              "result": {
+                "id": "dd191696e15e2ee293410d02454c5f9461a2249dee6d57c75f264eaeb83a3782",
+                "version": 1
+              }
+            },
+            "r1": {
+              "hash": "759601c23c193ba7b92883954a9e268d66c0f890e2dfb538110e6a22337ce981",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            },
+            "r2": {
+              "hash": "e0935bb478ddfbdeba68a23e72c1d518f514d239ce368a4b0b27cf65ef849ccf",
+              "result": {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1
+              }
+            },
+            "r3": {
+              "hash": "6834d4aa5f4cacc26ffecda5ea7630cf7f4ef3cf78b43be8168abb85fe6098f4",
+              "result": {
+                "id": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+                "version": 1
+              }
+            },
+            "r4": {
+              "hash": "cccd1e4f1254030f6de5f802eb75b25402dead20c67aa7ca6c9cc240bd8af8d5",
+              "result": {
+                "id": "a2ec8adac7fd24b4b7a8edd89d06990579f6123f5724a14b47ee4bddfb2ba572",
+                "version": 1
+              }
+            },
+            "r5": {
+              "hash": "09a0add62e8c1107c62c03f76abed57078bf4feb67733ecc93940e36cb4d849f",
+              "result": {
+                "id": "5eb242aeb68552862913d602cff36deb4cafc18a46cfdea393b4bc1c6917a669",
+                "version": 1
+              }
+            },
+            "r6": {
+              "hash": "fb1f6349b75a2aabcf71a0df835d6e5314dcd8d6e79da2c13037818397d6f95f",
+              "result": {
+                "id": "25f1c790f16f423d2f942b70378ed075972ab0affbf3f35f12e015c13f29406f",
+                "version": 1
+              }
+            },
+            "r7": {
+              "hash": "60c8bce21bb1ced709c0d44385b49ca5b91a79146cb588797f2b7536aef9eb4a",
+              "result": {
+                "id": "dbb7b294e78f1c47d4a10d160442fb6a276ea0eedd9ca7c7206731f29257b511",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "an op larger than one record travels in parts while others keep writing",
+      "hub": {
+        "maxEntryBytes": 4096
+      },
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "dropAck",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:25.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "big",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:big",
+                  "quote": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": true
+        },
+        {
+          "do": "write",
+          "dev": "B",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:26.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "Buy milk"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "B"
+        },
+        {
+          "do": "offline",
+          "dev": "A",
+          "on": false
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "big": {
+              "id": "big",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": null,
+              "content": {
+                "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:big",
+                  "quote": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                }
+              ],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:25.000Z",
+              "updated_at": "2026-12-02T08:00:25.000Z",
+              "op": "A:1"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "Buy milk",
+                "note": "",
+                "created_at": "2026-12-02T08:00:26.000Z",
+                "updated_at": "2026-12-02T08:00:26.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r1": {
+              "hash": "8884b2865c8a973a68f40880c760750c7fe112073358ede18175e0eb98d762a3",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "a missing key stops reading until it arrives",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "epoch",
+          "grant": [
+            "A"
+          ]
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:27.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "new epoch"
+              }
+            }
+          }
+        },
+        {
+          "do": "settle",
+          "rounds": 3
+        },
+        {
+          "do": "grant",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 3
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {},
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "new epoch",
+                "note": "",
+                "created_at": "2026-12-02T08:00:27.000Z",
+                "updated_at": "2026-12-02T08:00:27.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r1": {
+              "hash": "4a7ead7a34d3177fb92a628f3067b595a67d53f23e3c4d74614ad3476fd29b09",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "disabling sync on the only device, then enabling again",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:28.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r1",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "one"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:29.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r2",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "two"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "disable",
+          "dev": "A"
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:30.000Z",
+            "type": "life.apply",
+            "body": {
+              "request": "r3",
+              "input": {
+                "op": "create",
+                "kind": "todo",
+                "title": "three"
+              }
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {},
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1,
+                "title": "one",
+                "note": "",
+                "created_at": "2026-12-02T08:00:28.000Z",
+                "updated_at": "2026-12-02T08:00:28.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1,
+                "title": "two",
+                "note": "",
+                "created_at": "2026-12-02T08:00:29.000Z",
+                "updated_at": "2026-12-02T08:00:29.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              },
+              {
+                "id": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+                "version": 1,
+                "title": "three",
+                "note": "",
+                "created_at": "2026-12-02T08:00:30.000Z",
+                "updated_at": "2026-12-02T08:00:30.000Z",
+                "status": "open",
+                "due": null,
+                "goal_id": null,
+                "idea_id": null
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {
+            "r1": {
+              "hash": "e9295aa93529c119c52d63fa2e9e1ce76b56f779420be0cff09d4fe14be4bb94",
+              "result": {
+                "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+                "version": 1
+              }
+            },
+            "r2": {
+              "hash": "1fabd6eee8ba96f2bbab379dccfc59ae25707f3fba1edd98caa46497e503e719",
+              "result": {
+                "id": "db77fd01af957221a4989b64b3770a83a3c56068405b9f0e9408feae57fd17e4",
+                "version": 1
+              }
+            },
+            "r3": {
+              "hash": "dc54b4e72e1a770b7d15d49889768aa24c5354696d80e031f35be5a000219c09",
+              "result": {
+                "id": "e49d63b2a8a78f048bafc4b4590029603a5a4165ee8bf98af15d62f24cd83479",
+                "version": 1
+              }
+            }
+          },
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    },
+    {
+      "name": "a joining device writes its merge op once",
+      "creator": {
+        "dev": "A"
+      },
+      "steps": [
+        {
+          "do": "write",
+          "dev": "A",
+          "op": {
+            "by": "user",
+            "at": "2026-12-02T08:00:31.000Z",
+            "type": "entry.put",
+            "body": {
+              "entry": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "content": {
+                "text": "space fact"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "space fact"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "do": "sync",
+          "dev": "A"
+        },
+        {
+          "do": "join",
+          "dev": "B"
+        },
+        {
+          "do": "settle",
+          "rounds": 2
+        },
+        {
+          "do": "write",
+          "dev": "B",
+          "op": {
+            "by": "system",
+            "at": "2026-12-02T08:00:32.000Z",
+            "type": "merge",
+            "body": {
+              "memory": [
+                {
+                  "id": "j1",
+                  "kind": "fact",
+                  "origin": "stated",
+                  "written_by": "user",
+                  "deleted": null,
+                  "content": {
+                    "text": "joiner fact"
+                  },
+                  "evidence": [],
+                  "hashes": [],
+                  "valid_until": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "updated_at": "2026-11-01T00:00:00Z"
+                }
+              ],
+              "life": {
+                "todos": [
+                  {
+                    "id": "tj",
+                    "version": 1,
+                    "title": "joiner todo"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "do": "settle",
+          "rounds": 10
+        }
+      ],
+      "expect": {
+        "state": {
+          "space": "s1",
+          "entries": {
+            "e1": {
+              "id": "e1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": null,
+              "content": {
+                "text": "space fact"
+              },
+              "evidence": [
+                {
+                  "ref": "local:chat:c1:e1",
+                  "quote": "space fact"
+                }
+              ],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-12-02T08:00:31.000Z",
+              "updated_at": "2026-12-02T08:00:31.000Z",
+              "op": "A:1"
+            },
+            "j1": {
+              "id": "j1",
+              "kind": "fact",
+              "origin": "stated",
+              "written_by": "user",
+              "deleted": null,
+              "content": {
+                "text": "joiner fact"
+              },
+              "evidence": [],
+              "hashes": [],
+              "valid_until": null,
+              "created_at": "2026-11-01T00:00:00Z",
+              "updated_at": "2026-11-01T00:00:00Z",
+              "op": "B:1"
+            }
+          },
+          "forgotten": {},
+          "receipts": {},
+          "life": {
+            "todos": [
+              {
+                "id": "tj",
+                "version": 1,
+                "title": "joiner todo"
+              }
+            ],
+            "ideas": [],
+            "goals": [],
+            "profile": {
+              "about": "",
+              "version": 0
+            }
+          },
+          "life_receipts": {},
+          "diary": {
+            "entries": {},
+            "closed": {}
+          },
+          "dropped": 0
+        },
+        "genesis": {
+          "A": "done",
+          "B": "done"
+        }
+      }
+    }
+  ]
+}

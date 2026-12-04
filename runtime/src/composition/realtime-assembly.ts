@@ -1,9 +1,13 @@
+import {SpaceLogs} from '../personal-agent/space-logs.js'
+import type {DeviceInfo} from '../personal-agent/settings-sync.js'
+import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
 export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerifierConsumer} from '../memory/consumer.js'
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
-import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
+import {readHostSpaceConfig} from '../data-space/config.js'
+import {HostModelRoutesStore} from '../data-space/model-settings.js'
 import type {UsageContext} from '../usage/context.js'
 import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
@@ -307,6 +311,8 @@ export class RealtimeAssembly {
   readonly tools: CompiledTools
 
   readonly #sharedPersonal: boolean
+  readonly #spaceDirectory: string | undefined
+  #spaceLogs: SpaceLogs | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -379,6 +385,9 @@ export class RealtimeAssembly {
     readonly spaceHostEnvironment?:NodeJS.ProcessEnv
     readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
+    readonly backgroundAllowed?: (work: BackgroundWork) => boolean
+    /** 14: the Space directory whose binding the conversation and settings logs ride on. */
+    readonly spaceDirectory?: string
     readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
     readonly onUsage?:UsageReporter
@@ -403,6 +412,7 @@ export class RealtimeAssembly {
     this.#idFactory = input.idFactory
     this.#unbindSuggestionSelected = input.unbindSuggestionSelected
     this.#sharedPersonal = input.sharedPersonal !== undefined
+    this.#spaceDirectory = input.spaceDirectory
     this.#spaceHostConfigPath=input.spaceHostConfigPath??process.env.NOVA_SPACE_HOST_CONFIG
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
@@ -411,6 +421,7 @@ export class RealtimeAssembly {
     this.personalAgent = input.sharedPersonal?.host ?? new PersonalAgentHost({
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),
+      ...(input.backgroundAllowed?{backgroundAllowed:input.backgroundAllowed}:{}),
       newsLanguage: input.core.personalAgentConfig?.newsLanguage ?? 'en',
       profileParticipantMessages: input.core.personalAgentConfig?.profileParticipantMessages === true,
       path: spaceConfig?.personal_path ?? input.core.personalAgentConfig?.path ?? join(mkdtempSync(join(realpathSync(tmpdir()), 'nova-personal-')), 'personal.json'),
@@ -516,6 +527,24 @@ export class RealtimeAssembly {
     return operation
   }
 
+  /**
+   * 13 §6: one of the desktop's Space actions, for the settings page. A change the settings log carries (this
+   * device's name after binding, the background owner) goes out with a round right after.
+   */
+  async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    const memory = this.#personalMemory
+    if (!(memory instanceof SubstrateMemoryResource)) return {error: 'memory_unavailable'}
+    const result = await memory.space(input)
+    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
+    if (changed && result.error === undefined) void this.#spaceLogs?.round()
+    return result
+  }
+
+  /** Members' names and models from the settings log (14 §3.1). */
+  spaceDeviceNames(): Record<string, DeviceInfo> {
+    return this.#spaceLogs?.settings?.deviceNames ?? {}
+  }
+
   /** Replace the audible conversation and its durable blackboard while preserving external work. */
   clearConversation(): Promise<void> {
     if (this.#clearConversationOperation !== null) return this.#clearConversationOperation
@@ -577,8 +606,12 @@ export class RealtimeAssembly {
         this.#acceptProjectContext(context)
       }
       await this.core.start()
-      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceHost(await loadSpaceHostController(this.personalAgent,memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
+        this.#spaceLogs.start()
+      }
     } catch (error) {
       if (this.#state === 'starting') {
         await this.#closePersonalMemory()
@@ -640,6 +673,7 @@ export class RealtimeAssembly {
 
     this.#unsubscribePersonalEvents()
     this.#unbindPersonalModelContext()
+    this.#spaceLogs?.stop()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     this.#unbindSuggestionSelected?.()
 
@@ -797,6 +831,7 @@ export class RealtimeAssembly {
 
   async #closePersonalMemory(): Promise<CleanupResult> {
     if (this.#sharedPersonal) return {kind: 'resolved'}
+    this.#spaceLogs?.stop()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     const personalMemory = this.#personalMemory
     if (personalMemory === undefined) return {kind: 'resolved'}
@@ -1184,7 +1219,6 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       },
     }}),
     idFactory,
-    spaceMobile:{invoke:(args,context)=>{const host=options.sharedPersonal?.host??assemblyHolder.current?.personalAgent;if(!host)throw Error('personal_store_not_ready');return host.invokeSpaceMobile(args,context)}},
     ...(options.scheduleHost?{scheduleHost:options.scheduleHost}:{}),
     ...(options.scopedTool?{scopedTool:options.scopedTool}:{}),
     ...(options.validateScopedContext?{validateScopedContext:options.validateScopedContext}:{}),
@@ -1526,7 +1560,12 @@ export function composeRealtime(
   const composition = options.memoryComposition
   const local = composition?.kind === 'ledger' ? composition.local : undefined
   let sharedClient: MemoryLedgerClient | undefined
-  const getClient = () => sharedClient ??= new MemoryLedgerClient(spaceConfig&&spaceConfig.data_mode!=='existing'?spaceConfig.personal_path+'.memory.sqlite':memoryPath(options.settings.workspace_graph_path.replace(/^~(?=\/)/u, memoryHome())))
+  const ledgerPath = spaceConfig&&spaceConfig.data_mode!=='existing'?spaceConfig.personal_path+'.memory.sqlite':memoryPath(options.settings.workspace_graph_path.replace(/^~(?=\/)/u, memoryHome()))
+  // 13-desktop-spec §6: the personal memory's Space ledger lives next to its database.
+  const spaceDirectory = ledgerPath === ':memory:' ? null : ledgerPath + '.space'
+  const getClient = () => sharedClient ??= new MemoryLedgerClient(ledgerPath, spaceDirectory === null ? {} : {spaceDirectory})
+  // S7: in a synced Space only the elected device does background work; the memory worker keeps the decision current.
+  const backgroundAllowed = (work: BackgroundWork) => backgroundAllows(spaceDirectory, work)
   const sharedEmbedding=core.knowledge?.embedding??(local?new DashScopeEmbeddingProvider({...(options.onUsage?{onUsage:options.onUsage}:{}),baseUrl:local.embedding.baseUrl,apiKey:local.embedding.apiKey,model:local.embedding.model}):undefined)
   const extraction=local?.extraction??(()=>{const connection=resolveMemoryExtractionConnection(options.settings);return {baseUrl:connection.baseUrl,apiKey:connection.apiKey}})()
   const memoryGateway=local?(extraction.apiKey.trim()?createLocalMemoryGateway({...(options.onUsage?{onUsage:options.onUsage}:{}),...extraction,clock:new RealClock()}):unconfiguredModelGateway):core.gateway
@@ -1539,7 +1578,7 @@ export function composeRealtime(
       ...(sharedEmbedding?{embedding:sharedEmbedding,embeddingFingerprint:embeddingHash('sha256').update((core.knowledge?resolveEmbeddingConnection(options.settings).baseUrl:local!.embedding.baseUrl)+'|'+sharedEmbedding.id).digest('hex')} : {}),
       sourceProcessingLlm:extraction,
       extractionFingerprint:embeddingHash('sha256').update(extraction.baseUrl+'|'+(local?.extractionModel??options.settings.fast_model)).digest('hex'),
-      personalMemoryEnabled:local!==undefined,inputConsent:local!==undefined,includeWorkspaceGraph:false,profileParticipantMessages:options.settings.profile_participant_messages,
+      personalMemoryEnabled:local!==undefined,backgroundAllowed,inputConsent:local!==undefined,includeWorkspaceGraph:false,profileParticipantMessages:options.settings.profile_participant_messages,
       conversationProviders: configuredMemoryConsumers(options.settings),
       conversationRecipients:Object.fromEntries((['text','voice'] as const).flatMap(mode=>{const recipient=configuredMemoryRecipient(options.settings,mode);return recipient?[[recipient.consumer,recipient.provider]]:[]})),
       consolidation:{enabled:options.settings.memory_consolidation_enabled,timezone:options.settings.memory_consolidation_timezone,hour:options.settings.memory_consolidation_hour},
@@ -1560,6 +1599,8 @@ export function composeRealtime(
   const memoryConsumerFingerprint = options.memoryConsumerFingerprint ?? configuredMemoryConsumer(options.settings,options.memoryReadMode ?? 'voice')
   return buildRealtimeAssembly({
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
+    ...(localLedger ? {backgroundAllowed} : {}),
+    ...(localLedger && spaceDirectory !== null ? {spaceDirectory} : {}),
     core,
     provider,
     ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),

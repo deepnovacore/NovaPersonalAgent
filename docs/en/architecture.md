@@ -69,7 +69,7 @@ Camera monitoring and direct tool calls have their own lifecycles; they do not a
 
 ## Desktop and phone
 
-The computer runs models, memory and task execution as the Space Host. The mobile client (iOS & Android) handles input, playback, messages and approval controls, connecting to the Host through the encrypted relay (or running as a standalone Space).
+Computers and phones (iOS & Android) each run models, memory and tasks locally. Several devices can share one Space: each keeps the whole Space and exchanges encrypted logs through a sync server that cannot read them (see [Multiple devices](multi-device.md)).
 
 Settings separate **Save** from **Restart**. Service changes take effect after restarting the backend; appearance and wake settings apply after saving. See the [setup guide](getting-started.md) and [phone connection guide](iphone.md).
 

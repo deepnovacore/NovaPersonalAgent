@@ -24,9 +24,9 @@
 </picture>
 
 - **Dual-Brain Runtime:** The **Front Brain** stays responsive in realtime voice/text while the **Back Brain** orchestrates durable background tasks, evidence checks, and take-over/hand-back controls.
-- **Authoritative Local Host:** Model keys, permissions, source connectors, and personal memory stay on your Host (`0700` private storage); retrieved memories never grant execution authority.
+- **Local Authority:** Model keys, permissions, source connectors, and personal memory stay on your devices (`0700` private storage); retrieved memories never grant execution authority.
 - **Specialist Executors:** Delegate coding (`Codex` + `ACP` agents), desktop GUI (`Computer Use`), phone automation (`mobile.run`), and independent `Loop Camera` monitoring (runtime only; deferred in the v1.0 desktop app) under unified host approval gates.
-- **E2EE Space Connectivity:** Pair iOS and Android (**NovaCore**) to your desktop or headless Host via Tailscale Serve or a self-hosted zero-knowledge `relay`.
+- **E2EE Multi-device Spaces:** Phones (**NovaCore**, iOS and Android) and computers share one Space through a self-hosted zero-knowledge sync server that stores only ciphertext.
 
 ---
 
@@ -59,9 +59,9 @@
       <h3>3. Mobile &amp; Space (iOS / Android)</h3>
       <ul>
         <li><a href="iphone.md"><strong>NovaCore Mobile Guide</strong></a> — Client Space vs. Standalone Space on iOS &amp; Android.</li>
-        <li><a href="space-host-client.md"><strong>Space / Host / Client Setup</strong></a> — Pairing, Tailscale auto-setup, headless Host, and recovery rules.</li>
-        <li><a href="deployment/remote-server.md"><strong>Remote Server Overview</strong></a> — Headless Host &amp; relay boundary.</li>
-        <li><a href="../../relay/README.md"><strong>Self-Hosted Relay</strong></a> — Docker, TLS, and zero-knowledge ciphertext forwarding.</li>
+        <li><a href="multi-device.md"><strong>Multiple Devices</strong></a> — Scan to join, recovery code, removing devices, background work.</li>
+        <li><a href="deployment/remote-server.md"><strong>Sync Server</strong></a> — Deploying the hub and what it does.</li>
+        <li><a href="../../relay/README.md"><strong>Self-Hosted Hub</strong></a> — Docker, TLS, and ciphertext-only storage.</li>
         <li><a href="../../push-gateway/README.md"><strong>Push Gateway</strong></a> — APNs &amp; FCM wakeup delivery.</li>
       </ul>
     </td>
