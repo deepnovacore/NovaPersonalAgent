@@ -30,6 +30,7 @@ import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceActions} from './space-actions.mjs'
+import {createSpaceApproval, touchIdAvailable} from './space-approval.mjs'
 import {createLocalModelService} from './local-models/service.mjs'
 import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
@@ -2428,6 +2429,24 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== settingsWindow?.webContents) throw new Error('wake word retry rejected')
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
+  })
+  // 15 §P5: cross-device approval cards are answered from the chat window.
+  ipcMain.handle('nova:space:local-auth', event => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
+    return touchIdAvailable(systemPreferences)
+  })
+  ipcMain.handle('nova:space:approval', async (event, payload) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
+    const owner = backendControl
+    const approval = createSpaceApproval({
+      request: params => {
+        if (!owner || owner !== backendControl) throw new Error('space unavailable')
+        return owner.request('space.approval.answer', params, {timeoutMs: 15000})
+      },
+      touchId: {available: () => touchIdAvailable(systemPreferences), prompt: reason => systemPreferences.promptTouchID(reason)},
+    })
+    try { return await approval.answer(payload) }
+    catch { return {error: 'unavailable'} }
   })
   ipcMain.handle('nova:space:action', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('space action rejected')

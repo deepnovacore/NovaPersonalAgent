@@ -5,12 +5,15 @@ import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 // shows beside its answer: each member's name from the settings log, this computer's own, and the invitation's QR code.
 
 export const SPACE_METHOD = 'space.action'
+/** 15 §P5: answer a cross-device approval card; only the main process calls it, after Touch ID when needed. */
+export const SPACE_APPROVAL_METHOD = 'space.approval.answer'
 
 export interface SpaceControl {
   space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>>
   /** Members' names from the settings log; empty before its first round. */
   deviceNames(): Record<string, DeviceInfo>
   self: DeviceInfo
+  answerApproval?(input: Readonly<Record<string, unknown>>): Record<string, unknown>
 }
 
 /** The QR code's modules, row by row, as '0'/'1'; the page draws them (no markup crosses the bridge). */
@@ -27,4 +30,10 @@ export async function handleSpace(control: SpaceControl | undefined, params: unk
   if (typeof result.invitation === 'string') return {...result, qr: qrModules(result.invitation)}
   if (result.mode !== 'synced' || typeof result.device !== 'string') return result
   return {...result, names: {...control.deviceNames(), [result.device]: control.self}}
+}
+
+export function handleSpaceApproval(control: SpaceControl | undefined, params: unknown): unknown {
+  if (control?.answerApproval === undefined) return {error: 'unavailable'}
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) return {error: 'invalid'}
+  return control.answerApproval(params as Record<string, unknown>)
 }

@@ -90,7 +90,7 @@ class SpaceLogs {
     final work = logs.last;
     (work.model as WorkModel).onWrite = () {
       unawaited(work.persist());
-      sync.nudge();
+      sync.roundNow();
     };
     sync.logs.addAll(logs);
     store.addListener(sync.nudge);

@@ -6,7 +6,7 @@ import {installDesktopControl, handleFeishuSettings, handlePersonalSettings, PER
 import {runDesktopEntryWithStopSources, type DesktopStopParentSource} from './desktop/desktop-session.js'
 import {describeStartupError} from './desktop/startup-error.js'
 import {announceReadiness} from './desktop.js'
-import {handleSpace, SPACE_METHOD, type SpaceControl} from './desktop/space-control.js'
+import {handleSpace, handleSpaceApproval, SPACE_APPROVAL_METHOD, SPACE_METHOD, type SpaceControl} from './desktop/space-control.js'
 import {thisDesktop} from './personal-agent/space-logs.js'
 import {buildProductionComposition} from './composition/production-composition.js'
 import {renamedEnvironmentWarnings} from './config/config.js'
@@ -41,6 +41,7 @@ const control = installDesktopControl({...(parentPort === undefined ? {} : {pare
   status: () => capabilityView(), handle: async (method, params) => {
     if(method==='usage.snapshot')return usageSnapshot?.()
     if (method === SPACE_METHOD) return handleSpace(spaceControl, params)
+    if (method === SPACE_APPROVAL_METHOD) return handleSpaceApproval(spaceControl, params)
     if (['phone.start','phone.stop','phone.status'].includes(method)) return phoneHandle?.(method,params)
     if (method.startsWith('feishu.') || method.startsWith('notifications.')) return feishuHandle?.(method, params)
     if (PERSONAL_SETTINGS_METHODS.includes(method)) return personalSettingsHandle?.(method, params)
@@ -88,7 +89,7 @@ const exitCode = await runDesktopEntryWithStopSources({
     phoneHandle = composition.phoneControl
     capabilityView = () => ({...composition.realtime.capabilityStatus, modules: {...composition.realtime.capabilityStatus.modules, memory: composition.memoryStatus}, state: 'running'})
     clearConversation = () => composition.realtime.clearConversation()
-    spaceControl = {space: input => composition.realtime.space(input), deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop()}
+    spaceControl = {space: input => composition.realtime.space(input), deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop(), answerApproval: input => composition.realtime.answerSpaceApproval(input)}
     feishuHandle = (method, params) => handleFeishuSettings(input => composition.realtime.personalAgent.command(input), method, params)
     personalSettingsHandle = (method, params) => handlePersonalSettings(composition.realtime.personalAgent.command.bind(composition.realtime.personalAgent), method, params)
     control.publish()

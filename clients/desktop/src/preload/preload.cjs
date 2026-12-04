@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     permission:kind=>ipcRenderer.invoke('nova:welcome:permission',kind),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:welcome:changed',listener);return()=>ipcRenderer.removeListener('nova:welcome:changed',listener)},
   }),
-  space: Object.freeze({action:input=>ipcRenderer.invoke('nova:space:action',input)}),
+  space: Object.freeze({action:input=>ipcRenderer.invoke('nova:space:action',input),answerApproval:input=>ipcRenderer.invoke('nova:space:approval',input),touchId:()=>ipcRenderer.invoke('nova:space:local-auth')}),
   experience: Object.freeze({
     list:()=>ipcRenderer.invoke('nova:experience:list'),
     select:id=>ipcRenderer.invoke('nova:experience:select',id),

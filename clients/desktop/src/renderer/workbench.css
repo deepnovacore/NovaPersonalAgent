@@ -767,6 +767,16 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .approval-dock-card{padding:10px 12px;border:1px solid var(--line,#555);border-left:3px solid var(--accent);border-radius:8px;background:color-mix(in srgb,var(--accent-wash) 60%,var(--surface-raised))}
 .approval-dock-summary{margin:0 0 8px;font-size:13px;line-height:1.5}
 .approval-dock-actions{display:flex;align-items:center;gap:8px}
+.space-approvals{margin:0 8px 8px;display:flex;flex-direction:column;gap:6px}
+.space-approval-card{padding:10px 12px;border:1px solid var(--line,#555);border-left:3px solid var(--accent);border-radius:8px;background:color-mix(in srgb,var(--accent-wash) 60%,var(--surface-raised))}
+.space-approval-card[data-critical="true"]{border-left-color:var(--danger,#d9534f)}
+.space-approval-title{margin:0;font-size:13px;font-weight:600;line-height:1.5}
+.space-approval-task{margin:2px 0 0;font-size:12px;color:var(--muted)}
+.space-approval-note{margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--muted)}
+.space-approval-detail{margin:6px 0 0;padding:6px 8px;border-radius:6px;background:var(--surface-sunken,rgba(127,127,127,.12));font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:7.5em;overflow:auto}
+.space-approval-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+.space-approval-actions .space-approval-note{margin:0}
+.space-approval-folded{margin:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 12px;font-size:12px;color:var(--muted)}
 .workbench-plan h3,.workbench-local-approval h3{font-size:13px;margin:0 0 8px}
 /* A pending decision is the user's to make, not a fault: accent edge like the Computer Use preflight, one primary action. */
 .workbench-local-approval{padding:12px 14px;border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent-wash) 60%,var(--surface-raised))}
@@ -953,8 +963,8 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 
 .workbench-page:has(>.workbench-plan-preview){overflow-anchor:none}
 /* Keep the side strips aligned with the composer at narrow widths; these override the base margins above. */
-@media(max-width:959px){.workspace-bar{margin:0 12px 6px}.approval-dock{margin:0 12px 8px}}
-@media(max-width:600px){.workspace-bar{margin:0 16px 6px}.approval-dock{margin:0 16px 8px}}
+@media(max-width:959px){.workspace-bar{margin:0 12px 6px}.approval-dock{margin:0 12px 8px}.space-approvals{margin:0 12px 8px}}
+@media(max-width:600px){.workspace-bar{margin:0 16px 6px}.approval-dock{margin:0 16px 8px}.space-approvals{margin:0 16px 8px}}
 
 /* Chat tool trace (chat-trace-ui): a flat, collapsed evidence row under an
  * assistant turn. One semantic dot per state; the details body is a border-only

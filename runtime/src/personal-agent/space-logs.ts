@@ -98,6 +98,7 @@ export class SpaceLogs {
   #debounce: ReturnType<typeof setTimeout> | null = null
   #unsubscribe: (() => void) | null = null
   #hints: BroadcastChannel | null = null
+  readonly #workWatchers = new Set<() => void>()
   lastError: string | null = null
 
   constructor(private readonly options: SpaceLogsOptions) {}
@@ -106,6 +107,16 @@ export class SpaceLogs {
   /** 16: tasks, approvals, scheduled runs and token refreshes; ops written to it go out with the next round. */
   get work(): WorkModel | null {
     return (this.#logs?.work.model as WorkModel | undefined) ?? null
+  }
+
+  /** Told when `work` may have become another model (logs opened for a Space, or closed). */
+  watchWork(listener: () => void): () => void {
+    this.#workWatchers.add(listener)
+    return () => this.#workWatchers.delete(listener)
+  }
+
+  #workChanged(): void {
+    for (const listener of this.#workWatchers) listener()
   }
 
   get settings(): SettingsSyncModel | null {
@@ -162,8 +173,11 @@ export class SpaceLogs {
       link = null
     }
     if (link === null) {
-      if (this.#logs) this.#logs.work.closed = true
-      this.#logs = null
+      if (this.#logs) {
+        this.#logs.work.closed = true
+        this.#logs = null
+        this.#workChanged()
+      }
       return
     }
     const logs = this.#open(link)
@@ -219,8 +233,13 @@ export class SpaceLogs {
       // Nor one kept while this host is stopped: the next round after start() saves what it queued.
       if (this.#logs?.work !== work || this.#timer === null) return
       void work.persist()
-      this.#nudge()
+      // An answer or claim goes out at once (another device's card folds within seconds, 15 §P5), after any round
+      // already running, which may have collected the queue before this write.
+      void (this.#round ?? Promise.resolve()).then(() => {
+        if (this.#logs?.work === work && this.#timer !== null) void this.round()
+      })
     }
+    this.#workChanged()
     return this.#logs
   }
 }

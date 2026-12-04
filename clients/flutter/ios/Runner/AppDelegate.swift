@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import SafariServices
 import UserNotifications
+import LocalAuthentication
 import nova_local_ai
 #if NOVA_WORKSPACE_ACCEPTANCE
 import Network
@@ -18,6 +19,7 @@ import Network
   private var artifactHost: ArtifactWebHost?
   private var browserHost: BrowserWebHost?
   private var scheduleOpened: FlutterMethodChannel?
+  private var localAuth: FlutterMethodChannel?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
   #endif
@@ -79,6 +81,25 @@ import Network
       scheduleOpened = FlutterMethodChannel(name: "nova/schedule/opened", binaryMessenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpaceTools") { spaceTools = NovaSpaceTools(registrar: registrar) }
+    // 15 Q15: a critical cross-device approval is confirmed with Face ID, Touch ID or the passcode on this phone.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaLocalAuth") {
+      let channel = FlutterMethodChannel(name: "nova/local_auth/v1", binaryMessenger: registrar.messenger())
+      localAuth = channel
+      channel.setMethodCallHandler { call, reply in
+        let context = LAContext()
+        var error: NSError?
+        let able = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        switch call.method {
+        case "kind":
+          reply(!able ? "none" : context.biometryType == .faceID ? "face" : context.biometryType == .touchID ? "touch" : "passcode")
+        case "authenticate":
+          guard able, let reason = (call.arguments as? [String: Any])?["reason"] as? String, !reason.isEmpty else { reply(false); return }
+          context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in DispatchQueue.main.async { reply(ok) } }
+        default:
+          reply(FlutterMethodNotImplemented)
+        }
+      }
+    }
     #if NOVA_WORKSPACE_ACCEPTANCE
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaAcceptanceNetwork") {
       let channel = FlutterMethodChannel(name: "nova/acceptance_network/v1", binaryMessenger: registrar.messenger())

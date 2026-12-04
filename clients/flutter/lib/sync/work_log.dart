@@ -356,6 +356,11 @@ class WorkModel implements LogModel {
           'task': op['task'],
           'critical': op['critical'],
           'ask': op['ask'],
+          // When it was made: its `asked`, else its `at`, verbatim (the phone
+          // writes microseconds); display only, the 15-minute hold (15 §P5).
+          if ((op['asked'] ?? op['at']) case final String at
+              when at.length <= 40)
+            'asked': at,
         };
         return true;
       case 'approval.answer':
@@ -367,6 +372,11 @@ class WorkModel implements LogModel {
         item['state'] = 'answered';
         item['decision'] = op['decision'];
         item['answeredBy'] = from;
+        // Never on a critical one: each critical operation is answered on its
+        // own (board A ②).
+        if (op['forTask'] == true && item['critical'] != true) {
+          item['forTask'] = true;
+        }
         _finish(key, item);
         return true;
       case 'schedule.claim':
