@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../ledger/replay.dart' show Json;
 import '../persona/persona.dart';
 import '../persona/user_name.dart';
+import '../space/notice_prefs.dart';
 import 'op_log.dart';
 
 // 14-conversation-sync-spec.md §3: the `settings` log. One op, `setting.set`;
@@ -141,6 +142,49 @@ class DeviceTools {
 
 final _deviceId = RegExp(r'^[A-Za-z0-9_-]{1,256}$');
 
+/// `device.<id>.push`: this phone's notification key (12 §2.7.1), written
+/// only by that device. Senders encrypt a notice's content to it; the phone's
+/// notification extension opens it. Not the Space content key.
+const devicePushSuffix = '.push';
+
+/// What a phone publishes as `device.<id>.push`: `{v: 1, key}`, the key 32
+/// bytes in unpadded base64url.
+class DevicePush {
+  const DevicePush(this.key);
+  final String key;
+
+  Json toJson() => {'v': 1, 'key': key};
+
+  static final _key = RegExp(r'^[A-Za-z0-9_-]{43}$');
+
+  static DevicePush? fromJson(Object? v) =>
+      v is Map &&
+          v.length == 2 &&
+          v['v'] == 1 &&
+          v['key'] is String &&
+          _key.hasMatch(v['key'] as String)
+      ? DevicePush(v['key'] as String)
+      : null;
+}
+
+/// The device of a `device.<id>.push` key, else null.
+String? devicePushKey(String key) {
+  // `device.push` overlaps prefix and suffix: a device named `push`.
+  if (!key.startsWith(deviceKeyPrefix) ||
+      !key.endsWith(devicePushSuffix) ||
+      key.length <= deviceKeyPrefix.length + devicePushSuffix.length) {
+    return null;
+  }
+  final device = key.substring(
+    deviceKeyPrefix.length,
+    key.length - devicePushSuffix.length,
+  );
+  return _deviceId.hasMatch(device) ? device : null;
+}
+
+/// The device that alone may write [key], for per-device entries.
+String? keyOwner(String key) => deviceKey(key)?.device ?? devicePushKey(key);
+
 /// `device.<id>` or `device.<id>.tools` → the device and whether it is the
 /// tools entry; null for any other key. Device ids carry no dots.
 ({String device, bool tools})? deviceKey(String key) {
@@ -154,7 +198,7 @@ final _deviceId = RegExp(r'^[A-Za-z0-9_-]{1,256}$');
 }
 
 bool _syncedKey(Object? key) =>
-    key is String && (syncedSettings.contains(key) || deviceKey(key) != null);
+    key is String && (syncedSettings.contains(key) || keyOwner(key) != null);
 
 /// The synced settings this device has a place for.
 abstract interface class SettingsBinding {
@@ -168,6 +212,9 @@ abstract interface class SettingsBinding {
 bool validSettingOp(Json op) {
   if (op['type'] != 'setting.set' || !_syncedKey(op['key'])) return false;
   final entry = deviceKey(op['key'] as String);
+  if (devicePushKey(op['key'] as String) != null) {
+    return op['value'] == null || DevicePush.fromJson(op['value']) != null;
+  }
   return (entry == null ||
           op['value'] == null ||
           (entry.tools
@@ -218,6 +265,19 @@ class SettingsSyncModel implements LogModel {
 
   /// This device's `device.<id>.tools` (15 §P3); null leaves it alone.
   DeviceTools? tools;
+
+  /// Each member phone's notification key, by device id (12 §2.7.1).
+  Map<String, DevicePush> get devicePush => {
+    for (final e in _formal.entries)
+      if ((devicePushKey(e.key as String), DevicePush.fromJson(e.value)) case (
+        final device?,
+        final push?,
+      ))
+        device: push,
+  };
+
+  /// This phone's `device.<id>.push`; null leaves it alone.
+  DevicePush? noticeKey;
 
   /// `auto` unless a member was chosen (S7, `SpaceSync.ownerPreference`).
   String get backgroundOwner => _formal[backgroundOwnerKey] is String
@@ -298,12 +358,13 @@ class SettingsSyncModel implements LogModel {
     if (device != null && tools != null) {
       local['$deviceKeyPrefix$device$deviceToolsSuffix'] = tools!.toJson();
     }
+    if (device != null && noticeKey != null) {
+      local['$deviceKeyPrefix$device$devicePushSuffix'] = noticeKey!.toJson();
+    }
     local.forEach((key, value) {
       if (!_syncedKey(key)) return;
       // Only this device writes its own entries.
-      if (deviceKey(key) case final entry? when entry.device != device) {
-        return;
-      }
+      if (keyOwner(key) case final owner? when owner != device) return;
       final canon = _canon(value);
       // An unset value is not pushed: it would clear what the Space has.
       final forced = push && pushedKey(key) && value != null;
@@ -323,9 +384,7 @@ class SettingsSyncModel implements LogModel {
     for (final o in ops) {
       final key = o.op['key'] as String;
       final value = o.op['value'];
-      if (deviceKey(key) case final entry? when entry.device != o.from) {
-        continue;
-      }
+      if (keyOwner(key) case final owner? when owner != o.from) continue;
       // A local change not sent yet is sent next and wins.
       _formal[key] = value;
       if (!_unsent(local, key) && !o.own) out[key] = value;
@@ -356,11 +415,13 @@ class SettingsSyncModel implements LogModel {
 /// The phone's synced settings (14 §3.1): what to call the user, the
 /// assistant's name and its persona. The persona travels as its portable
 /// part: `{style, preset?, summary?, strength, scopes}`; a device keeps what
-/// the value leaves out.
+/// the value leaves out. Quiet hours (`{start, end}` or null) decide how
+/// notices arrive here.
 class PhoneSettingsBinding implements SettingsBinding {
-  PhoneSettingsBinding(this.userName, this.persona);
+  PhoneSettingsBinding(this.userName, this.persona, [this.notice]);
   final UserNameStore userName;
   final PersonaStore persona;
+  final NoticePrefsStore? notice;
 
   @override
   Map<String, Object?> read() {
@@ -368,6 +429,11 @@ class PhoneSettingsBinding implements SettingsBinding {
     return {
       if (userName.loaded)
         'user_name': userName.name.isEmpty ? null : userName.name,
+      if (notice case final n? when n.loaded)
+        'quiet_hours': switch (n.quietHours) {
+          final q? => {'start': q.start, 'end': q.end},
+          null => null,
+        },
       if (persona.loaded) ...{
         'assistant_name': p.name == defaultAssistantName ? null : p.name,
         'persona': p.style.isEmpty && p.preset == null
@@ -400,6 +466,12 @@ class PhoneSettingsBinding implements SettingsBinding {
         // A name another device allows but this one cannot hold (longer,
         // other characters) stays in the formal state only.
       }
+    }
+    if (notice != null && values.containsKey('quiet_hours')) {
+      final value = values['quiet_hours'];
+      final quiet = quietHoursFrom(value);
+      // A shape this phone cannot read stays in the formal state only.
+      if (value == null || quiet != null) await notice!.setQuietHours(quiet);
     }
     if (!values.containsKey('assistant_name') &&
         !values.containsKey('persona')) {

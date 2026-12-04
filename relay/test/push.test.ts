@@ -177,3 +177,63 @@ test('without a gateway the hub answers disabled and keeps nothing', async () =>
     assert.equal((await fetch(`${url}/v1/push`, {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify(target('A'))})).status, 401);
   } finally {await service.close();}
 });
+
+// 12-hub-spec §2.7.1: a visible notice for one member, forwarded with its ciphertext.
+const notice = `${Buffer.from('{"alg":"dir","enc":"A256GCM"}').toString('base64url')}..AAAAAAAAAAAAAAAA.Y2lwaGVy.AAAAAAAAAAAAAAAAAAAAAA`;
+
+function noticeFixture(reply: () => Response = () => Response.json({status: 'accepted'})) {
+  const members = new Set(['a', 'b', 'c']);
+  const bodies: Record<string, unknown>[] = [];
+  const push = new PushWake(':memory:', (space, device) => space === 'space-1' && members.has(device), {
+    gatewayUrl: 'https://push.example.invalid/', grantKey,
+    fetch: async (_url, init) => {bodies.push(JSON.parse(String(init!.body)));return reply();},
+  });
+  return {push, members, bodies};
+}
+
+test('a notice goes to the one named member with its ciphertext and tag, at once', async () => {
+  const f = noticeFixture();
+  try {
+    f.push.register(principal('b'), target('B'));
+    f.push.register(principal('c'), target('C'));
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice, tag: 'schedule_1'}), 'sent');
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'sent');
+    assert.deepEqual(f.bodies, [{handle: target('B').handle, ciphertext: notice, tag: 'schedule_1'}, {handle: target('B').handle, ciphertext: notice}]);
+    // No target, not a member, or the gateway says the handle is gone: no_target, and a dead target is dropped.
+    assert.equal(await f.push.notify(principal('b'), {device: 'a', ciphertext: notice}), 'no_target');
+    f.members.delete('c');
+    assert.equal(await f.push.notify(principal('a'), {device: 'c', ciphertext: notice}), 'no_target');
+    assert.equal(f.bodies.length, 2);
+  } finally {f.push.close();}
+});
+
+test('a notice is validated before anything is sent, and limited per sender per minute', async () => {
+  const f = noticeFixture();
+  try {
+    f.push.register(principal('b'), target('B'));
+    for (const bad of [{device: 'a', ciphertext: notice}, {device: 'b', ciphertext: 'plain text'}, {device: 'b', ciphertext: notice, tag: 'bad tag'},
+      {device: 'b', ciphertext: notice, extra: 1}, {device: 'b/../x', ciphertext: notice}, {device: 'b', ciphertext: notice.replace('..', '.k.')}]) {
+      await assert.rejects(f.push.notify(principal('a'), bad), /invalid_notice/);
+    }
+    assert.equal(f.bodies.length, 0);
+    const minute = 60_000 * 1000;
+    for (let i = 0; i < 30; i++) await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}, minute);
+    await assert.rejects(f.push.notify(principal('a'), {device: 'b', ciphertext: notice}, minute + 1), /rate_limited/);
+    assert.equal(await f.push.notify(principal('c'), {device: 'b', ciphertext: notice}, minute + 1), 'sent');
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}, minute + 60_000), 'sent');
+  } finally {f.push.close();}
+});
+
+test('gateway answers map to quota, failed and no_target', async () => {
+  const replies = [new Response('', {status: 401}), Response.json({status: 'quota_exceeded'}), new Response('', {status: 503}), Response.json({status: 'invalid_token'})];
+  const f = noticeFixture(() => replies.shift()!);
+  try {
+    f.push.register(principal('b'), target('B'));
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'no_target');
+    f.push.register(principal('b'), target('B'));
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'quota');
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'failed');
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'no_target');
+    assert.equal(await f.push.notify(principal('a'), {device: 'b', ciphertext: notice}), 'no_target');
+  } finally {f.push.close();}
+});

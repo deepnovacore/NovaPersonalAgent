@@ -85,6 +85,10 @@ export class RelayClient {
   async pushGrant(): Promise<string|null> {
     return (await this.request<{grant?:string}>('POST','/v1/push/grant',{})).grant ?? null;
   }
+  /** A visible notice, already encrypted to [device]'s notification key, forwarded with a wake (12-hub-spec §2.7.1). */
+  async pushNotify(device: string, ciphertext: string, tag?: string): Promise<'sent'|'no_target'|'quota'|'failed'|'disabled'> {
+    return (await this.request<{status:'sent'|'no_target'|'quota'|'failed'|'disabled'}>('POST','/v1/push/notify',{device,ciphertext,...(tag ? {tag} : {})})).status;
+  }
   createChainInvitation(options: {ttlMs?:number}={}): Promise<Invitation> {return this.request('POST','/v1/chain/invitations',options);}
   chainRequests(): Promise<PairingRequest[]> {return this.request('GET','/v1/chain/requests');}
   /** Member chain (12-hub-spec §1). Signed records are their own authority, so these calls carry no session. */

@@ -9,6 +9,8 @@ import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/schedule_view.dart';
+import 'package:nova_mobile/sync/work_log.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
 import 'package:nova_mobile/ui/local_workspace.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
@@ -46,6 +48,8 @@ void main() {
     ModelSettings? settings,
     ValueChanged<String>? onAsk,
     String language = 'zh',
+    ScheduleSpaceView Function()? space,
+    DateTime Function()? now,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -65,6 +69,7 @@ void main() {
       MemoryLifePersistence(),
       deviceId: 'phone',
       clock: ScheduleClock(),
+      now: now,
     );
     late ScheduledAgentRunner runner;
     await life.open();
@@ -82,6 +87,7 @@ void main() {
           runner: runner,
           onAsk: onAsk,
           language: language,
+          space: space,
         ),
       ),
     );
@@ -201,7 +207,14 @@ void main() {
     final item = runner.repository.items.single;
     expect(item['permission'], 'auto');
     expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'});
-    expect(find.textContaining('直接执行'), findsOneWidget);
+    // The list says only when; the rest is in the detail (board B ④).
+    expect(find.textContaining('直接执行'), findsNothing);
+    await tester.tap(find.text('Nightly'));
+    await settle(tester);
+    expect(find.text('直接执行'), findsOneWidget);
+    expect(find.text('Tidy'), findsOneWidget);
+    // Only this phone: no device to choose.
+    expect(find.byKey(const ValueKey('schedule.executor')), findsNothing);
   });
 
   testWidgets('with only the on-device model nothing is authorized', (
@@ -231,7 +244,9 @@ void main() {
     expect(await attempt(_Settings(local: true)), noModel);
   });
 
-  testWidgets('a rule can be edited and deleted from its row', (tester) async {
+  testWidgets('a rule is edited, paused and deleted from its detail', (
+    tester,
+  ) async {
     final runner = await open(
       tester,
       seed: {
@@ -244,7 +259,10 @@ void main() {
       },
     );
     await settle(tester);
-    await tester.tap(find.byTooltip('编辑 Morning'));
+    expect(find.text('到点准时提醒你，点开就开始做。'), findsOneWidget);
+    await tester.tap(find.text('Morning'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.edit')));
     await settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Morning'), 'Dawn');
     await tester.tap(find.text('保存'));
@@ -252,11 +270,86 @@ void main() {
     await settle(tester);
     expect(runner.repository.items.single['title'], 'Dawn');
     expect(runner.repository.items.single['revision'], 2);
-    await tester.tap(find.byTooltip('删除 Dawn'));
+    expect(find.text('Dawn'), findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('schedule.enabled')));
+    await settle(tester);
+    expect(runner.repository.items.single['enabled'], isFalse);
+    await tester.tap(find.byKey(const ValueKey('schedule.delete')));
     await settle(tester);
     await tester.tap(find.text('删除'));
     await settle(tester);
     await settle(tester);
     expect(runner.repository.items, isEmpty);
+    // Back on the list.
+    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+  });
+
+  testWidgets('with a computer: who ran it only in the detail, a missed run '
+      'on the list, and the device can be changed', (tester) async {
+    final work = WorkModel('phone');
+    var clock = DateTime.utc(2026, 12, 3, 8);
+    final runner = await open(
+      tester,
+      now: () => clock,
+      seed: {
+        'title': 'Morning',
+        'goal': 'Read',
+        'acceptance': 'Summary',
+        'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+        'provider': 'https://model.invalid|fixture',
+        'context': {'life': true, 'web': false},
+      },
+    );
+    final id = runner.repository.items.single['id'] as String;
+    // The computer ran the 3rd's; nobody ran the 4th's in time.
+    const slot = '2026-12-03T09:00:00.000Z';
+    await work.apply([
+      (
+        op: {'type': 'schedule.claim', 'schedule': id, 'slot': slot},
+        from: 'mac',
+        own: false,
+      ),
+      (
+        op: {
+          'type': 'schedule.result',
+          'schedule': id,
+          'slot': slot,
+          'status': 'done',
+          'result': {'text': 'ok'},
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    clock = DateTime.utc(2026, 12, 4, 12);
+    expect(await runner.repository.claimDue(), isEmpty);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LocalSchedulesPage(
+          runner: runner,
+          space: () => ScheduleSpaceView(
+            self: 'phone',
+            members: const {'phone', 'mac'},
+            names: const {'mac': 'MacBook Pro', 'phone': 'iPhone'},
+            owner: 'mac',
+            work: work,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    // No reminder footer with another device.
+    expect(find.text('到点准时提醒你，点开就开始做。'), findsNothing);
+    expect(find.textContaining('没做：MacBook Pro 不在线'), findsOneWidget);
+    await tester.tap(find.text('Morning'));
+    await settle(tester);
+    expect(find.text('自动（现在是 MacBook Pro）'), findsOneWidget);
+    expect(find.text('MacBook Pro · 完成'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('schedule.executor')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.executor:phone')));
+    await settle(tester);
+    expect(runner.repository.items.single['space'], {'executor': 'phone'});
+    expect(find.text('iPhone'), findsWidgets);
   });
 }

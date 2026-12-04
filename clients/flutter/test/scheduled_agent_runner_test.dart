@@ -14,7 +14,27 @@ import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/background_owner.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+
+/// 15 §3.2: a synced Space's decision, scripted.
+class _Gate implements ScheduleSpaceGate {
+  String next = 'wait';
+  final reported = <(String, String)>[];
+  @override
+  Future<String> gate(
+    Map<String, dynamic> run, {
+    required bool foreground,
+  }) async => next;
+  @override
+  Future<void> finished(
+    Map<String, dynamic> run,
+    Future<String> Function() result,
+  ) async {
+    if (reported.any((r) => r.$1 == run['run_id'])) return;
+    reported.add((run['run_id'] as String, await result()));
+  }
+}
 
 class FixtureSettings extends ModelSettings {
   @override
@@ -82,8 +102,17 @@ class RecordingWake extends ScheduleWake {
   @override
   Future<void> notifyWaiting() async => waiting++;
   @override
-  Future<void> notifyResult(String id, String title, String body) async =>
-      results.add((id, title, body));
+  Future<void> notifyResult(
+    String id,
+    String title,
+    String body, {
+    String? remind,
+  }) async {
+    results.add((id, title, body));
+    reminds.add(remind);
+  }
+
+  final reminds = <String?>[];
 }
 
 const _writeFile = '{"path":"note.txt","content":"written"}';
@@ -150,6 +179,63 @@ void main() {
       },
     );
   }
+  test(
+    'in a synced Space a queued run waits for the gate, runs once it says so, '
+    'and is settled when another device has it',
+    () async {
+      BackgroundGate.shared = () => true;
+      addTearDown(BackgroundGate.reset);
+      var now = DateTime.utc(2026, 10, 17, 8);
+      final life = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+      await life.open();
+      final repo = ScheduleRepository(
+        MemoryLifePersistence(),
+        deviceId: 'phone',
+        clock: ScheduleClock(),
+        now: () => now,
+      );
+      await repo.open();
+      final input = {
+        'title': 'Fixture',
+        'goal': 'Read local tasks',
+        'acceptance': 'Summary',
+        'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+        'provider': ScheduleRepository.spaceProvider,
+        'context': {'life': true, 'web': false},
+      };
+      await repo.create(input);
+      final model = ScheduleModel(),
+          runner = ScheduledAgentRunner(
+            repo,
+            life,
+            FixtureSettings(),
+            clientFactory: () => model,
+          );
+      now = DateTime.utc(2026, 10, 17, 9);
+      // No Space link (the headless engine, a cold start): nothing is
+      // collected or started.
+      await runner.wake();
+      expect(repo.runs, isEmpty);
+      final gate = _Gate();
+      runner.space = gate;
+      await runner.wake();
+      expect(repo.runs.single['status'], 'claimed');
+      expect(model.calls, 0);
+      // Won: it runs on the phone's current model, and the result is reported.
+      gate.next = 'run';
+      await runner.wake();
+      expect(repo.runs.single['status'], 'completed');
+      expect(gate.reported.single.$1, repo.runs.single['run_id']);
+      // The next day another device has it.
+      gate.next = 'skip';
+      now = DateTime.utc(2026, 10, 18, 9);
+      await runner.wake();
+      expect(repo.runs.last['status'], 'skipped');
+      expect(repo.runs.last['reason'], 'ran_elsewhere');
+      runner.dispose();
+      life.dispose();
+    },
+  );
   test(
     'due task invokes the ordinary model and journal once, then persists its terminal receipt',
     () async {

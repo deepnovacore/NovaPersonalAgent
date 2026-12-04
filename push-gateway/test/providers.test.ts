@@ -61,3 +61,18 @@ test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
   assert.equal(sessions,1);
  }finally{server.close();}
 });
+test('a notice is a visible APNs alert with mutable-content and a generic fallback; collapse follows the tag',async()=>{
+ const pair=await generateKeyPair('ES256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);const seen:{headers:Record<string,string>;body:Record<string,unknown>}[]=[];
+ const p=new ApnsProvider({teamId:'team',keyId:'key',privateKey,topic:'example.nova'},async(_origin,_path,headers,body)=>{seen.push({headers,body:JSON.parse(body)});return {status:200,reason:''}});
+ await p.send({...message,notice:{ciphertext:'jwe',tag:'a'}});await p.send({...message,notice:{ciphertext:'jwe',tag:'b'}});await p.send(message);
+ assert.equal(seen[0]!.headers['apns-push-type'],'alert');assert.equal(seen[0]!.headers['apns-priority'],'10');
+ assert.deepEqual(seen[0]!.body,{aps:{alert:{title:'NearSide',body:'Open NearSide to view new updates.'},'mutable-content':1,sound:'default'},handle:'opaque',ciphertext:'jwe',tag:'a'});
+ assert.notEqual(seen[0]!.headers['apns-collapse-id'],seen[1]!.headers['apns-collapse-id']);assert.notEqual(seen[0]!.headers['apns-collapse-id'],seen[2]!.headers['apns-collapse-id']);
+ assert.equal(seen[2]!.headers['apns-push-type'],'background');
+});
+test('a notice is an FCM data message carrying the handle and ciphertext',async()=>{
+ const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);let data:unknown;
+ const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async(input,init)=>{if(String(input).includes('oauth2'))return new Response(JSON.stringify({access_token:'a'}));data=(JSON.parse(String(init!.body)) as {message:{data:unknown}}).message.data;return new Response('{}')});
+ assert.equal((await p.send({...message,notice:{ciphertext:'jwe',tag:'t'}})).status,'accepted');
+ assert.deepEqual(data,{type:'notice',handle:'opaque',ciphertext:'jwe',tag:'t'});
+});

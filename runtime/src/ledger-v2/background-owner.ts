@@ -65,3 +65,30 @@ export function cachedOwns(directory: string, work: BackgroundWork, now = Date.n
 /** Whether this desktop may start `work` now: a local-only Space always may. */
 export const backgroundAllows = (directory: string | null, work: BackgroundWork): boolean =>
   directory === null || (cachedOwns(directory, work) ?? true)
+
+/**
+ * The owner of `all` and each member's last contact with the hub (this device's clock) from the last decision in
+ * `directory`; null when there is none or it is older than OFFLINE_GRACE (a device that cannot reach the hub claims
+ * nothing, D13).
+ */
+/** Whether the last owner decision found other members (any age): a synced Space even before its logs are read. */
+export function cachedShared(directory: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(join(directory, OWNER_FILE), 'utf8')) as Record<string, unknown>).sole === false
+  } catch {
+    return false
+  }
+}
+
+export function cachedPresence(directory: string, now = Date.now()): {owner: string | null, seen: Record<string, number>} | null {
+  try {
+    const v = JSON.parse(readFileSync(join(directory, OWNER_FILE), 'utf8')) as Record<string, unknown>
+    const age = typeof v.at === 'number' ? now - v.at : -1
+    if (age < 0 || age > OFFLINE_GRACE) return null
+    const seen: Record<string, number> = {}
+    if (v.seen !== null && typeof v.seen === 'object') for (const [d, at] of Object.entries(v.seen)) if (typeof at === 'number') seen[d] = at
+    return {owner: typeof v.owner === 'string' ? v.owner : null, seen}
+  } catch {
+    return null
+  }
+}

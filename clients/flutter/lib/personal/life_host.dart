@@ -138,6 +138,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     BackgroundGate.allows = _gate = backgroundReader
         ? (work) => SpaceSync.cachedOwns(directory, work) ?? true
         : (work) => sync?.owns(work) ?? true;
+    BackgroundGate.shared = backgroundReader
+        ? () => SpaceSync.cachedShared(directory)
+        : () => sync?.shared ?? SpaceSync.cachedShared(directory);
     if (!backgroundReader && _spaceScope != null) {
       try {
         sync = await SpaceSync.load(

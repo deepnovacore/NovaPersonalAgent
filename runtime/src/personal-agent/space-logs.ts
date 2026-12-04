@@ -8,6 +8,7 @@ import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, typ
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {WorkModel} from '../ledger-v2/work-log.js'
 import {CredentialRefresher, CredentialsModel, type CredentialBinding} from '../ledger-v2/credentials-log.js'
+import {sealNotice, type Notice} from '../ledger-v2/push-notice.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
@@ -33,6 +34,8 @@ export interface SpaceLogsLink {
   /** The current members' device ids (a removed device keeps its settings entries but is no longer one). */
   members?: ReadonlySet<string>
   log(name: string): Hub
+  /** Hands the hub a notice already encrypted to [device]'s key (12-hub-spec §2.7.1); its status. */
+  notify?(device: string, ciphertext: string, tag?: string): Promise<string>
 }
 
 export interface SpaceLogsHost {
@@ -45,7 +48,8 @@ export interface SpaceLogsHost {
 export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
-  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), members: new Set(sync.chain.members.keys()), log: name => sync.session.log(name)}
+  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), members: new Set(sync.chain.members.keys()), log: name => sync.session.log(name),
+    notify: async (device, ciphertext, tag) => String(((await sync.session.call('POST', '/v1/push/notify', {device, ciphertext, ...(tag ? {tag} : {})})) as {status?: unknown}).status)}
 }
 
 const PUSH_MARKER = 'settings-push'
@@ -135,6 +139,9 @@ export class SpaceLogs {
   readonly #workWatchers = new Set<() => void>()
   lastError: string | null = null
   #members: ReadonlySet<string> | null = null
+  #device: string | null = null
+  /** This desktop's member id as of the last round. */
+  get device(): string | null { return this.#device }
   /** The Space's members as of the last round; null before one (or when the link does not say). */
   get members(): ReadonlySet<string> | null { return this.#members }
 
@@ -159,6 +166,25 @@ export class SpaceLogs {
   /** 17: the synced credentials, once logs are open and the binding was ready. */
   get credentials(): CredentialsModel | null {
     return (this.#logs?.credentials?.model as CredentialsModel | undefined) ?? null
+  }
+
+  /**
+   * Sends [notice] to every other member phone that published a notification key (12-hub-spec §2.7.1); [tag] makes
+   * one task's notices replace each other. Best effort: the content is in the logs. Returns how many were forwarded.
+   */
+  async notifyPhones(notice: Notice, tag?: string): Promise<number> {
+    let link: SpaceLogsLink | null
+    try { link = (this.options.link ?? (() => bindingLink(this.options.directory)))() } catch { link = null }
+    const keys = this.settings?.devicePush ?? {}
+    if (link?.notify === undefined) return 0
+    let sent = 0
+    for (const [device, {key}] of Object.entries(keys)) {
+      if (device === link.device || (link.members !== undefined && !link.members.has(device))) continue
+      try {
+        if (await link.notify(device, sealNotice(Buffer.from(key, 'base64url'), notice), tag) === 'sent') sent++
+      } catch { /* Best effort. */ }
+    }
+    return sent
   }
 
   get settings(): SettingsSyncModel | null {
@@ -230,6 +256,7 @@ export class SpaceLogs {
       return
     }
     this.#members = link.members ?? null
+    this.#device = link.device
     const logs = this.#open(link)
     const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
     if (existsSync(marker)) settings.pushLocal()

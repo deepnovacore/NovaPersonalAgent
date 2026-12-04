@@ -11,8 +11,10 @@ import '../agent_core/chatgpt_accounts.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
 import 'op_log.dart';
+import 'push_notice.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
+import 'sync_crypto.dart' show unb64u;
 import 'work_log.dart';
 
 // 14 §4.1: the conversation, settings and work logs of one Space, their engine
@@ -78,12 +80,17 @@ class SpaceLogs {
         open(
           'settings',
           'settings-sync.json',
-          (state, _) => SettingsSyncModel(
-            settings,
-            state: state,
-            device: sync.device,
-            self: self,
-          )..tools = tools,
+          (state, _) =>
+              SettingsSyncModel(
+                  settings,
+                  state: state,
+                  device: sync.device,
+                  self: self,
+                )
+                ..tools = tools
+                ..noticeKey = sync.noticeKey == null
+                    ? null
+                    : DevicePush(sync.noticeKey!),
         ),
       // 16: delegated tasks, approvals, scheduled runs, token refreshes.
       open(
@@ -119,6 +126,9 @@ class SpaceLogs {
 
     adopt();
     sync.afterLogs = adopt;
+    // 12 §2.7.1: this phone's notification key, once the native side holds it.
+    void noticeKey(String key) => model?.noticeKey = DevicePush(key);
+    sync.noticeKeyListener = noticeKey;
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
     late final SpaceLogs attached;
@@ -127,6 +137,7 @@ class SpaceLogs {
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
+      if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
       sync.logs.removeWhere(logs.contains);
       // A model kept after detach must not overwrite a later log's file.
       (work.model as WorkModel).onWrite = null;
@@ -274,6 +285,30 @@ class SpaceLogs {
     for (final log in logs)
       if (log.model case final SettingsSyncModel m) m,
   ].firstOrNull;
+
+  /// Sends [notice] to every other member phone that published a
+  /// notification key (12-hub-spec §2.7.1); best effort.
+  Future<void> notifyPhones(Notice notice, String tag) async {
+    final keys = settings?.devicePush ?? const <String, DevicePush>{};
+    for (final e in keys.entries) {
+      if (e.key == sync.device || !sync.chain.members.containsKey(e.key)) {
+        continue;
+      }
+      try {
+        await sync.session.call(
+          'POST',
+          '/v1/push/notify',
+          body: {
+            'device': e.key,
+            'ciphertext': sealNotice(unb64u(e.value.key), notice),
+            'tag': tag,
+          },
+        );
+      } catch (_) {
+        // The result is in the log; the notice only says so sooner.
+      }
+    }
+  }
 
   /// The `work` log's model (16); after [WorkModel.write], call
   /// `sync.nudge()` to send it.

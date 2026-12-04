@@ -73,6 +73,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ),
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
+          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ], hue: NovaHue.conversation),
       SettingsSection(
@@ -140,6 +143,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
               builder: (_) => LocalSchedulesPage(
                 runner: runner,
                 language: language,
+                space: _scheduleSpace,
+                spaceChanges: _scheduleSpaceChanges,
+                permissions: _permissions,
                 // Back to the home, with the example waiting in a new chat's
                 // composer; the same hand-off as the Tasks tab.
                 onAsk: (text) {
@@ -217,6 +223,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _diarySettings();
       case 'message_display':
         await _messageDisplaySettings();
+      case 'notifications':
+        await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
       case 'calls':

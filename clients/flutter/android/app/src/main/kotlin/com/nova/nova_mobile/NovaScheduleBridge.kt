@@ -98,8 +98,10 @@ object NovaScheduleBridge {
                         val id = args["id"] as String
                         require(id.isNotEmpty())
                         post(app, "nova-tasks", "Nova 任务结果", id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240))
+                        (args["remind"] as? String)?.let { NovaReminders.dismiss(app, it) }
                         result.success(null)
                     }
+                    "remind" -> { NovaReminders.book(app, args["reminders"] as List<*>); result.success(null) }
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) { result.error("schedule_unavailable", "Schedule operation unavailable", null) }
@@ -107,13 +109,19 @@ object NovaScheduleBridge {
     }
     private fun notifyWaiting(app: Context) =
         post(app, "nova-schedules", "Nova 定时任务", null, JOB, "Nova 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
-    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String) {
+    /** A booked "time's up" reminder (15 §3.5): opens the app, whose foreground wake runs the task. */
+    fun remind(app: Context, tag: String, title: String, body: String, quiet: Boolean) =
+        if (quiet) post(app, "nova-schedules-quiet", "Nova 定时任务（免打扰）", tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)
+        else post(app, "nova-schedules", "Nova 定时任务", tag, NovaReminders.NOTIFICATION, title, body, task = null)
+    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String, task: String? = tag, importance: Int = NotificationManager.IMPORTANCE_DEFAULT) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, importance))
         // A task's notification opens that task; Dart reads it with `takeOpened`.
         val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (tag != null) open.putExtra(EXTRA_TASK, tag)
+        if (task != null) open.putExtra(EXTRA_TASK, task)
+        // Extras are not part of PendingIntent identity: a URI with the full id keeps each notification's own.
+        open.data = android.net.Uri.parse("nova-task://open/$id/" + android.net.Uri.encode(tag ?: ""))
         val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app)
         // A task result can quote the reply: the lock screen gets only the channel name.

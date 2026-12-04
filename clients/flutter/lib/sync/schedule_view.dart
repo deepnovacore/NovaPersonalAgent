@@ -1,0 +1,227 @@
+import 'work_log.dart';
+
+// Board B ④ (docs/design/unified-space-p3-board-b.svg): what the schedule
+// list and detail say. Normally only the next time; which device runs a task
+// is in the detail, and on the list only when something went wrong.
+
+/// What the Space says about schedules, read when the page builds.
+class ScheduleSpaceView {
+  const ScheduleSpaceView({
+    required this.self,
+    this.members = const {},
+    this.names = const {},
+    this.owner,
+    this.work,
+  });
+
+  /// No Space, or this phone alone in it.
+  static const alone = ScheduleSpaceView(self: '');
+
+  final String self;
+  final Set<String> members;
+  final Map<String, String> names;
+
+  /// The device that takes `auto` tasks (the background owner), when known.
+  final String? owner;
+  final WorkModel? work;
+
+  /// Other members besides this phone: who runs a task can differ.
+  bool get shared => members.any((m) => m != self);
+
+  /// The other members, for "在哪台做".
+  List<String> get devices => [
+    self,
+    ...(members.where((m) => m != self).toList()..sort()),
+  ];
+
+  String name(String device, String language) {
+    final known = names[device];
+    if (known != null && known.isNotEmpty) return known;
+    if (device == self) return language == 'zh' ? '这台手机' : 'This phone';
+    final short = device.length < 4 ? device : device.substring(0, 4);
+    return language == 'zh'
+        ? '设备 ${short.toUpperCase()}'
+        : 'Device ${short.toUpperCase()}';
+  }
+
+  /// Finished runs of [schedule] in the work log: slot → (device, status),
+  /// the status in the runner's words. The result's own `outcome` says more
+  /// than the log's three (a cancelled run is `failed` there).
+  Map<String, ({String device, String status})> results(String schedule) {
+    final prefix = 'schedule:$schedule|';
+    return {
+      for (final e in (work?.items ?? const <String, Map>{}).entries)
+        if (e.key.startsWith(prefix) &&
+            e.value['state'] == 'finished' &&
+            e.value['claimer'] is String &&
+            e.value['status'] is String)
+          e.key.substring(prefix.length): (
+            device: e.value['claimer'] as String,
+            status: switch ((e.value['result'] as Map?)?['outcome']) {
+              final String outcome when _outcomes.contains(outcome) => outcome,
+              _ => switch (e.value['status']) {
+                'done' => 'completed',
+                'failed' => 'failed',
+                _ => 'outcome_unknown',
+              },
+            },
+          ),
+    };
+  }
+
+  static const _outcomes = {
+    'completed',
+    'failed',
+    'outcome_unknown',
+    'cancelled',
+    'missed',
+  };
+}
+
+/// "今天 8:00", "明天 7:30", "周五 17:00", "12月8日 8:00", in this phone's
+/// local time.
+String scheduleWhen(DateTime at, DateTime now, String language) {
+  final local = at.toLocal(), today = now.toLocal();
+  final clock = '${local.hour}:${local.minute.toString().padLeft(2, '0')}';
+  // Calendar days, not elapsed time: a daylight-saving day is 23 or 25 hours.
+  final days = DateTime.utc(
+    local.year,
+    local.month,
+    local.day,
+  ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+  final zh = language == 'zh';
+  final day = switch (days) {
+    0 => zh ? '今天' : 'Today',
+    1 => zh ? '明天' : 'Tomorrow',
+    -1 => zh ? '昨天' : 'Yesterday',
+    -2 when zh => '前天',
+    > 1 && < 7 =>
+      zh
+          ? const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][local.weekday - 1]
+          : const [
+              'Mon',
+              'Tue',
+              'Wed',
+              'Thu',
+              'Fri',
+              'Sat',
+              'Sun',
+            ][local.weekday - 1],
+    _ =>
+      zh
+          ? '${local.month}月${local.day}日'
+          : '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][local.month - 1]} ${local.day}',
+  };
+  return '$day $clock';
+}
+
+/// The list row's second line: the next time, or why there is none.
+String scheduleNext(Map<String, dynamic> item, DateTime now, String language) {
+  final zh = language == 'zh';
+  if (item['enabled'] != true) return zh ? '已暂停' : 'Paused';
+  final at = DateTime.tryParse(
+    '${(item['next_slot'] as Map?)?['scheduled_at']}',
+  );
+  if (at == null) return zh ? '没有下一次了' : 'No more runs';
+  return scheduleWhen(at, now, language);
+}
+
+/// One line of "最近": when, on which device, how it went. [run] is the
+/// local run behind it, when there is one (its result can be opened);
+/// [executor] who was to run it then, when this phone knows.
+typedef ScheduleEntry = ({
+  DateTime at,
+  String? device,
+  String status,
+  Map<String, dynamic>? run,
+  String? executor,
+});
+
+/// Local runs and the Space's results for [item], newest first. A slot in
+/// both is told by the log's result, which says which device ran it.
+List<ScheduleEntry> scheduleRecent(
+  Map<String, dynamic> item,
+  List<Map<String, dynamic>> runs,
+  ScheduleSpaceView space, {
+  int limit = 10,
+}) {
+  final id = item['id'];
+  final bySlot = <String, ScheduleEntry>{};
+  for (final run in runs) {
+    if (run['schedule_id'] != id) continue;
+    final slot = (run['slot'] as Map?)?['scheduled_at'];
+    final at = slot is String ? DateTime.tryParse(slot) : null;
+    if (at == null) continue;
+    // Settled elsewhere: the log says who; without it, nobody known.
+    final elsewhere = run['status'] == 'skipped';
+    bySlot[slot] = (
+      at: at,
+      device: elsewhere ? null : space.self,
+      status: run['status'] as String? ?? '',
+      run: run,
+      executor:
+          ((run['definition'] as Map?)?['space'] as Map?)?['executor']
+              as String? ??
+          'auto',
+    );
+  }
+  // A slot passed over as too late leaves no run, only this.
+  // Not if another device claimed that slot: it is theirs, result or not.
+  final missedAt = item['missed_at'];
+  if (missedAt is String &&
+      id is String &&
+      !bySlot.containsKey(missedAt) &&
+      space.work?.item(scheduleKey(id, missedAt))?['claimer'] == null) {
+    final at = DateTime.tryParse(missedAt);
+    if (at != null) {
+      bySlot[missedAt] = (
+        at: at,
+        device: null,
+        status: 'missed',
+        run: null,
+        executor: item['missed_executor'] as String? ?? 'auto',
+      );
+    }
+  }
+  if (id is String) {
+    for (final MapEntry(key: slot, value: r) in space.results(id).entries) {
+      final at = DateTime.tryParse(slot);
+      if (at == null) continue;
+      final mine = r.device == space.self ? bySlot[slot]?.run : null;
+      bySlot[slot] = (
+        at: at,
+        device: r.device,
+        // Cancelled here after the log heard "unknown": the cancel stands.
+        status: mine?['status'] == 'cancelled' ? 'cancelled' : r.status,
+        run: mine,
+        executor: bySlot[slot]?.executor,
+      );
+    }
+  }
+  final out = bySlot.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+  return out.take(limit).toList();
+}
+
+/// Whether this phone ran [entry] in place of the device that takes `auto`
+/// tasks (T7): "补做", as recorded when this phone claimed the slot.
+bool scheduleTookOver(ScheduleEntry entry, ScheduleSpaceView space) =>
+    entry.device == space.self && entry.run?['took_over'] == true;
+
+/// The latest run, when it went wrong: the list shows one line for it.
+ScheduleEntry? scheduleProblem(
+  Map<String, dynamic> item,
+  List<Map<String, dynamic>> runs,
+  ScheduleSpaceView space,
+) {
+  final latest = scheduleRecent(item, runs, space, limit: 1).firstOrNull;
+  if (latest == null) return null;
+  return const {
+        'missed',
+        'failed',
+        'outcome_unknown',
+        'waiting_approval',
+        'deferred',
+      }.contains(latest.status)
+      ? latest
+      : null;
+}

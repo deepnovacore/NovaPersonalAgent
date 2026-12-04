@@ -57,6 +57,8 @@ export interface SpaceApprovalsOptions {
   watch: (listener: () => void) => () => void
   now?: () => number
   holdMs?: number
+  /** Told of each request this device makes, to send the phones a "needs your confirmation" notice (15 §3.4). */
+  requested?: (ask: ApprovalAsk, approval: string) => void
 }
 
 const text = (v: unknown, max: number): string | undefined => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined
@@ -139,6 +141,7 @@ export class SpaceApprovals {
       this.#open.delete(approval)
       throw new Error('invalid_request')
     }
+    try {this.#options.requested?.(ask, approval)} catch {/* A notice is best effort. */}
     return {approval, outcome}
   }
 

@@ -98,6 +98,7 @@ import {emptyOrchestration} from '../orchestration/contracts.js';
 import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+import type {SpaceSchedules} from './space-schedules.js';
 /** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
 const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
 const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
@@ -685,6 +686,12 @@ export class PersonalAgentHost {
     async #reconcileScheduledRuns():Promise<void>{
         for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
+            // 15 §3.2: in a synced Space a slot starts only once this desktop's claim won it.
+            if(!task&&this.spaceSchedules){
+                const gate=this.spaceSchedules.gate(run)
+                if(gate==='wait')continue
+                if(gate==='skip'||gate==='missed'){const who=gate==='skip'?this.spaceSchedules.winner(run):null;await this.schedules.markFinished(run.run_id,{outcome:gate==='skip'?'skipped':'missed',text:gate==='skip'?(who?`这次已在${who}上运行。`:'这次由另一台设备运行。'):'到点时没有设备运行，这次已错过。',evidence_refs:[],published:true});continue}
+            }
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
         }catch(error){
@@ -717,7 +724,7 @@ export class PersonalAgentHost {
     scheduledTaskTick():Promise<void>{
         const operation=this.#scheduledTail.then(async()=>{
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
-            if(this.options.backgroundAllowed?.('extraction')!==false)await this.sourceProcessingAgent.tick();if(this.options.backgroundAllowed?.('all')!==false)await this.schedules.claimDue();await this.#reconcileScheduledRuns()
+            if(this.options.backgroundAllowed?.('extraction')!==false)await this.sourceProcessingAgent.tick();if(this.spaceSchedules){await this.spaceSchedules.sync();await this.#reconcileScheduledRuns()/* an expired claim ends before the next slot is collected */}if(this.spaceSchedules||this.options.backgroundAllowed?.('all')!==false)await this.schedules.claimDue();await this.#reconcileScheduledRuns()
             for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
                 // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
@@ -736,6 +743,7 @@ export class PersonalAgentHost {
                 }
             }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
+            if(this.spaceSchedules)for(const run of this.schedules.terminalRuns())if(run.terminal_summary?.published)try{await this.spaceSchedules.finished(run)}catch{/* the log and notice are best effort */}
             let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
                 if(run.stage==='prepared'||!run.task_id)continue
@@ -963,6 +971,9 @@ export class PersonalAgentHost {
     setApprovalView(view:()=>ApprovalView|undefined):void{this.#approvalView=view}
     #spaceApprovals:(()=>unknown[])|undefined;#spaceApprovalsOff:(()=>void)|undefined;
     /** 15 §P5: approval cards from the Space's work log, shown on every device; their changes republish the state. */
+    /** 15 §3 (P6): scheduled tasks shared through the Space, set while one is synced. */
+    spaceSchedules:SpaceSchedules|undefined;
+    get userScope():string{return this.options.userScope}
     setSpaceApprovals(source:{cards():unknown[],subscribe(listener:()=>void):()=>void}|undefined):void{this.#spaceApprovalsOff?.();this.#spaceApprovalsOff=source?.subscribe(()=>this.#notify());this.#spaceApprovals=source?()=>source.cards():undefined;this.#notify()}
     #confirmationViews=new Map<string,ProjectConfirmationView>();
     recordConfirmation(id:string,view:ProjectConfirmationView):void{if(view.pending_confirmation)this.#confirmationViews.set(id,view);else this.#confirmationViews.delete(id);this.#notify()}

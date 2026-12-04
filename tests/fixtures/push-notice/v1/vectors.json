@@ -1,0 +1,84 @@
+{
+  "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "note": "12-hub-spec §2.7.1: notice JWEs. Every end must produce `compact` from `notice` and `iv` with `key`, and open it to `plaintext`; `rejects` must not open (with their own `key` when given).",
+  "vectors": [
+    {
+      "name": "result",
+      "notice": {
+        "kind": "result",
+        "title": "晨间简报",
+        "body": "今天 3 个日程，10 点和设计组开会；\n有雨，带伞。"
+      },
+      "iv": "AQEBAQEBAQEBAQEB",
+      "plaintext": "{\"kind\":\"result\",\"title\":\"晨间简报\",\"body\":\"今天 3 个日程，10 点和设计组开会；\\n有雨，带伞。\"}",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AQEBAQEBAQEBAQEB.DcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.CmzS782HqBFj2NUrpSRszg"
+    },
+    {
+      "name": "approval",
+      "notice": {
+        "kind": "approval",
+        "title": "需要你确认",
+        "body": "MacBook Pro 上的「升级 nova-site 依赖」想删除 12 个文件"
+      },
+      "iv": "AgICAgICAgICAgIC",
+      "plaintext": "{\"kind\":\"approval\",\"title\":\"需要你确认\",\"body\":\"MacBook Pro 上的「升级 nova-site 依赖」想删除 12 个文件\"}",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AgICAgICAgICAgIC.YZaCbjWPlx04MfbHkO26G6YxRNgE317YoyjJa_MNO5skV3I8kx-dPSsYVcS4zeJG1gsrPaq6CNVJr1O0uDr2JhMJLnRn1oJ-epHsdC1bNoBXly3uMGYMt8TlFFi9ro14_l_uO8tcvCAQjMENszUHxkbTVXS-rc7FhGe7HQ.yDgIcBD1g4VHolxrIk21DA"
+    },
+    {
+      "name": "reminder ascii and quotes",
+      "notice": {
+        "kind": "reminder",
+        "title": "Daily \"English\"",
+        "body": "Time's up \\ tap to start. </script>"
+      },
+      "iv": "AwMDAwMDAwMDAwMD",
+      "plaintext": "{\"kind\":\"reminder\",\"title\":\"Daily \\\"English\\\"\",\"body\":\"Time's up \\\\ tap to start. </script>\"}",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AwMDAwMDAwMDAwMD.XtzIajRMfHhYMiYxgjmbaZ8ezM3A_OAcSvy9k6eEKdTIhyEA3pXCLKf7I1mv7MtnRUt3vau4HyNFRUuETQz9GNe_Z1jbxwQxPYmX9KD2tkfTivVaeQA8RJwl6vUO.l35shoKGciM14Uefcwle7Q"
+    },
+    {
+      "name": "long title and body are clipped on code points",
+      "notice": {
+        "kind": "result",
+        "title": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂",
+        "body": "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+      },
+      "iv": "BAQEBAQEBAQEBAQE",
+      "plaintext": "{\"kind\":\"result\",\"title\":\"🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂…\",\"body\":\"长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长…\"}",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..BAQEBAQEBAQEBAQE.LhFDoQiNWTIq0Mi9eB2nXy6VvipR_t4rdbSC2lL-jd2yKsU-DxG_Z8f2Kj_lAirqH2CrCXFipyOxisokX2sFoYJXzVuzO-oMyDmPiiVmFevMt0fRRm3FSn3HEn5k1CZGl1LhgdBHRyfTx_awlzm0rXa89n75Rz0AYjiZwPhdqt3_U_6Shq212-rm4n9ZCaHw21AL2fLn0J73gevxbWI-k9u4TnGbe3bSINqm8zAUONNOoNxwJPMEnl1le_AdF3Ly5V4vBNJMw2zop_5NIULOg7meEEvx0_hNy-HAywnIe-kPpEKVd82U3sWaDyJKDoXRqyYbBH0Liix11sm9SvN4mGMZS2D5fGJWnI4omRwsYCoGqPMkt34721qLPcdrq14tWw3OztARiVWRCxLnhiZRND9oMJiKxe-4Tq-7GMMuDafpn8uBXBPAzkcXhJ2UpbG1u3D_xf-GdaP92zvD7e7Mlump2luI3tMs0nOk1fMVxEoz6X6GPwfsNIQbjzK2O5u4-aNy-lU1HwE3T-Zx3VJZZGHvvSJywf5qQZpTLYX7-lWBmXDBdR0MaN-_8o1_RR724dkQUMRWh5ccPMDM92IuPJptn-6ymz_qbGCa3AWcMMuB03YeFmz3WlUMqV9IfRb8FNfOcnG59LqCXY7BCdhiwuxGzhP5Euyw3UvkRP0GEHVL4568QlZ96XBXimJ7vPfwm7yhtcVwRp52eKP5tSbXskluYfGrzcNr8YGWZFnJiMV3acpRvFaoBSOJ2tjJtN8bWRsLz0jTC6x6ocJ-LSwnWyKmlBdSj7YTWvJROMy4uhJ6_vHZNOodFbELoB-j9_y6D0Nqbpk_u4euOPvE2_bvyxIiduJ_LQ-bnrQvKbBLrVlbnHGmxlw3TyNarYVJZRqCiEME7M6MAmlmipLDq4W8ODxoBt3it69e9Cop8ZiQ3-52UaSdKjlpcuYdy5czHCiWVFPMYu6Gl0cYJUUWQJAWDKVR8DuDc9sZjqlRGv0D8tvf7Nx8nPCIe4Xo_dhFhy8b7Ant8f3VoHtjpNcybp7tUOuhdgtOovTwtk4lOfFE6Riw--UL4d0PGo4Qv3PNwldeYBZnLgX7IDDE-6Tb37G5F4an4q5chXi8ZCFt4AWXzD0S7StTpgLg4YCj0pliTnupGNQ_BeT4kNpeERCfjELd3sp7eYZr8gQeLIHGNXCXJzC7088WQ-Hm8hMKersWBoa7lHXDmBJP0hZWE7Mf51tVZx5q8JYiD--2W2Ei8HEgYvnt4XYBiDsoL9l-AJte0sVy7lbioJeo-75RMkag6qkxv6MG1kIeY9Rjs_yHZEmW9YDjYNqjgcC4EyFD8ctUddUM673NegLVr1TVMxv5ql8Rwz23Y8WndRXSDQ3c097IbZ0pHmK86V2MrCT9XZ8h6IwcD7oD9Sdne3fxF53U4LlNi6Ed4kkoV7FoNoUMuvpt4CHIiQQXQlMiGlyYL1u2YyJ-21xmPTdGfcIc_4id5ax3jUBUgfdRO7Q-E96a-Phs0YkxlyuYJnffpUN4WrF24oHAPslyv8Nvu_S99Fsw3M147icmAiilDdjTBI-oHDYOIMiDs7A6CTHMh0uRe76-Qks_s7U1puGU53WPglfarn4vxJzN8U5naVKiiPwAHu9lUDDkhG2zgYVvzA4aPxdCVuU27yshNzt4eW_gabVix-RVD_NW0FXLUPhgwm6v1jjcDwXybYjnyYf6UDT0bBNo7VCSBSt6qFTQnuRMl16XXN4-Gw9vkB09r5dSYXYq7e36cF689a5qGa_DJvCfygnQIYS3d2EskFPNEZxo1qIX6o5_bMcgVMge3Wqn3Ig-fbAxIkKTULBmC3cgiwG7e2WUW9ghMxW0IiHH5yo5aZIeR5Ln-rG_jKwAuaQa7-9vWwQTZt4X1EL7EgU2HzSetqVCB3Yt8lj8yQRNv_ZFICTbZS1fcYVRT0K53hkhuSSj_fRTYBCsB7mbsyxOH11eK3BPV9zffmvTuKW_qJN8whjjD2kfYSWPbrnJeaAKpxztWfndG4nmNaCTvHVViVnXrBKC70RA9529b12UjqsxKWOmtxkgK1kWtn9pehQe-7kte9fz5pYYZ2J8HyNbkaFpsbS6zY-2ErHYw3Qk79EEf0EuBsR9buBJJf4B4YjJhwz6v17hXSAwyhedEiL9uJIRRQoUH83dlM1Cc69aPWbvWY65LvMIFzSjzaVzgbEHoHUP4i3op1AE_5FEEDl8n-Fryqd-LMlh0xZFNhrhNholfEOQryhjxKSC1ItByj5dQYwjFDethUv7-vsgXdTr2xG0u0tf_oWBZS_crv-Fcg-eI6O4esO-rswQ9Zgu52Tx0bqjhHl8X-jF45ThPkQsvdjWESehEJXDtw.Q6YSau0t2uQeZFu10wAqJQ"
+    },
+    {
+      "name": "utf16 limit bites before bytes",
+      "notice": {
+        "kind": "result",
+        "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "body": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "iv": "BQUFBQUFBQUFBQUF",
+      "plaintext": "{\"kind\":\"result\",\"title\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…\",\"body\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb…\"}",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..BQUFBQUFBQUFBQUF.mdPsQb_5XQnCBTgD8AH9lntkfGqHsielH9L5J51Dw7ex4DMb0w7ccMJxO7N910IJ9lM2VqNVubcsZMRsUCH6tEt-S5fWYMbz1rmjxdH_Wb5wZGDscG1cRaemiFkFKWVeZBhGa4qbTd9cy0RHhQea7W1Kx14Gz9j_ibKSMBO0dl8lcJ6NM8E0_kKJ0S7Fc4cPagkJADE54umWxlW2jh2F4KvPttp-8atb6gCgmhr30fyG0iZyoDAwJ8sOD7YQIazjRFlt9-mzGdjBPs-c336RcyVCb1k-jVm_3NZI9Vy82Y_a2c1M8H2AFRofzf5G5PDaZYOG59-2M7Y_OMand2127Yi-lDjWChTwJvAfyN6xWANC2rp3CPWgsTxZRgpXsgfyUqq-_Ykm2pkr1ObLCbVQI01PpcAENtk6Hd4dz6cJ_a9OnlFRh7jypAA9OqKkHTXRcpG_zzYk45NUcJ0vSk9tFJDx_9ZOt1sa5b0MxZyOLy6ASjH4rALLSoJL2xOvubhS2BS0rgQqt8BrHFFxYmpItntecpMQspKojphrLS2D4yTTwIyYL5WydYzRxtBm9EQ4CghEYl7fBK_gZcZn0hkEbQn36b1WOHygB36k3yfBiQX8ykii3wOM10lIxDZhh9mMX5Xzq-_5Yqjmk7IbBq6pfYMuUE8U9HuH9P3xb5ci1eVrISTiHx2Ud6QSx5rI9BVMq-BvH92iFIRFHkB2yfGLt5RH9FP-h4UFNo2ypee1ofFwIk0ERHf4yCUno-rlWQrUmed1Jsw3ZM1JeyyCVzSpxVJaBxsXHYGhpT-nGvs0OOakDxeW9AJ_1pU0hdTl3hAj4WWm6eX8Wi_Vwc4R3Uz82TbE6ljEiOBwOT8OgLEquLlgdgtAEYXAv5OZd5EyNZIu7_ymCzNRxjoa-PF1kCMlY_1lFIh2XQn5dWHOWFrMv0S6DRpPSpzgr4Qb1mvuX1r7RNWrHLZzlr_ZsKhImPMFJ58dyfanPHzi-4hJxezGOX1T2iEz2PL0qCe-d4mE_7iXNe5b0DL7t9ymZudhHziQjdZIG4aRBg4ciQyC_I69I3FUluYz2jHHJJQoBHAZpvTx2VkNjHcU366qWkngsi9ZXVSAVWBs285DyBqlkAy11WWdNgSoJfCTNdv_cLuKlZpy2lv-PzgGTbkuCaOACWq1S9F2CU2ks6QwEHR-LXYIhAXBVVjqK1J9kvdMuC0GeWcoQb_QzSqWu-ckYewNl5wwSkB31lUxTRAcysDITX9EelXblo90Wd7XJpBv_c3JfursUZoj9NSiisPNnh7Sje17VRN6zvvbNMfvg5m4MO5c7oCVvEjM_M8UebLDGyXGxQyVZFuyyNyM7Bdx1roZ4FnYGrc19UzrWkanU41ZChx3BCcpM9T250dJ3ZFuaYN-rCVA_1t6jpTaPuZofHH_kYTNf8AdP8dUtQFL3_klRznY-uvIfa7Ax5IbJuNxbTo526IoQo7rtQTE5A0-ybBNZC_ZJZ-zWe1w70yxkEAnU_Yo-gOPkkvn0KBL0SGu5MjdImDHmym-oeArSbVxl4yGSR-j8u6_ExHKFEEeGWQEydWmKHvnpA.Et_iyKVXCKLHKYYcFNSpRw"
+    }
+  ],
+  "rejects": [
+    {
+      "name": "wrong key",
+      "key": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AQEBAQEBAQEBAQEB.DcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.CmzS782HqBFj2NUrpSRszg"
+    },
+    {
+      "name": "tampered ciphertext",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AQEBAQEBAQEBAQEB.AcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.CmzS782HqBFj2NUrpSRszg"
+    },
+    {
+      "name": "tampered tag",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..AQEBAQEBAQEBAQEB.DcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.AmzS782HqBFj2NUrpSRszg"
+    },
+    {
+      "name": "encrypted key present",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0.AAAA.AQEBAQEBAQEBAQEB.DcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.CmzS782HqBFj2NUrpSRszg"
+    },
+    {
+      "name": "other header",
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4R0NNIn0..AQEBAQEBAQEBAQEB.DcPi3v7bzjTzprlSBVsEE4TZYJ1s-14xYhOl-85doQ8lHIhWFranrHwQJ2-4XNS7aqBj5_kX32yCph-iMLUgcgFssYyC_QYNhNqghTmo6TbtZ82W5HGfyJCx_U0id2OVUbL5CyQuh2Xbs_5M2BynUoSWQ7HxFw.CmzS782HqBFj2NUrpSRszg"
+    }
+  ]
+}

@@ -921,6 +921,128 @@
           "done": 1
         }
       }
+    },
+    {
+      "name": "definitions: any member edits, the later one in hub order wins; removal is final",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s1",
+            "def": {
+              "title": "晨间简报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s1",
+            "def": {
+              "title": "早报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "missing"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s2",
+            "def": {
+              "title": "周报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "s2"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s2",
+            "def": {
+              "title": "周报 again",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "s2"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s3",
+            "def": "not an object"
+          }
+        }
+      ],
+      "items": {
+        "def:s1": {
+          "kind": "definition",
+          "by": "p",
+          "state": "active",
+          "def": {
+            "title": "早报",
+            "rule": {
+              "kind": "daily",
+              "timezone": "UTC",
+              "time": "08:00"
+            },
+            "executor": "auto"
+          },
+          "editedBy": "d"
+        },
+        "def:s2": {
+          "kind": "definition",
+          "by": "p",
+          "state": "removed",
+          "editedBy": "d",
+          "done": 1
+        }
+      }
     }
   ]
 }

@@ -14,6 +14,12 @@ import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
 import '../space/space_storage.dart';
+import '../space/notice_prefs.dart';
+import 'notification_settings_page.dart';
+import '../sync/space_schedules.dart';
+import '../sync/schedule_reminders.dart';
+import '../sync/schedule_view.dart' show ScheduleSpaceView;
+import '../sync/work_log.dart' show WorkModel, scheduleKey;
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
@@ -658,6 +664,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    _reminders?.refresh(force: true);
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
@@ -1680,6 +1687,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       scheduler.repository.onCreated = () =>
           unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
+      _bindSpaceSchedules();
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
       // scheduler or protected storage cannot be opened.
@@ -1779,15 +1787,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _approvals.bind(null);
     _tasks.bind(null);
     _taskDelivered.open(null);
-    if (sync == null || store == null) return;
+    if (sync == null || store == null) {
+      _bindSpaceSchedules();
+      return;
+    }
     _spaceLogs = SpaceLogs.attach(
       sync,
       store: store,
       directory: sync.directory,
-      settings: PhoneSettingsBinding(UserNameStore.shared, PersonaStore.shared),
+      settings: PhoneSettingsBinding(
+        UserNameStore.shared,
+        PersonaStore.shared,
+        NoticePrefsStore.shared,
+      ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
+        NoticePrefsStore.shared,
       ]),
       self: SpaceLogs.thisDevice(),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
@@ -1812,6 +1828,100 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       File('${sync.directory.path}/space-tasks-delivered.json'),
     );
     _tasks.bind(_spaceLogs?.work);
+    _bindSpaceSchedules();
+  }
+
+  /// 15 §3 (P6): scheduled tasks shared through the Space's work log, once
+  /// both the logs and the scheduler are here.
+  void Function()? _spaceSchedules;
+  (SpaceLogs, ScheduledAgentRunner)? _spaceSchedulesFor;
+  void _bindSpaceSchedules() {
+    _bindReminders();
+    final logs = _spaceLogs, runner = localSchedules;
+    final current = _spaceSchedulesFor;
+    if (current != null &&
+        identical(current.$1, logs) &&
+        identical(current.$2, runner)) {
+      return;
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
+    _spaceSchedulesFor = null;
+    if (logs == null || runner == null) return;
+    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedulesFor = (logs, runner);
+  }
+
+  /// 15 §3.5: "time's up" reminders for the scheduler's tasks, booked again
+  /// on each open and whenever the tasks, the Space or its results change.
+  ScheduleReminders? _reminders;
+  (WorkModel, void Function())? _remindersWork;
+  bool _remindersPrefs = false;
+  // Content and quiet hours are applied natively when booking (board B ⑤).
+  void _noticePrefsChanged() => _reminders?.refresh(force: true);
+  void _bindReminders() {
+    if (!_remindersPrefs) {
+      _remindersPrefs = true;
+      NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
+    }
+    final repository = localSchedules?.repository;
+    if (!identical(_reminders?.repository, repository)) {
+      _reminders?.dispose();
+      // Another Space, or none that runs tasks here: its reminders go too.
+      if (_reminders != null && repository == null) {
+        unawaited(ScheduleWake.remind(const []));
+      }
+      _reminders = repository == null
+          ? null
+          : ScheduleReminders(repository: repository, space: _reminderSpace);
+    }
+    final work = repository == null ? null : _spaceLogs?.work;
+    if (!identical(_remindersWork?.$1, work)) {
+      _remindersWork?.$2();
+      _remindersWork = work == null
+          ? null
+          : (
+              work,
+              work.subscribe(() {
+                _reminders?.refresh();
+                _scheduleSpaceTick.value++;
+              }),
+            );
+    }
+    _reminders?.refresh();
+    _scheduleSpaceTick.value++;
+  }
+
+  /// Board B ④: who else is in the Space, for the schedule pages.
+  final _scheduleSpaceTick = ValueNotifier<int>(0);
+
+  /// Members, names and the owner come from the Space link, results from the
+  /// work log.
+  Listenable get _scheduleSpaceChanges =>
+      Listenable.merge([_scheduleSpaceTick, lifeHost, ?lifeHost.sync]);
+  ScheduleSpaceView _scheduleSpace() {
+    final logs = _spaceLogs, sync = logs?.sync;
+    if (logs == null || sync == null) return ScheduleSpaceView.alone;
+    return ScheduleSpaceView(
+      self: sync.device,
+      members: sync.chain.members.keys.toSet(),
+      names: sync.deviceNames,
+      owner: sync.schedulePresence?.owner,
+      work: logs.work,
+    );
+  }
+
+  ReminderSpace _reminderSpace() {
+    final logs = _spaceLogs, sync = logs?.sync, work = logs?.work;
+    final device = sync?.device ?? localSchedules?.repository.deviceId ?? '';
+    return (
+      shared: sync?.chain.members.keys.any((m) => m != device) ?? false,
+      device: device,
+      finished: work == null
+          ? null
+          : (schedule, slot) =>
+                work.item(scheduleKey(schedule, slot))?['state'] == 'finished',
+    );
   }
 
   void _avatarChanged() {
@@ -3194,6 +3304,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     _tasks.interrupt();
     _tasks.dispose();
+    _reminders?.dispose();
+    _remindersWork?.$2();
+    _scheduleSpaceTick.dispose();
+    if (_remindersPrefs) {
+      NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
     _spaceLogs?.detach();
     _spaceLogs = null;
     _approvals.dispose();
@@ -3954,6 +4072,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    scheduleSpace: _scheduleSpace,
+                                    scheduleSpaceChanges: _scheduleSpaceChanges,
+                                    permissions: _permissions,
                                     workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
                                     onCreateArtifact: (draft) =>

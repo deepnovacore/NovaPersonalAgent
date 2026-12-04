@@ -36,20 +36,16 @@ internal object NovaPushCrypto {
     fun remove(context: Context, handle: String) {
         context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).edit().remove(handle).commit()
     }
-    fun decrypt(context: Context, handle: String, compact: String): Pair<String, String> {
-        require(compact.toByteArray().size <= 3000)
-        val parts = compact.split('.'); require(parts.size == 5 && parts[1].isEmpty())
-        val header = JSONObject(String(decode(parts[0]), Charsets.UTF_8))
-        require(header.optString("alg") == "dir" && header.optString("enc") == "A256GCM" && !header.has("zip"))
+    /** A notice for [handle] (12-hub-spec §2.7.1): `(kind, title, body)`; throws for anything else. */
+    fun decrypt(context: Context, handle: String, compact: String): Triple<String, String, String> {
         val wrapped = context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).getString(handle, null)!!.split('.')
         val unwrap = Cipher.getInstance("AES/GCM/NoPadding")
         unwrap.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(128, decode(wrapped[0])))
         unwrap.updateAAD(handle.toByteArray(Charsets.UTF_8))
         val key = unwrap.doFinal(decode(wrapped[1]))
-        val iv = decode(parts[2]); val tag = decode(parts[4]); require(iv.size == 12 && tag.size == 16)
-        val plain = JSONObject(String(NovaPushJwe.decrypt(key, parts[0], iv, decode(parts[3]), tag), Charsets.UTF_8))
-        val title = plain.getString("title"); val body = plain.getString("body")
-        require(title.length <= 120 && body.length <= 1024)
-        return Pair(title, body)
+        val plain = JSONObject(String(NovaPushJwe.open(key, compact), Charsets.UTF_8))
+        val kind = plain.getString("kind"); val title = plain.getString("title"); val body = plain.getString("body")
+        require(kind in setOf("result", "approval", "reminder") && title.length <= 120 && body.length <= 1024)
+        return Triple(kind, title, body)
     }
 }
