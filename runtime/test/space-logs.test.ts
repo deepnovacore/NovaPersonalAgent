@@ -6,13 +6,14 @@ import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
+import {scheduleKey} from '../src/ledger-v2/work-log.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
 
 test('two desktop hosts share conversations, settings, names and the owner choice', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -51,6 +52,13 @@ test('two desktop hosts share conversations, settings, names and the owner choic
     assert.deepEqual(main().messages.map(m => m.text), ['my cat is Mochi', 'nice name'])
     assert.equal(a.logs.settings?.deviceNames.b?.model, 'Mac')
 
+    // The work log rides the same rounds (16).
+    const slot = '2026-12-03T08:00:00.000Z'
+    assert.ok(a.logs.work?.write({type: 'schedule.claim', schedule: 'briefing', slot}))
+    await a.logs.round()
+    await b.logs.round()
+    assert.equal(b.logs.work?.claim(scheduleKey('briefing', slot)).winner, 'a')
+
     // A restarted host picks up where its engine files left off.
     a.logs.stop()
     await a.host.close()
@@ -87,7 +95,7 @@ test('without a binding the logs stay idle', async () => {
 
 test('the join flow can choose this desktop\'s settings before the logs first run', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -117,7 +125,7 @@ test('the join flow can choose this desktop\'s settings before the logs first ru
 
 test('the logs take the binding\'s identity each round, so a rekey or add is not stuck until restart', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring(), stale = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
