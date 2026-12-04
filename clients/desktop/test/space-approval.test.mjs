@@ -69,7 +69,9 @@ test('Main answers approval cards only for the chat window, through space.approv
     backendControl: {request: async (method, params, options) => { calls.push({method, params, options}); return params.verified ? {ok: true} : {error: 'local_auth_required'} }},
   })
   vm.runInContext(handlers, context)
-  assert.deepEqual(Object.keys(receive).sort(), ['nova:space:approval', 'nova:space:local-auth'])
+  assert.deepEqual(Object.keys(receive).sort(), ['nova:space:approval', 'nova:space:local-auth', 'nova:space:task'])
+  // The delegated-task buttons (15 §P4) share the chat-window-only rule.
+  await assert.rejects(receive['nova:space:task']({sender: {}}, {action: 'cancel', task: 't1'}), /rejected/)
   assert.throws(() => receive['nova:space:local-auth']({sender: {}}), /rejected/)
   assert.equal(receive['nova:space:local-auth']({sender}), true)
   await assert.rejects(receive['nova:space:approval']({sender: {}}, {approval: 'a1', decision: 'approve'}), /rejected/)

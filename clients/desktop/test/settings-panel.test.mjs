@@ -692,7 +692,8 @@ test('the Orb receives one committed palette notification only inside the save t
   ) ?? []
   assert.equal(notifications.length, 1)
   const handler = mainScript.slice(mainScript.indexOf("ipcMain.handle('nova:settings:set'"))
-  assert.match(handler.slice(0, handler.indexOf('\n  })')), /return applyDesktopSettings\(payload, restart\)/)
+  // The result is returned as is; a saved key is then offered to the Space's credentials log (17 §3.1).
+  assert.match(handler.slice(0, handler.indexOf('\n  })')), /const result = await applyDesktopSettings\(payload, restart\)[\s\S]*return result$/)
   const shared = mainScript.slice(mainScript.indexOf('async function applyDesktopSettings('))
   const body = shared.slice(0, shared.indexOf('\n}'))
   assert.match(body, /publishCommitted: publishCommittedSettings/)
