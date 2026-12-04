@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
@@ -8,6 +10,7 @@ import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/provider_credentials.dart';
 import 'package:nova_mobile/agent_core/subscription_accounts.dart';
+import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 
@@ -203,6 +206,81 @@ void main() {
     });
   });
 
+  test('account records are named and offered models by their kind', () async {
+    final settings = ModelSettings(native: _Native());
+    await settings.save(
+      endpoint: kimiCodeEndpoint,
+      model: 'kimi-for-coding',
+      key: 'kimi-token',
+      auth: CredentialAuth.kimiAccount,
+    );
+    await settings.save(
+      endpoint: _deepSeekV1,
+      model: 'deepseek-flash',
+      key: 'dsh-token',
+      auth: CredentialAuth.deepSeekAccount,
+    );
+    final saved = await LocalModelSettingsBackend(settings).savedProviders();
+    final deepSeek = saved.singleWhere((p) => p.endpoint == _deepSeekV1);
+    final kimi = saved.singleWhere((p) => p.endpoint == kimiCodeEndpoint);
+    expect(deepSeek.account, isTrue);
+    expect(deepSeek.labelFor('zh'), 'DeepSeek 账号');
+    expect(deepSeek.labelFor('en'), 'DeepSeek account');
+    expect(deepSeek.preset?.recommendedModels, isNotEmpty);
+    expect(kimi.labelFor('en'), 'Kimi Code membership');
+    expect(kimi.preset?.recommendedModels, contains('kimi-for-coding'));
+    expect(
+      (await settings.credentials.list())
+          .firstWhere((e) => e.auth == CredentialAuth.deepSeekAccount)
+          .label,
+      'DeepSeek 账号',
+    );
+    // The account names its preset; the address alone still names none.
+    expect(ModelPreset.forEndpoint(_deepSeekV1), isNull);
+    final view = await LocalModelSettingsBackend(settings).load();
+    expect(
+      view.providers
+          .firstWhere((p) => p.endpoint == _deepSeekV1)
+          .recommendedModels,
+      deepSeekAccountPreset.recommendedModels,
+    );
+  });
+
+  test('Undo never renews a Kimi token over the network', () async {
+    final settings = ModelSettings(native: _Native());
+    await settings.save(
+      endpoint: kimiCodeEndpoint,
+      model: 'kimi-for-coding',
+      key: 'kimi-token',
+      auth: CredentialAuth.kimiAccount,
+    );
+    final account = (await settings.credentials.resolve(
+      kimiCodeEndpoint,
+      auth: CredentialAuth.kimiAccount,
+    ))!;
+    final snapshot = (await settings.snapshotConversationSelection())!;
+    await settings.clearConversationSelection();
+    // An expired sign-in: renewing it would need the network.
+    await settings.storage.write(
+      key: SubscriptionAccounts.tokensKey,
+      value: jsonEncode({
+        account.id: {
+          'for_key': sha256.convert(utf8.encode('kimi-token')).toString(),
+          'refresh_token': 'r',
+          'expires_at': DateTime.now()
+              .subtract(const Duration(minutes: 1))
+              .millisecondsSinceEpoch,
+          'lifetime': 900,
+        },
+      }),
+    );
+    await settings.restoreConversationSelection(snapshot, onlyIfCleared: true);
+    expect(
+      (await settings.readConversationDraft())!['credentialId'],
+      account.id,
+    );
+  });
+
   group('Kimi Code', () {
     test('the OAuth token goes as Bearer and is renewed; a pasted Kimi key '
         'beside it is neither renewed nor signed out', () async {
@@ -279,6 +357,19 @@ void main() {
         'sk-kimi',
       ]);
     });
+  });
+
+  test('an account alone is offered as the voice fast model', () async {
+    await ProviderCredentials().save(
+      endpoint: _deepSeekV1,
+      key: 'dsh-token',
+      auth: CredentialAuth.deepSeekAccount,
+    );
+    final suggested = await VoiceSettings(
+      localInstalled: (_) async => false,
+    ).suggestedFastLlm();
+    expect(suggested?.$2.endpoint, _deepSeekV1);
+    expect(suggested?.$2.model, deepSeekAccountPreset.recommendedModels.first);
   });
 
   test('the voice fast model sends its key as its credential says', () {

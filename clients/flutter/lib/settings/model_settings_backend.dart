@@ -78,6 +78,12 @@ class SavedProvider {
   /// preset's protocol, or Chat Completions.
   final ModelProtocol protocol;
 
+  /// The preset this record belongs to: by [presetId], else (a pasted key
+  /// only) by its address.
+  ModelPreset? get preset =>
+      ModelPreset.byId(presetId ?? '') ??
+      (account ? null : ModelPreset.forEndpoint(endpoint));
+
   /// [label], or the preset's name in [language] when there is a preset.
   String labelFor(String language) =>
       ModelPreset.byId(presetId ?? '')?.label(language) ?? label;
@@ -89,10 +95,10 @@ class SavedProvider {
 const _migratedRoles = {'对话', '端到端语音', '语音识别', '语音合成', '前脑'};
 
 SavedProvider _savedProvider(ProviderCredential entry) {
-  // An account sign-in is named for itself, never as the key preset at its
-  // address.
+  // An account sign-in is named by its own kind, never by the key preset at
+  // its address.
   final preset = entry.auth.isAccount
-      ? null
+      ? ModelPreset.forAccount(entry.auth)
       : ModelPreset.forEndpoint(entry.endpoint);
   final at = entry.label.lastIndexOf(' · ');
   final migrated =
@@ -200,11 +206,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
         'endpoint': fallback.endpoint,
         'credentialId': fallback.id,
         'protocol': fallback.protocol.name,
-        'model':
-            ModelPreset.forEndpoint(
-              fallback.endpoint,
-            )?.recommendedModels.firstOrNull ??
-            '',
+        'model': fallback.preset?.recommendedModels.firstOrNull ?? '',
       };
       address = fallback.endpoint;
       selected = fallback;
@@ -223,13 +225,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
                   nameEn: p.labelFor('en'),
                   endpoint: p.endpoint,
                   protocol: p.protocol,
-                  recommendedModels:
-                      ModelPreset.forEndpoint(p.endpoint)?.recommendedModels ??
-                      const [],
+                  recommendedModels: p.preset?.recommendedModels ?? const [],
                   keyUrl: '',
-                  sessionHeader: ModelPreset.forEndpoint(
-                    p.endpoint,
-                  )?.sessionHeader,
+                  sessionHeader: p.preset?.sessionHeader,
                 ),
             ],
       customEndpoint: credentialsOnly,

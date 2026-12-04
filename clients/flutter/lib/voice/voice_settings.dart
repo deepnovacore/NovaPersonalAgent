@@ -1187,7 +1187,11 @@ class VoiceSettings {
               : await fromRecord(await modelSettings.readLastCloudRecord()));
       if (chat != null) return chat;
       for (final credential in await credentials.list()) {
-        final preset = ModelPreset.forEndpoint(credential.endpoint);
+        // An account's models come with its kind; a pasted key's with its
+        // address.
+        final preset = credential.auth.isAccount
+            ? ModelPreset.forAccount(credential.auth)
+            : ModelPreset.forEndpoint(credential.endpoint);
         final model = preset?.recommendedModels.firstOrNull;
         final protocol = protocolOf(preset?.protocol.name);
         if (credential.key.isEmpty || model == null || protocol == null) {

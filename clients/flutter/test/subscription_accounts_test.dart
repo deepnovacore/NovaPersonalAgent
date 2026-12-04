@@ -603,6 +603,45 @@ void main() {
       },
     );
 
+    test('declining on the Platform ends the sign-in at once', () async {
+      final settings = ModelSettings(native: _Native());
+      String? state, page;
+      final accounts = SubscriptionAccounts(
+        settings,
+        clock: () => now,
+        openBrowser: (_) async {
+          scheduleMicrotask(() async {
+            page = await _redirect(
+              Uri.parse(
+                'http://127.0.0.1:${_port!}/oauth/callback'
+                '?error=access_denied&state=$state',
+              ),
+            );
+          });
+          return true;
+        },
+        closeBrowser: () async {},
+        request: (uri, {form, json, headers = const {}}) async {
+          _port = Uri.parse(json!['redirect_uri'] as String).port;
+          state = json['state'] as String;
+          return _ok(
+            _envelope({
+              'authorize_url': 'https://platform.deepseek.com/dsh/authorize',
+              'authorize_id': '1',
+              'expires_in': 600,
+            }),
+          );
+        },
+      );
+      await expectLater(
+        accounts.signInDeepSeek(),
+        _code('deepseek_account_authorization_declined'),
+      );
+      await pumpEventQueue();
+      expect(page, startsWith('HTTP/1.1 200'));
+      expect(await settings.read(), isNull);
+    });
+
     test(
       'a forged callback is refused and the sign-in can be cancelled',
       () async {

@@ -909,7 +909,7 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   late final ModelSettingsView _view = widget.view;
 
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
-  ModelPreset? get _preset => ModelPreset.forEndpoint(widget.provider.endpoint);
+  ModelPreset? get _preset => widget.provider.preset;
   ModelProtocol? _declared;
   ModelProtocol get _protocol => _declared ?? widget.provider.protocol;
   bool get _isCurrent {

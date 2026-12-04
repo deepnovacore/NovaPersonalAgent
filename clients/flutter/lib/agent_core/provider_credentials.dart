@@ -362,7 +362,12 @@ class ProviderCredentials {
       endpoint: scope,
       label: label?.trim().isNotEmpty == true
           ? label!.trim()
-          : existing?.label ?? ModelPreset.forEndpoint(scope)?.name ?? scope,
+          : existing?.label ??
+                (auth.isAccount
+                        ? ModelPreset.forAccount(auth)
+                        : ModelPreset.forEndpoint(scope))
+                    ?.name ??
+                scope,
       key: secret,
       protocol:
           chosen ?? (existing?.endpoint == scope ? existing?.protocol : null),

@@ -1735,7 +1735,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '生成内容超出接收上限，本次没有保存成作品。',
       'The generated content exceeded the receive limit and was not saved as an artifact.',
     ),
-    'network_unavailable' => t(
+    'network_unavailable' || 'account_network_unavailable' => t(
       '网络暂时不可用，进度已保存。',
       'The network is unavailable. Progress was saved.',
     ),
