@@ -359,6 +359,19 @@ void main() {
     });
   });
 
+  test('an account alone is offered as the voice fast model', () async {
+    await ProviderCredentials().save(
+      endpoint: _deepSeekV1,
+      key: 'dsh-token',
+      auth: CredentialAuth.deepSeekAccount,
+    );
+    final suggested = await VoiceSettings(
+      localInstalled: (_) async => false,
+    ).suggestedFastLlm();
+    expect(suggested?.$2.endpoint, _deepSeekV1);
+    expect(suggested?.$2.model, deepSeekAccountPreset.recommendedModels.first);
+  });
+
   test('the voice fast model sends its key as its credential says', () {
     const account = VoiceServiceConfiguration(
       endpoint: _deepSeekV1,

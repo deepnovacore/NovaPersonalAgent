@@ -695,7 +695,41 @@ class SubscriptionAccounts {
     return response;
   }
 
+  /// Entries written before [_iosStorage] keep the class they were stored
+  /// with (a read finds them across classes), so the app writes them over
+  /// once in the new class. Never deleted first: an interrupted rewrite
+  /// leaves the old entry, tried again on the next launch. Callers alongside
+  /// wait for the same rewrite.
+  static Future<void>? _reclassing;
+  static const reclassedKey = 'nova.subscription-keychain-class.v1';
+  Future<void> _reclass() {
+    if (settings.headless) return Future.value();
+    return _reclassing ??= () async {
+      try {
+        if (await _storage.read(key: reclassedKey, iOptions: _iosStorage) ==
+            '1') {
+          return;
+        }
+        for (final key in [deviceKey, tokensKey]) {
+          final value = await _storage.read(key: key, iOptions: _iosStorage);
+          if (value != null) {
+            await _storage.write(key: key, value: value, iOptions: _iosStorage);
+          }
+        }
+        await _storage.write(
+          key: reclassedKey,
+          value: '1',
+          iOptions: _iosStorage,
+        );
+      } catch (_) {
+        // Left as it was and tried on the next launch, never again in this
+        // one: a retry could write back a token map renewed meanwhile.
+      }
+    }();
+  }
+
   Future<String> _deviceId() async {
+    await _reclass();
     final saved = await _storage.read(key: deviceKey, iOptions: _iosStorage);
     if (saved != null && saved.isNotEmpty) return saved;
     final id = _random(16);
@@ -706,6 +740,7 @@ class SubscriptionAccounts {
   }
 
   Future<Map<String, dynamic>> _tokens() async {
+    await _reclass();
     final raw = await _storage.read(key: tokensKey, iOptions: _iosStorage);
     if (raw == null) return {};
     try {

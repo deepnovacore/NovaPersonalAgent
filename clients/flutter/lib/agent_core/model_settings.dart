@@ -494,22 +494,26 @@ class ModelSettings {
     }
   }
 
-  Future<void> _projectApiKey(ModelConfiguration config) =>
-      _serializeProjection(() async {
-        final projection = jsonEncode(config.toJson());
-        if (_projection == projection || await chatGpt.active() != null) return;
-        if (jsonEncode((await readApiKey())?.toJson()) != projection) return;
-        // Native tasks cannot use the on-device model; they see no model.
-        if (config.isLocal) {
-          await native.call('clearModelSettings', _nativeScope);
-        } else {
-          await native.call('saveModelSettings', {
-            ...config.toJson(),
-            ..._nativeScope,
-          });
-        }
-        _projection = projection;
+  /// Without [allowRefresh] (Undo) the check read never renews a token.
+  Future<void> _projectApiKey(
+    ModelConfiguration config, {
+    bool allowRefresh = true,
+  }) => _serializeProjection(() async {
+    final projection = jsonEncode(config.toJson());
+    if (_projection == projection || await chatGpt.active() != null) return;
+    final current = await readApiKey(allowRefresh: allowRefresh);
+    if (jsonEncode(current?.toJson()) != projection) return;
+    // Native tasks cannot use the on-device model; they see no model.
+    if (config.isLocal) {
+      await native.call('clearModelSettings', _nativeScope);
+    } else {
+      await native.call('saveModelSettings', {
+        ...config.toJson(),
+        ..._nativeScope,
       });
+    }
+    _projection = projection;
+  });
 
   /// Credential edits do not change the selected conversation or OAuth mode.
   Future<void> refreshApiKeyProjection([String? changedCredentialId]) async {
@@ -530,7 +534,7 @@ class ModelSettings {
       if (config == null) {
         await native.call('clearModelSettings', _nativeScope);
       } else if (config.protocol != ModelProtocol.chatgptResponses) {
-        await _projectApiKey(config);
+        await _projectApiKey(config, allowRefresh: allowRefresh);
       }
     } on AgentFailure {
       await native.call('clearModelSettings', _nativeScope);
