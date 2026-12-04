@@ -15,7 +15,7 @@ function realish(path:string):string|null {
 }
 /** Fail-closed: anything that is not provably inside the (real) workspace — `~`, `file:` URIs, drive paths, `..`, symlink escapes — is outside. */
 export function insideWorkspace(cwd:string,value:string):boolean {
-  if(value.includes('\0'))return false
+  if(value.trim()===''||value.includes('\0'))return false
   if(value==='~'||value.startsWith('~/')||value.startsWith('~\\'))return false
   let path=value
   if(/^file:/iu.test(value)){try{path=fileURLToPath(value)}catch{return false}}

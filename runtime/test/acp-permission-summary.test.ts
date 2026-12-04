@@ -58,3 +58,7 @@ test('every supplied string is shown to the approver',async()=>{
   const dir=await realpath(await mkdtemp(join(tmpdir(),'perm-show-')))
   try{assert.match(permissionSummary({kind:'search',rawInput:{directory:'/etc'}},dir,t=>t).text,/目标/u)}finally{await rm(dir,{recursive:true,force:true})}
 })
+test('empty or blank strings are not proof of containment',async()=>{
+  assert.equal(await summarize({path:''}),false)
+  assert.equal(await summarize({path:'src/a.ts',directory:'  '}),false)
+})

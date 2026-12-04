@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {preparePrivateDatabasePath} from '../storage/private-database.js'
 
@@ -55,6 +56,7 @@ export class OrchDatabase {
     if(Buffer.byteLength(json)>128*1024)throw Error('orch_record_capacity')
     this.db.prepare('INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json,at=excluded.at').run(kind,id,json,at)
   }
+  remove(kind:string,id:string):void {this.db.prepare('DELETE FROM records WHERE kind=? AND id=?').run(kind,id)}
   cursor(key:string): string|null {return this.db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value as string|undefined??null}
   setCursor(key:string,value:string):void {
     if(key==='revision'||key.length>512||value.length>8192)throw Error('orch_cursor_invalid')
@@ -67,6 +69,11 @@ export class OrchDatabase {
       this.db.prepare('UPDATE inbox SET payload=NULL WHERE at<?').run(before(30))
       this.db.prepare('DELETE FROM inbox WHERE at<?').run(before(180))
       this.db.prepare('DELETE FROM audit WHERE at<?').run(before(180))
+      // The directory itself is kept for inspection; once something else removed it, the bookkeeping row goes too.
+      for(const row of this.db.prepare("SELECT id,json FROM records WHERE kind='worktree'").all()){
+        let path:unknown;try{path=(JSON.parse(String(row.json)) as {path?:unknown}).path}catch{ /* unreadable row: drop it */ }
+        if(typeof path!=='string'||!existsSync(path))this.db.prepare("DELETE FROM records WHERE kind='worktree' AND id=?").run(String(row.id))
+      }
       this.db.prepare("DELETE FROM records WHERE kind='card' AND at<?").run(before(90))
       this.db.prepare('DELETE FROM thread WHERE at<?').run(before(180))
       this.db.prepare("DELETE FROM records WHERE kind IN ('mandate','session','permission_context','run_binding') AND at<?").run(before(180))
