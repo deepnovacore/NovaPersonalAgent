@@ -413,6 +413,7 @@ class SubscriptionAccounts {
       final state = _random(), verifier = _random(64);
       final returned = Completer<String>();
       returned.future.ignore();
+      var refused = false;
       server.listen((incoming) async {
         final uri = incoming.uri;
         final values = uri.queryParametersAll;
@@ -424,21 +425,31 @@ class SubscriptionAccounts {
             values.values.every((v) => v.length == 1) &&
             uri.queryParameters['state'] == state &&
             refusal != null &&
+            !refused &&
             !returned.isCompleted) {
-          returned.completeError(
-            AgentFailure(
-              refusal == 'access_denied'
-                  ? 'deepseek_account_authorization_declined'
-                  : 'deepseek_account_unavailable',
-            ),
-          );
-          incoming.response
-            ..headers.contentType = ContentType.html
-            ..headers.set('Cache-Control', 'no-store')
-            ..write(
-              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+          refused = true;
+          // The page goes out first: failing the sign-in closes this
+          // listener, which would cut the page off.
+          try {
+            incoming.response
+              ..headers.contentType = ContentType.html
+              ..headers.set('Cache-Control', 'no-store')
+              ..write(
+                '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+              );
+            await incoming.response.close();
+          } catch (_) {
+            // The browser went away; the sign-in still ends.
+          }
+          if (!returned.isCompleted) {
+            returned.completeError(
+              AgentFailure(
+                refusal == 'access_denied'
+                    ? 'deepseek_account_authorization_declined'
+                    : 'deepseek_account_unavailable',
+              ),
             );
-          await incoming.response.close();
+          }
           return;
         }
         if (incoming.method != 'GET' ||
@@ -446,6 +457,7 @@ class SubscriptionAccounts {
             values.values.any((v) => v.length != 1) ||
             uri.queryParameters['state'] != state ||
             (uri.queryParameters['code'] ?? '').isEmpty ||
+            refused ||
             returned.isCompleted) {
           incoming.response.statusCode = 400;
           await incoming.response.close();
