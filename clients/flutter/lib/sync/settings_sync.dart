@@ -54,10 +54,107 @@ class DeviceInfo {
       : null;
 }
 
+/// `device.<id>.tools`: the tools other devices may call here (15 §P3),
+/// written only by that device.
+const deviceToolsSuffix = '.tools';
+
+/// One tool another device may call: [name] is the call's method
+/// (`tool.<name>`), [title] what the user and the model see, [readonly]
+/// whether it only reads.
+class PeerTool {
+  const PeerTool({
+    required this.name,
+    required this.title,
+    required this.description,
+    required this.parameters,
+    required this.readonly,
+  });
+  final String name, title, description;
+  final Map<String, Object?> parameters;
+  final bool readonly;
+
+  Json toJson() => {
+    'name': name,
+    'title': title,
+    'description': description,
+    'parameters': parameters,
+    'readonly': readonly,
+  };
+
+  static final _name = RegExp(r'^[a-z0-9_]{1,48}$');
+
+  static PeerTool? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final name = v['name'], title = v['title'], description = v['description'];
+    final parameters = v['parameters'], readonly = v['readonly'];
+    if (name is! String ||
+        !_name.hasMatch(name) ||
+        title is! String ||
+        title.isEmpty ||
+        title.length > 40 ||
+        description is! String ||
+        description.length > 1000 ||
+        parameters is! Map ||
+        parameters['type'] != 'object' ||
+        readonly is! bool) {
+      return null;
+    }
+    return PeerTool(
+      name: name,
+      title: title,
+      description: description,
+      parameters: Map<String, Object?>.from(parameters),
+      readonly: readonly,
+    );
+  }
+}
+
+/// What a device publishes as `device.<id>.tools`.
+class DeviceTools {
+  const DeviceTools({required this.kind, required this.tools});
+
+  /// `desktop` or `phone`: the prefix the others show ("电脑", "手机").
+  final String kind;
+  final List<PeerTool> tools;
+
+  Json toJson() => {
+    'kind': kind,
+    'tools': [for (final t in tools) t.toJson()],
+  };
+
+  static DeviceTools? fromJson(Object? v) {
+    if (v is! Map ||
+        (v['kind'] != 'desktop' && v['kind'] != 'phone') ||
+        v['tools'] is! List ||
+        (v['tools'] as List).length > 32) {
+      return null;
+    }
+    final tools = <PeerTool>[];
+    for (final t in v['tools'] as List) {
+      final tool = PeerTool.fromJson(t);
+      if (tool == null || tools.any((e) => e.name == tool.name)) return null;
+      tools.add(tool);
+    }
+    return DeviceTools(kind: v['kind'] as String, tools: tools);
+  }
+}
+
+final _deviceId = RegExp(r'^[A-Za-z0-9_-]{1,256}$');
+
+/// `device.<id>` or `device.<id>.tools` → the device and whether it is the
+/// tools entry; null for any other key. Device ids carry no dots.
+({String device, bool tools})? deviceKey(String key) {
+  if (!key.startsWith(deviceKeyPrefix)) return null;
+  final rest = key.substring(deviceKeyPrefix.length);
+  final tools = rest.endsWith(deviceToolsSuffix);
+  final device = tools
+      ? rest.substring(0, rest.length - deviceToolsSuffix.length)
+      : rest;
+  return _deviceId.hasMatch(device) ? (device: device, tools: tools) : null;
+}
+
 bool _syncedKey(Object? key) =>
-    key is String &&
-    (syncedSettings.contains(key) ||
-        key.startsWith(deviceKeyPrefix) && key.length > deviceKeyPrefix.length);
+    key is String && (syncedSettings.contains(key) || deviceKey(key) != null);
 
 /// The synced settings this device has a place for.
 abstract interface class SettingsBinding {
@@ -68,15 +165,18 @@ abstract interface class SettingsBinding {
   Future<void> write(Map<String, Object?> values);
 }
 
-bool validSettingOp(Json op) =>
-    op['type'] == 'setting.set' &&
-    _syncedKey(op['key']) &&
-    (!(op['key'] as String).startsWith(deviceKeyPrefix) ||
-        op['value'] == null ||
-        DeviceInfo.fromJson(op['value']) != null) &&
-    (op['key'] != backgroundOwnerKey ||
-        op['value'] == null ||
-        op['value'] is String);
+bool validSettingOp(Json op) {
+  if (op['type'] != 'setting.set' || !_syncedKey(op['key'])) return false;
+  final entry = deviceKey(op['key'] as String);
+  return (entry == null ||
+          op['value'] == null ||
+          (entry.tools
+              ? DeviceTools.fromJson(op['value']) != null
+              : DeviceInfo.fromJson(op['value']) != null)) &&
+      (op['key'] != backgroundOwnerKey ||
+          op['value'] == null ||
+          op['value'] is String);
+}
 
 /// Key order does not matter: both ends compare sorted JSON.
 String _canon(Object? value) => jsonEncode(_sorted(value));
@@ -105,10 +205,19 @@ class SettingsSyncModel implements LogModel {
   /// Every member's name and model, by device id (devices page).
   Map<String, DeviceInfo> get deviceNames => {
     for (final e in _formal.entries)
-      if ((e.key as String).startsWith(deviceKeyPrefix))
-        if (DeviceInfo.fromJson(e.value) case final info?)
-          (e.key as String).substring(deviceKeyPrefix.length): info,
+      if (deviceKey(e.key as String) case (:final device, tools: false))
+        device: ?DeviceInfo.fromJson(e.value),
   };
+
+  /// What each member lets the others call, by device id (15 §P3).
+  Map<String, DeviceTools> get deviceTools => {
+    for (final e in _formal.entries)
+      if (deviceKey(e.key as String) case (:final device, tools: true))
+        device: ?DeviceTools.fromJson(e.value),
+  };
+
+  /// This device's `device.<id>.tools` (15 §P3); null leaves it alone.
+  DeviceTools? tools;
 
   /// `auto` unless a member was chosen (S7, `SpaceSync.ownerPreference`).
   String get backgroundOwner => _formal[backgroundOwnerKey] is String
@@ -186,10 +295,13 @@ class SettingsSyncModel implements LogModel {
     if (device != null && self != null) {
       local['$deviceKeyPrefix$device'] = self!.toJson();
     }
+    if (device != null && tools != null) {
+      local['$deviceKeyPrefix$device$deviceToolsSuffix'] = tools!.toJson();
+    }
     local.forEach((key, value) {
       if (!_syncedKey(key)) return;
-      // Only this device writes its own entry.
-      if (key.startsWith(deviceKeyPrefix) && key != '$deviceKeyPrefix$device') {
+      // Only this device writes its own entries.
+      if (deviceKey(key) case final entry? when entry.device != device) {
         return;
       }
       final canon = _canon(value);
@@ -211,8 +323,7 @@ class SettingsSyncModel implements LogModel {
     for (final o in ops) {
       final key = o.op['key'] as String;
       final value = o.op['value'];
-      if (key.startsWith(deviceKeyPrefix) &&
-          key != '$deviceKeyPrefix${o.from}') {
+      if (deviceKey(key) case final entry? when entry.device != o.from) {
         continue;
       }
       // A local change not sent yet is sent next and wins.

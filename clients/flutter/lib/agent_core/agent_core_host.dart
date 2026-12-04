@@ -1404,7 +1404,8 @@ extension on AgentCoreHost {
 /// Tools that could carry personal context off the phone, withdrawn for the
 /// rest of a turn after a personal read: web lookups and the browser, Apple
 /// Maps and Apple Music catalogue searches (their free text goes to Apple),
-/// and remote MCP servers and the user's own accounts, which take free text.
+/// remote MCP servers and the user's own accounts, which take free text, and
+/// the other devices' tools (15 §P3: a desktop command can send it anywhere).
 /// `maps_open` stays: it is confirmed on screen before anything leaves.
 bool _fencedTool(String name) =>
     name == 'web_search' ||
@@ -1416,4 +1417,5 @@ bool _fencedTool(String name) =>
     name.startsWith('browser_') ||
     name.startsWith('mcp_') ||
     name.startsWith('github_') ||
-    name.startsWith('notion_');
+    name.startsWith('notion_') ||
+    name.startsWith('peer_');

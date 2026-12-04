@@ -696,10 +696,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
-  /// What other devices may call here. P3 adds the published tools; until
-  /// then only reachability.
+  /// Runs this device's published tools for another device (15 §P3), set by
+  /// the app; calls to `tool.<name>` answer `unavailable` without it.
+  Future<Object?> Function(String from, String tool, Object? args)? toolHandler;
+
+  /// What other devices may call here: reachability, and the tools this
+  /// device publishes (15 §P3).
   Future<Object?> _served(String from, String method, Object? params) async {
     if (method == 'ping') return const <String, Object?>{};
+    if (method.startsWith('tool.') && method.length > 5) {
+      final handler = toolHandler;
+      if (handler == null) throw const DeviceCallError('unavailable');
+      return handler(from, method.substring(5), params);
+    }
     throw const DeviceCallError('unknown_method');
   }
 

@@ -72,13 +72,28 @@ class _Pending {
   final Timer timer;
 }
 
+/// 12 §7.1: what the callee does with a call stamped [at] (milliseconds),
+/// read at [now] (its own clock) by a [DeviceCalls] started at [started].
+/// Outside the skew it is dropped unanswered; from before this start it is
+/// answered `stale` and not run, since the calls seen before a restart are
+/// forgotten and the hub could deliver one again.
+String callAcceptance(int started, int now, num at) {
+  if (!at.isFinite || (now - at).abs() > _skew.inMilliseconds) return 'drop';
+  return at > started ? 'run' : 'stale';
+}
+
 class DeviceCalls {
   DeviceCalls(
     this._transport,
     this._keys,
     this._handler, {
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now,
+       _started = (now ?? DateTime.now)().millisecondsSinceEpoch;
+
+  /// When this instance started: a call stamped at or before it may have run
+  /// in an earlier one, so it is `stale`.
+  final int _started;
 
   final CallTransport _transport;
   final CallKeys? Function() _keys;
@@ -183,10 +198,12 @@ class DeviceCalls {
     }
   }
 
-  /// The channel dropped: every waiting call ends as `offline`.
+  /// The channel dropped: every waiting call ends as `disconnected`. Unlike
+  /// `offline` (the hub refused it, nothing was delivered), the call may
+  /// already have reached the callee and run.
   void disconnected() {
     for (final id in _pending.keys.toList()) {
-      _settle(id, error: const DeviceCallError('offline'));
+      _settle(id, error: const DeviceCallError('disconnected'));
     }
   }
 
@@ -201,10 +218,8 @@ class DeviceCalls {
       return;
     }
     final now = _now();
-    final sent = at.toDouble();
-    if ((now.millisecondsSinceEpoch - sent).abs() > _skew.inMilliseconds) {
-      return;
-    }
+    final acceptance = callAcceptance(_started, now.millisecondsSinceEpoch, at);
+    if (acceptance == 'drop') return;
     while (_seen.isNotEmpty && !_seen.values.first.isAfter(now)) {
       _seen.remove(_seen.keys.first);
     }
@@ -234,6 +249,10 @@ class DeviceCalls {
     if (_seen.length >= _seenLimit) return;
     // Remembered before refusing, so a `busy` call can never run later.
     _seen[seenKey] = now.add(_seenFor);
+    if (acceptance == 'stale') {
+      send(reply({'ok': false, 'error': 'stale'}));
+      return;
+    }
     if (_serving >= _servingLimit) {
       send(reply({'ok': false, 'error': 'busy'}));
       return;

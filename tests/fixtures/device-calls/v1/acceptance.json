@@ -1,0 +1,61 @@
+{
+  "skewMs": 300000,
+  "cases": [
+    {
+      "name": "stamped after the start runs",
+      "started": 1764720000000,
+      "now": 1764720000010,
+      "at": 1764720000001,
+      "outcome": "run"
+    },
+    {
+      "name": "stamped at the start is stale",
+      "started": 1764720000000,
+      "now": 1764720000010,
+      "at": 1764720000000,
+      "outcome": "stale"
+    },
+    {
+      "name": "a replay from before a restart is stale",
+      "started": 1764720000000,
+      "now": 1764720001000,
+      "at": 1764719940000,
+      "outcome": "stale"
+    },
+    {
+      "name": "beyond the skew in the past is dropped",
+      "started": 1764719000000,
+      "now": 1764720000000,
+      "at": 1764719699999,
+      "outcome": "drop"
+    },
+    {
+      "name": "at the skew edge in the past still counts",
+      "started": 1764719000000,
+      "now": 1764720000000,
+      "at": 1764719700000,
+      "outcome": "run"
+    },
+    {
+      "name": "at the skew edge in the future runs",
+      "started": 1764720000000,
+      "now": 1764720000001,
+      "at": 1764720300001,
+      "outcome": "run"
+    },
+    {
+      "name": "beyond the skew in the future is dropped",
+      "started": 1764720000000,
+      "now": 1764720000001,
+      "at": 1764720300002,
+      "outcome": "drop"
+    },
+    {
+      "name": "stale and beyond the skew is dropped",
+      "started": 1764720000000,
+      "now": 1764720400000,
+      "at": 1764719999999,
+      "outcome": "drop"
+    }
+  ]
+}

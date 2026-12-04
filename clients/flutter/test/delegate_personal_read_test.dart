@@ -13,6 +13,8 @@ import 'package:nova_mobile/context/source_store.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/space/space_storage.dart';
+import 'package:nova_mobile/sync/peer_tools.dart';
+import 'package:nova_mobile/sync/settings_sync.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_life_test.dart' show MemoryLifePersistence;
@@ -786,5 +788,51 @@ void main() {
     );
     expect(model.advertised.first, contains('mcp_web_search'));
     expect(model.advertised[1], isNot(contains('mcp_web_search')));
+  });
+
+  test('a personal read also takes the other devices\' tools away', () async {
+    final peers = PeerToolSource(
+      tools: () => {
+        'desk': const DeviceTools(
+          kind: 'desktop',
+          tools: [
+            PeerTool(
+              name: 'run_command',
+              title: '运行命令',
+              description: 'Run a command.',
+              parameters: {'type': 'object', 'properties': {}},
+              readonly: false,
+            ),
+          ],
+        ),
+      },
+      names: () => {},
+      self: () => 'me',
+      call: (to, method, params, timeout) async => null,
+    );
+    final wire = peers.definitions.single.wireName;
+    final (host, _, id, model) = await _delegate(
+      memory: memory,
+      external: [peers],
+      rounds: [
+        [
+          ('profile_read', {'section': 'profile'}),
+        ],
+      ],
+      readProfile: (_) async => {
+        'available': true,
+        'entries': [
+          {'key': 'about', 'text': 'private robotics engineer'},
+        ],
+      },
+    );
+    await host.send(
+      id,
+      'Check my computer',
+      userAuthored: false,
+      approve: (_) async => true,
+    );
+    expect(model.advertised.first, contains(wire));
+    expect(model.advertised[1], isNot(contains(wire)));
   });
 }

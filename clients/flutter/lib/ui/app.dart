@@ -166,6 +166,7 @@ import 'task_notifications.dart';
 import 'nova_notice.dart';
 import '../sync/settings_sync.dart';
 import '../sync/space_logs.dart';
+import '../sync/peer_tools.dart';
 import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
@@ -1718,6 +1719,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         PersonaStore.shared,
       ]),
       self: SpaceLogs.thisDevice(),
+      tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
+    );
+    // 15 §P3: the other devices' calls run through the chat registry, under
+    // its approval rules.
+    sync.toolHandler = (from, tool, args) => runPhonePeerTool(
+      agentCore?.tools?.registry,
+      tool,
+      args,
+      'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
     );
   }
 

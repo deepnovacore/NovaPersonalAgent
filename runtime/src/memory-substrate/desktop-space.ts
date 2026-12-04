@@ -31,6 +31,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('leave')}).strict(),
   // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
+  // 15 §P3: one call on another online device (12 §7.1), for the main thread's conversation loop.
+  z.object({action: z.literal('call'), to: z.string().min(1).max(256), method: z.string().min(1).max(64), params: z.json(), timeoutMs: z.number().int().min(1).max(600_000).optional()}).strict(),
 ])
 export type DesktopSpaceAction = z.infer<typeof actionSchema>
 
@@ -135,7 +137,10 @@ export class DesktopSpace {
     return this.calls.call(to, method, params, timeoutMs)
   }
 
-  /** What other devices may call here. P3 adds the published tools; until then only reachability. */
+  /**
+   * What other devices may call here: only reachability. The desktop publishes no tools (15 §P3); work for it comes
+   * as a delegated task (15 §P4).
+   */
   private async served(_from: string, method: string, _params: JsonValue): Promise<JsonValue> {
     if (method === 'ping') return {}
     throw new DeviceCallError('unknown_method')
@@ -311,6 +316,8 @@ export class DesktopSpace {
       }
       case 'sync':
         return {...await this.round(), ...this.status()}
+      case 'call':
+        return {value: await this.callDevice(value.to, value.method, value.params as JsonValue, value.timeoutMs)}
       case 'owner':
         if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
         writeFileAtomic(join(this.directory, 'owner-preference.json'), JSON.stringify({preference: value.preference}))

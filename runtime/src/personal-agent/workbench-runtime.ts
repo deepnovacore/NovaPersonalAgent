@@ -193,7 +193,11 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
     state.status='running';state.reason=null;state.assistant='';delete state.model_failure;await save()
     const fullTools=build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]
     // A local model keeps only the local tool set, and no computer use, which needs a vision model.
-    const baseTools=options.localModel===true?fullTools.filter(tool=>localModelToolAllowed(tool.name)):fullTools
+    // 15 §P3: the other Space devices' published tools, run there under their own approval rules; Plan keeps the read-only ones. Not for a local model.
+    const peerAccess=options.localModel===true?undefined:host.peerTools
+    const peerEntries=(peerAccess?.list(options.language)??[]).filter(entry=>build||entry.readonly).slice(0,Math.max(0,128-fullTools.length-32))
+    const peerByName=new Map(peerEntries.map(entry=>[entry.name,entry]))
+    const baseTools=[...(options.localModel===true?fullTools.filter(tool=>localModelToolAllowed(tool.name)):fullTools),...peerEntries.map(({name,description,parameters}):CascadedLlmTool=>({name,description,parameters}))]
     const authorizedTools=[...baseTools,...(build&&options.localModel!==true?computerTools(true):[])]
     const allowed=new Set(authorizedTools.map(tool=>tool.name));if(allowed.size!==authorizedTools.length||authorizedTools.length>128)throw Error('workbench_tool_configuration')
     let toolRounds=0,finishedReply:string|undefined,denials=0,batchDenied=false,unknownCall:WorkbenchCall|undefined,leftoverCall:WorkbenchCall|undefined
@@ -284,6 +288,18 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          }
          call.state='completed';call.finished_at=new Date().toISOString();await save()
         }
+       }
+       else if(peerByName.has(call.name)){
+        call.state='running';call.started_at=new Date().toISOString();await save()
+        // A stop during the save sends nothing; one after it stops waiting, and the call may still run there.
+        if(signal.aborted){call.result={status:'cancelled_before_execution'};call.state='completed';call.finished_at=new Date().toISOString();await save();signal.throwIfAborted()}
+        const unknown={status:'outcome_unknown',code:'cancelled',message:'Stopped while the other device was running it; it may or may not have run. Check there before repeating it.'}
+        call.result=await new Promise<JsonValue>(resolve=>{
+         const abort=()=>resolve(unknown)
+         signal.addEventListener('abort',abort,{once:true})
+         peerAccess!.call(peerByName.get(call.name)!,call.arguments as JsonValue,options.language).then(resolve,()=>resolve({status:'failed',code:'failed'})).finally(()=>signal.removeEventListener('abort',abort))
+        })
+        call.state='completed';call.finished_at=new Date().toISOString();await save()
        }
        else if(isLocalTool(call.name)){
         if(!build)throw Error('local_tools_not_authorized')

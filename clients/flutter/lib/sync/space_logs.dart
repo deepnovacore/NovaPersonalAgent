@@ -30,6 +30,8 @@ class SpaceLogs {
     SettingsBinding? settings,
     Listenable? settingsChanges,
     DeviceInfo? self,
+    // 15 §P3: what this phone lets the other devices call.
+    DeviceTools? tools,
   }) {
     OpLog open(
       String name,
@@ -78,7 +80,7 @@ class SpaceLogs {
             state: state,
             device: sync.device,
             self: self,
-          ),
+          )..tools = tools,
         ),
       // 16: delegated tasks, approvals, scheduled runs, token refreshes.
       open(

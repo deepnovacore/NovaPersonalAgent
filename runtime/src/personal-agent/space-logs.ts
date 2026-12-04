@@ -28,6 +28,8 @@ export interface SpaceLogsLink {
   isOwner: boolean
   /** The owner as of now (S7); wins over `isOwner`. */
   ownerNow?: () => boolean
+  /** The current members' device ids (a removed device keeps its settings entries but is no longer one). */
+  members?: ReadonlySet<string>
   log(name: string): Hub
 }
 
@@ -41,7 +43,7 @@ export interface SpaceLogsHost {
 export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
-  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), log: name => sync.session.log(name)}
+  return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), members: new Set(sync.chain.members.keys()), log: name => sync.session.log(name)}
 }
 
 const PUSH_MARKER = 'settings-push'
@@ -99,6 +101,9 @@ export class SpaceLogs {
   #unsubscribe: (() => void) | null = null
   #hints: BroadcastChannel | null = null
   lastError: string | null = null
+  #members: ReadonlySet<string> | null = null
+  /** The Space's members as of the last round; null before one (or when the link does not say). */
+  get members(): ReadonlySet<string> | null { return this.#members }
 
   constructor(private readonly options: SpaceLogsOptions) {}
 
@@ -166,6 +171,7 @@ export class SpaceLogs {
       this.#logs = null
       return
     }
+    this.#members = link.members ?? null
     const logs = this.#open(link)
     const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
     if (existsSync(marker)) settings.pushLocal()

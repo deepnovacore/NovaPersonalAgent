@@ -108,7 +108,8 @@ class LiveChannel implements CallTransport {
       const Duration(seconds: 30),
       onTimeout: () {
         if (identical(_acks[id], done)) _acks.remove(id);
-        return 'offline';
+        // No ack: the hub may still have forwarded the frame.
+        return 'timeout';
       },
     );
   }

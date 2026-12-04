@@ -1,3 +1,4 @@
+import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
 import {applyPersonalSettings,personalSettingsView,type SettingsBinding} from './settings-sync.js';
 import type {BackgroundWork} from '../ledger-v2/background-owner.js'
@@ -249,6 +250,8 @@ export class PersonalAgentHost {
     readonly #localBuildAuthority=new Set<string>();
     /** Live override of the local tool approval setting; the next tool call reads it, pending approvals are untouched. */
     localToolApproval:'ask'|'never'|undefined;
+    /** The other Space devices' tools for the conversation loop (15 §P3); set by the assembly when the Space is bound. */
+    peerTools:PeerToolAccess|undefined;
     #workbenchModel:{provider:string;model:string}|undefined;
     setWorkbenchModel(model:{provider:string;model:string}):void{this.#workbenchModel={...model}}
     computerUseState(id:string):ComputerUseState{const state=this.#state.conversations.items.find(item=>item.id===id)?.build?.computer_use;return state?{...state,direct:state.enabled&&!!this.#workbenchModel&&supportsVision(this.#workbenchModel.provider,this.#workbenchModel.model)}:{enabled:false,direct:false}}

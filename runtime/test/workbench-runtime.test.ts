@@ -2029,3 +2029,19 @@ test('Resume restores only the denials of the current authorization turn',{skip:
   assert.equal(await readFile(join(f.root,'y.txt'),'utf8'),'y');await assert.rejects(readFile(join(f.root,'x.txt')))
  }finally{await f.close()}
 })
+test('Plan offers the other devices\' read-only tools and calls them there (15 §P3)',async()=>{
+ const {peerToolEntries}=await import('../src/personal-agent/peer-tools.js')
+ const entries=peerToolEntries({phone:{kind:'phone',tools:[{name:'calendar_read',title:'读日历',description:'Read events.',parameters:{type:'object',properties:{}},readonly:true},{name:'sms_send',title:'发短信',description:'Send.',parameters:{type:'object',properties:{}},readonly:false}]}},{},'desk','zh-CN')
+ const read=entries.find(entry=>entry.tool==='calendar_read')!
+ const f=await fixture((_request,step)=>step===0?{call:{name:read.name,arguments:{}}}:{text:'明天有一个会'})
+ const calls:unknown[]=[]
+ f.host.peerTools={list:()=>entries,call:async(entry,args)=>{calls.push([entry.device,entry.tool,args]);return {status:'completed',device:entry.label,result:{events:1}}}}
+ try{
+  await f.command('conversations.mode',{id:'chat:main',mode:'plan'});await f.host.submitConversationText('chat:main','我明天有什么安排');await f.host.waitConversation('chat:main')
+  const names=f.script.requests[0]!.tools.map(tool=>tool.name)
+  assert.ok(names.includes(read.name));assert.ok(!names.some(name=>name.endsWith('_sms_send')))
+  assert.match(f.script.requests[0]!.tools.find(tool=>tool.name===read.name)!.description??'',/^手机：读日历/u)
+  assert.deepEqual(calls,[['phone','calendar_read',{}]])
+  assert.deepEqual(toolOutputs(f.script.requests[1]!)[0],{status:'completed',device:'手机',result:{events:1}})
+ }finally{await f.close()}
+})

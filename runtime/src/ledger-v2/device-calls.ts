@@ -20,7 +20,7 @@ const SEEN_LIMIT = 4096
 const SERVING_LIMIT = 8
 const SIG_TYPE = 'nova-call'
 
-/** A call that did not produce a value: `offline`, `busy`, `timeout`, `too_large`, or the callee's own code. */
+/** A call that did not produce a value: `offline`, `busy`, `timeout`, `disconnected`, `too_large`, `stale`, or the callee's own code. */
 export class DeviceCallError extends Error {
   constructor(readonly code: string) {
     super(code)
@@ -53,14 +53,28 @@ export const callAd = (space: string, from: string, to: string, epoch: number, i
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * 12 §7.1: what the callee does with a call stamped `at`, read at `now` (its own clock) by a DeviceCalls started at
+ * `started`. Outside the skew it is dropped unanswered; from before this start it is answered `stale` and not run, since
+ * the calls seen before a restart are forgotten and the hub could deliver one again.
+ */
+export function callAcceptance(started: number, now: number, at: number): 'run' | 'stale' | 'drop' {
+  if (!Number.isFinite(at) || Math.abs(now - at) > SKEW_MS) return 'drop'
+  return at > started ? 'run' : 'stale'
+}
+
 export class DeviceCalls {
   private readonly pending = new Map<string, Pending>()
   /** `from|id` → until when; insertion order is expiry order, so pruning stops at the first live one. */
   private readonly seen = new Map<string, number>()
   private serving = 0
+  /** When this instance started: a call stamped at or before it may have run in an earlier one, so it is `stale`. */
+  private readonly started: number
 
   constructor(private readonly transport: CallTransport, private readonly keys: () => CallKeys | null,
-    private readonly handler: CallHandler, private readonly now: () => number = Date.now) {}
+    private readonly handler: CallHandler, private readonly now: () => number = Date.now) {
+    this.started = now()
+  }
 
   /** Calls `method` on device `to`; rejects with a DeviceCallError. Never retried: calls are not idempotent. */
   async call(to: string, method: string, params: JsonValue, timeoutMs = 30_000): Promise<JsonValue> {
@@ -113,16 +127,21 @@ export class DeviceCalls {
     else if (message.kind === 'result') this.answered(frame, message)
   }
 
-  /** The channel dropped: every waiting call ends as `offline`. */
+  /**
+   * The channel dropped: every waiting call ends as `disconnected`. Unlike `offline` (the hub refused it, nothing was
+   * delivered), the call may already have reached the callee and run.
+   */
   disconnected(): void {
-    for (const id of [...this.pending.keys()]) this.settle(id, new DeviceCallError('offline'))
+    for (const id of [...this.pending.keys()]) this.settle(id, new DeviceCallError('disconnected'))
   }
 
   private serve(frame: LiveFrame, message: Record<string, unknown>): void {
     const {method, at} = message
     if (!CALL_ID.test(frame.id) || typeof method !== 'string' || !METHOD.test(method) || !('params' in message)) return
     const now = this.now()
-    if (typeof at !== 'number' || !Number.isFinite(at) || Math.abs(now - at) > SKEW_MS) return
+    if (typeof at !== 'number') return
+    const acceptance = callAcceptance(this.started, now, at)
+    if (acceptance === 'drop') return
     for (const [seen, until] of this.seen) {
       if (until > now) break
       this.seen.delete(seen)
@@ -144,6 +163,10 @@ export class DeviceCalls {
     if (this.seen.size >= SEEN_LIMIT) return
     // Remembered before refusing, so a `busy` call can never run later.
     this.seen.set(seenKey, now + SEEN_MS)
+    if (acceptance === 'stale') {
+      send(reply({ok: false, error: 'stale'}))
+      return
+    }
     if (this.serving >= SERVING_LIMIT) {
       send(reply({ok: false, error: 'busy'}))
       return

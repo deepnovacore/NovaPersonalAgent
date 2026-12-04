@@ -321,12 +321,12 @@ const _kind = {
 };
 
 /// Tool names an [ExternalToolSource] may give the registry.
-const externalToolPrefixes = ['mcp.', 'github.', 'notion.'];
+const externalToolPrefixes = ['mcp.', 'github.', 'notion.', 'peer.'];
 bool isExternalToolName(String name) =>
     externalToolPrefixes.any((prefix) => name.startsWith(prefix));
 
-/// Tools served from outside the app: a remote MCP server or an account
-/// connector (GitHub, Notion). Every name starts with one of
+/// Tools served from outside the app: a remote MCP server, an account
+/// connector (GitHub, Notion) or another device of the Space (15 §P3). Every name starts with one of
 /// [externalToolPrefixes] and its arguments are checked by the source that
 /// owns it. Reads are never journaled or replayed; writes are journaled and
 /// confirmed like any other write.
@@ -1123,9 +1123,13 @@ class ToolRegistry {
         .where((e) => e.wireName == wireName)
         .firstOrNull;
     if (definition == null) throw const AgentFailure('tool_not_allowed');
-    // An MCP server's own schema is its server's business; Nova's account
+    // An MCP server's own schema is its server's business, as a peer
+    // device's is (it checks the arguments itself); Nova's account
     // connectors (GitHub, Notion) are checked like built-in tools.
-    if (definition.name.startsWith('mcp.')) return definition;
+    if (definition.name.startsWith('mcp.') ||
+        definition.name.startsWith('peer.')) {
+      return definition;
+    }
     final properties = definition.parameters['properties'] as Map;
     final issues = <ToolArgumentIssue>[
       for (final key in arguments.keys)
@@ -1860,6 +1864,9 @@ class ToolRunner {
     }
     if (tool.name.startsWith('browser.') ||
         tool.name.startsWith('mcp.') ||
+        // 15 §P3: a call on another device is not idempotent and is never
+        // replayed; that device keeps its own record.
+        tool.name.startsWith('peer.') ||
         (isExternalToolName(tool.name) && tool.risk == 'read') ||
         tool.name == 'web.search') {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};

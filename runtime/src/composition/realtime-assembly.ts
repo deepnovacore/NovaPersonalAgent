@@ -1,4 +1,5 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
+import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
@@ -611,6 +612,15 @@ export class RealtimeAssembly {
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
         this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
         this.#spaceLogs.start()
+        // 15 §P3: the other devices' published tools for the conversation loop.
+        this.personalAgent.peerTools = {
+          list: language => {
+            const settings = this.#spaceLogs?.settings
+            return settings ? peerToolEntries(settings.deviceTools, settings.deviceNames, settings.device, language, this.#spaceLogs?.members) : []
+          },
+          call: (entry, args, language) => callPeerTool(async (to, method, params, timeoutMs) =>
+            await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
+        }
       }
     } catch (error) {
       if (this.#state === 'starting') {

@@ -5,7 +5,8 @@ import type {HubSession} from './hub-client.js'
 // device; it reconnects on its own and tells the caller about "log has a new entry" hints and device frames. Frames
 // are opaque here: sealing and opening them belongs to whoever sends them (15-phase3-plan P3).
 
-export type LiveAck = 'sent' | 'offline' | 'busy'
+/** `timeout`: no ack came; the hub may still have forwarded the frame. */
+export type LiveAck = 'sent' | 'offline' | 'busy' | 'timeout'
 export interface LiveFrame {readonly from: string, readonly epoch: number, readonly id: string, readonly body: string}
 export interface LiveHandlers {
   /** `log` reached `seq` on the hub; the caller usually starts a sync round of that log. */
@@ -59,7 +60,7 @@ export class LiveChannel {
     this.disconnected()
   }
 
-  /** Sends one frame to `to`; resolves with the hub's ack, or `offline` when not connected or the socket drops. */
+  /** Sends one frame to `to`; resolves with the hub's ack, `offline` when not connected or the socket drops, `timeout` when no ack came. */
   send(to: string, id: string, body: string): Promise<LiveAck> {
     const socket = this.socket
     if (!this.connected || socket === null || this.acks.has(id)) return Promise.resolve('offline')
@@ -68,7 +69,7 @@ export class LiveChannel {
       const timer = setTimeout(() => {
         if (this.acks.get(id) !== done) return
         this.acks.delete(id)
-        resolve('offline')
+        resolve('timeout')
       }, 30_000)
       timer.unref?.()
       const done = (ack: LiveAck): void => {

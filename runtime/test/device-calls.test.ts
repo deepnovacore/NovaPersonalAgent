@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {test} from 'node:test'
-import {callAd, DeviceCallError, DeviceCalls, FRAME_LIMIT, type CallHandler} from '../src/ledger-v2/device-calls.js'
+import {callAcceptance, callAd, DeviceCallError, DeviceCalls, FRAME_LIMIT, type CallHandler} from '../src/ledger-v2/device-calls.js'
 import type {LiveAck} from '../src/ledger-v2/live-channel.js'
 import {ed25519PublicX, openRecord, sealRecord, signDetached, verifyDetached, type JsonValue} from '../src/ledger-v2/sync-crypto.js'
 
@@ -36,8 +36,11 @@ function pair(handlers: {a?: CallHandler, b?: CallHandler} = {}, clock = {now: 1
     if (method === 'ping') return {}
     throw new DeviceCallError('unknown_method')
   }
+  // Both started a moment before the calls they serve (12 §7.1: older calls are stale).
+  clock.now -= 1
   calls.set('a', make('a', handlers.a ?? fallback))
   calls.set('b', make('b', handlers.b ?? fallback))
+  clock.now += 1
   return {a: calls.get('a')!, b: calls.get('b')!, online, sent, clock}
 }
 
@@ -66,8 +69,9 @@ test('offline, timeout, disconnect and too large end the call at once', async t 
   online.add('b')
   await assert.rejects(a.call('b', 'slow', null, 50), {code: 'timeout'})
   const waiting = a.call('b', 'slow', null)
+  // Dropped after sending: it may have run there, so not `offline`.
   setImmediate(() => a.disconnected())
-  await assert.rejects(waiting, {code: 'offline'})
+  await assert.rejects(waiting, {code: 'disconnected'})
   await assert.rejects(a.call('b', 'ping', 'x'.repeat(FRAME_LIMIT)), {code: 'too_large'})
 })
 
@@ -106,7 +110,7 @@ test('only the newest epoch carries calls', async () => {
   let runs = 0
   const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b', epoch), async () => ++runs, () => 1_000_000)
   const id = 'cDDDDDDDDDDDDDDDDDDDDDD'
-  const body = frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_000})
+  const body = frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_001})
   epoch = 4
   b.receive({from: 'a', epoch: 3, id, body})
   await new Promise(done => setImmediate(done))
@@ -128,7 +132,7 @@ test('only the newest epoch carries calls', async () => {
 test('only signed frames from current members are run', async () => {
   let runs = 0
   const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b'), async () => ++runs, () => 1_000_000)
-  const call = {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_000}
+  const call = {v: 1, kind: 'call', method: 'count', params: null, at: 1_000_001}
   // x holds the content key (say, removed but not yet rekeyed) but is not a member.
   b.receive({from: 'x', epoch: 3, id: 'cEEEEEEEEEEEEEEEEEEEEEE', body: frameBody('x', 'b', 'cEEEEEEEEEEEEEEEEEEEEEE', call)})
   // x speaks as a: the signature does not match a's key.
@@ -160,6 +164,7 @@ test('a call is remembered until it can no longer be accepted', async () => {
   let runs = 0
   const clock = {now: 1_000_000}
   const b = new DeviceCalls({epoch: 3, send: async () => 'sent'}, () => keysOf('b'), async () => ++runs, () => clock.now)
+  clock.now += 1
   const id = 'cJJJJJJJJJJJJJJJJJJJJJJ'
   // Stamped five minutes ahead: valid until ten minutes from now.
   const body = frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at: clock.now + 5 * 60_000})
@@ -184,3 +189,29 @@ test('shared vectors open on this side', () => {
   }
 })
 
+
+test('a call from before this start is answered stale and not run', async () => {
+  let runs = 0
+  const clock = {now: 1_000_000}
+  const sent: {to: string, body: string}[] = []
+  const transport = {epoch: 3, send: async (to: string, _id: string, body: string): Promise<LiveAck> => { sent.push({to, body}); return 'sent' }}
+  const call = (at: number, id: string) => ({from: 'a', epoch: 3, id, body: frameBody('a', 'b', id, {v: 1, kind: 'call', method: 'count', params: null, at})})
+  // Written and run just before the callee restarted; the hub delivers it again to the new instance.
+  const before = call(clock.now - 1000, 'cKKKKKKKKKKKKKKKKKKKKKK')
+  const b = new DeviceCalls(transport, () => keysOf('b'), async () => ++runs, () => clock.now)
+  b.receive(before)
+  await new Promise(done => setImmediate(done))
+  assert.equal(runs, 0)
+  const reply = JSON.parse(JSON.parse(openRecord(KEY, callAd('sp1', 'b', 'a', 3, 'cKKKKKKKKKKKKKKKKKKKKKK-r'), sent[0]!.body)!).m) as {ok: boolean, error: string}
+  assert.deepEqual([reply.ok, reply.error], [false, 'stale'])
+  clock.now += 1
+  b.receive(call(clock.now, 'cLLLLLLLLLLLLLLLLLLLLLL'))
+  await new Promise(done => setImmediate(done))
+  assert.equal(runs, 1)
+})
+
+test('shared acceptance vectors decide alike on this side', () => {
+  const vectors = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../tests/fixtures/device-calls/v1/acceptance.json'), 'utf8')) as
+    {cases: {name: string, started: number, now: number, at: number, outcome: string}[]}
+  for (const c of vectors.cases) assert.equal(callAcceptance(c.started, c.now, c.at), c.outcome, c.name)
+})

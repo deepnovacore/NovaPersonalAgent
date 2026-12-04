@@ -70,13 +70,19 @@ class _Net {
   final calls = <String, DeviceCalls>{};
   var now = DateTime.fromMillisecondsSinceEpoch(1000000);
 
-  DeviceCalls add(String device, CallHandler handler) =>
-      calls[device] = DeviceCalls(
-        _Hub(device, this),
-        () => _keysOf(device),
-        handler,
-        now: () => now,
-      );
+  /// Started a moment before the calls it serves (12 §7.1: older calls are
+  /// answered `stale`).
+  DeviceCalls add(String device, CallHandler handler) {
+    now = now.subtract(const Duration(milliseconds: 1));
+    final calls = DeviceCalls(
+      _Hub(device, this),
+      () => _keysOf(device),
+      handler,
+      now: () => now,
+    );
+    now = now.add(const Duration(milliseconds: 1));
+    return this.calls[device] = calls;
+  }
 }
 
 Matcher _code(String code) =>
@@ -119,8 +125,9 @@ void main() {
       _code('timeout'),
     );
     final waiting = a.call('b', 'slow', null);
+    // Dropped after sending: it may have run there, so not `offline`.
     scheduleMicrotask(a.disconnected);
-    await expectLater(waiting, _code('offline'));
+    await expectLater(waiting, _code('disconnected'));
     await expectLater(
       a.call('b', 'ping', 'x' * frameLimit),
       _code('too_large'),
@@ -183,7 +190,7 @@ void main() {
       'kind': 'call',
       'method': 'count',
       'params': null,
-      'at': net.now.millisecondsSinceEpoch,
+      'at': net.now.millisecondsSinceEpoch + 1,
     });
     epoch = 4;
     b.receive((from: 'a', epoch: 3, id: id, body: body));
@@ -219,7 +226,7 @@ void main() {
       'kind': 'call',
       'method': 'count',
       'params': null,
-      'at': net.now.millisecondsSinceEpoch,
+      'at': net.now.millisecondsSinceEpoch + 1,
     };
     // x holds the content key but is not a member; then x speaks as a; then
     // an unsigned frame.
@@ -328,6 +335,66 @@ void main() {
           'nova-call',
         ),
         isTrue,
+      );
+    }
+  });
+
+  test('a call from before this start is answered stale and not run', () async {
+    final net = _Net();
+    var runs = 0;
+    Map<String, dynamic> call(int at, String id) => {
+      'id': id,
+      'body': _frameBody('a', 'b', id, {
+        'v': 1,
+        'kind': 'call',
+        'method': 'count',
+        'params': null,
+        'at': at,
+      }),
+    };
+    // Written and run just before the callee restarted; the hub delivers it
+    // again to the new instance.
+    const old = 'cKKKKKKKKKKKKKKKKKKKKKK', fresh = 'cLLLLLLLLLLLLLLLLLLLLLL';
+    final before = call(net.now.millisecondsSinceEpoch - 1000, old);
+    final b = DeviceCalls(
+      _Hub('b', net),
+      () => _keysOf('b'),
+      (_, _, _) async => ++runs,
+      now: () => net.now,
+    );
+    b.receive((from: 'a', epoch: 3, id: old, body: before['body'] as String));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 0);
+    final sent = net.sent.single;
+    final text = openRecord(
+      _key,
+      callAd('sp1', 'b', 'a', 3, '$old-r'),
+      sent.body,
+    );
+    final reply =
+        jsonDecode((jsonDecode(text!) as Map<String, dynamic>)['m'] as String)
+            as Map<String, dynamic>;
+    expect([reply['ok'], reply['error']], [false, 'stale']);
+    net.now = net.now.add(const Duration(milliseconds: 1));
+    final after = call(net.now.millisecondsSinceEpoch, fresh);
+    b.receive((from: 'a', epoch: 3, id: fresh, body: after['body'] as String));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 1);
+  });
+
+  test('shared acceptance vectors decide alike on this side', () {
+    final vectors =
+        jsonDecode(
+              File(
+                '../../tests/fixtures/device-calls/v1/acceptance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    for (final c in (vectors['cases'] as List).cast<Map<String, dynamic>>()) {
+      expect(
+        callAcceptance(c['started'] as int, c['now'] as int, c['at'] as num),
+        c['outcome'],
+        reason: c['name'] as String,
       );
     }
   });
