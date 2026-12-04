@@ -192,6 +192,7 @@ test('17: a write main could not finish is answered with what it stored, and fai
 
 test('17: credentials ride the rounds once the binding is ready, and their engine file is sealed', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
   const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
@@ -234,6 +235,7 @@ test('17: credentials ride the rounds once the binding is ready, and their engin
     b.logs.stop()
     await a.host.close()
     await b.host.close()
+  }
   } finally {
     await rm(root, {recursive: true, force: true})
   }
