@@ -106,6 +106,38 @@ void main() {
     expect(store.custom.single.description, 'Do it well');
   });
 
+  testWidgets('a same-named folder that appeared meanwhile is named on save', (
+    tester,
+  ) async {
+    await open(tester, language: 'en');
+    await tester.tap(find.byKey(const ValueKey('skills.add')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Write a new one'));
+    await tester.pumpAndSettle();
+    await type(tester, 'skill.name', 'Paper digest');
+    await type(tester, 'skill.body', 'Do it well.');
+    await tester.pump();
+    // Another app puts a skill of that name in the folder.
+    final folder = Directory('${dir.path}/${skillId('Paper digest')}')
+      ..createSync();
+    File('${folder.path}/SKILL.md').writeAsStringSync('---\nname: x\n---\n');
+    await tapAndSettle(tester, find.byKey(const ValueKey('skill.save')));
+    expect(
+      find.text(
+        'A skill folder with this name already exists. Pick another name.',
+      ),
+      findsOneWidget,
+    );
+    // Still in the editor, nothing written over the folder.
+    expect(find.byKey(const ValueKey('skill.save')), findsOneWidget);
+    expect(
+      File('${folder.path}/SKILL.md').readAsStringSync(),
+      '---\nname: x\n---\n',
+    );
+    NovaFloatingNotice.dismiss();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('import prefills the editor and flags mentioned files', (
     tester,
   ) async {

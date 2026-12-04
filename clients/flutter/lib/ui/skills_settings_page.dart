@@ -543,8 +543,26 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
         replacing: widget.replacing,
       );
       if (mounted) Navigator.of(context).pop(skill);
-    } on SkillRejected {
-      if (mounted) setState(() => _saving = false);
+    } on SkillRejected catch (rejected) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      // The form names what it can see; a skill folder that appeared on
+      // disk meanwhile (a file app, a sync) it cannot, so say it here.
+      final shown = widget.store.check(
+        _name.text,
+        _body.text,
+        replacing: widget.replacing,
+      );
+      if (shown == null && rejected.problem == SkillProblem.duplicate) {
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '技能文件夹里已经有这个名字，换个名字再存',
+            'A skill folder with this name already exists. Pick another name.',
+          ),
+          tone: NovaNoticeTone.warning,
+        );
+      }
     } catch (error) {
       debugPrint('[NovaSkills] not saved: ${error.runtimeType}');
       if (!mounted) return;

@@ -1566,4 +1566,10 @@ void main() {
       expect(broken.isEnabled('browser'), isTrue);
     });
   });
+
+  test('a custom MCP server is not described as maps', () {
+    final skill = mcpSkill('weather', ['forecast']);
+    expect(skill.body, isNot(contains('amap')));
+    expect(skill.body, isNot(contains('maps')));
+  });
 }

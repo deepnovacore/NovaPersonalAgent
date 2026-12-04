@@ -82,7 +82,8 @@ void main() {
     expect(prompt, isNot(contains('虚拟屏')));
     expect(prompt, isNot(contains('opening Android apps')));
     expect(prompt, isNot(contains('uri.amap.com')));
-    expect(prompt.length, lessThan(_original().length - 1200));
+    // The remote-tools sentence it also drops is shorter than the old maps one.
+    expect(prompt.length, lessThan(_original().length - 1150));
   });
 
   test('Android app control and maps appear when their tools do', () {
@@ -95,14 +96,16 @@ void main() {
     expect(prompt, contains('opening Android apps'));
     expect(prompt, contains('虚拟屏'));
     expect(prompt, isNot(contains('device_run_task makes supported system')));
-    expect(prompt, contains('uri.amap.com/navigation'));
+    // A server the user added is not assumed to be maps.
+    expect(prompt, contains('remote servers the user added'));
+    expect(prompt, isNot(contains('uri.amap.com')));
   });
 
   test(
     'Amap and Apple Maps guidance lives in the Map skill, not the prompt',
     () {
       // Whatever tools are offered, the prompt never carries the Map guidance;
-      // other remote servers keep the generic maps sentence.
+      // other remote servers get the generic remote-tools sentence.
       for (final names in [
         ['maps_search'],
         ['mcp_amap_search'],
@@ -111,7 +114,7 @@ void main() {
         final features = PromptFeatures.fromTools([
           for (final n in names) _tool(n),
         ]);
-        expect(features.maps, isFalse);
+        expect(features.remoteTools, isFalse);
         final prompt = buildSystemPrompt(features);
         expect(prompt, isNot(contains('uri.amap.com')));
         expect(prompt, isNot(contains('Apple Maps is the first choice')));
@@ -120,7 +123,7 @@ void main() {
         buildSystemPrompt(
           PromptFeatures.fromTools([_tool('mcp_remote_search')]),
         ),
-        contains('uri.amap.com/navigation'),
+        isNot(contains('uri.amap.com')),
       );
       expect(mapSkillBody, contains('Prefer Apple Maps'));
       expect(
