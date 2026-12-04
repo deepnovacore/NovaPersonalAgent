@@ -135,7 +135,7 @@ class NovaLocalAiPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                 if (directory == null || context == null || context <= 0 || (imageMaxTokens != null && imageMaxTokens <= 0)) {
                     return invalid()
                 }
-                val request = LlmLoadRequest(directory, context, imageMaxTokens, call.argument<Any>("visionGpu") == true)
+                val request = LlmLoadRequest(directory, context, imageMaxTokens)
                 LlmEngine.load(request) { error -> if (error == null) result.success(null) else result.error(error.code, error.message, null) }
             }
             "llm.generate" -> {

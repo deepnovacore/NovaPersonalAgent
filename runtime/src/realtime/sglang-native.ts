@@ -7,7 +7,7 @@ import {responseTranscriptFinalSchema, MAX_REALTIME_PCM_BYTES, RealtimeProtocolE
 import {webSocketRealtimeConnector} from './qwen-transport.js'
 import type {RealtimeConnector, RealtimeSocket} from './transport.js'
 
-export type NativeDuplexModel = 'minicpm-o' | 'personaplex'
+export type NativeDuplexModel = 'personaplex'
 export interface SglangNativeOptions {
   readonly model: NativeDuplexModel
   readonly url: string
@@ -47,8 +47,7 @@ export class SglangNativeDuplexAdapter implements RealtimeProvider {
 
   constructor(options: SglangNativeOptions) {
     this.#options = {...options, url:validateNativeRealtimeUrl(options.url)}
-    this.capabilities = realtimeCapabilities[options.model === 'personaplex' ? 'sglang-personaplex' : 'sglang-minicpm-o']
-    if (options.model === 'minicpm-o' && options.voice) throw new RealtimeProtocolError('MiniCPM voice must be configured on the server')
+    this.capabilities = realtimeCapabilities['sglang-personaplex']
   }
 
   async connect(options: {tools:readonly JsonObject[]; signal:AbortSignal}) {
@@ -85,7 +84,7 @@ export class SglangNativeDuplexAdapter implements RealtimeProvider {
     return this.#serial(async () => {
       signal.throwIfAborted()
       if (this.#ended) throw new RealtimeProtocolError('native input already ended')
-      const audio = this.#options.model === 'personaplex' ? this.#resampler.convert(owned) : owned
+      const audio = this.#resampler.convert(owned)
       await this.#send({type:'input_audio_buffer.append', audio:Buffer.from(audio).toString('base64'), sglang:{seq:this.#seq++}}, signal)
     })
   }

@@ -1,7 +1,6 @@
 // A KV cache is only reused when the next prompt starts with exactly what is in it, and Qwen3.5's hybrid cache cannot
 // be rewound. With thinking off its reply is generated after an empty thought, which the published template then drops
-// from earlier replies, so every follow-up read the whole conversation again. Earlier replies keep it, as MiniCPM-V's
-// template does.
+// from earlier replies, so every follow-up read the whole conversation again. Earlier replies keep it.
 import Foundation
 
 enum ChatTemplate {

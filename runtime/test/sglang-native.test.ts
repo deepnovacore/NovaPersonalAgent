@@ -24,7 +24,7 @@ function setup(model: NativeDuplexModel = 'personaplex') {
   return {socket,provider,session:new RealtimeProviderSession(provider)}
 }
 
-for (const model of ['minicpm-o','personaplex'] as const) test(`${model}: tools withheld, correct PCM rate, continuous input and actual terminal`, async () => {
+for (const model of ['personaplex'] as const) test(`${model}: tools withheld, correct PCM rate, continuous input and actual terminal`, async () => {
   const {socket,provider,session} = setup(model)
   await session.connect([{type:'function',name:'must_not_send'}])
   assert.equal(typeof socket.sent[0]?.event_id,'string')
@@ -33,7 +33,7 @@ for (const model of ['minicpm-o','personaplex'] as const) test(`${model}: tools 
   await session.sendAudio(new Uint8Array(3200))
   await session.sendAudio(new Uint8Array(3200))
   const bytes = socket.sent.slice(1).map(frame => Buffer.from(frame.audio!,'base64').length)
-  assert.deepEqual(bytes, model === 'personaplex' ? [4798,4800] : [3200,3200])
+  assert.deepEqual(bytes, [4798,4800])
   assert.deepEqual(socket.sent.slice(1).map(frame => frame.sglang?.seq), [0,1])
   socket.frames.push(
     {type:'response.created',response:{id:'r1',status:'in_progress',output:[]}},
@@ -83,7 +83,7 @@ test('native malformed audio and foreign response identities fail closed without
 test('handshake abort closes the acquired socket', async () => {
   const socket = new Socket()
   socket.receive = () => new Promise(() => undefined)
-  const provider = new SglangNativeDuplexAdapter({model:'minicpm-o',url:'ws://localhost:8000/v1/realtime',connector:() => Promise.resolve(socket)})
+  const provider = new SglangNativeDuplexAdapter({model:'personaplex',url:'ws://localhost:8000/v1/realtime',connector:() => Promise.resolve(socket)})
   const controller = new AbortController()
   const connecting = provider.connect({tools:[],signal:controller.signal})
   controller.abort()
@@ -105,7 +105,7 @@ test('pure dialogue rejects unsolicited normalized tool events at the shared bou
 })
 
 test('native config uses only its own credential and disallows insecure remote endpoints', () => {
-  for (const model of ['minicpm-o','personaplex']) {
+  for (const model of ['personaplex']) {
     const settings = loadSettings({INTEGRATED_PROVIDER:model,NATIVE_REALTIME_API_KEY:'local-only',DASHSCOPE_API_KEY:'cloud-only'})
     assert.equal(requireIntegratedRealtime(settings).apiKey,'local-only')
     assert.deepEqual(describeMissingBlockingCredentials(settings).missing,[])
@@ -114,7 +114,7 @@ test('native config uses only its own credential and disallows insecure remote e
   for (const url of ['https://localhost','wss://user:pass@remote.example','wss://remote.example/?token=secret']) assert.throws(() => validateNativeRealtimeUrl(url))
 })
 
-for (const model of ['minicpm-o','personaplex']) test(`${model}: assembly works without cloud LLM credentials`, async () => {
+for (const model of ['personaplex']) test(`${model}: assembly works without cloud LLM credentials`, async () => {
   const assembly = buildIntegratedRealtimeAssembly({settings:loadSettings({INTEGRATED_PROVIDER:model,MEMORY_CONNECTION:'disabled',TAVILY_API_KEY:'test-only'}),connector:() => Promise.resolve(new Socket())})
   assert.ok(assembly.provider instanceof SglangNativeDuplexAdapter)
   assert.equal(assembly.provider.capabilities.model.functionCalling,false)
@@ -124,24 +124,6 @@ for (const model of ['minicpm-o','personaplex']) test(`${model}: assembly works 
   await assembly.service.localSpeechOnset('local-vad')
   assert.deepEqual(assembly.session.snapshot(),before,'native VAD must not fence the continuous response')
   await assembly.providerSession.close()
-})
-
-
-test('MiniCPM model turn boundaries permit several responses on one continuous audio timeline', async () => {
-  const {socket,provider,session} = setup('minicpm-o')
-  await session.connect()
-  for (const id of ['first','second']) socket.frames.push(
-    {type:'response.created',response:{id,status:'in_progress'}},
-    {type:'response.output_audio.delta',response_id:id,delta:'AAA='},
-    {type:'response.done',response:{id,status:'completed'}},
-  )
-  await provider.endInput(signal())
-  socket.frames.push({type:'sglang.input_audio.drained'})
-  const events = await collect(session.events())
-  assert.equal(events.filter(event => event.kind === 'response_terminal').length,2)
-  assert.equal(provider.capabilities.protocol.responseBoundary,'turn')
-  assert.equal(realtimeCapabilities['sglang-personaplex'].protocol.responseBoundary,'session')
-  await session.close()
 })
 
 

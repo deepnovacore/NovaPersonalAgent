@@ -8,7 +8,7 @@ final class ChatTemplateTests: XCTestCase {
         XCTAssertEqual(
             kept,
             #"{%- else %}{{- '<|im_start|>' + message.role + '\n' + ('<think>\n\n</think>\n\n' if enable_thinking is defined and enable_thinking is false else '') + content }}{%- endif %}"#)
-        XCTAssertNil(ChatTemplate.keepingEmptyThoughts(#"{{- '<|im_start|>' + message.role + '\n<think>\n\n</think>\n\n' + content }}"#), "MiniCPM-V already keeps it")
+        XCTAssertNil(ChatTemplate.keepingEmptyThoughts(#"{{- '<|im_start|>' + message.role + '\n<think>\n\n</think>\n\n' + content }}"#), "a template that already keeps it is left alone")
     }
 }
 
@@ -17,14 +17,14 @@ import CoreImage
 import MLXLMCommon
 import MLXVLM
 
-/// With NOVA_QWEN_DIR (a Qwen3.5 model directory of the catalog) and NOVA_MINICPM_PICTURE, whose text says 三点半, both
+/// With NOVA_QWEN_DIR (a Qwen3.5 model directory of the catalog) and NOVA_PROMPT_CACHE_PICTURE, whose text says 三点半, both
 /// through `TEST_RUNNER_`. The cache cannot be rewound, so a follow-up only skips what it has read when its prompt
 /// starts with exactly the cached tokens. A turn that brings a new picture reads the conversation again.
 final class PromptCacheTests: XCTestCase {
     func testFollowUpsReuseTheCacheAndAnswerAsAFreshOne() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let directory = environment["NOVA_QWEN_DIR"], let path = environment["NOVA_MINICPM_PICTURE"] else {
-            throw XCTSkip("NOVA_QWEN_DIR and NOVA_MINICPM_PICTURE are not set")
+        guard let directory = environment["NOVA_QWEN_DIR"], let path = environment["NOVA_PROMPT_CACHE_PICTURE"] else {
+            throw XCTSkip("NOVA_QWEN_DIR and NOVA_PROMPT_CACHE_PICTURE are not set")
         }
         let picture = UserInput.Image.ciImage(try XCTUnwrap(CIImage(contentsOf: URL(fileURLWithPath: path))))
         let container = ModelContainer(context: try await Qwen.load(

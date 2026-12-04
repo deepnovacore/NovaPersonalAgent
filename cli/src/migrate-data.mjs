@@ -18,7 +18,7 @@ import { desktopProfileDirectories } from './target.mjs'
 
 const SETTINGS_FILE = 'ambient-orb-settings.json'
 // Desktop, runtime host and server executables of any build, and processes working inside either data root.
-const NOVA_PROCESS = /Nova Personal Agent|Nova Audio Agent|nova-personal-agent|nova-audio-agent|nova-runtime|novapersonal|novaaudio/iu
+const NOVA_PROCESS = /NearSide|Nova Personal Agent|Nova Audio Agent|nova-personal-agent|nova-audio-agent|nova-runtime|novapersonal|novaaudio/iu
 
 // Windows `tasklist` exposes no command line, so the process scan can only match image names there; the writer-lock
 // scan (dataRootLocksHeld) is the guard that actually keeps a running Nova from being migrated under.

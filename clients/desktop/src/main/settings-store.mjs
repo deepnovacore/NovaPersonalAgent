@@ -34,7 +34,7 @@ const ROUTE_PROVIDERS = Object.freeze({
 })
 
 export const SECRET_KEYS = Object.freeze([
-  'minicpmRealtimeApiKey', 'personaplexRealtimeApiKey',
+  'personaplexRealtimeApiKey',
   'openaiCompatibleApiKey',
   'compatibleAsrApiKey',
   'compatibleTtsApiKey',
@@ -58,7 +58,7 @@ export const SECRET_KEYS = Object.freeze([
 export const PALETTES = Object.freeze(['ember', 'graphite'])
 export const PROACTIVITY_LEVELS = Object.freeze(['conservative', 'balanced', 'eager'])
 export const PIPELINE_MODES = Object.freeze(['integrated', 'cascaded'])
-export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'minicpm-o', 'personaplex'])
+export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'personaplex'])
 export const CASCADED_ENDPOINTING_PROVIDERS = Object.freeze(['auto'])
 export const CASCADED_ASR_PROVIDERS = Object.freeze(['volcengine','gemini','self-hosted','openai-compatible'])
 export const CASCADED_LLM_PROVIDERS = Object.freeze(['qwen', 'ark', 'deepseek', 'openai', 'gemini', 'self-hosted', 'openai-compatible'])
@@ -279,7 +279,7 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
   const source = isRecord(raw) ? raw : {}
   const fallback = isRecord(base) ? base : DEFAULT_SETTINGS
   const selectedProvider = pick(source.integratedProvider, fallback.integratedProvider, DEFAULT_SETTINGS.integratedProvider, validIntegratedProvider)
-  const selectedDefaults = {'minicpm-o':['minicpm-o',''], personaplex:['personaplex','NATF2'], openai: ['gpt-realtime-2.1-mini', 'marin'], gemini: ['gemini-3.8-live', 'Kore']}[selectedProvider]
+  const selectedDefaults = {personaplex:['personaplex','NATF2'], openai: ['gpt-realtime-2.1-mini', 'marin'], gemini: ['gemini-3.8-live', 'Kore']}[selectedProvider]
   const sameProvider = selectedProvider === fallback.integratedProvider
   const rawVersion = source.version
   const baseVersion = fallback.version

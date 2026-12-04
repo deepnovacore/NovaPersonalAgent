@@ -33,7 +33,7 @@
 
 | 模块 | iOS | Android / 两端共用 |
 |---|---|---|
-| 端侧 LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`、`MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
+| 端侧 LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
 | 模型目录 | `assets/local_models/catalog.json`（13 个模型，按平台标注最低内存） | 共用 |
 | 离线通话 | `lib/voice/cascaded/cascaded_voice_provider.dart`、`vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
 | Linux | `ios/Runner/NovaWorkspaceBridge.swift`、`ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt`（PRoot） |

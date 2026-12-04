@@ -307,7 +307,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
 
   // Preserve Python's validation order: the model credential is checked before
   // Tavily when neither production transport is injected.
-  const nativeWithoutSupport = settings.pipeline_mode === 'integrated' && ['minicpm-o','personaplex'].includes(settings.integrated_provider)
+  const nativeWithoutSupport = settings.pipeline_mode === 'integrated' && settings.integrated_provider === 'personaplex'
   const selectedConnection = resolveSelectedModelConnection(settings)
   let baseGateway: ModelGateway | undefined = options.gateway
   const legacyBaseGateway = (): ModelGateway => baseGateway ??= (nativeWithoutSupport || selectedConnection === null ? unconfiguredModelGateway : new OpenAIModelGateway({

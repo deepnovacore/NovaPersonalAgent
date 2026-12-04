@@ -12,13 +12,12 @@ import 'local_model_manager.dart';
 
 /// The LLM half of the native engine (see `NovaLocalAi` for the wire contract).
 abstract interface class LocalLlmEngine {
-  /// [imageMaxTokens] caps the tokens one picture is encoded into and [visionGpu] runs the vision
-  /// encoder on the GPU; both are Android-only and never sent on iOS.
+  /// [imageMaxTokens] caps the tokens one picture is encoded into; Android-only and never sent on
+  /// iOS.
   Future<void> load({
     required String directory,
     required int contextTokens,
     int? imageMaxTokens,
-    bool visionGpu = false,
   });
 
   /// Fails with a [PlatformException] carrying the engine's error code; cancelling the
@@ -51,10 +50,6 @@ abstract interface class LocalSpeechEngine {
   Future<void> unload();
 }
 
-/// Android runs MiniCPM-V's vision encoder on the GPU (OpenCL): on the CPU one picture takes
-/// minutes. Qwen's encoder is fast on the CPU (and fails on the phone's OpenCL driver).
-const androidVisionGpuLlmIds = {androidMiniCpmLlmId};
-
 /// The engine never gets a context outside 2K–4K tokens on iOS.
 int localContextTokens(LocalModel model) {
   final value = model.runtime['contextTokens'];
@@ -68,12 +63,10 @@ class _PluginLlm implements LocalLlmEngine {
     required String directory,
     required int contextTokens,
     int? imageMaxTokens,
-    bool visionGpu = false,
   }) => _ai.llmLoad(
     directory: directory,
     contextTokens: contextTokens,
     imageMaxTokens: imageMaxTokens,
-    visionGpu: visionGpu,
   );
   @override
   Stream<LocalLlmEvent> generate(
@@ -515,7 +508,6 @@ class LocalRuntime with WidgetsBindingObserver {
                 directory: directory,
                 contextTokens: contextTokens,
                 imageMaxTokens: model.androidImageMaxTokens,
-                visionGpu: androidVisionGpuLlmIds.contains(model.id),
               )
             : llm.load(directory: directory, contextTokens: contextTokens),
       );

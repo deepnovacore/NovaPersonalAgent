@@ -6,8 +6,8 @@ import { homedir } from 'node:os'
 
 export const HELP_TEXT = `Usage: npa [start|config|doctor|reset-state|migrate-data|--version|--help]
 
-  npa                  Install if needed and launch Nova Personal Agent
-  npa start            Install if needed and launch Nova Personal Agent
+  npa                  Install if needed and launch NearSide
+  npa start            Install if needed and launch NearSide
   npa config           Open the desktop settings window
   npa doctor           Inspect local installation and configuration status
   npa doctor --online  Also test voice keys set in the environment against their provider

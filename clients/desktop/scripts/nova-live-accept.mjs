@@ -1,4 +1,4 @@
-// Live GUI acceptance of an INSTALLED Nova Personal Agent desktop build.
+// Live GUI acceptance of an INSTALLED NearSide desktop build.
 // Launches the real executable with an isolated profile and drives its real windows through the
 // Chromium remote-debugging port: Workbench pages, Settings categories, language control. Screenshots
 // are the renderer's own frames. --guided-key-env/--chat explicitly enable real-provider acceptance.

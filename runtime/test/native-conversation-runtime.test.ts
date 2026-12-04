@@ -84,7 +84,7 @@ for(const owned of [false,true])test(`returning to workbench ${owned?'keeps owne
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-for(const provider of ['minicpm-o','personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session, and the snapshot names the limit without one`,async()=>{
+for(const provider of ['personaplex'] as const)test(`${provider} orb reminders do not open a hidden voice session, and the snapshot names the limit without one`,async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-native-announcement-')),pool=new SuggestionPool()
  const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool,evidence:()=>null})
  let starts=0
