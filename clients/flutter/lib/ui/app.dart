@@ -393,6 +393,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _canUseExperience && await _experienceSession.enrolled(),
     fetch: _avatarService.characters,
   )..addListener(_avatarChanged);
+  // A code redeemed anywhere (settings, the sample chooser) may open calls.
+  late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
+      .listen((_) => unawaited(_avatarAvailability.refresh()));
   AvatarHint? _avatarHint;
   AvatarCallSetup? _avatarCall;
   bool _lookDot = false, _switchingLook = false;
@@ -782,6 +785,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    _redeemed;
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
@@ -3067,6 +3071,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
     _releaseAvatarCall();
+    unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
     _experienceSession.dispose();

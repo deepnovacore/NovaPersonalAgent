@@ -277,9 +277,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
       language: language,
     );
     if (mounted && redeemed) {
-      // The code may open video calls: the look card and call buttons follow
-      // now, not on the next launch.
-      unawaited(_avatarAvailability.refresh());
       _update(() {
         if (agentCore?.error?.startsWith('experience_') == true) {
           agentCore?.error = null;
