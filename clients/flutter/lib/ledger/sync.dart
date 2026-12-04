@@ -95,6 +95,10 @@ abstract interface class SyncIdentity {
   String sign(Json unsignedEntry);
   String signSnapshot(Json unsignedSnapshot);
   bool verify(HubEntry entry);
+
+  /// Whether the chain holds [device]'s signing key (a current or removed
+  /// member): a bad signature from it is permanently bad, not early.
+  bool knows(String device);
   bool verifySnapshot(HubSnapshot snapshot);
 }
 

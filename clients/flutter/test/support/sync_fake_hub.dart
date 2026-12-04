@@ -359,6 +359,9 @@ class FakeIdentity implements SyncIdentity {
   String signSnapshot(Json unsignedSnapshot) => sign(unsignedSnapshot);
 
   @override
+  bool knows(String device) => true;
+
+  @override
   bool verify(Json entry) => entry['sig'] == sign({...entry}..remove('sig'));
 
   @override

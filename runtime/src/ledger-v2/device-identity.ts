@@ -70,6 +70,10 @@ export class DeviceSyncIdentity implements SyncIdentity {
     return signDetached(snapshotPayload(snapshot), this.keys.seed, 'nova-snapshot+jws')
   }
 
+  knows(device: string): boolean {
+    return this.signingX(device) !== null
+  }
+
   verify(entry: HubEntry): boolean {
     const x = this.signingX(entry.from)
     return x !== null && verifyDetached(entry.sig, entryPayload(entry), x, 'nova-log+jws')

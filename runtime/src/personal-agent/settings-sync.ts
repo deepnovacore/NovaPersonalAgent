@@ -202,13 +202,16 @@ export class SettingsSyncModel implements LogModel {
 /** The desktop's personal settings as synced keys (14 §3.1); grouped keys travel as one value. */
 export function personalSettingsView(settings: PersonalSettings): Record<string, unknown> {
   const pick = (value: unknown): unknown => value === undefined ? null : value
+  const briefing = [settings.briefing_outlook_enabled, settings.briefing_review_enabled, settings.briefing_outlook_time,
+    settings.briefing_review_time, settings.briefing_weekdays]
   return {
     user_name: pick(settings.user_name), assistant_name: pick(settings.assistant_name),
     // The portable part only: the avatar is a local file and the version a local counter.
     persona: settings.persona ? {style: settings.persona.style, ...(settings.persona.preset ? {preset: settings.persona.preset} : {})} : null,
     quiet_hours: settings.quiet_start || settings.quiet_end ? {start: pick(settings.quiet_start), end: pick(settings.quiet_end)} : null,
-    briefing: {outlook_enabled: pick(settings.briefing_outlook_enabled), review_enabled: pick(settings.briefing_review_enabled),
-      outlook_time: pick(settings.briefing_outlook_time), review_time: pick(settings.briefing_review_time), weekdays: pick(settings.briefing_weekdays)},
+    // Unset is null, not a group of nulls: "use this device's settings" must not clear the Space's briefing.
+    briefing: briefing.every(v => v === undefined) ? null
+      : {outlook_enabled: pick(briefing[0]), review_enabled: pick(briefing[1]), outlook_time: pick(briefing[2]), review_time: pick(briefing[3]), weekdays: pick(briefing[4])},
     proactive_daily_cap: settings.proactive_daily_cap, voice_message_frequency: pick(settings.voice_message_frequency),
     diary_enabled: pick(settings.diary_enabled), discovery: {enabled: settings.discovery_enabled, interval_minutes: settings.discovery_interval_minutes},
     news_rank_fallback: pick(settings.news_rank_fallback),

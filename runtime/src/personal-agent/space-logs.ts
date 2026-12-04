@@ -127,7 +127,7 @@ export interface SpaceLogsOptions {
 }
 
 export class SpaceLogs {
-  #logs: {space: string, conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} | null = null
+  #logs: {space: string, device: string, conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} | null = null
   #unsubscribeCredentials: (() => void) | null = null
   /** 17 §4: decides whether this desktop refreshes a rotating token or takes another device's. */
   readonly refresher = new CredentialRefresher({credentials: () => this.credentials, work: () => this.work, members: () => this.#members?.size ?? 1})
@@ -276,9 +276,10 @@ export class SpaceLogs {
   }
 
   #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} {
-    if (this.#logs?.space === link.hubSpace) {
-      // The binding is read again every round: after an add, remove, recover or rekey the identity (epoch, content
-      // keys, chain) and the owner are new, and the logs must use them.
+    // A recover gives this desktop a new device id: the settings model writes `device.<id>` for it, so reopen.
+    if (this.#logs?.space === link.hubSpace && this.#logs.device === link.device) {
+      // The binding is read again every round: after an add, remove or rekey the identity (epoch, content keys,
+      // chain) and the owner are new, and the logs must use them.
       for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work, this.#logs.credentials]) {
         if (log === null) continue
         log.options.identity = link.identity
@@ -308,6 +309,7 @@ export class SpaceLogs {
     }
     this.#logs = {
       space: link.hubSpace,
+      device: link.device,
       conversations: open('conversations', 'conversation-sync.json', state => new ConversationSyncModel(host.syncConversations(), state, opBudget())),
       settings: open('settings', 'settings-sync.json', state => new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop())),
       work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),

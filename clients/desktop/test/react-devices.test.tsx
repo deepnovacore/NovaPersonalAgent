@@ -18,7 +18,7 @@ afterEach(()=>{cleanup();copied.length=0;DEVICE_TIMING.invite=10*60_000})
 
 const minutesAgo=(n:number)=>new Date(Date.now()-n*60_000).toISOString()
 const SOLO={mode:'local',available:true,joining:false}
-function synced(extra:any={}){return {mode:'synced',hub:'https://hub.example',space:'s1',device:'mac1',health:'synced',error:null,lastSynced:new Date().toISOString(),epoch:2,members:['mac1','phone1','pad1'],unsent:false,owner:{preference:'auto',extraction:'mac1',all:'mac1'},seen:{phone1:{at:minutesAgo(5),kind:'phone'},pad1:{at:minutesAgo(3*24*60),kind:'phone'}},names:{mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone 15',model:'iPhone'},pad1:{name:'iPad',model:'iPad'}},...extra}}
+function synced(extra:any={}){return {mode:'synced',hub:'https://hub.example',space:'s1',device:'mac1',health:'synced',syncError:null,lastSynced:new Date().toISOString(),epoch:2,members:['mac1','phone1','pad1'],unsent:false,owner:{preference:'auto',extraction:'mac1',all:'mac1'},seen:{phone1:{at:minutesAgo(5),kind:'phone'},pad1:{at:minutesAgo(3*24*60),kind:'phone'}},names:{mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone 15',model:'iPhone'},pad1:{name:'iPad',model:'iPad'}},...extra}}
 /** A fake `space.action` bridge: `answers[action]` is a value or a function of the input. */
 function space(answers:Record<string,any>){const calls:any[]=[];return {calls,api:{action:async(input:any)=>{calls.push(input);const a=answers[input.action];return typeof a==='function'?a(input):a??{error:'unexpected'}}}}}
 const mount=(api:any)=>render(<Theme><DevicesPanel space={api}/></Theme>)
@@ -198,6 +198,22 @@ test('the 设备 category sits between 连接器 and 权限 and hides the save f
  assert.equal((v.container.querySelector('footer') as HTMLElement).hidden,true)
 })
 
+test('the 设备 page waits for the experience state instead of flashing the member list',async()=>{
+ const view={language:'zh-CN',startupView:'workbench',focusCategory:'devices',secretsPresent:{},capabilities:{}}
+ const settings={get:async()=>view,onChanged:()=>()=>{},personalCommand:async()=>({settings:{},capabilities:{}}),feishuCommand:async()=>({available:false,configured:false}),voiceprint:async()=>({healthy:false}),set:async()=>view}
+ let resolve:(value:any)=>void=()=>{}
+ const experience={list:()=>new Promise(done=>{resolve=done}),onChanged:()=>()=>{}}
+ const s=space({status:synced()})
+ const v=render(<SettingsApp bridge={{settings,space:s.api,experience,wakeWord:{activity(){}}}}/>)
+ await waitFor(()=>ok(v.container.querySelector('#devices-section')))
+ await new Promise(r=>setTimeout(r,20))
+ assert.equal(v.container.querySelector('.device-row'),null,'no member list while the experience state is unknown')
+ assert.equal(s.calls.length,0)
+ await act(async()=>{resolve({available:true,active:'persona-1',personas:[]})})
+ await waitFor(()=>ok(v.getByText(/体验空间只在这台电脑上/)))
+ assert.equal(v.container.querySelector('.device-row'),null)
+})
+
 test('cancelling a join while waiting withdraws the request',async()=>{
  const s=space({status:SOLO,join:{code:'654321'},join_poll:{admitted:false,code:'654321'},join_cancel:SOLO});const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
@@ -224,7 +240,7 @@ test('closing a join that never got a request withdraws nothing',async()=>{
  assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
 })
 
-test('the dialog cannot close while the Space is being created, and leaving the page keeps the recovery code',async()=>{
+test('the dialog cannot close while the Space is being created; a page opened later shows the code the worker still holds',async()=>{
  let finish:(value:any)=>void=()=>{}
  const s=space({status:SOLO,create:()=>new Promise(resolve=>{finish=resolve}),invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
  const v=mount(s.api)
@@ -238,15 +254,65 @@ test('the dialog cannot close while the Space is being created, and leaving the 
  ok(document.querySelector('#devices-hub-url'),'Escape does not close it mid-create')
  v.unmount()
  await act(async()=>{finish({...synced({members:['mac1'],seen:{}}),recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'})})
- const again=space({status:synced({members:['mac1'],seen:{}}),invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
+ // As if the settings window had closed: nothing of the first page is left, the worker holds the code.
+ let held=true
+ const again=space({status:()=>synced({members:['mac1'],seen:{},...(held?{recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}:{})}),recovery_saved:()=>{held=false;return synced({members:['mac1'],seen:{}})},invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
  mount(again.api)
  await waitFor(()=>ok(screen.getByText('保存恢复码')))
  assert.deepEqual([...document.querySelectorAll('#devices-recovery > span')].map(line=>line.textContent),['K7QM-X2WD-9HTR','PV4N-B8ZC-JEYA'])
  fireEvent.keyDown(document.activeElement??document.body,{key:'Escape'})
  await new Promise(resolve=>setTimeout(resolve,20))
  ok(screen.queryByText('保存恢复码'),'the code stays until confirmed saved')
+ assert.equal(again.calls.some(c=>c.action==='invite'),false,'no invitation before the code is saved')
  fireEvent.click(document.querySelector('#devices-recovery-saved')!)
  await waitFor(()=>ok(screen.getByText('用另一台设备上的诺诺扫码')))
+ assert.equal(held,false,'the worker forgets it once saved')
+ assert.ok(again.calls.findIndex(c=>c.action==='recovery_saved')<again.calls.findIndex(c=>c.action==='invite'))
+})
+
+test('a synced status carrying the last round\'s sync failure is not an error: the offline banner shows and actions succeed',async()=>{
+ const offline=(extra:any={})=>synced({health:'offline',syncError:'unreachable',lastSynced:new Date(Date.now()-3*3_600_000).toISOString(),...extra})
+ const s=space({status:offline(),owner:(i:any)=>offline({owner:{preference:i.preference,extraction:'phone1',all:'phone1'}})});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
+ ok(v.getByText('连不上同步服务器（已 3 小时）。这台电脑照常可用，联网后自动补上。'))
+ fireEvent.change(v.container.querySelector('#devices-owner')!,{target:{value:'phone1'}})
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ assert.equal(v.container.querySelector('.devices-error'),null)
+})
+
+test('a bridge that rejects is named as a failure, not left busy',async()=>{
+ const s=space({status:synced(),remove:()=>Promise.reject(new Error('ipc gone'))});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('[data-device="phone1"]')))
+ fireEvent.click(v.container.querySelector('[data-device="phone1"] .device-remove')!)
+ fireEvent.click(await waitFor(()=>document.querySelector('#devices-remove-confirm')!))
+ await waitFor(()=>ok(v.getByText('没能完成（space_unavailable）')))
+ assert.equal((v.container.querySelector('[data-device="pad1"] .device-remove') as HTMLButtonElement).disabled,false)
+})
+
+test('closing Join while the request is still out withdraws it once it lands',async()=>{
+ let answer:(value:any)=>void=()=>{}
+ const s=space({status:SOLO,join:()=>new Promise(resolve=>{answer=resolve}),join_cancel:SOLO});const v=mount(s.api)
+ await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
+ fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
+ fireEvent.change(await waitFor(()=>document.querySelector('#devices-invitation')!),{target:{value:'nova-invite-3'}})
+ fireEvent.click(document.querySelector('#devices-join-submit')!)
+ await waitFor(()=>ok(s.calls.some(c=>c.action==='join')))
+ fireEvent.keyDown(document.activeElement??document.body,{key:'Escape'})
+ await waitFor(()=>assert.equal(document.querySelector('#devices-invitation'),null))
+ assert.equal(s.calls.some(c=>c.action==='join_cancel'),false,'nothing to withdraw yet')
+ await act(async()=>{answer({code:'654321'})})
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+ assert.equal(s.calls.some(c=>c.action==='join_poll'),false)
+})
+
+test('while the experience state is still being read nothing about devices shows',async()=>{
+ const s=space({status:synced()})
+ const v=render(<Theme><DevicesPanel space={s.api} experienceActive={null}/></Theme>)
+ await waitFor(()=>ok(v.getByText('正在读取…')))
+ await new Promise(resolve=>setTimeout(resolve,20))
+ assert.equal(v.container.querySelector('.device-row'),null)
+ assert.equal(s.calls.length,0)
 })
 
 test('an experience persona has no devices to manage',async()=>{

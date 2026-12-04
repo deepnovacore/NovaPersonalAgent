@@ -29,6 +29,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
+  z.object({action: z.literal('recovery_saved')}).strict(),
   // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
   // 15 §P3: one call on another online device (12 §7.1), for the main thread's conversation loop.
@@ -46,6 +47,13 @@ export class DesktopSpace {
   readonly ledger: SpaceLedger
   sync: SpaceSync | null = null
   private pending: PendingJoin | null = null
+  /** Bumped by `join` and `join_cancel`: a join request answered after a cancel is dropped, not adopted. */
+  private joinTicket = 0
+  /**
+   * The new Space's recovery code until the page confirms it saved (S2 board A: shown once, never on disk). Kept in
+   * memory so a settings window closed while `create` was out still shows it the next time the page opens.
+   */
+  private recoveryCode: string | null = null
   /** Secrets of the invitations this device made, to show the six digits of a request (12 §1.3). */
   private readonly invitations = new Map<string, string>()
   private readonly context: SpaceSyncContext
@@ -174,7 +182,7 @@ export class DesktopSpace {
   }
 
   /** One sync round, then the inbound pass and the purges it asks for (13 §3.2-§3.3). */
-  async round(): Promise<{health: string, error: string | null}> {
+  async round(): Promise<{health: string, syncError: string | null}> {
     this.rounds++
     try {
       return await this.runRound()
@@ -188,9 +196,9 @@ export class DesktopSpace {
     this.round().catch(() => {/* The minute timer retries; sync failures are in sync.health. */})
   }
 
-  private async runRound(): Promise<{health: string, error: string | null}> {
+  private async runRound(): Promise<{health: string, syncError: string | null}> {
     const sync = this.sync
-    if (sync === null) return {health: 'local', error: null}
+    if (sync === null) return {health: 'local', syncError: null}
     // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
     sync.ownerPreference = this.ownerPreference()
     await sync.syncLedger(this.ledger)
@@ -198,10 +206,11 @@ export class DesktopSpace {
       this.ledger.stopSync()
       SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
       this.sync = null
+      this.recoveryCode = null
       this.schedule()
     }
     this.pull()
-    return {health: sync.health, error: sync.lastError}
+    return {health: sync.health, syncError: sync.lastError}
   }
 
   private pull(): void {
@@ -221,15 +230,17 @@ export class DesktopSpace {
     if (purge.length > 0) this.host.memory('space_ledger', {action: 'pull'})
   }
 
+  /** `syncError` is the last round's failure, not this answer's: action failures alone come back as `{error}`. */
   status(): JsonRecord {
     const sync = this.sync
     if (sync === null) return {mode: 'local', available: this.ledger.available, joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
     return {
-      mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, error: sync.lastError, live: this.live?.connected === true,
+      mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, syncError: sync.lastError, live: this.live?.connected === true,
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
       owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
+      ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
     }
   }
 
@@ -252,11 +263,14 @@ export class DesktopSpace {
       case 'create': {
         if (this.sync !== null) return {error: 'space_already_synced'}
         const {sync, code} = await SpaceSync.create({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, ...(value.bootstrapToken ? {bootstrapToken: value.bootstrapToken} : {}), ...this.context})
+        this.recoveryCode = code
         this.bind(sync, false)
         await this.round()
-        // The recovery code is shown once and never stored (S2 board A).
-        return {...this.status(), recoveryCode: code}
+        return this.status()
       }
+      case 'recovery_saved':
+        this.recoveryCode = null
+        return this.status()
       case 'invite': {
         const invitation = await this.requireSync().invite()
         this.invitations.set(invitation.id, invitation.secret)
@@ -286,8 +300,12 @@ export class DesktopSpace {
         if (this.sync !== null) return {error: 'space_already_synced'}
         const invitation = decodeInvitation(value.invitation)
         if (invitation === null) return {error: 'invalid_invitation'}
-        this.pending = await SpaceSync.requestJoin(invitation)
-        return {code: this.pending.code}
+        const ticket = ++this.joinTicket
+        const pending = await SpaceSync.requestJoin(invitation)
+        // Cancelled while the request was out: nothing waits for it, so a later approval binds nothing.
+        if (ticket !== this.joinTicket) return {error: 'not_joining'}
+        this.pending = pending
+        return {code: pending.code}
       }
       case 'join_poll': {
         const pending = this.pending
@@ -305,6 +323,7 @@ export class DesktopSpace {
         return {admitted: true, ...this.status()}
       }
       case 'join_cancel':
+        this.joinTicket++
         this.pending = null
         return this.status()
       case 'recover': {
@@ -315,19 +334,22 @@ export class DesktopSpace {
         return this.status()
       }
       case 'sync':
-        return {...await this.round(), ...this.status()}
+        await this.round()
+        return this.status()
       case 'call':
         return {value: await this.callDevice(value.to, value.method, value.params as JsonValue, value.timeoutMs)}
       case 'owner':
         if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
         writeFileAtomic(join(this.directory, 'owner-preference.json'), JSON.stringify({preference: value.preference}))
-        if (this.sync !== null) this.sync.ownerPreference = value.preference
+        // A round elects the owners under the new preference now, not on the minute timer.
+        if (this.sync !== null) await this.round()
         return this.status()
       case 'leave':
         if (this.sync === null) return this.status()
         this.ledger.stopSync()
         SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
         this.sync = null
+        this.recoveryCode = null
         this.schedule()
         return this.status()
     }

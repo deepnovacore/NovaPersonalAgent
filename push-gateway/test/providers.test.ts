@@ -48,6 +48,16 @@ test('FCM never revokes a token on a bare HTTP 400',async()=>{
  const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async input=>String(input).includes('oauth2')?new Response(JSON.stringify({access_token:'a'})):new Response('{}',{status:400}));
  assert.equal((await p.send(message)).status,'rejected');
 });
+test('FCM releases response bodies it does not read',async()=>{
+ const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);let cancelled=0;
+ const body=()=>new ReadableStream({cancel(){cancelled++;}});
+ const replies=[new Response(body(),{status:500}),new Response(JSON.stringify({access_token:'a'})),new Response(body(),{status:200})];
+ const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async()=>replies.shift()!);
+ // A failed token exchange, then an accepted send: neither body is read, both are released.
+ assert.equal((await p.send(message)).status,'rejected');
+ assert.equal((await p.send(message)).status,'accepted');
+ assert.equal(cancelled,2);
+});
 test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
  const {createServer}=await import('node:http2');const {apnsHttp2}=await import('../src/providers.js');
  let sessions=0;const server=createServer();server.on('session',()=>sessions++);

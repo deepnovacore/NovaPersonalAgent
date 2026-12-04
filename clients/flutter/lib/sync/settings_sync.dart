@@ -489,19 +489,29 @@ class PhoneSettingsBinding implements SettingsBinding {
     final Map? shape = next is Map ? next : null;
     final style = shape?['style'], preset = shape?['preset'];
     final summary = shape?['summary'];
+    final newName = name == null
+        ? defaultAssistantName
+        : name is String && personaNameValid(name)
+        ? name
+        : current.name;
     try {
       await persona.apply(
-        name: name == null
-            ? defaultAssistantName
-            : name is String && personaNameValid(name)
-            ? name
-            : current.name,
+        name: newName,
         style: style is String ? style : '',
         summary: summary is String ? summary : null,
         preset: preset is String ? preset : null,
       );
     } on ArgumentError {
-      // A value this device cannot hold stays in the formal state only.
+      // A persona this device cannot hold stays in the formal state only;
+      // the name beside it is its own key and is still taken.
+      if (newName != current.name) {
+        await persona.apply(
+          name: newName,
+          style: current.style,
+          summary: current.summary,
+          preset: current.preset,
+        );
+      }
       return;
     }
     final strength = PersonaStrength.values

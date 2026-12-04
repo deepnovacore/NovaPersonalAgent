@@ -6,6 +6,8 @@ export type PushStatus = 'accepted' | 'invalid_token' | 'quota_exceeded' | 'reje
 /** A content-free "new data" wakeup (12-hub-spec §2.7), or with `notice` a visible encrypted notification (§2.7.1). */
 export interface WakeMessage {token:string;handle:string;environment?:'sandbox'|'production';notice?:{ciphertext:string;tag?:string}}
 export interface PushProvider {send(message:WakeMessage):Promise<{status:PushStatus}>}
+/** An unread body would hold its connection until garbage collection. */
+const discard=async(r:Response)=>{await r.body?.cancel().catch(()=>{});};
 /** A wakeup older than this is stale: the app syncs when opened anyway. */
 export const WAKE_TTL_MS=60*60*1000;
 /** One pending wakeup per handle: a newer one replaces it. A notice collapses per tag (one task's notices replace each other). */
@@ -64,7 +66,7 @@ export class FcmProvider implements PushProvider {
    const key=await importPKCS8(this.config.privateKey,'RS256');
    const assertion=await new SignJWT({scope:'https://www.googleapis.com/auth/firebase.messaging'}).setProtectedHeader({alg:'RS256'}).setIssuer(this.config.clientEmail).setSubject(this.config.clientEmail).setAudience('https://oauth2.googleapis.com/token').setIssuedAt().setExpirationTime('1h').sign(key);
    const response=await this.request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),signal:AbortSignal.timeout(10_000)});
-   if(!response.ok)return {status:'rejected'};
+   if(!response.ok){await discard(response);return {status:'rejected'};}
    const body=await response.json() as {access_token?:string;expires_in?:number};
    if(!body.access_token)return {status:'rejected'};
    this.cached={token:body.access_token,until:Date.now()+Math.max(0,Math.min(body.expires_in??3600,3600)-60)*1000};
@@ -73,7 +75,7 @@ export class FcmProvider implements PushProvider {
   const data=m.notice?{type:'notice',handle:m.handle,ciphertext:m.notice.ciphertext,...(m.notice.tag?{tag:m.notice.tag}:{})}:{type:'wake'};
   const payload={message:{token:m.token,data,android:{priority:'HIGH',ttl:`${WAKE_TTL_MS/1000}s`,collapse_key:collapse(m)}}};
   const response=await this.request(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/messages:send`,{method:'POST',headers:{authorization:`Bearer ${this.cached.token}`,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10_000)});
-  if(response.ok)return {status:'accepted'};
+  if(response.ok){await discard(response);return {status:'accepted'};}
   let code='';try {const body=await response.json() as {error?:{details?:{errorCode?:string}[]}};code=body.error?.details?.find(x=>x.errorCode)?.errorCode??'';}catch{}
   if(code==='UNREGISTERED')return {status:'invalid_token'};
   // INVALID_ARGUMENT can describe payload errors: never revoke a token based only on HTTP 400.

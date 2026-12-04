@@ -72,6 +72,32 @@ class _Device {
 void main() {
   final hub = Platform.environment['NOVA_TEST_HUB'];
 
+  test('unbinding with the Space directory removes the log files and the '
+      'settings marker too', () async {
+    final dir = Directory.systemTemp.createTempSync('nova-unbind-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const files = [
+      'sync-owner.json',
+      'conversation-sync.json',
+      'settings-sync.json',
+      'settings-push',
+      'work-sync.json',
+      'schedule-sync.json',
+      'space-tasks-delivered.json',
+    ];
+    for (final f in [...files, 'keep.json']) {
+      File('${dir.path}/$f').writeAsStringSync('{}');
+    }
+    // The credentials engine file is in the keychain under the Space id.
+    final store = _MemoryBindings()
+      ..values['nova.sync.binding.s'] = '{"space":"hub-1"}'
+      ..values[SpaceSync.credentialsStorageKey('hub-1')] = '{}'
+      ..values[SpaceSync.credentialsStorageKey('hub-2')] = '{}';
+    await SpaceSync.unbind('s', store, directory: dir);
+    expect(dir.listSync().map((e) => e.uri.pathSegments.last), ['keep.json']);
+    expect(store.values.keys, [SpaceSync.credentialsStorageKey('hub-2')]);
+  });
+
   test(
     'create, invite, admit, join with merge, remove and recover over a real hub',
     () async {

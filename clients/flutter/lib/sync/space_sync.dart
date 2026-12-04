@@ -168,6 +168,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   static String _key(String localSpace) => 'nova.sync.binding.$localSpace';
 
+  /// The keychain entry holding a Space's credentials engine file (17 §5).
+  static String credentialsStorageKey(String hubSpace) =>
+      'nova.space-credentials.v1.$hubSpace';
+
   // ---- persistence ----
 
   Json _binding() => {
@@ -243,18 +247,37 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
-  /// Forgets the binding (sync turned off, or this device removed).
-  /// Forgets the binding; with [directory], also the owner decision, so the
-  /// Space is plain local again for the headless engine.
+  /// Forgets the binding (sync turned off, or this device removed); with
+  /// [directory], also the owner decision and the Space's log files
+  /// (space_logs.dart), so the Space is plain local again for the headless
+  /// engine and a later join starts clean.
   static Future<void> unbind(
     String localSpace,
     BindingStore store, {
     Directory? directory,
   }) async {
+    // The credentials engine file (17 §5) is in the keychain under the Space
+    // id: read it from the binding before the binding goes.
+    String? hubSpace;
+    try {
+      final raw = await store.read(_key(localSpace));
+      if (raw != null) hubSpace = (jsonDecode(raw) as Map)['space'] as String?;
+    } catch (_) {}
     await store.write(_key(localSpace), null);
+    if (hubSpace != null)
+      await store.write(credentialsStorageKey(hubSpace), null);
     await SpacePush.forget(localSpace, store);
-    if (directory != null) {
-      final file = File('${directory.path}/sync-owner.json');
+    if (directory == null) return;
+    for (final name in [
+      'sync-owner.json',
+      'conversation-sync.json',
+      'settings-sync.json',
+      'settings-push',
+      'work-sync.json',
+      'schedule-sync.json',
+      'space-tasks-delivered.json',
+    ]) {
+      final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
     }
   }

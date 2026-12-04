@@ -200,7 +200,7 @@ class SpaceLogs {
   /// The secure-storage key the credentials engine file is kept under: it
   /// holds the values themselves, so never a plain file (17 §5).
   static String credentialsStorageKey(String hubSpace) =>
-      'nova.space-credentials.v1.$hubSpace';
+      SpaceSync.credentialsStorageKey(hubSpace);
   static const _secureOptions = IOSOptions(
     accessibility: KeychainAccessibility.unlocked_this_device,
   );

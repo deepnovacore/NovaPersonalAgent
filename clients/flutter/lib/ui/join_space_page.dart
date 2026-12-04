@@ -143,7 +143,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         _poll?.cancel();
         // A fresh Space has no settings of its own: the stores on hand are
         // another Space's, so there is nothing to compare.
-        if (widget.hasContent) await _settleSettings(sync);
+        if (widget.hasContent) await _settleSettings(sync, current);
         if (!mounted || pending != current) {
           // Cancelled while the settings were read.
           await SpaceSync.unbind(
@@ -171,7 +171,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
 
   /// Board C ③: before the logs are attached (nothing is overwritten yet),
   /// ask which side's settings to keep when they differ.
-  Future<void> _settleSettings(SpaceSync sync) async {
+  Future<void> _settleSettings(SpaceSync sync, PendingJoin current) async {
     Map<String, Object?> space;
     try {
       space = await SpaceLogs.peekSettings(
@@ -185,13 +185,17 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       PersonaStore.shared,
       NoticePrefsStore.shared,
     ).read();
-    if (!mounted) return;
+    // Cancel pops the page, which stays mounted through its exit animation:
+    // no sheet over a page that is going away.
+    if (!mounted || pending != current) return;
     final usePhone = await chooseJoinSettings(
       context,
       language: widget.language,
       rows: joinSettingDifferences(space, phone, widget.language),
     );
-    if (usePhone) SpaceLogs.useThisDeviceSettings(sync.directory);
+    if (usePhone && pending == current) {
+      SpaceLogs.useThisDeviceSettings(sync.directory);
+    }
   }
 
   Future<bool> _confirmMerge() async =>
