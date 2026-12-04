@@ -167,6 +167,8 @@ import 'nova_notice.dart';
 import '../sync/settings_sync.dart';
 import '../sync/space_logs.dart';
 import '../sync/peer_tools.dart';
+import '../sync/space_approvals.dart';
+import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
@@ -1698,6 +1700,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 14: the conversation and settings logs ride on the Space's hub link
   /// once both the link and the conversation store are here.
   SpaceLogs? _spaceLogs;
+
+  /// 15 §P5: approval cards from the Space's work log, on every device.
+  final _approvals = SpaceApprovals();
   void _attachSpaceLogs() {
     final sync = lifeHost.sync, store = agentCore?.store;
     final current = _spaceLogs;
@@ -1708,6 +1713,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     current?.detach();
     _spaceLogs = null;
+    _approvals.bind(null);
     if (sync == null || store == null) return;
     _spaceLogs = SpaceLogs.attach(
       sync,
@@ -1729,6 +1735,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       args,
       'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
     );
+    _approvals.bind(_spaceLogs?.work);
   }
 
   void _avatarChanged() {
@@ -3111,6 +3118,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     _spaceLogs?.detach();
     _spaceLogs = null;
+    _approvals.dispose();
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();
@@ -3833,6 +3841,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                               ),
                             ),
                           if (compactCall && !callInHeader) _compactCallPanel(),
+                          SpaceApprovalCards(
+                            approvals: _approvals,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            language: language,
+                          ),
                           Expanded(
                             child: IndexedStack(
                               index: switch (_tab) {

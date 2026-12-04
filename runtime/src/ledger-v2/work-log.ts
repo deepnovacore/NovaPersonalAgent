@@ -30,6 +30,10 @@ export interface WorkItem {
   ask?: Obj
   decision?: string
   answeredBy?: string
+  /** When the request was made: its `asked`, else its `at`, verbatim (display only: the 15-minute hold, 15 §P5). */
+  asked?: string
+  /** "Allow for the rest of this task" on a non-critical approval (board A ②). */
+  forTask?: boolean
 }
 /** `claims`: keys this device claimed, and its standing once its own claim was read back. */
 interface WorkState {items: Record<string, WorkItem>, finished: number, unsent: Obj[], claims: Record<string, ClaimStanding>}
@@ -232,13 +236,15 @@ export class WorkModel implements LogModel {
       }
       case 'approval.request':
         if (item) return false
-        items[key] = {kind: 'approval', by: from, state: 'pending', task: op.task, critical: op.critical, ask: op.ask}
+        items[key] = {kind: 'approval', by: from, state: 'pending', task: op.task, critical: op.critical, ask: op.ask, ...(typeof (op.asked ?? op.at) === 'string' && String(op.asked ?? op.at).length <= 40 ? {asked: op.asked ?? op.at} : {})}
         return true
       case 'approval.answer':
         if (!item || item.state !== 'pending' || (item.critical && from === item.by)) return false
         item.state = 'answered'
         item.decision = op.decision
         item.answeredBy = from
+        // Never on a critical one: each critical operation is answered on its own (board A ②).
+        if (op.forTask === true && !item.critical) item.forTask = true
         this.#finish(key, item)
         return true
       case 'schedule.claim':

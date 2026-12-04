@@ -1,5 +1,6 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
+import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
@@ -314,6 +315,7 @@ export class RealtimeAssembly {
   readonly #sharedPersonal: boolean
   readonly #spaceDirectory: string | undefined
   #spaceLogs: SpaceLogs | undefined
+  #spaceApprovals: SpaceApprovals | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -546,6 +548,35 @@ export class RealtimeAssembly {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
   }
 
+  /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
+  spaceApprovalCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), self = this.#spaceLogs?.work?.device
+    const name = (device: string | undefined) => device === undefined ? undefined : names[device]?.name ?? device
+    return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
+      ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
+  }
+
+  #closeSpaceApprovals(): void {
+    if (this.#spaceApprovals === undefined) return
+    this.personalAgent.setSpaceApprovals(undefined)
+    this.#spaceApprovals.dispose()
+    this.#spaceApprovals = undefined
+  }
+
+  /** For the work that runs here (P4 delegated tasks, P6 scheduled runs): asks every device of the Space. */
+  get spaceApprovals(): SpaceApprovals | undefined {
+    return this.#spaceApprovals
+  }
+
+  /** Answers a card from this desktop; `verified` only after the person passed Touch ID in the main process (Q15). */
+  answerSpaceApproval(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const approvals = this.#spaceApprovals
+    if (approvals === undefined) return {error: 'unavailable'}
+    const {approval, decision, for_task: forTask, verified, binding} = input
+    if (typeof approval !== 'string' || (decision !== 'approve' && decision !== 'deny')) return {error: 'invalid'}
+    return approvals.answer(approval, decision, {forTask: forTask === true, verified: verified === true, ...(typeof binding === 'number' ? {binding} : {})})
+  }
+
   /** Replace the audible conversation and its durable blackboard while preserving external work. */
   clearConversation(): Promise<void> {
     if (this.#clearConversationOperation !== null) return this.#clearConversationOperation
@@ -621,6 +652,11 @@ export class RealtimeAssembly {
           call: (entry, args, language) => callPeerTool(async (to, method, params, timeoutMs) =>
             await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
         }
+        if (this.#spaceApprovals === undefined) {
+          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener)})
+          this.#spaceApprovals = approvals
+          this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
+        }
       }
     } catch (error) {
       if (this.#state === 'starting') {
@@ -684,6 +720,7 @@ export class RealtimeAssembly {
     this.#unsubscribePersonalEvents()
     this.#unbindPersonalModelContext()
     this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     this.#unbindSuggestionSelected?.()
 
@@ -842,6 +879,7 @@ export class RealtimeAssembly {
   async #closePersonalMemory(): Promise<CleanupResult> {
     if (this.#sharedPersonal) return {kind: 'resolved'}
     this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     const personalMemory = this.#personalMemory
     if (personalMemory === undefined) return {kind: 'resolved'}

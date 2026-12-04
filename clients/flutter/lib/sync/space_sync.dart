@@ -754,6 +754,21 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     nudge();
   }
 
+  /// A round now, after any running one (which may have collected the queue
+  /// before this): an approval answer must reach the others within seconds
+  /// (15 §P5).
+  void roundNow() {
+    final ledger = _attached;
+    if (ledger == null) return;
+    _debounce?.cancel();
+    _debounce = null;
+    unawaited(
+      (_round ?? Future<void>.value()).then((_) {
+        if (identical(_attached, ledger)) return syncLedger(ledger);
+      }),
+    );
+  }
+
   /// A round soon, e.g. after a conversation or setting changed (14 §5).
   void nudge() {
     final ledger = _attached;
