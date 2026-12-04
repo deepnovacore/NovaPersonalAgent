@@ -153,6 +153,29 @@ void main() {
     },
   );
 
+  test('a redeemed code is announced to the whole app', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final session = ExperienceSession(
+      request: (url, body, bearer) async => Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({
+            'tester_id': 'test_install',
+            'expires_at': DateTime.now()
+                .add(const Duration(minutes: 4))
+                .millisecondsSinceEpoch,
+          }),
+        ),
+      ),
+    );
+    addTearDown(session.dispose);
+    var heard = 0;
+    final listening = ExperienceSession.redeemed.listen((_) => heard++);
+    addTearDown(listening.cancel);
+    await session.redeem('valid');
+    await pumpEventQueue();
+    expect(heard, 1);
+  });
+
   test('a short code is tidied, an older one is sent as typed', () {
     expect(experienceCodeInput(' k7q-mx2 '), 'K7QMX2');
     expect(experienceCodeInput('k7q mx'), 'K7QMX');

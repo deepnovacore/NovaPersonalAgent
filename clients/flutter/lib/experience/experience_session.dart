@@ -114,6 +114,12 @@ final class ExperienceSession {
     }
   }
 
+  static final _redeemed = StreamController<void>.broadcast();
+
+  /// Fires after any code is redeemed on this device, from whichever screen:
+  /// what it opens (video calls, say) can follow at once.
+  static Stream<void> get redeemed => _redeemed.stream;
+
   Future<String> redeem(String code) {
     if (_redeeming != null) {
       return Future.error(const ExperienceFailure('redeem_in_progress'));
@@ -142,6 +148,7 @@ final class ExperienceSession {
     }
     await _storage.write(key: _testerKey, value: testerId);
     _tokens.clear();
+    _redeemed.add(null);
     return testerId;
   }
 
