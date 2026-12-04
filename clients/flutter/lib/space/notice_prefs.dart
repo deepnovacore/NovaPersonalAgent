@@ -116,6 +116,10 @@ class NoticePrefsStore extends ChangeNotifier {
     await _push();
   });
 
+  /// Ticks once the native side holds a change: what reads the prefs
+  /// natively (booking reminders) goes after this, not [notifyListeners].
+  final pushed = ValueNotifier<int>(0);
+
   /// False when the native side refused the change.
   Future<bool> _push({bool? showContent}) async {
     try {
@@ -124,6 +128,7 @@ class NoticePrefsStore extends ChangeNotifier {
         quietStart: _quiet?.start,
         quietEnd: _quiet?.end,
       );
+      pushed.value++;
       return true;
     } on PlatformException {
       return false;

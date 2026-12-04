@@ -19,6 +19,7 @@ import 'schedule_wake.dart';
 import '../space/space_language.dart';
 import '../services/preferences.dart' show savedAppLanguage;
 import '../sync/background_owner.dart';
+import '../sync/space_schedules.dart' show noticeTag;
 
 /// 15 §3.2 on the phone: in a synced Space the `work` log decides which
 /// device runs each slot (set by the app while the Space's logs are attached).
@@ -317,8 +318,17 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         ),
       ),
     };
+    final schedule = repository.runs
+        .where((r) => r['run_id'] == runId)
+        .firstOrNull?['schedule_id'];
     try {
-      await _nativeWake.notifyResult('schedule.$runId', title, body);
+      await _nativeWake.notifyResult(
+        'schedule.$runId',
+        title,
+        body,
+        // The result stands in for the "time's up" reminder (15 §3.5).
+        remind: schedule is String ? noticeTag(schedule) : null,
+      );
     } catch (_) {
       // Best effort: the run row already holds the outcome.
     }

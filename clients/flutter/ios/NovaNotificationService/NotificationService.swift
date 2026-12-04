@@ -4,9 +4,9 @@ final class NotificationService: UNNotificationServiceExtension {
   private var handler: ((UNNotificationContent) -> Void)?
   private var content: UNMutableNotificationContent?
   override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
-    handler = contentHandler
-    guard let copy = request.content.mutableCopy() as? UNMutableNotificationContent else { contentHandler(request.content); handler = nil; return }
-    content = copy
+    guard let copy = request.content.mutableCopy() as? UNMutableNotificationContent else { contentHandler(request.content); return }
+    // Published together: expiry delivers whatever is there, exactly once.
+    lock.lock(); handler = contentHandler; content = copy; lock.unlock()
     let prefs = NovaPushCrypto.prefs()
     let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? true
     // Always force safe content first; a malformed or undecryptable notice gets the generic alert (12-hub-spec §2.7.1).
@@ -24,8 +24,18 @@ final class NotificationService: UNNotificationServiceExtension {
       copy.sound = nil
       if #available(iOS 15.0, *) { copy.interruptionLevel = .passive }
     }
+    // T2 (15 §3.5): a task's result withdraws the fallback "time's up" reminder this phone booked for it.
+    if decoded?["kind"] == "result", let tag = copy.userInfo["tag"] as? String {
+      NovaReminders.withdraw(tag) { [weak self] in self?.finish() }
+      return
+    }
     finish()
   }
   override func serviceExtensionTimeWillExpire() { finish() }
-  private func finish() { guard let handler, let content else { return }; self.handler = nil; handler(content) }
+  private let lock = NSLock()
+  /// Delivers the content exactly once, whichever of completion and expiry comes first.
+  private func finish() {
+    lock.lock(); let handler = self.handler, content = self.content; self.handler = nil; lock.unlock()
+    if let handler, let content { handler(content) }
+  }
 }

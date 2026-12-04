@@ -102,8 +102,17 @@ class RecordingWake extends ScheduleWake {
   @override
   Future<void> notifyWaiting() async => waiting++;
   @override
-  Future<void> notifyResult(String id, String title, String body) async =>
-      results.add((id, title, body));
+  Future<void> notifyResult(
+    String id,
+    String title,
+    String body, {
+    String? remind,
+  }) async {
+    results.add((id, title, body));
+    reminds.add(remind);
+  }
+
+  final reminds = <String?>[];
 }
 
 const _writeFile = '{"path":"note.txt","content":"written"}';

@@ -17,6 +17,8 @@ import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
 import '../sync/space_schedules.dart';
+import '../sync/schedule_reminders.dart';
+import '../sync/work_log.dart' show WorkModel, scheduleKey;
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
@@ -657,6 +659,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    _reminders?.refresh(force: true);
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
@@ -1756,6 +1759,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void Function()? _spaceSchedules;
   (SpaceLogs, ScheduledAgentRunner)? _spaceSchedulesFor;
   void _bindSpaceSchedules() {
+    _bindReminders();
     final logs = _spaceLogs, runner = localSchedules;
     final current = _spaceSchedulesFor;
     if (current != null &&
@@ -1769,6 +1773,52 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (logs == null || runner == null) return;
     _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
     _spaceSchedulesFor = (logs, runner);
+  }
+
+  /// 15 §3.5: "time's up" reminders for the scheduler's tasks, booked again
+  /// on each open and whenever the tasks, the Space or its results change.
+  ScheduleReminders? _reminders;
+  (WorkModel, void Function())? _remindersWork;
+  bool _remindersPrefs = false;
+  // Content and quiet hours are applied natively when booking (board B ⑤).
+  void _noticePrefsChanged() => _reminders?.refresh(force: true);
+  void _bindReminders() {
+    if (!_remindersPrefs) {
+      _remindersPrefs = true;
+      NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
+    }
+    final repository = localSchedules?.repository;
+    if (!identical(_reminders?.repository, repository)) {
+      _reminders?.dispose();
+      // Another Space, or none that runs tasks here: its reminders go too.
+      if (_reminders != null && repository == null) {
+        unawaited(ScheduleWake.remind(const []));
+      }
+      _reminders = repository == null
+          ? null
+          : ScheduleReminders(repository: repository, space: _reminderSpace);
+    }
+    final work = repository == null ? null : _spaceLogs?.work;
+    if (!identical(_remindersWork?.$1, work)) {
+      _remindersWork?.$2();
+      _remindersWork = work == null
+          ? null
+          : (work, work.subscribe(() => _reminders?.refresh()));
+    }
+    _reminders?.refresh();
+  }
+
+  ReminderSpace _reminderSpace() {
+    final logs = _spaceLogs, sync = logs?.sync, work = logs?.work;
+    final device = sync?.device ?? localSchedules?.repository.deviceId ?? '';
+    return (
+      shared: sync?.chain.members.keys.any((m) => m != device) ?? false,
+      device: device,
+      finished: work == null
+          ? null
+          : (schedule, slot) =>
+                work.item(scheduleKey(schedule, slot))?['state'] == 'finished',
+    );
   }
 
   void _avatarChanged() {
@@ -3149,6 +3199,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _reminders?.dispose();
+    _remindersWork?.$2();
+    if (_remindersPrefs) {
+      NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
+    }
     _spaceSchedules?.call();
     _spaceSchedules = null;
     _spaceLogs?.detach();

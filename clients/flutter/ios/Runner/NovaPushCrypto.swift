@@ -1,3 +1,4 @@
+import UserNotifications
 import Foundation
 import Security
 import CryptoKit
@@ -93,4 +94,111 @@ enum NovaPushCrypto {
     }
   }
   enum Failure: Error { case invalid }
+}
+
+/// 15 §3.5: the next run of each scheduled task as a local calendar
+/// notification, "nova.remind.<tag>" (the tag is the one its result notices
+/// carry, so the notification service extension can withdraw it).
+enum NovaReminders {
+  struct Invalid: Error {}
+  static let prefix = "nova.remind."
+  /// One request per occurrence: withdrawing this run's never touches a later one booked under the same tag.
+  static func identifier(_ tag: String, _ at: Double) -> String { "\(prefix)\(tag).\(Int64(at))" }
+  static func matches(_ id: String, _ tag: String) -> Bool { id.hasPrefix("\(prefix)\(tag).") }
+  static func valid(_ tag: String) -> Bool { tag.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil }
+  /// Occurrences a result already withdrew (tag → due, epoch ms), shared with the extension so a rebook
+  /// from a log that has not seen the result yet does not bring them back.
+  private static var shared: UserDefaults? {
+    (Bundle.main.object(forInfoDictionaryKey: "NovaAppGroup") as? String).flatMap { UserDefaults(suiteName: $0) }
+  }
+  /// One key per tag, so the app and the extension withdrawing different tags never overwrite each other.
+  private static func withdrawnKey(_ tag: String) -> String { "nova.remind.withdrawn.\(tag)" }
+  private static func withdrawn(_ tag: String) -> Double? { shared?.object(forKey: withdrawnKey(tag)) as? Double }
+  /// Replaces every booked reminder with [list]: {tag, title, body, at (epoch ms)}; [done] once the
+  /// system has every change, so a later call never reads a half-replaced set.
+  /// Bookings run one at a time: a clear never reads the set before the previous booking's adds land.
+  private static var queue: [() -> Void] = [], booking = false
+  private static func next() {
+    guard !booking, !queue.isEmpty else { return }
+    booking = true; queue.removeFirst()()
+  }
+  static func book(_ list: [[String: Any]], done: @escaping (Error?) -> Void) throws {
+    var parsed: [(String, String, String, Double)] = []
+    for item in list.prefix(60) {
+      guard let tag = item["tag"] as? String, valid(tag), let title = item["title"] as? String, let body = item["body"] as? String, let at = item["at"] as? NSNumber else { throw Invalid() }
+      parsed.append((tag, title, body, at.doubleValue))
+    }
+    queue.append { replace(parsed) { error in booking = false; done(error); next() } }
+    next()
+  }
+  private static func replace(_ list: [(String, String, String, Double)], done: @escaping (Error?) -> Void) {
+    let prefs = NovaPushCrypto.prefs()
+    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? true
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    var local = Calendar.current; local.timeZone = .current
+    var wanted: [String: UNNotificationRequest] = [:], due: [String: Double] = [:]
+    for (tag, title, body, at) in list {
+      let date = Date(timeIntervalSince1970: at / 1000)
+      guard date > Date(), withdrawn(tag) != at else { continue }
+      due[tag] = at
+      let content = UNMutableNotificationContent()
+      // T3 and quiet hours, as for the Space's notices (board B ⑤).
+      if prefs.showContent { content.title = String(title.prefix(120)); content.body = String(body.prefix(240)) }
+      else { (content.title, content.body) = NovaPushCrypto.generic("reminder", chinese: chinese) }
+      let parts = local.dateComponents([.hour, .minute], from: date)
+      if NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
+        if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
+      } else { content.sound = .default }
+      // UTC components: an hour repeated by a daylight-saving change stays the one the scheduler chose.
+      let when = utc.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
+      wanted[identifier(tag, at)] = UNNotificationRequest(identifier: identifier(tag, at), content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
+    }
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { pending in
+      let stale = pending.map(\.identifier).filter { $0.hasPrefix(prefix) && wanted[$0] == nil }
+      if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
+      let group = DispatchGroup(), lock = NSLock()
+      var failure: Error?
+      for request in wanted.values {
+        group.enter()
+        center.add(request) { error in
+          if let error { lock.lock(); failure = error; lock.unlock() }
+          group.leave()
+        }
+      }
+      group.notify(queue: .main) {
+        // A result may have withdrawn one of them meanwhile: it stays withdrawn.
+        let late = due.filter { withdrawn($0.key) == $0.value }.map { identifier($0.key, $0.value) }
+        if !late.isEmpty { center.removePendingNotificationRequests(withIdentifiers: late) }
+        done(failure)
+      }
+    }
+  }
+  /// A result for [tag] arrived: withdraws its reminder if that is due within 30 minutes, i.e. it
+  /// belongs to the run just finished, not the next one, and remembers it was withdrawn.
+  static func withdraw(_ tag: String, done: @escaping () -> Void) {
+    guard valid(tag) else { done(); return }
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { pending in
+      let soon = pending.compactMap { request -> (String, Date)? in
+        guard matches(request.identifier, tag), let due = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate(), due.timeIntervalSinceNow <= 30 * 60 else { return nil }
+        return (request.identifier, due)
+      }
+      for (_, due) in soon {
+        // The marker first: a rebook finishing in between then sees it and takes its add back.
+        shared?.set((due.timeIntervalSince1970 * 1000).rounded(), forKey: withdrawnKey(tag))
+      }
+      if !soon.isEmpty { center.removePendingNotificationRequests(withIdentifiers: soon.map(\.0)) }
+      done()
+    }
+  }
+  /// Removes [tag]'s reminders already on screen: a result stands in for them.
+  static func dismissDelivered(_ tag: String) {
+    guard valid(tag) else { return }
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { shown in
+      let ids = shown.map(\.request.identifier).filter { matches($0, tag) }
+      if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+  }
 }

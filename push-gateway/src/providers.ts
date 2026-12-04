@@ -23,7 +23,7 @@ export class ApnsProvider implements PushProvider {
   }
   // A background (silent) push: Apple requires priority 5 and no alert. A notice is a visible alert the notification
   // service extension decrypts (mutable-content); quiet hours are the phone's own call, made there.
-  const notice=m.notice,payload=notice?{aps:{alert:genericNotification,'mutable-content':1,sound:'default'},handle:m.handle,ciphertext:notice.ciphertext}:{aps:{'content-available':1}};
+  const notice=m.notice,payload=notice?{aps:{alert:genericNotification,'mutable-content':1,sound:'default'},handle:m.handle,ciphertext:notice.ciphertext,...(notice.tag?{tag:notice.tag}:{})}:{aps:{'content-available':1}};
   const r=await this.transport(m.environment==='sandbox'?'https://api.sandbox.push.apple.com':'https://api.push.apple.com',`/3/device/${encodeURIComponent(m.token)}`,{'authorization':`bearer ${this.cached.jwt}`,'apns-topic':this.config.topic,'apns-push-type':notice?'alert':'background','apns-priority':notice?'10':'5','apns-expiration':String(Math.floor((Date.now()+WAKE_TTL_MS)/1000)),'apns-collapse-id':collapse(m)},JSON.stringify(payload));
   if(r.status===200)return {status:'accepted'};
   if(r.status===410 || (r.status===400 && ['BadDeviceToken','DeviceTokenNotForTopic'].includes(r.reason))) return {status:'invalid_token'};
