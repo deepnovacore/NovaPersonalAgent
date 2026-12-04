@@ -468,6 +468,41 @@ void main() {
       expect(find.textContaining('有新版本'), findsOneWidget);
     });
 
+    testWidgets('swiping a paused pack update keeps the members in use', (
+      tester,
+    ) async {
+      final manager = _FakeManager()
+        ..put(iosDefaultTtsId, LocalModelState.installed)
+        ..older.add(iosDefaultAsrId)
+        ..states[iosDefaultAsrId] = LocalModelStatus(
+          iosDefaultAsrId,
+          LocalModelState.paused,
+          120000,
+          _catalog.find(iosDefaultAsrId)!.iosDownloadBytes,
+        );
+      final selections = _FakeSelections(
+        manager.calls,
+        const LocalModelUsage({LocalModelUse.dictation}),
+      );
+      await _pumpRow(
+        tester,
+        LocalModelRow.voicePack(manager, selections: selections),
+      );
+      await tester.drag(
+        _key('localModels.voicePack.swipe'),
+        const Offset(-600, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('删除已下载的部分'), findsOneWidget);
+      await tester.tap(find.text('删除').last);
+      await tester.pumpAndSettle();
+      // Nothing released, nothing installed removed.
+      expect(manager.calls, [
+        'remove part $iosDefaultAsrId',
+        'remove part $iosDefaultTtsId',
+      ]);
+    });
+
     testWidgets('closing the page mid-download still installs the whole pack', (
       tester,
     ) async {

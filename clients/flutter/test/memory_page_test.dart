@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/memory/memory_page.dart';
+import 'package:nova_mobile/ui/profile/pending_forget.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 
 void main() {
@@ -137,6 +138,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(countAfter, 1);
     await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('a handed-in pending forget ends with the page', (
+    tester,
+  ) async {
+    await open();
+    final pending = PendingForget();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MemoryPage(store: store, language: 'zh', pending: pending),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    // A disposed notifier refuses new listeners.
+    expect(() => pending.addListener(() {}), throwsFlutterError);
     await store.close();
   });
 
