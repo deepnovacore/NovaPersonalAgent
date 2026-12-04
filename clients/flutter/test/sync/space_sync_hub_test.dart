@@ -72,6 +72,23 @@ class _Device {
 void main() {
   final hub = Platform.environment['NOVA_TEST_HUB'];
 
+  test('unbinding with the Space directory removes the log files and the '
+      'settings marker too', () async {
+    final dir = Directory.systemTemp.createTempSync('nova-unbind-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const files = [
+      'sync-owner.json',
+      'conversation-sync.json',
+      'settings-sync.json',
+      'settings-push',
+    ];
+    for (final f in [...files, 'keep.json']) {
+      File('${dir.path}/$f').writeAsStringSync('{}');
+    }
+    await SpaceSync.unbind('s', _MemoryBindings(), directory: dir);
+    expect(dir.listSync().map((e) => e.uri.pathSegments.last), ['keep.json']);
+  });
+
   test(
     'create, invite, admit, join with merge, remove and recover over a real hub',
     () async {

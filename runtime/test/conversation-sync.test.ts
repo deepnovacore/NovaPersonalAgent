@@ -333,12 +333,57 @@ test('"use this device\'s settings" writes the desktop\'s values over the Space\
   assert.deepEqual(c.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
 })
 
+test('"use this device\'s settings" from a desktop without a briefing keeps the Space\'s', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  const briefing = {outlook_enabled: true, review_enabled: false, outlook_time: '08:00', review_time: null, weekdays: [1, 2, 3]}
+  a.settings.values = {briefing}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  c.settings.values = personalSettingsView(initialState().settings)
+  assert.equal(c.settings.values.briefing, null)
+  ;(c.settingsLog.model as SettingsSyncModel).pushLocal()
+  await c.round()
+  await a.round()
+  assert.deepEqual(a.settings.values.briefing, briefing)
+  assert.deepEqual(c.settings.values.briefing, briefing)
+  assert.deepEqual(personalSettingsView({...initialState().settings, briefing_review_time: '21:00'}).briefing,
+    {outlook_enabled: null, review_enabled: null, outlook_time: null, review_time: '21:00', weekdays: null})
+})
+
 test('the desktop persona travels as style and template, keeping its avatar and version', () => {
   const settings = {...initialState().settings, persona: {style: 'warm', preset: 'calm', avatar: {sha256: 'a'.repeat(64), mime: 'image/png' as const}, version: 4}}
   assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
   const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
   assert.deepEqual(next.persona, {avatar: settings.persona.avatar, style: 'plain', version: 5})
   assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
+})
+
+test('a malformed snapshot is refused before anything is restored', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.log.options.snapshotEvery = 1
+  for (const text of ['one', 'two']) {
+    await say(a.conversations, 'chat:main', 'user', text)
+    await a.round()
+  }
+  const seq = hub.snapshot!.snapshotSeq
+  const forger = new FakeIdentity('a', keys)
+  const forged = (text: string): NonNullable<typeof hub.snapshot> => {
+    const ad = `${hub.space}|a|${keys.epoch}|snapshot-${seq}|1`
+    const unsigned = {v: 1 as const, space: hub.space, snapshotSeq: seq, from: 'a', epoch: keys.epoch, parts: [forger.seal(keys.epoch, ad, text)]}
+    return {...unsigned, sig: forger.signSnapshot(unsigned)}
+  }
+  const state = a.log.model.snapshot()
+  for (const text of [
+    '{not json',
+    JSON.stringify({v: 1, log: 'conversations', seq, applied: ['a'], state}),
+    JSON.stringify({v: 1, log: 'conversations', seq, applied: {a: 'two'}, state}),
+  ]) {
+    hub.snapshot = forged(text)
+    const c = device(hub, settingsHub, keys, 'c')
+    await assert.rejects(c.log.sync(hub.as('c')), {reason: 'bad_snapshot'})
+    assert.deepEqual(texts(c), [])
+    assert.equal(c.log.cursor, 0)
+  }
 })
 
 test('cursor_expired answered with a snapshot not past the cursor is a reset, not a loop or a rollback', async () => {
@@ -383,7 +428,7 @@ test('a record from a sender the chain does not know yet stops the pull and is r
   const {hub, settingsHub, keys, a} = pair()
   class Gated extends FakeIdentity {
     known = new Set(['a', 'b'])
-    override verify(entry: Parameters<FakeIdentity['verify']>[0]): boolean { return this.known.has(entry.from) && super.verify(entry) }
+    override knows(device: string): boolean { return this.known.has(device) }
   }
   const identity = new Gated('b', keys)
   const b = device(hub, settingsHub, keys, 'b')
@@ -402,4 +447,19 @@ test('a record from a sender the chain does not know yet stops the pull and is r
   identity.known.add('c')
   await b.log.sync(hub.as('b'))
   assert.deepEqual(texts(b), ['user:from a', 'user:from c'])
+})
+
+test('a known sender\'s record with a bad or missing signature is passed over for good', async () => {
+  const {hub, a, b} = pair()
+  await say(a.conversations, 'chat:main', 'user', 'forged')
+  await a.round()
+  hub.entries.at(-1)!.entry.sig = 'a:forged'
+  await say(a.conversations, 'chat:main', 'user', 'no sig')
+  await a.round()
+  ;(hub.entries.at(-1)!.entry as {sig: unknown}).sig = 42
+  await say(a.conversations, 'chat:main', 'user', 'good')
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(b), ['user:good'])
+  assert.equal(b.log.cursor, hub.lastSeq)
 })

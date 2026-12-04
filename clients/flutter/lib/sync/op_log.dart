@@ -251,13 +251,15 @@ class OpLog {
         from is! String ||
         id is! String ||
         epoch is! int ||
-        entry['body'] is! String) {
+        entry['body'] is! String ||
+        entry['sig'] is! String) {
       return const [];
     }
-    // A sender this device's chain does not know yet (it just joined) or a
-    // signature that fails: stop here and read it again once the chain is
-    // refreshed, rather than skipping it for good.
-    if (!_identity.verify(entry)) throw const OpLogStop('unverified');
+    // A sender this device's chain does not know yet (it just joined): stop
+    // here and read it again once the chain is refreshed. A known sender's
+    // bad signature never gets better, so it is passed over.
+    if (!_identity.knows(from)) throw const OpLogStop('unverified');
+    if (!_identity.verify(entry)) return const [];
     final own = from == _identity.device;
     if (own) {
       final t = int.tryParse(_recordId.firstMatch(id)?.group(1) ?? '');
@@ -489,15 +491,19 @@ class OpLog {
             snapshot['snapshotSeq'] as int <= past)) {
       throw const OpLogStop('hub_reset');
     }
+    final parts = snapshot['parts'];
+    final epoch = snapshot['epoch'];
+    if (parts is! List || epoch is! int || parts.any((p) => p is! String)) {
+      throw const OpLogStop('bad_snapshot');
+    }
     final text = StringBuffer();
-    final parts = (snapshot['parts'] as List).cast<String>();
     for (var k = 0; k < parts.length; k++) {
       final String? plain;
       try {
         plain = _identity.open(
-          snapshot['epoch'] as int,
+          epoch,
           _snapshotAd(snapshot, k + 1),
-          parts[k],
+          parts[k] as String,
         );
       } on MissingKey {
         throw const OpLogStop('missing_key');
@@ -505,17 +511,28 @@ class OpLog {
       if (plain == null) throw const OpLogStop('bad_snapshot');
       text.write(plain);
     }
-    final value = jsonDecode(text.toString());
+    Object? value;
+    try {
+      value = jsonDecode(text.toString());
+    } on FormatException {
+      throw const OpLogStop('bad_snapshot');
+    }
     if (value is! Map ||
         value['v'] is! int ||
+        value['seq'] is! int ||
         value['seq'] != snapshot['snapshotSeq'] ||
         value['state'] is! Map) {
       throw const OpLogStop('bad_snapshot');
     }
     if ((value['v'] as int) > options.version) throw const OpLogStop('newer');
-    if (value['log'] != name) throw const OpLogStop('bad_snapshot');
+    final rawApplied = value['applied'];
+    if (value['log'] != name ||
+        rawApplied is! Map ||
+        rawApplied.values.any((n) => n is! int)) {
+      throw const OpLogStop('bad_snapshot');
+    }
+    final applied = Map<String, dynamic>.from(rawApplied);
     await model.restore(Map<String, dynamic>.from(value['state'] as Map));
-    final applied = Map<String, dynamic>.from(value['applied'] as Map);
     // Own ops the snapshot already holds are confirmed.
     final mine = (applied[_identity.device] as int?) ?? 0;
     _pending.removeWhere((op) => ((op as Map)['n'] as int) <= mine);

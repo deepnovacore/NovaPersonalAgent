@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, readdir, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
+import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
+import type {SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
@@ -162,6 +164,40 @@ test('a settings value this desktop cannot hold stays out, and the rest applies'
     assert.equal(view.assistant_name, 'Mo')
     assert.equal(view.user_name, 'Yu')
     await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('after a recover gives this desktop a new device id, its device entry is written under the new id', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const keys = new Keyring()
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let device = 'old'
+    const link = (): SpaceLogsLink => ({hubSpace: 'space-1', device, identity: new FakeIdentity(device, keys), isOwner: true, log: log => hubs[log as keyof typeof hubs].as(device)})
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link, self: {name: 'mac', model: 'Mac'}})
+    await logs.round()
+    device = 'new'
+    await logs.round()
+    assert.equal(logs.lastError, null)
+    assert.deepEqual(Object.keys((logs.settings as SettingsSyncModel).deviceNames).sort(), ['new', 'old'])
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('unbinding with the Space directory removes the log files and markers too', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const files = ['sync-owner.json', 'conversation-sync.json', 'settings-sync.json', 'settings-push', OWNER_PREFERENCE_FILE]
+    for (const file of files) await writeFile(join(root, file), '{}')
+    await writeFile(join(root, 'keep.json'), '{}')
+    SpaceSync.unbind('desktop', new FileBindingStore(join(root, 'bindings')), root)
+    assert.deepEqual((await readdir(root)).filter(f => f !== 'bindings'), ['keep.json'])
   } finally {
     await rm(root, {recursive: true, force: true})
   }

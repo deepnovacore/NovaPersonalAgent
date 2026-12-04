@@ -243,9 +243,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
-  /// Forgets the binding (sync turned off, or this device removed).
-  /// Forgets the binding; with [directory], also the owner decision, so the
-  /// Space is plain local again for the headless engine.
+  /// Forgets the binding (sync turned off, or this device removed); with
+  /// [directory], also the owner decision and the Space's log files
+  /// (space_logs.dart), so the Space is plain local again for the headless
+  /// engine and a later join starts clean.
   static Future<void> unbind(
     String localSpace,
     BindingStore store, {
@@ -253,8 +254,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   }) async {
     await store.write(_key(localSpace), null);
     await SpacePush.forget(localSpace, store);
-    if (directory != null) {
-      final file = File('${directory.path}/sync-owner.json');
+    if (directory == null) return;
+    for (final name in [
+      'sync-owner.json',
+      'conversation-sync.json',
+      'settings-sync.json',
+      'settings-push',
+    ]) {
+      final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
     }
   }

@@ -2,7 +2,7 @@ const rejected = () => new Error('space action rejected')
 
 // The settings page's Devices view (13 §6, board C). Only the actions the page uses pass, each with exactly its own
 // fields; the memory worker owns the Space and answers every failure as {error: code}.
-const BARE = new Set(['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave'])
+const BARE = new Set(['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave', 'recovery_saved'])
 const TEXT = {admit: ['device', 200], remove: ['device', 200], join: ['invitation', 4096], owner: ['preference', 200]}
 
 export function createSpaceActions({request}) {
@@ -24,8 +24,8 @@ export function createSpaceActions({request}) {
       if (keys !== 'action,hubUrl' || typeof input.hubUrl !== 'string' || input.hubUrl.length > 2048) throw rejected()
       let url
       try { url = new URL(input.hubUrl.trim()) } catch { throw rejected() }
-      // A self-hosted hub may be plain http on a home network; credentials never ride in the address.
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) throw rejected()
+      // A self-hosted hub may be plain http on a home network; credentials (or a token in the query) never ride in the address.
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw rejected()
       return request({action, hubUrl: url.href.replace(/\/$/u, '')})
     }
     throw rejected()

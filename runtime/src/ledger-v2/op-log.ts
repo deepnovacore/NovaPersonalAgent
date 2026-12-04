@@ -62,6 +62,7 @@ const snapshotAd = (s: {space: string, from: string, epoch: number, snapshotSeq:
   `${s.space}|${s.from}|${s.epoch}|snapshot-${s.snapshotSeq}|${k}`
 const recordId = /^r-([1-9][0-9]*)$/u
 const utf8Length = (text: string): number => Buffer.byteLength(text, 'utf8')
+const isObject = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Cuts `text` on code point boundaries into pieces each accepted by `fits`. */
 export function cutText(text: string, fits: (piece: string) => boolean): string[] {
@@ -170,10 +171,11 @@ export class OpLog {
 
   #expand(entry: HubEntry, applied: Record<string, number>, readBack: Set<number>): LoggedOp[] {
     if (entry.space !== this.space || typeof entry.from !== 'string' || typeof entry.id !== 'string' ||
-      !Number.isInteger(entry.epoch) || typeof entry.body !== 'string') return []
-    // A sender this device's chain does not know yet (it just joined) or a signature that fails: stop here and read
-    // it again once the chain is refreshed, rather than skipping it for good.
-    if (!this.#identity.verify(entry)) throw new OpLogStop('unverified')
+      !Number.isInteger(entry.epoch) || typeof entry.body !== 'string' || typeof entry.sig !== 'string') return []
+    // A sender this device's chain does not know yet (it just joined): stop here and read it again once the chain is
+    // refreshed. A known sender's bad signature never gets better, so it is passed over.
+    if (!this.#identity.knows(entry.from)) throw new OpLogStop('unverified')
+    if (!this.#identity.verify(entry)) return []
     const own = entry.from === this.#identity.device
     if (own) {
       const t = Number(recordId.exec(entry.id)?.[1] ?? NaN)
@@ -314,6 +316,9 @@ export class OpLog {
     const snapshot: HubSnapshot | null = await hub.getSnapshot()
     if (!snapshot || snapshot.space !== this.space || !this.#identity.verifySnapshot(snapshot)) throw new OpLogStop('bad_snapshot')
     if (past !== undefined && snapshot.snapshotSeq <= past) throw new OpLogStop('hub_reset')
+    if (!Array.isArray(snapshot.parts) || !snapshot.parts.every(p => typeof p === 'string') || !Number.isInteger(snapshot.epoch)) {
+      throw new OpLogStop('bad_snapshot')
+    }
     let text = ''
     for (let k = 0; k < snapshot.parts.length; k++) {
       let plain: string | null
@@ -326,13 +331,16 @@ export class OpLog {
       if (plain === null) throw new OpLogStop('bad_snapshot')
       text += plain
     }
-    const value = JSON.parse(text) as Obj
-    if (typeof value !== 'object' || value === null || !Number.isInteger(value.v) || value.seq !== snapshot.snapshotSeq ||
-      typeof value.state !== 'object' || value.state === null) throw new OpLogStop('bad_snapshot')
+    let value: Obj
+    try { value = JSON.parse(text) as Obj } catch { throw new OpLogStop('bad_snapshot') }
+    if (!isObject(value) || !Number.isInteger(value.v) || !Number.isInteger(value.seq) || value.seq !== snapshot.snapshotSeq ||
+      !isObject(value.state)) throw new OpLogStop('bad_snapshot')
     if (value.v > (this.options.version ?? 1)) throw new OpLogStop('newer')
-    if (value.log !== this.name) throw new OpLogStop('bad_snapshot')
-    await this.model.restore(value.state as Obj)
+    if (value.log !== this.name || !isObject(value.applied) || !Object.values(value.applied).every(n => Number.isInteger(n))) {
+      throw new OpLogStop('bad_snapshot')
+    }
     const applied = {...(value.applied as Record<string, number>)}
+    await this.model.restore(value.state as Obj)
     const mine = applied[this.#identity.device] ?? 0
     this.f.pending = this.f.pending.filter(op => op.n > mine)
     this.f.outbox = this.f.outbox.filter(r => !r.ops.every(op => op.n <= mine))

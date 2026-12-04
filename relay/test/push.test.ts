@@ -131,6 +131,48 @@ test('a gateway 5xx is retried once; quota exhaustion is not', async () => {
   } finally {f.push.close();}
 });
 
+test('a throwing membership lookup is retried once, never an unhandled rejection', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {unhandled.push(reason);};
+  process.on('unhandledRejection', onUnhandled);
+  let lookups = 0;
+  const calls: string[] = [];
+  const push = new PushWake(':memory:', () => {if (++lookups === 1) throw new Error('database is locked');return true;}, {
+    gatewayUrl: 'https://push.example.invalid/', grantKey, intervalMs: 1,
+    fetch: async (_url, init) => {calls.push(JSON.parse(String(init!.body)).handle as string);return Response.json({status: 'accepted'});},
+  });
+  try {
+    push.register(principal('b'), target('B'));
+    push.logAppended(principal('a'));
+    await push.settled();
+    assert.deepEqual(calls, []);
+    await pause(5);
+    await push.settled();
+    assert.deepEqual(calls, [target('B').handle]);
+    await pause(5);
+    assert.deepEqual(unhandled, []);
+  } finally {push.close();process.off('unhandledRejection', onUnhandled);}
+});
+
+test('a 401, 429 or 5xx response body is released, not left unread', async () => {
+  let cancelled = 0;
+  const body = () => new ReadableStream({cancel() {cancelled++;}});
+  const replies = [new Response(body(), {status: 503}), new Response(body(), {status: 429}), new Response(body(), {status: 401})];
+  const f = fixture(() => replies.shift()!, 1);
+  try {
+    f.push.register(principal('b'), target('B'));
+    // 503 now, 429 on the one retry at the window's end, then 401 on the next write.
+    f.push.logAppended(principal('a'));
+    assert.equal((await f.sent()).length, 1);
+    await pause(5);
+    assert.equal((await f.sent()).length, 1);
+    await pause(5);
+    f.push.logAppended(principal('a'));
+    assert.equal((await f.sent()).length, 1);
+    assert.equal(cancelled, 3);
+  } finally {f.push.close();}
+});
+
 test('prune drops the targets of devices no longer in the chain', async () => {
   const f = fixture(undefined, 1);
   try {

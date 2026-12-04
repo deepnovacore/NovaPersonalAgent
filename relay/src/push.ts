@@ -124,7 +124,8 @@ export class PushWake {
 
   /** A wake that could not be delivered (network, gateway 5xx or 429) is tried once more at the window's end. */
   private send(space: string, device: string, retry: boolean): void {
-    const work = this.wake(space, device).then(delivered => {
+    // A throw (database or membership lookup) counts as undelivered: it must never become an unhandled rejection.
+    const work = this.wake(space, device).catch(() => false).then(delivered => {
       const window = this.windows.get(`${space}\0${device}`);
       if (!delivered && !retry && window && !window.pending) {window.pending = true;window.retry = true;}
     });
@@ -151,8 +152,13 @@ export class PushWake {
       });
     } catch {return false;}
     // An expired or revoked handle, or a dead token: the device registers again when it next opens.
-    if (response.status === 401) {this.forget(space, device, handle);return true;}
-    if (response.status === 429 || response.status >= 500) return false;
+    if (response.status === 401 || response.status === 429 || response.status >= 500) {
+      // An unread body would hold its connection until garbage collection.
+      await response.body?.cancel().catch(() => {});
+      if (response.status !== 401) return false;
+      this.forget(space, device, handle);
+      return true;
+    }
     try {
       const status = ((await response.json()) as {status?: unknown}).status;
       if (status === 'invalid_token') this.forget(space, device, handle);

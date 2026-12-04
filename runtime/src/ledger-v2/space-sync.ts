@@ -179,8 +179,12 @@ export class SpaceSync implements LedgerSyncSetup {
   /** Forgets the binding (sync turned off, or this device removed). */
   static unbind(localSpace: string, store: BindingStore, directory?: string): void {
     store.write(bindingKey(localSpace), null)
-    // With `directory`, also the owner decision, so the Space is plain local again.
-    if (directory !== undefined) rmSync(join(directory, OWNER_FILE), {force: true})
+    // With `directory`, also the owner decision and the Space's log files (personal-agent/space-logs.ts), so the Space
+    // is plain local again and a later join starts clean.
+    if (directory === undefined) return
+    for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json']) {
+      rmSync(join(directory, file), {force: true})
+    }
   }
 
   // ---- LedgerSyncSetup ----
