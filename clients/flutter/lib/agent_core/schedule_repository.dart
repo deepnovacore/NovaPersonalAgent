@@ -384,6 +384,37 @@ class ScheduleRepository extends ChangeNotifier {
         reason: reason,
       );
 
+  /// The latest slot nobody ran here, and who was to run it then (board
+  /// B ④ shows it; the executor may change later).
+  static void _noteMissed(Map item, String slot) {
+    item['missed_at'] = slot;
+    item['missed_executor'] =
+        (item['space'] as Map?)?['executor'] as String? ?? 'auto';
+  }
+
+  /// This phone claimed [runId]'s slot in place of the owner (T7): "补做".
+  Future<void> markTookOver(String runId) => _write((data) async {
+    final run = (data['runs'] as List)
+        .where((r) => r['run_id'] == runId)
+        .firstOrNull;
+    if (run != null) run['took_over'] = true;
+  });
+
+  /// Which device of the Space runs it: `auto` or a member id (15 §3.6). It
+  /// goes out with the definition; the phone keeps it in `space`.
+  Future<void> setExecutor(String id, int revision, String executor) =>
+      _write((data) async {
+        if (!RegExp(r'^(auto|[A-Za-z0-9_-]{1,256})$').hasMatch(executor)) {
+          throw ArgumentError('invalid_executor');
+        }
+        final item = _owned(data, id, revision);
+        item['space'] = {
+          ...?(item['space'] as Map?)?.cast<String, dynamic>(),
+          'executor': executor,
+        };
+        item['revision'] = (item['revision'] as int) + 1;
+      });
+
   Future<void> setEnabled(String id, int revision, bool enabled) =>
       _write((data) async {
         final item = _owned(data, id, revision);
@@ -418,6 +449,7 @@ class ScheduleRepository extends ChangeNotifier {
       item['cursor'] = instant.toIso8601String();
       item['next_slot'] = await clock.next(rule, instant);
       item['missed_count'] = (item['missed_count'] as int) + due.missed;
+      if (due.lastMissed != null) _noteMissed(item, due.lastMissed!);
       item['dst_gap_count'] = (item['dst_gap_count'] as int) + due.gaps.length;
       if (due.latest == null) continue;
       // Epoch is intentionally absent: a relationship change is not a new slot.
@@ -432,6 +464,7 @@ class ScheduleRepository extends ChangeNotifier {
             r['schedule_id'] == item['id'] && !_settled.contains(r['status']),
       )) {
         item['missed_count'] = (item['missed_count'] as int) + 1;
+        _noteMissed(item, due.latest!['scheduled_at'] as String);
         continue;
       }
       final run = {

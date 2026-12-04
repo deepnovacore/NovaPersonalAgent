@@ -1,18 +1,20 @@
 import 'package:flutter/cupertino.dart'
     show
+        CupertinoPageRoute,
         CupertinoButton,
         CupertinoDatePicker,
         CupertinoDatePickerMode,
         CupertinoSlidingSegmentedControl,
-        CupertinoSwitch,
         showCupertinoModalPopup;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/schedule_tools.dart' show scheduleDefaultAcceptance;
 import '../agent_core/scheduled_agent_runner.dart';
+import '../permissions/system_permissions.dart';
+import '../sync/schedule_view.dart';
 import 'components.dart';
-import 'scheduled_tasks_page.dart' show scheduleRuleText;
+import 'schedule_detail_page.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
@@ -64,8 +66,18 @@ class LocalSchedulesPage extends StatefulWidget {
     this.embedded = false,
     this.onAsk,
     this.language = 'zh',
+    this.space,
+    this.spaceChanges,
+    this.permissions,
   });
   final ScheduledAgentRunner runner;
+
+  /// Who else is in the Space, for who ran what (board B ④); none: alone.
+  final ScheduleSpaceView Function()? space;
+  final Listenable? spaceChanges;
+
+  /// For the "turn on notifications" banner.
+  final PermissionCoordinator? permissions;
   final bool embedded;
   final ValueChanged<String>? onAsk;
   final String language;
@@ -155,34 +167,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
           );
   }
 
-  Future<void> _delete(Map<String, dynamic> item) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(t('删除“${item['title']}”？', 'Delete “${item['title']}”?')),
-        content: Text(
-          t(
-            '这条规则和它的运行记录、结果都会从这台手机删除，无法恢复。',
-            'This rule, its runs and their results are deleted from this phone. This can’t be undone.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('删除', 'Delete')),
-          ),
-        ],
-      ),
-    );
-    if (accepted == true) {
-      await widget.runner.deleteSchedule(item['id'], item['revision']);
-    }
-  }
-
   String _runStatus(Object? status) => switch (status) {
     'completed' => t('已执行完毕，请核对结果', 'Done — please check the result'),
     'claimed' => t('等待执行', 'Queued'),
@@ -200,20 +184,77 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     _ => t('已绑定任务', 'Task linked'),
   };
 
-  NovaTone _runTone(Object? status) => switch (status) {
-    'completed' => NovaTone.success,
-    'running' || 'claimed' => NovaTone.active,
-    'waiting_approval' || 'deferred' || 'outcome_unknown' => NovaTone.warning,
-    'failed' => NovaTone.danger,
-    _ => NovaTone.neutral,
-  };
+  ScheduleSpaceView get _space =>
+      widget.space?.call() ?? ScheduleSpaceView.alone;
+
+  bool get notificationsOff =>
+      switch (widget.permissions?.status(SystemPermission.notifications)) {
+        PermissionStatus.notDetermined || PermissionStatus.denied => true,
+        _ => false,
+      };
+
+  Future<void> _enableNotifications() async {
+    final permissions = widget.permissions;
+    if (permissions == null) return;
+    if (permissions.status(SystemPermission.notifications) ==
+        PermissionStatus.notDetermined) {
+      await permissions.request(SystemPermission.notifications);
+    } else {
+      await openAppSystemSettings();
+    }
+  }
+
+  /// The next time, and a line only when the latest run went wrong.
+  Widget _itemSubtitle(
+    Map<String, dynamic> item,
+    List<Map<String, dynamic>> runs,
+    ScheduleSpaceView space,
+    DateTime now,
+  ) {
+    final problem = scheduleProblem(item, runs, space);
+    final next = Text(scheduleNext(item, now, widget.language));
+    if (problem == null) return next;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        next,
+        Text(
+          scheduleProblemText(item, problem, space, now, widget.language),
+          key: ValueKey('schedule.problem:${item['id']}'),
+          style: TextStyle(color: Nova.red),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _open(Map<String, dynamic> item) =>
+      Navigator.of(context).push<void>(
+        CupertinoPageRoute(
+          builder: (_) => ScheduleDetailPage(
+            runner: widget.runner,
+            id: item['id'],
+            space: () => _space,
+            changes: widget.spaceChanges,
+            permissionLabel: (key) =>
+                _permission(_permissionLabels, key, widget.language),
+            onEdit: _edit,
+            onResult: _result,
+            language: widget.language,
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.runner,
+    listenable: Listenable.merge([
+      widget.runner,
+      ?widget.spaceChanges,
+      ?widget.permissions,
+    ]),
     builder: (context, _) {
       final items = widget.runner.repository.items;
-      final runs = widget.runner.repository.runs.reversed.toList();
+      final runs = widget.runner.repository.runs;
+      final space = _space, now = DateTime.now();
       final approval = widget.runner.pendingApproval;
       final ask = widget.onAsk;
       final examples = ask == null
@@ -286,121 +327,51 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               t('还没有定时的事。', 'Nothing scheduled yet.'),
               icon: LucideIcons.clock,
             )
-          else if (items.isNotEmpty)
+          else if (items.isNotEmpty) ...[
+            // Board B ④: only while notifications are off.
+            if (notificationsOff)
+              NovaSection(
+                key: const ValueKey('schedule.notifications'),
+                surface: Nova.sheetCell,
+                children: [
+                  NovaTile(
+                    surface: Nova.sheetCell,
+                    title: t(
+                      '打开通知，到点才能提醒你',
+                      'Turn on notifications to be reminded',
+                    ),
+                    trailing: TextButton(
+                      onPressed: _enableNotifications,
+                      child: Text(t('打开', 'Turn on')),
+                    ),
+                  ),
+                ],
+              ),
             NovaSection(
-              header: t('规则', 'Rules'),
               surface: Nova.sheetCell,
+              footer: space.shared
+                  ? null
+                  : t(
+                      '到点准时提醒你，点开就开始做。',
+                      'Reminds you on time; open it to start.',
+                    ),
               children: [
                 for (final item in items)
                   NovaTile(
+                    key: ValueKey('schedule.item:${item['id']}'),
                     surface: Nova.sheetCell,
-                    title: item['title'],
-                    subtitle: Text(
-                      [
-                        [
-                          scheduleRuleText(
-                            Map<String, dynamic>.from(item['rule']),
-                            widget.language,
-                          ),
-                          _permission(
-                            _permissionLabels,
-                            item['permission'] ?? 'read_only',
-                            widget.language,
-                          ),
-                          if ((item['missed_count'] ?? 0) > 0)
-                            t(
-                              '错过 ${item['missed_count']} 次',
-                              'Missed ${item['missed_count']}×',
-                            ),
-                        ].join(' · '),
-                        if (item['permission_migrated'] == true)
-                          t(
-                            '升级后已按更谨慎的权限处理，可点铅笔修改',
-                            'Updated to a more careful permission; tap the pencil to change it',
-                          ),
-                      ].join('\n'),
+                    title: '${item['title']}',
+                    subtitle: _itemSubtitle(item, runs, space, now),
+                    trailing: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: Nova.tertiary,
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: t(
-                            '编辑 ${item['title']}',
-                            'Edit ${item['title']}',
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () => _run(() => _edit(item)),
-                          icon: const Icon(LucideIcons.pencil, size: 18),
-                        ),
-                        IconButton(
-                          tooltip: t(
-                            '删除 ${item['title']}',
-                            'Delete ${item['title']}',
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () => _run(() => _delete(item)),
-                          icon: const Icon(LucideIcons.trash2, size: 18),
-                        ),
-                        CupertinoSwitch(
-                          value: item['enabled'] == true,
-                          activeTrackColor: Nova.accent,
-                          onChanged: busy
-                              ? null
-                              : (v) => _run(
-                                  () => widget.runner.repository.setEnabled(
-                                    item['id'],
-                                    item['revision'],
-                                    v,
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
+                    onTap: () => _open(item),
                   ),
               ],
             ),
-          if (runs.isNotEmpty)
-            NovaSection(
-              header: t('运行记录', 'Runs'),
-              surface: Nova.sheetCell,
-              children: [
-                for (final run in runs)
-                  NovaTile(
-                    surface: Nova.sheetCell,
-                    title: run['definition']['title'],
-                    subtitle: Text(
-                      relativeTime(
-                        '${run['slot']['scheduled_at']}',
-                        widget.language,
-                      ),
-                    ),
-                    onTap: () => _run(() => _result(run)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        NovaStatusChip(
-                          _runStatus(run['status']),
-                          tone: _runTone(run['status']),
-                        ),
-                        if (!['completed', 'cancelled'].contains(run['status']))
-                          TextButton(
-                            onPressed: busy
-                                ? null
-                                : () => _run(
-                                    () => widget.runner.cancel(
-                                      run['run_id'],
-                                      run['control_revision'],
-                                    ),
-                                  ),
-                            child: Text(t('取消', 'Cancel')),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+          ],
           if (items.isNotEmpty) ?examples,
           Center(
             child: TextButton(
@@ -425,7 +396,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       // The Tasks tab supplies the page chrome; keep the list.
       return widget.embedded
           ? list
-          : NovaPage(title: t('手机定时任务', 'Phone schedules'), body: list);
+          : NovaPage(title: t('定时任务', 'Scheduled tasks'), body: list);
     },
   );
 }

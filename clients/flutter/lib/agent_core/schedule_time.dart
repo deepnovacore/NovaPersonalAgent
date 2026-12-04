@@ -141,13 +141,21 @@ class ScheduleClock {
     return null;
   }
 
-  Future<({Map<String, dynamic>? latest, int missed, List<String> gaps})> due(
-    Map<String, dynamic> rule,
-    DateTime after,
-    DateTime now,
-  ) async {
+  /// [lastMissed]: the latest slot passed over as too late, for the list
+  /// (board B ④ shows a missed run).
+  Future<
+    ({
+      Map<String, dynamic>? latest,
+      int missed,
+      List<String> gaps,
+      String? lastMissed,
+    })
+  >
+  due(Map<String, dynamic> rule, DateTime after, DateTime now) async {
     await validate(rule);
-    if (!now.isAfter(after)) return (latest: null, missed: 0, gaps: <String>[]);
+    if (!now.isAfter(after)) {
+      return (latest: null, missed: 0, gaps: <String>[], lastMissed: null);
+    }
     final first = rule['kind'] == 'once'
         ? rule['date'] as String
         : await localDay(rule['timezone'], after);
@@ -156,6 +164,7 @@ class ScheduleClock {
         : await localDay(rule['timezone'], now);
     Map<String, dynamic>? latest;
     var missed = 0;
+    String? lastMissed;
     final gaps = <String>[];
     for (var day = first; day.compareTo(last) <= 0; day = _addDay(day, 1)) {
       if (!_matches(rule, day)) continue;
@@ -172,11 +181,12 @@ class ScheduleClock {
       if (!instant.isAfter(after) || instant.isAfter(now)) continue;
       if (instant.isBefore(now.subtract(const Duration(hours: 2)))) {
         missed++;
+        lastMissed = instant.toUtc().toIso8601String();
         continue;
       }
       if (latest != null) missed++;
       latest = _slot(rule, day, instant);
     }
-    return (latest: latest, missed: missed, gaps: gaps);
+    return (latest: latest, missed: missed, gaps: gaps, lastMissed: lastMissed);
   }
 }

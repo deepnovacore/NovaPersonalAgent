@@ -18,6 +18,7 @@ import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
 import '../sync/space_schedules.dart';
 import '../sync/schedule_reminders.dart';
+import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import '../sync/work_log.dart' show WorkModel, scheduleKey;
 import 'dart:convert';
 import 'dart:io';
@@ -1803,9 +1804,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _remindersWork?.$2();
       _remindersWork = work == null
           ? null
-          : (work, work.subscribe(() => _reminders?.refresh()));
+          : (
+              work,
+              work.subscribe(() {
+                _reminders?.refresh();
+                _scheduleSpaceTick.value++;
+              }),
+            );
     }
     _reminders?.refresh();
+    _scheduleSpaceTick.value++;
+  }
+
+  /// Board B ④: who else is in the Space, for the schedule pages.
+  final _scheduleSpaceTick = ValueNotifier<int>(0);
+
+  /// Members, names and the owner come from the Space link, results from the
+  /// work log.
+  Listenable get _scheduleSpaceChanges =>
+      Listenable.merge([_scheduleSpaceTick, lifeHost, ?lifeHost.sync]);
+  ScheduleSpaceView _scheduleSpace() {
+    final logs = _spaceLogs, sync = logs?.sync;
+    if (logs == null || sync == null) return ScheduleSpaceView.alone;
+    return ScheduleSpaceView(
+      self: sync.device,
+      members: sync.chain.members.keys.toSet(),
+      names: sync.deviceNames,
+      owner: sync.schedulePresence?.owner,
+      work: logs.work,
+    );
   }
 
   ReminderSpace _reminderSpace() {
@@ -3201,6 +3228,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     _reminders?.dispose();
     _remindersWork?.$2();
+    _scheduleSpaceTick.dispose();
     if (_remindersPrefs) {
       NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
     }
@@ -3954,6 +3982,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    scheduleSpace: _scheduleSpace,
+                                    scheduleSpaceChanges: _scheduleSpaceChanges,
+                                    permissions: _permissions,
                                     workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
                                     onCreateArtifact: (draft) =>

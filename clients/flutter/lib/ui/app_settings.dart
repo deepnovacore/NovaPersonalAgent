@@ -143,6 +143,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
               builder: (_) => LocalSchedulesPage(
                 runner: runner,
                 language: language,
+                space: _scheduleSpace,
+                spaceChanges: _scheduleSpaceChanges,
+                permissions: _permissions,
                 // Back to the home, with the example waiting in a new chat's
                 // composer; the same hand-off as the Tasks tab.
                 onAsk: (text) {

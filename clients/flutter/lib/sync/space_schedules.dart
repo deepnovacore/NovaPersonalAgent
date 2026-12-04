@@ -489,6 +489,14 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
     );
     switch (decision) {
       case PlanDecision.claim:
+        // Remembered before the claim goes out, for "补做" (board B ④): not
+        // pinned here (a pin to a device gone from the Space counts as
+        // `auto`, as the planner reads it) and not the owner.
+        final pinned =
+            executor is String && executor != 'auto' && list.contains(executor);
+        if (!pinned && p.owner != self) {
+          await repository.markTookOver(run['run_id'] as String);
+        }
         work.write({
           'type': 'schedule.claim',
           'schedule': schedule,

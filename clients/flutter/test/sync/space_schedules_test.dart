@@ -145,10 +145,19 @@ void main() {
         'context': {'life': false, 'web': true},
       });
       await f.space.sync();
-      expect((await f.work.changes()).single['def']['context'], {
+      final web = await f.work.changes();
+      expect(web.single['def']['context'], {
         ...desktopDef()['context'] as Map,
         'search': true,
       });
+      await f.work.apply([
+        for (final op in web) (op: op, from: 'iphone', own: true),
+      ]);
+      // "在哪台做" (board B ④) goes out as the executor.
+      final latest = f.repository.items.single;
+      await f.repository.setExecutor('s1', latest['revision'] as int, 'iphone');
+      await f.space.sync();
+      expect((await f.work.changes()).last['def']['executor'], 'iphone');
     });
   });
 
@@ -263,6 +272,8 @@ void main() {
       f.now = slot.millisecondsSinceEpoch + 31 * min;
       expect(await f.space.gate(run, foreground: true), 'wait');
       expect((await f.work.changes()).single['type'], 'schedule.claim');
+      // Remembered as a takeover: "补做" in the detail.
+      expect(f.repository.run(run['run_id'])['took_over'], isTrue);
       // Paused in the log (the local copy not updated yet): not claimed.
       final next = {
         ...run,
