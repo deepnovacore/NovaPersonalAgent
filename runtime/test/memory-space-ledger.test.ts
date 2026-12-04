@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {DatabaseSync} from 'node:sqlite'
+import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import {MemoryLedgerStore, type LedgerDatabase} from '../src/memory-ledger/store.js'
 import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
@@ -157,6 +158,27 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
     assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000, at)
     assert.equal(kind, 'desktop')
   }
+  // 12 §7: once B's live channel is up, A's next write reaches B through its "new entry" hint, well before B's
+  // minute timer.
+  for (let i = 0; (await b.store.space({action: 'status'})).live !== true; i++) {
+    assert.ok(i < 50, 'live channel never connected')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  remember(a.store, 3, 'Drinks green tea')
+  const deadline = Date.now() + 10_000
+  while (!textsOf(b.db()).includes('Drinks green tea')) {
+    assert.ok(Date.now() < deadline, 'B never heard of the new entry')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  // 12 §7.1: a sealed call round trip between the two, once A's channel is up too.
+  for (let i = 0; (await a.store.space({action: 'status'})).live !== true; i++) {
+    assert.ok(i < 50, 'live channel never connected')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  const deviceB = (await b.store.space({action: 'status'})).device as string
+  assert.deepEqual(await a.store.callDevice(deviceB, 'ping', null), {})
+  await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
+  await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
 })
 
 test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {

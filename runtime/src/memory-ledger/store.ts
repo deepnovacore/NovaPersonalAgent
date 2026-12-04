@@ -8,7 +8,8 @@ import {initializeMemory, memoryOperation, type MemoryOperation} from '../memory
 import {initializeSourceState,assertSourceStateSchema} from '../memory-substrate/source-state.js'
 import {DesktopSpace} from '../memory-substrate/desktop-space.js'
 import {mirrorPurge} from '../memory-substrate/space-mirror.js'
-import type {JsonRecord} from '../ledger-v2/sync-crypto.js'
+import type {JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
+import {DeviceCallError} from '../ledger-v2/device-calls.js'
 
 import { z } from 'zod'
 
@@ -405,6 +406,12 @@ export class MemoryLedgerStore {
   async space(input: unknown): Promise<JsonRecord> {
     if (this.#space === undefined || this.#database === undefined) return {error: 'space_unavailable'}
     return await this.#space.action(input)
+  }
+
+  /** Calls `method` on another online device of the Space (12 §7.1); rejects with a DeviceCallError. */
+  callDevice(to: string, method: string, params: JsonValue, timeoutMs?: number): Promise<JsonValue> {
+    if (this.#space === undefined) return Promise.reject(new DeviceCallError('offline'))
+    return this.#space.callDevice(to, method, params, timeoutMs)
   }
 
   close(): void {

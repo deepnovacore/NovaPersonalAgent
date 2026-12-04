@@ -1,10 +1,12 @@
 import {SeenDevices} from './seen.js';
+import {WebSocketServer, WebSocket} from 'ws';
+import {LiveHub, type LiveOptions, type LivePeer} from './live.js';
 import {createServer, type IncomingMessage, type ServerResponse, type Server} from 'node:http';
 import {createServer as createSecureServer, type ServerOptions as TlsOptions} from 'node:https';
 import type {AddressInfo} from 'node:net';
 import {SpaceLogStore, type SpaceLogOptions} from './space-log.js';
 import {PushWake, type PushWakeOptions} from './push.js';
-import {RelayError, type SpaceLogEntry, type SpaceLogSnapshot} from './protocol.js';
+import {RelayError, type RelayPrincipal, type SpaceLogEntry, type SpaceLogSnapshot} from './protocol.js';
 import {SecurityStore} from './security.js';
 import {canonicalAddress,sourceAddress,trustedAddresses} from './source-address.js';
 
@@ -34,6 +36,8 @@ export interface RelayServerOptions {
   globalBootstrapPerMinute?: number;
   maxRateSources?: number;
   spaceLog?: SpaceLogOptions;
+  /** Live channel limits (12-hub-spec §7). */
+  live?: LiveOptions;
   /** Test/operator clock shared by security and log state. Defaults to Date.now. */
   clock?: () => number;
   /** "New data" wakeups through a push gateway (12-hub-spec §2.7); off when absent. */
@@ -48,7 +52,13 @@ export class RelayServer {
   readonly spaceLog: SpaceLogStore;
   readonly seen: SeenDevices;
   readonly push: PushWake | null;
+  readonly live: LiveHub;
   readonly http: Server;
+  private readonly sockets: WebSocketServer;
+  /** The authorization each live peer connected with, re-checked on every sweep. */
+  private readonly liveAuth = new WeakMap<LivePeer,string>();
+  private readonly liveSweep: ReturnType<typeof setInterval>;
+  private closing = false;
   private readonly rates = new Map<string, RateBucket>();
   private readonly trustedProxies:ReadonlySet<string>;
   private readonly forwardedConnections=new Map<string,number>();
@@ -71,6 +81,9 @@ export class RelayServer {
     this.spaceLog = new SpaceLogStore(options.spaceLogPath,this.security,{...(options.clock===undefined?{}:{now:options.clock}),...options.spaceLog});
     this.seen = new SeenDevices(options.clock ?? Date.now,options.spaceLogPath);
     this.push = options.push ? new PushWake(options.spaceLogPath,(space,device) => this.security.isMember(space,device),options.push) : null;
+    this.live = new LiveHub(options.live,options.clock ?? Date.now);
+    // Pings are answered by hand so they count against the connection's frame budget (12 §7).
+    this.sockets = new WebSocketServer({noServer:true,maxPayload:this.live.maxFrameBytes+1024,perMessageDeflate:false,autoPong:false});
     const listener = (req: IncomingMessage,res: ServerResponse): void => {void this.route(req,res);};
     this.http = options.tls ? createSecureServer(options.tls,listener) : createServer(listener);
     this.http.maxConnections = this.options.maxConnections;
@@ -91,6 +104,25 @@ export class RelayServer {
         if (left) this.ipConnections.set(ip,left); else this.ipConnections.delete(ip);
       });
     });
+    this.http.on('upgrade',(req,socket,head) => {
+      socket.on('error',() => socket.destroy());
+      try {
+        if (this.closing) throw new RelayError('unavailable');
+        // The forwarded-source slot is held until the TCP socket itself closes, on every path.
+        socket.once('close',this.reserveForwardedConnection(req));
+        this.rate(req,false);
+        const url = new URL(req.url ?? '/', 'http://relay.invalid');
+        if (url.search || url.pathname !== '/v1/live') throw new RelayError('invalid_route');
+        const p = this.security.authenticate(req.headers.authorization);
+        this.sockets.handleUpgrade(req,socket,head,ws => {if (this.closing) {ws.terminate();return;}this.connected(p,ws,req);});
+      } catch (error) {
+        const code = this.errorCode(error);
+        socket.once('finish',() => socket.destroy());
+        socket.end(`HTTP/1.1 ${this.errorStatus(code)} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      }
+    });
+    this.liveSweep = setInterval(() => this.sweepLive(),5000);
+    this.liveSweep.unref();
     this.maintenance = setInterval(() => {
       const before = Date.now()-60000;
       for (const [key,value] of this.rates) if (value.start <= before) this.rates.delete(key);
@@ -107,7 +139,9 @@ export class RelayServer {
     return `${this.options.tls ? 'https' : 'http'}://${address.address.includes(':') ? `[${address.address}]` : address.address}:${address.port}`;
   }
   async close(): Promise<void> {
-    clearInterval(this.maintenance);
+    this.closing = true;
+    clearInterval(this.maintenance);clearInterval(this.liveSweep);
+    for (const ws of this.sockets.clients) ws.terminate();
     try {
       await new Promise<void>((resolve,reject) => this.http.close(error => {
         if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error); else resolve();
@@ -177,7 +211,7 @@ export class RelayServer {
         this.rate(req,true);
         const body = await this.body(req);
         if (route === 'POST /v1/chain/spaces') result = this.security.createChainSpace(String(body.record ?? ''),String(req.headers['x-relay-bootstrap-token'] ?? ''));
-        else if (route === 'POST /v1/chain') {result = this.security.appendChain(String(body.record ?? ''));this.push?.prune((result as {space:string}).space);}
+        else if (route === 'POST /v1/chain') {const appended = this.security.appendChain(String(body.record ?? ''));result = appended;this.push?.prune(appended.space);this.sweepLive(appended.space);}
         else if (route === 'POST /v1/chain/requests') result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
         else if (route === 'POST /v1/auth/challenge') result = this.security.beginLogin(String(body.space ?? ''),String(body.device ?? ''));
         else result = this.security.completeLogin(body as unknown as Parameters<SecurityStore['completeLogin']>[0]);
@@ -188,7 +222,10 @@ export class RelayServer {
           case 'GET /v1/chain/seen': result = {devices:this.seen.list(p),now:this.seen.time()};break;
           case 'POST /v1/logs/:log': {
             const appended = this.spaceLog.append(p,log,await this.body(req) as unknown as SpaceLogEntry);result = appended;
-            if (appended.status === 'ok') this.push?.logAppended(p);
+            if (appended.status === 'ok') {
+              this.live.announce(p,log,appended.seq);
+              this.push?.logAppended(p);
+            }
             break;
           }
           case 'GET /v1/logs/:log': {
@@ -230,8 +267,55 @@ export class RelayServer {
     if (code === 'rate_limited') return 429;
     if (['body_too_large','message_too_large'].includes(code)) return 413;
     if (code === 'invalid_route') return 404;
+    if (code === 'unavailable') return 503;
     if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small','snapshot_stale','chain_conflict','space_exists','device_exists','chain_capacity','last_member'].includes(code)) return 409;
     if (/auth|session|token|signature|proof|revoked|epoch|forbidden|host_required|inactive|unknown_device/.test(code)) return 401;
     return 400;
+  }
+  /** Drops live peers whose session expired, whose device was removed or whose epoch moved on. */
+  private sweepLive(space?: string): void {
+    this.live.sweep(peer => {this.security.authenticate(this.liveAuth.get(peer));return true;},space);
+  }
+  private connected(p: RelayPrincipal,ws: WebSocket,req: IncomingMessage): void {
+    const kind = req.headers['x-nova-device-kind'];
+    const peer: LivePeer = {
+      principal: p,
+      open: () => ws.readyState === WebSocket.OPEN,
+      buffered: () => ws.bufferedAmount,
+      send: text => {if (ws.readyState !== WebSocket.OPEN) return false;ws.send(text);return true;},
+      close: (code,reason) => {ws.close(code,reason);setTimeout(() => ws.terminate(),1000).unref();},
+    };
+    this.liveAuth.set(peer,String(req.headers.authorization ?? ''));
+    const detach = this.live.attach(peer);
+    this.seen.touch(p,kind);
+    // An open live connection counts as being seen (S7 ownership); a missed pong ends it.
+    let alive = true;
+    const timer = setInterval(() => {
+      if (!alive) {ws.terminate();return;}
+      alive = false;
+      if (ws.readyState === WebSocket.OPEN) ws.ping();
+    },25_000);
+    timer.unref();
+    // Unsolicited pongs are allowed by the protocol, so they share the frame budget too.
+    ws.on('pong',() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try {this.live.control(peer);alive = true;this.seen.touch(p,kind);} catch (error) {ws.close(1008,this.errorCode(error));}
+    });
+    ws.on('ping',data => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try {this.live.control(peer);ws.pong(data);} catch (error) {ws.close(1008,this.errorCode(error));}
+    });
+    ws.on('message',(data,isBinary) => {
+      // A peer the sweep or a newer connection already dropped may still deliver frames during its close handshake.
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try {
+        if (isBinary) throw new RelayError('invalid_frame');
+        this.live.receive(peer,data.toString());
+      } catch (error) {
+        ws.close(1008,this.errorCode(error));
+      }
+    });
+    ws.on('error',() => ws.terminate());
+    ws.on('close',() => {clearInterval(timer);detach();});
   }
 }

@@ -116,6 +116,16 @@ export class HubSession {
     this.token = null
   }
 
+  /** A current session token for the live channel's upgrade request (12 §7). */
+  liveToken(): Promise<string> {
+    return this.login()
+  }
+
+  /** Headers every authenticated request carries. */
+  get deviceHeaders(): Record<string, string> {
+    return this.kind === null ? {} : {'x-nova-device-kind': this.kind}
+  }
+
   /** An authenticated call; a session made stale by a rekey logs in again once. */
   async call(method: string, path: string, body?: unknown): Promise<unknown> {
     const headers = this.kind === null ? {} : {'x-nova-device-kind': this.kind}

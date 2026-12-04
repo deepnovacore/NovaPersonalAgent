@@ -1,12 +1,15 @@
+import {BroadcastChannel} from 'node:worker_threads'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubFailure} from '../ledger-v2/hub-client.js'
+import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
+import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
-import type {Jwk, JsonRecord} from '../ledger-v2/sync-crypto.js'
+import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
 
 // 13-desktop-spec §6: the desktop's Space, owned by the memory worker next to the database (the single writer of the
@@ -46,6 +49,15 @@ export class DesktopSpace {
   private readonly context: SpaceSyncContext
   private timer: ReturnType<typeof setInterval> | null = null
   private debounce: ReturnType<typeof setTimeout> | null = null
+  /** 12 §7: "new entry" hints start a round at once; the minute timer stays as the fallback. */
+  private live: LiveChannel | null = null
+  /** 12 §7.1: calls to and from the other online devices, over `live`. */
+  private calls: DeviceCalls | null = null
+  /** Hints for the logs the main thread syncs (conversations, settings). */
+  private hints: BroadcastChannel | null = null
+  private hint: ReturnType<typeof setTimeout> | null = null
+  /** Rounds in flight (round() may be entered by the timer, a write, a hint or an action). */
+  private rounds = 0
 
   constructor(readonly directory: string, private readonly host: DesktopSpaceHost) {
     this.context = {store: new FileBindingStore(join(directory, 'bindings')), directory}
@@ -71,29 +83,107 @@ export class DesktopSpace {
     if (this.timer !== null) clearInterval(this.timer)
     if (this.debounce !== null) clearTimeout(this.debounce)
     this.timer = this.debounce = null
+    this.live?.stop()
+    this.live = this.calls = null
+    this.hints?.close()
+    this.hints = null
+    if (this.hint !== null) clearTimeout(this.hint)
+    this.hint = null
     if (db !== undefined) attachSpaceLedger(db, null)
   }
 
   private schedule(): void {
     if (this.timer !== null) clearInterval(this.timer)
     this.timer = null
-    if (this.sync === null) return
-    this.timer = setInterval(() => void this.round(), 60_000)
+    this.live?.stop()
+    this.live = this.calls = null
+    if (this.hint !== null) clearTimeout(this.hint)
+    this.hint = null
+    const sync = this.sync
+    if (sync === null) return
+    this.timer = setInterval(() => this.background(), 60_000)
     this.timer.unref()
-    void this.round()
+    const live = new LiveChannel(sync.session, {
+      onLog: log => {
+        if (log === 'ledger') this.hinted()
+        else (this.hints ??= new BroadcastChannel(logHintChannel(this.directory))).postMessage(log)
+      },
+      onFrame: frame => calls.receive(frame),
+      onState: connected => {
+        if (!connected) calls.disconnected()
+        // The hub is on a newer epoch than the keys here: a round that starts after this (one already running may have
+        // read the old chain) fetches the rekey, so calls work at once.
+        else if (live.epoch !== newest()?.epoch) this.hinted()
+      },
+    })
+    const newest = () => {
+      const epoch = Math.max(...sync.identity.contentKeys.keys())
+      const key = sync.identity.contentKeys.get(epoch)
+      return key === undefined ? null : {space: sync.hubSpace, device: sync.device, epoch, key, seed: sync.keys.seed,
+        signer: (device: string) => sync.identity.chain.members.get(device)?.signingPublic.x ?? null}
+    }
+    const calls = new DeviceCalls(live, newest, (from, method, params) => this.served(from, method, params))
+    this.live = live
+    this.calls = calls
+    live.start()
+    this.background()
+  }
+
+  /** Calls `method` on another online device of this Space (12 §7.1); rejects with a DeviceCallError. */
+  callDevice(to: string, method: string, params: JsonValue, timeoutMs?: number): Promise<JsonValue> {
+    if (this.calls === null) return Promise.reject(new DeviceCallError('offline'))
+    return this.calls.call(to, method, params, timeoutMs)
+  }
+
+  /** What other devices may call here. P3 adds the published tools; until then only reachability. */
+  private async served(_from: string, method: string, _params: JsonValue): Promise<JsonValue> {
+    if (method === 'ping') return {}
+    throw new DeviceCallError('unknown_method')
+  }
+
+  /**
+   * A hint earns a round that starts after it: one already running may have read the log before the hint's entry,
+   * so wait for it to end. Cleared with the channel (schedule, close).
+   */
+  private hinted(): void {
+    if (this.hint !== null) return
+    this.hint = setTimeout(() => {
+      this.hint = null
+      if (this.sync === null) return
+      if (this.rounds > 0) {
+        this.hinted()
+        return
+      }
+      this.background()
+    }, 200)
+    this.hint.unref()
   }
 
   private written(): void {
     if (this.sync === null || this.ledger.syncLedger?.hasUnsent !== true || this.debounce !== null) return
     this.debounce = setTimeout(() => {
       this.debounce = null
-      void this.round()
+      this.background()
     }, 2_000)
     this.debounce.unref()
   }
 
   /** One sync round, then the inbound pass and the purges it asks for (13 §3.2-§3.3). */
   async round(): Promise<{health: string, error: string | null}> {
+    this.rounds++
+    try {
+      return await this.runRound()
+    } finally {
+      this.rounds--
+    }
+  }
+
+  /** A round nobody awaits (timer, write, hint): a failure is retried by the next one, never an unhandled rejection. */
+  private background(): void {
+    this.round().catch(() => {/* The minute timer retries; sync failures are in sync.health. */})
+  }
+
+  private async runRound(): Promise<{health: string, error: string | null}> {
     const sync = this.sync
     if (sync === null) return {health: 'local', error: null}
     // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
@@ -130,7 +220,7 @@ export class DesktopSpace {
     const sync = this.sync
     if (sync === null) return {mode: 'local', available: this.ledger.available, joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
     return {
-      mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, error: sync.lastError,
+      mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, error: sync.lastError, live: this.live?.connected === true,
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
       owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},

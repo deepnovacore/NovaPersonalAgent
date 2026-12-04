@@ -196,6 +196,12 @@ class HubSession {
     _token = null;
   }
 
+  /// A current session token for the live channel's upgrade (12 §7).
+  Future<String> liveToken() => _login();
+
+  /// Headers every authenticated request carries.
+  Map<String, String> get deviceHeaders => _headers;
+
   /// An authenticated call; a session made stale by a rekey logs in again once.
   Future<dynamic> call(String method, String path, {Object? body}) async {
     try {

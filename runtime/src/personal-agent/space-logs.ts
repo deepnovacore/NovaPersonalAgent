@@ -1,6 +1,8 @@
+import {BroadcastChannel} from 'node:worker_threads'
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
+import {logHintChannel} from '../ledger-v2/live-channel.js'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
@@ -94,6 +96,7 @@ export class SpaceLogs {
   #timer: ReturnType<typeof setInterval> | null = null
   #debounce: ReturnType<typeof setTimeout> | null = null
   #unsubscribe: (() => void) | null = null
+  #hints: BroadcastChannel | null = null
   lastError: string | null = null
 
   constructor(private readonly options: SpaceLogsOptions) {}
@@ -108,6 +111,15 @@ export class SpaceLogs {
     this.#timer = setInterval(() => void this.round(), this.options.intervalMs ?? 60_000)
     this.#timer.unref()
     this.#unsubscribe = this.options.host.subscribe(() => this.#nudge())
+    // 12 §7: the memory worker's live channel heard of a new entry; a round that starts after any running one (which
+    // may have read the log before it) picks it up.
+    const hints = new BroadcastChannel(logHintChannel(this.options.directory))
+    // A hint queued behind a running round is dropped if stop() came first.
+    hints.onmessage = () => void (this.#round ?? Promise.resolve()).then(() => {
+      if (this.#hints === hints) void this.round()
+    })
+    hints.unref()
+    this.#hints = hints
     void this.round()
   }
 
@@ -117,6 +129,8 @@ export class SpaceLogs {
     this.#timer = this.#debounce = null
     this.#unsubscribe?.()
     this.#unsubscribe = null
+    this.#hints?.close()
+    this.#hints = null
   }
 
   #nudge(): void {
