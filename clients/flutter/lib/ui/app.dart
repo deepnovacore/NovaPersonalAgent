@@ -1708,8 +1708,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       sync,
       store: store,
       directory: sync.directory,
-      settings: PhoneSettingsBinding(UserNameStore.shared),
-      settingsChanges: UserNameStore.shared,
+      settings: PhoneSettingsBinding(UserNameStore.shared, PersonaStore.shared),
+      settingsChanges: Listenable.merge([
+        UserNameStore.shared,
+        PersonaStore.shared,
+      ]),
       self: SpaceLogs.thisDevice(),
     );
   }

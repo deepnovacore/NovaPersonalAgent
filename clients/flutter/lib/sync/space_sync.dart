@@ -636,8 +636,12 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// owner setting counts in the same round.
   void Function()? afterLogs;
 
-  OpLogOptions logOptions(void Function(Json file) save) =>
-      OpLogOptions(identity: identity, save: save, owner: isOwner);
+  OpLogOptions logOptions(void Function(Json file) save) => OpLogOptions(
+    identity: identity,
+    save: save,
+    owner: isOwner,
+    ownerNow: () => owns(BackgroundWork.all),
+  );
 
   // ---- rounds ----
 
@@ -656,11 +660,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
       await _applyPendingMerge(ledger);
+      // One log stopping (capacity, a key not fetched yet) does not hold
+      // back the others or the owner decision; the round still reports it.
+      Object? stopped;
       for (final log in logs) {
-        await log.sync(session.log(log.name));
+        try {
+          await log.sync(session.log(log.name));
+        } catch (failure) {
+          stopped ??= failure;
+        }
       }
       afterLogs?.call();
       await _decideOwners();
+      if (stopped != null) throw stopped;
       health = SyncHealth.synced;
       lastError = null;
       lastSynced = DateTime.now();

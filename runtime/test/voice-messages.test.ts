@@ -216,7 +216,7 @@ test('a retry does not synthesize again and replaced text drops the voice and it
  }finally{await f.close()}
 })
 
-test('clear, delete and 512-message truncation remove the audio after the commit',async()=>{
+test('clear removes the audio after the commit; a long conversation is no longer truncated (14 §4)',async()=>{
  const speech=fakeSpeech({bytes:4800}),f=await fixture({frequency:'always',speech:speech.port})
  try{
   await f.notify();assert.equal((await f.files()).length,1)
@@ -229,7 +229,7 @@ test('clear, delete and 512-message truncation remove the audio after the commit
   main.messages=[{id:'old-voice',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'old',voice:{script:'old',duration_ms:100},created_at:at},...Array.from({length:511},(_,i)=>({id:'m'+i,conversation_id:'chat:main',role:'assistant' as const,text:'x',created_at:at}))]
   await new VoiceStore(join(dir,'personal.json.voice')).write(old,pcmOf(960))
  }})
- try{assert.deepEqual(await t.files(),[old+'.pcm']);await t.notify('Truncating');assert.equal(t.main().length,512);assert.ok(!t.main().some(m=>m.id==='old-voice'));assert.ok(!(await t.files()).includes(old+'.pcm'),'truncated message loses its audio')}finally{await t.close()}
+ try{assert.deepEqual(await t.files(),[old+'.pcm']);await t.notify('No cap');assert.equal(t.main().length,513);assert.ok(t.main().some(m=>m.id==='old-voice'));assert.ok((await t.files()).includes(old+'.pcm'),'the old message keeps its audio')}finally{await t.close()}
 })
 
 test('startup sweeps orphan audio but never a live file, a file being written, or a young temporary file',async()=>{

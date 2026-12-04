@@ -45,6 +45,7 @@ class OpLogOptions {
     required this.save,
     this.maxEntryBytes = 64 * 1024,
     this.owner = false,
+    this.ownerNow,
     this.snapshotEvery = 512,
     this.snapshotBytes = 1024 * 1024,
     this.pageSize = 100,
@@ -56,6 +57,9 @@ class OpLogOptions {
 
   /// Background-work owner: writes the periodic snapshot.
   final bool owner;
+
+  /// The owner as of now (S7), read each round; wins over [owner].
+  final bool Function()? ownerNow;
   final int snapshotEvery;
   final int snapshotBytes;
   final int pageSize;
@@ -72,7 +76,8 @@ class OpLogOptions {
 class OpLogStop implements Exception {
   const OpLogStop(this.reason);
 
-  /// `newer` (update the app), `missing_key`, `hub_reset`, `capacity`.
+  /// `newer` (update the app), `missing_key`, `unverified`, `hub_reset`,
+  /// `capacity`.
   final String reason;
   @override
   String toString() => 'OpLogStop($reason)';
@@ -189,7 +194,9 @@ class OpLog {
     for (;;) {
       final page = await hub.read(after, options.pageSize);
       if (page == null) {
-        await _restore(hub);
+        // The hub compacted past the cursor, so its snapshot must be newer
+        // than it (as in SyncLedger).
+        await _restore(hub, past: after);
         after = cursor;
         continue;
       }
@@ -202,6 +209,7 @@ class OpLog {
       var reached = after;
       try {
         for (final item in page.entries) {
+          if (item.seq <= reached) throw const OpLogStop('hub_reset');
           batch.addAll(_expand(item.entry, applied, readBack));
           reached = item.seq;
         }
@@ -243,10 +251,13 @@ class OpLog {
         from is! String ||
         id is! String ||
         epoch is! int ||
-        entry['body'] is! String ||
-        !_identity.verify(entry)) {
+        entry['body'] is! String) {
       return const [];
     }
+    // A sender this device's chain does not know yet (it just joined) or a
+    // signature that fails: stop here and read it again once the chain is
+    // refreshed, rather than skipping it for good.
+    if (!_identity.verify(entry)) throw const OpLogStop('unverified');
     final own = from == _identity.device;
     if (own) {
       final t = int.tryParse(_recordId.firstMatch(id)?.group(1) ?? '');
@@ -415,11 +426,12 @@ class OpLog {
   Future<void> _maybeSnapshot(Hub hub) async {
     if (_outbox.isNotEmpty || _pending.isNotEmpty) return;
     final compact = _file['compact'] == true;
-    if (!compact && !options.owner) return;
+    final owner = options.ownerNow?.call() ?? options.owner;
+    if (!compact && !owner) return;
     final status = await hub.status();
     final tail = status.lastSeq - status.snapshotSeq;
     final periodic =
-        options.owner &&
+        owner &&
         (tail > options.snapshotEvery ||
             status.tailBytes > options.snapshotBytes);
     if (!compact && !periodic) return;
@@ -464,11 +476,18 @@ class OpLog {
     _save();
   }
 
-  Future<void> _restore(Hub hub) async {
+  /// With [past], the cursor the hub said had expired: a snapshot not past
+  /// it would roll this device back.
+  Future<void> _restore(Hub hub, {int? past}) async {
     final snapshot = await hub.getSnapshot();
     if (snapshot == null) throw const OpLogStop('bad_snapshot');
     if (snapshot['space'] != space || !_identity.verifySnapshot(snapshot)) {
       throw const OpLogStop('bad_snapshot');
+    }
+    if (past != null &&
+        (snapshot['snapshotSeq'] is! int ||
+            snapshot['snapshotSeq'] as int <= past)) {
+      throw const OpLogStop('hub_reset');
     }
     final text = StringBuffer();
     final parts = (snapshot['parts'] as List).cast<String>();

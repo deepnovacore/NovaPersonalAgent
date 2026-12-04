@@ -311,3 +311,95 @@ test('the schedule backup holds conversations inline and stays readable after a 
   const backup = JSON.parse(await readFile(path + '.before-schedules.json', 'utf8')) as {conversations: {items: {title: string}[]}}
   assert.equal(backup.conversations.items[1]!.title, 'gone soon')
 })
+
+test('"use this device\'s settings" writes the desktop\'s values over the Space\'s, not the owner choice', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.settings.values = {user_name: 'Yu', 'background.owner': 'a', diary_enabled: true, quiet_hours: {start: '22:00', end: '07:00'}}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  // Unset here: pushing it would clear the Space's.
+  c.settings.values = {user_name: 'Mine', 'background.owner': 'auto', diary_enabled: true, quiet_hours: null}
+  const model = c.settingsLog.model as SettingsSyncModel
+  model.pushLocal()
+  await c.round()
+  assert.equal(model.pushPending, false)
+  assert.equal(c.settings.values.user_name, 'Mine')
+  await a.round()
+  assert.equal(a.settings.values.user_name, 'Mine')
+  assert.equal(a.settings.values['background.owner'], 'a')
+  assert.equal(model.backgroundOwner, 'a')
+  assert.ok(settingsHub.plaintext().includes('diary_enabled'))
+  assert.deepEqual(a.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
+  assert.deepEqual(c.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
+})
+
+test('the desktop persona travels as style and template, keeping its avatar and version', () => {
+  const settings = {...initialState().settings, persona: {style: 'warm', preset: 'calm', avatar: {sha256: 'a'.repeat(64), mime: 'image/png' as const}, version: 4}}
+  assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
+  const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
+  assert.deepEqual(next.persona, {avatar: settings.persona.avatar, style: 'plain', version: 5})
+  assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
+})
+
+test('cursor_expired answered with a snapshot not past the cursor is a reset, not a loop or a rollback', async () => {
+  const {hub, a, b} = pair()
+  a.log.options.snapshotEvery = 1
+  await say(a.conversations, 'chat:main', 'user', 'one')
+  await a.round()
+  await say(a.conversations, 'chat:main', 'user', 'two')
+  await a.round()
+  await b.round()
+  const old = structuredClone(hub.snapshot)
+  assert.ok(old !== null && old.snapshotSeq === b.log.cursor)
+  for (const text of ['three', 'four', 'five']) {
+    await say(a.conversations, 'chat:main', 'user', text)
+    await a.round()
+  }
+  assert.ok(hub.floorSeq > b.log.cursor)
+  hub.snapshot = old
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'hub_reset'})
+  assert.equal(b.log.cursor, old.snapshotSeq)
+})
+
+test('a session the phone created untitled keeps the desktop placeholder local, and takes the phone\'s title', async () => {
+  const {hub, keys, b} = pair()
+  const raw = new RawModel()
+  const phone = OpLog.open({name: 'conversations', space: hub.space, model: raw, options: {identity: new FakeIdentity('p', keys), save: () => {}}})
+  raw.queued.push({type: 'session.create', session: 'chat:trip', title: null})
+  await phone.sync(hub.as('p'))
+  await b.round()
+  const placeholder = b.conversations.current.items.find(i => i.id === 'chat:trip')!.title
+  assert.ok(placeholder.length > 0)
+  await b.round()
+  await phone.sync(hub.as('p'))
+  assert.equal(raw.seen.some(op => op.type === 'session.rename'), false)
+  raw.queued.push({type: 'session.rename', session: 'chat:trip', title: 'Trip'})
+  await phone.sync(hub.as('p'))
+  await b.round()
+  assert.equal(b.conversations.current.items.find(i => i.id === 'chat:trip')!.title, 'Trip')
+})
+
+test('a record from a sender the chain does not know yet stops the pull and is read once it is known', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  class Gated extends FakeIdentity {
+    known = new Set(['a', 'b'])
+    override verify(entry: Parameters<FakeIdentity['verify']>[0]): boolean { return this.known.has(entry.from) && super.verify(entry) }
+  }
+  const identity = new Gated('b', keys)
+  const b = device(hub, settingsHub, keys, 'b')
+  b.log = OpLog.open({name: 'conversations', space: hub.space, model: new ConversationSyncModel(b.conversations, null, opBudget()), options: {identity, save: () => {}}})
+  const c = device(hub, settingsHub, keys, 'c')
+  await say(a.conversations, 'chat:main', 'user', 'from a')
+  await a.round()
+  await say(c.conversations, 'chat:main', 'user', 'from c')
+  await c.round()
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  // What came before is taken; c's record is not passed over.
+  assert.deepEqual(texts(b), ['user:from a'])
+  const stopped = b.log.cursor
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  assert.equal(b.log.cursor, stopped)
+  identity.known.add('c')
+  await b.log.sync(hub.as('b'))
+  assert.deepEqual(texts(b), ['user:from a', 'user:from c'])
+})

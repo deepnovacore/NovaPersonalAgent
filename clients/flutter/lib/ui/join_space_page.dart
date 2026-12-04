@@ -5,9 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../persona/persona.dart';
+import '../persona/user_name.dart';
 import '../sync/hub_client.dart';
+import '../sync/settings_sync.dart';
+import '../sync/space_logs.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
+import 'join_settings.dart';
 import 'sync_pages.dart';
 import 'theme.dart';
 
@@ -135,6 +140,18 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       }
       if (sync != null) {
         _poll?.cancel();
+        // A fresh Space has no settings of its own: the stores on hand are
+        // another Space's, so there is nothing to compare.
+        if (widget.hasContent) await _settleSettings(sync);
+        if (!mounted || pending != current) {
+          // Cancelled while the settings were read.
+          await SpaceSync.unbind(
+            localSpace,
+            const KeychainBindingStore(),
+            directory: directory,
+          );
+          return;
+        }
         Navigator.pop(context, sync);
       } else if (DateTime.now().difference(_since!) >
           const Duration(minutes: 10)) {
@@ -149,6 +166,30 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     } finally {
       _checking = false;
     }
+  }
+
+  /// Board C ③: before the logs are attached (nothing is overwritten yet),
+  /// ask which side's settings to keep when they differ.
+  Future<void> _settleSettings(SpaceSync sync) async {
+    Map<String, Object?> space;
+    try {
+      space = await SpaceLogs.peekSettings(
+        sync,
+      ).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return; // Unreadable for now: the Space's values win as usual.
+    }
+    final phone = PhoneSettingsBinding(
+      UserNameStore.shared,
+      PersonaStore.shared,
+    ).read();
+    if (!mounted) return;
+    final usePhone = await chooseJoinSettings(
+      context,
+      language: widget.language,
+      rows: joinSettingDifferences(space, phone, widget.language),
+    );
+    if (usePhone) SpaceLogs.useThisDeviceSettings(sync.directory);
   }
 
   Future<bool> _confirmMerge() async =>

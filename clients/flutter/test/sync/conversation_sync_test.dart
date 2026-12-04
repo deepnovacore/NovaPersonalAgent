@@ -7,6 +7,9 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/conversation_sync.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/settings_sync.dart';
+import 'package:nova_mobile/persona/persona.dart';
+import 'package:nova_mobile/persona/user_name.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/sync_fake_hub.dart';
 
@@ -52,7 +55,7 @@ class _Device {
   late final OpLog log, settingsLog;
   Map<String, dynamic>? file;
 
-  Future<_Device> open({bool owner = false}) async {
+  Future<_Device> open({bool owner = false, int snapshotEvery = 512}) async {
     await store.open();
     await store.ensureMain();
     final identity = FakeIdentity(name, keys);
@@ -61,6 +64,7 @@ class _Device {
       save: (f) => file = jsonDecode(jsonEncode(f)) as Map<String, dynamic>,
       maxEntryBytes: maxEntryBytes,
       owner: owner,
+      snapshotEvery: snapshotEvery,
     );
     log = OpLog.open(
       name: 'conversations',
@@ -514,4 +518,210 @@ void main() {
     expect(b.texts(), ['assistant:$text']);
     expect(a.texts(), ['assistant:$text']);
   });
+
+  test(
+    '"use this device\'s settings" writes the device\'s values over the Space\'s',
+    () async {
+      final (hub, a, _) = await _pair();
+      a.settings.values['user_name'] = 'Yu';
+      a.settings.values['persona'] = {'style': 'calm'};
+      a.settings.values[backgroundOwnerKey] = 'a';
+      a.settings.values['quiet_hours'] = {'start': '22:00', 'end': '07:00'};
+      await a.round();
+      final c = _Device('c', hub, a.keys);
+      // Unset here: pushing it would clear the Space's.
+      c.settings.values['quiet_hours'] = null;
+      c.settings.values['user_name'] = 'Mine';
+      // Equal to the Space's: written again all the same.
+      c.settings.values['persona'] = {'style': 'calm'};
+      c.settings.values[backgroundOwnerKey] = 'auto';
+      await c.open();
+      final model = c.settingsLog.model as SettingsSyncModel;
+      model.pushLocal();
+      final before = c.settingsHub.entries.length;
+      await c.round();
+      expect(model.pushPending, isFalse);
+      expect(c.settings.values['user_name'], 'Mine');
+      await a.round();
+      expect(a.settings.values['user_name'], 'Mine');
+      expect(model.backgroundOwner, 'a');
+      expect(a.settings.values[backgroundOwnerKey], 'a');
+      // FakeIdentity seals base64 of [epoch, ad, plaintext, nonce].
+      final sent = [
+        for (final item in c.settingsHub.entries.skip(before))
+          if (item.entry['from'] == 'c')
+            for (final op
+                in (jsonDecode(
+                          (jsonDecode(
+                                    utf8.decode(
+                                      base64Decode(
+                                        item.entry['body'] as String,
+                                      ),
+                                    ),
+                                  )
+                                  as List)[2]
+                              as String,
+                        )
+                        as Map)['ops']
+                    as List)
+              if (op['type'] == 'setting.set') op['key'],
+      ];
+      expect(sent, containsAll(['user_name', 'persona']));
+      expect(sent, isNot(contains(backgroundOwnerKey)));
+      // Unset here, it took the Space's value first: nothing is cleared.
+      expect(a.settings.values['quiet_hours'], isNotNull);
+      expect(c.settings.values['quiet_hours'], isNotNull);
+    },
+  );
+
+  test('cursor_expired answered with a snapshot not past the cursor is a '
+      'reset, not a loop or a rollback', () async {
+    final hub = FakeHub('space-2');
+    final keys = Keyring();
+    final a = await _Device('a', hub, keys).open(owner: true, snapshotEvery: 1);
+    final b = await _Device('b', hub, keys).open();
+    Future<void> say(String text) => a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': text,
+    });
+    await say('one');
+    await a.round();
+    await say('two');
+    await a.round();
+    await b.round();
+    final old = jsonDecode(jsonEncode(hub.snapshot)) as Map<String, dynamic>;
+    expect(old['snapshotSeq'], b.log.cursor);
+    for (final text in ['three', 'four', 'five']) {
+      await say(text);
+      await a.round();
+    }
+    expect(hub.floorSeq, greaterThan(b.log.cursor));
+    hub.snapshot = old;
+    await expectLater(
+      b.log.sync(hub.as('b')),
+      throwsA(isA<OpLogStop>().having((e) => e.reason, 'reason', 'hub_reset')),
+    );
+    expect(b.log.cursor, old['snapshotSeq']);
+  });
+
+  test(
+    'the phone keeps the assistant name and persona in its own stores',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final names = UserNameStore();
+      await names.load();
+      final persona = PersonaStore();
+      await persona.load();
+      final binding = PhoneSettingsBinding(names, persona);
+      expect(binding.read()['assistant_name'], isNull);
+      expect(binding.read()['persona'], isNull);
+      await binding.write({
+        'user_name': '小雨',
+        'assistant_name': '芽芽',
+        'persona': {
+          'style': 'warm and brief',
+          'preset': 'calm',
+          'strength': 'standard',
+          'scopes': ['chat', 'diary'],
+        },
+      });
+      expect(names.name, '小雨');
+      expect(persona.persona.name, '芽芽');
+      expect(persona.persona.style, 'warm and brief');
+      expect(persona.persona.strength, PersonaStrength.standard);
+      expect(persona.persona.scopes, {PersonaScope.chat, PersonaScope.diary});
+      expect(binding.read()['persona'], {
+        'style': 'warm and brief',
+        'preset': 'calm',
+        'strength': 'standard',
+        'scopes': ['chat', 'diary'],
+      });
+      // A desktop value carries only style and template: the rest stays.
+      await binding.write({
+        'persona': {'style': 'plain'},
+      });
+      expect(persona.persona.style, 'plain');
+      expect(persona.persona.name, '芽芽');
+      expect(persona.persona.strength, PersonaStrength.standard);
+      await binding.write({'assistant_name': null, 'persona': null});
+      expect(persona.persona.name, defaultAssistantName);
+      expect(binding.read()['persona'], isNull);
+    },
+  );
+
+  test('the phone tolerates what a desktop allows and keeps what it is '
+      'not sent', () async {
+    SharedPreferences.setMockInitialValues({});
+    final names = UserNameStore();
+    await names.load();
+    final saved = PersonaStore();
+    await saved.load();
+    await saved.apply(name: '芽芽', style: 'warm', preset: 'sprig');
+    // Not loaded yet when the Space's name arrives.
+    final persona = PersonaStore();
+    final binding = PhoneSettingsBinding(names, persona);
+    await names.set('小雨');
+    await binding.write({
+      'user_name': '${'很长的名字' * 6}🙂',
+      'assistant_name': 'Mo',
+    });
+    expect(names.name, '小雨');
+    expect(persona.persona.name, 'Mo');
+    expect(persona.persona.style, 'warm');
+    expect(persona.persona.preset, 'sprig');
+    // A name this phone cannot hold keeps the one it has.
+    await binding.write({'assistant_name': '${'x' * 60}!'});
+    expect(persona.persona.name, 'Mo');
+  });
+
+  test('a record from a sender the chain does not know yet stops the pull '
+      'and is read once it is known', () async {
+    final (hub, a, _) = await _pair();
+    final c = await _Device('c', hub, a.keys).open();
+    final identity = _Gated('b', a.keys);
+    final store = ConversationStore(_Memory());
+    await store.open();
+    await store.ensureMain();
+    final log = OpLog.open(
+      name: 'conversations',
+      space: hub.space,
+      model: ConversationSyncModel(store, opBudget: 46000),
+      options: OpLogOptions(identity: identity, save: (_) {}),
+    );
+    List<String> texts() => [
+      for (final m
+          in store.conversation(ConversationStore.mainId)['messages'] as List)
+        '${m['content']}',
+    ];
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'from a',
+    });
+    await a.round();
+    await c.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'from c',
+    });
+    await c.round();
+    final unverified = throwsA(
+      isA<OpLogStop>().having((e) => e.reason, 'reason', 'unverified'),
+    );
+    await expectLater(log.sync(hub.as('b')), unverified);
+    // What came before is taken; c's record is not passed over.
+    expect(texts(), ['from a']);
+    final stopped = log.cursor;
+    await expectLater(log.sync(hub.as('b')), unverified);
+    expect(log.cursor, stopped);
+    identity.known.add('c');
+    await log.sync(hub.as('b'));
+    expect(texts(), ['from a', 'from c']);
+  });
+}
+
+class _Gated extends FakeIdentity {
+  _Gated(super.device, super.keys);
+  final known = {'a', 'b'};
+  @override
+  bool verify(Map<String, dynamic> entry) =>
+      known.contains(entry['from']) && super.verify(entry);
 }

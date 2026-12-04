@@ -20,7 +20,8 @@ export interface DesktopConversations {
 type Message = Conversation['messages'][number]
 /** `[text hash, interrupted, feedback, confirmed]` of one message. */
 type Known = [string, boolean, string | null, boolean]
-interface SessionState {title: string | null, m: Record<string, Known>, o: string[], x: Record<string, Obj>}
+/** `p`: the placeholder ("Chat 2") this desktop gave a session created without a title; never sent as a rename. */
+interface SessionState {title: string | null, m: Record<string, Known>, o: string[], x: Record<string, Obj>, p?: string}
 interface ModelState {sessions: Record<string, SessionState>, deleted: string[]}
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
@@ -105,7 +106,8 @@ export class ConversationSyncModel implements LogModel {
       if (!this.#state.sessions[item.id]) {
         ops.push({type: 'session.create', session: item.id, title})
         this.#session(item.id).title = title
-      } else if (title !== null && title !== clip(this.#session(item.id).title ?? '', 120)) {
+      } else if (title !== null && title !== clip(this.#session(item.id).title ?? '', 120) &&
+        !(this.#session(item.id).title === null && title === this.#session(item.id).p)) {
         ops.push({type: 'session.rename', session: item.id, title})
         this.#session(item.id).title = title
       }
@@ -246,15 +248,17 @@ export class ConversationSyncModel implements LogModel {
     switch (op.type) {
       case 'session.create': {
         if (this.#state.sessions[id]) return
-        this.#conversation(state, id, id === MAIN ? null : op.title ?? null)
-        this.#session(id).title = id === MAIN ? null : (op.title as string | null) ?? null
+        const item = this.#conversation(state, id, id === MAIN ? null : op.title ?? null)
+        const session = this.#session(id)
+        session.title = id === MAIN ? null : (op.title as string | null) ?? null
+        if (id !== MAIN && session.title === null) session.p = item.title
         return
       }
       case 'session.rename': {
         if (!existing || id === MAIN) return
         const session = this.#session(id)
         // A local rename not sent yet is sent next and wins; the model keeps the formal title.
-        if (existing.title === clip(session.title ?? '', 120)) existing.title = clip(op.title as string, 120) || existing.title
+        if (existing.title === clip(session.title ?? '', 120) || (session.title === null && existing.title === session.p)) existing.title = clip(op.title as string, 120) || existing.title
         session.title = op.title as string
         return
       }
@@ -368,8 +372,10 @@ export class ConversationSyncModel implements LogModel {
         if (existing && !SYNCED_KINDS.has(existing.kind)) continue
         const item = this.#conversation(state, id, id === MAIN ? null : (s.title as string | null) ?? null)
         const session = this.#session(id)
-        if (id !== MAIN && typeof s.title === 'string' && item.title === clip(session.title ?? '', 120)) item.title = clip(s.title, 120) || item.title
+        if (id !== MAIN && typeof s.title === 'string' && (item.title === clip(session.title ?? '', 120) || (session.title === null && item.title === session.p))) item.title = clip(s.title, 120) || item.title
+        const fresh = existing === undefined
         session.title = id === MAIN ? null : (s.title as string | null) ?? null
+        if (id !== MAIN && session.title === null && fresh) session.p = item.title
         const incoming = ((s.messages as unknown[] | undefined) ?? []).filter(validMessage)
         const ids = new Set(incoming.map(m => m.id as string))
         // Confirmed here but gone from the formal state: removed.

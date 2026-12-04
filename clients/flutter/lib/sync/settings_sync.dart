@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../ledger/replay.dart' show Json;
+import '../persona/persona.dart';
 import '../persona/user_name.dart';
 import 'op_log.dart';
 
@@ -115,6 +116,9 @@ class SettingsSyncModel implements LogModel {
       : 'auto';
   final Json _state;
 
+  /// The Space's values as this model last saw them.
+  Map<String, Object?> get values => Map<String, Object?>.from(_formal);
+
   /// Formal values, including keys this device has no place for.
   Map get _formal => _state['settings'] as Map;
 
@@ -125,8 +129,20 @@ class SettingsSyncModel implements LogModel {
 
   bool _unsent(Map<String, Object?> local, String key) =>
       local.containsKey(key) &&
-      _base.containsKey(key) &&
-      _canon(local[key]) != _base[key];
+      (pushPending && pushedKey(key) && local[key] != null ||
+          _base.containsKey(key) && _canon(local[key]) != _base[key]);
+
+  /// Whether "use this device's settings" asked for the next round to write
+  /// every value of this device to the Space (14 §3.3).
+  bool get pushPending => _state['push'] == true;
+
+  /// 14 §3.3: the next round writes all of this device's values, even those
+  /// equal to the Space's, and keeps them over what it reads first. Not the
+  /// owner choice, not the device entries.
+  void pushLocal() => _state['push'] = true;
+
+  static bool pushedKey(String key) =>
+      key != backgroundOwnerKey && !key.startsWith(deviceKeyPrefix);
 
   /// Runs [change]; if it fails the state is as before, so the engine can
   /// apply the same ops again.
@@ -165,6 +181,8 @@ class SettingsSyncModel implements LogModel {
   Future<List<Json>> changes() async {
     final ops = <Json>[];
     final local = binding.read();
+    final push = pushPending;
+    _state.remove('push');
     if (device != null && self != null) {
       local['$deviceKeyPrefix$device'] = self!.toJson();
     }
@@ -175,9 +193,11 @@ class SettingsSyncModel implements LogModel {
         return;
       }
       final canon = _canon(value);
-      if (_base[key] == canon) return;
+      // An unset value is not pushed: it would clear what the Space has.
+      final forced = push && pushedKey(key) && value != null;
+      if (_base[key] == canon && !forced) return;
       _base[key] = canon;
-      if (canon == _canon(_formal[key])) return;
+      if (canon == _canon(_formal[key]) && !forced) return;
       ops.add({'type': 'setting.set', 'key': key, 'value': value});
       _formal[key] = value;
     });
@@ -222,25 +242,99 @@ class SettingsSyncModel implements LogModel {
   });
 }
 
-/// The phone's synced settings: what to call the user (14 §3.1).
+/// The phone's synced settings (14 §3.1): what to call the user, the
+/// assistant's name and its persona. The persona travels as its portable
+/// part: `{style, preset?, summary?, strength, scopes}`; a device keeps what
+/// the value leaves out.
 class PhoneSettingsBinding implements SettingsBinding {
-  PhoneSettingsBinding(this.userName);
+  PhoneSettingsBinding(this.userName, this.persona);
   final UserNameStore userName;
+  final PersonaStore persona;
 
   @override
-  Map<String, Object?> read() => {
-    if (userName.loaded)
-      'user_name': userName.name.isEmpty ? null : userName.name,
-  };
+  Map<String, Object?> read() {
+    final p = persona.persona;
+    return {
+      if (userName.loaded)
+        'user_name': userName.name.isEmpty ? null : userName.name,
+      if (persona.loaded) ...{
+        'assistant_name': p.name == defaultAssistantName ? null : p.name,
+        'persona': p.style.isEmpty && p.preset == null
+            ? null
+            : {
+                'style': p.style,
+                'preset': ?p.preset,
+                'summary': ?p.summary,
+                'strength': p.strength.name,
+                'scopes': [
+                  for (final s in PersonaScope.values)
+                    if (p.scopes.contains(s)) s.name,
+                ],
+              },
+      },
+    };
+  }
 
   @override
   Future<void> write(Map<String, Object?> values) async {
-    if (!values.containsKey('user_name')) return;
-    final name = values['user_name'];
-    if (name is String && name.isNotEmpty) {
-      await userName.set(name);
-    } else if (name == null) {
-      await userName.set('');
+    if (values.containsKey('user_name')) {
+      final name = values['user_name'];
+      try {
+        if (name is String && name.trim().isNotEmpty) {
+          await userName.set(name);
+        } else if (name == null || name is String) {
+          await userName.set('');
+        }
+      } on ArgumentError {
+        // A name another device allows but this one cannot hold (longer,
+        // other characters) stays in the formal state only.
+      }
+    }
+    if (!values.containsKey('assistant_name') &&
+        !values.containsKey('persona')) {
+      return;
+    }
+    // What is not written keeps this device's value, so it must be read.
+    if (!persona.loaded) await persona.load();
+    final current = persona.persona;
+    final name = values.containsKey('assistant_name')
+        ? values['assistant_name']
+        : current.name;
+    final next = values.containsKey('persona')
+        ? values['persona']
+        : current.toJson();
+    final Map? shape = next is Map ? next : null;
+    final style = shape?['style'], preset = shape?['preset'];
+    final summary = shape?['summary'];
+    try {
+      await persona.apply(
+        name: name == null
+            ? defaultAssistantName
+            : name is String && personaNameValid(name)
+            ? name
+            : current.name,
+        style: style is String ? style : '',
+        summary: summary is String ? summary : null,
+        preset: preset is String ? preset : null,
+      );
+    } on ArgumentError {
+      // A value this device cannot hold stays in the formal state only.
+      return;
+    }
+    final strength = PersonaStrength.values
+        .where((s) => s.name == shape?['strength'])
+        .firstOrNull;
+    final scopes = shape?['scopes'];
+    if (strength != null || scopes is List) {
+      await persona.updateStrength(
+        strength: strength,
+        scopes: scopes is List
+            ? {
+                for (final s in PersonaScope.values)
+                  if (scopes.contains(s.name)) s,
+              }
+            : null,
+      );
     }
   }
 }
