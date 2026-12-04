@@ -22,6 +22,7 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('remove'), device: z.string().min(1).max(200)}).strict(),
   z.object({action: z.literal('join'), invitation: z.string().min(1).max(4096)}).strict(),
   z.object({action: z.literal('join_poll')}).strict(),
+  z.object({action: z.literal('join_cancel')}).strict(),
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
@@ -133,6 +134,7 @@ export class DesktopSpace {
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
       owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
+      seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
     }
   }
 
@@ -193,14 +195,23 @@ export class DesktopSpace {
         return {code: this.pending.code}
       }
       case 'join_poll': {
-        if (this.pending === null) return {error: 'not_joining'}
-        const sync = await this.pending.poll({localSpace: LOCAL_SPACE, ...this.context})
-        if (sync === null) return {admitted: false, code: this.pending.code}
+        const pending = this.pending
+        if (pending === null) return {error: 'not_joining'}
+        const sync = await pending.poll({localSpace: LOCAL_SPACE, ...this.context})
+        // Cancelled while the answer was on its way: drop the binding so the Space is not joined behind the user's back.
+        if (this.pending !== pending) {
+          if (sync !== null) SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
+          return {error: 'not_joining'}
+        }
+        if (sync === null) return {admitted: false, code: pending.code}
         this.pending = null
         this.bind(sync, true)
         await this.round()
         return {admitted: true, ...this.status()}
       }
+      case 'join_cancel':
+        this.pending = null
+        return this.status()
       case 'recover': {
         if (this.sync !== null) return {error: 'space_already_synced'}
         const sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
@@ -211,6 +222,7 @@ export class DesktopSpace {
       case 'sync':
         return {...await this.round(), ...this.status()}
       case 'owner':
+        if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
         writeFileAtomic(join(this.directory, 'owner-preference.json'), JSON.stringify({preference: value.preference}))
         if (this.sync !== null) this.sync.ownerPreference = value.preference
         return this.status()

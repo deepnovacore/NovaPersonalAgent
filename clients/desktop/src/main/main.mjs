@@ -29,6 +29,7 @@ import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
+import {createSpaceActions} from './space-actions.mjs'
 import {createLocalModelService} from './local-models/service.mjs'
 import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
@@ -2427,6 +2428,18 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== settingsWindow?.webContents) throw new Error('wake word retry rejected')
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
+  })
+  ipcMain.handle('nova:space:action', async (event, payload) => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('space action rejected')
+    const owner = backendControl
+    const spaceActions = createSpaceActions({
+      request: params => {
+        if (!owner || owner !== backendControl) throw new Error('space unavailable')
+        return owner.request('space.action', params, {timeoutMs: 60000})
+      },
+    })
+    try { return await spaceActions.run(payload) }
+    catch (error) { return {error: error?.message === 'space action rejected' ? 'invalid_action' : 'space_unavailable'} }
   })
   ipcMain.handle('nova:local-models:command', async (event, command, id) => {
     if (event.sender !== settingsWindow?.webContents) throw new Error('local model command rejected')
