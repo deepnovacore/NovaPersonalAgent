@@ -234,7 +234,6 @@ test('17: credentials ride the rounds once the binding is ready, and their engin
     b.logs.stop()
     await a.host.close()
     await b.host.close()
-  } finally {
     await rm(root, {recursive: true, force: true})
   }
 })
