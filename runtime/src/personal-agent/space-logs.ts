@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {logHintChannel} from '../ledger-v2/live-channel.js'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
+import {WorkModel} from '../ledger-v2/work-log.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
@@ -91,7 +92,7 @@ export interface SpaceLogsOptions {
 }
 
 export class SpaceLogs {
-  #logs: {space: string, conversations: OpLog, settings: OpLog} | null = null
+  #logs: {space: string, conversations: OpLog, settings: OpLog, work: OpLog} | null = null
   #round: Promise<void> | null = null
   #timer: ReturnType<typeof setInterval> | null = null
   #debounce: ReturnType<typeof setTimeout> | null = null
@@ -102,6 +103,11 @@ export class SpaceLogs {
   constructor(private readonly options: SpaceLogsOptions) {}
 
   /** Members' names and the owner choice, once a round has read the settings log. */
+  /** 16: tasks, approvals, scheduled runs and token refreshes; ops written to it go out with the next round. */
+  get work(): WorkModel | null {
+    return (this.#logs?.work.model as WorkModel | undefined) ?? null
+  }
+
   get settings(): SettingsSyncModel | null {
     return (this.#logs?.settings.model as SettingsSyncModel | undefined) ?? null
   }
@@ -142,7 +148,7 @@ export class SpaceLogs {
     this.#debounce.unref()
   }
 
-  /** One round of both logs; concurrent calls share it. Never throws: the failure is in `lastError`. */
+  /** One round of the logs; concurrent calls share it. Never throws: the failure is in `lastError`. */
   round(): Promise<void> {
     this.#round ??= this.#run().finally(() => { this.#round = null })
     return this.#round
@@ -156,6 +162,7 @@ export class SpaceLogs {
       link = null
     }
     if (link === null) {
+      if (this.#logs) this.#logs.work.closed = true
       this.#logs = null
       return
     }
@@ -164,7 +171,7 @@ export class SpaceLogs {
     if (existsSync(marker)) settings.pushLocal()
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
-    for (const [name, log] of [['conversations', logs.conversations], ['settings', logs.settings]] as const) {
+    for (const [name, log] of [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work]] as const) {
       try {
         await log.sync(link.log(name))
       } catch (error) {
@@ -175,17 +182,18 @@ export class SpaceLogs {
     this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
   }
 
-  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog} {
+  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog} {
     if (this.#logs?.space === link.hubSpace) {
       // The binding is read again every round: after an add, remove, recover or rekey the identity (epoch, content
       // keys, chain) and the owner are new, and the logs must use them.
-      for (const log of [this.#logs.conversations, this.#logs.settings]) {
+      for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work]) {
         log.options.identity = link.identity
         log.options.owner = link.isOwner
         log.options.ownerNow = link.ownerNow
       }
       return this.#logs
     }
+    if (this.#logs) this.#logs.work.closed = true
     const {directory, host} = this.options
     const open = (name: string, file: string, model: (state: Obj | null) => LogModel): OpLog => {
       const path = join(directory, file)
@@ -203,6 +211,15 @@ export class SpaceLogs {
       space: link.hubSpace,
       conversations: open('conversations', 'conversation-sync.json', state => new ConversationSyncModel(host.syncConversations(), state, opBudget())),
       settings: open('settings', 'settings-sync.json', state => new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop())),
+      work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),
+    }
+    const work = this.#logs.work
+    // A model kept from before a rebind must not overwrite the current log's file.
+    ;(work.model as WorkModel).onWrite = () => {
+      // Nor one kept while this host is stopped: the next round after start() saves what it queued.
+      if (this.#logs?.work !== work || this.#timer === null) return
+      void work.persist()
+      this.#nudge()
     }
     return this.#logs
   }
