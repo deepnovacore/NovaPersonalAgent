@@ -17,6 +17,8 @@ export interface ApprovalAsk {
   summary: string
   title?: string
   detail?: string
+  /** `start`: a delegated task that waited over an hour asks whether to start (15 §P4); its task card answers it. */
+  kind?: 'start'
 }
 
 export type ApprovalOutcome = {decision: 'approve' | 'deny', forTask: boolean} | {decision: 'released'}
@@ -63,7 +65,7 @@ const text = (v: unknown, max: number): string | undefined => typeof v === 'stri
 export function readAsk(v: unknown): ApprovalAsk {
   const o = v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
   const title = text(o.title, 200), detail = text(o.detail, 2000)
-  return {summary: text(o.summary, 200) ?? '', ...(title ? {title} : {}), ...(detail ? {detail} : {})}
+  return {summary: text(o.summary, 200) ?? '', ...(title ? {title} : {}), ...(detail ? {detail} : {}), ...(o.kind === 'start' ? {kind: 'start' as const} : {})}
 }
 
 export class SpaceApprovals {
@@ -172,6 +174,9 @@ export class SpaceApprovals {
     if (item?.kind !== 'approval' || item.state !== 'answered' || item.by !== model!.device) return null
     return {decision: item.decision as 'approve' | 'deny', forTask: item.forTask === true}
   }
+
+  /** How long a request waits for an answer before the work lets go (Q18). */
+  get holdMs(): number { return this.#options.holdMs ?? APPROVAL_HOLD_MS }
 
   /** Every approval the log still holds, newest request last. */
   cards(): ApprovalCard[] {

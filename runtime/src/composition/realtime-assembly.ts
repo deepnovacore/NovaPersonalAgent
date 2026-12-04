@@ -1,6 +1,8 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
+import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
+import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
@@ -316,6 +318,8 @@ export class RealtimeAssembly {
   readonly #spaceDirectory: string | undefined
   #spaceLogs: SpaceLogs | undefined
   #spaceApprovals: SpaceApprovals | undefined
+  #spaceTasks: SpaceTasks | undefined
+  #spaceTasksHostOff: (() => void) | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -556,7 +560,48 @@ export class RealtimeAssembly {
       ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
   }
 
+  /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
+  spaceTaskCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), name = (device: string) => names[device]?.name ?? device
+    const targets = this.#delegateTargets()
+    return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
+      others: targets.filter(t => t.device !== card.executor).map(t => ({device: t.device, name: t.name}))}))
+  }
+
+  /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
+  #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
+    if (!settings) return []
+    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+  }
+
+  /** A task card's button from this desktop (15 §P4, board A ①). */
+  spaceTask(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const tasks = this.#spaceTasks
+    if (tasks === undefined) return {error: 'unavailable'}
+    const {action, task, device, start} = input
+    if (typeof task !== 'string') return {error: 'invalid'}
+    switch (action) {
+      case 'cancel': return tasks.cancel(task) ? {ok: true} : {error: 'refused'}
+      case 'confirm': return tasks.confirm(task, start === true) ? {ok: true} : {error: 'refused'}
+      case 'reassign': { const next = typeof device === 'string' ? tasks.reassign(task, device) : null; return next ? {ok: true, task: next} : {error: 'refused'} }
+      case 'redo': { const next = tasks.redo(task); return next ? {ok: true, task: next} : {error: 'refused'} }
+      default: return {error: 'invalid'}
+    }
+  }
+
   #closeSpaceApprovals(): void {
+    if (this.#spaceTasks !== undefined) {
+      this.#spaceTasksHostOff?.()
+      this.#spaceTasksHostOff = undefined
+      this.personalAgent.setSpaceTasks(undefined)
+      this.personalAgent.spaceDelegate = undefined
+      this.personalAgent.spaceDelegateTargets = undefined
+      this.#spaceTasks.interrupt()
+      this.#spaceTasks.dispose()
+      this.#spaceTasks = undefined
+    }
     if (this.#spaceApprovals === undefined) return
     this.personalAgent.setSpaceApprovals(undefined)
     this.#spaceApprovals.dispose()
@@ -656,6 +701,31 @@ export class RealtimeAssembly {
           const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener)})
           this.#spaceApprovals = approvals
           this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
+        }
+        if (this.#spaceTasks === undefined) {
+          // 15 §P4: tasks the other devices hand to this desktop run as Builds; results of its own come back here.
+          const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host)
+          const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
+            executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
+            delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
+            name: device => this.spaceDeviceNames()[device]?.name ?? device})
+          this.#spaceTasks = tasks
+          // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
+          let free = executor.canRun()
+          this.#spaceTasksHostOff = host.subscribe(() => { if (executor.canRun() !== free) { free = !free; tasks.poke() } })
+          host.setSpaceTasks({cards: () => this.spaceTaskCards(), subscribe: listener => tasks.subscribe(listener)})
+          host.spaceDelegateTargets = () => this.#delegateTargets()
+          host.spaceDelegate = input => {
+            const targets = this.#delegateTargets()
+            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.name === input.device || t.device === input.device)
+            if (target === undefined) return {error: 'device_not_found'}
+            try {
+              const task = tasks.create({goal: input.goal, acceptance: input.acceptance, ...(input.title ? {title: input.title} : {}), conversation: input.conversation, executor: target.device})
+              return {task, device: target.name}
+            } catch (error) {
+              return {error: error instanceof Error ? error.message : 'failed'}
+            }
+          }
         }
       }
     } catch (error) {

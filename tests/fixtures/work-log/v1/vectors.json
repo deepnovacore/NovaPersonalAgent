@@ -761,6 +761,166 @@
         }
       ],
       "items": {}
+    },
+    {
+      "name": "only the claimer reports progress while running; the last 5 steps stay after the result",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t9",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "before the claim"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t9"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "not the claimer"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": ""
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 1"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 2"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 3"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 4"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 5"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 6",
+            "at": "2026-12-03T10:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t9",
+            "status": "unknown",
+            "result": {
+              "reason": "interrupted"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "after the result"
+          }
+        }
+      ],
+      "items": {
+        "task:t9": {
+          "kind": "task",
+          "by": "p",
+          "state": "finished",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "d",
+          "progress": [
+            {
+              "text": "step 2"
+            },
+            {
+              "text": "step 3"
+            },
+            {
+              "text": "step 4"
+            },
+            {
+              "text": "step 5"
+            },
+            {
+              "text": "step 6",
+              "at": "2026-12-03T10:00:00.000Z"
+            }
+          ],
+          "status": "unknown",
+          "result": {
+            "reason": "interrupted"
+          },
+          "done": 1
+        }
+      }
     }
   ]
 }
