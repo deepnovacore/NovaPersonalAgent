@@ -22,7 +22,15 @@ final class McpServer {
 
 /// [unauthorized]: the key or token was refused (401/403). [notEnabled]: a
 /// built-in Bailian service the account has not switched on (404).
-enum McpStatus { unknown, ready, unauthorized, unreachable, notEnabled }
+/// [rateLimited]: the server is out of quota or throttling calls (429).
+enum McpStatus {
+  unknown,
+  ready,
+  unauthorized,
+  unreachable,
+  notEnabled,
+  rateLimited,
+}
 
 /// One remote server's tools as Nova tools named `mcp.<server>.<tool>`.
 ///
@@ -102,6 +110,7 @@ final class McpToolSource implements ExternalToolSource {
       // Bailian answers 404 for a service the account has not switched on.
       status = switch (failure.code) {
         'mcp_unauthorized' => McpStatus.unauthorized,
+        'mcp_rate_limited' => McpStatus.rateLimited,
         'mcp_not_found' when server.builtin => McpStatus.notEnabled,
         _ => McpStatus.unreachable,
       };
@@ -252,9 +261,14 @@ final class McpToolSource implements ExternalToolSource {
       throw const McpFailure('mcp_tool_unavailable');
     }
     try {
-      return await (_client ??= _connect(server)).callTool(tool, arguments);
+      final result = await (_client ??= _connect(
+        server,
+      )).callTool(tool, arguments);
+      if (status == McpStatus.rateLimited) status = McpStatus.ready;
+      return result;
     } on McpFailure catch (failure) {
       if (failure.code == 'mcp_unauthorized') status = McpStatus.unauthorized;
+      if (failure.code == 'mcp_rate_limited') status = McpStatus.rateLimited;
       rethrow;
     }
   }

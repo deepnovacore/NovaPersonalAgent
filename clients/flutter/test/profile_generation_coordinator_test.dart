@@ -99,6 +99,11 @@ void main() {
       expect(calls, 3);
       expect(coordinator.phase, ProfileGenerationPhase.blocked);
       expect(coordinator.code, 'profile_no_progress');
+      // An explicit retry starts a fresh count: one stall is not a stop.
+      await coordinator.retry();
+      await coordinator.poll();
+      expect(calls, 4);
+      expect(coordinator.phase, ProfileGenerationPhase.failed);
       coordinator.dispose();
     },
   );

@@ -121,6 +121,10 @@ class McpServerRows {
               () => unawaited(openBailianConsole()),
             ),
             McpStatus.unreachable => (unreachable, retry),
+            McpStatus.rateLimited => (
+              ConnectorState(t('额度用完了，稍后再试', 'Out of quota, try later')),
+              retry,
+            ),
             McpStatus.unknown => (
               ConnectorState(t('正在连接…', 'Connecting…')),
               null,
@@ -141,6 +145,7 @@ class McpServerRows {
     McpStatus.ready => t('已连接', 'Connected'),
     McpStatus.unauthorized => t('被拒绝', 'Refused'),
     McpStatus.unreachable || McpStatus.notEnabled => t('连不上', 'Can’t connect'),
+    McpStatus.rateLimited => t('额度用完了', 'Out of quota'),
     McpStatus.unknown => t('正在连接…', 'Connecting…'),
   };
 

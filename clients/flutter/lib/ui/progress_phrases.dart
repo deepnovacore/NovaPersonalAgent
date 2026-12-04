@@ -114,6 +114,48 @@ String progressStatePhrase(ProgressState state, String language) {
   };
 }
 
+/// What the line says after a failed round with diagnostic [code]: the
+/// cause the user can act on or wait out, else the plain "unfinished".
+String failedRoundPhrase(String? code, String language) {
+  final zh = language == 'zh';
+  return switch (failedRoundCause(code)) {
+    FailedRoundCause.quota =>
+      zh
+          ? '模型额度或调用频率到上限了，稍后自动再试'
+          : 'The model hit its quota or rate limit. I’ll try again later',
+    FailedRoundCause.auth =>
+      zh
+          ? '模型的 Key 被拒绝了，去设置里检查一下'
+          : 'The model key was refused. Check it in Settings',
+    FailedRoundCause.network =>
+      zh
+          ? '网络不稳或模型响应太慢，稍后自动再试'
+          : 'The network or model was too slow. I’ll try again later',
+    FailedRoundCause.other => progressStatePhrase(
+      ProgressState.unfinished,
+      language,
+    ),
+  };
+}
+
+enum FailedRoundCause { quota, auth, network, other }
+
+FailedRoundCause failedRoundCause(String? code) => switch (code) {
+  'model_http_429' ||
+  'model_http_402' ||
+  'insufficient_quota' ||
+  'rate_limit_exceeded' ||
+  'kimi_code_plan_required' => FailedRoundCause.quota,
+  'model_http_401' ||
+  'model_http_403' ||
+  'invalid_api_key' => FailedRoundCause.auth,
+  'model_timeout' ||
+  'model_request_failed' ||
+  'model_stream_interrupted' ||
+  'profile_deadline' => FailedRoundCause.network,
+  _ => FailedRoundCause.other,
+};
+
 const _labelChars = 12;
 
 String _short(String label) {
