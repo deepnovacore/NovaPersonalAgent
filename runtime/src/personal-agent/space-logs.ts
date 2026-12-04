@@ -1,4 +1,5 @@
 import {BroadcastChannel} from 'node:worker_threads'
+import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto'
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
@@ -6,6 +7,7 @@ import {logHintChannel} from '../ledger-v2/live-channel.js'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {WorkModel} from '../ledger-v2/work-log.js'
+import {CredentialRefresher, CredentialsModel, type CredentialBinding} from '../ledger-v2/credentials-log.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
@@ -82,6 +84,31 @@ function ownerBinding(directory: string, inner: SettingsBinding): SettingsBindin
   }
 }
 
+/** 17 §5: where this desktop's synced credentials live, and the key its engine file is sealed with. */
+export interface SpaceCredentials {
+  binding: CredentialBinding
+  /** False until the binding knows this device's values: a round before then would read them as removed. */
+  ready(): boolean
+  /** Told when this device's values changed (a key saved, a token refreshed). */
+  subscribe(listener: () => void): () => void
+  /** 32 bytes for AES-256-GCM. */
+  key: Buffer
+}
+
+/** 17 §5: the credentials engine file holds values in the clear, so it is sealed as a whole. */
+export function sealCredentialsFile(key: Buffer, text: string): string {
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv)
+  const data = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()])
+  return JSON.stringify({v: 1, iv: iv.toString('base64'), data: data.toString('base64'), tag: cipher.getAuthTag().toString('base64')})
+}
+export function openCredentialsFile(key: Buffer, sealed: string): string {
+  const v = JSON.parse(sealed) as {v: number, iv: string, data: string, tag: string}
+  if (v.v !== 1) throw Error('credentials_file_version')
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(v.iv, 'base64'))
+  decipher.setAuthTag(Buffer.from(v.tag, 'base64'))
+  return Buffer.concat([decipher.update(Buffer.from(v.data, 'base64')), decipher.final()]).toString('utf8')
+}
+
 export interface SpaceLogsOptions {
   /** The Space directory beside the memory database (`<ledger>.space`). */
   directory: string
@@ -91,10 +118,15 @@ export interface SpaceLogsOptions {
   self?: DeviceInfo
   intervalMs?: number
   debounceMs?: number
+  /** 17: the `credentials` log; without it the desktop does not sync credentials. */
+  credentials?: SpaceCredentials
 }
 
 export class SpaceLogs {
-  #logs: {space: string, conversations: OpLog, settings: OpLog, work: OpLog} | null = null
+  #logs: {space: string, conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} | null = null
+  #unsubscribeCredentials: (() => void) | null = null
+  /** 17 §4: decides whether this desktop refreshes a rotating token or takes another device's. */
+  readonly refresher = new CredentialRefresher({credentials: () => this.credentials, work: () => this.work, members: () => this.#members?.size ?? 1})
   #round: Promise<void> | null = null
   #timer: ReturnType<typeof setInterval> | null = null
   #debounce: ReturnType<typeof setTimeout> | null = null
@@ -124,6 +156,11 @@ export class SpaceLogs {
     for (const listener of this.#workWatchers) listener()
   }
 
+  /** 17: the synced credentials, once logs are open and the binding was ready. */
+  get credentials(): CredentialsModel | null {
+    return (this.#logs?.credentials?.model as CredentialsModel | undefined) ?? null
+  }
+
   get settings(): SettingsSyncModel | null {
     return (this.#logs?.settings.model as SettingsSyncModel | undefined) ?? null
   }
@@ -133,6 +170,10 @@ export class SpaceLogs {
     this.#timer = setInterval(() => void this.round(), this.options.intervalMs ?? 60_000)
     this.#timer.unref()
     this.#unsubscribe = this.options.host.subscribe(() => this.#nudge())
+    // A saved key or a refreshed token goes out at once: another device may be waiting for it (17 §4).
+    this.#unsubscribeCredentials = this.options.credentials?.subscribe(() => void (this.#round ?? Promise.resolve()).then(() => {
+      if (this.#timer !== null) void this.round()
+    })) ?? null
     // 12 §7: the memory worker's live channel heard of a new entry; a round that starts after any running one (which
     // may have read the log before it) picks it up.
     const hints = new BroadcastChannel(logHintChannel(this.options.directory))
@@ -151,6 +192,8 @@ export class SpaceLogs {
     this.#timer = this.#debounce = null
     this.#unsubscribe?.()
     this.#unsubscribe = null
+    this.#unsubscribeCredentials?.()
+    this.#unsubscribeCredentials = null
     this.#hints?.close()
     this.#hints = null
   }
@@ -180,6 +223,7 @@ export class SpaceLogs {
     if (link === null) {
       if (this.#logs) {
         this.#logs.work.closed = true
+        if (this.#logs.credentials) this.#logs.credentials.closed = true
         this.#logs = null
         this.#workChanged()
       }
@@ -191,7 +235,9 @@ export class SpaceLogs {
     if (existsSync(marker)) settings.pushLocal()
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
-    for (const [name, log] of [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work]] as const) {
+    const each: [string, OpLog][] = [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work]]
+    if (logs.credentials !== null && this.options.credentials?.ready()) each.push(['credentials', logs.credentials])
+    for (const [name, log] of each) {
       try {
         await log.sync(link.log(name))
       } catch (error) {
@@ -202,29 +248,35 @@ export class SpaceLogs {
     this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
   }
 
-  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog} {
+  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} {
     if (this.#logs?.space === link.hubSpace) {
       // The binding is read again every round: after an add, remove, recover or rekey the identity (epoch, content
       // keys, chain) and the owner are new, and the logs must use them.
-      for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work]) {
+      for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work, this.#logs.credentials]) {
+        if (log === null) continue
         log.options.identity = link.identity
         log.options.owner = link.isOwner
         log.options.ownerNow = link.ownerNow
       }
       return this.#logs
     }
-    if (this.#logs) this.#logs.work.closed = true
+    if (this.#logs) {
+      this.#logs.work.closed = true
+      if (this.#logs.credentials) this.#logs.credentials.closed = true
+    }
     const {directory, host} = this.options
-    const open = (name: string, file: string, model: (state: Obj | null) => LogModel): OpLog => {
+    const open = (name: string, file: string, model: (state: Obj | null) => LogModel, key?: Buffer): OpLog => {
       const path = join(directory, file)
       let saved: OpLogFile | null = null
       try {
-        saved = JSON.parse(readFileSync(path, 'utf8')) as OpLogFile
+        const text = readFileSync(path, 'utf8')
+        saved = JSON.parse(key ? openCredentialsFile(key, text) : text) as OpLogFile
         if (saved.space !== link.hubSpace || saved.log !== name) saved = null
       } catch {
         saved = null
       }
-      const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow, save: (value: OpLogFile) => writeFileAtomic(path, JSON.stringify(value), 0o600)}
+      const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow,
+        save: (value: OpLogFile) => writeFileAtomic(path, key ? sealCredentialsFile(key, JSON.stringify(value)) : JSON.stringify(value), 0o600)}
       return OpLog.open({name, space: link.hubSpace, model: model(saved?.model ?? null), options, file: saved})
     }
     this.#logs = {
@@ -232,6 +284,8 @@ export class SpaceLogs {
       conversations: open('conversations', 'conversation-sync.json', state => new ConversationSyncModel(host.syncConversations(), state, opBudget())),
       settings: open('settings', 'settings-sync.json', state => new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop())),
       work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),
+      // 17 §5: sealed, since it holds the values themselves.
+      credentials: this.options.credentials ? open('credentials', 'credentials-sync.json', state => new CredentialsModel(this.options.credentials!.binding, state), this.options.credentials.key) : null,
     }
     const work = this.#logs.work
     // A model kept from before a rebind must not overwrite the current log's file.

@@ -165,6 +165,7 @@ import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
 import '../sync/settings_sync.dart';
+import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
@@ -1736,6 +1737,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
     );
     _approvals.bind(_spaceLogs?.work);
+    // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
+    unawaited(
+      _spaceLogs!.attachCredentials(
+        PhoneCredentialBinding(github: _github),
+        changes: phoneCredentialChanges(_github),
+      ),
+    );
   }
 
   void _avatarChanged() {

@@ -7,6 +7,9 @@ import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
 import {scheduleKey} from '../src/ledger-v2/work-log.js'
+import {apiKeyId} from '../src/ledger-v2/credentials-log.js'
+import {DesktopCredentialBridge} from '../src/desktop/space-credentials.js'
+import {randomBytes} from 'node:crypto'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
@@ -171,6 +174,54 @@ test('a settings value this desktop cannot hold stays out, and the rest applies'
     assert.equal(view.user_name, 'Yu')
     await host.close()
   } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('17: credentials ride the rounds once the binding is ready, and their engine file is sealed', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const desktop = async (name: string) => {
+    const directory = join(root, name)
+    const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const posted: Array<{id: string, values: Record<string, unknown>}> = []
+    const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(randomBytes(32), message => {
+      const m = message as {id: string, values: Record<string, {kind: string, value: Record<string, unknown>} | null>}
+      posted.push(m)
+      // Main stores the values and answers with what it now holds.
+      const current = Object.fromEntries(Object.entries(local).filter(([id]) => !(id in m.values)))
+      for (const [id, v] of Object.entries(m.values)) if (v !== null) current[id] = v
+      local = current
+      queueMicrotask(() => bridge.receive({values: local, ack: m.id}))
+    })
+    let local: Record<string, {kind: string, value: Record<string, unknown>}> = {}
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: name, identity: new FakeIdentity(name, keys), isOwner: name === 'a', members: new Set(['a', 'b']), log: log => hubs[log as keyof typeof hubs].as(name)}
+    const logs = new SpaceLogs({directory, host, link: () => link, credentials: bridge})
+    return {directory, host, logs, bridge, posted, set: (values: typeof local) => { local = values; bridge.receive({values}) }, local: () => local}
+  }
+  const a = await desktop('a'), b = await desktop('b')
+  try {
+    const id = apiKeyId('https://api.deepseek.com')
+    await b.logs.round()
+    // Not ready: no credentials log yet, nothing posted.
+    assert.equal(b.logs.credentials?.entries[id], undefined)
+    a.set({[id]: {kind: 'api_key', value: {endpoint: 'https://api.deepseek.com', key: 'sk-secret-1'}}})
+    await a.logs.round()
+    assert.equal(a.logs.lastError, null)
+    b.set({})
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    assert.deepEqual(b.local()[id]?.value, {endpoint: 'https://api.deepseek.com', key: 'sk-secret-1'})
+    const file = await readFile(join(b.directory, 'credentials-sync.json'), 'utf8')
+    assert.ok(!file.includes('sk-secret-1'))
+    assert.ok(file.includes('"tag"'))
+  } finally {
+    a.logs.stop()
+    b.logs.stop()
+    await a.host.close()
+    await b.host.close()
     await rm(root, {recursive: true, force: true})
   }
 })

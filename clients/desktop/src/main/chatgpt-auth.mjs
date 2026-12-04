@@ -21,9 +21,16 @@ export async function verifyChatGptIdentity(token, {clientId, nonce, subject, ke
 
 export class ChatGptAccounts {
   #state; #retryRegistration; #loading; #signingOut = new Set(); #pending; #refresh = new Map(); #write = Promise.resolve(); #generation = 0
-  constructor({file, codec, openBrowser, onAccountChanged = ()=>{}, fetcher = fetch}) {
+  /**
+   * `beforeRefresh(account)` (17 §4): asked before a token refresh, answers 'refresh' (this desktop refreshes) or
+   * 'updated' (another device did; its tokens were applied here first); a throw fails the refresh. `onSaved` hears
+   * every save outside applySynced, so the Space can be told of new tokens.
+   */
+  constructor({file, codec, openBrowser, onAccountChanged = ()=>{}, fetcher = fetch, beforeRefresh = null, onSaved = ()=>{}}) {
     this.file=file; this.codec=codec; this.openBrowser=openBrowser; this.onAccountChanged=onAccountChanged; this.fetcher=fetcher
+    this.beforeRefresh=beforeRefresh; this.onSaved=onSaved
   }
+  #applying = false
   async load() {
     this.#loading ??= this.#load().catch(error=>{this.#loading=null;throw error})
     return this.#loading
@@ -44,6 +51,36 @@ export class ChatGptAccounts {
       await writeFile(temporary,bytes,{mode:0o600,flag:'wx'});await rename(temporary,this.file)
     })
     this.#write=operation;await operation
+    if(!this.#applying)this.onSaved()
+  }
+  /** 17 §2: accounts holding tokens, as main keeps them. */
+  syncRecords(){return (this.#state?.accounts??[]).filter(a=>a.accessToken&&a.subject).map(a=>structuredClone(a))}
+  /** 17 §3.1: accounts from the Space; matched by subject, so another device's sign-in replaces this one's. */
+  async applySynced(upsert,remove){
+    await this.load()
+    this.#applying=true
+    try{
+      for(const record of upsert){
+        const existing=this.#state.accounts.find(a=>a.subject===record.subject)
+        const next={clientId:record.clientId,subject:record.subject,email:record.email??existing?.email??'ChatGPT',accessToken:record.accessToken,
+          ...(record.refreshToken?{refreshToken:record.refreshToken}:{}),...(record.idToken?{idToken:record.idToken}:{}),scopes:record.scopes??[],expiresAt:record.expiresAt}
+        if(existing){
+          if(this.#state.active===existing.clientId)this.#state.active=next.clientId
+          for(const key of ['accessToken','refreshToken','idToken'])delete existing[key]
+          Object.assign(existing,next)
+        }else this.#state.accounts.push(next)
+        const kept=existing??next
+        this.#state.accounts=this.#state.accounts.filter(a=>a===kept||a.subject!==record.subject)
+      }
+      for(const subject of remove){
+        const account=this.#state.accounts.find(a=>a.subject===subject)
+        if(!account)continue
+        // Signed out elsewhere, which revoked the refresh token there: drop the tokens, as a local sign-out does.
+        for(const key of ['accessToken','refreshToken','idToken'])delete account[key]
+      }
+      await this.#save()
+    }finally{this.#applying=false}
+    this.onAccountChanged()
   }
   view() {
     return {active:this.#state?.active??null,accounts:(this.#state?.accounts??[]).map(a=>({id:a.clientId,email:a.email,connected:!!a.accessToken,planEnabled:a.scopes?.includes('chatgpt.tokens.use.direct')===true})),
@@ -124,6 +161,16 @@ export class ChatGptAccounts {
   }
   async #renew(account) {
     if(!account.refreshToken)throw Error('chatgpt_sign_in_required')
+    if(this.beforeRefresh){
+      let decision
+      try{decision=await this.beforeRefresh(account)}catch{throw Error('chatgpt_refresh_failed')}
+      if(decision==='updated'){
+        // Another device refreshed: its tokens are already here (17 §4 step 4).
+        const fresh=this.#state.accounts.find(a=>a.subject===account.subject)
+        if(fresh?.accessToken&&fresh.expiresAt>Date.now()+60_000)return fresh.accessToken
+        throw Error('chatgpt_refresh_failed')
+      }
+    }
     try{
       const tokens=await this.#grant({grant_type:'refresh_token',client_id:account.clientId,refresh_token:account.refreshToken})
       if(!account.accessToken)throw Error('chatgpt_sign_in_required')

@@ -295,7 +295,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
 
   Future<void> _devices() => Navigator.of(context).push<void>(
     CupertinoPageRoute(
-      builder: (_) => DevicesPage(host: lifeHost, language: language),
+      builder: (_) => DevicesPage(
+        host: lifeHost,
+        language: language,
+        onReplaceKeys: () => unawaited(_modelServices()),
+      ),
     ),
   );
 

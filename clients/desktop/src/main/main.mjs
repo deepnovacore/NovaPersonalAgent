@@ -3,6 +3,7 @@ import {installExperienceIpc} from './experience-ipc.mjs'
 import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
+import {chatGptId, localCredentials, planCredentialWrites, spaceCredentialsKey} from './space-credentials.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {createGitHubAuth} from './github-cli.mjs'
 import {isClearableSecret} from '../renderer/compatible-providers.mjs'
@@ -242,6 +243,8 @@ let capabilityEditorCache = null
 let skillsCache = []
 const feishuSetupOwner = createFeishuSetupOwner({Connector: FeishuConnector})
 let backendControl = null
+/** 17 §5: whether the running backend got a key for the Space's credentials log. */
+let spaceCredentialsEnabled = false
 let settingsApplyStatus = 'idle'
 let settingsRestartPending = false
 let spaceModelsCache = null
@@ -1234,8 +1237,49 @@ function decryptSecretsForSpawn(settings, codec, auth) {
 
 let chatGptAccounts, chatGptBroker
 const chatGptFile = () => resolve(app.getPath('userData'), 'chatgpt-accounts.enc')
+// 17 §5: the Space's credentials log runs in the runtime; main owns what it syncs (saved keys, ChatGPT accounts).
+const spaceCredentialsKeyFile = () => path.join(app.getPath('userData'), 'space-credentials.key')
+async function localSpaceCredentials() {
+  const secrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec))
+  const chatgpt = existsSync(chatGptFile()) ? (await getChatGptAccounts()).syncRecords() : []
+  return localCredentials({secrets, githubAuth: currentSettings.githubAuth, chatgpt})
+}
+/** Tells the runtime this desktop's synced credentials; `ack` answers one of its writes. */
+async function pushSpaceCredentials(ack) {
+  const control = backendControl
+  if (!control || !spaceCredentialsEnabled) return
+  try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), ...(ack ? {ack} : {})}) }
+  catch { console.error('[desktop-diagnostic] space_credentials_push_failed') }
+}
+async function writeSpaceCredentials({id, values}) {
+  try {
+    const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
+    const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
+    const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
+    if (Object.keys(plan.secrets).length > 0) {
+      const result = await applyDesktopSettings({settingsPatch: {secrets: plan.secrets}})
+      if (result?.saved === false) throw Error('space_credentials_save_failed')
+    }
+    if (accounts && (plan.upsert.length > 0 || plan.remove.length > 0)) await accounts.applySynced(plan.upsert, plan.remove)
+    sendToSettings('nova:settings:changed', settingsView())
+    await pushSpaceCredentials(id)
+  } catch {
+    // No answer: the runtime's write times out and the log applies the same values again next round.
+    console.error('[desktop-diagnostic] space_credentials_write_failed')
+  }
+}
+/** 17 §4: before a ChatGPT refresh, whether this desktop refreshes or another device already did. */
+async function claimSpaceCredentialRefresh(account) {
+  const control = backendControl
+  if (!control || !spaceCredentialsEnabled || backendStatus.state !== 'connected') return 'refresh'
+  const reply = await control.request('space.credentials.claim', {credential: chatGptId(account.subject)}, {timeoutMs: 60_000})
+  if (reply?.decision === 'refresh' || reply?.decision === 'updated') return reply.decision
+  throw Error('credential_refresh_unavailable')
+}
+
 async function getChatGptAccounts() {
-  chatGptAccounts ??= new ChatGptAccounts({file:chatGptFile(),codec:secretCodec,openBrowser:url=>shell.openExternal(url),onAccountChanged:()=>chatGptBroker?.cancel(),fetcher:(...args)=>net.fetch(...args)})
+  chatGptAccounts ??= new ChatGptAccounts({file:chatGptFile(),codec:secretCodec,openBrowser:url=>shell.openExternal(url),onAccountChanged:()=>chatGptBroker?.cancel(),fetcher:(...args)=>net.fetch(...args),
+    beforeRefresh:claimSpaceCredentialRefresh,onSaved:()=>void pushSpaceCredentials()})
   await chatGptAccounts.load()
   return chatGptAccounts
 }
@@ -1552,6 +1596,12 @@ async function launchBackend(smokeChannel, onExit) {
         applyChatGptEnvironment(spec.env,view,chatGptBroker)
       }
     }
+    // 17 §5: sealed by the keychain here, handed to the runtime only; without a keychain credentials do not sync.
+    delete spec.env.NOVA_SPACE_CREDENTIALS_KEY
+    const credentialsKey = acceptance ? null : await spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec).catch(() => null)
+    if (credentialsKey) spec.env.NOVA_SPACE_CREDENTIALS_KEY = credentialsKey
+    spaceCredentialsEnabled = credentialsKey !== null
+    let credentialsAnnounced = false
     // The tool profile and engine address follow the local-model settings only, never an inherited environment.
     delete spec.env.CONVERSATION_TOOL_PROFILE
     delete spec.env.LOCAL_ENGINE_BASE_URL
@@ -1594,8 +1644,13 @@ async function launchBackend(smokeChannel, onExit) {
     }, onUsage: () => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       refreshRuntimeUsage()
+    }, onCredentialsWrite: request => {
+      if (backend !== spawnedBackend || launchGeneration !== generation) return
+      void writeSpaceCredentials(request)
     }, onStatus: status => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
+      // The runtime's control port is up: tell it this desktop's credentials once per launch (17 §5).
+      if (!credentialsAnnounced) { credentialsAnnounced = true; void pushSpaceCredentials() }
       refreshRuntimeUsage()
       diagnostic.pushCapabilityStatus(status)
       runtimeCapabilities = {...status, generation, diskGeneration, state: backendStatus.state === 'connected' ? 'running' : status.state}
@@ -2529,7 +2584,10 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {
       throw new Error('settings update rejected')
     }
-    return applyDesktopSettings(payload, restart)
+    const result = await applyDesktopSettings(payload, restart)
+    // A key saved here goes to the Space's credentials log (17 §3.1).
+    if (result?.saved !== false && payload?.settingsPatch?.secrets) void pushSpaceCredentials()
+    return result
   })
   // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
   ipcMain.handle('nova:language:get', () => currentLanguage())

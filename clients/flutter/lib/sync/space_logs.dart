@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
+import '../agent_core/chatgpt_accounts.dart';
 import 'conversation_sync.dart';
+import 'credentials_log.dart';
 import 'op_log.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
@@ -118,7 +121,9 @@ class SpaceLogs {
     sync.afterLogs = adopt;
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
-    return SpaceLogs._(sync, store, logs, () {
+    late final SpaceLogs attached;
+    return attached = SpaceLogs._(sync, store, logs, () {
+      attached._detached = true;
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
@@ -170,7 +175,92 @@ class SpaceLogs {
         : Platform.operatingSystem,
   );
 
-  void detach() => _detach();
+  void detach() {
+    _detachCredentials?.call();
+    _detachCredentials = null;
+    _detach();
+  }
+
+  // ---- 17: the credentials log ----
+
+  void Function()? _detachCredentials;
+  bool _detached = false;
+
+  /// The secure-storage key the credentials engine file is kept under: it
+  /// holds the values themselves, so never a plain file (17 §5).
+  static String credentialsStorageKey(String hubSpace) =>
+      'nova.space-credentials.v1.$hubSpace';
+  static const _secureOptions = IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  );
+
+  /// 17 §4: whether this phone refreshes a rotating token or takes another
+  /// device's; also installed as [ChatGptAccounts.refreshGate].
+  late final refresher = CredentialRefresher(
+    credentials: () => credentials,
+    work: () => work,
+    members: () => sync.chain.members.length,
+  );
+
+  /// The synced credentials, once [attachCredentials] finished.
+  CredentialsModel? get credentials => [
+    for (final log in logs)
+      if (log.model case final CredentialsModel m) m,
+  ].firstOrNull;
+
+  /// Adds the credentials log to the rounds once its engine file is read
+  /// from secure storage; [changes] asks for a round when local values move.
+  Future<void> attachCredentials(
+    CredentialBinding binding, {
+    Stream<void>? changes,
+    FlutterSecureStorage storage = const FlutterSecureStorage(),
+  }) async {
+    if (_detachCredentials != null || _detached) return;
+    final key = credentialsStorageKey(sync.hubSpace);
+    Json? saved;
+    try {
+      final raw = await storage.read(key: key, iOptions: _secureOptions);
+      if (raw != null) saved = jsonDecode(raw) as Json;
+      if (saved?['space'] != sync.hubSpace) saved = null;
+    } catch (_) {
+      saved = null;
+    }
+    if (_detachCredentials != null || _detached) return;
+    var tail = Future<void>.value();
+    var closed = false;
+    void save(Json value) {
+      final text = jsonEncode(value);
+      tail = tail.then((_) async {
+        if (closed) return;
+        try {
+          await storage.write(key: key, value: text, iOptions: _secureOptions);
+        } catch (e) {
+          debugPrint('credentials: engine file not saved ($e)');
+        }
+      });
+    }
+
+    final log = OpLog.open(
+      name: 'credentials',
+      space: sync.hubSpace,
+      model: CredentialsModel(binding, state: saved?['model'] as Json?),
+      options: sync.logOptions(save),
+      file: saved,
+    );
+    logs.add(log);
+    sync.logs.add(log);
+    final listening = changes?.listen((_) => sync.nudge());
+    ChatGptAccounts.refreshGate = (subject) async =>
+        (await refresher.decide(chatGptId(subject))).name;
+    _detachCredentials = () {
+      closed = true;
+      unawaited(listening?.cancel());
+      sync.logs.remove(log);
+      logs.remove(log);
+      ChatGptAccounts.refreshGate = null;
+    };
+    sync.nudge();
+  }
 
   /// The settings log's model: `deviceNames`, `backgroundOwner`.
   SettingsSyncModel? get settings => [

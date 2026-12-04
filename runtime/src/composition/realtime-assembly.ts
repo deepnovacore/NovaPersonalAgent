@@ -1,4 +1,5 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
+import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
@@ -543,6 +544,11 @@ export class RealtimeAssembly {
     return result
   }
 
+  /** 17 §4: before main refreshes a ChatGPT token, whether this desktop refreshes it or another device already did. */
+  async claimCredentialRefresh(credential: string): Promise<'refresh' | 'updated'> {
+    return this.#spaceLogs ? this.#spaceLogs.refresher.decide(credential) : 'refresh'
+  }
+
   /** Members' names and models from the settings log (14 §3.1). */
   spaceDeviceNames(): Record<string, DeviceInfo> {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
@@ -641,7 +647,8 @@ export class RealtimeAssembly {
       if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
-        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
+        const credentials = desktopCredentials()
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
         // 15 §P3: the other devices' published tools for the conversation loop.
         this.personalAgent.peerTools = {
