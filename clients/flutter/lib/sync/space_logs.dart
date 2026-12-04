@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,8 +10,9 @@ import 'conversation_sync.dart';
 import 'op_log.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
+import 'work_log.dart';
 
-// 14 §4.1: the conversation and settings logs of one Space, their engine
+// 14 §4.1: the conversation, settings and work logs of one Space, their engine
 // files beside the conversation store, rounds driven by [SpaceSync].
 
 class SpaceLogs {
@@ -78,7 +80,18 @@ class SpaceLogs {
             self: self,
           ),
         ),
+      // 16: delegated tasks, approvals, scheduled runs, token refreshes.
+      open(
+        'work',
+        'work-sync.json',
+        (state, o) => WorkModel(sync.device, state: state, budget: o.opBudget),
+      ),
     ];
+    final work = logs.last;
+    (work.model as WorkModel).onWrite = () {
+      unawaited(work.persist());
+      sync.nudge();
+    };
     sync.logs.addAll(logs);
     store.addListener(sync.nudge);
     settingsChanges?.addListener(sync.nudge);
@@ -108,6 +121,9 @@ class SpaceLogs {
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
       sync.logs.removeWhere(logs.contains);
+      // A model kept after detach must not overwrite a later log's file.
+      (work.model as WorkModel).onWrite = null;
+      work.closed = true;
     });
   }
 
@@ -158,6 +174,13 @@ class SpaceLogs {
   SettingsSyncModel? get settings => [
     for (final log in logs)
       if (log.model case final SettingsSyncModel m) m,
+  ].firstOrNull;
+
+  /// The `work` log's model (16); after [WorkModel.write], call
+  /// `sync.nudge()` to send it.
+  WorkModel? get work => [
+    for (final log in logs)
+      if (log.model case final WorkModel m) m,
   ].firstOrNull;
 }
 

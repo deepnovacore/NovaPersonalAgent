@@ -161,6 +161,18 @@ class OpLog {
 
   void _save() => options.save(file);
 
+  /// Saves the file with the model's state, for a model that queues ops of
+  /// its own between rounds. It waits for a running round: mid-round the
+  /// model may hold ops already handed over but not yet in the file, or
+  /// applied ops whose cursor is not yet committed.
+  Future<void> persist() => _exclusive(() async {
+    if (!closed) _save();
+  });
+
+  /// Set when another log took over this file: saves already queued by
+  /// [persist] are dropped.
+  bool closed = false;
+
   Future<T> _exclusive<T>(Future<T> Function() run) {
     final result = _tail.then((_) => run());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});

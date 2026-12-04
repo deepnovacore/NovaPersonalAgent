@@ -95,6 +95,14 @@ export class OpLog {
   get #identity(): SyncIdentity { return this.options.identity }
   get #max(): number { return this.options.maxEntryBytes ?? 64 * 1024 }
   #save(): void { this.options.save(structuredClone(this.file)) }
+  /**
+   * Saves the file with the model's state, for a model that queues ops of its own between rounds. It waits for a
+   * running round: mid-round the model may hold ops already handed over but not yet in the file, or applied ops
+   * whose cursor is not yet committed.
+   */
+  persist(): Promise<void> { return this.#exclusive(async () => { if (!this.closed) this.#save() }) }
+  /** Set when another log took over this file: saves already queued by persist() are dropped. */
+  closed = false
 
   #exclusive<T>(run: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(run)
