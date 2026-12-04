@@ -79,7 +79,8 @@ app="$archive/Products/Applications/Runner.app"
 for pair in \
   ":$release_id" \
   "PlugIns/NovaNotificationService.appex/:$release_id.NotificationService" \
-  "PlugIns/NovaShareExtension.appex/:$release_id.ShareExtension"; do
+  "PlugIns/NovaShareExtension.appex/:$release_id.ShareExtension" \
+  "PlugIns/NovaWidgets.appex/:$release_id.Widgets"; do
   plist="$app/${pair%%:*}Info.plist"
   want="${pair#*:}"
   id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"

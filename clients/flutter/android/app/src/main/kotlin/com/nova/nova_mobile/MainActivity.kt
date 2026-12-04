@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         NovaPermissions.attach(this)
         NovaScheduleBridge.opened(intent)
+        NovaWidgetBridge.opened(intent)
         // A recreated activity gets its first intent again; that share is already in the inbox.
         if (savedInstanceState == null) takeShared(intent)
         // The isolated acceptance package stays visible while waiting for consent.
@@ -52,6 +53,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent); NovaSpacePush.opened(intent)
         takeShared(intent)
+        NovaWidgetBridge.opened(intent)
         if (NovaScheduleBridge.opened(intent)) flutterEngine?.dartExecutor?.binaryMessenger?.let {
             io.flutter.plugin.common.MethodChannel(it, NovaScheduleBridge.OPENED_CHANNEL).invokeMethod("opened", null)
         }
@@ -77,6 +79,7 @@ class MainActivity : FlutterActivity() {
         CallBridge.register(this, flutterEngine)
         NovaImageBridge.register(applicationContext, flutterEngine)
         NovaScheduleBridge.install(this, flutterEngine)
+        NovaWidgetBridge.install(this, flutterEngine)
         spacePush = runtime.attachPush(this)
         spaceTools = NovaSpaceTools(this, flutterEngine.dartExecutor.binaryMessenger)
         artifactHost = ArtifactWebHost(this, flutterEngine.dartExecutor.binaryMessenger)

@@ -159,6 +159,7 @@ import Network
       NovaBackgroundExecution.install(with: registrar.messenger())
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaWidgets") { NovaWidgetBridge.install(registrar: registrar) }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaWorkspace") {
       let bridge = NovaWorkspaceBridge(messenger: registrar.messenger())
       workspace = bridge

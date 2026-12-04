@@ -84,6 +84,7 @@ import 'profile/profile_page.dart';
 import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
+import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
 import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
@@ -651,6 +652,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
@@ -665,6 +667,62 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The "comes in once sent" note is shown once per wait.
   bool _sharedWaitShown = false;
+
+  /// The home-screen widgets: what they show and where their taps lead.
+  final _homeWidgets = HomeWidgets();
+  bool _homeWidgetAvatarWatched = false;
+
+  /// Hands the widgets today's todos, the brief and the portrait. Cheap to
+  /// call on every build: the snapshot is made at most once a second.
+  void _publishHomeWidgets() {
+    _homeWidgets.publish(
+      () => homeWidgetSnapshot(
+        todos:
+            lifeHost.store?.snapshot?.object('life')['todos'] as List? ??
+            const [],
+        timeline: _experience ? null : profileAgent?.repository.value,
+        assistantName: _assistantName,
+        language: language,
+      ),
+    );
+    final pets = petAvatarStore;
+    if (!_homeWidgetAvatarWatched) {
+      _homeWidgetAvatarWatched = true;
+      pets.addListener(_publishHomeWidgets);
+    }
+    if (pets.loaded && !pets.busy) {
+      final file = pets.customFileExists ? pets.customPath : null;
+      unawaited(
+        _homeWidgets.setAvatar(
+          key: file ?? 'default',
+          file: file,
+          asset: petAvatarAnimatedAsset,
+        ),
+      );
+    }
+  }
+
+  /// A widget tap: the timeline, the chat ready to type, or a voice call.
+  Future<void> _takeWidgetRoute() async {
+    // The tap is kept natively until there is a chat to open.
+    if (agentCore == null) return;
+    final route = await _homeWidgets.takeRoute();
+    if (route == null || !mounted) return;
+    final shell = ModalRoute.of(context);
+    Navigator.of(context).popUntil((r) => r == shell || r.isFirst);
+    switch (route) {
+      case HomeWidgetRoute.timeline:
+        setState(() => _tab = HomeTab.timeline);
+      case HomeWidgetRoute.chat:
+        setState(() => _tab = HomeTab.chat);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => localConversation.currentState?.focusInput(),
+        );
+      case HomeWidgetRoute.voice:
+        setState(() => _tab = HomeTab.chat);
+        _openVoice();
+    }
+  }
 
   /// A task notification the user tapped opens that task.
   Future<void> _takeOpenedTask() async {
@@ -793,6 +851,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
+    _homeWidgets.onRoute(() => unawaited(_takeWidgetRoute()));
     unawaited(_mcp.reload());
     for (final account in _accounts) {
       unawaited(account.open().catchError((Object _) {}));
@@ -1323,6 +1382,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           unawaited(_takeShared());
           unawaited(_takeOpenedTask());
+          unawaited(_takeWidgetRoute());
         });
         // Get started asked to go on to the model settings.
         if (GetStartedHandoff.take() != null) {
@@ -3101,6 +3161,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void dispose() {
     _spaceLogs?.detach();
     _spaceLogs = null;
+    _homeWidgets.dispose();
+    if (_homeWidgetAvatarWatched) {
+      _petAvatarStore?.removeListener(_publishHomeWidgets);
+    }
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();
@@ -3712,6 +3776,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   Widget build(BuildContext context) {
+    _publishHomeWidgets();
     final host = agentCore;
     final selectedChat = chatId;
     final selectedHost = host == null || selectedChat == null
