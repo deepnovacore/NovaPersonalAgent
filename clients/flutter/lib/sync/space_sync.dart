@@ -472,6 +472,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     identity.update(next, next.keysFor(device, keys.encryption));
     await _persist();
     notifyListeners();
+    // A new epoch (a member removed) means a new notification key (§2.7.1).
+    unawaited(_push?.refresh());
   }
 
   bool get removed => !chain.members.containsKey(device);
@@ -484,6 +486,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   /// Members' own names for themselves, from the settings log (14 §3.1).
   Map<String, String> deviceNames = const {};
+
+  // ---- notices with content (12 §2.7.1) ----
+
+  /// This phone's notification key, once the native side holds it.
+  String? noticeKey;
+
+  /// Hands [noticeKey] to the settings log (set by the logs).
+  void Function(String key)? noticeKeyListener;
 
   /// The owner of each kind of work as last decided with fresh hub data,
   /// and when.
@@ -648,6 +658,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         onWake: () async {
           await wake();
           if (health != SyncHealth.synced) throw StateError('$lastError');
+        },
+        epoch: () => _newestKeys()?.epoch ?? 0,
+        onNoticeKey: (key) {
+          if (noticeKey == key) return;
+          noticeKey = key;
+          noticeKeyListener?.call(key);
+          nudge();
         },
       )).start(),
     );

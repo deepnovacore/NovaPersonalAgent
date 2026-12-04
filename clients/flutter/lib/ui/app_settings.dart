@@ -73,6 +73,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ),
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
+          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ], hue: NovaHue.conversation),
       SettingsSection(
@@ -217,6 +220,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _diarySettings();
       case 'message_display':
         await _messageDisplaySettings();
+      case 'notifications':
+        await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
       case 'calls':

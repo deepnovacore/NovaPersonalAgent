@@ -9,7 +9,7 @@ const DEVICE = /^[A-Za-z0-9_-]{1,256}$/u
 /** Finished items kept (16 §4), counted in log order so every device drops the same ones. */
 export const WORK_KEEP_FINISHED = 1000
 
-export type WorkKind = 'task' | 'approval' | 'schedule' | 'credential'
+export type WorkKind = 'task' | 'approval' | 'schedule' | 'credential' | 'definition'
 export type TaskState = 'open' | 'cancelled' | 'running' | 'finished'
 export interface WorkItem {
   kind: WorkKind
@@ -34,6 +34,9 @@ export interface WorkItem {
   asked?: string
   /** "Allow for the rest of this task" on a non-critical approval (board A ②). */
   forTask?: boolean
+  /** A scheduled task's definition (16 §2, 15 §3.6) and the device that wrote the current one. */
+  def?: Obj
+  editedBy?: string
 }
 /** `claims`: keys this device claimed, and its standing once its own claim was read back. */
 interface WorkState {items: Record<string, WorkItem>, finished: number, unsent: Obj[], claims: Record<string, ClaimStanding>}
@@ -42,6 +45,7 @@ export const taskKey = (task: string): string => `task:${task}`
 export const approvalKey = (approval: string): string => `approval:${approval}`
 export const scheduleKey = (schedule: string, slot: string): string => `schedule:${schedule}|${slot}`
 export const credentialKey = (credential: string, generation: number): string => `credential:${credential}|${generation}`
+export const definitionKey = (schedule: string): string => `def:${schedule}`
 
 const id = (v: unknown): v is string => typeof v === 'string' && ID.test(v)
 const device = (v: unknown): v is string => typeof v === 'string' && DEVICE.test(v)
@@ -80,6 +84,10 @@ export function workKey(op: Obj): string | null {
       return id(op.schedule) && time(op.slot) && ['done', 'failed', 'unknown'].includes(op.status) && object(op.result) ? scheduleKey(op.schedule, op.slot) : null
     case 'credential.refresh.claim':
       return id(op.credential) && generation(op.generation) ? credentialKey(op.credential, op.generation) : null
+    case 'schedule.define':
+      return id(op.schedule) && object(op.def) ? definitionKey(op.schedule) : null
+    case 'schedule.remove':
+      return id(op.schedule) ? definitionKey(op.schedule) : null
     default:
       return null
   }
@@ -262,6 +270,19 @@ export class WorkModel implements LogModel {
         if (item) return false
         items[key] = {kind: 'credential', by: from, state: 'claimed', claimer: from}
         this.#finish(key, items[key]!)
+        return true
+      case 'schedule.define':
+        // Any member edits; the later one in hub order wins. A removed definition stays removed.
+        if (item?.state === 'removed') return false
+        if (!item) items[key] = {kind: 'definition', by: from, state: 'active', def: op.def, editedBy: from}
+        else Object.assign(item, {def: op.def, editedBy: from})
+        return true
+      case 'schedule.remove':
+        if (!item || item.state !== 'active') return false
+        item.state = 'removed'
+        item.editedBy = from
+        delete item.def
+        this.#finish(key, item)
         return true
     }
     return false

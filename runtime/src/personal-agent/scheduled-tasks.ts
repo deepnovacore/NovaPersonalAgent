@@ -98,6 +98,35 @@ export class ScheduleService{
  pause(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'pause',null,item=>{item.enabled=false;item.next_slot=null})}
  resume(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'resume',null,item=>{item.enabled=true;delete item.spent;item.cursor=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor))).toISOString();item.next_slot=nextOccurrence(item.rule,new Date(item.cursor));if(!item.next_slot)throw Error('schedule_in_past')})}
  delete(requestId:string,scheduleId:string,revision:number){return this.#edit(requestId,scheduleId,revision,'delete',null,item=>{item.archived=true;item.enabled=false;item.next_slot=null})}
+ /**
+  * A definition from the Space's `work` log (15 §3.6), kept under its Space id: created, or updated in place. A changed
+  * calendar or switch starts from now, as an edit here does; content alone keeps the pending slot.
+  */
+ adoptShared(scheduleId:string,value:ScheduleInput,enabled:boolean,source:ScheduleCreateAuthority):Promise<Schedule>{
+  const input=scheduleInputSchema.parse(value),authority=authoritySchema.parse(source)
+  this.#context(input.context,authority)
+  return this.#mutate(next=>{
+   const now=this.now(),item=next.items.find(item=>item.id===id.parse(scheduleId))
+   if(!item){
+    if(next.items.length>=4096)throw Error('schedule_capacity')
+    const next_slot=enabled?nextOccurrence(input.rule,now):null
+    // An enabled one-off whose time has passed is spent here, not paused: the Space keeps it enabled for its executor.
+    const created:Schedule={...input,id:scheduleId,revision:1,enabled:next_slot!==null,archived:false,authority,cursor:now.toISOString(),next_slot,missed_count:0,dst_gap_count:0,...(enabled&&next_slot===null&&input.rule.kind==='once'?{spent:true as const}:{})}
+    next.items.push(created);return structuredClone(created)
+   }
+   const before=structuredClone(item),moved=calendar(input.rule)!==calendar(item.rule)||item.enabled!==enabled&&!(item.spent&&enabled)||item.archived
+   Object.assign(item,input,{authority,archived:false})
+   // Paused in the Space: no longer a spent one-off that the Space keeps enabled.
+   if(!enabled)delete item.spent
+   if(moved){item.cursor=new Date(Math.max(+now,Date.parse(item.cursor))).toISOString();item.next_slot=enabled?nextOccurrence(item.rule,new Date(item.cursor)):null;item.enabled=item.next_slot!==null;delete item.spent}
+   if(!isDeepStrictEqual(before,item))item.revision++
+   return structuredClone(item)
+  })
+ }
+ /** A definition removed from the Space: kept as deleted here too. */
+ archiveShared(scheduleId:string):Promise<void>{
+  return this.#mutate(next=>{const item=next.items.find(item=>item.id===id.parse(scheduleId));if(!item||item.archived)return;item.archived=true;item.enabled=false;item.next_slot=null;item.revision++})
+ }
  async runNow(requestId:string,scheduleId:string,expectedRevision:number):Promise<ScheduleRun>{
   const item=this.get(scheduleId)
   return this.#mutate(next=>this.#request(next,item.authority.user_scope,requestId,{operation:'run_now',scheduleId,expectedRevision},'run',()=>{

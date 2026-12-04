@@ -75,12 +75,17 @@ class SpaceLogs {
         open(
           'settings',
           'settings-sync.json',
-          (state, _) => SettingsSyncModel(
-            settings,
-            state: state,
-            device: sync.device,
-            self: self,
-          )..tools = tools,
+          (state, _) =>
+              SettingsSyncModel(
+                  settings,
+                  state: state,
+                  device: sync.device,
+                  self: self,
+                )
+                ..tools = tools
+                ..noticeKey = sync.noticeKey == null
+                    ? null
+                    : DevicePush(sync.noticeKey!),
         ),
       // 16: delegated tasks, approvals, scheduled runs, token refreshes.
       open(
@@ -116,12 +121,16 @@ class SpaceLogs {
 
     adopt();
     sync.afterLogs = adopt;
+    // 12 §2.7.1: this phone's notification key, once the native side holds it.
+    void noticeKey(String key) => model?.noticeKey = DevicePush(key);
+    sync.noticeKeyListener = noticeKey;
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
     return SpaceLogs._(sync, store, logs, () {
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
+      if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
       sync.logs.removeWhere(logs.contains);
       // A model kept after detach must not overwrite a later log's file.
       (work.model as WorkModel).onWrite = null;

@@ -31,6 +31,22 @@ class _Platform implements PushPlatform {
   @override
   Future<void> wakeDone({required int id, required bool synced}) async =>
       done.add((id, synced));
+
+  /// Notice keys the native side holds, by handle (12 §2.7.1).
+  final keys = <String, String>{};
+  @override
+  Future<void> configureSpace({
+    required String handle,
+    required String key,
+  }) async => keys[handle] = key;
+  @override
+  Future<void> removeSpace(String handle) async => keys.remove(handle);
+  @override
+  Future<void> setNoticePrefs({
+    required bool showContent,
+    String? quietStart,
+    String? quietEnd,
+  }) async {}
 }
 
 /// The gateway's side of 12 §2.7, recording each call.
@@ -79,6 +95,8 @@ void main() {
   Object? grantFailure;
   late DateTime now;
   Object? roundFailure;
+  var epoch = 1;
+  late List<String> published;
 
   SpacePush push({String gatewayUrl = 'https://push.example.invalid'}) =>
       SpacePush(
@@ -94,6 +112,8 @@ void main() {
           rounds++;
           if (roundFailure != null) throw roundFailure!;
         },
+        epoch: () => epoch,
+        onNoticeKey: published.add,
         gatewayUrl: gatewayUrl,
         platform: platform,
         request: gateway.call,
@@ -111,6 +131,42 @@ void main() {
     grantFailure = null;
     now = DateTime.utc(2026, 12, 3);
     roundFailure = null;
+    epoch = 1;
+    published = [];
+  });
+
+  test('notice key: made once, held natively under the handle, published; '
+      'replaced after a new epoch; forgotten with the Space', () async {
+    final p = push();
+    await p.start();
+    expect(platform.keys.keys, ['h0']);
+    final first = platform.keys['h0']!;
+    expect(published, [first]);
+    expect(RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(first), isTrue);
+    // A later open within the renewal day: same key, published again.
+    await p.refresh();
+    expect(published, [first, first]);
+    expect(gateway.calls, ['POST /v1/registrations']);
+    // A member was removed (new epoch): a new key, the old one never again.
+    epoch = 2;
+    await p.refresh();
+    expect(platform.keys['h0'], isNot(first));
+    expect(published.last, platform.keys['h0']);
+    // A new handle (re-registration) takes the key along and drops the old.
+    final key = platform.keys['h0']!;
+    gateway.live.clear();
+    now = now.add(const Duration(days: 2));
+    await p.refresh();
+    expect(platform.keys, {'h1': key});
+    p.stop();
+    await SpacePush.forget(
+      'space-1',
+      store,
+      request: gateway.call,
+      platform: platform,
+    );
+    expect(platform.keys, isEmpty);
+    expect(store.values.keys.where((k) => k.contains('notice')), isEmpty);
   });
 
   test('without a configured gateway nothing is asked or sent', () async {

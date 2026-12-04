@@ -1,0 +1,208 @@
+import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {z} from 'zod'
+import {cachedPresence, cachedShared} from '../ledger-v2/background-owner.js'
+import {CATCHUP_MS, planSlot} from '../ledger-v2/schedule-plan.js'
+import type {Notice} from '../ledger-v2/push-notice.js'
+import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
+import {scheduleKey, type WorkModel} from '../ledger-v2/work-log.js'
+import {canonicalJson} from '../text/canonical-json.js'
+import {scheduleInputSchema, type Schedule, type ScheduleCreateAuthority, type ScheduleRun, type ScheduleService} from './scheduled-tasks.js'
+
+// 15 §3 (P6) on the desktop: scheduled tasks shared through the Space's `work` log.
+// - Definitions (16 §2 `schedule.define` / `schedule.remove`, 15 §3.6) mirror both ways between the log and the local
+//   ScheduleService: a local edit not yet synced wins, otherwise the log's.
+// - Before a scheduled run starts, the planner (15 §3.2–3.3, T7) decides whether this desktop claims the slot; it runs
+//   only after its `schedule.claim` reads back `won`. A slot another device won is skipped here.
+// - A finished run this desktop won writes `schedule.result` and sends the phones a notice with content (12 §2.7.1).
+
+const WORK_ID = /^[A-Za-z0-9_.:-]{1,128}$/u
+/** The unified definition (15 §3.6): the desktop's input plus who runs it and what an unattended run may do. */
+export const sharedDefinitionSchema = scheduleInputSchema.extend({
+  v: z.literal(1),
+  executor: z.string().regex(/^(auto|[A-Za-z0-9_-]{1,256})$/u),
+  permission: z.enum(['read_only', 'auto']),
+  enabled: z.boolean(),
+}).strict()
+export type SharedDefinition = z.infer<typeof sharedDefinitionSchema>
+export type Gate = 'run' | 'wait' | 'skip' | 'missed'
+
+export interface SpaceSchedulesLogs {
+  work: WorkModel | null
+  device: string | null
+  members: ReadonlySet<string> | null
+  deviceName(device: string): string
+  notifyPhones(notice: Notice, tag?: string): Promise<number>
+}
+
+export interface SpaceSchedulesOptions {
+  /** The Space directory: `schedule-sync.json` here, and the owner decision the memory worker writes. */
+  directory: string
+  schedules: ScheduleService
+  logs: () => SpaceSchedulesLogs | null
+  /** The authority an adopted definition runs under (the user's own, created on another device). */
+  authority: (id: string, context: SharedDefinition['context']) => ScheduleCreateAuthority
+  now?: () => number
+}
+
+/**
+ * `synced`: per definition, the hash both sides last agreed on. `waiting`: the log's hash when this desktop sent its
+ * own version; while the log still shows that, the op is on its way (queued, or sent and not read back yet).
+ */
+interface SyncFile {synced: Record<string, string>, waiting: Record<string, string>, extras: Record<string, {executor: string, permission: 'read_only' | 'auto'}>}
+const FILE = 'schedule-sync.json'
+const hash = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('base64url')
+/** A notice tag: opaque, one per schedule, so one task's notices replace each other. */
+export const noticeTag = (schedule: string): string => createHash('sha256').update(`schedule\0${schedule}`).digest('base64url').slice(0, 22)
+
+export class SpaceSchedules {
+  readonly #reported = new Set<string>()
+  #file: SyncFile
+
+  constructor(private readonly options: SpaceSchedulesOptions) {
+    try {
+      const v = JSON.parse(readFileSync(join(options.directory, FILE), 'utf8')) as Partial<SyncFile>
+      this.#file = {synced: v.synced ?? {}, waiting: v.waiting ?? {}, extras: v.extras ?? {}}
+    } catch {
+      this.#file = {synced: {}, waiting: {}, extras: {}}
+    }
+  }
+
+  #now(): number { return this.options.now?.() ?? Date.now() }
+  #save(): void { writeFileAtomic(join(this.options.directory, FILE), JSON.stringify(this.#file), 0o600) }
+
+  /** The unified definition of a local schedule. */
+  definition(item: Schedule): SharedDefinition {
+    const extra = this.#file.extras[item.id] ?? {executor: 'auto', permission: 'read_only'}
+    // A one-off this device has spent stays enabled in the Space: the device that runs it spends it there itself.
+    return {v: 1, title: item.title, goal: item.goal, acceptance: item.acceptance, rule: item.rule, context: item.context, executor: extra.executor, permission: extra.permission, enabled: item.enabled || item.spent === true}
+  }
+
+  /** One mirroring pass; never throws (the next tick tries again). */
+  async sync(): Promise<void> {
+    const logs = this.options.logs(), work = logs?.work
+    if (!logs || !work) return
+    try {
+      const local = new Map(this.options.schedules.list().filter(item => WORK_ID.test(item.id)).map(item => [item.id, item]))
+      const remote = new Map<string, SharedDefinition | null>(), removed = new Set<string>(), unreadable = new Set<string>()
+      for (const [key, item] of Object.entries(work.items)) {
+        if (item.kind !== 'definition') continue
+        const id = key.slice(4)
+        if (item.state !== 'active') {removed.add(id);remote.set(id, null);continue}
+        const def = sharedDefinitionSchema.safeParse(item.def)
+        if (def.success) remote.set(id, def.data)
+        else unreadable.add(id)
+      }
+      // An edit of ours still on its way: the log has not caught up yet, so it is no news from the others.
+      const unsent = new Set(((work.state as {unsent?: {type?: unknown, schedule?: unknown}[]}).unsent ?? [])
+        .filter(op => op.type === 'schedule.define' || op.type === 'schedule.remove').map(op => op.schedule))
+      let changed = false
+      for (const id of new Set([...local.keys(), ...remote.keys(), ...Object.keys(this.#file.synced)])) {
+        // Another device's newer shape: left alone until this desktop understands it.
+        if (unsent.has(id) || unreadable.has(id)) continue
+        const mine = local.get(id), theirs = remote.get(id) ?? null
+        // Removal is final in the log (16 §2): whatever this desktop still has or sent, it goes.
+        if (removed.has(id)) {
+          if (mine) await this.options.schedules.archiveShared(id)
+          if (this.#file.synced[id] !== 'gone' || id in this.#file.waiting) {this.#file.synced[id] = 'gone';delete this.#file.waiting[id];changed = true}
+          continue
+        }
+        const def = mine ? this.definition(mine) : null
+        const hl = def ? hash(def) : 'gone', hr = theirs ? hash(theirs) : 'gone', last = this.#file.synced[id]
+        if (hl === hr) {
+          if (last !== hl || id in this.#file.waiting) {this.#file.synced[id] = hl;delete this.#file.waiting[id];changed = true}
+          continue
+        }
+        if (id in this.#file.waiting) {
+          if (this.#file.waiting[id] === hr) continue
+          // The log moved on: ours landed and another device's came after it, or theirs came first; hub order decides.
+          delete this.#file.waiting[id]
+          changed = true
+        }
+        // Ours changed since the last sync (or the Space has never seen it): ours goes out.
+        if (def && (last === undefined ? theirs === null : hl !== last)) {
+          if (work.write({type: 'schedule.define', schedule: id, def})) {this.#file.synced[id] = hl;this.#file.waiting[id] = hr;changed = true}
+          continue
+        }
+        if (!def && last !== undefined && hl !== last && theirs !== null) {
+          if (work.write({type: 'schedule.remove', schedule: id})) {this.#file.synced[id] = 'gone';this.#file.waiting[id] = hr;changed = true}
+          continue
+        }
+        // Otherwise the Space's version is the news.
+        if (theirs) {
+          this.#file.extras[id] = {executor: theirs.executor, permission: theirs.permission}
+          const {executor: _e, permission: _p, enabled, v: _v, ...input} = theirs
+          await this.options.schedules.adoptShared(id, input, enabled, this.options.authority(id, theirs.context))
+        } else if (mine) {
+          await this.options.schedules.archiveShared(id)
+        }
+        this.#file.synced[id] = hr
+        changed = true
+      }
+      if (changed) this.#save()
+    } catch {
+      // A definition the local store refuses (another device's newer shape) waits for an update.
+    }
+  }
+
+  /**
+   * Whether a scheduled run may start now (15 §3.2). `run` once this desktop's claim read back `won`, or when no Space
+   * is synced; `skip` when another device has it or it is not this desktop's; `wait` meanwhile.
+   */
+  gate(run: ScheduleRun): Gate {
+    const logs = this.options.logs(), work = logs?.work
+    if (!run.slot || !WORK_ID.test(run.schedule_id)) return 'run'
+    const slot = run.slot.scheduled_at, late = this.#now() > Date.parse(slot) + CATCHUP_MS
+    // Logs not read yet (startup, before the first round): a synced Space waits for them, a plain local one runs.
+    if (!logs || !work || !logs.device || !logs.members) return cachedShared(this.options.directory) ? late ? 'missed' : 'wait' : 'run'
+    const members = [...logs.members]
+    // A sole member keeps working offline, as before the Space.
+    if (members.length <= 1) return 'run'
+    const key = scheduleKey(run.schedule_id, slot), {winner, standing} = work.claim(key)
+    if (standing === 'won') return 'run'
+    if (standing === 'lost' || (winner !== null && winner !== logs.device)) return 'skip'
+    // A claim still unconfirmed past the window (hub out of reach) does not hold up the next slots.
+    if (late) return 'missed'
+    if (standing === 'pending') return 'wait'
+    // Without a fresh word from the hub this desktop takes nothing over (D13).
+    const presence = cachedPresence(this.options.directory, this.#now())
+    if (!presence) return 'wait'
+    const extra = this.#file.extras[run.schedule_id]
+    const decision = planSlot({executor: extra?.executor ?? 'auto', enabled: true, slot: Date.parse(slot), now: this.#now(), self: logs.device, phone: false, foreground: true,
+      members, owner: presence.owner, ownerSeen: presence.owner === null ? null : presence.seen[presence.owner] ?? null, claimed: winner !== null})
+    if (decision !== 'claim') return decision
+    return work.write({type: 'schedule.claim', schedule: run.schedule_id, slot}) ? 'wait' : 'run'
+  }
+
+  /** Who ran a slot this desktop skipped, for the run's note. */
+  winner(run: ScheduleRun): string | null {
+    const logs = this.options.logs(), work = logs?.work
+    if (!run.slot || !work) return null
+    const winner = work.claim(scheduleKey(run.schedule_id, run.slot.scheduled_at)).winner
+    return winner === null ? null : logs!.deviceName(winner)
+  }
+
+  /** A terminal run this desktop won: its result to the log, a notice to the phones. Once per run. */
+  async finished(run: ScheduleRun): Promise<void> {
+    const logs = this.options.logs(), work = logs?.work, summary = run.terminal_summary
+    if (!run.slot || !logs || !work || !summary || !logs.device || !WORK_ID.test(run.schedule_id)) return
+    const key = scheduleKey(run.schedule_id, run.slot.scheduled_at), item = work.item(key)
+    if (this.#reported.has(key) || item?.state !== 'running' || item.claimer !== logs.device) return
+    this.#reported.add(key)
+    const done = summary.outcome === 'completed'
+    work.write({type: 'schedule.result', schedule: run.schedule_id, slot: run.slot.scheduled_at, status: done ? 'done' : 'failed', result: {outcome: summary.outcome, text: summary.text.slice(0, 2000)}})
+    await logs.notifyPhones({kind: 'result', title: run.definition.title, body: done ? summary.text : summary.text || '这次没有完成，打开 NearSide 查看。'}, noticeTag(run.schedule_id))
+  }
+
+  /** The definitions the Space holds (devices that never ran them here included), for clients. */
+  shared(): {id: string, def: SharedDefinition}[] {
+    const work = this.options.logs()?.work
+    if (!work) return []
+    return Object.entries(work.items).flatMap(([key, item]) => {
+      if (item.kind !== 'definition' || item.state !== 'active') return []
+      const def = sharedDefinitionSchema.safeParse(item.def)
+      return def.success ? [{id: key.slice(4), def: def.data}] : []
+    })
+  }
+}

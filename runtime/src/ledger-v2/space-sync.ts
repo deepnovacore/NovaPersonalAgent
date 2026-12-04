@@ -221,7 +221,9 @@ export class SpaceSync implements LedgerSyncSetup {
 
   private writeOwners(owns: Record<string, boolean>): void {
     mkdirSync(this.context.directory, {recursive: true})
-    writeFileAtomic(join(this.context.directory, OWNER_FILE), JSON.stringify({...owns, sole: this.chain.members.size <= 1, at: Date.now()}))
+    // The owners and when each member was last seen, for the scheduled-run planner on the main thread (15 §3.3).
+    writeFileAtomic(join(this.context.directory, OWNER_FILE), JSON.stringify({...owns, sole: this.chain.members.size <= 1, at: Date.now(),
+      owner: this.owners.get('all') ?? null, seen: Object.fromEntries([...this.lastSeen].map(([d, v]) => [d, v.at]))}))
   }
 
   /**

@@ -41,8 +41,21 @@ export const deviceKey = (key: string): {device: string, tools: boolean} | null 
   return DEVICE_ID.test(device) ? {device, tools} : null
 }
 /** "Use this device's settings" leaves out the owner choice and the device entries. */
+/** `device.<id>.push`: a phone's notification key (12-hub-spec §2.7.1), written only by that phone. */
+export const DEVICE_PUSH_SUFFIX = '.push'
+export interface DevicePush {v: 1, key: string}
+export const devicePush = (v: unknown): DevicePush | null =>
+  isRecord(v) && Object.keys(v).length === 2 && v.v === 1 && typeof v.key === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v.key) ? {v: 1, key: v.key} : null
+/** The device of a `device.<id>.push` key, else null. */
+export const devicePushKey = (key: string): string | null => {
+  if (!key.startsWith(DEVICE_KEY_PREFIX) || !key.endsWith(DEVICE_PUSH_SUFFIX) || key.length <= DEVICE_KEY_PREFIX.length + DEVICE_PUSH_SUFFIX.length) return null
+  const device = key.slice(DEVICE_KEY_PREFIX.length, -DEVICE_PUSH_SUFFIX.length)
+  return DEVICE_ID.test(device) ? device : null
+}
+/** The device that alone may write [key], for per-device entries. */
+export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
 const pushedKey = (key: string): boolean => key !== BACKGROUND_OWNER_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
-const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || deviceKey(key) !== null)
+const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || keyOwner(key) !== null)
 
 export interface SettingsBinding {
   /** Current local values, only keys this device keeps. */
@@ -99,6 +112,7 @@ export class SettingsSyncModel implements LogModel {
   get state(): Obj { return this.#state }
   valid(op: Obj): boolean {
     if (op.type !== 'setting.set' || !syncedKey(op.key)) return false
+    if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
       (op.key !== BACKGROUND_OWNER_KEY || op.value === null || typeof op.value === 'string')
@@ -123,6 +137,15 @@ export class SettingsSyncModel implements LogModel {
     }
     return out
   }
+  /** Each member phone's notification key, by device id (12-hub-spec §2.7.1). */
+  get devicePush(): Record<string, DevicePush> {
+    const out: Record<string, DevicePush> = {}
+    for (const [key, value] of Object.entries(this.#state.settings)) {
+      const device = devicePushKey(key), push = device === null ? null : devicePush(value)
+      if (push) out[device!] = push
+    }
+    return out
+  }
   get backgroundOwner(): string { const v = this.#state.settings[BACKGROUND_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
   erases(): boolean { return false }
 
@@ -136,8 +159,8 @@ export class SettingsSyncModel implements LogModel {
     for (const [key, value] of Object.entries(local)) {
       if (!syncedKey(key)) continue
       // Only this device writes its own entries.
-      const entry = deviceKey(key)
-      if (entry !== null && entry.device !== this.device) continue
+      const owner = keyOwner(key)
+      if (owner !== null && owner !== this.device) continue
       // An unset value is not pushed: it would clear what the Space has.
       const now = canon(value), forced = push && pushedKey(key) && value != null
       if (this.#state.base[key] === now && !forced) continue
@@ -154,8 +177,8 @@ export class SettingsSyncModel implements LogModel {
       const local = this.binding.read(), out: Record<string, unknown> = {}
       for (const {op, own, from} of ops) {
         const key = op.key as string
-        const entry = deviceKey(key)
-        if (entry !== null && entry.device !== from) continue
+        const owner = keyOwner(key)
+        if (owner !== null && owner !== from) continue
         // A local change not sent yet is sent next and wins.
         this.#state.settings[key] = op.value
         if (!this.#unsent(local, key) && !own) out[key] = op.value

@@ -1,6 +1,7 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
+import {SpaceSchedules} from '../personal-agent/space-schedules.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
@@ -557,6 +558,7 @@ export class RealtimeAssembly {
   }
 
   #closeSpaceApprovals(): void {
+    this.personalAgent.spaceSchedules = undefined
     if (this.#spaceApprovals === undefined) return
     this.personalAgent.setSpaceApprovals(undefined)
     this.#spaceApprovals.dispose()
@@ -639,6 +641,18 @@ export class RealtimeAssembly {
       }
       await this.core.start()
       if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      // 15 §3 (P6): scheduled tasks shared through the Space's `work` log, results noticed to the phones. Installed
+      // before `open()`, whose first reconcile must already hold back a slot another device may win.
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined && this.personalAgent.spaceSchedules === undefined) {
+        const scope = this.personalAgent.userScope
+        this.personalAgent.spaceSchedules = new SpaceSchedules({directory: this.#spaceDirectory, schedules: this.personalAgent.schedules,
+          authority: (id, context) => ({user_scope: scope, source: 'ui', origin_ref: 'space-schedule:' + id, source_refs: [], allowed_context: context}),
+          logs: () => {
+            const logs = this.#spaceLogs
+            return logs ? {work: logs.work, device: logs.device, members: logs.members, notifyPhones: (notice, tag) => logs.notifyPhones(notice, tag),
+              deviceName: device => logs.settings?.deviceNames[device]?.name ?? device} : null
+          }})
+      }
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
         this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
@@ -653,7 +667,9 @@ export class RealtimeAssembly {
             await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
         }
         if (this.#spaceApprovals === undefined) {
-          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener)})
+          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener),
+            // 15 §3.4: the phones learn of it; no approve button in the notice, the card is answered in the app.
+            requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, 'approval-' + approval.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 40))})
           this.#spaceApprovals = approvals
           this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
         }

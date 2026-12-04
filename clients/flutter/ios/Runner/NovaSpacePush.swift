@@ -33,6 +33,11 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
       case "wakeDone":
         if let id = args["id"] as? Int, id == self.wakeID { self.finishWake(args["synced"] as? Bool == true ? .newData : .failed) }
         reply(nil)
+      case "setNoticePrefs":
+        // T3 and quiet hours: the notification service extension reads these (12-hub-spec §2.7.1).
+        let prefs = NovaPushCrypto.Prefs(showContent: args["showContent"] as? Bool ?? true,
+          quietStart: args["quietStart"] as? String, quietEnd: args["quietEnd"] as? String)
+        do { try NovaPushCrypto.savePrefs(prefs); reply(nil) } catch { reply(FlutterError(code: "push_prefs_unavailable", message: nil, details: nil)) }
       case "removeSpace":
         if let handle = args["handle"] as? String { NovaPushCrypto.remove(handle: handle) }; reply(nil)
       default: reply(FlutterMethodNotImplemented)

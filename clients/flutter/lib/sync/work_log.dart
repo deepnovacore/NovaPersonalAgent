@@ -26,6 +26,7 @@ String approvalKey(String approval) => 'approval:$approval';
 String scheduleKey(String schedule, String slot) => 'schedule:$schedule|$slot';
 String credentialKey(String credential, int generation) =>
     'credential:$credential|$generation';
+String definitionKey(String schedule) => 'def:$schedule';
 
 bool _isId(Object? v) => v is String && _id.hasMatch(v);
 bool _isDevice(Object? v) => v is String && _device.hasMatch(v);
@@ -100,6 +101,14 @@ String? workKey(Json op) {
               op['credential'] as String,
               (op['generation'] as num).toInt(),
             )
+          : null;
+    case 'schedule.define':
+      return _isId(op['schedule']) && _isObject(op['def'])
+          ? definitionKey(op['schedule'] as String)
+          : null;
+    case 'schedule.remove':
+      return _isId(op['schedule'])
+          ? definitionKey(op['schedule'] as String)
           : null;
   }
   return null;
@@ -409,6 +418,30 @@ class WorkModel implements LogModel {
         };
         _items[key] = claimed;
         _finish(key, claimed);
+        return true;
+      case 'schedule.define':
+        // Any member edits; the later one in hub order wins. A removed
+        // definition stays removed.
+        if (item?['state'] == 'removed') return false;
+        if (item == null) {
+          _items[key] = {
+            'kind': 'definition',
+            'by': from,
+            'state': 'active',
+            'def': op['def'],
+            'editedBy': from,
+          };
+        } else {
+          item['def'] = op['def'];
+          item['editedBy'] = from;
+        }
+        return true;
+      case 'schedule.remove':
+        if (item == null || item['state'] != 'active') return false;
+        item['state'] = 'removed';
+        item['editedBy'] = from;
+        item.remove('def');
+        _finish(key, item);
         return true;
     }
     return false;

@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../persona/persona.dart';
 import '../persona/user_name.dart';
+import '../space/notice_prefs.dart';
 import '../sync/hub_client.dart';
 import '../sync/settings_sync.dart';
 import '../sync/space_logs.dart';
@@ -182,6 +183,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     final phone = PhoneSettingsBinding(
       UserNameStore.shared,
       PersonaStore.shared,
+      NoticePrefsStore.shared,
     ).read();
     if (!mounted) return;
     final usePhone = await chooseJoinSettings(

@@ -14,6 +14,8 @@ import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
 import '../space/space_storage.dart';
+import '../space/notice_prefs.dart';
+import 'notification_settings_page.dart';
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
@@ -1719,10 +1721,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       sync,
       store: store,
       directory: sync.directory,
-      settings: PhoneSettingsBinding(UserNameStore.shared, PersonaStore.shared),
+      settings: PhoneSettingsBinding(
+        UserNameStore.shared,
+        PersonaStore.shared,
+        NoticePrefsStore.shared,
+      ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
+        NoticePrefsStore.shared,
       ]),
       self: SpaceLogs.thisDevice(),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
