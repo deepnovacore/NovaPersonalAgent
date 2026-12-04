@@ -2502,6 +2502,15 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
     return touchIdAvailable(systemPreferences)
   })
+  // 15 §P4: a delegated task card's buttons (cancel, "换一台", redo, start after a long wait).
+  ipcMain.handle('nova:space:task', async (event, payload) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space task rejected')
+    const owner = backendControl
+    if (!owner || payload === null || typeof payload !== 'object' || Array.isArray(payload)) return {error: 'unavailable'}
+    const {action, task, device, start} = payload
+    try { return await owner.request('space.task', {action, task, ...(typeof device === 'string' ? {device} : {}), ...(typeof start === 'boolean' ? {start} : {})}, {timeoutMs: 15000}) }
+    catch { return {error: 'unavailable'} }
+  })
   ipcMain.handle('nova:space:approval', async (event, payload) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
     const owner = backendControl

@@ -30,6 +30,12 @@ String credentialKey(String credential, int generation) =>
 bool _isId(Object? v) => v is String && _id.hasMatch(v);
 bool _isDevice(Object? v) => v is String && _device.hasMatch(v);
 bool _isObject(Object? v) => v is Map;
+
+/// Steps kept per task (16 §2).
+const taskProgressKeep = 5;
+const taskStepMax = 200;
+bool _isStep(Object? v) =>
+    v is String && v.isNotEmpty && v.length <= taskStepMax;
 bool _isTime(Object? v) =>
     v is String &&
     _isoUtc.hasMatch(v) &&
@@ -59,6 +65,10 @@ String? workKey(Json op) {
           : null;
     case 'task.cancel' || 'task.claim':
       return _isId(op['task']) ? taskKey(op['task'] as String) : null;
+    case 'task.progress':
+      return _isId(op['task']) && _isStep(op['step'])
+          ? taskKey(op['task'] as String)
+          : null;
     case 'task.result':
       return _isId(op['task']) &&
               const [
@@ -335,6 +345,24 @@ class WorkModel implements LogModel {
         }
         item['state'] = 'running';
         item['claimer'] = from;
+        // When the claim was written: display only ("3 分钟", board A ①).
+        final at = op['at'];
+        if (at is String && at.length <= 40) item['since'] = at;
+        return true;
+      case 'task.progress':
+        if (item == null ||
+            item['state'] != 'running' ||
+            item['claimer'] != from) {
+          return false;
+        }
+        final at = op['at'];
+        final steps = [
+          ...((item['progress'] as List?) ?? const []),
+          {'text': op['step'], if (at is String && at.length <= 40) 'at': at},
+        ];
+        item['progress'] = steps.sublist(
+          steps.length > taskProgressKeep ? steps.length - taskProgressKeep : 0,
+        );
         return true;
       case 'task.result':
         if (item == null) return false;

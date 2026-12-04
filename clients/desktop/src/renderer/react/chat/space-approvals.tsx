@@ -8,7 +8,8 @@ import {Action,type Context} from './controls'
  * this computer has none; the device that asked never approves its own critical operation.
  */
 export function SpaceApprovalCards({c,run,api}:Context){
- const cards:any[]=c.snapshot?.space_approvals??[]
+ // A delegated task's "still want it?" is answered on its task card (space-tasks.tsx), not here.
+ const cards:any[]=(c.snapshot?.space_approvals??[]).filter((card:any)=>card.ask?.kind!=='start')
  const [touchId,setTouchId]=useState(false),[busy,setBusy]=useState<Set<string>>(new Set()),[errors,setErrors]=useState<Record<string,string>>({}),[closed,setClosed]=useState<Set<string>>(new Set())
  const lock=useRef(new Set<string>()),seen=useRef(new Set<string>())
  useEffect(()=>{let live=true;void Promise.resolve(api?.space?.touchId?.()).then(v=>{if(live)setTouchId(v===true)}).catch(()=>{});return()=>{live=false}},[api])

@@ -22,7 +22,11 @@ export interface WorkItem {
   spec?: Obj
   expires?: string
   claimer?: string
+  /** When the claim was written (its `at`, verbatim): display only ("3 分钟", board A ①). */
+  since?: string
   cancelRequested?: boolean
+  /** The executor's latest steps, oldest first (`task.progress`, "查看进展" on board A ①). */
+  progress?: Array<{text: string, at?: string}>
   status?: string
   result?: Obj
   task?: string | null
@@ -56,6 +60,10 @@ const time = (v: unknown): v is string => {
   const ms = Date.parse(v)
   return !Number.isNaN(ms) && new Date(ms).toISOString() === v
 }
+/** Steps kept per task (16 §2). */
+export const TASK_PROGRESS_KEEP = 5
+export const TASK_STEP_MAX = 200
+const step = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= TASK_STEP_MAX
 /** Safe integers; JSON `1.0` is the same number on both ends (the phone takes a whole double too). */
 const generation = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 
@@ -68,6 +76,8 @@ export function workKey(op: Obj): string | null {
       return id(op.task) && device(op.executor) ? taskKey(op.task) : null
     case 'task.cancel': case 'task.claim':
       return id(op.task) ? taskKey(op.task) : null
+    case 'task.progress':
+      return id(op.task) && step(op.step) ? taskKey(op.task) : null
     case 'task.result':
       return id(op.task) && ['done', 'failed', 'unknown', 'expired'].includes(op.status) && object(op.result) ? taskKey(op.task) : null
     case 'approval.request':
@@ -223,7 +233,14 @@ export class WorkModel implements LogModel {
         if (!item || item.state !== 'open' || item.executor !== from) return false
         item.state = 'running'
         item.claimer = from
+        if (typeof op.at === 'string' && op.at.length <= 40) item.since = op.at
         return true
+      case 'task.progress': {
+        if (!item || item.state !== 'running' || item.claimer !== from) return false
+        const entry = {text: op.step as string, ...(typeof op.at === 'string' && op.at.length <= 40 ? {at: op.at} : {})}
+        item.progress = [...(item.progress ?? []), entry].slice(-TASK_PROGRESS_KEEP)
+        return true
+      }
       case 'task.result': {
         if (!item) return false
         const allowed = op.status === 'expired' ? item.state === 'open' && item.executor === from : item.state === 'running' && item.claimer === from

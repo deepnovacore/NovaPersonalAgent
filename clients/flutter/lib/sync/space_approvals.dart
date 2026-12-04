@@ -41,7 +41,9 @@ class ApprovalCard {
     this.decision,
     this.answeredBy,
     this.forTask = false,
+    this.kind,
   });
+  final String? kind;
   final String approval;
 
   /// The requesting device.
@@ -84,11 +86,17 @@ ApprovalAsk readAsk(Object? v) {
   );
 }
 
-Json _askJson(ApprovalAsk ask) => {
+Json _askJson(ApprovalAsk ask, {String? kind}) => {
   'summary': ask.summary,
   if (ask.title != null) 'title': ask.title,
   if (ask.detail != null) 'detail': ask.detail,
+  if (kind == 'start') 'kind': kind,
 };
+
+/// `start`: a delegated task that waited over an hour asks whether to start
+/// (15 §P4); its task card answers it, not the approval list.
+String? askKind(Object? ask) =>
+    ask is Map && ask['kind'] == 'start' ? 'start' : null;
 
 class SpaceApprovals extends ChangeNotifier {
   SpaceApprovals({DateTime Function()? now, this.hold = approvalHold})
@@ -152,6 +160,7 @@ class SpaceApprovals extends ChangeNotifier {
     String? task,
     required bool critical,
     required ApprovalAsk ask,
+    String? kind,
   }) {
     final model = _model;
     if (model == null) throw StateError('space_unavailable');
@@ -172,7 +181,7 @@ class SpaceApprovals extends ChangeNotifier {
       'approval': id,
       'task': task,
       'critical': critical,
-      'ask': _askJson(clean),
+      'ask': _askJson(clean, kind: kind),
       // When it was asked, not when the queue went out: an offline wait
       // counts toward the hold.
       'asked': _now().toUtc().toIso8601String(),
@@ -279,6 +288,7 @@ class SpaceApprovals extends ChangeNotifier {
       decision: answered ? item['decision'] as String? : null,
       answeredBy: answered ? item['answeredBy'] as String? : null,
       forTask: item['forTask'] == true,
+      kind: askKind(item['ask']),
       standing: model.claim(approvalKey(approval)).standing,
       answerable: !answered && !(critical && mine),
     );

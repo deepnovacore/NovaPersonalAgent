@@ -321,7 +321,7 @@ const _kind = {
 };
 
 /// Tool names an [ExternalToolSource] may give the registry.
-const externalToolPrefixes = ['mcp.', 'github.', 'notion.', 'peer.'];
+const externalToolPrefixes = ['mcp.', 'github.', 'notion.', 'peer.', 'space.'];
 bool isExternalToolName(String name) =>
     externalToolPrefixes.any((prefix) => name.startsWith(prefix));
 
@@ -449,6 +449,16 @@ class ToolRegistry {
   LocalMemoryStore? get standaloneMemory =>
       spaceMode == SpaceMode.standalone ? localMemory : null;
   final bool automaticExecution;
+
+  /// A task delegated from another device runs unattended (15 §P4, Q16):
+  /// every call that is not a read goes to the Space's approval cards, whatever
+  /// this phone's own setting.
+  bool delegatedRun = false;
+
+  /// Told each call of a delegated run, so its creator can watch the steps
+  /// live ("查看进展", 15 §P4).
+  void Function(ToolDefinition tool, Map<String, dynamic> args)?
+  onDelegatedStep;
 
   /// Caller policy that can only add approvals on top of each tool's own
   /// rule. Chat passes none, so its behaviour is the built-in one.
@@ -1188,6 +1198,7 @@ class ToolRegistry {
 
   bool needsApproval(ToolDefinition tool, Map<String, dynamic> args) =>
       tool.alwaysConfirm ||
+      delegatedRun && tool.risk != 'read' ||
       // Resuming wakes a rule with whatever permission it was saved with,
       // possibly `auto`; pausing only ever narrows.
       (tool.name == 'schedule.set_enabled' && args['enabled'] != false) ||
@@ -1815,6 +1826,13 @@ class ToolRunner {
     String? modelProvider,
   ) async {
     final tool = registry.resolve(name, args);
+    if (registry.delegatedRun) {
+      try {
+        registry.onDelegatedStep?.call(tool, args);
+      } catch (_) {
+        // Progress is display only.
+      }
+    }
     if (tool.name.startsWith('memory.') ||
         tool.name == 'profile.read' ||
         tool.name == 'photos.summary' ||
@@ -1867,9 +1885,24 @@ class ToolRunner {
         // 15 §P3: a call on another device is not idempotent and is never
         // replayed; that device keeps its own record.
         tool.name.startsWith('peer.') ||
+        // 15 §P4: a hand-over writes the work log, which keeps its own record.
+        tool.name.startsWith('space.') ||
         (isExternalToolName(tool.name) && tool.risk == 'read') ||
         tool.name == 'web.search') {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
+      // A delegated run asks the Space before any write, these included.
+      if (registry.delegatedRun && tool.risk != 'read') {
+        final offer = gate.offer(tool.name, args);
+        bool accepted;
+        try {
+          accepted = await approve(offer);
+        } catch (_) {
+          accepted = false;
+        }
+        if (!accepted || !gate.consume(offer, tool.name, args)) {
+          return {'untrusted': true, 'status': 'denied'};
+        }
+      }
       // Not journaled: page text, typed input and search queries must not
       // outlive the conversation, the answer differs between identical
       // calls, and the session bounds every wait itself.

@@ -131,7 +131,11 @@ class _SpaceApprovalCardsState extends State<SpaceApprovalCards> {
 
   @override
   Widget build(BuildContext context) {
-    final cards = widget.approvals.cards();
+    // A delegated task's "still want it?" is answered on its task card.
+    final cards = [
+      for (final c in widget.approvals.cards())
+        if (c.kind != 'start') c,
+    ];
     // An answered card folds into one line only where it was seen waiting.
     for (final c in cards) {
       if (c.state != ApprovalCardState.answered) seen.add(c.approval);

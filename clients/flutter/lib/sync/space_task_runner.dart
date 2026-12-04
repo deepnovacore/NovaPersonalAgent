@@ -1,0 +1,329 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../agent_core/agent_core_host.dart';
+import '../agent_core/tool_registry.dart';
+import '../conversation/local_conversation_store.dart';
+import 'space_approvals.dart';
+import 'space_tasks.dart';
+
+// 15 §P4 on the phone: the main chat's handle on delegated tasks. The phone
+// hands work to another device (above all the computer: 2026-12-04, the phone
+// asks the computer only through delegation) with the `space.delegate` tool;
+// a task handed to the phone runs in the foreground in a conversation of its
+// own, with the chat's tools (calendar and the other phone permissions).
+
+/// Another member device that can take a task.
+typedef DelegateTarget = ({String device, String name, String kind});
+
+/// The `space.delegate` tool of the main chat.
+class SpaceDelegateSource implements ExternalToolSource {
+  SpaceDelegateSource({
+    required this.tasks,
+    required this.targets,
+    required this.conversation,
+  });
+  final SpaceTasks tasks;
+  final List<DelegateTarget> Function() targets;
+
+  /// The conversation the model is answering in; the result goes back there.
+  final String Function() conversation;
+
+  static const name = 'space.delegate';
+
+  @override
+  List<ToolDefinition> get definitions {
+    final all = targets();
+    // A task run here does not hand work on again (as on the computer).
+    if (all.isEmpty || tasks.model == null || tasks.runningHere) {
+      return const [];
+    }
+    final list = all
+        .map((t) => '${t.name} (${t.kind == 'phone' ? 'phone' : 'computer'})')
+        .join(', ');
+    return [
+      ToolDefinition(
+        name,
+        'write',
+        false,
+        {
+          'type': 'object',
+          'properties': {
+            'goal': {
+              'type': 'string',
+              'description':
+                  'The complete, already confirmed task; the other device does not re-plan it.',
+            },
+            'acceptance': {
+              'type': 'array',
+              'items': {'type': 'string'},
+            },
+            'title': {
+              'type': 'string',
+              'description': 'A short name for the task card.',
+            },
+            'device': {
+              'type': 'string',
+              'enum': [for (final t in all) t.name],
+            },
+          },
+          'required': ['goal'],
+          'additionalProperties': false,
+        },
+        description:
+            'Hand a task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (do not wait for it). Use it for anything that needs the computer: coding, running commands, files and projects there, long jobs. If the device is offline the task waits until it comes online (24 hours at most). Devices: $list.',
+      ),
+    ];
+  }
+
+  @override
+  Future<Map<String, dynamic>> execute(
+    String tool,
+    Map<String, dynamic> arguments,
+  ) async {
+    final goal = arguments['goal'];
+    if (tasks.runningHere) return {'status': 'failed', 'code': 'not_allowed'};
+    if (tool != name || goal is! String || goal.trim().isEmpty) {
+      return {'status': 'failed', 'code': 'invalid_params'};
+    }
+    final all = targets(), device = arguments['device'];
+    final target = device is String
+        ? all.where((t) => t.name == device || t.device == device).firstOrNull
+        : all.where((t) => t.kind == 'desktop').firstOrNull ?? all.firstOrNull;
+    if (target == null) return {'status': 'failed', 'code': 'device_not_found'};
+    final acceptance = arguments['acceptance'];
+    try {
+      final task = tasks.create(
+        goal: goal,
+        acceptance: acceptance is List
+            ? [
+                for (final a in acceptance)
+                  if (a is String) a,
+              ]
+            : const [],
+        title: arguments['title'] is String
+            ? arguments['title'] as String
+            : null,
+        conversation: conversation(),
+        executor: target.device,
+      );
+      return {
+        'status': 'completed',
+        'task': task,
+        'device': target.name,
+        'message':
+            'Handed over. The task card shows its progress; the result will arrive in this conversation. Do not wait for it.',
+      };
+    } on StateError catch (e) {
+      return {'status': 'failed', 'code': e.message};
+    }
+  }
+}
+
+/// The confirmed task as the run's first message: no re-planning (Q17).
+String phoneTaskPrompt(TaskSpec spec) {
+  final acceptance = spec.acceptance.isEmpty
+      ? ''
+      : '\n\n验收标准：\n${spec.acceptance.map((a) => '- $a').join('\n')}';
+  return '${spec.goal}$acceptance\n\n这是用户在另一台设备上交给这台手机的任务，已经确认过，不要重新规划，也不要等用户回复。做完后写清结果；被拒绝的操作或结果不明的操作不算完成。';
+}
+
+/// Runs a task handed to the phone with the main chat's agent, in a new
+/// conversation, only in the foreground (15 §P4).
+class PhoneTaskExecutor implements TaskExecutor {
+  PhoneTaskExecutor({
+    required this.host,
+    required this.foreground,
+    this.language,
+  });
+  final AgentCoreHost? Function() host;
+  final bool Function() foreground;
+  final Future<String> Function()? language;
+
+  bool get canRun {
+    final h = host();
+    return h != null && !h.busy && foreground();
+  }
+
+  @override
+  Future<TaskRunResult> run({
+    required String task,
+    required TaskSpec spec,
+    required Future<void> cancelled,
+    required Future<bool> Function(ApprovalAsk ask, bool critical) approve,
+    required void Function(String step) progress,
+  }) async {
+    final h = host();
+    if (h == null || h.busy) throw StateError('agent_unavailable');
+    var stopped = false, sending = false;
+    ApprovalReleased? released;
+    unawaited(
+      cancelled.then((_) {
+        stopped = true;
+        if (sending) h.cancel();
+      }),
+    );
+    final id = await h.store.create();
+    await h.store.setAutoTitle(id, spec.title);
+    final registry = h.tools?.registry;
+    final lang = await language?.call();
+    if (stopped) throw StateError('cancelled');
+    // The person may have started a turn meanwhile; `send` would then return
+    // without running ours. Checked and sent in the same synchronous step.
+    if (h.busy) throw StateError('agent_unavailable');
+    registry
+      ?..delegatedRun = true
+      ..onDelegatedStep = (tool, args) => progress(phoneStep(tool, args));
+    sending = true;
+    try {
+      await h.send(
+        id,
+        phoneTaskPrompt(spec),
+        language: lang,
+        userAuthored: false,
+        approve: (offer) async {
+          try {
+            return await approve((
+              summary: _summary(offer.tool),
+              title: spec.title,
+              detail: _detail(offer.arguments),
+            ), _critical(offer.tool, offer.arguments));
+          } on ApprovalReleased catch (e) {
+            released = e;
+            h.cancel();
+            return false;
+          }
+        },
+      );
+    } finally {
+      sending = false;
+      registry
+        ?..delegatedRun = false
+        ..onDelegatedStep = null;
+    }
+    if (released != null) throw released!;
+    if (stopped) throw StateError('cancelled');
+    final messages = h.store.conversation(id)['messages'] as List? ?? const [];
+    final reply =
+        messages.lastWhere(
+              (m) => m is Map && m['role'] == 'assistant',
+              orElse: () => const {},
+            )['content']
+            as String? ??
+        '';
+    return h.lastTurnCompleted && h.error == null
+        ? (status: 'done', text: reply)
+        : (status: 'failed', text: reply.isNotEmpty ? reply : h.error ?? '');
+  }
+
+  static String _summary(String tool) => summary(tool);
+
+  /// What a tool does, in the words of approval cards and steps.
+  static String summary(String tool) => switch (tool.split('.').first) {
+    'calendar' => '修改日历',
+    'reminders' => '修改提醒事项',
+    'life' => '修改待办',
+    'file' => '修改文件',
+    'shell' => '运行命令',
+    'web' => '访问网页',
+    _ => '执行操作',
+  };
+
+  static String _detail(Map<String, dynamic> args) {
+    final text = jsonEncode(args);
+    return text.length > 2000 ? text.substring(0, 2000) : text;
+  }
+
+  /// Q16 critical operations: deleting and paying, and shell commands that
+  /// delete or escalate (as on the computer).
+  static bool _critical(String tool, Map<String, dynamic> args) =>
+      tool.contains('delete') ||
+      tool.contains('pay') ||
+      tool.contains('purchase') ||
+      tool == 'shell.execute' &&
+          args['command'] is String &&
+          _destructive.hasMatch(args['command'] as String);
+
+  static final _destructive = RegExp(
+    r'(^|[\s;&|(/])(rm|rmdir|unlink|sudo|shred|mkfs|dd)\s'
+    r'|\bfind\s.*\s-delete\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b',
+    caseSensitive: false,
+  );
+}
+
+/// One step of a phone run as its creator sees it live ("查看进展"). The
+/// log keeps it, so a read shows only which tool ran: its arguments (a
+/// memory query, a profile lookup) stay on this phone; a write shows the
+/// command or path its approval card already shows.
+String phoneStep(ToolDefinition tool, Map<String, dynamic> args) {
+  if (tool.risk == 'read') return '查看（${tool.name}）';
+  final what = PhoneTaskExecutor.summary(tool.name);
+  final detail = [
+    args['command'],
+    args['path'],
+  ].whereType<String>().where((d) => d.trim().isNotEmpty).firstOrNull;
+  final text = detail == null ? '$what（${tool.name}）' : '$what：$detail';
+  return text.length > 200 ? text.substring(0, 200) : text;
+}
+
+/// Puts a finished task's result into the conversation it came from, once.
+Future<void> deliverTaskResult(
+  ConversationStore store,
+  TaskResultMessage message,
+) async {
+  final row = store.conversations
+      .where((c) => c['id'] == message.conversation)
+      .firstOrNull;
+  if (row == null) return;
+  final messages = row['messages'] as List? ?? const [];
+  if (messages.any((m) => m is Map && m['id'] == message.id)) return;
+  await store.append(message.conversation, {
+    'id': message.id,
+    'role': 'assistant',
+    'content': message.text,
+  }, external: true);
+}
+
+/// `delivered` kept beside the Space's files: the last 2000 task ids.
+/// [open] points it at the bound Space's directory.
+class FileDeliveredTasks implements DeliveredTasks {
+  File? _file;
+  final _ids = <String>[];
+  final _set = <String>{};
+
+  void open(File? file) {
+    if (file?.path == _file?.path) return;
+    _file = file;
+    _ids.clear();
+    _set.clear();
+    if (file == null) return;
+    try {
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is List) _ids.addAll(saved.whereType<String>());
+    } catch (_) {}
+    _set.addAll(_ids);
+  }
+
+  @override
+  bool has(String task) => _set.contains(task);
+
+  @override
+  void add(String task) {
+    if (!_set.add(task)) return;
+    _ids.add(task);
+    if (_ids.length > 2000) {
+      _set.removeAll(_ids.sublist(0, _ids.length - 2000));
+      _ids.removeRange(0, _ids.length - 2000);
+    }
+    final file = _file;
+    if (file == null) return;
+    try {
+      final tmp = File('${file.path}.tmp')..writeAsStringSync(jsonEncode(_ids));
+      tmp.renameSync(file.path);
+    } catch (_) {
+      // Delivered again after a restart at worst; its id keeps the
+      // conversation from holding two.
+    }
+  }
+}

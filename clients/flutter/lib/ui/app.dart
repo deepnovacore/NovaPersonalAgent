@@ -169,6 +169,9 @@ import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
+import 'space_task_cards.dart';
+import '../sync/space_task_runner.dart';
+import '../sync/space_tasks.dart';
 import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
 
@@ -661,6 +664,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Until that run has checked the index, readers get nothing: the
     // selection may have shrunk while Nova was away.
     if (_photos case final photos?) photos.recheck();
+    // 15 §P4: tasks handed to the phone run only in the foreground.
+    _tasks.poke();
   });
   bool _takingShared = false;
 
@@ -1247,7 +1252,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     // changes the owner's name.
                     setUserName: _experience ? null : _saveUserName,
                     automaticExecution: true,
-                    external: [_mcp, ..._accounts],
+                    external: [_mcp, ..._accounts, _delegateTool],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -1704,6 +1709,63 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// 15 §P5: approval cards from the Space's work log, on every device.
   final _approvals = SpaceApprovals();
+
+  /// 15 §P4: tasks handed between the Space's devices. A task handed to the
+  /// phone runs in the foreground with the chat's agent; results of the
+  /// phone's own tasks go back into their conversation.
+  late final _taskExecutor = PhoneTaskExecutor(
+    host: () => agentCore,
+    foreground: () =>
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    language: savedAppLanguage,
+  );
+  final _taskDelivered = FileDeliveredTasks();
+  late final _tasks = SpaceTasks(
+    executor: _taskExecutor,
+    approvals: _approvals,
+    canRun: () => _taskExecutor.canRun,
+    deliver: (message) {
+      final store = agentCore?.store;
+      // Not open yet: tried again on a later pass.
+      if (store == null) throw StateError('conversations_unavailable');
+      return deliverTaskResult(store, message);
+    },
+    delivered: _taskDelivered,
+    name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
+  );
+  late final _delegateTool = SpaceDelegateSource(
+    tasks: _tasks,
+    targets: _delegateTargets,
+    conversation: () =>
+        agentCore?.activeConversationId ?? ConversationStore.mainId,
+  );
+  bool? _agentBusy;
+
+  /// Other member devices that can take a task (phones publish tools with
+  /// their kind, 15 §P3).
+  List<DelegateTarget> _delegateTargets() {
+    final logs = _spaceLogs, settings = logs?.settings;
+    if (logs == null || settings == null) return const [];
+    final members = logs.sync.chain.members.keys.toSet();
+    return [
+      for (final MapEntry(key: device, value: info)
+          in settings.deviceNames.entries)
+        if (device != logs.sync.device && members.contains(device))
+          (
+            device: device,
+            name: info.name.isEmpty ? device : info.name,
+            kind:
+                settings.deviceTools[device]?.kind ??
+                (RegExp(
+                      'iphone|ipad|android|phone',
+                      caseSensitive: false,
+                    ).hasMatch(info.model)
+                    ? 'phone'
+                    : 'desktop'),
+          ),
+    ];
+  }
+
   void _attachSpaceLogs() {
     final sync = lifeHost.sync, store = agentCore?.store;
     final current = _spaceLogs;
@@ -1715,6 +1777,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     current?.detach();
     _spaceLogs = null;
     _approvals.bind(null);
+    _tasks.bind(null);
+    _taskDelivered.open(null);
     if (sync == null || store == null) return;
     _spaceLogs = SpaceLogs.attach(
       sync,
@@ -1744,6 +1808,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         changes: phoneCredentialChanges(_github),
       ),
     );
+    _taskDelivered.open(
+      File('${sync.directory.path}/space-tasks-delivered.json'),
+    );
+    _tasks.bind(_spaceLogs?.work);
   }
 
   void _avatarChanged() {
@@ -3124,6 +3192,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _tasks.interrupt();
+    _tasks.dispose();
     _spaceLogs?.detach();
     _spaceLogs = null;
     _approvals.dispose();
@@ -3217,6 +3287,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
 
   void _agentChanged() {
+    // 15 §P4: a task handed to the phone waits while the chat is busy.
+    if (agentCore?.busy != _agentBusy) {
+      _agentBusy = agentCore?.busy;
+      _tasks.poke();
+    }
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
       unawaited(_takeShared());
@@ -3852,6 +3927,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           SpaceApprovalCards(
                             approvals: _approvals,
                             names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            language: language,
+                          ),
+                          SpaceTaskCards(
+                            tasks: _tasks,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            conversation: () => chatId,
+                            targets: _delegateTargets,
                             language: language,
                           ),
                           Expanded(
