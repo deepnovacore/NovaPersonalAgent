@@ -195,6 +195,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     ),
     'cancelled' => t('已取消', 'Cancelled'),
     'failed' => t('未完成', 'Didn’t finish'),
+    'skipped' => t('这次由另一台设备运行', 'Another device ran this one'),
+    'missed' => t('到点时没有设备运行，已错过', 'No device ran it in time'),
     _ => t('已绑定任务', 'Task linked'),
   };
 

@@ -172,7 +172,9 @@ export class SpaceSchedules {
     const decision = planSlot({executor: extra?.executor ?? 'auto', enabled: true, slot: Date.parse(slot), now: this.#now(), self: logs.device, phone: false, foreground: true,
       members, owner: presence.owner, ownerSeen: presence.owner === null ? null : presence.seen[presence.owner] ?? null, claimed: winner !== null})
     if (decision !== 'claim') return decision
-    return work.write({type: 'schedule.claim', schedule: run.schedule_id, slot}) ? 'wait' : 'run'
+    // A claim that cannot be queued is no claim: wait (missed past the window).
+    work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})
+    return 'wait'
   }
 
   /** Who ran a slot this desktop skipped, for the run's note. */

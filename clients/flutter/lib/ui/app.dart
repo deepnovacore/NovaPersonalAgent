@@ -16,6 +16,7 @@ import '../space/space_samples.dart';
 import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
+import '../sync/space_schedules.dart';
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
@@ -1676,6 +1677,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       scheduler.repository.onCreated = () =>
           unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
+      _bindSpaceSchedules();
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
       // scheduler or protected storage cannot be opened.
@@ -1716,7 +1718,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     current?.detach();
     _spaceLogs = null;
     _approvals.bind(null);
-    if (sync == null || store == null) return;
+    if (sync == null || store == null) {
+      _bindSpaceSchedules();
+      return;
+    }
     _spaceLogs = SpaceLogs.attach(
       sync,
       store: store,
@@ -1743,6 +1748,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
     );
     _approvals.bind(_spaceLogs?.work);
+    _bindSpaceSchedules();
+  }
+
+  /// 15 §3 (P6): scheduled tasks shared through the Space's work log, once
+  /// both the logs and the scheduler are here.
+  void Function()? _spaceSchedules;
+  (SpaceLogs, ScheduledAgentRunner)? _spaceSchedulesFor;
+  void _bindSpaceSchedules() {
+    final logs = _spaceLogs, runner = localSchedules;
+    final current = _spaceSchedulesFor;
+    if (current != null &&
+        identical(current.$1, logs) &&
+        identical(current.$2, runner)) {
+      return;
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
+    _spaceSchedulesFor = null;
+    if (logs == null || runner == null) return;
+    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedulesFor = (logs, runner);
   }
 
   void _avatarChanged() {
@@ -3123,6 +3149,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
     _spaceLogs?.detach();
     _spaceLogs = null;
     _approvals.dispose();

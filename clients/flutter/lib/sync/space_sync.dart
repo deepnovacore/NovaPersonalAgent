@@ -523,6 +523,34 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   String? ownerOf(BackgroundWork work) => _owners[work];
 
+  /// Synced with other members (15 §3.2: scheduled runs go by claims).
+  bool get shared => !removed && chain.members.length > 1;
+
+  /// Whether the last decision written for [directory] found other members,
+  /// at any age: a synced Space even before its logs are read.
+  static bool cachedShared(Directory directory) {
+    try {
+      final file = File('${directory.path}/sync-owner.json');
+      if (!file.existsSync()) return false;
+      return (jsonDecode(file.readAsStringSync()) as Map)['sole'] == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The owner of background work `all` and when the hub last saw it, on
+  /// this phone's clock, while the last decision is fresh (planner input,
+  /// 15 §3.3). Null without one.
+  ({String? owner, int? ownerSeen})? get schedulePresence {
+    final at = _decidedAt;
+    if (at == null || at.elapsed > offlineGrace) return null;
+    final owner = _owners[BackgroundWork.all];
+    return (owner: owner, ownerSeen: owner == null ? null : _seenLocal[owner]);
+  }
+
+  /// When the hub last saw each member, converted to this phone's clock.
+  Map<String, int> _seenLocal = const {};
+
   /// The last decision written for [directory], for the headless engine,
   /// which opens no hub link. Null when the Space has never synced.
   static bool? cachedOwns(Directory directory, BackgroundWork work) {
@@ -574,6 +602,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     }
     // Freshness by the hub's clock: a phone's clock may be off.
     final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
+    final local = DateTime.now().millisecondsSinceEpoch;
+    _seenLocal = {
+      for (final e in seen.entries) e.key: local - (hubNow - e.value.at),
+    };
     for (final work in BackgroundWork.values) {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,

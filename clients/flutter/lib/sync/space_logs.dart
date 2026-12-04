@@ -8,8 +8,10 @@ import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
 import 'conversation_sync.dart';
 import 'op_log.dart';
+import 'push_notice.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
+import 'sync_crypto.dart' show unb64u;
 import 'work_log.dart';
 
 // 14 §4.1: the conversation, settings and work logs of one Space, their engine
@@ -186,6 +188,30 @@ class SpaceLogs {
     for (final log in logs)
       if (log.model case final SettingsSyncModel m) m,
   ].firstOrNull;
+
+  /// Sends [notice] to every other member phone that published a
+  /// notification key (12-hub-spec §2.7.1); best effort.
+  Future<void> notifyPhones(Notice notice, String tag) async {
+    final keys = settings?.devicePush ?? const <String, DevicePush>{};
+    for (final e in keys.entries) {
+      if (e.key == sync.device || !sync.chain.members.containsKey(e.key)) {
+        continue;
+      }
+      try {
+        await sync.session.call(
+          'POST',
+          '/v1/push/notify',
+          body: {
+            'device': e.key,
+            'ciphertext': sealNotice(unb64u(e.value.key), notice),
+            'tag': tag,
+          },
+        );
+      } catch (_) {
+        // The result is in the log; the notice only says so sooner.
+      }
+    }
+  }
 
   /// The `work` log's model (16); after [WorkModel.write], call
   /// `sync.nudge()` to send it.

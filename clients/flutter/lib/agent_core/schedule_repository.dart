@@ -28,7 +28,13 @@ class ScheduleRepository extends ChangeNotifier {
     'failed',
     'outcome_unknown',
     'deferred',
+    'skipped',
+    'missed',
   };
+
+  /// The model of a definition another device made (15 §3.6): the phone's
+  /// own model, whichever it is when the run starts.
+  static const spaceProvider = 'space|current';
 
   /// Removes one run's task and tool-journal storage outside this snapshot.
   final Future<void> Function(String runId)? purgeRun;
@@ -286,6 +292,98 @@ class ScheduleRepository extends ChangeNotifier {
     await _drainPurges();
   }
 
+  /// A definition from the Space (15 §3.6), under its Space id: created or
+  /// replaced here. [space] keeps the shared fields the phone has no place
+  /// for. A one-off whose time has passed is kept, with no next slot.
+  Future<void> adoptShared(
+    String id,
+    Map<String, dynamic> input,
+    bool enabled,
+    Map<String, dynamic> space, {
+    int? expectedRevision,
+  }) => _write((data) async {
+    _validate(input);
+    final rule = Map<String, dynamic>.from(input['rule'] as Map);
+    await clock.validate(rule);
+    final instant = now().toUtc(),
+        item =
+            (data['items'] as List).where((e) => e['id'] == id).firstOrNull
+                as Map<String, dynamic>?;
+    if (item == null) {
+      // Deleted here since it was read: the deletion goes out, not this.
+      if (expectedRevision != null) throw StateError('stale_schedule');
+      if ((data['items'] as List).length >= 64) {
+        throw StateError('schedule_capacity');
+      }
+      (data['items'] as List).add({
+        ...copyJson(input),
+        'id': id,
+        'owner_device_id': deviceId,
+        'revision': 1,
+        'enabled': enabled,
+        'cursor': instant.toIso8601String(),
+        'next_slot': enabled ? await clock.next(rule, instant) : null,
+        'missed_count': 0,
+        'dst_gap_count': 0,
+        'space': copyJson(space),
+      });
+      return;
+    }
+    if (item['revision'] != expectedRevision) {
+      throw StateError('stale_schedule');
+    }
+    final moved =
+        jsonEncode(rule) != jsonEncode(item['rule']) ||
+        (enabled && item['enabled'] != true);
+    item
+      ..addAll(copyJson(input))
+      ..remove('permission_migrated')
+      ..['owner_device_id'] = deviceId
+      ..['enabled'] = enabled
+      ..['space'] = copyJson(space)
+      ..['revision'] = (item['revision'] as int) + 1;
+    if (moved) {
+      final cursor = DateTime.parse(item['cursor']);
+      final after = instant.isAfter(cursor) ? instant : cursor;
+      item['cursor'] = after.toIso8601String();
+      item['next_slot'] = enabled ? await clock.next(rule, after) : null;
+    }
+  });
+
+  /// A definition removed from the Space. A run still going keeps it, paused,
+  /// until it ends (the next mirror pass removes it then).
+  Future<void> archiveShared(String id) async {
+    await _write((data) async {
+      final item = (data['items'] as List)
+          .where((e) => e['id'] == id)
+          .firstOrNull;
+      if (item == null) return;
+      final mine = (data['runs'] as List)
+          .where((r) => r['schedule_id'] == id)
+          .toList();
+      if (mine.any(
+        (r) => ['bound', 'running', 'waiting_approval'].contains(r['status']),
+      )) {
+        item['enabled'] = false;
+        return;
+      }
+      (data['items'] as List).remove(item);
+      for (final run in mine) {
+        _discard(data, run);
+      }
+    });
+    await _drainPurges();
+  }
+
+  /// A queued run another device won, or that nobody ran in time.
+  Future<void> settleElsewhere(String runId, String status, String reason) =>
+      _checkpoint(
+        runId,
+        run(runId)['control_revision'] as int,
+        status,
+        reason: reason,
+      );
+
   Future<void> setEnabled(String id, int revision, bool enabled) =>
       _write((data) async {
         final item = _owned(data, id, revision);
@@ -394,7 +492,8 @@ class ScheduleRepository extends ChangeNotifier {
       throw StateError('stale_run');
     }
     const transitions = {
-      'claimed': {'failed'},
+      // 15 §3.2: another device won the slot, or nobody ran it in time.
+      'claimed': {'failed', 'skipped', 'missed'},
       'bound': {'running', 'failed'},
       'running': {
         'waiting_approval',
