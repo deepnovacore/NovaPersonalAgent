@@ -138,6 +138,28 @@ String failedRoundPhrase(String? code, String language) {
   };
 }
 
+/// Why automatic retries stopped after repeated failures with [code], for a
+/// cause the user can act on; null when there is nothing specific to say.
+/// Unlike [failedRoundPhrase] nothing retries by itself here.
+String? stoppedCausePhrase(String? code, String language) {
+  final zh = language == 'zh';
+  return switch (failedRoundCause(code)) {
+    FailedRoundCause.quota =>
+      zh
+          ? '模型额度或调用频率到上限了，稍后点重试。'
+          : 'The model hit its quota or rate limit. Tap Retry later.',
+    FailedRoundCause.auth =>
+      zh
+          ? '模型的 Key 被拒绝了，去设置里检查一下。'
+          : 'The model key was refused. Check it in Settings.',
+    FailedRoundCause.network =>
+      zh
+          ? '网络不稳或模型响应太慢，稍后点重试。'
+          : 'The network or model was too slow. Tap Retry later.',
+    FailedRoundCause.other => null,
+  };
+}
+
 enum FailedRoundCause { quota, auth, network, other }
 
 FailedRoundCause failedRoundCause(String? code) => switch (code) {

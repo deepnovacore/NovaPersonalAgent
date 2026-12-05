@@ -185,4 +185,11 @@ void main() {
       );
     }
   });
+
+  test('stopped retries name an actionable cause and promise no retry', () {
+    expect(stoppedCausePhrase('model_http_401', 'zh'), contains('Key'));
+    expect(stoppedCausePhrase('model_http_429', 'en'), contains('Retry'));
+    expect(stoppedCausePhrase('model_timeout', 'zh'), isNot(contains('自动')));
+    expect(stoppedCausePhrase('profile_no_progress', 'zh'), isNull);
+  });
 }

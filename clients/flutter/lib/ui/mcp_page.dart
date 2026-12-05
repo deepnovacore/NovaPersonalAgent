@@ -122,7 +122,7 @@ class McpServerRows {
             ),
             McpStatus.unreachable => (unreachable, retry),
             McpStatus.rateLimited => (
-              ConnectorState(t('额度用完了，稍后再试', 'Out of quota, try later')),
+              ConnectorState(t('额度用完了', 'Out of quota')),
               retry,
             ),
             McpStatus.unknown => (

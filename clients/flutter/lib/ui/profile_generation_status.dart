@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../context/profile_generation_coordinator.dart';
 import 'nova_progress_line.dart';
+import 'progress_phrases.dart';
 import 'theme.dart';
 
 class ProfileGenerationStatus extends StatelessWidget {
@@ -72,6 +73,9 @@ class ProfileGenerationStatus extends StatelessWidget {
           ? t('允许模型使用消息后，就会自动开始。', 'Allow this model to use messages to start.')
           : code == 'model_required'
           ? t('先在设置中选好模型。', 'Choose a model in Settings.')
+          : phase == ProfileGenerationPhase.blocked &&
+                stoppedCausePhrase(code, language) != null
+          ? stoppedCausePhrase(code, language)
           : phase == ProfileGenerationPhase.working ||
                 phase == ProfileGenerationPhase.continuing
           ? empty
