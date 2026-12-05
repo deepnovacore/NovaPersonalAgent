@@ -33,7 +33,7 @@ enum NovaPushCrypto {
     guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let key = result as? Data, key.count == 32 else { throw Failure.invalid }
     return try open(key: key, compact: compact)
   }
-  /// `{kind, title, body}`; shared vectors in tests/fixtures/push-notice/v1 (tool/push_notice_test.swift).
+  /// `{kind, title, body}` and `tag` when the sender sealed one; shared vectors in tests/fixtures/push-notice/v1 (tool/push_notice_test.swift).
   static func open(key: Data, compact: String) throws -> [String: String] {
     guard key.count == 32, compact.utf8.count <= 3000 else { throw Failure.invalid }
     let parts = compact.components(separatedBy: ".")
@@ -47,7 +47,9 @@ enum NovaPushCrypto {
     guard let notification = try JSONSerialization.jsonObject(with: plaintext) as? [String: String],
       let kind = notification["kind"], ["result", "approval", "reminder"].contains(kind),
       let title = notification["title"], title.utf16.count <= 120, let body = notification["body"], body.utf16.count <= 1024 else { throw Failure.invalid }
-    return ["kind": kind, "title": title, "body": body]
+    var opened = ["kind": kind, "title": title, "body": body]
+    if let tag = notification["tag"] { guard NovaReminders.valid(tag) else { throw Failure.invalid }; opened["tag"] = tag }
+    return opened
   }
 
   // ---- What this phone shows (T3, quiet hours): set by the app, read by the extension ----

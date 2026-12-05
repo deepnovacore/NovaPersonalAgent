@@ -55,6 +55,8 @@ const FILE = 'schedule-sync.json'
 const hash = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('base64url')
 /** A notice tag: opaque, one per schedule, so one task's notices replace each other. */
 export const noticeTag = (schedule: string): string => createHash('sha256').update(`schedule\0${schedule}`).digest('base64url').slice(0, 22)
+/** An approval's notice tag: opaque too, so the gateway sees neither the kind nor the id. */
+export const approvalNoticeTag = (approval: string): string => createHash('sha256').update(`approval\0${approval}`).digest('base64url').slice(0, 22)
 
 export class SpaceSchedules {
   readonly #reported = new Set<string>()

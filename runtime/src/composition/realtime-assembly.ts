@@ -1,6 +1,7 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
+import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
@@ -721,7 +722,7 @@ export class RealtimeAssembly {
         if (this.#spaceApprovals === undefined) {
           const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener),
             // 15 §3.4: the phones learn of it; no approve button in the notice, the card is answered in the app.
-            requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, 'approval-' + approval.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 40))})
+            requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, approvalNoticeTag(approval))})
           this.#spaceApprovals = approvals
           this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
         }

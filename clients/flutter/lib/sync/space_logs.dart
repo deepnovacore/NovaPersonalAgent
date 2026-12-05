@@ -202,6 +202,7 @@ class SpaceLogs {
     _detachCredentials?.call();
     _detachCredentials = null;
   }
+
   bool _detached = false;
 
   /// The secure-storage key the credentials engine file is kept under: it
@@ -309,7 +310,7 @@ class SpaceLogs {
           '/v1/push/notify',
           body: {
             'device': e.key,
-            'ciphertext': sealNotice(unb64u(e.value.key), notice),
+            'ciphertext': sealNotice(unb64u(e.value.key), notice.withTag(tag)),
             'tag': tag,
           },
         );

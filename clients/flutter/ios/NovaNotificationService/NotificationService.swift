@@ -24,8 +24,9 @@ final class NotificationService: UNNotificationServiceExtension {
       copy.sound = nil
       if #available(iOS 15.0, *) { copy.interruptionLevel = .passive }
     }
-    // T2 (15 §3.5): a task's result withdraws the fallback "time's up" reminder this phone booked for it.
-    if decoded?["kind"] == "result", let tag = copy.userInfo["tag"] as? String {
+    // T2 (15 §3.5): a task's result withdraws the fallback "time's up" reminder this phone booked for it. Only the
+    // tag sealed inside the notice counts: the one beside it is routing, open to the hub and the gateway.
+    if decoded?["kind"] == "result", let tag = decoded?["tag"] {
       NovaReminders.withdraw(tag) { [weak self] in self?.finish() }
       return
     }

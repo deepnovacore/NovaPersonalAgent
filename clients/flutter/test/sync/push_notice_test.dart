@@ -28,6 +28,7 @@ void main() {
         NoticeKind.values.byName(n['kind'] as String),
         n['title'] as String,
         n['body'] as String,
+        tag: n['tag'] as String?,
       );
       expect(noticePlaintext(notice), v['plaintext'], reason: '${v['name']}');
       expect(
@@ -42,6 +43,7 @@ void main() {
           NoticeKind.values.byName(plain['kind'] as String),
           plain['title'] as String,
           plain['body'] as String,
+          tag: plain['tag'] as String?,
         ),
       );
     }

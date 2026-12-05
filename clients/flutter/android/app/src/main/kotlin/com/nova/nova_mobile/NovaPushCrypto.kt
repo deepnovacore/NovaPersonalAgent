@@ -37,7 +37,9 @@ internal object NovaPushCrypto {
         context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).edit().remove(handle).commit()
     }
     /** A notice for [handle] (12-hub-spec §2.7.1): `(kind, title, body)`; throws for anything else. */
-    fun decrypt(context: Context, handle: String, compact: String): Triple<String, String, String> {
+    /** The opened notice; [tag] only when the sender sealed one (the routing copy beside it is not trusted). */
+    data class Opened(val kind: String, val title: String, val body: String, val tag: String?)
+    fun decrypt(context: Context, handle: String, compact: String): Opened {
         val wrapped = context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).getString(handle, null)!!.split('.')
         val unwrap = Cipher.getInstance("AES/GCM/NoPadding")
         unwrap.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(128, decode(wrapped[0])))
@@ -46,6 +48,7 @@ internal object NovaPushCrypto {
         val plain = JSONObject(String(NovaPushJwe.open(key, compact), Charsets.UTF_8))
         val kind = plain.getString("kind"); val title = plain.getString("title"); val body = plain.getString("body")
         require(kind in setOf("result", "approval", "reminder") && title.length <= 120 && body.length <= 1024)
-        return Triple(kind, title, body)
+        val tag = if (plain.has("tag")) plain.getString("tag").also { require(Regex("^[A-Za-z0-9_-]{1,64}$").matches(it)) } else null
+        return Opened(kind, title, body, tag)
     }
 }

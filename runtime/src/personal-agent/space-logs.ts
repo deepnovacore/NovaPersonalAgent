@@ -181,7 +181,7 @@ export class SpaceLogs {
     for (const [device, {key}] of Object.entries(keys)) {
       if (device === link.device || (link.members !== undefined && !link.members.has(device))) continue
       try {
-        if (await link.notify(device, sealNotice(Buffer.from(key, 'base64url'), notice), tag) === 'sent') sent++
+        if (await link.notify(device, sealNotice(Buffer.from(key, 'base64url'), tag === undefined ? notice : {...notice, tag}), tag) === 'sent') sent++
       } catch { /* Best effort. */ }
     }
     return sent

@@ -151,10 +151,12 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
             val prefs = context.getSharedPreferences("nova_push", Context.MODE_PRIVATE)
             val decoded = try { NovaPushCrypto.decrypt(context, handle, data["ciphertext"] ?: "") } catch (_: Exception) { null }
             val chinese = java.util.Locale.getDefault().language == "zh"
-            val fallback = generic(decoded?.first, chinese)
-            // T2 (15 §3.5): a task's result withdraws the fallback reminder this phone booked for it.
-            if (decoded?.first == "result" && data["tag"] != null) NovaReminders.withdraw(context, tag)
-            val (title, body) = if (decoded != null && prefs.getBoolean("notice_content", true)) Pair(decoded.second, decoded.third) else fallback
+            val fallback = generic(decoded?.kind, chinese)
+            // T2 (15 §3.5): a task's result withdraws the fallback reminder this phone booked for it. Only the tag
+            // sealed inside the notice counts: the routing copy is open to the hub and the gateway.
+            val sealedTag = decoded?.tag
+            if (decoded?.kind == "result" && sealedTag != null) NovaReminders.withdraw(context, sealedTag)
+            val (title, body) = if (decoded != null && prefs.getBoolean("notice_content", true)) Pair(decoded.title, decoded.body) else fallback
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!manager.areNotificationsEnabled()) return
             val now = java.util.Calendar.getInstance()

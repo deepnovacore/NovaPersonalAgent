@@ -17,21 +17,30 @@ import 'sync_crypto.dart' show b64u, randomBytes, unb64u;
 enum NoticeKind { result, approval, reminder }
 
 class Notice {
-  const Notice(this.kind, this.title, this.body);
+  const Notice(this.kind, this.title, this.body, {this.tag});
   final NoticeKind kind;
   final String title, body;
+
+  /// What the notice replaces or withdraws on the phone, inside the
+  /// ciphertext: the copy beside it is routing only, open to the hub.
+  final String? tag;
+
+  Notice withTag(String? tag) => Notice(kind, title, body, tag: tag);
 
   @override
   bool operator ==(Object other) =>
       other is Notice &&
       other.kind == kind &&
       other.title == title &&
-      other.body == body;
+      other.body == body &&
+      other.tag == tag;
   @override
-  int get hashCode => Object.hash(kind, title, body);
+  int get hashCode => Object.hash(kind, title, body, tag);
   @override
-  String toString() => 'Notice(${kind.name}, $title, $body)';
+  String toString() => 'Notice(${kind.name}, $title, $body, $tag)';
 }
+
+final noticeTagPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
 /// `{"alg":"dir","enc":"A256GCM"}`, spelled one way on every end.
 const _header = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0';
@@ -62,11 +71,18 @@ String clipNotice(String text, int units, int bytes) {
 }
 
 /// The clipped plaintext, keys in this order (the desktop's `JSON.stringify`).
-String noticePlaintext(Notice notice) => jsonEncode({
-  'kind': notice.kind.name,
-  'title': clipNotice(notice.title, noticeTitleMax, _titleBytes),
-  'body': clipNotice(notice.body, noticeBodyMax, _bodyBytes),
-});
+String noticePlaintext(Notice notice) {
+  final tag = notice.tag;
+  if (tag != null && !noticeTagPattern.hasMatch(tag)) {
+    throw ArgumentError('invalid_notice');
+  }
+  return jsonEncode({
+    'kind': notice.kind.name,
+    'title': clipNotice(notice.title, noticeTitleMax, _titleBytes),
+    'body': clipNotice(notice.body, noticeBodyMax, _bodyBytes),
+    'tag': ?tag,
+  });
+}
 
 /// Encrypts [notice] to a phone's 32-byte key; [iv] for the vectors only.
 String sealNotice(List<int> key, Notice notice, {List<int>? iv}) {
@@ -112,7 +128,11 @@ Notice? openNotice(List<int> key, String compact) {
     final kind = NoticeKind.values
         .where((k) => k.name == value['kind'])
         .firstOrNull;
-    final title = value['title'], body = value['body'];
+    final title = value['title'], body = value['body'], sealed = value['tag'];
+    if (sealed != null &&
+        (sealed is! String || !noticeTagPattern.hasMatch(sealed))) {
+      return null;
+    }
     if (kind == null ||
         title is! String ||
         body is! String ||
@@ -120,7 +140,7 @@ Notice? openNotice(List<int> key, String compact) {
         body.length > noticeBodyMax) {
       return null;
     }
-    return Notice(kind, title, body);
+    return Notice(kind, title, body, tag: sealed as String?);
   } catch (_) {
     return null;
   }
