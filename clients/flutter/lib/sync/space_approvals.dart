@@ -224,7 +224,12 @@ class SpaceApprovals extends ChangeNotifier {
     if (critical && decision == 'approve' && !verified) {
       return 'local_auth_required';
     }
-    final all = forTask && !critical && decision == 'approve';
+    // A released request starts the work over: one step at a time again.
+    final all =
+        forTask &&
+        !critical &&
+        decision == 'approve' &&
+        !_released(model, approval, item, _now());
     final ok = model.write({
       'type': 'approval.answer',
       'approval': approval,
@@ -275,8 +280,22 @@ class SpaceApprovals extends ChangeNotifier {
     if (current != null && !current.contains(item['by'])) return true;
     final task = item['task'];
     if (task is! String) return false;
-    final state = model.item(taskKey(task))?['state'];
-    return state == null || state == 'finished';
+    final task_ = model.item(taskKey(task));
+    final state = task_?['state'];
+    // Ended, cancelled before it ran, or asked to stop while running.
+    return state == null ||
+        state == 'finished' ||
+        state == 'cancelled' ||
+        task_?['cancelRequested'] == true;
+  }
+
+  /// Unanswered past the hold: the requester let its workspace go, and an
+  /// approval starts the work over.
+  bool _released(WorkModel model, String approval, Json item, DateTime now) {
+    if (item['state'] == 'answered') return false;
+    if (item['by'] == model.device) return !_waiters.containsKey(approval);
+    final asked = DateTime.tryParse(item['asked'] as String? ?? '');
+    return asked != null && !now.isBefore(asked.add(hold));
   }
 
   ApprovalCard _card(
@@ -286,16 +305,11 @@ class SpaceApprovals extends ChangeNotifier {
     DateTime now,
   ) {
     final answered = item['state'] == 'answered';
-    final asked = DateTime.tryParse(item['asked'] as String? ?? '');
     final mine = item['by'] == model.device;
     final critical = item['critical'] == true;
     // The requester knows whether it still waits (the hold ran out, or it
     // restarted); the others go by the request time.
-    final released =
-        !answered &&
-        (mine
-            ? !_waiters.containsKey(approval)
-            : asked != null && !now.isBefore(asked.add(hold)));
+    final released = _released(model, approval, item, now);
     return ApprovalCard(
       approval: approval,
       from: item['by'] as String,

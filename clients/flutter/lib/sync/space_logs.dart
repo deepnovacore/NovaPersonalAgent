@@ -229,9 +229,11 @@ class SpaceLogs {
     credentials: () => credentials,
     work: () => work,
     members: () => sync.chain.members.length,
-    // Alone, nobody else refreshes; otherwise both logs read in this process.
+    // Alone or removed (no longer a member: nobody refreshes with it, and
+    // its credentials log never opens), it decides alone; otherwise both
+    // logs read in this process.
     ready: () {
-      if (sync.chain.members.length <= 1) return true;
+      if (sync.removed || sync.chain.members.length <= 1) return true;
       final read = {
         for (final log in logs)
           if (log.caughtUp) log.name,

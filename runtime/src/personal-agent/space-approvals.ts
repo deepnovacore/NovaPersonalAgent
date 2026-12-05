@@ -164,7 +164,9 @@ export class SpaceApprovals {
     if (item.critical && decision === 'approve' && (options.verified !== true || options.binding !== this.#binding)) {
       return {error: 'local_auth_required', summary: readAsk(item.ask).summary, binding: this.#binding}
     }
-    const forTask = options.forTask === true && !item.critical && decision === 'approve'
+    // A released request starts the work over: one step at a time again.
+    const forTask = options.forTask === true && !item.critical && decision === 'approve' &&
+      !this.#released(model, approval, item, (this.#options.now ?? Date.now)(), this.#options.holdMs ?? APPROVAL_HOLD_MS)
     if (!model.write({type: 'approval.answer', approval, decision, ...(forTask ? {forTask: true} : {})})) return {error: 'invalid'}
     return {ok: true}
   }
@@ -207,14 +209,22 @@ export class SpaceApprovals {
     if (members && typeof item.by === 'string' && !members.has(item.by)) return true
     if (typeof item.task !== 'string') return false
     const task = model.item(taskKey(item.task))
-    return task === undefined || task.state === 'finished'
+    // Ended, cancelled before it ran, or asked to stop while running.
+    return task === undefined || task.state === 'finished' || task.state === 'cancelled' || task.cancelRequested === true
+  }
+
+  /** Unanswered past the hold: the requester let its workspace go, and an approval starts the work over. */
+  #released(model: WorkModel, approval: string, item: WorkItem, now: number, hold: number): boolean {
+    if (item.state === 'answered') return false
+    if (item.by === model.device) return !this.#waiters.has(approval)
+    const asked = item.asked === undefined ? NaN : Date.parse(item.asked)
+    return Number.isFinite(asked) && now - asked >= hold
   }
 
   #card(model: WorkModel, approval: string, item: WorkItem, now: number, hold: number): ApprovalCard {
-    const asked = item.asked === undefined ? NaN : Date.parse(item.asked)
     const answered = item.state === 'answered'
     // The requester knows whether it still waits (the hold ran out, or it restarted); the others go by the request time.
-    const released = !answered && (item.by === model.device ? !this.#waiters.has(approval) : Number.isFinite(asked) && now - asked >= hold)
+    const released = this.#released(model, approval, item, now, hold)
     return {
       approval, from: item.by, task: item.task ?? null, critical: item.critical === true, ask: readAsk(item.ask),
       state: answered ? 'answered' : released ? 'released' : 'pending',

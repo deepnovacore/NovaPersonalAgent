@@ -48,8 +48,19 @@ const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
  const detail=typeof args.command==='string'?args.command:typeof args.path==='string'?args.path:''
  return (detail?`${what}：${detail.replace(/\s+/gu,' ')}`:what).slice(0,200)
 }
-/** Q16 critical operations: deleting, force-pushing, privileged commands; never approved by the executing device itself. */
-const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&!!command&&/(^|[\s;&|(/\\])(rm|unlink|rmdir|rd|del|erase|sudo|shred|mkfs|dd|format|remove-item|ri|clear-content)\s|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b/iu.test(command)
+/**
+ * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
+ * deleting, force-pushing, privileged commands, moving or re-permissioning files, code fetched or given inline, and (decided in `ask`)
+ * file access outside the project.
+ */
+export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command))
+const SPACE_CRITICAL_COMMAND=new RegExp([
+ String.raw`(^|[\s;&|(/\\\x60])(rm|unlink|rmdir|rd|del|erase|sudo|su|doas|shred|mkfs|dd|format|remove-item|ri|clear-content|mv|move|move-item|ren|rename|chmod|chown|chflags|icacls|takeown|ln|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|invoke-expression|iex|start-process|eval|exec|source|xargs|osascript)(\s|$)`,
+ String.raw`(^|[\s;&|(/\\\x60])(python[0-9.]*|py|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh|pwsh|powershell|cmd)(\.exe)?\s+(-[A-Za-z]*[ce]\b|\/c\b|-command\b|-encodedcommand\b|-\s*$|-\s*[;&|])`,
+ String.raw`\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh|pwsh|powershell)\b`,
+ String.raw`(^|[;&|(]\s*)\.\s|\$\(|\x60`,
+ String.raw`\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b`,
+].join('|'),'iu')
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench
@@ -142,7 +153,9 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
    call.approval_id=randomUUID();call.state='awaiting_approval';state.status='awaiting_approval';await save()
    try{
     if(signal.aborted)return false
-    const answer=remote({summary:spaceAskSummary(shown.name),detail},spaceCritical(shown.name,command,args))
+    // A file outside the project is critical too: an approval for the task covers the project only.
+    const outside=build&&typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)
+    const answer=remote({summary:spaceAskSummary(shown.name),detail},outside||spaceCritical(shown.name,command,args))
     return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
    }finally{delete call.approval_id}
   }
@@ -396,7 +409,8 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
         else{call.result=recordDenial(call,[],false);state.status='running'}
         call.state='completed';await save()
        }else{
-        call.state='running';call.started_at=new Date().toISOString();await save()
+        // After an approved Space write the run is no longer waiting on anyone.
+        state.status='running';call.state='running';call.started_at=new Date().toISOString();await save()
         try{call.result=await toolBridge.invoke(state.last_user,call,signal)}catch(error){call.result={status:signal.aborted?'outcome_unknown':'failed',code:error instanceof Error?error.message:'tool_failed'}}
         call.state='completed';call.finished_at=new Date().toISOString();await save()
        }

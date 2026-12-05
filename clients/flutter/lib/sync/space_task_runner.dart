@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/tool_registry.dart';
 import '../conversation/local_conversation_store.dart';
@@ -188,7 +190,7 @@ class PhoneTaskExecutor implements TaskExecutor {
               summary: _summary(offer.tool),
               title: spec.title,
               detail: _detail(offer.arguments),
-            ), _critical(offer.tool, offer.arguments));
+            ), offer.alwaysConfirm || _critical(offer.tool, offer.arguments));
           } on ApprovalReleased catch (e) {
             released = e;
             h.cancel();
@@ -235,19 +237,31 @@ class PhoneTaskExecutor implements TaskExecutor {
     return text.length > 2000 ? text.substring(0, 2000) : text;
   }
 
-  /// Q16 critical operations: deleting and paying, and shell commands that
-  /// delete or escalate (as on the computer).
+  /// Q16 critical operations, which an approval for the whole task never
+  /// covers: deleting, forgetting and paying, calling someone or handing
+  /// work to another device, and shell commands that delete, escalate,
+  /// move or run code fetched or given inline (as on the computer).
+  /// Connector writes that always confirm are added by the caller.
+  @visibleForTesting
+  static bool critical(String tool, Map<String, dynamic> args) =>
+      _critical(tool, args);
   static bool _critical(String tool, Map<String, dynamic> args) =>
       tool.contains('delete') ||
+      tool.contains('forget') ||
+      tool.contains('remove') ||
       tool.contains('pay') ||
       tool.contains('purchase') ||
+      const {'phone.call', 'device.run_task'}.contains(tool) ||
       tool == 'shell.execute' &&
-          args['command'] is String &&
-          _destructive.hasMatch(args['command'] as String);
+          (args['command'] is! String ||
+              _destructive.hasMatch(args['command'] as String));
 
   static final _destructive = RegExp(
-    r'(^|[\s;&|(/])(rm|rmdir|unlink|sudo|shred|mkfs|dd)\s'
-    r'|\bfind\s.*\s-delete\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b',
+    r'(^|[\s;&|(/`])(rm|rmdir|unlink|sudo|su|doas|shred|mkfs|dd|mv|chmod|chown|chflags|ln|curl|wget|eval|exec|source|xargs|osascript)(\s|$)'
+    r'|(^|[\s;&|(/`])(python[0-9.]*|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh)\s+(-[A-Za-z]*[ce]\b|-\s*$|-\s*[;&|])'
+    r'|\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh)\b'
+    r'|(^|[;&|(]\s*)\.\s|\$\(|`'
+    r'|\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b',
     caseSensitive: false,
   );
 }

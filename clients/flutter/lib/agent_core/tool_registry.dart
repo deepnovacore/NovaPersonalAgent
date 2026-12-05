@@ -35,6 +35,7 @@ class ApprovalOffer {
     Map<String, dynamic> arguments,
     this.expires, {
     this.priorUnknown = false,
+    this.alwaysConfirm = false,
   }) : _arguments = copyJson(arguments),
        fingerprint = lifeFingerprint({'tool': tool, 'arguments': arguments});
   final String tool, fingerprint;
@@ -43,6 +44,10 @@ class ApprovalOffer {
   /// An earlier identical write to the user's GitHub or Notion timed out and
   /// may already have gone through; the card says so.
   final bool priorUnknown;
+
+  /// The tool asks every time (a connector's user-visible write); a Space
+  /// approval for the whole task never covers it.
+  final bool alwaysConfirm;
   final Map<String, dynamic> _arguments;
   Map<String, dynamic> get arguments => copyJson(_arguments);
 }
@@ -55,11 +60,13 @@ class ApprovalGate {
     String tool,
     Map<String, dynamic> arguments, {
     bool priorUnknown = false,
+    bool alwaysConfirm = false,
   }) => ApprovalOffer(
     tool,
     arguments,
     now().add(const Duration(minutes: 2)),
     priorUnknown: priorUnknown,
+    alwaysConfirm: alwaysConfirm,
   );
   bool consume(
     ApprovalOffer offer,
@@ -1838,7 +1845,11 @@ class ToolRunner {
     // must pass this first (a forgotten memory is a write too).
     Future<bool> delegatedWriteAllowed() async {
       if (!registry.delegatedRun || tool.risk == 'read') return true;
-      final offer = gate.offer(tool.name, args);
+      final offer = gate.offer(
+        tool.name,
+        args,
+        alwaysConfirm: tool.alwaysConfirm,
+      );
       bool accepted;
       try {
         accepted = await approve(offer);
@@ -2009,7 +2020,12 @@ class ToolRunner {
     };
     await journal.put(key, record);
     if (registry.needsApproval(tool, args)) {
-      final offer = gate.offer(tool.name, args, priorUnknown: priorUnknown);
+      final offer = gate.offer(
+        tool.name,
+        args,
+        priorUnknown: priorUnknown,
+        alwaysConfirm: tool.alwaysConfirm,
+      );
       bool accepted;
       try {
         accepted = await approve(offer);

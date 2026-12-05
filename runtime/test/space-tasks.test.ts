@@ -321,6 +321,21 @@ test('the desktop runs a delegated task as a Build: its reply is the result; app
   assert.equal(host.stopped.length, 2)
 })
 
+test('an approval released while the Build is still being admitted stops the Build at once', async () => {
+  const {BuildTaskExecutor} = await import('../src/personal-agent/space-task-executor.js')
+  const host = new FakeBuildHost(), executor = new BuildTaskExecutor(host)
+  // The Build asks before beginSpaceBuild has returned.
+  let denied: boolean | undefined
+  host.beginSpaceBuild = async input => {
+    host.builds.set(input.id, {active: true, status: 'running', reply: '', approve: input.approve})
+    denied = await input.approve({summary: '运行命令'}, false)
+    assert.deepEqual(host.stopped, [input.id], 'stopped before the denial reaches the Build')
+  }
+  const run = executor.run({task: 't1', spec: {...spec, created: new Date().toISOString()}, signal: new AbortController().signal, progress: () => {}, approve: async () => { throw new ApprovalReleased('a1') }})
+  await assert.rejects(run, /approval_released/u)
+  assert.equal(denied, false)
+})
+
 test('a run that ends with a result after its approval was released is not started again by a late approval', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, holdMs: 50})

@@ -31,11 +31,13 @@ export class BuildTaskExecutor implements TaskExecutor {
     let released: ApprovalReleased | undefined
     // Before admission there is no Build to stop; the check after admission stops it then.
     let admitted = false, stopping = false
-    const stop = () => {
-      if (!admitted || stopping) return
+    const halt = () => {
+      if (stopping) return
       stopping = true
+      // Synchronously revokes the Build's authority and aborts its run; not awaited, since it waits for that run.
       void this.host.stopLocalBuild(id).catch(() => {})
     }
+    const stop = () => { if (admitted) halt() }
     // Registered before the Build is admitted, so a cancel during admission still stops it.
     signal.addEventListener('abort', stop, {once: true})
     try {
@@ -46,9 +48,11 @@ export class BuildTaskExecutor implements TaskExecutor {
             return await approve(ask, critical)
           } catch (error) {
             // Nobody answered within the hold: let the workspace go (Q18).
+            // An approval is asked from inside the running Build, so it is stopped even before admission returned:
+            // the denial returned below must not let it carry on.
             if (error instanceof ApprovalReleased) {
               released = error
-              stop()
+              halt()
             }
             return false
           }

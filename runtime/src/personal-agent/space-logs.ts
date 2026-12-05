@@ -132,9 +132,9 @@ export class SpaceLogs {
   #unsubscribeCredentials: (() => void) | null = null
   /** 17 §4: decides whether this desktop refreshes a rotating token or takes another device's. */
   readonly refresher = new CredentialRefresher({credentials: () => this.credentials, work: () => this.work, members: () => this.#members?.size ?? 1,
-    // A synced Space whose credentials this desktop holds: wait for its logs before deciding alone.
-    ready: () => this.options.credentials?.ready() !== true || !cachedShared(this.options.directory) ||
-      (this.#members !== null && this.#logs?.work.caughtUp === true && this.#logs.credentials?.caughtUp === true)})
+    // A synced Space whose credentials this desktop holds: wait for its values and logs before deciding alone.
+    ready: () => this.options.credentials === undefined || !cachedShared(this.options.directory) ||
+      (this.options.credentials.ready() && this.#members !== null && this.#logs?.work.caughtUp === true && this.#logs.credentials?.caughtUp === true)})
   #round: Promise<void> | null = null
   #timer: ReturnType<typeof setInterval> | null = null
   #debounce: ReturnType<typeof setTimeout> | null = null

@@ -272,3 +272,30 @@ test('unbinding with the Space directory removes the log files and markers too',
     await rm(root, {recursive: true, force: true})
   }
 })
+
+test('a synced Space\'s refresher waits while this desktop\'s credential values have not arrived', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const directory = join(root, 'space')
+    const {mkdir} = await import('node:fs/promises')
+    await mkdir(directory, {recursive: true})
+    const credentials = {binding: {} as never, ready: () => false, subscribe: () => () => {}, key: randomBytes(32)}
+    const decided = () => {
+      const logs = new SpaceLogs({directory, host, credentials})
+      return Promise.race([logs.refresher.decide('chatgpt').then(() => 'decided', () => 'unavailable'), new Promise(resolve => setTimeout(() => resolve('waiting'), 400))])
+    }
+    // Shared, or an owner file that does not read: wait.
+    await writeFile(join(directory, 'sync-owner.json'), JSON.stringify({sole: false}))
+    assert.equal(await decided(), 'waiting')
+    await writeFile(join(directory, 'sync-owner.json'), '{not json')
+    assert.equal(await decided(), 'waiting')
+    // Never shared: decide alone.
+    await rm(join(directory, 'sync-owner.json'))
+    assert.equal(await decided(), 'decided')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})

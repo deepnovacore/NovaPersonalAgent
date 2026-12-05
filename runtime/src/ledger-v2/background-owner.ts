@@ -72,11 +72,12 @@ export const backgroundAllows = (directory: string | null, work: BackgroundWork)
  * nothing, D13).
  */
 /** Whether the last owner decision found other members (any age): a synced Space even before its logs are read. */
+/** Whether the Space was last seen shared. Only a missing file means alone; one that does not read counts as shared. */
 export function cachedShared(directory: string): boolean {
   try {
     return (JSON.parse(readFileSync(join(directory, OWNER_FILE), 'utf8')) as Record<string, unknown>).sole === false
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
   }
 }
 

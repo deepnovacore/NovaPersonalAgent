@@ -21,7 +21,8 @@ const plain=JSON.stringify({kind:'result',title:'Nova',body:'跨端 JWE contract
 const jose=await new CompactEncrypt(Buffer.from(plain)).setProtectedHeader({alg:'dir',enc:'A256GCM'}).encrypt(Buffer.from(fixture.key,'base64url'));
 const java=argv=>{const r=spawnSync('java',['-cp',output,'com.nova.nova_mobile.NovaPushJweChecks',...argv],{stdio:'inherit'});if(r.status!==0)process.exit(r.status??1);};
 for(const v of [...fixture.vectors,{name:'jose',compact:jose,plaintext:plain}])java(['open',fixture.key,v.compact,Buffer.from(v.plaintext).toString('base64url'),v.name]);
-for(const r of fixture.rejects)java(['reject',r.key??fixture.key,r.compact,r.name]);
+// NovaPushJwe opens the JWE only; a notice-layer reject is checked where the notice is read.
+for(const r of fixture.rejects)if(r.layer!=='notice')java(['reject',r.key??fixture.key,r.compact,r.name]);
 console.log('PASS Android notice core: shared vectors, rejects, JOSE interop');
 if(process.platform==='darwin'){
  const binary=join(output,'space-date-check');

@@ -142,3 +142,20 @@ test('refresh asks first: refreshes when told to, takes the other device\'s toke
   assert.equal(refreshes(), 1)
   assert.equal(accounts.syncRecords()[0].refreshToken, 'rotated')
 })
+
+test('signing out while the Space decides a refresh sends no refresh grant', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'nova-space-cred-'))
+  t.after(() => rm(dir, {recursive: true, force: true}))
+  let signingOut
+  const gate = async () => {
+    signingOut = accounts.logout()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    return 'refresh'
+  }
+  const {accounts, refreshes} = signedIn(dir, {beforeRefresh: gate})
+  await accounts.applySynced([expiring], [])
+  await accounts.configure({active: 'c1'})
+  await assert.rejects(accounts.accessToken(), /chatgpt_sign_in_required/u)
+  await signingOut
+  assert.equal(refreshes(), 0)
+})

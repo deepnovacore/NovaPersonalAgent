@@ -736,6 +736,12 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     _calls = calls;
     if (_foreground && !removed) _live!.start();
     unawaited(syncLedger(ledger));
+    // Removed before this start: let go of member-only state again rather
+    // than registering a notification key for a Space it left.
+    if (removed) {
+      unawaited(_retire());
+      return;
+    }
     unawaited(
       (_push = SpacePush(
         localSpace: localSpace,

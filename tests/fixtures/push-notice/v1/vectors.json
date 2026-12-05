@@ -1,6 +1,6 @@
 {
   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
-  "note": "12-hub-spec §2.7.1: notice JWEs. Every end must produce `compact` from `notice` and `iv` with `key`, and open it to `plaintext`; `rejects` must not open (with their own `key` when given).",
+  "note": "12-hub-spec §2.7.1: notice JWEs. Every end must produce `compact` from `notice` and `iv` with `key`, and open it to `plaintext`; `rejects` must not open (with their own `key` when given). A reject with `layer: \"notice\"` is a sound JWE whose notice is invalid: only an end that checks the notice rejects it; a JWE-only check skips it.",
   "vectors": [
     {
       "name": "result",
@@ -94,7 +94,8 @@
     },
     {
       "name": "sealed tag outside the pattern",
-      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..CgoKCgoKCgoKCgoK.TrxcTrHA94Fbl98IyhnfqRpfR-DBp-htQcTP7uTNnQxJmhe1rfpNWXzJcZ2OFG02l16c9bdcxofH-iQ.GAgrZmhaGVNeqLasbRnQ2g"
+      "compact": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..CgoKCgoKCgoKCgoK.TrxcTrHA94Fbl98IyhnfqRpfR-DBp-htQcTP7uTNnQxJmhe1rfpNWXzJcZ2OFG02l16c9bdcxofH-iQ.GAgrZmhaGVNeqLasbRnQ2g",
+      "layer": "notice"
     }
   ]
 }

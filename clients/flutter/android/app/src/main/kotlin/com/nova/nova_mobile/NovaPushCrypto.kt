@@ -46,9 +46,11 @@ internal object NovaPushCrypto {
         unwrap.updateAAD(handle.toByteArray(Charsets.UTF_8))
         val key = unwrap.doFinal(decode(wrapped[1]))
         val plain = JSONObject(String(NovaPushJwe.open(key, compact), Charsets.UTF_8))
-        val kind = plain.getString("kind"); val title = plain.getString("title"); val body = plain.getString("body")
+        // Strings only: getString would turn a number or null into its text.
+        fun text(name: String): String = plain.opt(name) as? String ?: throw IllegalArgumentException(name)
+        val kind = text("kind"); val title = text("title"); val body = text("body")
         require(kind in setOf("result", "approval", "reminder") && title.length <= 120 && body.length <= 1024)
-        val tag = if (plain.has("tag")) plain.getString("tag").also { require(Regex("^[A-Za-z0-9_-]{1,64}$").matches(it)) } else null
+        val tag = if (plain.has("tag")) text("tag").also { require(Regex("^[A-Za-z0-9_-]{1,64}$").matches(it)) } else null
         return Opened(kind, title, body, tag)
     }
 }

@@ -178,8 +178,11 @@ export class ChatGptAccounts {
         throw Error('chatgpt_refresh_failed')
       }
     }
+    // Signed out while the Space decided: nothing left to refresh with.
+    const refreshToken=account.refreshToken
+    if(!refreshToken||this.#signingOut.has(account.clientId))throw Error('chatgpt_sign_in_required')
     try{
-      const tokens=await this.#grant({grant_type:'refresh_token',client_id:account.clientId,refresh_token:account.refreshToken})
+      const tokens=await this.#grant({grant_type:'refresh_token',client_id:account.clientId,refresh_token:refreshToken})
       if(!account.accessToken)throw Error('chatgpt_sign_in_required')
       Object.assign(account,this.#tokens(tokens,account));await this.#save()
       if(!account.scopes.includes('chatgpt.tokens.use.direct'))throw Error('chatgpt_plan_permission_required')
