@@ -418,15 +418,33 @@ The portrait was made with Codex's built-in image generation (1254 px). Every lo
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/pets/nova.webp` | Nova idle loop (breathing, one blink) | `7601b810ce0b0b53d5b5ec4cd7ab0e51f48467e2845fc2c6d97ccc912ef0e2b0` |
-| `clients/flutter/assets/pets/nova.png` | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
-| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
-| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
-| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `8694affb6dd7251cec2304a1f65ba57ec1cef0ad04fabc88eb685c3cd306d89f` |
-| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the star; no hand gesture) | `6597a14e3b63163beb4d8ff97ac57344c90ff180dee7077d1d47a13472b8adc8` |
-| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `311c7f8243db2aa4c2c092980d8bdeb92c2a7e5014f57b287672b7e9ede7651e` |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | Nova star idle loop, replaced on 2026-12-05 (see below) | `7601b810ce0b0b53d5b5ec4cd7ab0e51f48467e2845fc2c6d97ccc912ef0e2b0` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png`~~ (identical copy) | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png`~~ (identical copy) | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/assets/personas/calls/nova-listening.webp`~~ | Nova star listening, replaced on 2026-12-05 | `8694affb6dd7251cec2304a1f65ba57ec1cef0ad04fabc88eb685c3cd306d89f` |
+| ~~`clients/flutter/assets/personas/calls/nova-speaking.webp`~~ | Nova star speaking (paws stay on the star; no hand gesture), replaced on 2026-12-05 | `6597a14e3b63163beb4d8ff97ac57344c90ff180dee7077d1d47a13472b8adc8` |
+| ~~`clients/flutter/assets/personas/cutout/nova-listening.webp`~~ | Nova star listening, matted, replaced on 2026-12-05 | `311c7f8243db2aa4c2c092980d8bdeb92c2a7e5014f57b287672b7e9ede7651e` |
 
 The v5-1 Nova files stay in Git history only and are not referenced by any current source. The README screenshots and posters of 2026-12-01 still show the v5-1 Nova; that approved use is unchanged until they are recaptured. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
+
+## Nova with a honey jar (2026-12-05)
+
+On 2026-12-05 the owner, reviewing the meet-your-assistant cover, asked to swap the amber star that the soft-clay Nova hugs for something else, honey or a burger. From a board of six candidates (three honey, three burger) the owner picked H1: a round glass honey jar of amber honey with a checked cloth cover tied with string. Everything else about the 2026-12-03 Nova is unchanged: the character, face, pose, soft-clay material, framing and pale cool blue ground (`#e8f0f9`). The owner reviewed the idle, listening and speaking loops and the matted listening loop side by side with the star versions, and approved them for public `v1.0.0dev` source. The honey jar carries no text, label or brand mark.
+
+The portrait is an edit of the 2026-12-03 C1 portrait (1254 px) made with Codex's built-in image generation, asked to replace only the hugged object. The still and loops follow the 2026-12-03 recipe exactly: MiniMax H3 (`fl2va`, the new portrait at 768 px as both first and last frame, 480×480, 4 s, 50 steps, seed 20261127), cut to 14 fps at 320×320 and saved as a looping WebP with no audio (idle quality 70, call loops quality 64); the still is the portrait scaled to 512×512; the matted listening loop is the new listening loop passed through `matte()` in `clients/flutter/tool/cutout_personas.py` at Nova's tolerance. The listening loop briefly opens the mouth in one stretch; the owner accepted it. Prompts, candidates and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop (breathing, one blink) | `3739bbb9255e8d6023423ae17f71cbbc15f4745edaa3a4b762964be15f103a61` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `1777fa2ae789791d43f9fe5546a6cbc2d0d3aa4a1096b605607bde92ea7b6a46` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the jar; no hand gesture) | `53e4b9427a6b70d6fbc538ca667f5ac6fd0d7f8a6317505c673684b865f63328` |
+| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `7b9badea63ebbd84939fb435ef854f97ba3327b7c94efd7bf639622a10077779` |
+
+The star versions stay in Git history only and are not referenced by any current source. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 
