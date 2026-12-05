@@ -17,13 +17,11 @@ interface LlamaSink {
  * throw [LlamaException].
  */
 object LlamaNative {
-    /** Loads the ggml backends from [libraryDir] (the CPU module this phone runs, OpenCL where the phone has it). */
-    external fun init(libraryDir: String, kernelCacheDir: String)
+    /** Loads the ggml backends from [libraryDir] (the CPU module this phone runs). */
+    external fun init(libraryDir: String)
 
-    /** [imageMaxTokens] 0: the projector's own limit. [visionGpu]: the vision encoder on the GPU when there is one. */
-    external fun load(model: String, mmproj: String, threads: Int, imageMaxTokens: Int, visionGpu: Boolean): Long
-
-    external fun visionOnGpu(handle: Long): Boolean
+    /** [imageMaxTokens] 0: the projector's own limit. */
+    external fun load(model: String, mmproj: String, threads: Int, imageMaxTokens: Int): Long
 
     /**
      * Returns [prompt tokens, output tokens]. Pictures are RGB, in the order the turns carry them. A [cancel] since

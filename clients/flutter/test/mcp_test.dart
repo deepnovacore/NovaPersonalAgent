@@ -329,6 +329,10 @@ void main() {
       fake.refuse = 401;
       await builtin.refresh();
       expect(builtin.status, McpStatus.unauthorized);
+      // Out of quota is neither: wait, nothing to fix.
+      fake.refuse = 429;
+      await builtin.refresh();
+      expect(builtin.status, McpStatus.rateLimited);
       fake.refuse = 404;
       final custom = source();
       addTearDown(custom.close);

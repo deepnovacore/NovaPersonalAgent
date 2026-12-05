@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nova_widget_today_name">Today</string>
+    <string name="nova_widget_today_description">What\'s on today, and the morning brief.</string>
+    <string name="nova_widget_ask_name">Ask Nova</string>
+    <string name="nova_widget_ask_description">One tap to start talking.</string>
+</resources>

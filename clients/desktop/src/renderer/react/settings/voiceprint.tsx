@@ -41,7 +41,7 @@ finally {
         }
 }
 catch (e: any) {
-    const messages: any = { voiceprint_rate_limited: '今日注册次数已用完或操作过于频繁，请稍后重试。', voiceprint_configuration_required: '请先保存火山语音 API Key 和上传服务地址。', voiceprint_provider_failed: '火山未能注册声纹，请检查语音服务权限或重新录音。', voiceprint_microphone_denied: '请在系统设置中允许 Nova 使用麦克风。', voiceprint_settings_changed: '注册期间语音 API Key 已更改，本次声纹已丢弃，请重新注册。' };
+    const messages: any = { voiceprint_rate_limited: '今日注册次数已用完或操作过于频繁，请稍后重试。', voiceprint_configuration_required: '请先保存火山语音 API Key 和上传服务地址。', voiceprint_provider_failed: '火山未能注册声纹，请检查语音服务权限或重新录音。', voiceprint_microphone_denied: '请在系统设置中允许 NearSide 使用麦克风。', voiceprint_settings_changed: '注册期间语音 API Key 已更改，本次声纹已丢弃，请重新注册。' };
     if (alive.current)
         setNote(e.retainedId ? message('已保留声纹：{0}。请先恢复设置，再重试注册。', e.retainedId) : (() => { const base = message(signal.aborted ? '已取消' : messages[e.message] ?? '声纹注册失败，请检查网络、麦克风和服务配置后重试。'); return e.orphanedId ? message('{0} {1}', base, message('本次声纹未能从火山删除，请稍后手动删除：{0}', e.orphanedId)) : base })());
 }

@@ -4,6 +4,10 @@
 <dict>
 	<key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 	<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+	<!-- Home-screen widget taps (NovaWidgets) open <bundle id base>://timeline|chat|voice; the app routes them itself. -->
+	<key>CFBundleURLTypes</key>
+	<array><dict><key>CFBundleURLName</key><string>nova.widget</string><key>CFBundleURLSchemes</key><array><string>$(NOVA_BUNDLE_ID_BASE)</string></array></dict></array>
+	<key>FlutterDeepLinkingEnabled</key><false/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>

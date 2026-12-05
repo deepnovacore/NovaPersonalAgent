@@ -118,7 +118,7 @@ export class ChatGptAccounts {
     pending.timer=setTimeout(()=>{if(this.#pending===pending)this.cancel()},10*60_000);pending.timer.unref()
     const url=new URL(`${ISSUER}/api/accounts/authorize`)
     url.search=new URLSearchParams({client_id:previous?.clientId??'dynamic_agent_client',ext_agent_host_id:this.#state.hostId,
-      ...(previous?{...(previous.idToken?{id_token_hint:previous.idToken}:{}),...(previous.email?{login_hint:previous.email}:{})}:{agent_name_hint:'Nova Personal Agent'}),
+      ...(previous?{...(previous.idToken?{id_token_hint:previous.idToken}:{}),...(previous.email?{login_hint:previous.email}:{})}:{agent_name_hint:'NearSide'}),
       redirect_uri:pending.redirect,response_type:'code',scope:SCOPES,resource:RESOURCE,state:pending.state,nonce:pending.nonce,
       code_challenge_method:'S256',code_challenge:createHash('sha256').update(pending.verifier).digest('base64url')}).toString()
     try{await this.openBrowser(url.href)}catch{this.cancel();throw Error('browser_open_failed')}

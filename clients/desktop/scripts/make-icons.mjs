@@ -1,4 +1,4 @@
-// Cross-platform icon packager for Nova Personal Agent Desktop.
+// Cross-platform icon packager for NearSide Desktop.
 //
 // The approved raster mark is committed as a size-specific PNG ladder under
 // resources/icon-source. Keeping the resampling step outside the build makes

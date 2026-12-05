@@ -131,7 +131,7 @@ void main() {
     });
     tearDown(() {
       debugDefaultTargetPlatformOverride = null;
-      BrowserReturn.grace = const Duration(milliseconds: 1200);
+      BrowserReturn.grace = BrowserReturn.defaultGrace;
       _lifecycle(const [AppLifecycleState.resumed]);
     });
 
@@ -178,7 +178,7 @@ void main() {
     });
     tearDown(() {
       debugDefaultTargetPlatformOverride = null;
-      BrowserReturn.grace = const Duration(milliseconds: 1200);
+      BrowserReturn.grace = BrowserReturn.defaultGrace;
       _lifecycle(const [AppLifecycleState.resumed]);
     });
 

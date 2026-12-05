@@ -132,12 +132,15 @@ class NotionConnector extends AccountConnector {
       _set(AccountState.on);
       return true;
     } on ConnectorFailure catch (failure) {
+      // A newer sign-in owns the state now; this attempt just steps aside.
+      if (generation != _generation) return false;
       _set(previous == AccountState.connecting ? AccountState.off : previous);
       if (failure.code == 'cancelled' || failure.code == 'declined') {
         return false;
       }
       rethrow;
     } catch (_) {
+      if (generation != _generation) return false;
       _set(previous == AccountState.connecting ? AccountState.off : previous);
       rethrow;
     }

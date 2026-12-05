@@ -63,7 +63,6 @@ import '../agent_core/subscription_accounts.dart';
 import '../ui/provider_credentials_sheet.dart';
 import '../ui/model_settings_editor.dart';
 import '../settings/model_settings_backend.dart';
-import '../local_models/local_model_catalog.dart';
 import '../local_models/local_runtime.dart';
 import '../agent_core/tool_registry.dart';
 import 'dart:convert';
@@ -635,6 +634,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final text = drafts.text(conversationId);
     return (text.trim().isNotEmpty && text != prefilled) ||
         (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
+  }
+
+  /// Puts the cursor in the text field, unless the user's voice pad is up.
+  void focusInput() {
+    if (!mounted || _mode.pad) return;
+    _inputFocus.requestFocus();
   }
 
   void prefillIfEmpty(String text) {
@@ -3337,18 +3342,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   startedAt:
                                       host.turnStartedAt ?? DateTime.now(),
                                   language: widget.language,
-                                  // Only a model known to read slowly says so,
-                                  // and only once it has kept the reader waiting.
-                                  note:
-                                      androidSlowPictureLlmIds.contains(
-                                        host.localReadingImage?.model,
-                                      )
-                                      ? t(
-                                          '这个模型看图较慢，可随时停止。',
-                                          'This model reads pictures slowly; you can stop it any time.',
-                                        )
-                                      : null,
-                                  noteDelay: const Duration(seconds: 5),
                                   details: !widget.showProcess
                                       ? null
                                       : Column(

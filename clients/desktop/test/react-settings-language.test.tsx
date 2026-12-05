@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import {JSDOM} from 'jsdom'
-const dom=new JSDOM('<!doctype html><html><head><title>设置 · Nova Personal Agent</title></head><body></body></html>',{url:'http://localhost'})
+const dom=new JSDOM('<!doctype html><html><head><title>设置 · NearSide</title></head><body></body></html>',{url:'http://localhost'})
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,HTMLInputElement:dom.window.HTMLInputElement,MutationObserver:dom.window.MutationObserver,IS_REACT_ACT_ENVIRONMENT:true})
 ;(dom.window as any).matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}})
 const {render,fireEvent,waitFor,act}=await import('@testing-library/react')
@@ -28,12 +28,12 @@ test('the real settings window switches language in place: its save status, titl
   fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}})
   await act(async()=>setLanguage('en'))
   assert.equal(v.container.querySelector('#status')?.textContent,'Saved, restart pending')
-  assert.equal(document.title,'Settings · Nova Personal Agent')
+  assert.equal(document.title,'Settings · NearSide')
   assert.ok(v.getByRole('button',{name:'General'}))
   assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')
   await act(async()=>setLanguage('zh-CN'))
   assert.equal(v.container.querySelector('#status')?.textContent,'已保存，待重启')
-  assert.equal(document.title,'设置 · Nova Personal Agent')
+  assert.equal(document.title,'设置 · NearSide')
   assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')
  } finally { v.unmount(); setLanguage('zh-CN') }
 })

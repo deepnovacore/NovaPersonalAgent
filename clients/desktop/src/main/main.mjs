@@ -1135,7 +1135,7 @@ function showOrbMenu(launchId) {
       }
     } },
     { type: 'separator' },
-    { label: t("退出 Nova Personal Agent"), click: () => app.quit() },
+    { label: t("退出 NearSide"), click: () => app.quit() },
   ]).popup({ window: mainWindow })
 }
 
@@ -1644,7 +1644,7 @@ async function launchBackend(smokeChannel, onExit) {
       cwd: workspace,
       env: spec.env,
       stdio: spec.stdio,
-      serviceName: 'Nova Personal Agent Runtime',
+      serviceName: 'NearSide Runtime',
     })
     const acceptanceProof=acceptance?waitForAcceptanceRuntimeGate(spawnedBackend,{buildCommit:acceptance.buildCommit,runtimeHash:acceptanceRuntimeHash(spec.entry)}):Promise.resolve()
     backend = spawnedBackend
@@ -1755,7 +1755,7 @@ let dataRootNotice = null
 function prepareLocalData() {
   const gate = checkDataRootStartup({home: homedir()})
   if (!gate.ok) {
-    dialog.showErrorBox('Nova Personal Agent cannot start',
+    dialog.showErrorBox('NearSide cannot start',
       `Moving your local data from\n${gate.legacyRoot}\nto\n${gate.root}\nis running or did not finish. Nothing has been deleted. `
       + `Keep Nova closed and let \`npa migrate-data\` finish, or run it again in a terminal to finish or roll it back.`
       + `\n\n${gate.lock ? `Migration lock: ${gate.lock}` : `Migration journal: ${gate.journal}`}`)

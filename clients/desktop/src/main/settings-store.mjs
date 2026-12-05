@@ -34,7 +34,7 @@ const ROUTE_PROVIDERS = Object.freeze({
 })
 
 export const SECRET_KEYS = Object.freeze([
-  'minicpmRealtimeApiKey', 'personaplexRealtimeApiKey',
+  'personaplexRealtimeApiKey',
   'openaiCompatibleApiKey',
   'compatibleAsrApiKey',
   'compatibleTtsApiKey',
@@ -58,7 +58,7 @@ export const SECRET_KEYS = Object.freeze([
 export const PALETTES = Object.freeze(['ember', 'graphite'])
 export const PROACTIVITY_LEVELS = Object.freeze(['conservative', 'balanced', 'eager'])
 export const PIPELINE_MODES = Object.freeze(['integrated', 'cascaded'])
-export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'minicpm-o', 'personaplex'])
+export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'personaplex'])
 export const CASCADED_ENDPOINTING_PROVIDERS = Object.freeze(['auto'])
 export const CASCADED_ASR_PROVIDERS = Object.freeze(['volcengine','gemini','self-hosted','openai-compatible'])
 export const CASCADED_LLM_PROVIDERS = Object.freeze(['qwen', 'ark', 'deepseek', 'openai', 'gemini', 'self-hosted', 'openai-compatible'])
@@ -279,8 +279,11 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
   const source = isRecord(raw) ? raw : {}
   const fallback = isRecord(base) ? base : DEFAULT_SETTINGS
   const selectedProvider = pick(source.integratedProvider, fallback.integratedProvider, DEFAULT_SETTINGS.integratedProvider, validIntegratedProvider)
-  const selectedDefaults = {'minicpm-o':['minicpm-o',''], personaplex:['personaplex','NATF2'], openai: ['gpt-realtime-2.1-mini', 'marin'], gemini: ['gemini-3.8-live', 'Kore']}[selectedProvider]
+  const selectedDefaults = {personaplex:['personaplex','NATF2'], openai: ['gpt-realtime-2.1-mini', 'marin'], gemini: ['gemini-3.8-live', 'Kore']}[selectedProvider]
   const sameProvider = selectedProvider === fallback.integratedProvider
+  // Model and voice belong to the provider they were saved with: when that
+  // provider was refused (e.g. one since removed), they go with it.
+  const sourceVoiceKept = source.integratedProvider === undefined || source.integratedProvider === selectedProvider
   const rawVersion = source.version
   const baseVersion = fallback.version
   const V4_FIELDS_VERSION = 4
@@ -324,8 +327,8 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     pipelineMode: pick(source.pipelineMode, fallback.pipelineMode, DEFAULT_SETTINGS.pipelineMode, validPipelineMode),
     ...Object.fromEntries(Object.values(NATIVE_VOICE_PROVIDERS).map(({endpoint,defaultUrl})=>[endpoint,pick(source[endpoint],fallback[endpoint],defaultUrl,validNativeRealtimeUrl)])),
     integratedProvider: pick(source.integratedProvider, fallback.integratedProvider, DEFAULT_SETTINGS.integratedProvider, validIntegratedProvider),
-    integratedModel: pick(source.integratedModel, sameProvider ? fallback.integratedModel : undefined, selectedDefaults?.[0] ?? DEFAULT_SETTINGS.integratedModel, validModelOrVoice),
-    integratedVoice: pick(source.integratedVoice, sameProvider ? fallback.integratedVoice : undefined, selectedDefaults?.[1] ?? DEFAULT_SETTINGS.integratedVoice, validModelOrVoice),
+    integratedModel: pick(sourceVoiceKept ? source.integratedModel : undefined, sameProvider ? fallback.integratedModel : undefined, selectedDefaults?.[0] ?? DEFAULT_SETTINGS.integratedModel, validModelOrVoice),
+    integratedVoice: pick(sourceVoiceKept ? source.integratedVoice : undefined, sameProvider ? fallback.integratedVoice : undefined, selectedDefaults?.[1] ?? DEFAULT_SETTINGS.integratedVoice, validModelOrVoice),
     cascadedEndpointingProvider: pick(source.cascadedEndpointingProvider, fallback.cascadedEndpointingProvider, DEFAULT_SETTINGS.cascadedEndpointingProvider, validCascadedEndpointingProvider),
     geminiAsrModel: pick(source.geminiAsrModel, fallback.geminiAsrModel, DEFAULT_SETTINGS.geminiAsrModel, validModelOrVoice),
     geminiTtsModel: pick(source.geminiTtsModel, fallback.geminiTtsModel, DEFAULT_SETTINGS.geminiTtsModel, validModelOrVoice),

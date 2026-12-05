@@ -1,5 +1,7 @@
 # Native duplex voice spike
 
+> **1.2.0:** the MiniCPM-o provider was removed from the runtime, CLI and desktop settings. PersonaPlex is the only native duplex provider. The MiniCPM-o columns, commands and results below are kept as the record of this spike.
+
 This branch is a research spike, not a released desktop feature. It adds runtime configuration and a bounded service probe for SGLang-Omni MiniCPM-o 4.5 and PersonaPlex. The existing Qwen, StepFun, OpenAI, Gemini and cascaded agent routes remain available. No model weights, credentials or private deployment addresses belong in this repository.
 
 ## Capability contract
@@ -52,32 +54,32 @@ MiniCPM's `OutputConverter` finishes responses on model `end_of_turn` or end-of-
 
 ## Configure the research runtime
 
-The desktop integrated-provider picker includes both experimental models. Save each service endpoint and its independent encrypted key, then use “检查已保存的服务配置”. PersonaPlex voices are fetched by the main process; the renderer never receives the key. MiniCPM voice selection remains server-owned.
+The desktop integrated-provider picker includes PersonaPlex as an experimental model. Save its service endpoint and its encrypted key, then use “检查已保存的服务配置”. PersonaPlex voices are fetched by the main process; the renderer never receives the key.
 
 The equivalent runtime/CLI environment is:
 
 ```sh
 PIPELINE_MODE=integrated
-INTEGRATED_PROVIDER=minicpm-o # or personaplex
+INTEGRATED_PROVIDER=personaplex
 NATIVE_REALTIME_URL=ws://127.0.0.1:8000/v1/realtime
 # NATIVE_REALTIME_API_KEY=... # only if the deployment requires it
-# NATIVE_REALTIME_VOICE=NATF2 # PersonaPlex only; otherwise use server default
+# NATIVE_REALTIME_VOICE=NATF2
 ```
 
-Remote endpoints require `wss`; use a loopback SSH tunnel for a remote plain-WebSocket deployment. URL credentials and query-string secrets are rejected. The MiniCPM voice is configured on the server, not via the PersonaPlex voice-name option. A native session starts fresh: typed messages, imported history, tools, proactive announcements and persistent memory injection are unavailable. There is no cloud fallback.
+Remote endpoints require `wss`; use a loopback SSH tunnel for a remote plain-WebSocket deployment. URL credentials and query-string secrets are rejected. A native session starts fresh: typed messages, imported history, tools, proactive announcements and persistent memory injection are unavailable. There is no cloud fallback.
 
 ## Reproducible service probe
 
-Compile the runtime into the worktree/chat's external output directory first. `NOVA_TEST_DIST` can select that directory. The probe accepts raw mono 16 kHz PCM16, at most 300 seconds, adds three seconds of listening tail, and has a 360-second overall deadline. It checks server native capabilities and sample rates before opening the socket. Use a new output directory on the external disk.
+Compile the runtime into the worktree/chat's external output directory first. `NOVA_TEST_DIST` can select that directory. The probe accepts raw mono 16 kHz PCM16 (resampled to 24 kHz for PersonaPlex), at most 300 seconds, adds three seconds of listening tail, and has a 360-second overall deadline. It checks server native capabilities and sample rates before opening the socket. Use a new output directory on the external disk.
 
 ```sh
 NATIVE_REALTIME_URL=ws://127.0.0.1:8000/v1/realtime \
-  node runtime/scripts/native-duplex-smoke.mjs minicpm-o caller-16k.pcm NEW_OUTPUT_DIRECTORY
+  node runtime/scripts/native-duplex-smoke.mjs personaplex caller-16k.pcm NEW_OUTPUT_DIRECTORY
 ```
 
 Success requires audio and a completed server response; the output is `reply-24k.pcm` and `result.json` (assistant transcript, timings, capabilities). A successful socket handshake alone is not acceptance. Files may contain conversation content; keep them private.
 
-`runtime/scripts/native-duplex-smoke.test.mjs` exercises the actual CLI and WebSocket transport against a local protocol fixture, including both input sample rates. `runtime/test/sglang-native.test.ts` covers capability gates, malformed frames, cancellation, native boundaries, credentials and assembly construction. Fixture success is not real-model validation.
+`runtime/scripts/native-duplex-smoke.test.mjs` exercises the actual CLI and WebSocket transport against a local protocol fixture. `runtime/test/sglang-native.test.ts` covers capability gates, malformed frames, cancellation, native boundaries, credentials and assembly construction. Fixture success is not real-model validation.
 
 Validated in this spike: TypeScript compilation; lint on all changed TypeScript files; 12 native adapter tests, three localhost-WebSocket CLI tests and three conversation factory lifecycle tests; existing Qwen/Gemini, provider-session, integrated factory, service orchestration, configuration and documentation regressions. The actual Electron source-startup smoke loaded the renderer and settings using the existing application profile. The isolated Ubuntu 22.04 serving environment installed the pinned dependencies; CPU import confirmed Torch 2.14.1+cu130, and the SGLang serve CLI help preflight passed. Subsequent GPU validation is recorded below.
 

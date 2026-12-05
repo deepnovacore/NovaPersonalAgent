@@ -31,7 +31,7 @@
 
 | 能力 | NearSide · iOS | NearSide · Android | NPA · 电脑 | 手机 AI App | 云 Agent |
 |---|---|---|---|---|---|
-| **端侧大模型** | ✅ 原生 Apple MLX：Qwen3.5、MiniCPM-V（支持离线读图） | ✅ 原生 llama.cpp：Qwen3.5、MiniCPM-V、Gemma（支持离线读图） | ✅ Mac 本机推理栈（Docker） | ☁️ 主流以云端旗舰模型为主（部分本地工具支持端侧推理） | ☁️ 云端旗舰大模型，推理上限更高 |
+| **端侧大模型** | ✅ 原生 Apple MLX：Qwen3.5（支持离线读图） | ✅ 原生 llama.cpp：Qwen3.5、Gemma（支持离线读图） | ✅ Mac 本机推理栈（Docker） | ☁️ 主流以云端旗舰模型为主（部分本地工具支持端侧推理） | ☁️ 云端旗舰大模型，推理上限更高 |
 | **离线通话** | ✅ 全端侧 ASR + LLM + TTS，原生前后脑，边聊边干活；随时打断，飞行模式可用 | ✅ 同套全离线语音管线 | ✅ Mac 本机 ASR + LLM + TTS | ☁️ 实时语音体验成熟，需联网 | ⚠️ 偏文字与异步任务，少见语音通话 |
 | **本地 Agent Loop** | ✅ 完整 Agent Loop 跑在本机：内置 Alpine Linux（iSH）+ Python，本地写代码、跑脚本、出网页/PDF | ✅ 内置 PRoot Linux 沙箱 | ✅ 本机 Shell + 编码 Agent | ☁️ 部分提供云端代码解释器，无本机 Linux | ☁️ 高算力云端容器 / 虚拟机（资源更强，需联网） |
 | **Browser-Use** | ✅ 持久化 WKWebView：本机登录态不丢，画中画实时可见，登录/支付/提交交你接管 | ✅ 原生持久化 WebView，同样支持人工接管 | ✅ 原生桌面操控 | ☁️ 以联网搜索与页面摘要为主 | ☁️ 云端浏览器自动化（独立会话，不含本机登录态） |

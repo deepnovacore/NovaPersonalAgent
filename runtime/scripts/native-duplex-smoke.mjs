@@ -6,8 +6,8 @@ import {setTimeout as sleep} from 'node:timers/promises'
 
 // shortcut: raw mono PCM16 input only; add WAV decoding when this becomes a product CLI.
 const [model, inputPath, outputPath] = process.argv.slice(2)
-assert.ok(['minicpm-o','personaplex'].includes(model) && inputPath && outputPath,
-  'Usage: NATIVE_REALTIME_URL=ws://localhost:8000/v1/realtime node runtime/scripts/native-duplex-smoke.mjs minicpm-o|personaplex input-16k.pcm NEW_OUTPUT_DIRECTORY')
+assert.ok(model === 'personaplex' && inputPath && outputPath,
+  'Usage: NATIVE_REALTIME_URL=ws://localhost:8000/v1/realtime node runtime/scripts/native-duplex-smoke.mjs personaplex input-16k.pcm NEW_OUTPUT_DIRECTORY')
 const input = await readFile(inputPath)
 assert.ok(input.length > 0 && input.length % 2 === 0 && input.length <= 300*32000,'Input must be 1–300 seconds of mono 16 kHz PCM16')
 const dist = process.env.NOVA_TEST_DIST ?? resolve(import.meta.dirname,'../dist')
@@ -19,7 +19,7 @@ const response = await fetch(capabilityUrl,{headers,signal:AbortSignal.timeout(1
 assert.ok(response.ok,'Capabilities endpoint failed')
 const capabilities = await response.json()
 assert.equal(capabilities.native_full_duplex,true)
-assert.equal(capabilities.input_audio_format?.rate,model === 'personaplex' ? 24000 : 16000)
+assert.equal(capabilities.input_audio_format?.rate,24000)
 assert.equal(capabilities.output_audio_format?.rate,24000)
 await mkdir(outputPath)
 const {webSocketRealtimeConnector} = await import(pathToFileURL(resolve(dist,'src/realtime/qwen-transport.js')).href)

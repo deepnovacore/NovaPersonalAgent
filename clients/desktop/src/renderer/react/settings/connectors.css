@@ -134,6 +134,10 @@
   color: var(--accent);
   transform: translateX(2px);
 }
+@media (prefers-reduced-motion: reduce) {
+  #connectors-home .connector-card:hover:not(:disabled),
+  #connectors-home .connector-card:hover .connector-card-chevron { transform: none; }
+}
 
 /* ── Status pills ────────────────────────────────────────────────────────── */
 #connectors-home .connector-status {

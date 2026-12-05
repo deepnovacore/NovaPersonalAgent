@@ -785,21 +785,6 @@ void main() {
       expect(_key('localModels.chat.download'), findsOneWidget);
       expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
       expect(find.text(size(androidLocalLlmId)), findsOneWidget);
-      expect(find.textContaining('看图较慢'), findsNothing);
-      await _pumpRow(
-        tester,
-        LocalModelRow.chat(manager, id: androidMiniCpmLlmId),
-      );
-      expect(_key('localModels.chat.$androidMiniCpmLlmId.download'), findsOne);
-      expect(find.text('${size(androidMiniCpmLlmId)} · 看图较慢'), findsOne);
-      await _pumpRow(
-        tester,
-        LocalModelRow.chat(manager, id: androidMiniCpmLlmId, language: 'en'),
-      );
-      expect(
-        find.text('${size(androidMiniCpmLlmId)} · Slow with pictures'),
-        findsOne,
-      );
     });
 
     testWidgets('Android memory decides which chat models are offered', (
@@ -853,7 +838,7 @@ void main() {
       expect(_key('localModels.chat.download'), findsNothing);
     });
 
-    testWidgets('Android offers both chat models and selects the default', (
+    testWidgets('Android offers its chat model and selects the default', (
       tester,
     ) async {
       final manager = _FakeManager(android: true);
@@ -862,18 +847,8 @@ void main() {
       await tester.tap(find.text('On-device'));
       await tester.pumpAndSettle();
       expect(_key('localModels.chat.download'), findsOneWidget);
-      expect(_key('localModels.chat.$androidMiniCpmLlmId.download'), findsOne);
-      manager
-        ..put(androidLocalLlmId, LocalModelState.installed)
-        ..put(androidMiniCpmLlmId, LocalModelState.installed);
+      manager.put(androidLocalLlmId, LocalModelState.installed);
       await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: _key('model.local.select.$androidMiniCpmLlmId'),
-          matching: find.textContaining('Slow with pictures'),
-        ),
-        findsOneWidget,
-      );
       await tester.tap(_key('model.local.select'));
       await tester.pumpAndSettle();
       expect(backend.usedLocal, [androidLocalLlmId]);
@@ -909,9 +884,7 @@ void main() {
       );
     });
 
-    testWidgets('three models, one row each, and one is in use', (
-      tester,
-    ) async {
+    testWidgets('two models, one row each, and one is in use', (tester) async {
       final manager = _FakeManager();
       for (final id in iosLocalLlmIds) {
         manager.put(id, LocalModelState.installed);
@@ -925,13 +898,12 @@ void main() {
         of: row(id),
         matching: find.byIcon(LucideIcons.check),
       );
-      expect(find.text('2.19 GB'), findsOneWidget);
       expect(check(iosSmallLlmId), findsOneWidget);
       expect(check(iosLocalLlmId), findsNothing);
-      await tester.tap(row(iosMiniCpmLlmId));
+      await tester.tap(row(iosLocalLlmId));
       await tester.pumpAndSettle();
-      expect(backend.usedLocal, [iosMiniCpmLlmId]);
-      expect(check(iosMiniCpmLlmId), findsOneWidget);
+      expect(backend.usedLocal, [iosLocalLlmId]);
+      expect(check(iosLocalLlmId), findsOneWidget);
       expect(check(iosSmallLlmId), findsNothing);
     });
 
@@ -1239,20 +1211,20 @@ void main() {
       ) async {
         await const FlutterSecureStorage().write(
           key: ModelSettings.storageKey,
-          value: jsonEncode({'protocol': 'local', 'model': iosMiniCpmLlmId}),
+          value: jsonEncode({'protocol': 'local', 'model': iosSmallLlmId}),
         );
         await openSheet(
           tester,
           packInstalled()
             ..put(iosLocalLlmId, LocalModelState.installed)
-            ..put(iosMiniCpmLlmId, LocalModelState.installed),
+            ..put(iosSmallLlmId, LocalModelState.installed),
           dictationOnly: false,
           initial: offline.copyWith(
             fastLlmProtocol: FastLlmProtocol.local,
             fastLlm: VoiceConfiguration.localFastLlmService,
           ),
         );
-        expect(find.text('MiniCPM-V 4.7 1B'), findsOneWidget);
+        expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
       });
 
       testWidgets('cloud and phone switch back and forth within one edit', (
@@ -1618,12 +1590,16 @@ void _localChatModelsPageTests() {
     WidgetTester tester, {
     int ramGB = 8,
     String? Function()? blocked,
+    bool smallInstalled = true,
+    String? local = iosLocalLlmId,
   }) async {
     final manager = _FakeManager(ramGB: ramGB);
     final settings = _PickSettings();
     manager.states[iosLocalLlmId] = _installed(iosLocalLlmId);
-    manager.states[iosSmallLlmId] = _installed(iosSmallLlmId);
-    settings.local = iosLocalLlmId;
+    if (smallInstalled) {
+      manager.states[iosSmallLlmId] = _installed(iosSmallLlmId);
+    }
+    settings.local = local;
     await tester.pumpWidget(
       MaterialApp(
         home: LocalChatModelsPage(
@@ -1643,9 +1619,7 @@ void _localChatModelsPageTests() {
     final (manager, settings) = await pumpPage(tester);
     expect(find.text('Qwen3.5 2B'), findsOneWidget);
     expect(find.text('Qwen3.5 0.8B'), findsOneWidget);
-    expect(find.text('MiniCPM-V 4.7 1B'), findsOneWidget);
     expect(find.textContaining('推荐 · 回答更好'), findsOneWidget);
-    expect(find.textContaining('看图更强'), findsOneWidget);
     expect(_key('localModels.chat.inUse'), findsOneWidget);
     await tester.tap(find.text('Qwen3.5 0.8B'));
     await tester.pumpAndSettle();
@@ -1792,25 +1766,29 @@ void _localChatModelsPageTests() {
   testWidgets('a model not downloaded yet is used once it is installed', (
     tester,
   ) async {
-    final (manager, settings) = await pumpPage(tester);
-    await tester.tap(find.text('MiniCPM-V 4.7 1B'));
+    final (manager, settings) = await pumpPage(tester, smallInstalled: false);
+    await tester.tap(find.text('Qwen3.5 0.8B'));
     await tester.pumpAndSettle();
-    expect(manager.calls, contains('download $iosMiniCpmLlmId'));
+    expect(manager.calls, contains('download $iosSmallLlmId'));
     expect(settings.picks, isEmpty);
-    manager.finish(iosMiniCpmLlmId);
+    manager.finish(iosSmallLlmId);
     await tester.pumpAndSettle();
-    expect(settings.picks, [iosMiniCpmLlmId]);
+    expect(settings.picks, [iosSmallLlmId]);
   });
 
   testWidgets('a model chosen while another downloads is kept', (tester) async {
-    final (manager, settings) = await pumpPage(tester);
-    await tester.tap(find.text('MiniCPM-V 4.7 1B'));
-    await tester.pumpAndSettle();
+    final (manager, settings) = await pumpPage(
+      tester,
+      smallInstalled: false,
+      local: null,
+    );
     await tester.tap(find.text('Qwen3.5 0.8B'));
     await tester.pumpAndSettle();
-    manager.finish(iosMiniCpmLlmId);
+    await tester.tap(find.text('Qwen3.5 2B'));
     await tester.pumpAndSettle();
-    expect(settings.picks, [iosSmallLlmId]);
+    manager.finish(iosSmallLlmId);
+    await tester.pumpAndSettle();
+    expect(settings.picks, [iosLocalLlmId]);
   });
 
   testWidgets('mid-reply the page says why it cannot switch', (tester) async {
@@ -1821,15 +1799,15 @@ void _localChatModelsPageTests() {
     expect(settings.picks, isEmpty);
   });
 
-  testWidgets('a 6 GB phone hears the larger models are tight', (tester) async {
+  testWidgets('a 6 GB phone hears the larger model is tight', (tester) async {
     await pumpPage(tester, ramGB: 6);
-    expect(find.textContaining('内存偏紧'), findsNWidgets(2));
+    expect(find.textContaining('内存偏紧'), findsOneWidget);
     expect(find.textContaining('这台手机 6 GB 内存'), findsOneWidget);
   });
 
   test('the services row says which model is in use', () {
     final manager = _FakeManager();
-    expect(localChatModelsSummary(manager, null, 'zh'), '3 个可选');
+    expect(localChatModelsSummary(manager, null, 'zh'), '2 个可选');
     manager.states[iosSmallLlmId] = _installed(iosSmallLlmId);
     expect(localChatModelsSummary(manager, null, 'zh'), '已下载 1 个 · 没在用');
     expect(
