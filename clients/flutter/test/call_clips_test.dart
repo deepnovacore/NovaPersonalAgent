@@ -10,9 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The exact bytes the owner approved (docs/ASSET_PUBLICATION.md).
 const _approved = {
   'assets/personas/calls/nova-listening.webp':
-      '8694affb6dd7251cec2304a1f65ba57ec1cef0ad04fabc88eb685c3cd306d89f',
+      '1777fa2ae789791d43f9fe5546a6cbc2d0d3aa4a1096b605607bde92ea7b6a46',
   'assets/personas/calls/nova-speaking.webp':
-      '6597a14e3b63163beb4d8ff97ac57344c90ff180dee7077d1d47a13472b8adc8',
+      '53e4b9427a6b70d6fbc538ca667f5ac6fd0d7f8a6317505c673684b865f63328',
   'assets/personas/sprig.webp':
       'ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8',
   'assets/personas/calls/sprig-listening.webp':
