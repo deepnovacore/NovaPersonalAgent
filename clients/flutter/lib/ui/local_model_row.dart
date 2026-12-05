@@ -35,19 +35,9 @@ List<String> localChatModelRows(LocalModelManager manager) {
 String _chatKey(String id) =>
     id == iosLocalLlmId || id == androidLocalLlmId ? 'chat' : 'chat.$id';
 
-/// What a chat model's row says beside its size: Android's slow picture
-/// readers say so before they are downloaded.
-String localChatModelSummary(
-  LocalModelManager manager,
-  LocalModel model, {
-  String language = 'zh',
-}) {
-  final size = localModelSize(manager.downloadBytes(model));
-  return manager.target == LocalModelTarget.android &&
-          androidSlowPictureLlmIds.contains(model.id)
-      ? '$size · ${language == 'zh' ? '看图较慢' : 'Slow with pictures'}'
-      : size;
-}
+/// What a chat model's row says: its download size.
+String localChatModelSummary(LocalModelManager manager, LocalModel model) =>
+    localModelSize(manager.downloadBytes(model));
 
 /// The disk-full message the manager last reported per model; it carries the
 /// space still needed, which the status alone does not.
@@ -661,11 +651,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
             'Voice input and read-aloud without a network · $size',
           )
         : [
-            localChatModelSummary(
-              _manager,
-              _models.single,
-              language: widget.language,
-            ),
+            localChatModelSummary(_manager, _models.single),
             ?widget.note,
           ].join(' · ');
     final key = widget.voicePack ? 'voicePack' : _chatKey(widget.ids.single);

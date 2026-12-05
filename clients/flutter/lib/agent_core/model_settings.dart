@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../agent/local_agent.dart';
+import '../local_models/local_model_catalog.dart' show offeredLocalLlmId;
 import 'model_client.dart';
 import 'chatgpt_accounts.dart';
 import 'provider_credentials.dart';
@@ -465,7 +466,7 @@ class ModelSettings {
       if (value['protocol'] == ModelProtocol.local.name) {
         return ModelConfiguration(
           endpoint: localModelEndpoint,
-          model: value['model'] as String,
+          model: offeredLocalLlmId(value['model'] as String),
           key: '',
           protocol: ModelProtocol.local,
         );

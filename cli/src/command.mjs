@@ -6,8 +6,8 @@ import { homedir } from 'node:os'
 
 export const HELP_TEXT = `Usage: npa [start|config|doctor|reset-state|migrate-data|--version|--help]
 
-  npa                  Install if needed and launch Nova Personal Agent
-  npa start            Install if needed and launch Nova Personal Agent
+  npa                  Install if needed and launch NearSide
+  npa start            Install if needed and launch NearSide
   npa config           Open the desktop settings window
   npa doctor           Inspect local installation and configuration status
   npa doctor --online  Also test voice keys set in the environment against their provider
@@ -52,7 +52,7 @@ export async function main(argv, {
   }
   if (command === 'doctor') {
     const report = await doctor({online})
-    stdout.write(`Nova Personal Agent ${PRODUCT_VERSION}\n`)
+    stdout.write(`NearSide ${PRODUCT_VERSION}\n`)
     stdout.write(`Platform: ${report.platform} (${report.supported ? 'supported' : 'unsupported'})\n`)
     if (report.supported) {
       stdout.write(`Desktop cache: ${report.desktopReady ? 'ready' : 'missing'}\n`)

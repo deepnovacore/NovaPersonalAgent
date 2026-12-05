@@ -30,13 +30,6 @@ android {
             providers.gradleProperty("novaNativeBuildDir").orNull?.let { buildStagingDirectory = file(it) }
         }
     }
-    // ggml-opencl links against a libOpenCL.so built only for linking; the phone's own driver library
-    // (declared in the manifest) must be the one loaded, so the stub is never packaged.
-    packaging {
-        jniLibs {
-            excludes += "**/libOpenCL.so"
-        }
-    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

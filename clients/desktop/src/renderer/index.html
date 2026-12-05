@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src ws://127.0.0.1:*; img-src data:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-    <title>Nova Personal Agent</title>
+    <title>NearSide</title>
     <link rel="stylesheet" href="./controls.css">
     <link rel="stylesheet" href="./design-tokens.css">
     <link rel="stylesheet" href="./index.css">
@@ -40,7 +40,7 @@
         <header class="task-list-heading"><span data-task-count></span><button data-task-expand type="button" aria-expanded="false" hidden>展开</button><button data-task-hide type="button" aria-label="隐藏任务卡片，任务继续运行">×</button></header>
         <div data-task-list class="task-list"></div>
       </section>
-      <div id="orb" role="img" aria-label="Nova Personal Agent 正在启动">
+      <div id="orb" role="img" aria-label="NearSide 正在启动">
         <canvas class="orb-canvas" aria-hidden="true"></canvas>
         <video id="orb-idle-video" src="./assets/nova-idle.mp4" muted loop playsinline preload="metadata" aria-hidden="true" hidden></video>
         <span id="capture-indicator" class="capture-indicator" aria-hidden="true"></span>
@@ -64,7 +64,7 @@
         </button>
 
       </nav>
-      <p id="state-label" role="status" aria-live="polite" aria-atomic="true">Nova Personal Agent 正在启动</p>
+      <p id="state-label" role="status" aria-live="polite" aria-atomic="true">NearSide 正在启动</p>
       <p id="codex-label" data-mode="hidden">
         <span id="codex-summary"></span>
         <span id="codex-operation"></span>

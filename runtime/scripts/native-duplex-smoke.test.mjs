@@ -8,14 +8,14 @@ import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 
-for (const [model,fail] of [['minicpm-o',false],['personaplex',false],['personaplex',true]]) test(`smoke CLI over real localhost WebSocket: ${model}${fail?' failure evidence':''}`,{timeout:15000},async () => {
+for (const [model,fail] of [['personaplex',false],['personaplex',true]]) test(`smoke CLI over real localhost WebSocket: ${model}${fail?' failure evidence':''}`,{timeout:15000},async () => {
   const directory = await mkdtemp(join(tmpdir(),'nova-native-smoke-'))
   const input = join(directory,'input.pcm'), output = join(directory,'result')
   await writeFile(input,Buffer.alloc(32000))
   const http = createServer((request,response) => {
     assert.equal(request.url,'/v1/realtime/capabilities')
     response.setHeader('content-type','application/json')
-    response.end(JSON.stringify({native_full_duplex:true,input_audio_format:{rate:model === 'personaplex'?24000:16000},output_audio_format:{rate:24000}}))
+    response.end(JSON.stringify({native_full_duplex:true,input_audio_format:{rate:24000},output_audio_format:{rate:24000}}))
   })
   const server = new WebSocketServer({server:http,path:'/v1/realtime'})
   let expectedSequence = 0, inputBytes = 0, firstInputAt, inputEndAt
@@ -27,7 +27,7 @@ for (const [model,fail] of [['minicpm-o',false],['personaplex',false],['personap
       assert.equal(typeof frame.event_id,'string')
       if (frame.type === 'session.update') {
         assert.deepEqual(frame.session,{output_modalities:['audio']})
-        setTimeout(() => send({type:'session.updated'}),model === 'minicpm-o' ? 1000 : 0)
+        setTimeout(() => send({type:'session.updated'}),1000)
       } else if (frame.type === 'input_audio_buffer.append') {
         firstInputAt ??= performance.now()
         assert.equal(frame.sglang.seq,expectedSequence++)
@@ -64,7 +64,7 @@ for (const [model,fail] of [['minicpm-o',false],['personaplex',false],['personap
     }
     assert.equal(code,0,errors)
     assert.ok(inputEndAt-firstInputAt >= 3800,'Handshake latency must not compress the audio replay timeline')
-    assert.equal(inputBytes,model === 'personaplex'?191998:128000)
+    assert.equal(inputBytes,191998)
     const result = JSON.parse(await readFile(join(output,'result.json'),'utf8'))
     assert.equal(result.transcript,'hello final')
     assert.equal(result.status,'completed')

@@ -1,16 +1,17 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart' show rootBundle;
 
 /// Copied from clients/desktop/src/main/local-models/catalog.json by tool/sync_local_model_catalog.sh.
 const localModelCatalogAsset = 'assets/local_models/catalog.json';
 
-/// The on-device LLMs offered on iOS, all on MLX and all reading pictures: the default, a lighter
-/// one, and MiniCPM-V; and the default speech models.
+/// The on-device LLMs offered on iOS, both on MLX and both reading pictures: the default and a
+/// lighter one; and the default speech models.
 const iosLocalLlmId = 'qwen3.5-2b-mlx';
 const iosSmallLlmId = 'qwen3.5-0.8b-mlx';
-const iosMiniCpmLlmId = 'minicpm-v4.7-1b-mlx';
-const iosLocalLlmIds = [iosLocalLlmId, iosSmallLlmId, iosMiniCpmLlmId];
+const iosLocalLlmIds = [iosLocalLlmId, iosSmallLlmId];
 
 /// The order offline calls try the on-device LLMs in: [chat], the one conversations run on,
 /// then [iosLocalLlmIds]. The first installed one answers; with none, the first is what to
@@ -21,17 +22,19 @@ List<String> callLlmOrder(String? chat) => [
 ];
 const iosDefaultAsrId = 'sensevoice-small-int8';
 
-/// The on-device LLMs offered on Android, both on llama.cpp and both reading pictures: the default,
-/// and MiniCPM-V, which reads pictures slowly.
+/// The on-device LLM offered on Android, on llama.cpp and reading pictures.
 const androidLocalLlmId = 'qwen3.5-0.8b';
-const androidMiniCpmLlmId = 'minicpm-v4.7-1b';
-const androidLocalLlmIds = [androidLocalLlmId, androidMiniCpmLlmId];
+const androidLocalLlmIds = [androidLocalLlmId];
 
 /// The chat models on any phone ([LocalModelTarget.llmIds] are this phone's).
 const localLlmIds = [...iosLocalLlmIds, ...androidLocalLlmIds];
 
-/// Android models whose vision encoder is slow enough that the UI says so up front.
-const androidSlowPictureLlmIds = {androidMiniCpmLlmId};
+/// A stored chat model [id] this build no longer offers reads as this phone's default model.
+String offeredLocalLlmId(String id) => localLlmIds.contains(id)
+    ? id
+    : defaultTargetPlatform == TargetPlatform.android
+    ? androidLocalLlmId
+    : iosLocalLlmId;
 
 /// Which phone's engines a [LocalModelManager] downloads for.
 enum LocalModelTarget {

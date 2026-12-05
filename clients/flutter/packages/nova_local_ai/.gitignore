@@ -4,3 +4,4 @@
 *.xcuserstate
 build/
 pubspec.lock
+Package.resolved

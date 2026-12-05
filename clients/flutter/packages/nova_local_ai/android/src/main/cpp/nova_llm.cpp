@@ -24,7 +24,6 @@
 
 #include "chat.h"
 #include "ggml-backend.h"
-#include "gguf.h"
 #include "llama.h"
 #include "mtmd-helper.h"
 #include "mtmd.h"
@@ -208,8 +207,7 @@ private:
 
 class Engine {
 public:
-    Engine(const std::string & model_path, const std::string & mmproj_path, int threads, int image_max_tokens,
-           bool vision_gpu)
+    Engine(const std::string & model_path, const std::string & mmproj_path, int threads, int image_max_tokens)
         : threads_(threads) {
         vision_cancel_.cancelled = &cancelled_;
 
@@ -217,32 +215,16 @@ public:
         cpu_only[0] = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
         llama_model_params model_params = llama_model_default_params();
         model_params.n_gpu_layers = 0;
-        model_params.devices = cpu_only;  // the GPU, if any, is for the vision encoder only
+        model_params.devices = cpu_only;
         model_ = llama_model_load_from_file(model_path.c_str(), model_params);
         if (!model_) throw EngineError("load_failed", "Could not read the model");
         vocab_ = llama_model_get_vocab(model_);
-        minicpm_ = projector_type(mmproj_path).rfind("minicpmv", 0) == 0;
 
-        ggml_backend_dev_t gpu = vision_gpu ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : nullptr;
-        // The OpenCL device creates its state only when it is first initialized, which the CPU-only model never
-        // does, and mtmd reads that state (the buffer alignment) before it initializes the device itself. Holding
-        // one backend for the engine's life keeps that state, which the backend's reference count would free.
-        if (gpu) {
-            gpu_backend_ = ggml_backend_dev_init(gpu, nullptr);
-            if (!gpu_backend_) gpu = nullptr;
-        }
-        vision_ = open_vision(mmproj_path, image_max_tokens, gpu);
-        if (!vision_ && gpu) {
-            __android_log_print(ANDROID_LOG_WARN, kTag, "GPU vision encoder failed; using the CPU");
-            release_gpu();
-            vision_ = open_vision(mmproj_path, image_max_tokens, nullptr);
-        }
+        vision_ = open_vision(mmproj_path, image_max_tokens);
         if (!vision_) {
-            release_gpu();
             llama_model_free(model_);
             throw EngineError("load_failed", "Could not read the vision projector");
         }
-        vision_on_gpu_ = gpu != nullptr && vision_gpu_ok_;
         try {
             templates_ = common_chat_templates_init(model_, "");
         } catch (const std::exception &) {
@@ -250,7 +232,6 @@ public:
         }
         if (!templates_) {
             mtmd_free(vision_);
-            release_gpu();
             llama_model_free(model_);
             throw EngineError("load_failed", "Could not read the chat template");
         }
@@ -259,11 +240,8 @@ public:
     ~Engine() {
         if (ctx_) llama_free(ctx_);
         if (vision_) mtmd_free(vision_);
-        release_gpu();
         if (model_) llama_model_free(model_);
     }
-
-    bool vision_on_gpu() const { return vision_on_gpu_; }
 
     void cancel() { cancelled_.store(true); }
 
@@ -490,36 +468,16 @@ private:
     llama_model * model_ = nullptr;
     const llama_vocab * vocab_ = nullptr;
     mtmd_context * vision_ = nullptr;
-    ggml_backend_t gpu_backend_ = nullptr;  // keeps the GPU device initialized while the vision encoder uses it
     llama_context * ctx_ = nullptr;
     common_chat_templates_ptr templates_;
     int threads_;
     int context_tokens_ = 0;
-    bool vision_on_gpu_ = false, vision_gpu_ok_ = false;
-    bool minicpm_ = false;  // MiniCPM-V samples as its model card says
     std::atomic<bool> cancelled_{false};
     VisionCancel vision_cancel_;
     std::vector<uint8_t> checkpoint_;
     std::vector<Item> checkpoint_items_;
     llama_pos checkpoint_pos_ = 0;
     std::list<std::pair<std::string, std::vector<float>>> embeddings_;  // most recent first
-
-    /// The projector's `clip.projector_type` (`minicpmv4_7`, `qwen3vl_merger`, ...), read from its header only.
-    static std::string projector_type(const std::string & path) {
-        gguf_init_params params = {/* no_alloc */ true, /* ctx */ nullptr};
-        gguf_context * gguf = gguf_init_from_file(path.c_str(), params);
-        if (!gguf) return "";
-        std::string type;
-        const int64_t key = gguf_find_key(gguf, "clip.projector_type");
-        if (key >= 0 && gguf_get_kv_type(gguf, key) == GGUF_TYPE_STRING) type = gguf_get_val_str(gguf, key);
-        gguf_free(gguf);
-        return type;
-    }
-
-    void release_gpu() {
-        if (gpu_backend_) ggml_backend_free(gpu_backend_);
-        gpu_backend_ = nullptr;
-    }
 
     static bool ends_with(const std::string & s, const std::string & suffix) {
         return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
@@ -530,20 +488,16 @@ private:
         return end == std::string::npos ? "" : s.substr(0, end + 1);
     }
 
-    mtmd_context * open_vision(const std::string & path, int image_max_tokens, ggml_backend_dev_t gpu) {
+    mtmd_context * open_vision(const std::string & path, int image_max_tokens) {
         mtmd_context_params params = mtmd_context_params_default();
-        params.use_gpu = gpu != nullptr;
-        params.device = gpu;
+        params.use_gpu = false;
         params.print_timings = false;
         params.n_threads = threads_;
         params.image_max_tokens = image_max_tokens > 0 ? image_max_tokens : -1;
-        // Warming up compiles the GPU kernels at load (cached on disk afterwards); on the CPU it would only cost time.
-        params.warmup = gpu != nullptr;
+        params.warmup = false;  // on the CPU a warm-up only costs time
         params.cb_eval = vision_eval;
         params.cb_eval_user_data = &vision_cancel_;
-        mtmd_context * context = mtmd_init_from_file(path.c_str(), model_, params);
-        if (context && gpu) vision_gpu_ok_ = true;
-        return context;
+        return mtmd_init_from_file(path.c_str(), model_, params);
     }
 
     void ensure_context(int context_tokens) {
@@ -628,21 +582,14 @@ private:
     }
 
     llama_sampler * make_sampler(bool thinking) {
-        // The model cards' sampling: MiniCPM-V's, and Qwen3.5's for thinking and non-thinking replies.
+        // Qwen3.5's model-card sampling for thinking and non-thinking replies.
         // Penalties after top-k: they scan every candidate.
         const int32_t n_vocab = llama_vocab_n_tokens(vocab_);
         llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
-        if (minicpm_) {
-            llama_sampler_chain_add(chain, llama_sampler_init_top_k(100));
-            llama_sampler_chain_add(chain, llama_sampler_init_penalties(n_vocab, 64, 1.03f, 0.0f, 0.0f));
-            llama_sampler_chain_add(chain, llama_sampler_init_top_p(0.95f, 1));
-            llama_sampler_chain_add(chain, llama_sampler_init_temp(0.7f));
-        } else {
-            llama_sampler_chain_add(chain, llama_sampler_init_top_k(20));
-            llama_sampler_chain_add(chain, llama_sampler_init_penalties(n_vocab, 64, 1.0f, 0.0f, 1.5f));
-            llama_sampler_chain_add(chain, llama_sampler_init_top_p(thinking ? 0.95f : 0.8f, 1));
-            llama_sampler_chain_add(chain, llama_sampler_init_temp(thinking ? 1.0f : 0.7f));
-        }
+        llama_sampler_chain_add(chain, llama_sampler_init_top_k(20));
+        llama_sampler_chain_add(chain, llama_sampler_init_penalties(n_vocab, 64, 1.0f, 0.0f, 1.5f));
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(thinking ? 0.95f : 0.8f, 1));
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(thinking ? 1.0f : 0.7f));
         llama_sampler_chain_add(chain, llama_sampler_init_dist(std::random_device{}()));
         return chain;
     }
@@ -711,10 +658,7 @@ private:
 
 extern "C" {
 
-JNIEXPORT void JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_init(JNIEnv * env, jobject, jstring library_dir,
-                                                                       jstring kernel_cache_dir) {
-    const std::string cache = string_of(env, kernel_cache_dir);
-    setenv("GGML_OPENCL_KERNEL_CACHE_DIR", cache.c_str(), 1);
+JNIEXPORT void JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_init(JNIEnv * env, jobject, jstring library_dir) {
     llama_log_set(log_callback, nullptr);
     mtmd_helper_log_set(log_callback, nullptr);
     ggml_backend_load_all_from_path(string_of(env, library_dir).c_str());
@@ -723,20 +667,16 @@ JNIEXPORT void JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_init(JNIEnv * e
 
 JNIEXPORT jlong JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_load(JNIEnv * env, jobject, jstring model,
                                                                         jstring mmproj, jint threads,
-                                                                        jint image_max_tokens, jboolean vision_gpu) {
+                                                                        jint image_max_tokens) {
     try {
         return reinterpret_cast<jlong>(new Engine(string_of(env, model), string_of(env, mmproj), threads,
-                                                  image_max_tokens, vision_gpu == JNI_TRUE));
+                                                  image_max_tokens));
     } catch (const EngineError & error) {
         throw_engine(env, error.code, error.what());
     } catch (const std::exception & error) {
         throw_engine(env, "load_failed", error.what());
     }
     return 0;
-}
-
-JNIEXPORT jboolean JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_visionOnGpu(JNIEnv *, jobject, jlong handle) {
-    return reinterpret_cast<Engine *>(handle)->vision_on_gpu() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jintArray JNICALL Java_com_nova_nova_1local_1ai_LlamaNative_generate(

@@ -10,6 +10,7 @@ import {
   IDENTITY_RECORD,
   LEGACY_SOURCE_STORAGE_NAME,
   LEGACY_STORAGE_NAME,
+  PROFILE_STORAGE_NAME,
   selectedDesktopProfile,
   SOURCE_STORAGE_NAME,
 } from '../src/main/desktop-identity.mjs'
@@ -62,18 +63,20 @@ function legacyProfile(appData, name) {
 
 test('the desktop identity uses the new appId and product name', () => {
   assert.equal(DESKTOP_APP_ID, 'ai.deepnovacore.nova-personal-agent')
-  assert.equal(DESKTOP_PRODUCT_NAME, 'Nova Personal Agent')
+  assert.equal(DESKTOP_PRODUCT_NAME, 'NearSide')
+  // The rename leaves the profile directory and its encryption identity where they were.
+  assert.equal(PROFILE_STORAGE_NAME, 'Nova Personal Agent')
 })
 
 test('a fresh packaged install creates only the new profile and binds the new encryption identity', async t => {
   const appData = fixture(t)
   const app = fakeApp(appData)
   await configureDesktopIdentity(app)
-  assert.equal(app.userData, join(appData, DESKTOP_PRODUCT_NAME))
-  assert.equal(app.names[0], DESKTOP_PRODUCT_NAME)
+  assert.equal(app.userData, join(appData, PROFILE_STORAGE_NAME))
+  assert.equal(app.names[0], PROFILE_STORAGE_NAME)
   assert.equal(app.names.at(-1), DESKTOP_PRODUCT_NAME)
-  assert.deepEqual(readdirSync(appData), [DESKTOP_PRODUCT_NAME])
-  assert.equal(JSON.parse(readFileSync(join(appData, DESKTOP_PRODUCT_NAME, IDENTITY_RECORD), 'utf8')).safeStorageName, DESKTOP_PRODUCT_NAME)
+  assert.deepEqual(readdirSync(appData), [PROFILE_STORAGE_NAME])
+  assert.equal(JSON.parse(readFileSync(join(appData, PROFILE_STORAGE_NAME, IDENTITY_RECORD), 'utf8')).safeStorageName, PROFILE_STORAGE_NAME)
 })
 
 test('an existing legacy profile is used in place under its legacy storage name; nothing is copied or renamed', async t => {
@@ -128,12 +131,12 @@ test('existing profiles are selected exactly as before the identity change', asy
 test('a profile created under the new identity wins over a legacy profile', async t => {
   const appData = fixture(t)
   legacyProfile(appData, LEGACY_STORAGE_NAME)
-  mkdirSync(join(appData, DESKTOP_PRODUCT_NAME))
-  writeFileSync(join(appData, DESKTOP_PRODUCT_NAME, IDENTITY_RECORD), JSON.stringify({version: 1, safeStorageName: DESKTOP_PRODUCT_NAME}))
+  mkdirSync(join(appData, PROFILE_STORAGE_NAME))
+  writeFileSync(join(appData, PROFILE_STORAGE_NAME, IDENTITY_RECORD), JSON.stringify({version: 1, safeStorageName: PROFILE_STORAGE_NAME}))
   const app = fakeApp(appData)
   await configureDesktopIdentity(app)
-  assert.equal(app.userData, join(appData, DESKTOP_PRODUCT_NAME))
-  assert.equal(app.names[0], DESKTOP_PRODUCT_NAME)
+  assert.equal(app.userData, join(appData, PROFILE_STORAGE_NAME))
+  assert.equal(app.names[0], PROFILE_STORAGE_NAME)
 })
 
 test('an explicit isolated user-data directory is preserved', async () => {

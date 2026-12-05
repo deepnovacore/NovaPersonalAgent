@@ -113,7 +113,7 @@ function auxiliaryModelProfile(
     const model = 'doubao-seed-2-0-pro-260215'
     return {support: model, fast: model, compressor: model, watch: model}
   }
-  if (provider === 'minicpm-o' || provider === 'personaplex') return undefined
+  if (provider === 'personaplex') return undefined
   return AUXILIARY_MODEL_PROFILES[provider as keyof typeof AUXILIARY_MODEL_PROFILES]
 }
 
@@ -1029,7 +1029,7 @@ export function requireQwenRealtime(settings: Settings): QwenRealtimeConfig {
 
 export function requireIntegratedRealtime(settings: Settings): QwenRealtimeConfig {
   const provider = settings.integrated_provider
-  if (provider === 'minicpm-o' || provider === 'personaplex') {
+  if (provider === 'personaplex') {
     let url: URL
     try { url = new URL(settings.native_realtime_url) } catch { throw new ConfigurationError('NATIVE_REALTIME_URL 无效') }
     if ((url.protocol !== 'wss:' && !(url.protocol === 'ws:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname))) || url.username || url.password || url.hash || url.search) throw new ConfigurationError('NATIVE_REALTIME_URL 需要 wss 或本机 ws 隧道，不能包含凭据')
