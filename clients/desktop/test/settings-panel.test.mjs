@@ -486,7 +486,7 @@ test('every API key is a password field with a badge, hint, and clear button', (
   assert.match(html, /Codex/)
   assert.match(html, /Ark/)
   assert.match(html, /火山语音/)
-  assert.equal((html.match(/type="password"/g) || []).length, 19)
+  assert.equal((html.match(/type="password"/g) || []).length, 18)
 })
 
 test('API keys live in a collapsed semantic disclosure with a readable summary', () => {
@@ -791,7 +791,7 @@ test('main serves a held category once and drops it with the window', async () =
 })
 
 test('native, StepFun and connector secrets retain boolean presence while plaintext stays write only', async () => {
-  const keys = ['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'stepfunApiKey', 'composioApiKey']
+  const keys = ['personaplexRealtimeApiKey', 'stepfunApiKey', 'composioApiKey']
   const plaintext = Object.fromEntries(keys.map(key => [key, `private-value-${key}`]))
   const presence = Object.fromEntries(keys.map(key => [key, true]))
   const sources = Object.fromEntries(keys.map(key => [key, 'environment']))
@@ -813,8 +813,8 @@ test('native, StepFun and connector secrets retain boolean presence while plaint
     for (const key of keys) assert.equal(Object.hasOwn(snapshot.view, key), false)
     assert.equal(Object.hasOwn(snapshot.view, 'secrets'), false)
   }
-  controller.syncView(publicView({secretsPresent: {...presence, stepfunApiKey: 'unsafe-plaintext', minicpmRealtimeApiKey: false}}))
-  assert.deepEqual(controller.snapshot().view.secretsPresent, {minicpmRealtimeApiKey:false,personaplexRealtimeApiKey:true,composioApiKey:true})
+  controller.syncView(publicView({secretsPresent: {...presence, stepfunApiKey: 'unsafe-plaintext', personaplexRealtimeApiKey: false}}))
+  assert.deepEqual(controller.snapshot().view.secretsPresent, {personaplexRealtimeApiKey:false,composioApiKey:true})
 })
 
 test('the settings controller announces completion without stale applied-state copy', () => {

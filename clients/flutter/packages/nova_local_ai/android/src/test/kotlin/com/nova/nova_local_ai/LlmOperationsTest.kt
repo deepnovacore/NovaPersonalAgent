@@ -112,8 +112,8 @@ class LlmOperationsTest {
 
     private val answers = mutableListOf<String>()
     private fun waiter(name: String): (LocalAiError?) -> Unit = { answers.add("$name:${it?.code ?: "ok"}") }
-    private fun request(directory: String = "/m/a", context: Int = 4096, imageMaxTokens: Int? = null, visionGpu: Boolean = false) =
-        LlmLoadRequest(directory, context, imageMaxTokens, visionGpu)
+    private fun request(directory: String = "/m/a", context: Int = 4096, imageMaxTokens: Int? = null) =
+        LlmLoadRequest(directory, context, imageMaxTokens)
 
     private fun answer(finished: Pair<LlmOperations.LoadOutcome, List<(LocalAiError?) -> Unit>>?) {
         finished ?: return
@@ -175,7 +175,6 @@ class LlmOperationsTest {
         answer(ops.finishLoad(ops.beginLoad(request(imageMaxTokens = 256), waiter("a")), null))
         assertEquals(LlmOperations.LoadStep.ANSWERED, ops.requestLoad(request(context = 2048, imageMaxTokens = 256), waiter("b")))
         assertEquals(LlmOperations.LoadStep.START, ops.requestLoad(request(), waiter("c")))
-        assertEquals(LlmOperations.LoadStep.START, ops.requestLoad(request(imageMaxTokens = 256, visionGpu = true), waiter("d")))
     }
 
     @Test

@@ -3,7 +3,7 @@
  * Dependency-free on purpose: `runtime/scripts/check-capabilities.mjs` copies it into the CLI so
  * `npa doctor` demands exactly what the runtime's blocking check demands.
  */
-export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'minicpm-o', 'personaplex'] as const)
+export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'personaplex'] as const)
 export const CASCADED_ASR_PROVIDERS = Object.freeze(['volcengine', 'gemini', 'self-hosted', 'openai-compatible'] as const)
 export const CASCADED_LLM_PROVIDERS = Object.freeze(['qwen', 'ark', 'deepseek', 'openai', 'gemini', 'self-hosted', 'openai-compatible'] as const)
 export const CASCADED_TTS_PROVIDERS = Object.freeze(['volcengine', 'gemini', 'self-hosted', 'openai-compatible'] as const)
@@ -20,7 +20,6 @@ export const INTEGRATED_CREDENTIALS: Readonly<Record<IntegratedVoiceProvider, st
   stepfun: 'STEPFUN_API_KEY',
   openai: 'OPENAI_API_KEY',
   gemini: 'GEMINI_API_KEY',
-  'minicpm-o': null,
   personaplex: null,
 })
 export const CASCADED_LLM_CREDENTIALS: Readonly<Record<CascadedLlmVoiceProvider, string | null>> = Object.freeze({

@@ -134,9 +134,8 @@ object LlmEngine {
                 val model = File(request.directory, "model.gguf")
                 val mmproj = File(request.directory, "mmproj.gguf")
                 if (!model.isFile || !mmproj.isFile) throw LlamaException("load_failed", "Model files are missing")
-                val loaded = LlamaNative.load(model.path, mmproj.path, threads, request.imageMaxTokens ?: 0, request.visionGpu)
+                val loaded = LlamaNative.load(model.path, mmproj.path, threads, request.imageMaxTokens ?: 0)
                 resident.add(loaded)
-                if (request.visionGpu && !LlamaNative.visionOnGpu(loaded)) Log.w(TAG, "Vision encoder on the CPU")
                 loaded
             }
             main.post {
@@ -260,8 +259,7 @@ object LlmEngine {
         }
         nativeReady = try {
             System.loadLibrary("nova_llm")
-            val cache = File(appContext.cacheDir, "opencl-kernels").apply { mkdirs() }
-            LlamaNative.init(appContext.applicationInfo.nativeLibraryDir, cache.path)
+            LlamaNative.init(appContext.applicationInfo.nativeLibraryDir)
             true
         } catch (error: Throwable) {
             Log.e(TAG, "Engine unavailable", error)

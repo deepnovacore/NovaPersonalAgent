@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/material.dart';
 import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -231,13 +232,13 @@ class BrowserAttentionStrip extends StatelessWidget {
       };
       final reduced = MediaQuery.disableAnimationsOf(context);
       return AnimatedSize(
-        duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
+        duration: reduced ? Duration.zero : NovaMotion.quick,
+        curve: NovaMotion.enter,
         alignment: Alignment.bottomCenter,
         child: AnimatedSwitcher(
-          duration: reduced ? Duration.zero : const Duration(milliseconds: 180),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeOutCubic,
+          duration: reduced ? Duration.zero : NovaMotion.quick,
+          switchInCurve: NovaMotion.enter,
+          switchOutCurve: NovaMotion.leave,
           child: child,
         ),
       );

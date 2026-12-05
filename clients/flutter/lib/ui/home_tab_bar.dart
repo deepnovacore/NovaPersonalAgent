@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -212,8 +213,8 @@ class BottomAppBarTabs extends StatelessWidget {
           tween: Tween(end: selected ? 1 : 0),
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
-              : const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+              : NovaMotion.quick,
+          curve: NovaMotion.enter,
           builder: (_, value, _) {
             final color = Color.lerp(Nova.tertiary, Nova.accent, value)!;
             return Column(

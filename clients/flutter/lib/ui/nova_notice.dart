@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -142,8 +143,8 @@ class _NoticeCardState extends State<_NoticeCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 240),
-    reverseDuration: const Duration(milliseconds: 180),
+    duration: NovaMotion.base,
+    reverseDuration: NovaMotion.exit(NovaMotion.base),
   );
   Timer? _timer;
   double _drag = 0;
@@ -307,7 +308,7 @@ class _NoticeCardState extends State<_NoticeCard>
       child: AnimatedBuilder(
         animation: _anim,
         builder: (context, child) {
-          final t = reduce ? 1.0 : Curves.easeOutCubic.transform(_anim.value);
+          final t = reduce ? 1.0 : NovaMotion.enter.transform(_anim.value);
           return Opacity(
             opacity: t,
             child: Transform.translate(

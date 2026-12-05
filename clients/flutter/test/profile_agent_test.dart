@@ -56,6 +56,12 @@ void main() {
         profileRunErrorCode(const AgentFailure('model_http_429 private')),
         'profile_run_failed',
       );
+      expect(
+        profileRunErrorCode(
+          const ModelRequestFailure('insufficient_quota', status: 429),
+        ),
+        'insufficient_quota',
+      );
     },
   );
   test(

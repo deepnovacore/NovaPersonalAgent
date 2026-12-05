@@ -101,8 +101,8 @@ class NovaLocalAi {
   // On-device LLM: chat only, no tools, one MLX model loaded at a time. Every model reads pictures.
   //
   // Wire contract (method channel `nova/local_ai/v1`, event channel `nova/local_ai/events`):
-  //   llm.load     {directory: String, contextTokens: int, imageMaxTokens?: int, visionGpu?: bool}
-  //                completes once the model is ready. The last two are Android-only (llama.cpp:
+  //   llm.load     {directory: String, contextTokens: int, imageMaxTokens?: int}
+  //                completes once the model is ready. The last is Android-only (llama.cpp:
   //                `directory` holds model.gguf and mmproj.gguf) and never sent to iOS.
   //   llm.generate {id: String, messages: [{role, content, images?}], maxTokens: int, thinking: bool}
   //                returns immediately; roles are system/user/assistant; `images` is a list of encoded
@@ -142,12 +142,10 @@ class NovaLocalAi {
     required String directory,
     required int contextTokens,
     int? imageMaxTokens,
-    bool visionGpu = false,
   }) => _channel.invokeMethod<void>('llm.load', {
     'directory': directory,
     'contextTokens': contextTokens,
     'imageMaxTokens': ?imageMaxTokens,
-    if (visionGpu) 'visionGpu': true,
   });
 
   /// Single-subscription stream of one generation. It ends after [LocalLlmDone] and fails with a

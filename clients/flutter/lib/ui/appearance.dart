@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../persona/persona.dart' show named;
@@ -452,9 +453,16 @@ class _AccentPickerState extends State<AccentPicker> {
                         ? [BoxShadow(color: ring, spreadRadius: 2)]
                         : null,
                   ),
-                  child: selected
-                      ? Icon(LucideIcons.check, size: 18, color: Nova.onAccent)
-                      : null,
+                  child: Center(
+                    child: NovaCheck(
+                      on: selected,
+                      icon: Icon(
+                        LucideIcons.check,
+                        size: 18,
+                        color: Nova.onAccent,
+                      ),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(

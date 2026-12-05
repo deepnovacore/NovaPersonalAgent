@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
 /// Remembers which items a list has shown, so only items that arrive while
 /// something is being written fade in, and each of them only once.
 ///
@@ -78,7 +80,7 @@ class NovaAppear extends StatefulWidget {
   final String id;
   final Widget child;
 
-  static const duration = Duration(milliseconds: 260);
+  static const duration = NovaMotion.base;
 
   @override
   State<NovaAppear> createState() => _NovaAppearState();
@@ -104,7 +106,7 @@ class _NovaAppearState extends State<NovaAppear>
       vsync: this,
       duration: NovaAppear.duration,
     )..forward();
-    _opacity = CurvedAnimation(parent: fade, curve: Curves.easeOut);
+    _opacity = CurvedAnimation(parent: fade, curve: NovaMotion.enter);
   }
 
   @override

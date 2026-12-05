@@ -100,6 +100,21 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/nova_widget_ask_info" />
         </receiver>
+        <!-- A sign-in page's "返回 Nova" hop (nearside://oauth-return): brings Nova's task back over the browser. -->
+        <activity
+            android:name=".OAuthReturnActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="nearside" android:host="oauth-return"/>
+            </intent-filter>
+        </activity>
         <service android:name=".NovaFirebaseMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>

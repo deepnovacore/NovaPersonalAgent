@@ -41,6 +41,17 @@ final class ConnectorFailure implements Exception {
       'ConnectorFailure($code${status == null ? '' : ' $status'})';
 }
 
+/// A short code for a failed connect, shown in the notice so a report can
+/// name it: the connector's own code, else the kind of failure.
+String connectorErrorCode(Object error) => switch (error) {
+  ConnectorFailure(:final code, :final status) =>
+    status == null ? code : '${code}_$status',
+  TimeoutException() => 'timeout',
+  HandshakeException() || TlsException() => 'tls',
+  SocketException() || HttpException() => 'network',
+  _ => 'unknown',
+};
+
 typedef ConnectorResponse = ({int status, Object? body, HttpHeaders? headers});
 
 /// One JSON request. [form] sends `application/x-www-form-urlencoded`.

@@ -7,8 +7,8 @@ import MLXLMCommon
 import MLXVLM
 
 /// How far a quantized model drifts from its unquantized one, read through the app's own loaders, run by hand: with
-/// NOVA_DRIFT_REFERENCE (the bf16 directory), NOVA_DRIFT_MODELS (directories, comma separated) and NOVA_DRIFT_KIND
-/// (`qwen` or `minicpm`), through `TEST_RUNNER_`. Teacher-forced over one fixed chat, it prints each model's mean and
+/// NOVA_DRIFT_REFERENCE (the bf16 directory) and NOVA_DRIFT_MODELS (Qwen directories, comma separated), through
+/// `TEST_RUNNER_`. Teacher-forced over one fixed chat, it prints each model's mean and
 /// 95th-percentile KL(reference ‖ model) and how often their likeliest next token agrees. It asserts nothing.
 final class QuantDriftTests: XCTestCase {
     static let chat: [Chat.Message] = [
@@ -30,12 +30,8 @@ final class QuantDriftTests: XCTestCase {
         guard let reference = environment["NOVA_DRIFT_REFERENCE"], let models = environment["NOVA_DRIFT_MODELS"] else {
             throw XCTSkip("NOVA_DRIFT_REFERENCE and NOVA_DRIFT_MODELS are not set")
         }
-        let minicpm = environment["NOVA_DRIFT_KIND"] == "minicpm"
         func load(_ path: String) async throws -> ModelContext {
-            let url = URL(fileURLWithPath: path, isDirectory: true)
-            return minicpm
-                ? try await MiniCPMV.load(from: url, using: TokenizerDirectory())
-                : try await Qwen.load(from: url, using: TokenizerDirectory())
+            try await Qwen.load(from: URL(fileURLWithPath: path, isDirectory: true), using: TokenizerDirectory())
         }
         func tokens(_ context: ModelContext, _ chat: [Chat.Message]) async throws -> [Int32] {
             let input = try await context.processor.prepare(input: UserInput(chat: chat, additionalContext: ["enable_thinking": false]))

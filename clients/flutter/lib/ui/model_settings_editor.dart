@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -569,11 +570,12 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         leading: NovaIconTile(LucideIcons.cpu),
         title: model.name,
         subtitle: Text(
-          localChatModelSummary(manager, model, language: widget.language),
+          localChatModelSummary(manager, model),
         ),
-        trailing: active
-            ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-            : null,
+        trailing: NovaCheck(
+          on: active,
+          icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
+        ),
         onTap: _held || active ? null : () => _selectLocal(id),
       ),
     );

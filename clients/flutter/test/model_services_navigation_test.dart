@@ -228,12 +228,12 @@ void main() {
       expect(find.text('Installed'), findsOneWidget);
       // The chat models sit one level down, behind a single row.
       expect(find.text('Qwen3.5 2B'), findsNothing);
-      expect(find.text('3 to choose from'), findsOneWidget);
+      expect(find.text('2 to choose from'), findsOneWidget);
       expect(find.textContaining('On-device models only chat'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('localModels.chatModels')));
       await tester.pumpAndSettle();
       expect(find.text('On-device chat models'), findsOneWidget);
-      for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B', 'MiniCPM-V 4.7 1B']) {
+      for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B']) {
         expect(find.text(name), findsOneWidget);
       }
       await tester.pageBack();

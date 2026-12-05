@@ -107,6 +107,11 @@ String profileRunErrorCode(Object error) {
     'invalid_profile_time',
     'unread_context',
     'missing_timeline',
+    // Provider error codes worth telling apart from a bare HTTP status.
+    'insufficient_quota',
+    'rate_limit_exceeded',
+    'invalid_api_key',
+    'kimi_code_plan_required',
   };
   if (code is String && allowed.contains(code)) return code;
   if (code is String && RegExp(r'^model_http_[1-5]\d{2}$').hasMatch(code)) {

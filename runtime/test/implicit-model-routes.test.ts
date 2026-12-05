@@ -54,7 +54,7 @@ test('explicitly routed lanes are not repeated and a native voice provider has n
   const routes = {support: {provider: 'qwen', model: 'qwen-flash'}, fast: {provider: 'qwen', model: 'qwen-flash'}, compressor: {provider: 'qwen', model: 'qwen-flash'}, watch: {provider: 'qwen', model: 'qwen3-vl-plus'}}
   const routed = loadSettings({...KEYS, PIPELINE_MODE: 'cascaded', CASCADE_LLM_PROVIDER: 'qwen', MODEL_ROUTES: JSON.stringify(routes)}, true)
   assert.deepEqual(implicitModelRoutes(routed), {})
-  const native = loadSettings({PIPELINE_MODE: 'integrated', INTEGRATED_PROVIDER: 'minicpm-o'})
+  const native = loadSettings({PIPELINE_MODE: 'integrated', INTEGRATED_PROVIDER: 'personaplex'})
   assert.deepEqual(implicitModelRoutes(native), {})
 })
 
