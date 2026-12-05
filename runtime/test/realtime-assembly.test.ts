@@ -3761,6 +3761,16 @@ test('a desktop without memory models still runs its Space logs and ledger', asy
     const memory=realtime.personalMemory
     assert.ok(memory)
     assert.equal(memory.remember,undefined,'no capture without a memory model')
+    // It recalls nothing, so what it backs is product: no non_product mark on turns, task or scheduled results.
+    const {nonProductMemory}=await import('../src/memory/personal-memory.js')
+    assert.equal(memory.spaceOnly,true)
+    assert.equal(nonProductMemory(memory),false)
+    const {spaceOnly:_spaceOnly,...otherBackend}=memory
+    assert.equal(nonProductMemory(otherBackend),true,'any other backend without productSurfaces stays non_product')
+    // Every answer that carries a status keeps saying it, or the notice vanishes after a change on the page.
+    const synced=await realtime.space({action:'sync'})
+    assert.equal(synced.mode,'local')
+    assert.equal(synced.memoryLearning,false)
   } finally {await realtime.stop();await rm(directory,{recursive:true,force:true})}
 })
 for(const [recipient,scenario] of [['provider-a','immediate'],['provider-b','immediate'],['provider-a','valid'],['provider-a','revoked'],['provider-a','receiver'],['provider-a','reconnect'],['provider-a','shutdown']] as const)test(`primary nonpooled personal delivery authorizes actual receiving provider (${recipient}, ${scenario})`,async t=>{

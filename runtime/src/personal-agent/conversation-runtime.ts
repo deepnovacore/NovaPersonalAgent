@@ -45,7 +45,7 @@ import {createWorkbenchRuntime} from './workbench-runtime.js'
 import {workbenchInstructions} from './workbench-instructions.js'
 import {RealClock} from '../core/clock.js'
 import type {PersonalAgentHost} from './host.js'
-import type {PersonalMemoryResource} from '../memory/personal-memory.js'
+import {nonProductMemory,type PersonalMemoryResource} from '../memory/personal-memory.js'
 import type {ConversationRuntimeFactory,ConversationTurnResult} from './conversations.js'
 import {scopeApprovalController} from './approval-scope.js'
 import {deliveryToEvent,executorApprovalMessage,projectStateMessage} from '../desktop/desktop-wire.js'
@@ -223,7 +223,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    const selected=taskResponses.get(responseId),taskIds=[...(selected?.keys()??[])].slice(0,16)
    if(!taskIds.length&&!graph.service.isTaskContinuationResponse(responseId))return {context_dependencies:contextDependencies}
    const memory=options.memory()
-   return {context_dependencies:contextDependencies,task_ids:taskIds,...(memory&&memory.productSurfaces!==true?{memory_origin:'non_product' as const}:{})}
+   return {context_dependencies:contextDependencies,task_ids:taskIds,...(nonProductMemory(memory)?{memory_origin:'non_product' as const}:{})}
   }
   const taskToolResponses=new Set<string>()
   let taskTurnContinuing=false

@@ -109,6 +109,8 @@ export interface PersonalMemoryRecallPort {
 /** The names only shape how the diary addresses people; they are never facts. */
 /** `personaStyle` is the Host persona's style; once present it replaces the role stored in memory everywhere. */
 export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string}
+/** What came out of this memory must be marked non-product: a backend other than the Nova ledger supplied it. */
+export const nonProductMemory=(memory:PersonalMemoryResource|undefined):boolean=>memory!==undefined&&memory.productSurfaces!==true&&memory.spaceOnly!==true
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Host-configured internal style channel, independent of the factual recall engine. */
   readonly supportsResponseStyle?: boolean
@@ -118,6 +120,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly space?: (input: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>
   /** Only the Nova ledger supplies memory to proactive/product surfaces. */
   readonly productSurfaces?: true
+  /** The ledger runs only to carry the Space (no memory models): it recalls nothing, so it is no other memory backend. */
+  readonly spaceOnly?: true
   readonly beginExplicitTurn?: (turn:ExplicitMemoryTurn)=>Promise<ExplicitMemoryTurn>
   readonly writeExplicit?: (turn:ExplicitMemoryTurn,requestId:string,args:ExplicitMemoryArguments,consumer:string)=>Promise<ExplicitMemoryReceipt>
   readonly lookupExplicit?: (query:ExplicitMemoryLookup,consumer:string)=>Promise<ExplicitMemoryPage>

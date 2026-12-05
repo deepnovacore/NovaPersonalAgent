@@ -554,7 +554,8 @@ export class RealtimeAssembly {
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
-    if (input.action === 'status' && result.error === undefined && !(memory instanceof SubstrateMemoryResource)) return {...result, memoryLearning: false}
+    // Every action that answers with a status says it, or the page's notice would vanish after the next change.
+    if (typeof result.mode === 'string' && result.error === undefined && !(memory instanceof SubstrateMemoryResource)) return {...result, memoryLearning: false}
     return result
   }
 
@@ -1750,7 +1751,8 @@ export function composeRealtime(
       requiresConversationConsumer:true,canReadConversationEvidence:(id,consumer)=>memory.canReadConversationEvidence(id,consumer),recallAuthorityRevision:()=>memory.recallAuthorityRevision(),
       space:input=>memory.space(input),
     } satisfies PersonalMemoryResource
-    if(!core.knowledge)return ledgerOnly
+    // Space only: it recalls nothing, so turns and results stay product (09 non_product marks other backends).
+    if(!core.knowledge)return {...ledgerOnly,spaceOnly:true} satisfies PersonalMemoryResource
     return {...ledgerOnly,
       processingStamp:ids=>memory.processingStamp(ids),canProcessEvidence:(...args)=>memory.canProcessEvidence(...args),processingGrant:(...args)=>memory.processingGrant(...args),setProcessingConsent:(...args)=>memory.setProcessingConsent(...args),feishuProcessingConsent:(...args)=>memory.feishuProcessingConsent(...args),recordEvidence:input=>memory.recordEvidence(input),recordEvidenceBatch:inputs=>memory.recordEvidenceBatch(inputs),readEvidence:id=>memory.readEvidence(id),forgetSource:id=>memory.forgetSource(id),...(memory.forgetSources?{forgetSources:(refs:readonly string[])=>memory.forgetSources(refs)}:{}),
     } satisfies PersonalMemoryResource

@@ -121,6 +121,27 @@ test('ledger changes from other devices are written back as revisions, without e
   assert.deepEqual(f.store.memory('space_ledger', {action: 'pull'}), {purge: [`${prefix}phone-1`]})
 })
 
+test('a grant that changes after the Space synced reaches the entries already mirrored', t => {
+  // Synced without an embedding model, then one is set up: the mirrored entries are not written again, so configure
+  // itself must refresh the Space source's grant (and queue its evidence), or they are never indexed.
+  const f = fixture(t)
+  configure(f.store)
+  spaceLedgerOf(f.db())!.append({type: 'entry.put', by: 'user', body: {entry: 'phone-1', kind: 'preference', origin: 'stated', content: {text: 'Likes hiking'}, evidence: []}})
+  f.store.memory('space_ledger', {action: 'pull'})
+  const source = `${prefix}space:ledger`
+  const stored = () => JSON.parse(String(f.db().prepare('SELECT payload_json FROM source_grants WHERE source_id=?').get(source)!.payload_json))
+  assert.equal(stored().embedding_provider, null)
+  const queued = () => Number(f.db().prepare('SELECT count(*) AS n FROM processing_events').get()!.n)
+  f.db().exec('DELETE FROM processing_events')
+  // The same grant again (every open) writes nothing and queues nothing.
+  configure(f.store)
+  assert.equal(queued(), 0)
+  const embedded = {...grant, extraction_provider: null, embedding_provider: 'embedder'}
+  f.store.memory('space_ledger', {action: 'configure', prefix, grant: embedded})
+  assert.deepEqual(stored(), embedded)
+  assert.ok(queued() > 0, 'the Space evidence is queued for indexing again')
+})
+
 const hubServer = process.env.NOVA_TEST_RELAY_SERVER
 test('two desktops share memory through a real hub', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
   const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
