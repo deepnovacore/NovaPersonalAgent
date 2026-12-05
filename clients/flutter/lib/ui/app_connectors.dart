@@ -101,14 +101,29 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       if (account is GitHubConnector) {
         await showGitHubConnect(context, account, language: language);
       } else if (account is NotionConnector) {
-        await account.signIn();
+        // False: the person backed out of the browser or declined there.
+        // Still `connecting` means a newer sign-in took over; say nothing.
+        if (await account.signIn() ||
+            account.state == AccountState.connecting ||
+            !mounted) {
+          return;
+        }
+        NovaFloatingNotice.show(
+          context,
+          title: _t('已取消授权，未连接。', 'Sign-in cancelled. Not connected.'),
+          tone: NovaNoticeTone.info,
+        );
       }
     } catch (error) {
       debugPrint('connector ${account.id}: could not connect: $error');
       if (!mounted) return;
+      final code = connectorErrorCode(error);
       NovaFloatingNotice.show(
         context,
-        title: _t('没连上，请稍后再试。', 'Could not connect. Try again later.'),
+        title: _t(
+          '没连上，请稍后再试（错误码 $code）。',
+          'Could not connect. Try again later (error $code).',
+        ),
         tone: NovaNoticeTone.error,
       );
     }

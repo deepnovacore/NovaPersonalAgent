@@ -10,6 +10,26 @@ import '../agent_core/browser_return.dart';
 import '../agent_core/openrouter_account.dart' show OpenRouterPkce;
 import 'account_connector.dart';
 
+/// Where the Android sign-in page sends the person once the redirect has
+/// landed: `OAuthReturnActivity` brings Nova's task forward over the browser.
+const oauthReturnUri = 'nearside://oauth-return';
+
+/// The page the loopback listener answers the redirect with. iOS closes its
+/// own browser and keeps the plain line; off iOS the Custom Tab would just sit
+/// there, so the page sends the person back to Nova itself, with a button for
+/// a browser that refuses the automatic hop.
+String oauthReturnPage({required bool android}) {
+  const head =
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">';
+  if (!android) return '$head<p>Return to Nova Personal Agent.</p>';
+  return '$head<title>Nova</title>'
+      '<body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 24px">'
+      '<p>正在返回 Nova…<br>Returning to Nova…</p>'
+      '<p><a href="$oauthReturnUri" style="display:inline-block;padding:12px 28px;'
+      'border-radius:24px;background:#222;color:#fff;text-decoration:none">返回 Nova · Back to Nova</a></p>'
+      '<script>location.replace("$oauthReturnUri")</script>';
+}
+
 /// OAuth for a remote MCP server (MCP authorization, 2025-06-18): protected
 /// resource metadata → authorization server metadata → dynamic client
 /// registration → PKCE (S256) with a one-off loopback redirect. Public
@@ -199,21 +219,29 @@ class McpOAuth {
       // A `closed` event can fail this before anything awaits it (the
       // browser failed to open); that error must not escape unhandled.
       returned.future.ignore();
+      var handled = false;
       listener.listen((incoming) async {
         final uri = incoming.uri;
         if (incoming.method == 'GET' &&
             uri.path == path &&
             (uri.queryParameters['state'] == state ||
                 uri.queryParameters.containsKey('error')) &&
-            !returned.isCompleted) {
-          returned.complete(uri);
-          incoming.response.headers.contentType = ContentType.html;
-          incoming.response.write(
-            '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
-          );
-        } else {
-          incoming.response.statusCode = 404;
+            !handled) {
+          // The page must reach the browser before signIn hears the answer:
+          // a decline ends signIn at once and its force-close would cut an
+          // unsent page, leaving the Custom Tab on a connection error.
+          handled = true;
+          incoming.response
+            ..persistentConnection = false
+            ..headers.contentType = ContentType.html
+            ..write(oauthReturnPage(android: Platform.isAndroid));
+          try {
+            await incoming.response.close();
+          } catch (_) {}
+          if (!returned.isCompleted) returned.complete(uri);
+          return;
         }
+        incoming.response.statusCode = 404;
         await incoming.response.close();
       });
       // Before the browser opens, so a `closed` sent at once is not lost.
