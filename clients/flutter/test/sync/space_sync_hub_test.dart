@@ -205,11 +205,18 @@ void main() {
       await reloaded.syncLedger(a.ledger!);
       expect(reloaded.lastError, isNull);
 
-      // A removes B: B's next round fails and its session is gone.
+      // A removes B: B's next round fails and its session is gone, and B
+      // lets go of what only a member can use.
+      final credentialsKey = SpaceSync.credentialsStorageKey(syncB.hubSpace);
+      await b.bindings.write(credentialsKey, '{"space":"x"}');
+      var letGo = 0;
+      syncB.onRemoved = () => letGo++;
       await reloaded.remove(syncB.device);
       expect(reloaded.chain.epoch, 2);
       await syncB.syncLedger(b.ledger!);
       expect(syncB.lastError, 'device_removed');
+      expect(letGo, 1);
+      expect(await b.bindings.read(credentialsKey), isNull);
       await expectLater(
         syncB.session.log('ledger').status(),
         throwsA(isA<HubFailure>()),

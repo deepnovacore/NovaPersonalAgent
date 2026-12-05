@@ -497,11 +497,38 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     identity.update(next, next.keysFor(device, keys.encryption));
     await _persist();
     notifyListeners();
-    // A new epoch (a member removed) means a new notification key (§2.7.1).
-    unawaited(_push?.refresh());
+    if (removed) {
+      unawaited(_retire());
+    } else {
+      // A new epoch (a member removed) means a new notification key (§2.7.1).
+      unawaited(_push?.refresh());
+    }
   }
 
   bool get removed => !chain.members.containsKey(device);
+
+  /// Set by the Space's logs: lets go of what only works while a member
+  /// (the credentials log and its single-refresher gate).
+  void Function()? onRemoved;
+  bool _retired = false;
+
+  /// This device was removed: its local data stays, but nothing that only a
+  /// member can use (the notification key and gateway handle, the synced
+  /// credentials file, the refresh gate waiting on other devices) is kept.
+  Future<void> _retire() async {
+    if (_retired) return;
+    _retired = true;
+    _push?.stop();
+    _push = null;
+    onRemoved?.call();
+    onRemoved = null;
+    try {
+      await SpacePush.forget(localSpace, store);
+      await store.write(credentialsStorageKey(hubSpace), null);
+    } catch (_) {
+      _retired = false;
+    }
+  }
 
   // ---- background work (S7) ----
 
@@ -808,7 +835,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _hint = null;
     }
     if (value && _attached != null) unawaited(syncLedger(_attached!));
-    if (value) unawaited(_push?.refresh());
+    if (value && !removed) unawaited(_push?.refresh());
   }
 
   /// A hint earns a round that starts after it: if one is already running
@@ -906,6 +933,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       await refreshChain();
       if (removed) {
         _live?.stop();
+        await _retire();
         throw const ChainFailure('device_removed');
       }
       final hub = session.log('ledger');
@@ -914,7 +942,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       // One log stopping (capacity, a key not fetched yet) does not hold
       // back the others or the owner decision; the round still reports it.
       Object? stopped;
-      for (final log in logs) {
+      // A copy: logs attach and detach while a round awaits (the credentials
+      // log after its keychain read).
+      for (final log in logs.toList()) {
         try {
           await log.sync(session.log(log.name));
         } catch (failure) {

@@ -195,6 +195,13 @@ class SpaceLogs {
   // ---- 17: the credentials log ----
 
   void Function()? _detachCredentials;
+
+  /// Removed from the Space: the credentials log stops, and with it the
+  /// refresh gate that would wait for other devices.
+  void _onRemoved() {
+    _detachCredentials?.call();
+    _detachCredentials = null;
+  }
   bool _detached = false;
 
   /// The secure-storage key the credentials engine file is kept under: it
@@ -226,7 +233,7 @@ class SpaceLogs {
     Stream<void>? changes,
     FlutterSecureStorage storage = const FlutterSecureStorage(),
   }) async {
-    if (_detachCredentials != null || _detached) return;
+    if (_detachCredentials != null || _detached || sync.removed) return;
     final key = credentialsStorageKey(sync.hubSpace);
     Json? saved;
     try {
@@ -236,7 +243,7 @@ class SpaceLogs {
     } catch (_) {
       saved = null;
     }
-    if (_detachCredentials != null || _detached) return;
+    if (_detachCredentials != null || _detached || sync.removed) return;
     var tail = Future<void>.value();
     var closed = false;
     void save(Json value) {
@@ -276,7 +283,9 @@ class SpaceLogs {
       logs.remove(log);
       ChatGptAccounts.refreshGate = null;
       ChatGptAccounts.afterRefresh = null;
+      if (sync.onRemoved == _onRemoved) sync.onRemoved = null;
     };
+    sync.onRemoved = _onRemoved;
     sync.nudge();
   }
 

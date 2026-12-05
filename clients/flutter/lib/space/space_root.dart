@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:io' show Directory;
 import '../ui/join_space_page.dart' as join_page;
 import '../sync/space_sync.dart' show SpaceSync, KeychainBindingStore;
+import 'push_client.dart' show SpacePush;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -634,6 +635,9 @@ class _SpaceChooserState extends State<_SpaceChooser> {
     if (confirmed != true || !mounted) return;
     try {
       await catalog.removeSpace(space.id);
+      // Its data stays for recovery, but its notices stop: the gateway
+      // handle and notification key go (a recovered Space registers anew).
+      unawaited(SpacePush.forget(space.id, const KeychainBindingStore()));
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(
