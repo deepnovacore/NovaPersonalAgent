@@ -18,8 +18,9 @@ class _Device {
     Duration hold = approvalHold,
     DateTime Function()? now,
     WorkModel? model,
+    Set<String>? Function()? members,
   }) : model = model ?? WorkModel(name),
-       approvals = SpaceApprovals(hold: hold, now: now) {
+       approvals = SpaceApprovals(hold: hold, now: now, members: members) {
     log = OpLog.open(
       name: 'work',
       space: hub.space,
@@ -63,7 +64,7 @@ void main() {
       final mac = _Device(hub, keys, 'mac'),
           phone = _Device(hub, keys, 'phone'),
           pad = _Device(hub, keys, 'pad');
-      final r = mac.approvals.request(task: 't1', critical: false, ask: _ask);
+      final r = mac.approvals.request(task: null, critical: false, ask: _ask);
       await mac.round();
       await phone.round();
       await pad.round();
@@ -112,7 +113,7 @@ void main() {
       final mac = _Device(hub, keys, 'mac'),
           phone = _Device(hub, keys, 'phone');
       final r = mac.approvals.request(
-        task: 't1',
+        task: null,
         critical: true,
         ask: _critical,
       );
@@ -171,7 +172,7 @@ void main() {
       final phone = _Device(hub, keys, 'phone', now: () => clock);
       final late = <(String, ApprovalOutcome)>[];
       mac.approvals.onLateAnswer((id, o) => late.add((id, o)));
-      final r = mac.approvals.request(task: 't1', critical: false, ask: _ask);
+      final r = mac.approvals.request(task: null, critical: false, ask: _ask);
       await mac.round();
       expect(await r.outcome, (decision: 'released', forTask: false));
       expect(mac.approvals.cards().single.state, ApprovalCardState.released);
@@ -317,4 +318,51 @@ void main() {
       );
     },
   );
+
+  test('a request nobody can act on closes: its task ended, or its '
+      'requester left the Space', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    Set<String>? members = {'mac', 'phone'};
+    final mac = _Device(hub, keys, 'mac');
+    final phone = _Device(hub, keys, 'phone', members: () => members);
+    expect(
+      phone.model.write({
+        'type': 'task.create',
+        'task': 'k1',
+        'executor': 'mac',
+        'spec': {'goal': 'g'},
+        'expires': '2027-01-01T00:00:00.000Z',
+      }),
+      isTrue,
+    );
+    await phone.round();
+    await mac.round();
+    expect(mac.model.write({'type': 'task.claim', 'task': 'k1'}), isTrue);
+    final r = mac.approvals.request(task: 'k1', critical: false, ask: _ask);
+    mac.approvals.request(
+      task: null,
+      critical: false,
+      ask: (summary: '读取日历', title: null, detail: null),
+    );
+    await mac.round();
+    await phone.round();
+    expect(phone.approvals.cards(), hasLength(2));
+    expect(
+      mac.model.write({
+        'type': 'task.result',
+        'task': 'k1',
+        'status': 'failed',
+        'result': {'text': ''},
+      }),
+      isTrue,
+    );
+    await mac.round();
+    await phone.round();
+    expect(phone.approvals.cards().map((c) => c.ask.summary), ['读取日历']);
+    expect(phone.approvals.answer(r.approval, 'approve'), 'not_found');
+    members = {'phone'};
+    expect(phone.approvals.cards(), isEmpty);
+    members = null;
+    expect(phone.approvals.cards(), hasLength(1));
+  });
 }

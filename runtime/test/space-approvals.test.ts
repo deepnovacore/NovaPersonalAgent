@@ -7,7 +7,7 @@ import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 15 §P5 on the desktop: approvals across devices on the work log, three devices over the in-process hub.
 
-function device(hub: FakeHub, keys: Keyring, name: string, options: {holdMs?: number, now?: () => number} = {}) {
+function device(hub: FakeHub, keys: Keyring, name: string, options: {holdMs?: number, now?: () => number, members?: () => ReadonlySet<string> | null} = {}) {
   let model: WorkModel | null = new WorkModel(name)
   const log = OpLog.open({name: 'work', space: hub.space, model, options: {identity: new FakeIdentity(name, keys), save: () => {}, maxEntryBytes: hub.maxEntryBytes}})
   const watchers = new Set<() => void>()
@@ -26,7 +26,7 @@ const settled = async (p: Promise<ApprovalOutcome>): Promise<ApprovalOutcome | '
 test('every device sees the card; the first answer in hub order wins and the requester acts only on it read back', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const mac = device(hub, keys, 'mac'), phone = device(hub, keys, 'phone'), pad = device(hub, keys, 'pad')
-  const {approval, outcome} = mac.approvals.request({task: 't1', critical: false, ask})
+  const {approval, outcome} = mac.approvals.request({task: null, critical: false, ask})
   await mac.round()
   await phone.round()
   await pad.round()
@@ -61,7 +61,7 @@ test('every device sees the card; the first answer in hub order wins and the req
 test('a critical approval: never answered by its requester; approving needs local authentication; no blanket allow', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const mac = device(hub, keys, 'mac'), phone = device(hub, keys, 'phone')
-  const {approval, outcome} = mac.approvals.request({task: 't1', critical: true, ask: {summary: '删除 12 个文件'}})
+  const {approval, outcome} = mac.approvals.request({task: null, critical: true, ask: {summary: '删除 12 个文件'}})
   await mac.round()
   await phone.round()
   assert.equal(mac.approvals.cards()[0]?.answerable, false)
@@ -95,7 +95,7 @@ test('after the hold the requester releases; a later answer comes back as late, 
   const mac = device(hub, keys, 'mac', {holdMs: 20}), phone = device(hub, keys, 'phone', {holdMs: 15 * 60_000, now: () => clock})
   const late: [string, ApprovalOutcome][] = []
   mac.approvals.onLateAnswer((id, o) => late.push([id, o]))
-  const {approval, outcome} = mac.approvals.request({task: 't1', critical: false, ask})
+  const {approval, outcome} = mac.approvals.request({task: null, critical: false, ask})
   await mac.round()
   // The hold timer is unreferenced; keep the loop alive while waiting for it.
   const alive = setTimeout(() => {}, 1000)
@@ -176,4 +176,31 @@ test('requests and answers refuse what cannot be written; leaving the Space rele
   assert.deepEqual(mac.approvals.cards(), [])
   assert.throws(() => mac.approvals.request({critical: false, ask}), /space_unavailable/)
   assert.deepEqual(mac.approvals.answer(approval, 'approve'), {error: 'unavailable'})
+})
+
+test('a request nobody can act on closes: its task ended, or its requester left the Space', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  let members: Set<string> | null = new Set(['mac', 'phone'])
+  const mac = device(hub, keys, 'mac'), phone = device(hub, keys, 'phone', {members: () => members})
+  // The phone hands the Mac a task; the Mac, running it, asks.
+  assert.ok(phone.model.write({type: 'task.create', task: 'k1', executor: 'mac', spec: {goal: 'g'}, expires: '2027-01-01T00:00:00.000Z'}))
+  await phone.round()
+  await mac.round()
+  assert.ok(mac.model.write({type: 'task.claim', task: 'k1'}))
+  const {approval} = mac.approvals.request({task: 'k1', critical: false, ask})
+  mac.approvals.request({task: null, critical: false, ask: {summary: '读取日历'}})
+  await mac.round()
+  await phone.round()
+  assert.equal(phone.approvals.cards().length, 2)
+  // The task ends before anyone answers: its card goes and takes no answer.
+  assert.ok(mac.model.write({type: 'task.result', task: 'k1', status: 'failed', result: {text: ''}}))
+  await mac.round()
+  await phone.round()
+  assert.deepEqual(phone.approvals.cards().map(c => c.ask.summary), ['读取日历'])
+  assert.deepEqual(phone.approvals.answer(approval, 'approve'), {error: 'not_found'})
+  // The Mac is removed: its remaining request closes too.
+  members = new Set(['phone'])
+  assert.deepEqual(phone.approvals.cards(), [])
+  members = null
+  assert.equal(phone.approvals.cards().length, 1)
 })

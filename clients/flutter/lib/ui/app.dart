@@ -1716,7 +1716,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   SpaceLogs? _spaceLogs;
 
   /// 15 §P5: approval cards from the Space's work log, on every device.
-  final _approvals = SpaceApprovals();
+  late final _approvals = SpaceApprovals(
+    members: () => _spaceLogs?.sync.chain.members.keys.toSet(),
+  );
 
   /// 15 §P4: tasks handed between the Space's devices. A task handed to the
   /// phone runs in the foreground with the chat's agent; results of the

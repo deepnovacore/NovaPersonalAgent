@@ -720,7 +720,7 @@ export class RealtimeAssembly {
             await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
         }
         if (this.#spaceApprovals === undefined) {
-          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener),
+          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener), members: () => logs.members,
             // 15 §3.4: the phones learn of it; no approve button in the notice, the card is answered in the app.
             requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, approvalNoticeTag(approval))})
           this.#spaceApprovals = approvals

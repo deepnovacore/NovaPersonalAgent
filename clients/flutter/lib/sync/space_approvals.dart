@@ -99,8 +99,15 @@ String? askKind(Object? ask) =>
     ask is Map && ask['kind'] == 'start' ? 'start' : null;
 
 class SpaceApprovals extends ChangeNotifier {
-  SpaceApprovals({DateTime Function()? now, this.hold = approvalHold})
-    : _now = now ?? DateTime.now;
+  SpaceApprovals({
+    DateTime Function()? now,
+    this.hold = approvalHold,
+    this.members,
+  }) : _now = now ?? DateTime.now;
+
+  /// The Space's current members, or null while unknown: a removed device's
+  /// requests close.
+  final Set<String>? Function()? members;
   final DateTime Function() _now;
   final Duration hold;
   final _waiters = <String, (Completer<ApprovalOutcome>, Timer)>{};
@@ -210,6 +217,7 @@ class SpaceApprovals extends ChangeNotifier {
     final item = model.item(approvalKey(approval));
     if (item?['kind'] != 'approval') return 'not_found';
     if (item!['state'] != 'pending') return 'answered';
+    if (_closed(model, item)) return 'not_found';
     final critical = item['critical'] == true;
     if (critical && item['by'] == model.device) return 'own_critical';
     // Denying needs no proof of presence; approving a critical one does.
@@ -252,9 +260,23 @@ class SpaceApprovals extends ChangeNotifier {
     final now = _now();
     return [
       for (final MapEntry(:key, :value) in model.items.entries)
-        if (value['kind'] == 'approval' && key.startsWith('approval:'))
+        if (value['kind'] == 'approval' &&
+            key.startsWith('approval:') &&
+            (value['state'] == 'answered' || !_closed(model, value)))
           _card(model, key.substring('approval:'.length), value, now),
     ];
+  }
+
+  /// An unanswered request nobody can act on any more: its task ended (or
+  /// was trimmed from the log), or its requester left the Space. Its card
+  /// goes and it takes no answer; an answer would reach no waiting work.
+  bool _closed(WorkModel model, Json item) {
+    final current = members?.call();
+    if (current != null && !current.contains(item['by'])) return true;
+    final task = item['task'];
+    if (task is! String) return false;
+    final state = model.item(taskKey(task))?['state'];
+    return state == null || state == 'finished';
   }
 
   ApprovalCard _card(

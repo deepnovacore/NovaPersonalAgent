@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {approvalKey, type ClaimStanding, type WorkItem, type WorkModel} from '../ledger-v2/work-log.js'
+import {approvalKey, taskKey, type ClaimStanding, type WorkItem, type WorkModel} from '../ledger-v2/work-log.js'
 
 // 15 §P5: approvals across the Space's devices on the `work` log (16). The device that runs the work writes
 // `approval.request`; every member device shows a card and may answer; the first answer in hub order wins and the
@@ -57,6 +57,8 @@ export interface SpaceApprovalsOptions {
   watch: (listener: () => void) => () => void
   now?: () => number
   holdMs?: number
+  /** The Space's current members, or null while unknown: a removed device's requests close. */
+  members?: () => ReadonlySet<string> | null
   /** Told of each request this device makes, to send the phones a "needs your confirmation" notice (15 §3.4). */
   requested?: (ask: ApprovalAsk, approval: string) => void
 }
@@ -156,6 +158,7 @@ export class SpaceApprovals {
     const item = model.item(approvalKey(approval))
     if (item?.kind !== 'approval') return {error: 'not_found'}
     if (item.state !== 'pending') return {error: 'answered'}
+    if (this.#closed(model, item)) return {error: 'not_found'}
     if (item.critical && item.by === model.device) return {error: 'own_critical'}
     // Denying needs no proof of presence; approving a critical operation does.
     if (item.critical && decision === 'approve' && (options.verified !== true || options.binding !== this.#binding)) {
@@ -189,9 +192,22 @@ export class SpaceApprovals {
     const out: ApprovalCard[] = []
     for (const [key, item] of Object.entries(model.items)) {
       if (item.kind !== 'approval' || !key.startsWith('approval:')) continue
+      if (item.state !== 'answered' && this.#closed(model, item)) continue
       out.push(this.#card(model, key.slice('approval:'.length), item, now, hold))
     }
     return out
+  }
+
+  /**
+   * An unanswered request nobody can act on any more: its task ended (or was trimmed from the log), or its requester
+   * left the Space. Its card goes and it takes no answer; an answer would reach no waiting work.
+   */
+  #closed(model: WorkModel, item: WorkItem): boolean {
+    const members = this.#options.members?.()
+    if (members && typeof item.by === 'string' && !members.has(item.by)) return true
+    if (typeof item.task !== 'string') return false
+    const task = model.item(taskKey(item.task))
+    return task === undefined || task.state === 'finished'
   }
 
   #card(model: WorkModel, approval: string, item: WorkItem, now: number, hold: number): ApprovalCard {
