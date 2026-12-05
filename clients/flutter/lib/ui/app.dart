@@ -675,12 +675,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Hands the widgets today's todos, the brief and the portrait. Cheap to
   /// call on every build: the snapshot is made at most once a second.
   void _publishHomeWidgets() {
+    // A trial Space is someone else's sample: the widgets keep the user's own.
+    if (_experience) return;
     _homeWidgets.publish(
       () => homeWidgetSnapshot(
         todos:
             lifeHost.store?.snapshot?.object('life')['todos'] as List? ??
             const [],
-        timeline: _experience ? null : profileAgent?.repository.value,
+        timeline: profileAgent?.repository.value,
         assistantName: _assistantName,
         language: language,
       ),
@@ -689,6 +691,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (!_homeWidgetAvatarWatched) {
       _homeWidgetAvatarWatched = true;
       pets.addListener(_publishHomeWidgets);
+      // A new brief or opening line rebuilds only the timeline, not this.
+      _profileChanges.addListener(_publishHomeWidgets);
     }
     if (pets.loaded && !pets.busy) {
       final file = pets.customFileExists ? pets.customPath : null;
@@ -3164,6 +3168,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _homeWidgets.dispose();
     if (_homeWidgetAvatarWatched) {
       _petAvatarStore?.removeListener(_publishHomeWidgets);
+      _profileChanges.removeListener(_publishHomeWidgets);
     }
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();

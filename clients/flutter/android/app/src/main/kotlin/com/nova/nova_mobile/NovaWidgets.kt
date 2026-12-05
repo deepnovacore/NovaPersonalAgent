@@ -40,7 +40,34 @@ object NovaWidgetBridge {
     @Volatile var pendingRoute: String? = null
     private var channel: MethodChannel? = null
 
+    private const val EXTRA_TOKEN = "com.nova.widget.TOKEN"
+
     fun folder(context: Context) = File(context.filesDir, "widgets").apply { mkdirs() }
+
+    /**
+     * A per-install secret the widgets put in their taps. MainActivity is
+     * exported, so any app can send it a route; only a tap carrying this may
+     * start a voice call.
+     */
+    @Volatile private var token: String? = null
+    private fun token(context: Context): String = token ?: synchronized(this) {
+        token ?: run {
+            val file = File(folder(context), "link-token")
+            val saved = runCatching { file.readText() }.getOrNull()?.takeIf { it.length >= 32 }
+            saved ?: java.security.SecureRandom().let { random ->
+                val bytes = ByteArray(24).also(random::nextBytes)
+                android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+                    .also { write(file, it.toByteArray()) }
+            }
+        }.also { token = it }
+    }
+
+    /** Replaces [file] whole, so a widget never reads half a write. */
+    private fun write(file: File, bytes: ByteArray) {
+        val partial = File(file.parentFile, file.name + ".partial")
+        partial.writeBytes(bytes)
+        if (!partial.renameTo(file)) { file.writeBytes(bytes); partial.delete() }
+    }
 
     fun install(context: Context, engine: FlutterEngine) {
         val app = context.applicationContext
@@ -48,14 +75,14 @@ object NovaWidgetBridge {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "update" -> {
-                        (call.arguments as? String)?.let { File(folder(app), "snapshot.json").writeText(it) }
+                        (call.arguments as? String)?.let { write(File(folder(app), "snapshot.json"), it.toByteArray()) }
                         refreshAll(app)
                         result.success(null)
                     }
                     "avatar" -> {
                         val file = File(folder(app), "avatar.png")
                         val png = call.arguments as? ByteArray
-                        if (png != null) file.writeBytes(png) else file.delete()
+                        if (png != null) write(file, png) else file.delete()
                         refreshAll(app)
                         result.success(null)
                     }
@@ -67,9 +94,13 @@ object NovaWidgetBridge {
     }
 
     /** Keeps a widget tap from [intent] for Dart; true when it was one. */
-    fun opened(intent: Intent?): Boolean {
-        val route = intent?.getStringExtra(EXTRA_ROUTE)?.takeIf { it in routes } ?: return false
+    fun opened(context: Context, intent: Intent?): Boolean {
+        var route = intent?.getStringExtra(EXTRA_ROUTE)?.takeIf { it in routes } ?: return false
+        // Without the widgets' token the intent may come from any app: it
+        // opens the chat instead of turning the microphone on.
+        if (route == "voice" && intent.getStringExtra(EXTRA_TOKEN) != token(context)) route = "chat"
         intent.removeExtra(EXTRA_ROUTE)
+        intent.removeExtra(EXTRA_TOKEN)
         pendingRoute = route
         channel?.invokeMethod("route", null)
         return true
@@ -79,6 +110,7 @@ object NovaWidgetBridge {
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ROUTE, route)
+            .putExtra(EXTRA_TOKEN, token(context))
         return PendingIntent.getActivity(context, routes.indexOf(route) + 7100, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
@@ -273,8 +305,14 @@ internal object WidgetViews {
             show(ids[0], brief != null)
             if (brief == null) continue
             val kind = brief.kind.takeIf { it in setOf("attention", "deadline", "progress") } ?: "insight"
-            setImageViewResource(ids[1], context.resources.getIdentifier("nova_widget_wash_$kind", "drawable", context.packageName))
-            setImageViewResource(ids[2], context.resources.getIdentifier("nova_widget_ic_$kind", "drawable", context.packageName))
+            val (wash, icon) = when (kind) {
+                "attention" -> R.drawable.nova_widget_wash_attention to R.drawable.nova_widget_ic_attention
+                "deadline" -> R.drawable.nova_widget_wash_deadline to R.drawable.nova_widget_ic_deadline
+                "progress" -> R.drawable.nova_widget_wash_progress to R.drawable.nova_widget_ic_progress
+                else -> R.drawable.nova_widget_wash_insight to R.drawable.nova_widget_ic_insight
+            }
+            setImageViewResource(ids[1], wash)
+            setImageViewResource(ids[2], icon)
             setTextViewText(ids[3], brief.title)
             show(ids[4], brief.detail != null)
             setTextViewText(ids[4], brief.detail ?: "")

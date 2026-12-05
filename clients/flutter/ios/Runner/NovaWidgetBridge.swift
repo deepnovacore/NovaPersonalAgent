@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import Security
 import UIKit
 import WidgetKit
 
@@ -39,7 +40,22 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
     return folder
   }
 
+  /// A per-install secret the widgets put in their links. Any app or page
+  /// can open this scheme; only a link carrying it may start a voice call.
+  private static var linkToken: String? {
+    guard let folder else { return nil }
+    let file = folder.appendingPathComponent("link-token")
+    if let saved = try? String(contentsOf: file, encoding: .utf8), saved.count >= 32 { return saved }
+    var bytes = [UInt8](repeating: 0, count: 24)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+    let token = Data(bytes).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    try? Data(token.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    return token
+  }
+
   static func install(messenger: FlutterBinaryMessenger) {
+    _ = linkToken
     let channel = FlutterMethodChannel(name: "nova/widget/v1", binaryMessenger: messenger)
     self.channel = channel
     channel.setMethodCallHandler { call, reply in
@@ -71,7 +87,11 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
   @discardableResult
   static func open(_ url: URL) -> Bool {
     guard url.scheme?.lowercased() == Bundle.main.bundleIdentifier?.lowercased(),
-          let route = url.host, ["timeline", "chat", "voice"].contains(route) else { return false }
+          var route = url.host, ["timeline", "chat", "voice"].contains(route) else { return false }
+    // Without the widgets' token the link may come from anywhere: it opens
+    // the chat instead of turning the microphone on.
+    let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "k" }?.value
+    if route == "voice", token == nil || token != linkToken { route = "chat" }
     pendingRoute = route
     channel?.invokeMethod("route", arguments: nil)
     return true

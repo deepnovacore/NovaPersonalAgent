@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,20 +72,71 @@ void main() {
       expect(snapshot['assistant'], '芽芽');
       expect(snapshot['briefs'], [
         {
-          'key': 'k2',
-          'title': 'Card bill',
-          'kind': 'attention',
-          'day': '2026-12-03',
-        },
-        {
           'key': 'k1',
           'title': 'Swift 6.2 is out',
           'detail': 'Strict concurrency on',
           'kind': 'insight',
           'day': '2026-12-04',
         },
+        {
+          'key': 'k2',
+          'title': 'Card bill',
+          'kind': 'attention',
+          'day': '2026-12-03',
+        },
       ]);
     });
+
+    test('older attention briefs never crowd out today\'s', () {
+      Map<String, dynamic> entry(String key, DateTime at, String kind) => {
+        'key': key,
+        'kind': 'timeline',
+        'observed_at': at.toIso8601String(),
+        'brief': {'title': key, 'kind': kind},
+      };
+      final snapshot = homeWidgetSnapshot(
+        todos: const [],
+        timeline: {
+          'entries': [
+            for (var d = 1; d <= 8; d++)
+              entry('old$d', DateTime(2026, 11, d, 9), 'attention'),
+            entry('today', DateTime(2026, 12, 4, 9), 'insight'),
+            entry('urgent', DateTime(2026, 12, 4, 8), 'attention'),
+          ],
+        },
+        assistantName: 'Nova',
+        language: 'zh',
+      );
+      final keys = [for (final b in snapshot['briefs'] as List) b['key']];
+      expect(keys.take(2), ['urgent', 'today']);
+      expect(keys, hasLength(6));
+    });
+  });
+
+  test('widget layouts use only views RemoteViews can inflate', () {
+    // RemoteViews refuses any other class (a bare <View> included) and the
+    // widget then shows "Can't load widget".
+    const allowed = {
+      'FrameLayout', 'LinearLayout', 'RelativeLayout', 'GridLayout',
+      'AnalogClock', 'Button', 'Chronometer', 'ImageButton', 'ImageView',
+      'ProgressBar', 'TextView', 'ViewFlipper', 'ListView', 'GridView',
+      'StackView', 'AdapterViewFlipper', 'ViewStub', 'TextClock',
+      'CheckBox', 'Switch', 'RadioButton', 'RadioGroup',
+    };
+    final layouts = Directory('android/app/src/main/res/layout')
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.contains('nova_widget_'));
+    expect(layouts, isNotEmpty);
+    for (final file in layouts) {
+      final tags = RegExp(r'<([A-Za-z][\w.]*)')
+          .allMatches(file.readAsStringSync())
+          .map((m) => m[1]!)
+          .where((t) => t != 'xml');
+      for (final tag in tags) {
+        expect(allowed, contains(tag), reason: '${file.path}: <$tag>');
+      }
+    }
   });
 
   test('HomeWidgetRoute parses names and links', () {

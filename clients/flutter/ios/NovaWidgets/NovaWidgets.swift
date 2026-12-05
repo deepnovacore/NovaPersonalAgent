@@ -152,19 +152,35 @@ struct NovaProvider: TimelineProvider {
     let now = Date()
     let snapshot = NovaSnapshot.load(), avatar = NovaSnapshot.avatar()
     var entries = [NovaEntry(date: now, snapshot: snapshot, avatar: avatar)]
-    // A new day changes what "today" is, with or without the app.
-    let midnight = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
+    // A new day changes what "today" is, with or without the app. A calendar
+    // day, not 86,400 s: a 25-hour day would land on today's midnight. The
+    // app reloads the timelines whenever the snapshot changes, so nothing
+    // else needs polling.
+    let calendar = Calendar.current
+    let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+      ?? now.addingTimeInterval(86_400)
     entries.append(NovaEntry(date: midnight, snapshot: snapshot, avatar: avatar))
-    completion(Timeline(entries: entries, policy: .after(min(midnight, now.addingTimeInterval(30 * 60)))))
+    completion(Timeline(entries: entries, policy: .after(midnight)))
   }
 }
 
 // MARK: - Links
 
 enum NovaLink {
+  /// The app's per-install link token (NovaWidgetBridge), which lets a tap
+  /// start a voice call.
+  private static var token: String? {
+    guard let file = NovaSnapshot.folder?.appendingPathComponent("link-token") else { return nil }
+    return try? String(contentsOf: file, encoding: .utf8)
+  }
+
   static func url(_ route: String) -> URL {
     let scheme = ((Bundle.main.object(forInfoDictionaryKey: "NovaAppScheme") as? String) ?? "nova").lowercased()
-    return URL(string: "\(scheme)://\(route)")!
+    var components = URLComponents()
+    components.scheme = scheme
+    components.host = route
+    if let token { components.queryItems = [URLQueryItem(name: "k", value: token)] }
+    return components.url ?? URL(string: "nova://\(route)")!
   }
   static var timeline: URL { url("timeline") }
   static var chat: URL { url("chat") }

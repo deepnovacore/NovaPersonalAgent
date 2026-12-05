@@ -180,7 +180,9 @@ struct NovaTodayView: View {
       default: small
       }
     }
-    .widgetURL(NovaLink.timeline)
+    // A small widget is one tap target and ignores Link: an empty one asks
+    // for plans, so it opens the chat.
+    .widgetURL(family == .systemSmall && entry.next == nil ? NovaLink.chat : NovaLink.timeline)
     .containerBackground(for: .widget) {
       if family == .accessoryRectangular { AccessoryWidgetBackground() } else { NovaColor.ground }
     }
@@ -217,9 +219,7 @@ struct NovaTodayView: View {
       } else {
         Text(copy.free).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(2).padding(.top, 14)
         Spacer(minLength: 0)
-        Link(destination: NovaLink.chat) {
-          Text(copy.tellPlans(name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaColor.accent)
-        }
+        Text(copy.tellPlans(name)).font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaColor.accent)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -298,7 +298,9 @@ struct NovaTodayView: View {
         let label = copy.nextLabel(next.due, today: entry.date).text
         Text(entry.moreToday > 0 ? "\(label) · \(copy.more(entry.moreToday))" : label)
           .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
-        Text(next.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+        // The Lock Screen shows to anyone holding the phone: the title is
+        // redacted until it is unlocked.
+        Text(next.title).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
       } else {
         Text(copy.date(entry.date)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
         Text(copy.free).font(.system(size: 15, weight: .semibold)).lineLimit(2)

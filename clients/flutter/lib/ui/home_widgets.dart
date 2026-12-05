@@ -97,8 +97,11 @@ Map<String, dynamic> homeWidgetSnapshot({
       },
     ));
   }
-  // Attention first, then the newest.
+  // The newest day first, so the cut below never drops today's briefs for
+  // older ones; within a day attention first, then the newest.
   briefs.sort((a, b) {
+    final ad = a.$2['day'] as String, bd = b.$2['day'] as String;
+    if (ad != bd) return bd.compareTo(ad);
     final ak = a.$2['kind'] == 'attention' ? 0 : 1;
     final bk = b.$2['kind'] == 'attention' ? 0 : 1;
     return ak != bk ? ak.compareTo(bk) : b.$1.compareTo(a.$1);
@@ -194,16 +197,36 @@ class HomeWidgets {
   }
 
   static Future<Uint8List?> _firstFramePng(Uint8List bytes, int size) async {
-    final codec = await ui.instantiateImageCodec(
-      bytes,
-      targetWidth: size,
-      targetHeight: size,
+    // The shorter side becomes [size] and the aspect is kept; the widgets
+    // crop it to a circle themselves.
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final wide = descriptor.width >= descriptor.height;
+    final codec = await descriptor.instantiateCodec(
+      targetWidth: wide ? null : size,
+      targetHeight: wide ? size : null,
     );
+    descriptor.dispose();
+    buffer.dispose();
     final frame = await codec.getNextFrame();
     final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
     frame.image.dispose();
     codec.dispose();
     return data?.buffer.asUint8List();
+  }
+
+  /// Empties the widgets: no Space is open, so nothing of one may stay on
+  /// the home or lock screen.
+  static Future<void> clear({MethodChannel? channel}) async {
+    final c = channel ?? const MethodChannel('nova/widget/v1');
+    try {
+      await c.invokeMethod<void>('update', jsonEncode({'v': 1}));
+      await c.invokeMethod<void>('avatar', null);
+    } on MissingPluginException {
+      // No widgets on this platform.
+    } on PlatformException {
+      // Tried again the next time no Space is open.
+    }
   }
 
   /// The place a widget tap asked for while the app was closed, once.
