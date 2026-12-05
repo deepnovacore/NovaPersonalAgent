@@ -114,6 +114,9 @@ export class OpLog {
   }
 
   /** One round (14 §5). */
+  /** A round of this log completed in this process: the model holds what the hub had then, not just the engine file. */
+  caughtUp = false
+
   sync(hub: Hub): Promise<void> {
     return this.#exclusive(async () => {
       const status = await hub.status()
@@ -124,6 +127,7 @@ export class OpLog {
       await this.#collect()
       await this.#send(hub)
       await this.#pull(hub)
+      this.caughtUp = true
       await this.#maybeSnapshot(hub)
     })
   }

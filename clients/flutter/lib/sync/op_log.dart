@@ -186,6 +186,10 @@ class OpLog {
   }
 
   /// One round (14 §5).
+  /// A round of this log completed in this process: the model holds what
+  /// the hub had then, not just the engine file.
+  bool caughtUp = false;
+
   Future<void> sync(Hub hub) => _exclusive(() async {
     final status = await hub.status();
     if (status.lastSeq < cursor) throw const OpLogStop('hub_reset');
@@ -195,6 +199,7 @@ class OpLog {
     await _collect();
     await _send(hub);
     await _pull(hub);
+    caughtUp = true;
     await _maybeSnapshot(hub);
   });
 

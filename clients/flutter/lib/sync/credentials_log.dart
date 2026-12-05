@@ -398,6 +398,7 @@ class CredentialRefresher {
     required this.credentials,
     required this.work,
     required this.members,
+    this.ready,
     this.claimTimeout = const Duration(seconds: 20),
     this.valueTimeout = const Duration(seconds: 30),
   });
@@ -406,9 +407,21 @@ class CredentialRefresher {
 
   /// The Space's member count (1 when alone or unknown).
   final int Function() members;
+
+  /// False while a synced Space's logs are not read yet in this process
+  /// (startup, an engine file that did not open): the decision waits for
+  /// them rather than refreshing a token another device may refresh too.
+  final bool Function()? ready;
   final Duration claimTimeout, valueTimeout;
 
   Future<RefreshDecision> decide(String id) async {
+    final began = DateTime.now();
+    while (ready?.call() == false) {
+      if (DateTime.now().difference(began) >= claimTimeout) {
+        throw const CredentialRefreshUnavailable();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
     final credentials = this.credentials(), work = this.work();
     int? generationOf() {
       final entry = credentials?.entry(id);
@@ -422,7 +435,6 @@ class CredentialRefresher {
       return RefreshDecision.refresh;
     }
     final key = credentialKey(id, start);
-    final began = DateTime.now();
     DateTime? lostAt;
     for (;;) {
       final standing = work.claim(key).standing;

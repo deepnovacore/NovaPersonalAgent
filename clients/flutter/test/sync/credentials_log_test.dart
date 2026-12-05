@@ -387,4 +387,30 @@ void main() {
       throwsA(isA<CredentialRefreshUnavailable>()),
     );
   });
+
+  test('before a synced Space\'s logs are read, the refresher waits for '
+      'them instead of refreshing alone', () async {
+    var ready = false;
+    final waiting = CredentialRefresher(
+      credentials: () => null,
+      work: () => null,
+      members: () => 1,
+      ready: () => ready,
+      claimTimeout: const Duration(seconds: 2),
+    );
+    final decision = waiting.decide(chatGptId('subject'));
+    Timer(const Duration(milliseconds: 300), () => ready = true);
+    expect(await decision, RefreshDecision.refresh);
+    final never = CredentialRefresher(
+      credentials: () => null,
+      work: () => null,
+      members: () => 1,
+      ready: () => false,
+      claimTimeout: const Duration(milliseconds: 300),
+    );
+    await expectLater(
+      never.decide(chatGptId('subject')),
+      throwsA(isA<CredentialRefreshUnavailable>()),
+    );
+  });
 }

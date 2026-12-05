@@ -132,8 +132,18 @@ class SpaceLogs {
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
     late final SpaceLogs attached;
+    // 17 §4: the refresh gate from the start, not only once the credentials
+    // log is read: until then a decision waits instead of refreshing alone.
+    Future<String> gate(String subject) async =>
+        (await attached.refresher.decide(chatGptId(subject))).name;
+    ChatGptAccounts.refreshGate = gate;
+    ChatGptAccounts.afterRefresh = sync.roundNow;
     return attached = SpaceLogs._(sync, store, logs, () {
       attached._detached = true;
+      if (ChatGptAccounts.refreshGate == gate) {
+        ChatGptAccounts.refreshGate = null;
+        ChatGptAccounts.afterRefresh = null;
+      }
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
@@ -219,6 +229,15 @@ class SpaceLogs {
     credentials: () => credentials,
     work: () => work,
     members: () => sync.chain.members.length,
+    // Alone, nobody else refreshes; otherwise both logs read in this process.
+    ready: () {
+      if (sync.chain.members.length <= 1) return true;
+      final read = {
+        for (final log in logs)
+          if (log.caughtUp) log.name,
+      };
+      return read.contains('credentials') && read.contains('work');
+    },
   );
 
   /// The synced credentials, once [attachCredentials] finished.

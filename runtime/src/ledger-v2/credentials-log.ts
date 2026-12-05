@@ -275,6 +275,11 @@ export interface CredentialRefresherOptions {
   work: () => WorkModel | null
   /** The Space's member count (1 when alone or unknown). */
   members: () => number
+  /**
+   * False while a synced Space's logs are not read yet in this process (startup, an engine file that did not open):
+   * the decision waits for them rather than refreshing a token another device may be refreshing too.
+   */
+  ready?: () => boolean
   claimTimeoutMs?: number
   valueTimeoutMs?: number
 }
@@ -284,6 +289,11 @@ export class CredentialRefresher {
   constructor(private readonly options: CredentialRefresherOptions) {}
 
   async decide(id: string): Promise<RefreshDecision> {
+    const began = Date.now(), claimTimeout = this.options.claimTimeoutMs ?? 20_000
+    while (this.options.ready?.() === false) {
+      if (Date.now() - began >= claimTimeout) throw new CredentialRefreshUnavailable()
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
     const credentials = this.options.credentials(), work = this.options.work()
     const generationOf = (): number | null => {
       const entry = credentials?.entry(id)
@@ -292,7 +302,6 @@ export class CredentialRefresher {
     const start = credentials && work ? generationOf() : null
     if (credentials === null || work === null || start === null) return 'refresh'
     const key = credentialKey(id, start)
-    const began = Date.now()
     let lostAt: number | null = null
     for (;;) {
       const standing = work.claim(key).standing
@@ -304,7 +313,7 @@ export class CredentialRefresher {
       }
       const now = Date.now()
       if (standing === 'lost') lostAt ??= now
-      const deadline = lostAt !== null ? lostAt + (this.options.valueTimeoutMs ?? 30_000) : began + (this.options.claimTimeoutMs ?? 20_000)
+      const deadline = lostAt !== null ? lostAt + (this.options.valueTimeoutMs ?? 30_000) : began + claimTimeout
       if (now >= deadline) throw new CredentialRefreshUnavailable()
       await this.#change(credentials, work, deadline - now)
     }

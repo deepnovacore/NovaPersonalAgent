@@ -315,3 +315,13 @@ test('the loser of a claim whose winner never writes back gives up (re-sign-in, 
   await b.round()
   await assert.rejects(decision, CredentialRefreshUnavailable)
 })
+
+test('before a synced Space\'s logs are read, the refresher waits for them instead of refreshing alone', async () => {
+  let ready = false
+  const waiting = new CredentialRefresher({credentials: () => null, work: () => null, members: () => 1, ready: () => ready, claimTimeoutMs: 2000})
+  const decision = waiting.decide(chatGptId('subject'))
+  setTimeout(() => { ready = true }, 300)
+  assert.equal(await decision, 'refresh')
+  const never = new CredentialRefresher({credentials: () => null, work: () => null, members: () => 1, ready: () => false, claimTimeoutMs: 300})
+  await assert.rejects(never.decide(chatGptId('subject')), CredentialRefreshUnavailable)
+})
