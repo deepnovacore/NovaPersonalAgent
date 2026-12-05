@@ -1728,6 +1728,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     language: savedAppLanguage,
   );
   final _taskDelivered = FileDeliveredTasks();
+  final _taskParked = FileParkedTasks();
   late final _tasks = SpaceTasks(
     executor: _taskExecutor,
     approvals: _approvals,
@@ -1739,6 +1740,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       return deliverTaskResult(store, message);
     },
     delivered: _taskDelivered,
+    parked: _taskParked,
     name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
   );
   late final _delegateTool = SpaceDelegateSource(
@@ -1787,6 +1789,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _approvals.bind(null);
     _tasks.bind(null);
     _taskDelivered.open(null);
+    _taskParked.open(null);
     if (sync == null || store == null) {
       _bindSpaceSchedules();
       return;
@@ -1827,6 +1830,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _taskDelivered.open(
       File('${sync.directory.path}/space-tasks-delivered.json'),
     );
+    _taskParked.open(File('${sync.directory.path}/space-tasks-parked.json'));
     _tasks.bind(_spaceLogs?.work);
     _bindSpaceSchedules();
   }

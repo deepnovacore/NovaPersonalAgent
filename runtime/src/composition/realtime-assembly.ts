@@ -731,6 +731,7 @@ export class RealtimeAssembly {
           const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
             executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
+            parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
             name: device => this.spaceDeviceNames()[device]?.name ?? device})
           this.#spaceTasks = tasks
           // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).

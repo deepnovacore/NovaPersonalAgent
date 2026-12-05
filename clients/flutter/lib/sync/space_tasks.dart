@@ -220,6 +220,25 @@ abstract interface class DeliveredTasks {
   void add(String task);
 }
 
+/// Runs parked on an approval (Q18), by task: the approval each waits on.
+/// Kept across restarts, so an answer given while this device was away still
+/// reruns the task instead of reporting it interrupted.
+abstract interface class ParkedTasks {
+  String? operator [](String task);
+  void operator []=(String task, String approval);
+  void remove(String task);
+}
+
+class _MemoryParked implements ParkedTasks {
+  final _map = <String, String>{};
+  @override
+  String? operator [](String task) => _map[task];
+  @override
+  void operator []=(String task, String approval) => _map[task] = approval;
+  @override
+  void remove(String task) => _map.remove(task);
+}
+
 class _Running {
   _Running(this.allowAll);
   final cancel = Completer<void>();
@@ -247,10 +266,13 @@ class SpaceTasks extends ChangeNotifier {
     this.canRun,
     this.deliver,
     this.delivered,
+    ParkedTasks? parked,
     this.name,
     DateTime Function()? now,
     this.progressGap = taskProgressGap,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now,
+       _keptParked = parked != null,
+       _parked = parked ?? _MemoryParked();
 
   /// The shortest gap between two progress writes (shorter in tests).
   final Duration progressGap;
@@ -269,7 +291,10 @@ class SpaceTasks extends ChangeNotifier {
   void Function()? _unsubscribe;
   final _claiming = <String>{};
   final _running = <String, _Running>{};
-  final _parked = <String, String>{};
+  ParkedTasks _parked;
+
+  /// A store kept per Space by the caller: a rebind does not forget it.
+  final bool _keptParked;
   final _written = <String>{};
 
   /// Tasks already handed over again from here ("换一台" on a running one,
@@ -291,7 +316,7 @@ class SpaceTasks extends ChangeNotifier {
     _unsubscribe = null;
     _stopAll();
     _claiming.clear();
-    _parked.clear();
+    if (!_keptParked) _parked = _MemoryParked();
     _written.clear();
     _model = model;
     if (model != null) _unsubscribe = model.subscribe(_drive);

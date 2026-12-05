@@ -53,6 +53,16 @@ class _Delivered implements DeliveredTasks {
   void add(String task) => ids.add(task);
 }
 
+class _Parked implements ParkedTasks {
+  final map = <String, String>{};
+  @override
+  String? operator [](String task) => map[task];
+  @override
+  void operator []=(String task, String approval) => map[task] = approval;
+  @override
+  void remove(String task) => map.remove(task);
+}
+
 const _names = {'mac': 'MacBook Pro', 'phone': 'iPhone', 'pad': 'iPad'};
 
 class _Device {
@@ -66,6 +76,7 @@ class _Device {
     Duration hold = approvalHold,
     int failDeliver = 0,
     Duration progressGap = taskProgressGap,
+    ParkedTasks? parked,
   }) : _failures = failDeliver,
        model = WorkModel(
          name,
@@ -87,6 +98,7 @@ class _Device {
         messages.add(m);
       },
       delivered: _Delivered(),
+      parked: parked,
       name: (d) => _names[d] ?? d,
       now: now,
       progressGap: progressGap,
@@ -356,6 +368,55 @@ void main() {
       expect(mac.executor!.runs, hasLength(2));
     },
   );
+
+  test('an answer given while the executor was away still reruns a parked task '
+      'after its restart', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    final parked = _Parked();
+    final phone = _Device(hub, keys, 'phone');
+    final mac = _Device(
+      hub,
+      keys,
+      'mac',
+      executor: true,
+      hold: const Duration(milliseconds: 50),
+      parked: parked,
+    );
+    _create(phone);
+    await phone.round();
+    await mac.round();
+    await mac.round();
+    final run = mac.executor!.runs.single;
+    final asked = run.approve((
+      summary: '删除 12 个文件',
+      title: null,
+      detail: null,
+    ), true);
+    await mac.round();
+    await expectLater(asked, throwsA(isA<ApprovalReleased>()));
+    run.done.completeError(const ApprovalReleased('a'));
+    await _tick();
+    final file = mac.file;
+    mac.close();
+    // Answered while the executor is not running.
+    await phone.round();
+    final card = phone.approvals.cards().firstWhere((c) => c.critical);
+    phone.approvals.answer(card.approval, 'approve', verified: true);
+    await phone.round();
+    final again = _Device(
+      hub,
+      keys,
+      'mac',
+      executor: true,
+      file: file,
+      parked: parked,
+    );
+    await again.round();
+    await again.round();
+    expect(again.executor!.runs, hasLength(1));
+    await phone.round();
+    expect(phone.tasks.cards().single.state, TaskCardState.running);
+  });
 
   test('an executor that restarted mid-run reports "result unknown"', () async {
     final hub = FakeHub('space-1'), keys = Keyring();

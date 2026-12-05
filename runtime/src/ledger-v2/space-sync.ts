@@ -183,7 +183,7 @@ export class SpaceSync implements LedgerSyncSetup {
     // is plain local again and a later join starts clean.
     if (directory === undefined) return
     for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json',
-      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'calls-seen.json']) {
+      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json']) {
       rmSync(join(directory, file), {force: true})
     }
   }

@@ -135,6 +135,8 @@ export interface SpaceTasksOptions {
    */
   deliver?: (message: TaskResultMessage) => void | Promise<void>
   delivered?: {has(task: string): boolean, add(task: string): void}
+  /** Where this executor keeps its parked runs across restarts; in memory without one (tests). */
+  parkedFile?: string
   /** Tests: the shortest gap between two progress writes. */
   progressMs?: number
   /** A device's display name, for result messages. */
@@ -168,8 +170,11 @@ export class SpaceTasks {
   /** Tasks this process claimed and waits to read back, and the ones it runs. */
   readonly #claiming = new Set<string>()
   readonly #running = new Map<string, Running>()
-  /** Tasks parked on an approval nobody answered within the hold (Q18): the approval id. */
-  readonly #parked = new Map<string, string>()
+  /**
+   * Tasks parked on an approval nobody answered within the hold (Q18): the approval id. Parking is this executor's own
+   * fact, so it is kept in `parkedFile`: after a restart an answer given meanwhile still reruns the task.
+   */
+  readonly #parked: ParkedTasks
   /** Ops this process already wrote for a task (`expired`, `unknown`, a start question), so a re-drive does not repeat them. */
   readonly #written = new Set<string>()
   /** Tasks already handed over again from here ("换一台" on a running one, "重新做"): a second press makes no second copy. */
@@ -185,6 +190,7 @@ export class SpaceTasks {
 
   constructor(options: SpaceTasksOptions) {
     this.#options = options
+    this.#parked = new ParkedTasks(options.parkedFile)
     this.#unwatch = options.watch(() => this.#attach())
     this.#attach()
   }
@@ -310,7 +316,8 @@ export class SpaceTasks {
     // The Space the runs belong to went away: they stop; nothing more can be written for them.
     this.#stopAll()
     this.#claiming.clear()
-    this.#parked.clear()
+    // Switching Spaces drops the old one's parked runs; the first attach after a start keeps what was saved.
+    if (this.#model !== null) this.#parked.clear()
     this.#written.clear()
     this.#model = model
     if (model !== null) this.#unsubscribe = model.subscribe(() => this.#drive())
@@ -600,6 +607,31 @@ export class SpaceTasks {
       this.#running.delete(task)
       if (item?.state === 'running' && item.claimer === model.device) this.#finish(model, task, {status: 'unknown', text: ''}, 'interrupted')
     }
+  }
+}
+
+/** Task → parked approval, written through to `path` when there is one. */
+class ParkedTasks {
+  readonly #map = new Map<string, string>()
+  constructor(private readonly path?: string) {
+    if (path === undefined) return
+    try {
+      const saved = JSON.parse(readFileSync(path, 'utf8')) as unknown
+      if (saved !== null && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [task, approval] of Object.entries(saved).slice(0, 256)) if (typeof approval === 'string') this.#map.set(task, approval)
+      }
+    } catch { /* none yet */ }
+  }
+  get(task: string): string | undefined { return this.#map.get(task) }
+  set(task: string, approval: string): void { if (this.#map.get(task) !== approval) { this.#map.set(task, approval); this.#save() } }
+  delete(task: string): void { if (this.#map.delete(task)) this.#save() }
+  clear(): void { if (this.#map.size) { this.#map.clear(); this.#save() } }
+  #save(): void {
+    if (this.path === undefined) return
+    try {
+      writeFileSync(this.path + '.tmp', JSON.stringify(Object.fromEntries(this.#map)))
+      renameSync(this.path + '.tmp', this.path)
+    } catch { /* kept in memory; a restart then treats a parked run as broken off */ }
   }
 }
 

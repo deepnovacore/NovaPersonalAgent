@@ -277,6 +277,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'work-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
+      'space-tasks-parked.json',
       'calls-seen.json',
     ]) {
       final file = File('${directory.path}/$name');

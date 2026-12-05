@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {mkdtempSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {OpLog, type OpLogFile} from '../src/ledger-v2/op-log.js'
 import {WorkModel, taskKey} from '../src/ledger-v2/work-log.js'
 import {SpaceApprovals} from '../src/personal-agent/space-approvals.js'
@@ -28,7 +31,7 @@ async function keepAlive<T>(wait: Promise<T>): Promise<T> {
   try { return await wait } finally { clearInterval(timer) }
 }
 
-function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, progressMs?: number} = {}) {
+function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, progressMs?: number, parkedFile?: string} = {}) {
   let model: WorkModel | null = new WorkModel(name, options.file?.model ?? null)
   const log = OpLog.open({name: 'work', space: hub.space, model, file: options.file ? {...options.file} : null, options: {identity: new FakeIdentity(name, keys), save: () => {}, maxEntryBytes: hub.maxEntryBytes}})
   const watchers = new Set<() => void>()
@@ -38,7 +41,7 @@ function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: 
   const executor = options.executor ? new FakeExecutor() : undefined
   const delivered = new Set<string>(), messages: TaskResultMessage[] = []
   let canRun = true, failures = options.failDeliver ?? 0
-  const tasks = new SpaceTasks({work: () => model, watch, approvals: () => approvals, ...(executor ? {executor} : {}), canRun: () => canRun, now, ...(options.progressMs !== undefined ? {progressMs: options.progressMs} : {}),
+  const tasks = new SpaceTasks({work: () => model, watch, approvals: () => approvals, ...(executor ? {executor} : {}), canRun: () => canRun, now, ...(options.progressMs !== undefined ? {progressMs: options.progressMs} : {}), ...(options.parkedFile ? {parkedFile: options.parkedFile} : {}),
     deliver: m => { if (failures > 0) { failures--; throw new Error('disk_full') } messages.push(m) }, delivered: {has: t => delivered.has(t), add: t => { delivered.add(t) }}, name: d => names[d] ?? d})
   return {
     tasks, approvals, executor, messages, get model() { return model! }, get file() { return structuredClone(log.file) },
@@ -471,4 +474,38 @@ test('the executor\'s steps reach the creator live, at most one write per gap, a
   const card = phone.tasks.cards()[0]!
   assert.equal(card.state, 'unknown')
   assert.equal(card.progress.length, 2)
+})
+
+test('an answer given while the executor was away still reruns a parked task after its restart', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring(), clock = {now: Date.parse('2026-12-04T10:00:00.000Z')}
+  const dir = mkdtempSync(join(tmpdir(), 'nova-parked-')), parkedFile = join(dir, 'parked.json')
+  try {
+    const phone = device(hub, keys, 'phone', {clock})
+    let mac = device(hub, keys, 'mac', {executor: true, clock, parkedFile})
+    phone.tasks.create({...spec, executor: 'mac'})
+    await phone.round()
+    await mac.round()
+    await mac.round()
+    void mac.executor!.runs[0]!.input.approve({summary: '写入文件'}, false).catch(() => {})
+    await mac.round()
+    // Past the hold, restarted: parked.
+    clock.now += 16 * 60_000
+    let file = mac.file
+    mac.close()
+    mac = device(hub, keys, 'mac', {executor: true, file, clock, parkedFile})
+    await mac.round()
+    file = mac.file
+    mac.close()
+    // Answered while the executor is away.
+    await phone.round()
+    const card = phone.approvals.cards().find(c => c.ask.kind !== 'start')!
+    assert.deepEqual(phone.approvals.answer(card.approval, 'approve'), {ok: true})
+    await phone.round()
+    mac = device(hub, keys, 'mac', {executor: true, file, clock, parkedFile})
+    await mac.round()
+    await mac.round()
+    assert.equal(mac.executor!.runs.length, 1, 'reruns from the start')
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
 })

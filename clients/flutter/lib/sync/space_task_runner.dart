@@ -327,3 +327,50 @@ class FileDeliveredTasks implements DeliveredTasks {
     }
   }
 }
+
+/// [ParkedTasks] in a file of the Space directory, written through.
+class FileParkedTasks implements ParkedTasks {
+  File? _file;
+  final _map = <String, String>{};
+
+  void open(File? file) {
+    if (file?.path == _file?.path) return;
+    _file = file;
+    _map.clear();
+    if (file == null) return;
+    try {
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is Map) {
+        for (final e in saved.entries) {
+          if (e.key is String && e.value is String) _map[e.key] = e.value;
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  String? operator [](String task) => _map[task];
+
+  @override
+  void operator []=(String task, String approval) {
+    if (_map[task] == approval) return;
+    _map[task] = approval;
+    _save();
+  }
+
+  @override
+  void remove(String task) {
+    if (_map.remove(task) != null) _save();
+  }
+
+  void _save() {
+    final file = _file;
+    if (file == null) return;
+    try {
+      final tmp = File('${file.path}.tmp')..writeAsStringSync(jsonEncode(_map));
+      tmp.renameSync(file.path);
+    } catch (_) {
+      // Lost on a restart at worst: the task then reads as interrupted.
+    }
+  }
+}
