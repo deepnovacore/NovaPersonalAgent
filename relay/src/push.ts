@@ -133,8 +133,9 @@ export class PushWake {
         signal: AbortSignal.timeout(10_000),
       });
     } catch {return 'failed';}
-    if (response.status === 401) {this.forget(p.space, body.device, handle);return 'no_target';}
-    if (!response.ok) return response.status === 429 ? 'quota' : 'failed';
+    // An unread body holds the gateway connection until it is collected.
+    if (response.status === 401) {await response.body?.cancel().catch(() => {});this.forget(p.space, body.device, handle);return 'no_target';}
+    if (!response.ok) {await response.body?.cancel().catch(() => {});return response.status === 429 ? 'quota' : 'failed';}
     try {
       const status = ((await response.json()) as {status?: unknown}).status;
       if (status === 'invalid_token') {this.forget(p.space, body.device, handle);return 'no_target';}

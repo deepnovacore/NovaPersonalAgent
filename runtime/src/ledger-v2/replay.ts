@@ -219,6 +219,10 @@ function isLifeImport(value: Json | undefined): value is JsonObject {
     isObject(receipt) && keysWithin(receipt, ['hash', 'result']) && isHash(receipt.hash) && isObject(receipt.result))
 }
 
+/** One item of an `import` body, as its validator takes it: a writer drops what would reject the whole op. */
+export function importableMemory(value: Json): boolean { return isMemoryEntry(value) }
+export function importableDiary(value: Json): boolean { return isDiaryEntry(value) }
+
 function isImportBody(value: Json): value is JsonObject {
   if (!isObject(value) || !keysWithin(value, [], ['memory', 'life', 'diary']) || Object.keys(value).length === 0) return false
   if (has(value, 'memory') && !(Array.isArray(value.memory) && value.memory.every(isMemoryEntry))) return false
