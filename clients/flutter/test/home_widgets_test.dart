@@ -15,8 +15,18 @@ void main() {
           {'id': 'a', 'title': 'Undated', 'status': 'open'},
           {'id': 'b', 'title': 'Friday', 'status': 'open', 'due': '2026-12-11'},
           {'id': 'c', 'title': 'Done', 'status': 'done', 'due': '2026-12-01'},
-          {'id': 'd', 'title': 'Late', 'status': 'waiting', 'due': '2026-12-01'},
-          {'id': 'e', 'title': 'Gone', 'status': 'cancelled', 'due': '2026-12-04'},
+          {
+            'id': 'd',
+            'title': 'Late',
+            'status': 'waiting',
+            'due': '2026-12-01',
+          },
+          {
+            'id': 'e',
+            'title': 'Gone',
+            'status': 'cancelled',
+            'due': '2026-12-04',
+          },
           {'id': 'f', 'title': '  ', 'status': 'open'},
           {'id': 'g', 'title': 'Bad date', 'status': 'open', 'due': 'soon'},
         ],
@@ -106,22 +116,88 @@ void main() {
         },
         assistantName: 'Nova',
         language: 'zh',
+        now: DateTime(2026, 12, 4, 12),
       );
       final keys = [for (final b in snapshot['briefs'] as List) b['key']];
       expect(keys.take(2), ['urgent', 'today']);
       expect(keys, hasLength(6));
     });
+
+    test('briefs dated ahead never crowd out today\'s', () {
+      Map<String, dynamic> entry(String key, DateTime at) => {
+        'key': key,
+        'kind': 'timeline',
+        'observed_at': at.toIso8601String(),
+        'brief': {'title': key, 'kind': 'insight'},
+      };
+      final snapshot = homeWidgetSnapshot(
+        todos: const [],
+        timeline: {
+          'entries': [
+            for (var d = 5; d <= 12; d++)
+              entry('ahead$d', DateTime(2026, 12, d, 9)),
+            entry('today', DateTime(2026, 12, 4, 9)),
+            entry('yesterday', DateTime(2026, 12, 3, 9)),
+          ],
+        },
+        assistantName: 'Nova',
+        language: 'zh',
+        now: DateTime(2026, 12, 4, 12),
+      );
+      final keys = [for (final b in snapshot['briefs'] as List) b['key']];
+      expect(keys.take(3), ['today', 'ahead5', 'ahead6']);
+    });
   });
+
+  test(
+    'a shell disposed after its successor keeps the successor\'s handler',
+    () async {
+      const channel = MethodChannel('test/widget/owner');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Future<void> tap() => messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall('route')),
+        (_) {},
+      );
+      var older = 0, newer = 0;
+      final a = HomeWidgets(channel: channel)..onRoute(() => older++);
+      final b = HomeWidgets(channel: channel)..onRoute(() => newer++);
+      a.dispose();
+      await tap();
+      expect((older, newer), (0, 1));
+      b.dispose();
+      await tap();
+      expect((older, newer), (0, 1));
+    },
+  );
 
   test('widget layouts use only views RemoteViews can inflate', () {
     // RemoteViews refuses any other class (a bare <View> included) and the
     // widget then shows "Can't load widget".
     const allowed = {
-      'FrameLayout', 'LinearLayout', 'RelativeLayout', 'GridLayout',
-      'AnalogClock', 'Button', 'Chronometer', 'ImageButton', 'ImageView',
-      'ProgressBar', 'TextView', 'ViewFlipper', 'ListView', 'GridView',
-      'StackView', 'AdapterViewFlipper', 'ViewStub', 'TextClock',
-      'CheckBox', 'Switch', 'RadioButton', 'RadioGroup',
+      'FrameLayout',
+      'LinearLayout',
+      'RelativeLayout',
+      'GridLayout',
+      'AnalogClock',
+      'Button',
+      'Chronometer',
+      'ImageButton',
+      'ImageView',
+      'ProgressBar',
+      'TextView',
+      'ViewFlipper',
+      'ListView',
+      'GridView',
+      'StackView',
+      'AdapterViewFlipper',
+      'ViewStub',
+      'TextClock',
+      'CheckBox',
+      'Switch',
+      'RadioButton',
+      'RadioGroup',
     };
     final layouts = Directory('android/app/src/main/res/layout')
         .listSync()
@@ -171,7 +247,9 @@ void main() {
     widgets.publish(build);
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(builds, 2);
-    expect(sent, [jsonEncode({'v': 1})]);
+    expect(sent, [
+      jsonEncode({'v': 1}),
+    ]);
     expect(await widgets.takeRoute(), HomeWidgetRoute.chat);
     widgets.dispose();
   });

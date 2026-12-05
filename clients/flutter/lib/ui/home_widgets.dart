@@ -37,7 +37,9 @@ Map<String, dynamic> homeWidgetSnapshot({
   Map<String, dynamic>? timeline,
   required String assistantName,
   required String language,
+  DateTime? now,
 }) {
+  final today = _day(now ?? DateTime.now());
   final open = <(String?, int, Map<String, dynamic>)>[];
   for (final (index, value) in todos.indexed) {
     if (value is! Map) continue;
@@ -97,11 +99,18 @@ Map<String, dynamic> homeWidgetSnapshot({
       },
     ));
   }
-  // The newest day first, so the cut below never drops today's briefs for
-  // older ones; within a day attention first, then the newest.
+  // Today first, then coming days soonest first, then past days newest
+  // first, so the cut below never drops today's briefs for others; within a
+  // day attention first, then the newest.
+  int bucket(String day) =>
+      day == today ? 0 : (day.compareTo(today) > 0 ? 1 : 2);
   briefs.sort((a, b) {
     final ad = a.$2['day'] as String, bd = b.$2['day'] as String;
-    if (ad != bd) return bd.compareTo(ad);
+    if (ad != bd) {
+      final ab = bucket(ad), bb = bucket(bd);
+      if (ab != bb) return ab.compareTo(bb);
+      return ab == 1 ? ad.compareTo(bd) : bd.compareTo(ad);
+    }
     final ak = a.$2['kind'] == 'attention' ? 0 : 1;
     final bk = b.$2['kind'] == 'attention' ? 0 : 1;
     return ak != bk ? ak.compareTo(bk) : b.$1.compareTo(a.$1);
@@ -245,16 +254,25 @@ class HomeWidgets {
   }
 
   /// [listener] runs when a widget is tapped while the app is open.
-  void onRoute(void Function() listener) =>
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'route') listener();
-      });
+  void onRoute(void Function() listener) {
+    _routeOwners[_channel.name] = this;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'route') listener();
+    });
+  }
+
+  /// Who holds each channel's handler: a shell disposed after its successor
+  /// registered must not clear the successor's.
+  static final _routeOwners = <String, HomeWidgets>{};
 
   @visibleForTesting
   String? get sent => _sent;
 
   void dispose() {
     _timer?.cancel();
-    _channel.setMethodCallHandler(null);
+    if (identical(_routeOwners[_channel.name], this)) {
+      _routeOwners.remove(_channel.name);
+      _channel.setMethodCallHandler(null);
+    }
   }
 }

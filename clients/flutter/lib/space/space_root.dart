@@ -331,7 +331,13 @@ class _SpaceRootState extends State<SpaceRoot> {
             : () => unawaited(catalog.select(_previousId, ignoreMissing: true)),
       );
     }
-    _widgetsCleared = false;
+    if (selected.mode == SpaceMode.standalone) {
+      _widgetsCleared = false;
+    } else if (!_widgetsCleared) {
+      // A Space that only guides an upgrade shows nothing on the widgets.
+      _widgetsCleared = true;
+      unawaited(HomeWidgets.clear());
+    }
     return Column(
       children: [
         Expanded(

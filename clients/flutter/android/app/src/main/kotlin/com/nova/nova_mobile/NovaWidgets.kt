@@ -57,7 +57,7 @@ object NovaWidgetBridge {
             saved ?: java.security.SecureRandom().let { random ->
                 val bytes = ByteArray(24).also(random::nextBytes)
                 android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
-                    .also { write(file, it.toByteArray()) }
+                    .also { runCatching { write(file, it.toByteArray()) } }
             }
         }.also { token = it }
     }
@@ -74,18 +74,16 @@ object NovaWidgetBridge {
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "update" -> {
+                    "update" -> runCatching {
                         (call.arguments as? String)?.let { write(File(folder(app), "snapshot.json"), it.toByteArray()) }
                         refreshAll(app)
-                        result.success(null)
-                    }
-                    "avatar" -> {
+                    }.fold({ result.success(null) }, { result.error("write_failed", it.message, null) })
+                    "avatar" -> runCatching {
                         val file = File(folder(app), "avatar.png")
                         val png = call.arguments as? ByteArray
                         if (png != null) write(file, png) else file.delete()
                         refreshAll(app)
-                        result.success(null)
-                    }
+                    }.fold({ result.success(null) }, { result.error("write_failed", it.message, null) })
                     "takeRoute" -> { result.success(pendingRoute); pendingRoute = null }
                     else -> result.notImplemented()
                 }
