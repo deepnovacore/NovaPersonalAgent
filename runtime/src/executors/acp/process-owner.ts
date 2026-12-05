@@ -15,7 +15,7 @@ export function scopedAcpProcessFactory(factory: CodexProcessOwnerFactory,guardP
   return {spawn: async (spec, control) => {
     const token = scopeToken??randomUUID()
     const scope = new AcpProcessScope(token)
-    await scope.members() // Refuse before launching when ownership cannot be observed.
+    await scope.membersWithRetry() // Refuse before launching when ownership cannot be observed.
     const guardian=guardParent?await startGuardian(token):null
     let owner: OwnedCodexProcess
     try {owner = await factory.spawn({...spec, environment: {...spec.environment, [SCOPE_ENV]: token}}, control)}
@@ -29,7 +29,7 @@ export function scopedAcpProcessFactory(factory: CodexProcessOwnerFactory,guardP
     if (factory instanceof PosixCodexProcessOwnerFactory) {
       guardian?.send({pgid:owner.pid})
       try {
-        if (!(await scope.members()).has(owner.pid)) throw new Error('scope marker missing')
+        if (!(await scope.membersWithRetry()).has(owner.pid)) throw new Error('scope marker missing')
       } catch {throw unconfirmedCodexProcessOwnerError(wrapped)}
     }
     return wrapped
@@ -51,7 +51,7 @@ function wrapOwner(owner: OwnedCodexProcess, scope: AcpProcessScope,guardian:Chi
       const expires = Date.now() + graceMs
       if (!await owner.waitTreeGone(graceMs)) return false
       do {
-        if ((await scope.members()).size === 0) return true
+        if ((await scope.membersWithRetry()).size === 0) return true
         const remaining = expires - Date.now()
         if (remaining <= 0) return false
         await new Promise(resolve => setTimeout(resolve, Math.min(50, remaining)))
@@ -68,7 +68,7 @@ export class AcpProcessScope {
     try {
       // Never return/log this output: process environments can contain credentials.
       const {stdout} = await execFileAsync('/bin/ps', ['axeww', '-o', 'pid=,lstart=,stat=,command='], {
-        env: {...process.env, LC_ALL: 'C', TZ: 'UTC'}, timeout: 3000, maxBuffer: 32 * 1024 * 1024,
+        env: {...process.env, LC_ALL: 'C', TZ: 'UTC'}, timeout: 10_000, maxBuffer: 32 * 1024 * 1024,
       })
       const marker = `${SCOPE_ENV}=${this.#token}`
       const result = new Map<number, string>()
@@ -88,10 +88,19 @@ export class AcpProcessScope {
       return result
     } catch {throw new CodexTransportError('transport_lost')}
   }
+  /** A busy machine can make one process listing time out; retry before treating ownership as unobservable. */
+  async membersWithRetry(): Promise<Map<number, string>> {
+    for (let attempt = 0;; attempt++) {
+      try {return await this.members()}
+      catch (error) {
+        if (attempt >= 2) throw error
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+    }
+  }
   async signal(signal: 'SIGTERM' | 'SIGKILL'): Promise<void> {
-    const observe=async()=>{for(let attempt=0;;attempt++){try{return await this.members()}catch(error){if(attempt>=2)throw error;await new Promise(resolve=>setTimeout(resolve,50))}}}
-    const observed = await observe()
-    const current = await observe()
+    const observed = await this.membersWithRetry()
+    const current = await this.membersWithRetry()
     for (const [pid, started] of observed) {
       // Recheck both inherited scope and start time; never signal a name/ancestry-only match.
       if (current.get(pid) !== started) continue
