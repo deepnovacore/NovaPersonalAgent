@@ -432,6 +432,7 @@ class SubscriptionAccounts {
           // listener, which would cut the page off.
           try {
             incoming.response
+              ..persistentConnection = false
               ..headers.contentType = ContentType.html
               ..headers.set('Cache-Control', 'no-store')
               ..write(
@@ -535,6 +536,9 @@ class SubscriptionAccounts {
       final response = held;
       if (response != null) {
         try {
+          // No keep-alive: the force-close below then never meets a live
+          // connection with a request still unread on it.
+          response.persistentConnection = false;
           if (completion != null) {
             response.statusCode = HttpStatus.found;
             response.headers.set('Location', completion.toString());
