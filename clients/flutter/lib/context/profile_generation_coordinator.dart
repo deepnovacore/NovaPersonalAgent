@@ -469,6 +469,7 @@ class ProfileGenerationCoordinator extends ChangeNotifier
     _record.remove('terminal_code');
     _record.remove('requires_explicit_retry');
     _record.remove('error_code');
+    _record.remove('no_progress_count');
     _record['retry_count'] = 0;
     _record['next_at'] = 0;
     phase = ProfileGenerationPhase.waiting;

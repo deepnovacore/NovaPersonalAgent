@@ -166,4 +166,30 @@ void main() {
       );
     }
   });
+
+  test('a failed round names the cause the user can act on', () {
+    expect(failedRoundPhrase('model_http_429', 'zh'), contains('额度'));
+    expect(failedRoundPhrase('insufficient_quota', 'zh'), contains('额度'));
+    expect(failedRoundPhrase('model_http_401', 'zh'), contains('Key'));
+    expect(failedRoundPhrase('model_timeout', 'zh'), contains('网络'));
+    for (final code in [null, 'profile_no_progress', 'profile_run_failed']) {
+      expect(
+        failedRoundPhrase(code, 'zh'),
+        progressStatePhrase(ProgressState.unfinished, 'zh'),
+      );
+    }
+    for (final code in ['model_http_429', 'model_http_403', 'model_timeout']) {
+      expect(
+        failedRoundPhrase(code, 'en'),
+        isNot(failedRoundPhrase(code, 'zh')),
+      );
+    }
+  });
+
+  test('stopped retries name an actionable cause and promise no retry', () {
+    expect(stoppedCausePhrase('model_http_401', 'zh'), contains('Key'));
+    expect(stoppedCausePhrase('model_http_429', 'en'), contains('Retry'));
+    expect(stoppedCausePhrase('model_timeout', 'zh'), isNot(contains('自动')));
+    expect(stoppedCausePhrase('profile_no_progress', 'zh'), isNull);
+  });
 }

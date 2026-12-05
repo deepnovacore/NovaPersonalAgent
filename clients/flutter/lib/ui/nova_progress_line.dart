@@ -59,10 +59,20 @@ class ProfileProgress extends ChangeNotifier {
 
 /// Nova saying one quiet line: a small portrait and a sentence.
 class NovaSaying extends StatelessWidget {
-  const NovaSaying(this.text, {super.key, this.avatar, this.trailing});
+  const NovaSaying(
+    this.text, {
+    super.key,
+    this.avatar,
+    this.trailing,
+    this.detail,
+  });
   final String text;
   final Widget? avatar;
   final Widget? trailing;
+
+  /// A small second line under the sentence, such as a diagnostic code the
+  /// user can quote in feedback.
+  final String? detail;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -85,15 +95,32 @@ class NovaSaying extends StatelessWidget {
       ),
       const SizedBox(width: 10),
       Expanded(
-        child: Semantics(
-          liveRegion: true,
-          child: Text(
-            text,
-            key: const ValueKey('nova-saying'),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Nova.voice, fontSize: 14, height: 1.4),
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                text,
+                key: const ValueKey('nova-saying'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Nova.voice, fontSize: 14, height: 1.4),
+              ),
+            ),
+            if (detail case final detail?)
+              SelectableText(
+                detail,
+                key: const ValueKey('nova-saying-detail'),
+                maxLines: 1,
+                style: TextStyle(
+                  color: Nova.secondary,
+                  fontSize: 11,
+                  height: 1.3,
+                ),
+              ),
+          ],
         ),
       ),
       ?trailing,
@@ -136,13 +163,14 @@ class NovaProgressLine extends StatelessWidget {
       final phase = generation.phase;
       if (!phases.contains(phase)) return const SizedBox.shrink();
       final last = progress.last;
+      final code = generation.code;
       final text = switch (phase) {
         ProfileGenerationPhase.paused => progressStatePhrase(
           ProgressState.paused,
           language,
         ),
-        ProfileGenerationPhase.failed => progressStatePhrase(
-          ProgressState.unfinished,
+        ProfileGenerationPhase.failed => failedRoundPhrase(
+          generation.code,
           language,
         ),
         // The previous round is over and the next is not yet under way.
@@ -168,6 +196,10 @@ class NovaProgressLine extends StatelessWidget {
         child: NovaSaying(
           text,
           avatar: avatar,
+          // Fixed diagnostic codes only (see profileRunErrorCode).
+          detail: phase == ProfileGenerationPhase.failed && code != null
+              ? t('错误码 $code', 'Code $code')
+              : null,
           trailing: TextButton(
             style: TextButton.styleFrom(
               foregroundColor: Nova.secondary,
