@@ -100,7 +100,8 @@ void main() {
       expect(native.calls.last.$2, {'space_id': first.id});
       expect(await ordinary.hasConversationSelection(), isFalse);
       expect(await ordinary.read(), isNull);
-      expect((await ordinary.credentials.resolve(endpoint))?.key, 'key-two');
+      // Each Space keeps its own key (release builds).
+      expect((await ordinary.credentials.resolve(endpoint))?.key, 'key-one');
       expect((await persona.read())?.model, 'persona');
       expect((await persona.credentials.resolve(endpoint))?.key, 'key-two');
     },

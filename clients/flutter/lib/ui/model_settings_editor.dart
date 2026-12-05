@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, setEquals;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../agent_core/provider_credentials.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
 import '../local_models/local_model_catalog.dart';
@@ -1011,10 +1012,15 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         ),
       _caption(
         _view.securityText ??
-            t(
-              'Key 只存在这台手机，所有空间共用。',
-              'Keys stay on this phone, shared by every Space.',
-            ),
+            (ProviderCredentials.sharedByDefault
+                ? t(
+                    'Key 只存在这台手机，所有空间共用（开发版）。',
+                    'Keys stay on this phone, shared by every Space (development build).',
+                  )
+                : t(
+                    'Key 只存在这台手机，只用于当前空间。',
+                    'Keys stay on this phone, for this Space only.',
+                  )),
       ),
     ];
   }
