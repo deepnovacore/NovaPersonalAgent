@@ -58,7 +58,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('还没有可用的模型哦！'), findsOneWidget);
+    expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
     await tester.tap(find.text('配置密钥'));
     expect(selected, 1);
     await tester.tap(find.text('用本地模型'));

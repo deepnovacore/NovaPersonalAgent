@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -301,12 +302,15 @@ class _MeetAssistantState extends State<MeetAssistant>
           );
         },
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 320),
-          switchInCurve: Curves.easeOutBack,
+          duration: NovaMotion.base,
+          switchInCurve: NovaMotion.enter,
           transitionBuilder: (child, animation) => FadeTransition(
             opacity: animation,
             child: ScaleTransition(
-              scale: Tween(begin: .86, end: 1.0).animate(animation),
+              scale: Tween(
+                begin: NovaMotion.of(context).settleScale,
+                end: 1.0,
+              ).animate(animation),
               child: child,
             ),
           ),
@@ -435,9 +439,13 @@ class _MeetAssistantState extends State<MeetAssistant>
           child: Column(
             children: [
               AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-                transform: Matrix4.translationValues(0, on ? -3 : 0, 0),
+                duration: NovaMotion.quick,
+                curve: NovaMotion.enter,
+                transform: Matrix4.translationValues(
+                  0,
+                  on && !NovaMotion.of(context).reduced ? -3 : 0,
+                  0,
+                ),
                 padding: const EdgeInsets.all(2.5),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -498,7 +506,7 @@ class _MeetAssistantState extends State<MeetAssistant>
         _title(),
         const SizedBox(height: 6),
         AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
+          duration: NovaMotion.quick,
           child: Text(
             _line(selected.id, widget.language),
             key: ValueKey('meet.line.${selected.id}'),

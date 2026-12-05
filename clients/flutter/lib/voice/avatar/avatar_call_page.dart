@@ -1,5 +1,6 @@
 // Full-screen avatar call. Reads everything from [AvatarCallState]; never
 // touches sockets or providers.
+import '../../ui/motion.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -280,7 +281,7 @@ class _FigureState extends State<_Figure> {
         height: height ?? side,
         child: AnimatedOpacity(
           key: const ValueKey('avatar-video-fade'),
-          duration: const Duration(milliseconds: 300),
+          duration: NovaMotion.base,
           opacity: widget.showFrames && _speaking ? 1 : 0,
           child: frame == null
               ? null
@@ -695,7 +696,7 @@ class _Captions extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: AnimatedOpacity(
-                            duration: const Duration(milliseconds: 300),
+                            duration: NovaMotion.base,
                             opacity: i == shown.length - 1 ? 1 : .55,
                             child: _Bubble(turn: shown[i]),
                           ),

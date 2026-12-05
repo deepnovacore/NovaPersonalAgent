@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -149,7 +150,7 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
             body
           else
             AnimatedSize(
-              duration: const Duration(milliseconds: 200),
+              duration: NovaMotion.quick,
               alignment: Alignment.topLeft,
               child: body,
             ),

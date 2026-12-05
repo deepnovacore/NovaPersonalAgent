@@ -3,6 +3,7 @@
 // PhoneSetupScreen.kt (numbered steps, auto-tick plus manual next, revisitable
 // rows, per-step failure card, always-available "not now") driven by the
 // nova/phone/v1 status; no Mika code or assets are copied.
+import 'motion.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -522,7 +523,9 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         : isCurrent
         ? Nova.accent
         : Nova.tertiary;
-    return Container(
+    return AnimatedContainer(
+      duration: NovaMotion.quick,
+      curve: NovaMotion.standard,
       width: 28,
       height: 28,
       alignment: Alignment.center,
@@ -531,24 +534,33 @@ class _PhoneSetupWizardState extends State<PhoneSetupWizard>
         color: done || failed ? color : Colors.transparent,
         border: Border.all(color: color, width: 1.5),
       ),
-      child: failed
-          ? Text(
-              '!',
-              style: TextStyle(
+      child: NovaSwitcher.icon(
+        child: failed
+            ? Text(
+                '!',
+                key: const ValueKey(-1),
+                style: TextStyle(
+                  color: Nova.onAccent,
+                  fontWeight: FontWeight.w700,
+                ),
+              )
+            : done
+            ? Icon(
+                LucideIcons.check,
+                key: const ValueKey(1),
+                size: 16,
                 color: Nova.onAccent,
-                fontWeight: FontWeight.w700,
+              )
+            : Text(
+                '${index + 1}',
+                key: const ValueKey(0),
+                style: TextStyle(
+                  color: color,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            )
-          : done
-          ? Icon(LucideIcons.check, size: 16, color: Nova.onAccent)
-          : Text(
-              '${index + 1}',
-              style: TextStyle(
-                color: color,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+      ),
     );
   }
 

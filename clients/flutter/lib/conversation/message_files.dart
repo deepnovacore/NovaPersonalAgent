@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -314,11 +315,18 @@ class _SharedQuoteState extends State<SharedQuote> {
               style: TextStyle(color: Nova.secondary, fontSize: 12),
             ),
             const SizedBox(height: 2),
-            Text(
-              widget.text,
-              maxLines: _open ? null : 4,
-              overflow: _open ? null : TextOverflow.ellipsis,
-              style: TextStyle(color: Nova.text, fontSize: 14, height: 1.45),
+            AnimatedSize(
+              duration: NovaMotion.of(context).reduced
+                  ? Duration.zero
+                  : NovaMotion.base,
+              curve: NovaMotion.enter,
+              alignment: Alignment.topLeft,
+              child: Text(
+                widget.text,
+                maxLines: _open ? null : 4,
+                overflow: _open ? null : TextOverflow.ellipsis,
+                style: TextStyle(color: Nova.text, fontSize: 14, height: 1.45),
+              ),
             ),
           ],
         ),

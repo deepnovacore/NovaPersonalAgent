@@ -2,6 +2,7 @@
 // Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by Nova:
 // reimplemented in Flutter on Nova tool messages (ChatViewModel.rows, StepLine,
 // DoneLine; no Mika code or assets are copied).
+import 'motion.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -423,7 +424,7 @@ class _ToolTimelineState extends State<ToolTimeline> {
           body
         else
           AnimatedSize(
-            duration: const Duration(milliseconds: 200),
+            duration: NovaMotion.quick,
             alignment: Alignment.topLeft,
             child: body,
           ),

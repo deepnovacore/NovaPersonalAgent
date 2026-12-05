@@ -1,3 +1,4 @@
+import '../motion.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -122,6 +123,7 @@ class _PhotoBubblesState extends State<PhotoBubbles> {
           widget.bubbles.take(PhotoBubbles.shown).toList(),
           size,
         );
+        final reduced = NovaMotion.of(context).reduced;
         return SizedBox(
           height: widget.height,
           child: Stack(
@@ -129,16 +131,16 @@ class _PhotoBubblesState extends State<PhotoBubbles> {
               for (final (rank, bubble) in placed.indexed)
                 AnimatedPositioned(
                   key: ValueKey('photo-bubble-${bubble.name}'),
-                  duration: const Duration(milliseconds: 420),
-                  curve: Curves.easeOutCubic,
+                  duration: reduced ? Duration.zero : NovaMotion.page,
+                  curve: NovaMotion.enter,
                   left: bubble.center.dx - bubble.radius,
                   top: bubble.center.dy - bubble.radius,
                   width: bubble.radius * 2,
                   height: bubble.radius * 2,
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: 1),
-                    duration: const Duration(milliseconds: 360),
-                    curve: Curves.easeOutBack,
+                    tween: Tween(begin: reduced ? 1 : 0.6, end: 1),
+                    duration: reduced ? Duration.zero : NovaMotion.page,
+                    curve: NovaMotion.enter,
                     builder: (context, value, child) =>
                         Transform.scale(scale: value, child: child),
                     child: _bubble(

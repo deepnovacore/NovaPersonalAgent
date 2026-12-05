@@ -2,6 +2,7 @@
 // Copyright 2026 wangzan101. Modified by Nova: Flutter reimplementation of
 // PhoneOpsScreen (SettingsSubPages.kt) and SelfCheckScreen.kt on the
 // nova/phone/v1 status; no Mika code or assets are copied.
+import 'motion.dart';
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -214,11 +215,18 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
                 ),
               ),
             )
-          : status == null
-          ? _loading()
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(0, 8, 0, 28),
-              children: _content(status),
+          : NovaSwitcher(
+              style: NovaSwitch.fade,
+              child: status == null
+                  ? KeyedSubtree(
+                      key: const ValueKey(#loading),
+                      child: _loading(),
+                    )
+                  : ListView(
+                      key: const ValueKey(#content),
+                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 28),
+                      children: _content(status),
+                    ),
             ),
     );
   }

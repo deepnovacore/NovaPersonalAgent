@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -461,9 +462,18 @@ class _LoginCard extends StatelessWidget {
         ? (t('已登录', 'Signed in'), Nova.secondary)
         : (service.tagline(language), Nova.secondary);
     final Widget trailing = signingIn
-        ? CupertinoActivityIndicator(radius: 10, color: Nova.voice)
+        ? CupertinoActivityIndicator(
+            key: const ValueKey(#signingIn),
+            radius: 10,
+            color: Nova.voice,
+          )
         : inUse
-        ? Icon(LucideIcons.check, size: 20, color: Nova.ok)
+        ? Icon(
+            LucideIcons.check,
+            key: const ValueKey(#inUse),
+            size: 20,
+            color: Nova.ok,
+          )
         : phase == LoginPhase.signedIn
         ? _pill(
             t('使用', 'Use'),
@@ -539,7 +549,12 @@ class _LoginCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            trailing,
+            NovaSwitcher(
+              duration: NovaMotion.quick,
+              alignment: Alignment.centerRight,
+              sized: true,
+              child: trailing,
+            ),
           ],
         ),
       ),
