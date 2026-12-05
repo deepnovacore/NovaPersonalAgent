@@ -171,3 +171,17 @@ test('an op too large for one record is refused; a queued op survives a restart'
   await again.sync(hub.as('a'))
   assert.deepEqual(after.claim(scheduleKey('briefing', '2026-12-03T08:00:00.000Z')), {winner: 'a', standing: 'won'})
 })
+
+test('own claims a restored snapshot already holds settle: won if held here, else lost; a claim sent again still waits', () => {
+  const model = new WorkModel('mac')
+  const lost = {type: 'task.claim', task: 'gone'}, again = {type: 'schedule.claim', schedule: 's', slot: '2026-12-04T08:00:00.000Z'}
+  assert.ok(model.write(lost))
+  assert.ok(model.write(again))
+  assert.equal(model.claim(taskKey('gone')).standing, 'pending')
+  // Both were covered by a snapshot, and the schedule claim is queued once more.
+  void model.changes()
+  assert.ok(model.write(again))
+  model.settled([{...lost, n: 1}, {...again, n: 2}])
+  assert.equal(model.claim(taskKey('gone')).standing, 'lost')
+  assert.equal(model.claim(scheduleKey('s', '2026-12-04T08:00:00.000Z')).standing, 'pending')
+})

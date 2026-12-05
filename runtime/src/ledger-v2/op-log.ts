@@ -26,6 +26,8 @@ export interface LogModel {
   /** Whether a confirmed own op removed content that must leave the hub (14 §6). */
   erases(op: Obj): boolean
   valid(op: Obj): boolean
+  /** Own ops a restored snapshot already holds: confirmed, but never read back one by one. */
+  settled?(ops: Obj[]): void
 }
 
 export interface OpLogOptions {
@@ -350,6 +352,7 @@ export class OpLog {
     const applied = {...(value.applied as Record<string, number>)}
     await this.model.restore(value.state as Obj)
     const mine = applied[this.#identity.device] ?? 0
+    this.model.settled?.([...this.f.pending, ...this.f.outbox.flatMap(r => r.ops)].filter(op => (op.n as number) <= mine))
     this.f.pending = this.f.pending.filter(op => op.n > mine)
     this.f.outbox = this.f.outbox.filter(r => !r.ops.every(op => op.n <= mine))
     this.f.applied = applied

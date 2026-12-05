@@ -317,4 +317,29 @@ void main() {
       expect((c.winner, c.standing), ('a', ClaimStanding.won));
     },
   );
+
+  test('own claims a restored snapshot already holds settle: won if held '
+      'here, else lost; a claim sent again still waits', () async {
+    final model = WorkModel('mac');
+    final lost = {'type': 'task.claim', 'task': 'gone'};
+    final again = {
+      'type': 'schedule.claim',
+      'schedule': 's',
+      'slot': '2026-12-04T08:00:00.000Z',
+    };
+    expect(model.write(lost), isTrue);
+    expect(model.write(again), isTrue);
+    expect(model.claim(taskKey('gone')).standing, ClaimStanding.pending);
+    await model.changes();
+    expect(model.write(again), isTrue);
+    model.settled([
+      {...lost, 'n': 1},
+      {...again, 'n': 2},
+    ]);
+    expect(model.claim(taskKey('gone')).standing, ClaimStanding.lost);
+    expect(
+      model.claim(scheduleKey('s', '2026-12-04T08:00:00.000Z')).standing,
+      ClaimStanding.pending,
+    );
+  });
 }

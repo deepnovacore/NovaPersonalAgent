@@ -39,6 +39,12 @@ abstract interface class LogModel {
   bool valid(Json op);
 }
 
+/// A model told of own ops a restored snapshot already holds: confirmed, but
+/// never read back one by one.
+abstract interface class SettlesOwnOps {
+  void settled(List<Json> ops);
+}
+
 class OpLogOptions {
   const OpLogOptions({
     required this.identity,
@@ -547,6 +553,15 @@ class OpLog {
     await model.restore(Map<String, dynamic>.from(value['state'] as Map));
     // Own ops the snapshot already holds are confirmed.
     final mine = (applied[_identity.device] as int?) ?? 0;
+    if (model case final SettlesOwnOps m) {
+      m.settled([
+        for (final op in [
+          ..._pending,
+          for (final r in _outbox) ...((r as Map)['ops'] as List),
+        ])
+          if (((op as Map)['n'] as int) <= mine) Map<String, dynamic>.from(op),
+      ]);
+    }
     _pending.removeWhere((op) => ((op as Map)['n'] as int) <= mine);
     _outbox.removeWhere(
       (r) => ((r as Map)['ops'] as List).every(

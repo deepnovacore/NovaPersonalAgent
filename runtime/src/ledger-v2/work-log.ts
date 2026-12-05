@@ -186,6 +186,20 @@ export class WorkModel implements LogModel {
     if (changed) this.#notify()
   }
 
+  /** A claim the snapshot already holds: it won only if this device holds the key there (no read-back will come). */
+  settled(ops: Obj[]): void {
+    const again = new Set(this.#state.unsent.map(op => workKey(op)))
+    let changed = false
+    for (const op of ops) {
+      const key = workKey(op)
+      if (key === null || !CLAIMS.has(op.type as string) || this.#state.claims[key] !== 'pending' || again.has(key)) continue
+      const item = this.#state.items[key]
+      this.#state.claims[key] = (item?.claimer ?? item?.answeredBy) === this.device ? 'won' : 'lost'
+      changed = true
+    }
+    if (changed) this.#notify()
+  }
+
   snapshot(): Obj { return {items: structuredClone(this.#state.items), finished: this.#state.finished} }
 
   async restore(snapshot: Obj): Promise<void> {

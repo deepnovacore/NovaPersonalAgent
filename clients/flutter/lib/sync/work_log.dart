@@ -134,7 +134,7 @@ const _claims = {
 /// This device's standing on a key it claimed (16 §3).
 enum ClaimStanding { pending, won, lost }
 
-class WorkModel implements LogModel {
+class WorkModel implements LogModel, SettlesOwnOps {
   WorkModel(this.device, {Json? state, this.budget = 47616}) {
     final saved = state ?? const <String, dynamic>{};
     _items = {
@@ -262,6 +262,29 @@ class WorkModel implements LogModel {
     // are dropped once there are many.
     if (_mine.length > 2 * workKeepFinished) {
       _mine.removeWhere((k, v) => !_items.containsKey(k) && v != 'pending');
+    }
+    if (changed) _notify();
+  }
+
+  /// A claim the snapshot already holds: it won only if this device holds
+  /// the key there (no read-back will come).
+  @override
+  void settled(List<Json> ops) {
+    final again = {for (final op in _unsent) workKey(op)};
+    var changed = false;
+    for (final op in ops) {
+      final key = workKey(op);
+      if (key == null ||
+          !_claims.contains(op['type']) ||
+          _mine[key] != 'pending' ||
+          again.contains(key)) {
+        continue;
+      }
+      final item = _items[key];
+      _mine[key] = (item?['claimer'] ?? item?['answeredBy']) == device
+          ? 'won'
+          : 'lost';
+      changed = true;
     }
     if (changed) _notify();
   }
