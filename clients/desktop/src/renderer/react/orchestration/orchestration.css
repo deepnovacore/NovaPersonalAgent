@@ -13,7 +13,7 @@
 .orch-tag[data-tone=progress],.orch-tag[data-tone=accent]{background:var(--accent-wash);color:var(--accent)}
 .orch-tag[data-tone=observe]{background:color-mix(in srgb,#b7791f 14%,transparent);color:#8a5a00}
 @media(prefers-color-scheme:dark){.orch-tag[data-tone=observe]{color:#f0c36b}}
-.orch-card{display:grid;gap:10px;padding:var(--space-5);background:var(--timeline-card,var(--surface-raised));border:1px solid var(--line);border-radius:var(--radius-xl);overflow-wrap:anywhere;transition:border-color .15s}
+.orch-card{display:grid;gap:10px;padding:var(--space-5);background:var(--timeline-card,var(--surface-raised));border:1px solid var(--line);border-radius:var(--radius-xl);overflow-wrap:anywhere;transition:border-color var(--dur-press)}
 .orch-card:hover{border-color:var(--line-strong)}
 .orch-card:not([data-source=feishu])[data-disposition=would_auto_run]{border-left:3px solid #b7791f}
 .orch-card[data-disposition=running]{border-left:3px solid var(--accent)}

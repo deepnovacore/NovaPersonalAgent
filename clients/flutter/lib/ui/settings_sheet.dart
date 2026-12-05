@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -109,9 +110,10 @@ class SettingsGroup extends StatelessWidget {
           subtitle: subtitles[row.$1] == null ? null : Text(subtitles[row.$1]!),
           trailing: selected == null
               ? const CupertinoListTileChevron()
-              : selected == row.$1
-              ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-              : null,
+              : NovaCheck(
+                  on: selected == row.$1,
+                  icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
+                ),
           onTap: disabled.contains(row.$1)
               ? null
               : () => onSelected != null

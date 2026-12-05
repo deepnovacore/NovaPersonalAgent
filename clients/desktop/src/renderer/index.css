@@ -229,7 +229,7 @@ body[data-opaque="1"] {
   border-radius: 50%;
   pointer-events: none;
   /* Matches #orb's spring so the drawing and its box shrink as one. */
-  transition: transform 320ms cubic-bezier(.34, 1.42, .64, 1);
+  transition: transform var(--dur-page) cubic-bezier(.34, 1.42, .64, 1);
 }
 
 .capture-indicator {
@@ -259,7 +259,7 @@ body[data-opaque="1"] {
   transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--dur-press) var(--ease-standard);
 }
 
 #orb:focus-visible { outline: var(--focus-ring-width) solid #a6d6ff; outline-offset: var(--focus-ring-offset); }
@@ -431,8 +431,8 @@ body:hover #orb-rail,
    neutralizes it through the blanket transition:none below, which is why the
    spring lives in a transition rather than in keyframes. */
 #orb {
-  transition: width 320ms cubic-bezier(.34, 1.42, .64, 1),
-              height 320ms cubic-bezier(.34, 1.42, .64, 1);
+  transition: width var(--dur-page) cubic-bezier(.34, 1.42, .64, 1),
+              height var(--dur-page) cubic-bezier(.34, 1.42, .64, 1);
 }
 /* #shell already centres its tracks vertically (align-content) but not
    horizontally, and once the window is narrower than the orb's 98px column
@@ -676,7 +676,9 @@ body:hover #orb-rail,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  /* Loops stop; fades stay (the motion tokens already flatten slides). The orb's size change is motion, so it snaps. */
+  *, *::before, *::after { animation: none !important; }
+  #orb, .orb-canvas { transition: none !important; }
 }
 
 /* High contrast trades the nebula for a plain two-tone disc: no glow, no
@@ -812,7 +814,7 @@ body:hover #last-result, #last-result:focus-visible { opacity: 1; pointer-events
   border:2px solid var(--companion-ring);box-shadow:inset 0 0 18px var(--companion-glow);
   opacity:var(--companion-aura-opacity);
   animation:var(--companion-aura-animation) var(--companion-aura-duration) ease-in-out infinite;
-  transition:opacity .35s ease,border-color .35s ease,box-shadow .35s ease;
+  transition:opacity var(--dur-page) var(--ease-standard),border-color var(--dur-page) var(--ease-standard),box-shadow var(--dur-page) var(--ease-standard);
 }
 @keyframes companion-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
 @keyframes companion-listen{0%,100%{transform:scale(1)}50%{transform:scale(1.02)}}

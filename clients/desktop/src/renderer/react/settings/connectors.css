@@ -65,7 +65,7 @@
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
-  transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease, transform .14s ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard), box-shadow var(--dur-press) var(--ease-standard), transform var(--dur-press) var(--ease-standard);
 }
 #connectors-home .connector-card:hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
@@ -128,7 +128,7 @@
 }
 #connectors-home .connector-card-chevron {
   color: var(--ink-faint);
-  transition: transform .14s ease, color .14s ease;
+  transition: transform var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard);
 }
 #connectors-home .connector-card:hover .connector-card-chevron {
   color: var(--accent);

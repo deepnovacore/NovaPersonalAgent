@@ -53,7 +53,7 @@
 .orch-backend-choice [role=radio]{width:100%;padding-right:38px}
 .orch-backend-choice .orch-backend-info{position:absolute;right:6px;top:8px}
 .orch-backend-info:focus-visible{outline:var(--focus-ring-width) solid var(--accent);outline-offset:var(--focus-ring-offset)}
-.orch-worker{display:flex;gap:var(--space-3);align-items:center;justify-content:space-between;width:100%;text-align:left;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-raised);color:var(--ink);cursor:pointer;transition:border-color .15s,transform .15s}
+.orch-worker{display:flex;gap:var(--space-3);align-items:center;justify-content:space-between;width:100%;text-align:left;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-raised);color:var(--ink);cursor:pointer;transition:border-color var(--dur-press),transform var(--dur-press)}
 .orch-worker:hover{border-color:var(--line-strong)}
 .orch-worker:active{transform:scale(.995)}
 .orch-worker[data-state=waiting]{border-left:3px solid #d9822b}

@@ -96,7 +96,14 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
       // Stopped or timed out while the page was open.
       final route = _takeover!;
       _takeover = null;
-      if (route.isActive) navigator.removeRoute(route);
+      // Slide it away as a person closing it would, not a cut; under
+      // Reduce Motion it simply goes.
+      if (route.isCurrent &&
+          !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+        navigator.pop();
+      } else if (route.isActive) {
+        navigator.removeRoute(route);
+      }
     }
   }
 

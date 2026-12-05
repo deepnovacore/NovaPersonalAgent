@@ -50,7 +50,7 @@ select,
   line-height: 1.4;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard);
 }
 
 @media (hover: hover) {

@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/material.dart';
 import 'appear_once.dart';
 import 'components.dart';
@@ -1167,8 +1168,8 @@ class TimelineCardFace extends StatelessWidget {
     return AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 260),
-      curve: Curves.easeOut,
+          : NovaMotion.base,
+      curve: NovaMotion.enter,
       decoration: novaSurface(
         context,
         level: level,
