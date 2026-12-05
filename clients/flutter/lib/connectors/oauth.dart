@@ -219,19 +219,29 @@ class McpOAuth {
       // A `closed` event can fail this before anything awaits it (the
       // browser failed to open); that error must not escape unhandled.
       returned.future.ignore();
+      var handled = false;
       listener.listen((incoming) async {
         final uri = incoming.uri;
         if (incoming.method == 'GET' &&
             uri.path == path &&
             (uri.queryParameters['state'] == state ||
                 uri.queryParameters.containsKey('error')) &&
-            !returned.isCompleted) {
-          returned.complete(uri);
-          incoming.response.headers.contentType = ContentType.html;
-          incoming.response.write(oauthReturnPage(android: !Platform.isIOS));
-        } else {
-          incoming.response.statusCode = 404;
+            !handled) {
+          // The page must reach the browser before signIn hears the answer:
+          // a decline ends signIn at once and its force-close would cut an
+          // unsent page, leaving the Custom Tab on a connection error.
+          handled = true;
+          incoming.response
+            ..persistentConnection = false
+            ..headers.contentType = ContentType.html
+            ..write(oauthReturnPage(android: Platform.isAndroid));
+          try {
+            await incoming.response.close();
+          } catch (_) {}
+          if (!returned.isCompleted) returned.complete(uri);
+          return;
         }
+        incoming.response.statusCode = 404;
         await incoming.response.close();
       });
       // Before the browser opens, so a `closed` sent at once is not lost.

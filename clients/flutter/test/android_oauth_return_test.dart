@@ -7,7 +7,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/browser_return.dart';
 import 'package:nova_mobile/connectors/account_connector.dart';
+import 'package:nova_mobile/connectors/notion/notion_connector.dart';
 import 'package:nova_mobile/connectors/oauth.dart';
+import 'package:nova_mobile/personal/local_life.dart';
 
 void _awayAndBack() {
   for (final state in const [
@@ -20,6 +22,63 @@ void _awayAndBack() {
   ]) {
     TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(state);
   }
+}
+
+ConnectorHttp _discovery() => (method, uri, {headers = const {}, json, form}) async {
+  if (uri.path.startsWith('/.well-known/oauth-protected-resource')) {
+    return (
+      status: 200,
+      body: {
+        'resource': 'https://mcp.notion.com',
+        'authorization_servers': ['https://mcp.notion.com'],
+      },
+      headers: null,
+    );
+  }
+  if (uri.path == '/register') {
+    return (status: 201, body: {'client_id': 'client'}, headers: null);
+  }
+  return (
+    status: 200,
+    body: {
+      'authorization_endpoint': 'https://mcp.notion.com/authorize',
+      'token_endpoint': 'https://mcp.notion.com/token',
+      'registration_endpoint': 'https://mcp.notion.com/register',
+      'code_challenge_methods_supported': ['S256'],
+    },
+    headers: null,
+  );
+};
+
+/// A raw GET over a socket (the test binding stubs HttpClient), read until
+/// the server closes the connection.
+Future<String> _rawGet(Uri uri) async {
+  final socket = await Socket.connect(uri.host, uri.port);
+  socket.write(
+    'GET ${uri.path}?${uri.query} HTTP/1.1\r\nHost: ${uri.host}\r\n\r\n',
+  );
+  final bytes = await socket.fold<List<int>>([], (all, b) => all..addAll(b));
+  socket.destroy();
+  return String.fromCharCodes(bytes);
+}
+
+class _BlockedOAuth extends McpOAuth {
+  _BlockedOAuth() : super(endpoint: notionMcpEndpoint, clientName: 'test');
+  final calls = <Completer<OAuthTokens>>[];
+  @override
+  Future<OAuthTokens> signIn() {
+    final c = Completer<OAuthTokens>();
+    calls.add(c);
+    return c.future;
+  }
+}
+
+class _MemoryPersistence implements LifePersistence {
+  String? value;
+  @override
+  Future<String?> read() async => value;
+  @override
+  Future<void> write(String v) async => value = v;
 }
 
 void main() {
@@ -98,6 +157,52 @@ void main() {
       expect(connectorErrorCode(const SocketException('x')), 'network');
       expect(connectorErrorCode(const HandshakeException('x')), 'tls');
       expect(connectorErrorCode(StateError('x')), 'unknown');
+    });
+  });
+
+  group('answering the redirect', () {
+    test('a declined sign-in still delivers the whole return page', () async {
+      final opened = Completer<Uri>();
+      final oauth = McpOAuth(
+        endpoint: Uri.parse('https://mcp.notion.com/mcp'),
+        clientName: 'test',
+        checkNativeAllowlist: false,
+        http: _discovery(),
+        openBrowser: (uri) async {
+          opened.complete(uri);
+          return true;
+        },
+        closeBrowser: () async {},
+      );
+      final pending = oauth.signIn();
+      pending.ignore();
+      final authorize = await opened.future;
+      final redirect = Uri.parse(authorize.queryParameters['redirect_uri']!);
+      final page = await _rawGet(
+        redirect.replace(queryParameters: {'error': 'access_denied'}),
+      );
+      expect(page, contains(oauthReturnPage(android: Platform.isAndroid)));
+      expect(page, endsWith('0\r\n\r\n'));
+      await expectLater(
+        pending,
+        throwsA(isA<ConnectorFailure>().having((e) => e.code, 'c', 'declined')),
+      );
+    });
+  });
+
+  group('Notion sign-in', () {
+    test('an older attempt failing leaves the newer one connecting', () async {
+      final oauth = _BlockedOAuth();
+      final notion = NotionConnector(
+        oauth: oauth,
+        persistence: _MemoryPersistence(),
+      );
+      final first = notion.signIn();
+      final second = notion.signIn();
+      second.ignore();
+      oauth.calls.first.completeError(const ConnectorFailure('cancelled'));
+      expect(await first, isFalse);
+      expect(notion.state, AccountState.connecting);
     });
   });
 }
