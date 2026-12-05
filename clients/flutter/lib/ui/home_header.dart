@@ -585,6 +585,9 @@ class HeaderKey extends StatelessWidget {
     final glass = novaGlassAvailable;
     final key44 = InkWell(
       onTap: onPressed,
+      // Glass answers a press by swelling, not with a Material ripple.
+      splashFactory: glass ? NoSplash.splashFactory : null,
+      highlightColor: glass ? Colors.transparent : null,
       child: SizedBox.square(
         dimension: 44,
         child: ExcludeSemantics(
@@ -610,14 +613,18 @@ class HeaderKey extends StatelessWidget {
         enabled: enabled,
         label: tooltip,
         child: glass
-            ? NovaGlass(
-                fallback: const BoxDecoration(),
-                tint: filled ? tint : null,
-                child: Material(
-                  type: MaterialType.transparency,
-                  shape: const CircleBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: key44,
+            ? NovaPressScale(
+                enabled: enabled,
+                highlight: const CircleBorder(),
+                child: NovaGlass(
+                  fallback: const BoxDecoration(),
+                  tint: filled ? tint : null,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: key44,
+                  ),
                 ),
               )
             : Material(

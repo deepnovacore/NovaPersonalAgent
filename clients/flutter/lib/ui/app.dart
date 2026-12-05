@@ -89,6 +89,7 @@ import 'my_overview.dart';
 import 'profile/profile_page.dart';
 import 'profile/profile_view.dart';
 import 'goals_page.dart';
+import 'glass.dart';
 import 'home_tab_bar.dart';
 import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
@@ -4367,6 +4368,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           ),
                         ],
                       ),
+                      // iOS 26: pages scroll on under the glass tab bar, so
+                      // they soften into the ground where they meet it. The
+                      // chat (and an open task chat) end at their composer.
+                      if (novaGlassAvailable &&
+                          _tab != HomeTab.chat &&
+                          !(_tab == HomeTab.tasks && _taskOpen))
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height:
+                              homeTabBarExtent(
+                                MediaQuery.paddingOf(context).bottom,
+                              ) +
+                              28,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              key: const ValueKey('home.edge'),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Nova.groundWarm.withValues(alpha: 0),
+                                    Nova.groundWarm.withValues(alpha: .7),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (phoneRun != null && !chatShown)
                         Positioned.fill(
                           child: VirtualScreenPip(

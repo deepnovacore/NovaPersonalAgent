@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
 
@@ -1158,13 +1159,79 @@ class ComposerSendKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Only fades: the key is tappable from the frame it appears.
-    return NovaSwitcher(
-      duration: NovaMotion.quick,
-      style: NovaSwitch.fade,
+    final motion = NovaMotion.of(context);
+    // On glass the key buds out of the pill's right end and draws back into
+    // it; elsewhere, and under Reduce Motion, it only fades. Either way it is
+    // tappable from the frame it appears.
+    if (!novaGlassAvailable || motion.reduced) {
+      return NovaSwitcher(
+        duration: NovaMotion.quick,
+        style: NovaSwitch.fade,
+        child: visible
+            ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
+            : const SizedBox.shrink(key: ValueKey('send.hidden')),
+      );
+    }
+    final grow = springDuration(NovaMotion.glass);
+    return AnimatedSwitcher(
+      duration: grow,
+      reverseDuration: NovaMotion.exit(NovaMotion.base),
+      switchInCurve: NovaSpringCurve(NovaMotion.glass),
+      switchOutCurve: NovaMotion.leave,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.centerRight,
+        clipBehavior: Clip.none,
+        children: [...previous, ?current],
+      ),
+      transitionBuilder: (child, animation) => FadeTransition(
+        // The spring overshoots one; the fade only needs its first part.
+        opacity: animation.drive(
+          Animatable<double>.fromCallback((v) => (v / .4).clamp(0.0, 1.0)),
+        ),
+        child: ScaleTransition(
+          scale: Tween(begin: .2, end: 1.0).animate(animation),
+          alignment: Alignment.centerRight,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(.35, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+      ),
       child: visible
           ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
           : const SizedBox.shrink(key: ValueKey('send.hidden')),
+    );
+  }
+}
+
+/// The send key's own material: on iOS 26 a drop of Nova-blue glass under a
+/// clear [IconButton]; elsewhere the button keeps its solid fill.
+class ComposerSendGlass extends StatelessWidget {
+  const ComposerSendGlass({super.key, required this.child});
+  final IconButton child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!novaGlassAvailable) return child;
+    final button = child;
+    return NovaGlass(
+      fallback: const BoxDecoration(),
+      tint: Nova.accent,
+      child: IconButton(
+        key: button.key,
+        tooltip: button.tooltip,
+        onPressed: button.onPressed,
+        icon: button.icon,
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Nova.onAccent,
+          disabledBackgroundColor: Colors.transparent,
+          disabledForegroundColor: Nova.onAccent.withValues(alpha: .5),
+        ),
+      ),
     );
   }
 }

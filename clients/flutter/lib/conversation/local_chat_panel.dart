@@ -2784,6 +2784,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   bool get _floatingHeader => widget.headerCollapsed != null;
 
+  /// How tall the list's fade into the composer is.
+  static const _bottomMelt = 16.0;
+
   Widget _floatOver(Widget? floating, Widget child) {
     final over = floating == null
         ? child
@@ -2811,6 +2814,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             final height = rect.height <= 0 ? 1.0 : rect.height;
             final from = (start / height).clamp(0.0, 1.0);
             final to = ((start + 40) / height).clamp(from, 1.0);
+            // And melt into the composer at the bottom rather than stop at a
+            // hard line; the list's own bottom padding keeps the newest
+            // message clear of it at rest.
+            final melt = (1 - _bottomMelt / height).clamp(to, 1.0);
             return LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
@@ -2818,8 +2825,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 Color(0x00000000),
                 Color(0x00000000),
                 Color(0xFF000000),
+                Color(0xFF000000),
+                Color(0x00000000),
               ],
-              stops: [0, from, to],
+              stops: [0, from, to, melt, 1],
             ).createShader(rect);
           },
           child: over,
@@ -3267,7 +3276,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                       ? MediaQuery.paddingOf(context).top
                                       : 0),
                               24,
-                              10 + (widget.bottomReserve?.value ?? 0),
+                              10 +
+                                  (_floatingHeader ? _bottomMelt : 0) +
+                                  (widget.bottomReserve?.value ?? 0),
                             ),
                             children: [
                               ...messageWidgets.reversed,
@@ -3575,155 +3586,175 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     child: NovaGlass(
                       fallback: novaFloating(context, radius: 28),
                       radius: 28,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          attach != null ? 6 : 18,
-                          6,
-                          6,
-                          6,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            ?attach,
-                            Expanded(
-                              child: voiceInput && _mode.pad
-                                  ? DictationPad(
-                                      dictation: dictation!,
-                                      mode: _mode,
-                                      language: widget.language,
-                                      enabled:
-                                          widget.active &&
-                                          !widget.voiceBusy &&
-                                          !host.busy,
-                                      hasDraft: input.text.isNotEmpty,
-                                      onBegin: _beginDictation,
-                                    )
-                                  : ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxHeight: compact
-                                            ? (constraints.maxHeight * .45)
-                                                  .clamp(36, 90)
-                                                  .toDouble()
-                                            : 150,
-                                      ),
-                                      child: TextField(
-                                        controller: input,
-                                        focusNode: _inputFocus,
-                                        enabled: dictation?.busy != true,
-                                        onTapOutside: (_) => FocusManager
-                                            .instance
-                                            .primaryFocus
-                                            ?.unfocus(),
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        textCapitalization:
-                                            TextCapitalization.sentences,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          height: 1.4,
-                                        ),
-                                        decoration: InputDecoration(
-                                          hintMaxLines: 1,
-                                          hintText: t(
-                                            '想聊点什么？',
-                                            'What’s on your mind?',
-                                          ),
-                                          filled: false,
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                vertical: 13,
-                                              ),
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                            if (voiceInput)
-                              // Typed text owns the row: the voice key steps
-                              // aside so only send remains.
-                              ValueListenableBuilder<TextEditingValue>(
-                                valueListenable: input,
-                                builder: (context, value, _) =>
-                                    DictationCollapse(
-                                      collapsed:
-                                          value.text.trim().isNotEmpty &&
-                                          !_mode.pad &&
-                                          !dictation!.busy,
-                                      child: DictationToggle(
+                      // Recording turns the whole pill the pad's colour.
+                      tint: voiceInput
+                          ? DictationPad.glassTint(dictation!, _mode)
+                          : null,
+                      // Never a zero duration: AnimatedSize would finish
+                      // inside its own layout and re-dirty itself.
+                      child: AnimatedSize(
+                        duration: NovaMotion.of(context).reduced
+                            ? NovaMotion.press
+                            : springDuration(NovaMotion.release),
+                        curve: NovaMotion.of(context).reduced
+                            ? NovaMotion.standard
+                            : NovaSpringCurve(NovaMotion.release),
+                        alignment: Alignment.bottomCenter,
+                        // The send key buds a little past its slot.
+                        clipBehavior: Clip.none,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            attach != null ? 6 : 18,
+                            6,
+                            6,
+                            6,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              ?attach,
+                              Expanded(
+                                child: voiceInput && _mode.pad
+                                    ? DictationPad(
                                         dictation: dictation!,
                                         mode: _mode,
                                         language: widget.language,
-                                        focus: _inputFocus,
-                                        enabled: !widget.voiceBusy,
-                                        onChoose: _choose,
-                                      ),
-                                    ),
-                              ),
-                            DictationCollapse(
-                              collapsed: _mode.holding,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ValueListenableBuilder<TextEditingValue>(
-                                    valueListenable: input,
-                                    builder: (context, value, _) {
-                                      final empty =
-                                          value.text.trim().isEmpty &&
-                                          attachments.isEmpty;
-                                      // A running delegated task shares this key: it
-                                      // stops the task while there is nothing to send.
-                                      final stopTask =
-                                          !runningHere &&
-                                          widget.externalTaskBusy &&
-                                          widget.onCancelExternalTask != null &&
-                                          empty;
-                                      final stop = runningHere || stopTask;
-                                      // Live voice starts from the header's
-                                      // call key, so this key only sends or
-                                      // stops.
-                                      return ComposerSendKey(
-                                        visible: stop || !empty,
-                                        child: IconButton.filled(
-                                          tooltip: runningHere
-                                              ? t('停止', 'Stop')
-                                              : stopTask
-                                              ? t('停止任务', 'Stop task')
-                                              : t('发送', 'Send'),
-                                          style: IconButton.styleFrom(
-                                            backgroundColor: Nova.accent,
-                                            foregroundColor: Nova.onAccent,
-                                            disabledBackgroundColor:
-                                                Nova.separator,
-                                            disabledForegroundColor:
-                                                Nova.tertiary,
+                                        enabled:
+                                            widget.active &&
+                                            !widget.voiceBusy &&
+                                            !host.busy,
+                                        hasDraft: input.text.isNotEmpty,
+                                        onBegin: _beginDictation,
+                                      )
+                                    : ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxHeight: compact
+                                              ? (constraints.maxHeight * .45)
+                                                    .clamp(36, 90)
+                                                    .toDouble()
+                                              : 150,
+                                        ),
+                                        child: TextField(
+                                          controller: input,
+                                          focusNode: _inputFocus,
+                                          enabled: dictation?.busy != true,
+                                          onTapOutside: (_) => FocusManager
+                                              .instance
+                                              .primaryFocus
+                                              ?.unfocus(),
+                                          minLines: 1,
+                                          maxLines: 5,
+                                          textCapitalization:
+                                              TextCapitalization.sentences,
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            height: 1.4,
                                           ),
-                                          onPressed: stopTask
-                                              ? widget.onCancelExternalTask
-                                              : dictation?.busy == true ||
-                                                    pickingAttachment ||
-                                                    (!runningHere && empty)
-                                              ? null
-                                              : _send,
-                                          icon: NovaSwitcher.icon(
-                                            child: Icon(
-                                              stop
-                                                  ? LucideIcons.square
-                                                  : LucideIcons.arrowUp,
-                                              key: ValueKey(stop),
-                                              size: 22,
+                                          decoration: InputDecoration(
+                                            hintMaxLines: 1,
+                                            hintText: t(
+                                              '想聊点什么？',
+                                              'What’s on your mind?',
                                             ),
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  vertical: 13,
+                                                ),
                                           ),
                                         ),
-                                      );
-                                    },
-                                  ),
-                                ],
+                                      ),
                               ),
-                            ),
-                          ],
+                              if (voiceInput)
+                                // Typed text owns the row: the voice key steps
+                                // aside so only send remains.
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: input,
+                                  builder: (context, value, _) =>
+                                      DictationCollapse(
+                                        collapsed:
+                                            value.text.trim().isNotEmpty &&
+                                            !_mode.pad &&
+                                            !dictation!.busy,
+                                        child: DictationToggle(
+                                          dictation: dictation!,
+                                          mode: _mode,
+                                          language: widget.language,
+                                          focus: _inputFocus,
+                                          enabled: !widget.voiceBusy,
+                                          onChoose: _choose,
+                                        ),
+                                      ),
+                                ),
+                              DictationCollapse(
+                                collapsed: _mode.holding,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ValueListenableBuilder<TextEditingValue>(
+                                      valueListenable: input,
+                                      builder: (context, value, _) {
+                                        final empty =
+                                            value.text.trim().isEmpty &&
+                                            attachments.isEmpty;
+                                        // A running delegated task shares this key: it
+                                        // stops the task while there is nothing to send.
+                                        final stopTask =
+                                            !runningHere &&
+                                            widget.externalTaskBusy &&
+                                            widget.onCancelExternalTask !=
+                                                null &&
+                                            empty;
+                                        final stop = runningHere || stopTask;
+                                        // Live voice starts from the header's
+                                        // call key, so this key only sends or
+                                        // stops.
+                                        return ComposerSendKey(
+                                          visible: stop || !empty,
+                                          child: ComposerSendGlass(
+                                            child: IconButton.filled(
+                                              tooltip: runningHere
+                                                  ? t('停止', 'Stop')
+                                                  : stopTask
+                                                  ? t('停止任务', 'Stop task')
+                                                  : t('发送', 'Send'),
+                                              style: IconButton.styleFrom(
+                                                backgroundColor: Nova.accent,
+                                                foregroundColor: Nova.onAccent,
+                                                disabledBackgroundColor:
+                                                    Nova.separator,
+                                                disabledForegroundColor:
+                                                    Nova.tertiary,
+                                              ),
+                                              onPressed: stopTask
+                                                  ? widget.onCancelExternalTask
+                                                  : dictation?.busy == true ||
+                                                        pickingAttachment ||
+                                                        (!runningHere && empty)
+                                                  ? null
+                                                  : _send,
+                                              icon: NovaSwitcher.icon(
+                                                child: Icon(
+                                                  stop
+                                                      ? LucideIcons.square
+                                                      : LucideIcons.arrowUp,
+                                                  key: ValueKey(stop),
+                                                  size: 22,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

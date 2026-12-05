@@ -62,6 +62,10 @@ final class NovaGlassSurface: UIView {
   private var selected = 0
   private var accent = UIColor.systemBlue
   private var dark = false
+  /// The spring the droplet moves on, as Flutter's `NovaMotion.glass`
+  /// converted by `springForUIKit`.
+  private var response: CGFloat = 0.36
+  private var bounce: CGFloat = 0.28
   private let inset: CGFloat = 6
 
   override init(frame: CGRect) {
@@ -77,6 +81,8 @@ final class NovaGlassSurface: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
   func apply(_ args: [String: Any], animated: Bool) {
+    let oldTint = tint
+    let oldSelected = selected
     if let value = args["radius"] as? Double { radius = CGFloat(value) }
     if args.keys.contains("corners") {
       corners = (args["corners"] as? [Double]).flatMap { $0.count == 4 ? $0.map { CGFloat($0) } : nil }
@@ -86,19 +92,50 @@ final class NovaGlassSurface: UIView {
     if let value = args["selected"] as? Int { selected = value }
     if let value = args["dark"] as? Bool { dark = value }
     if let value = args["accent"] as? Int { accent = UIColor(argb: value) }
+    if let value = args["spring"] as? [Double], value.count == 2 {
+      response = CGFloat(value[0])
+      bounce = CGFloat(value[1])
+    }
     overrideUserInterfaceStyle = dark ? .dark : .light
-    applyMaterial()
+    let still = !animated || window == nil || UIAccessibility.isReduceMotionEnabled
+    if still || tint == oldTint {
+      applyMaterial()
+    } else {
+      // A tint change (the composer going red while recording) fades.
+      UIView.animate(withDuration: 0.24, delay: 0, options: [.beginFromCurrentState]) {
+        self.applyMaterial()
+      }
+    }
     droplet.isHidden = count == 0
     droplet.backgroundColor = accent.withAlphaComponent(dark ? 0.16 : 0.10)
     droplet.layer.borderColor = UIColor.white.withAlphaComponent(dark ? 0.25 : 0.7).cgColor
     droplet.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
-    guard animated, count > 0, !UIAccessibility.isReduceMotionEnabled, window != nil else {
+    guard count > 0, !still, selected != oldSelected else {
       setNeedsLayout()
       return
     }
-    // Same 180 ms ease-out as the Flutter keys' colour change.
-    UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-      self.layoutDroplet()
+    moveDroplet(from: oldSelected)
+  }
+
+  /// The droplet travels like a drop of the glass: it reaches toward the new
+  /// key first (stretching over the gap), then settles on the shared spring.
+  private func moveDroplet(from old: Int) {
+    let start = droplet.layer.presentation()?.frame ?? droplet.frame
+    let end = dropletFrame(selected)
+    let reach = CGRect(
+      x: min(start.minX, end.minX) + abs(end.minX - start.minX) * 0.35,
+      y: end.minY,
+      width: max(start.maxX, end.maxX) - min(start.minX, end.minX) - abs(end.minX - start.minX) * 0.7,
+      height: end.height)
+    droplet.layer.removeAllAnimations()
+    droplet.frame = start
+    UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+      self.droplet.frame = reach
+    } completion: { finished in
+      guard finished else { return }
+      UIView.animate(springDuration: self.response, bounce: self.bounce, options: [.beginFromCurrentState]) {
+        self.droplet.frame = self.dropletFrame(self.selected)
+      }
     }
   }
 
@@ -132,11 +169,17 @@ final class NovaGlassSurface: UIView {
 
   private func layoutDroplet() {
     guard count > 0, bounds.width > 0 else { return }
-    let key = (bounds.width - inset * 2) / CGFloat(count)
-    let index = CGFloat(min(max(selected, 0), count - 1))
-    let frame = CGRect(x: inset + key * index + 3, y: 5, width: key - 6, height: bounds.height - 10)
+    // A droplet on its way keeps travelling; layout only places it at rest.
+    if droplet.layer.animationKeys()?.isEmpty == false { return }
+    let frame = dropletFrame(selected)
     droplet.frame = frame
     droplet.layer.cornerRadius = frame.height / 2
+  }
+
+  private func dropletFrame(_ index: Int) -> CGRect {
+    let key = (bounds.width - inset * 2) / CGFloat(max(count, 1))
+    let i = CGFloat(min(max(index, 0), max(count - 1, 0)))
+    return CGRect(x: inset + key * i + 3, y: 5, width: key - 6, height: bounds.height - 10)
   }
 }
 

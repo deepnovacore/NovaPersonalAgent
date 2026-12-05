@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'motion.dart';
 import 'theme.dart';
 
 /// The leading major version in an `operatingSystemVersion` string such as
@@ -130,7 +131,10 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     'selected': widget.selected,
     'dark': widget.dark,
     'accent': widget.accent.toARGB32(),
+    'spring': [_spring.response, _spring.bounce],
   };
+
+  static final _spring = springForUIKit(NovaMotion.glass);
 
   @override
   void didUpdateWidget(NovaGlassSurface old) {

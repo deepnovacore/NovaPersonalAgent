@@ -553,7 +553,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = "Nova Glass";
+				NOVA_DISPLAY_NAME = NearSideGlass;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -682,7 +682,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = "Nova Glass";
+				NOVA_DISPLAY_NAME = NearSideGlass;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -746,7 +746,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = "Nova Glass";
+				NOVA_DISPLAY_NAME = NearSideGlass;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
