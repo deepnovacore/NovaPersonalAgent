@@ -1406,7 +1406,7 @@ void pipelineTitleRepairTests() {
                 'path': 'topics[0].title',
               });
               expect(instructions, contains('≤160'));
-              expect(instructions, contains('非空自然中文'));
+              expect(instructions, contains('非空的自然语言字符串'));
               expect(instructions, contains('凭据'));
               return {
                 'topics': [

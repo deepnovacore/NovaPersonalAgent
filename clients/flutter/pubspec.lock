@@ -5,10 +5,10 @@ packages:
     dependency: transitive
     description:
       name: android_file_picker
-      sha256: b8462091dcdd075511a842272374be2232e917ee2a51ecdba4aca02bff529482
+      sha256: a4231d430c2d4f21a5024b69e7830309db79eac8ad20ddad03e7e721db42acb4
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "2.2.1"
+    version: "2.2.2"
   archive:
     dependency: transitive
     description:
@@ -267,6 +267,11 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "6.0.0"
+  flutter_localizations:
+    dependency: "direct main"
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_markdown_plus:
     dependency: "direct main"
     description:
@@ -439,6 +444,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  intl:
+    dependency: transitive
+    description:
+      name: intl
+      sha256: "3df61194eb431efc39c4ceba583b95633a403f46c9fd341e550ce0bfa50e9aa5"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "0.20.2"
   jni:
     dependency: transitive
     description:
@@ -467,10 +480,10 @@ packages:
     dependency: "direct main"
     description:
       name: jose
-      sha256: a0a339d0a0652dc1bd89f8b92d38479e07e16db83858fb55fa57212479f323f7
+      sha256: c25c7d116e1de952a21d28935f974f0d267931885ecaa8ddffce50c384191808
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "0.3.5+2"
+    version: "0.3.6"
   leak_tracker:
     dependency: transitive
     description:
@@ -709,6 +722,14 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "2.2.1"
+  qr:
+    dependency: "direct main"
+    description:
+      name: qr
+      sha256: "5adccca7f0274326125fcdbf97328f5d6b1b2d7fb8a52a01cef9f40d96a759d9"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "4.0.0"
   quiver:
     dependency: transitive
     description:
@@ -902,10 +923,10 @@ packages:
     dependency: transitive
     description:
       name: sync_http
-      sha256: "7f0cd72eca000d2e026bcd6f990b81d0ca06022ef4e32fb257b30d3d1014a961"
+      sha256: c98e5af8b82c620279a77463f3559eddd61017cc1c6502b57b62a07fff84b221
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "0.3.1"
+    version: "0.3.2"
   term_glyph:
     dependency: transitive
     description:
@@ -990,10 +1011,10 @@ packages:
     dependency: transitive
     description:
       name: url_launcher_windows
-      sha256: "6c5ad3f22cd4c38e089b81963b3cd7bb83b111b2df5dce008bb066162f42e429"
+      sha256: "6c8c27735f7fe778dce3d6e534d3b480ca58ad82432514c9d8c43bf94290e665"
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "3.1.6"
+    version: "3.1.7"
   vector_math:
     dependency: transitive
     description:

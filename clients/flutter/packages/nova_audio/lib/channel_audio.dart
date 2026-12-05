@@ -45,6 +45,20 @@ final class ChannelAudio implements AudioPort, AoqPort {
   Stream<Map<String, Object?>> get events => _events.stream;
   Future<bool> requestMicrophone() async =>
       await _control.invokeMethod<bool>('requestMicrophone') ?? false;
+
+  /// The system microphone mode a call's input uses on iOS: `standard`, `voiceIsolation` or
+  /// `wideSpectrum`; null where there is none.
+  Future<String?> microphoneMode() async =>
+      (await _control.invokeMapMethod<String, Object?>(
+            'microphoneMode',
+          ))?['active']
+          as String?;
+
+  /// Opens the system microphone mode picker (iOS 15+); false where there is none. Voice
+  /// Isolation there filters out room noise before the voice detector hears it.
+  Future<bool> showMicrophoneModes() async =>
+      await _control.invokeMethod<bool>('showMicrophoneModes') ?? false;
+
   @override
   Future<Map<String, Object?>> capabilities() async =>
       Map<String, Object?>.from(

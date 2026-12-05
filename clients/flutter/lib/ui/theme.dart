@@ -40,15 +40,19 @@ abstract final class Nova {
   static Color get secondary => _p(0xff4f5863, 0xffa7b0bc);
   static Color get tertiary => _p(0xff656e79, 0xff8691a0);
 
-  /// Nova blue: primary actions, selection, links.
-  static Color get accent => _p(0xff2f62de, 0xff6b9cff);
-  static Color get accentPressed => _p(0xff2251c6, 0xff8fb3ff);
+  /// The accent family in use; Nova blue unless another was picked in
+  /// Settings. Set by [NovaBrightness]; tests may set it directly.
+  static NovaTint tint = NovaTint.nova;
+
+  /// The accent: primary actions, selection, links.
+  static Color get accent => _p(tint.accent, tint.darkAccent);
+  static Color get accentPressed => _p(tint.pressed, tint.darkPressed);
 
   /// Accent tint behind selected rows and the user's own messages.
-  static Color get wash => _p(0xffe4edfe, 0x296b9cff);
+  static Color get wash => _p(tint.wash, tint.darkWash);
 
   /// Accent-coloured text on [wash].
-  static Color get accentInk => _p(0xff1f4fc4, 0xffa9c4ff);
+  static Color get accentInk => _p(tint.ink, tint.darkInk);
 
   /// Iris: calls, voice and the companion.
   static Color get voice => _p(0xff5a5fd6, 0xff818cf8);
@@ -62,7 +66,123 @@ abstract final class Nova {
 
   /// Marks what runs on this phone's own models (the chat header's dot).
   static Color get mint => _p(0xff3dbe8b, 0xff4cc27a);
+
+  /// The ground's cool top and warm foot (shared with the desktop's
+  /// `--timeline-cool` / `--timeline-warm`).
+  static Color get groundCool => _p(0xffe8f0f9, 0xff162331);
+  static Color get groundWarm => _p(0xfff7efe5, 0xff231d25);
   static Color get red => _p(0xffb42318, 0xffff7b72);
+}
+
+/// The accent families, chosen in Settings. Nova blue is the brand and the
+/// default; the rest are quieter. Every value clears 4.5:1 where it is
+/// used: white on [accent], [accent] on page and cell, [ink] on [wash]; in
+/// dark, [darkAccent] on the page, [Nova.onAccent] on it, and [darkInk] on
+/// [darkWash] over the page. Semantic colours (ok, amber, red) never follow.
+enum NovaTint {
+  nova(
+    0xff2f62de,
+    0xff2251c6,
+    0xffe4edfe,
+    0xff1f4fc4,
+    0xff6b9cff,
+    0xff8fb3ff,
+    0x296b9cff,
+    0xffa9c4ff,
+  ),
+  sprig(
+    0xff4f7a55,
+    0xff42684a,
+    0xffe9f0ea,
+    0xff3d6043,
+    0xff8fbf96,
+    0xffaed3b3,
+    0x298fbf96,
+    0xffb8dcbd,
+  ),
+  mallow(
+    0xff6e679e,
+    0xff5d578a,
+    0xffecebf4,
+    0xff575080,
+    0xffa9a3d9,
+    0xffc2bde6,
+    0x29a9a3d9,
+    0xffcbc7ee,
+  ),
+  pip(
+    0xff96612f,
+    0xff82532a,
+    0xfff4ede6,
+    0xff7a4f27,
+    0xffd6a370,
+    0xffe3bc93,
+    0x29d6a370,
+    0xffecc9a3,
+  ),
+  rose(
+    0xffa35a73,
+    0xff8c4c62,
+    0xfff4eaee,
+    0xff834659,
+    0xffdc97ae,
+    0xffe8b4c6,
+    0x29dc97ae,
+    0xfff0c3d2,
+  ),
+  slate(
+    0xff4d5560,
+    0xff3f4650,
+    0xffeceef1,
+    0xff3b424b,
+    0xffaab3be,
+    0xffc3cad3,
+    0x29aab3be,
+    0xffccd3dc,
+  );
+
+  const NovaTint(
+    this.accent,
+    this.pressed,
+    this.wash,
+    this.ink,
+    this.darkAccent,
+    this.darkPressed,
+    this.darkWash,
+    this.darkInk,
+  );
+  final int accent, pressed, wash, ink;
+  final int darkAccent, darkPressed, darkWash, darkInk;
+
+  static NovaTint? parse(String? wire) =>
+      values.where((tint) => tint.name == wire).firstOrNull;
+}
+
+/// Group colours for icon wells in lists of destinations (Settings, the
+/// drawer). A hue says which group a row belongs to, never that it can be
+/// tapped or how it is doing; one group keeps its hue on every screen. Each
+/// clears 3:1 against its own 12% (light) / 18% (dark) well, see
+/// [NovaIconTile].
+abstract final class NovaHue {
+  /// Models, keys, connectors, skills and abilities. Nova blue, fixed: the
+  /// accent the person picks must not move it onto another group's hue.
+  static Color get models =>
+      Nova._p(NovaTint.nova.accent, NovaTint.nova.darkAccent);
+
+  /// Conversation, the diary, calls and what Nova knows of you.
+  static Color get conversation => Nova.voice;
+
+  /// Theme and windows.
+  static Color get appearance => Nova._p(0xffa85f08, 0xfff2a93b);
+
+  /// The phone, devices and sign-ins.
+  static Color get devices => Nova.ok;
+
+  /// Trial access and news: what comes in from outside.
+  static Color get outside => Nova._p(0xff0f766e, 0xff2dd4bf);
+
+  /// Data and developer rows.
+  static Color get data => Nova.secondary;
 }
 
 /// The raised material of the floating bottom bar and the composer above
@@ -93,73 +213,185 @@ BoxDecoration novaFloating(
   );
 }
 
-BoxDecoration get novaBackground => BoxDecoration(color: Nova.page);
+/// The ground every home tab and the diary stand on: cool at the top of the
+/// screen, the plain page colour through the middle, warm at the bottom.
+/// White surfaces only read as raised against something that isn't white.
+BoxDecoration get novaBackground => BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Nova.groundCool, Nova.page, Nova.groundWarm],
+    stops: const [0, .46, 1],
+  ),
+);
 
-Color get novaTimelineAccent => Nova.accent;
-Color get novaTimelineWash => Nova.wash;
+/// How high a surface sits. Height says how much it wants the reader now,
+/// never decoration: what is done or past is [settled] on the ground, plain
+/// content is [resting], and what runs or waits on the reader is [lifted],
+/// its shadow tinted with its own colour. When the state changes the
+/// surface drops a level; that drop is the only motion the system adds.
+enum NovaLevel { settled, resting, lifted }
 
-/// How far down the screen the timeline's wash reaches before it is the
-/// plain page colour every other tab has.
-const novaTimelineWashExtent = 280.0;
-
-/// The timeline's backdrop: a cool wash from the very top of the screen that
-/// settles into [Nova.page].
+/// The surface for [level]. Shadows stay neutral and low; height shows in
+/// how far they reach, not in colour. [tint] colours only a lifted
+/// surface's hairline ring (accent while running, amber at a deadline, red
+/// when stuck); null keeps it neutral.
 ///
-/// The gradient is anchored to the screen, not to this widget, so the page
-/// bar and the page below it each paint their own slice of one continuous
-/// wash and no seam shows where they meet.
-class NovaTimelineWash extends StatelessWidget {
-  const NovaTimelineWash({super.key, this.child});
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _TimelineWashPainter(
-      context,
-      top: Nova.dark ? const Color(0xff121a2b) : const Color(0xffe9effc),
-      page: Nova.page,
+/// Every level has the same border and two shadows, so an [AnimatedContainer]
+/// moving between levels interpolates instead of jumping.
+BoxDecoration novaSurface(
+  BuildContext context, {
+  required NovaLevel level,
+  Color? tint,
+  BorderRadiusGeometry? radius,
+}) {
+  final contrast = MediaQuery.highContrastOf(context);
+  final dark = Nova.dark;
+  final shape =
+      radius ??
+      BorderRadius.circular(switch (level) {
+        NovaLevel.settled => 14,
+        NovaLevel.resting => 20,
+        NovaLevel.lifted => 22,
+      });
+  Color hairline() => Nova.separator.withValues(alpha: contrast ? 1 : .9);
+  return switch (level) {
+    NovaLevel.settled => BoxDecoration(
+      color: Nova.inset,
+      borderRadius: shape,
+      border: Border.all(
+        color: contrast ? hairline() : Colors.transparent,
+        width: 1,
+      ),
+      boxShadow: const [
+        BoxShadow(color: Colors.transparent),
+        BoxShadow(color: Colors.transparent, spreadRadius: -12),
+      ],
     ),
-    child: child,
-  );
+    NovaLevel.resting => BoxDecoration(
+      color: dark ? Nova.cell : Nova.page,
+      borderRadius: shape,
+      border: Border.all(color: hairline(), width: contrast ? 1 : .6),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .18 : .03),
+          blurRadius: 2,
+          offset: const Offset(0, 1),
+        ),
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .3 : .05),
+          blurRadius: 12,
+          spreadRadius: -4,
+          offset: const Offset(0, 4),
+        ),
+      ],
+    ),
+    NovaLevel.lifted => BoxDecoration(
+      color: dark ? Nova.cell : Nova.page,
+      borderRadius: shape,
+      border: Border.all(
+        color: (tint ?? Nova.separator).withValues(
+          alpha: contrast ? 1 : (dark ? .45 : .35),
+        ),
+        width: 1,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .22 : .04),
+          blurRadius: 3,
+          offset: const Offset(0, 1),
+        ),
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? .4 : .08),
+          blurRadius: 18,
+          spreadRadius: -6,
+          offset: const Offset(0, 6),
+        ),
+      ],
+    ),
+  };
 }
 
-class _TimelineWashPainter extends CustomPainter {
-  _TimelineWashPainter(this.context, {required this.top, required this.page});
-  final BuildContext context;
-  final Color top;
-  final Color page;
+/// The user's own bubble: the accent wash with a hairline of the accent, no
+/// shadow.
+BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
+  color: Nova.wash,
+  borderRadius: const BorderRadius.only(
+    topLeft: Radius.circular(NovaRadius.bubble),
+    topRight: Radius.circular(NovaRadius.bubble),
+    bottomLeft: Radius.circular(NovaRadius.bubble),
+    bottomRight: Radius.circular(6),
+  ),
+  // The fill alone sets it apart; high contrast adds an edge.
+  border: MediaQuery.highContrastOf(context)
+      ? Border.all(color: Nova.accent, width: .6)
+      : null,
+);
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final area = Offset.zero & size;
-    canvas.drawRect(area, Paint()..color = page);
-    final box = context.findRenderObject();
-    final y = box is RenderBox && box.attached
-        ? box.localToGlobal(Offset.zero).dy
-        : 0.0;
-    final wash = Rect.fromLTWH(0, -y, size.width, novaTimelineWashExtent);
-    final visible = wash.intersect(area);
-    if (visible.isEmpty) return;
-    canvas.drawRect(
-      visible,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [top, page],
-        ).createShader(wash),
-    );
-  }
+/// What Nova says: a plain card with no edge, a faint lift in light mode
+/// and none in dark; high contrast adds a hairline.
+BoxDecoration novaReplyCard(BuildContext context) => BoxDecoration(
+  color: Nova.dark ? Nova.cell : Nova.page,
+  borderRadius: const BorderRadius.only(
+    topLeft: Radius.circular(NovaRadius.bubble),
+    topRight: Radius.circular(NovaRadius.bubble),
+    bottomRight: Radius.circular(NovaRadius.bubble),
+    bottomLeft: Radius.circular(6),
+  ),
+  border: MediaQuery.highContrastOf(context)
+      ? Border.all(color: Nova.separator, width: 1)
+      : null,
+  boxShadow: Nova.dark
+      ? null
+      : const [
+          BoxShadow(
+            color: Color(0x0d141e32),
+            blurRadius: 3,
+            offset: Offset(0, 1),
+          ),
+          BoxShadow(
+            color: Color(0x14141e32),
+            blurRadius: 16,
+            spreadRadius: -8,
+            offset: Offset(0, 6),
+          ),
+        ],
+);
 
-  @override
-  bool shouldRepaint(_TimelineWashPainter old) => true;
-}
+/// A quiet pill for how a reply got there (its tools, its thinking).
+BoxDecoration novaProcessChip() => BoxDecoration(
+  color: Nova.text.withValues(alpha: Nova.dark ? .07 : .05),
+  borderRadius: BorderRadius.circular(999),
+);
+
+/// Keeps a [novaProcessChip] easy to hit: the pill stays small, the tap
+/// area around it is at least 44 pt tall.
+Widget novaChipTarget(Widget pill) => ConstrainedBox(
+  constraints: const BoxConstraints(minHeight: 44),
+  child: Align(alignment: Alignment.centerLeft, widthFactor: 1, child: pill),
+);
+
+/// Text on a [novaProcessChip].
+TextStyle novaProcessText({Color? color}) => TextStyle(
+  color: color ?? Nova.secondary,
+  fontSize: 13,
+  height: 1.3,
+  letterSpacing: 0,
+);
 
 /// Keeps [Nova.dark] in step with the platform and rebuilds the whole tree
 /// when it flips, so widgets that read the palette directly repaint too.
 class NovaBrightness extends StatefulWidget {
-  const NovaBrightness({super.key, required this.child, this.brightness});
+  const NovaBrightness({
+    super.key,
+    required this.child,
+    this.brightness,
+    this.tint = NovaTint.nova,
+  });
   final Widget child;
+
+  /// The accent family laid over everything below.
+  final NovaTint tint;
 
   /// Forces one palette (tests and screenshots); null follows the platform.
   final Brightness? brightness;
@@ -174,6 +406,14 @@ class _NovaBrightnessState extends State<NovaBrightness>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _apply(rebuild: false);
+    _applyTint();
+  }
+
+  /// Updates [Nova.tint]; returns whether it changed.
+  bool _applyTint() {
+    if (Nova.tint == widget.tint) return false;
+    Nova.tint = widget.tint;
+    return true;
   }
 
   @override
@@ -181,9 +421,9 @@ class _NovaBrightnessState extends State<NovaBrightness>
     super.didUpdateWidget(old);
     // build() follows didUpdateWidget, so no setState here; const children
     // still need marking because their widgets are identical.
-    if (old.brightness != widget.brightness && _apply(rebuild: false)) {
-      _markDescendants();
-    }
+    final palette =
+        old.brightness != widget.brightness && _apply(rebuild: false);
+    if (palette | _applyTint()) _markDescendants();
   }
 
   @override
@@ -247,13 +487,18 @@ abstract final class NovaRadius {
 }
 
 /// Builds the Material theme for [brightness] from the same palette.
-ThemeData novaTheme([Brightness brightness = Brightness.light]) {
-  final previous = Nova.dark;
+ThemeData novaTheme([
+  Brightness brightness = Brightness.light,
+  NovaTint tint = NovaTint.nova,
+]) {
+  final previous = Nova.dark, previousTint = Nova.tint;
   Nova.dark = brightness == Brightness.dark;
+  Nova.tint = tint;
   try {
     return _build(Nova.dark);
   } finally {
     Nova.dark = previous;
+    Nova.tint = previousTint;
   }
 }
 

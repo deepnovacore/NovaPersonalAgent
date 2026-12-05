@@ -3,6 +3,7 @@
 // reimplemented in Flutter on the nova/phone/frames JPEG stream (AgentPip.kt:
 // 96/220 widths, drag-and-snap to corners, state shown by border glow only,
 // auto-expand on takeover, reduced motion); no Mika code or assets are copied.
+import 'motion.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
+import 'nova_notice.dart';
 
 /// Width of the small picture and of the expanded one.
 const pipCollapsedWidth = 96.0;
@@ -295,8 +297,10 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   Future<void> _command(Future<void> Function() command) async {
     await command();
     if (!mounted || !tracker.actionFailed) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(t('操作没有成功，请重试。', 'That didn’t work. Try again.'))),
+    NovaFloatingNotice.show(
+      context,
+      title: t('操作没有成功，请重试。', 'That didn’t work. Try again.'),
+      tone: NovaNoticeTone.error,
     );
   }
 
@@ -326,10 +330,8 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: instant
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
+                duration: instant ? Duration.zero : NovaMotion.base,
+                curve: NovaMotion.enter,
                 left: topLeft.dx,
                 top: topLeft.dy,
                 width: size.width,

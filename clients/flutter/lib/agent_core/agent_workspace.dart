@@ -59,6 +59,11 @@ class AgentWorkspace {
   final Future<Uint8List?> Function(String html)? snapshot;
   static const htmlBytes = 256 * 1024;
   static const artifactDepth = 6, artifactEntries = 5000, artifactLimit = 200;
+
+  /// Whether a file with this extension is listed as an artifact.
+  static bool listsExtension(String extension) =>
+      _artifactTypes.containsKey(extension.toLowerCase());
+
   static const _artifactTypes = {
     'html': ArtifactType.web,
     'htm': ArtifactType.web,

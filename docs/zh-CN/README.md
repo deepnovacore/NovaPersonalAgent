@@ -24,9 +24,9 @@
 </picture>
 
 - **双脑协同运行时：** **前脑**保持实时语音与文本响应，**后脑**编排持久化任务循环、证据核验与随时接管/交还控制。
-- **本地宿主权威：** 模型密钥、权限审批、信息源连接与个人记忆全部保留在本地 Host（`0700` 私密目录）；记忆内容永远不具备指令授权效力。
+- **本地权威：** 模型密钥、权限审批、信息源连接与个人记忆全部保留在你的设备上（`0700` 私密目录）；记忆内容永远不具备指令授权效力。
 - **多执行器门控调度：** 在统一的宿主准入与审批门控下，调度代码执行（Codex + ACP）、桌面操作（Computer Use）、手机操作（`mobile.run`）与独立视觉监控（Loop Camera，仅运行时；v1.0 桌面应用暂不提供）。
-- **端到端加密 Space 连接：** 通过 Tailscale Serve 自动配置或自托管零知识 `relay`，将 iOS 与 Android 客户端（**NovaCore**）安全配对到桌面或无头 Host。
+- **端到端加密的多设备空间：** 手机（**NovaCore**，iOS 与 Android）和电脑共用一个空间，经自托管的零知识同步服务器同步，服务器只存密文。
 
 ---
 
@@ -59,8 +59,8 @@
       <h3>3. 移动端与 Space（iOS / Android）</h3>
       <ul>
         <li><a href="iphone.md"><strong>NovaCore 手机使用指南</strong></a> — iOS 与 Android 上的 Client 与独立 Space 模式。</li>
-        <li><a href="space-host-client.md"><strong>Space / Host / Client 部署</strong></a> — 扫码配对、Tailscale 自动配置、无头 Host 与故障恢复。</li>
-        <li><a href="deployment/remote-server.md"><strong>远程服务说明</strong></a> — 无头 Host 与 Relay 职责边界。</li>
+        <li><a href="multi-device.md"><strong>多设备</strong></a> — 扫码加入、恢复码、移除设备与后台工作归属。</li>
+        <li><a href="deployment/remote-server.md"><strong>同步服务器</strong></a> — 部署 hub 与它的职责边界。</li>
         <li><a href="../../relay/README.md"><strong>自托管 Relay（英文）</strong></a> — Docker、TLS 与零知识密文转发。</li>
         <li><a href="../../push-gateway/README.md"><strong>推送网关（英文）</strong></a> — APNs 与 FCM 唤醒投递。</li>
       </ul>

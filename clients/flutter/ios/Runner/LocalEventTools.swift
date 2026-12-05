@@ -107,9 +107,8 @@ import CryptoKit
       guard let value = input[key] as? String, value.count <= limit, key != "title" || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LocalAgentError("invalid_\(key)") }
     }
     if op == "create" {
-      guard input["id"] == nil, input["expected_version"] == nil, input["title"] is String,
-        let calendarId = input["calendar_id"] as? String, let calendar = store.calendar(withIdentifier: calendarId),
-        calendar.allowsContentModifications, calendar.allowedEntityTypes.contains(scope == "calendar" ? .event : .reminder) else { throw LocalAgentError("calendar_required") }
+      guard input["id"] == nil, input["expected_version"] == nil, input["title"] is String else { throw LocalAgentError("invalid_native_action") }
+      _ = try target(input, scope: scope)
       if scope == "calendar" {
         guard let start = date(input["start"]), let end = date(input["end"]), end > start else { throw LocalAgentError("invalid_event_dates") }
       }
@@ -131,9 +130,46 @@ import CryptoKit
     if input["due"] != nil && date(input["due"]) == nil { throw LocalAgentError("invalid_due") }
     if input["completed"] != nil && CFGetTypeID(input["completed"] as CFTypeRef) != CFBooleanGetTypeID() { throw LocalAgentError("invalid_completed") }
   }
+  // The calendar a new item goes to: the calendar_id shown on the approval
+  // card, else the system default for new items (all a write-only grant can
+  // see). A named calendar that cannot be written fails rather than landing
+  // somewhere the user did not approve.
+  private func target(_ input: [String: Any], scope: String) throws -> EKCalendar {
+    let mask: EKEntityMask = scope == "calendar" ? .event : .reminder
+    func usable(_ calendar: EKCalendar?) -> EKCalendar? {
+      guard let calendar, calendar.allowsContentModifications, calendar.allowedEntityTypes.contains(mask) else { return nil }
+      return calendar
+    }
+    if let id = input["calendar_id"] as? String, !id.isEmpty {
+      guard let found = usable(store.calendar(withIdentifier: id)) else { throw LocalAgentError("calendar_not_writable") }
+      return found
+    }
+    guard let fallback = usable(scope == "calendar" ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders()) else { throw LocalAgentError("calendar_required") }
+    return fallback
+  }
+  // ISO8601 with or without fractional seconds and offset; a missing offset
+  // means the phone's current time zone, a bare date is that day's start.
   private func date(_ value: Any?) -> Date? {
-    guard let text = value as? String else { return nil }
-    return ISO8601DateFormatter().date(from: text)
+    guard let text = (value as? String)?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+    for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds]] {
+      let formatter = ISO8601DateFormatter(); formatter.formatOptions = options
+      if let parsed = formatter.date(from: text) { return parsed }
+    }
+    for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+      let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = .current; formatter.dateFormat = format
+      if let parsed = formatter.date(from: text) { return parsed }
+    }
+    return nil
+  }
+  // The calendar_save tool, after the user confirmed it in chat. Never
+  // prompts: Calendar must already be allowed. Add-only (iOS 17 write-only)
+  // access is enough to create; changing an event needs full access.
+  func save(_ action: [String: Any], scope: String) throws -> [String: Any] {
+    guard scope == "calendar" else { throw LocalAgentError("invalid_native_scope") }
+    let status = EKEventStore.authorizationStatus(for: .event)
+    guard status == .fullAccess || status == .writeOnly else { throw LocalAgentError("calendar_permission_required") }
+    if status == .writeOnly, (action["input"] as? [String: Any])?["op"] as? String == "update" { throw LocalAgentError("permission_required_in_settings") }
+    return try execute(action, scope: scope)
   }
   func execute(_ action: [String: Any], scope: String) throws -> [String: Any] {
     try validate(action, scope: scope)
@@ -141,7 +177,7 @@ import CryptoKit
     if scope == "calendar" {
       guard let value = create ? EKEvent(eventStore: store) : store.event(withIdentifier: input["id"] as! String) else { throw LocalAgentError("item_not_found") }
       if create {
-        guard let calendar = store.calendar(withIdentifier: input["calendar_id"] as! String) else { throw LocalAgentError("calendar_required") }
+        let calendar = try target(input, scope: scope)
         value.calendar = calendar
       } else if event(value)["version"] as? String != input["expected_version"] as? String { throw LocalAgentError("version_conflict") }
       if let title = input["title"] as? String { value.title = title }
@@ -155,7 +191,7 @@ import CryptoKit
     }
     guard let value = create ? EKReminder(eventStore: store) : store.calendarItem(withIdentifier: input["id"] as! String) as? EKReminder else { throw LocalAgentError("item_not_found") }
     if create {
-      guard let calendar = store.calendar(withIdentifier: input["calendar_id"] as! String) else { throw LocalAgentError("calendar_required") }
+      let calendar = try target(input, scope: scope)
       value.calendar = calendar
     } else if reminder(value)["version"] as? String != input["expected_version"] as? String { throw LocalAgentError("version_conflict") }
     if let title = input["title"] as? String { value.title = title }

@@ -4,14 +4,14 @@ import {publicStartupConfiguration} from './startup-configuration.mjs'
 // Fixed stage labels for the bounded configuration waits. Codes carry no paths
 // or credentials, so they are safe to show and to log.
 const CONFIGURATION_STAGE_LABELS = Object.freeze({
-  configuration_wait_settings: t('启动配置'),
-  configuration_wait_workspace: t('工作区路径检查'),
-  configuration_wait_directories: t('状态与工作区目录'),
-  configuration_wait_codex: t('Codex 环境检查'),
-  configuration_wait_maintenance: t('工作区维护服务'),
-  configuration_wait_reconcile: t('外部工作区清理核对'),
-  configuration_wait_capabilities: t('工作区能力检查'),
-  configuration_wait_recovery: t('后台恢复检查'),
+  get configuration_wait_settings() { return t('启动配置') },
+  get configuration_wait_workspace() { return t('工作区路径检查') },
+  get configuration_wait_directories() { return t('状态与工作区目录') },
+  get configuration_wait_codex() { return t('Codex 环境检查') },
+  get configuration_wait_maintenance() { return t('工作区维护服务') },
+  get configuration_wait_reconcile() { return t('外部工作区清理核对') },
+  get configuration_wait_capabilities() { return t('工作区能力检查') },
+  get configuration_wait_recovery() { return t('后台恢复检查') },
 })
 
 export function configurationStageLabel(code) {
@@ -41,7 +41,7 @@ export function startupMessage(value) {
   if (value.code === 'state_permissions') return t('无法写入状态目录。请检查目录权限后在设置中重试。')
   if (value.code === 'personal_store_capacity' || value.code === 'state_corrupt') return t('状态文件无法读取或超过大小上限。请备份后运行 novapersonal reset-state。')
   if (value.code === 'state_schema_incompatible') return t('保存的数据格式与当前应用不兼容。原文件未改动，请使用兼容版本后重试。')
-  if (value.code === 'state_version_unsupported') return t('状态文件由更新版本的 Nova 写入。请升级 Nova，或备份后运行 novapersonal reset-state。')
+  if (value.code === 'state_version_unsupported') return t('状态文件由更新版本的 NearSide 写入。请升级 NearSide，或备份后运行 novapersonal reset-state。')
   if (['state_busy', 'state_lock_failed', 'personal_store_locked'].includes(value.code)) return t('Nova 已在另一个窗口运行。请关闭它后重试。')
   if (value.code === 'configuration_timeout') return t('配置阶段等待超时，后台尚未启动。请点击重试；若反复出现，请检查状态与工作区目录是否可访问。')
   if (value.code === 'settings_recovery_failed') return t('设置恢复未完成。请在设置中恢复上次可用配置。')

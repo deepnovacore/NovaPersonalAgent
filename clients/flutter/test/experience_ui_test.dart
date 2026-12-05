@@ -8,7 +8,7 @@ import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/experience/onboarding.dart';
 import 'package:nova_mobile/space/space_storage.dart';
-import 'space_client_test.dart' show MemorySpacePersistence;
+import 'support/memory_space_persistence.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 
@@ -44,7 +44,7 @@ void main() {
     await store.ensureMain();
     final host = AgentCoreHost(store: store, settings: FixtureSettings())
       ..error = 'model_settings_required';
-    var selected = 0;
+    var selected = 0, local = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -52,13 +52,54 @@ void main() {
             host: host,
             conversationId: ConversationStore.mainId,
             onChooseModel: () => selected++,
+            onLocalModels: () => local++,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('选择模型'));
+    expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
+    await tester.tap(find.text('配置密钥'));
     expect(selected, 1);
+    await tester.tap(find.text('用本地模型'));
+    expect(local, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    host.dispose();
+  });
+
+  testWidgets('with no model the three ways out share one line', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    await store.ensureMain();
+    final host = AgentCoreHost(store: store, settings: FixtureSettings())
+      ..error = 'experience_enrollment_required';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalChatPanel(
+            host: host,
+            conversationId: ConversationStore.mainId,
+            onChooseModel: () {},
+            onLocalModels: () {},
+            onExperienceCode: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final text = tester.getRect(find.byKey(const ValueKey('chat.error.text')));
+    final rows = [
+      for (final label in ['兑换体验码', '配置密钥', '用本地模型'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(rows.toSet(), hasLength(1));
+    expect(rows.first, greaterThan(text.bottom));
     await tester.pumpWidget(const SizedBox.shrink());
     host.dispose();
   });
@@ -107,7 +148,7 @@ void main() {
           isEmpty,
         );
         await tester.tap(find.text('兑换体验码'));
-        await tester.tap(find.text('配置自己的模型'));
+        await tester.tap(find.text('配置密钥'));
         expect(redeemed, 1);
         expect(picked, 1);
         key.currentState!.prefill('');

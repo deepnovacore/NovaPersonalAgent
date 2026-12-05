@@ -1,9 +1,9 @@
-import {SpaceHostPanel} from './settings/space-host';
 import {ExperienceSpacesPanel,useExperienceState} from './settings/experience-spaces';
+import {DevicesPanel} from './settings/devices';
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
 import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
-import { t, currentLanguage } from '../locale.mjs';
+import { t, currentLanguage, message, shown } from '../locale.mjs';
 import { createSettingsController, settingsButtonState } from '../settings-controller.mjs';
 import { SETTINGS_CATEGORIES, categoryTabForKey, isValidCategory, resolveCategory } from '../settings-categories.mjs';
 import { COMPATIBLE_STAGES, COMPATIBLE_FIELDS, COMPATIBLE_PRESETS, isEndpointSecret } from '../compatible-providers.mjs';
@@ -23,7 +23,7 @@ import { LocalModelsPanel } from './settings/local-models';
 import {SettingsCategoryIcon} from './settings/icons';
 import {NewsPreferencesPanel} from './settings/news';
 import { VoiceprintPanel } from './settings/voiceprint';
-const SECRET_LABELS: any = { minicpmRealtimeApiKey: 'MiniCPM-o', personaplexRealtimeApiKey: 'PersonaPlex', openaiCompatibleApiKey: 'OpenAI-compatible LLM', compatibleAsrApiKey: 'OpenAI-compatible ASR', compatibleTtsApiKey: 'OpenAI-compatible TTS', selfHostedAsrApiKey: 'Self-hosted ASR', selfHostedLlmApiKey: 'Self-hosted LLM', selfHostedTtsApiKey: 'Self-hosted TTS', composioApiKey: 'Composio', githubToken: 'GitHub', dashscopeApiKey: 'DashScope', stepfunApiKey: 'StepFun', openaiApiKey: 'OpenAI', geminiApiKey: 'Google Gemini', tavilyApiKey: 'Tavily', openrouterApiKey: 'OpenRouter · Jev', arkApiKey: 'Ark', deepseekApiKey: 'DeepSeek（官方）', doubaoBigmodelApiKey: '火山语音' };
+const SECRET_LABELS: any = { personaplexRealtimeApiKey: 'PersonaPlex', openaiCompatibleApiKey: 'OpenAI-compatible LLM', compatibleAsrApiKey: 'OpenAI-compatible ASR', compatibleTtsApiKey: 'OpenAI-compatible TTS', selfHostedAsrApiKey: 'Self-hosted ASR', selfHostedLlmApiKey: 'Self-hosted LLM', selfHostedTtsApiKey: 'Self-hosted TTS', composioApiKey: 'Composio', githubToken: 'GitHub', dashscopeApiKey: 'DashScope', stepfunApiKey: 'StepFun', openaiApiKey: 'OpenAI', geminiApiKey: 'Google Gemini', tavilyApiKey: 'Tavily', openrouterApiKey: 'OpenRouter · Jev', arkApiKey: 'Ark', deepseekApiKey: 'DeepSeek（官方）', doubaoBigmodelApiKey: '火山语音' };
 const ALIASES: any = { 'startup-view': 'startupView', 'wake-word-enabled': 'wakeWordEnabled', 'auto-hide-seconds': 'autoHideSeconds', 'coding-progress-narration': 'codingProgressNarration', heartbeat: 'codexHeartbeatSeconds', 'coding-provider': 'codingBackend', 'memory-prerecall-enabled': 'memoryPrerecallEnabled' };
 const WORKSPACE_TEXT: any = { opened: '已打开当前工作区', open_failed: '系统未能打开当前工作区', cleared: '已清空工作区', cancelled: '已取消', not_managed: '当前工作区不在 Nova 工作区根目录中', empty: '没有可清空的工作区', busy: '另一项保存或维护操作正在进行', stop_failed: '后台未能安全停止，未清空工作区', clear_failed: '工作区清空未完整完成，可重试清理', restart_failed: '工作区已处理，但后台恢复失败，请重试连接', clear_and_restart_failed: '工作区清理未完整完成，后台恢复也失败；请重启后重试清理', rollback_pending: '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚', cleanup_pending: '工作区清理仍在进行，请稍后重试', unavailable: '工作区维护状态暂时不可用', recovered: '工作区恢复完成，后台已开始重新连接', recovery_failed: '工作区恢复尚未完成，后台保持停止；请重试恢复' };
 const NOTICE: any = { restarting: '已保存，后台正在重启并重新连接', failed: '未生效：请恢复上次可用设置，再检查未保存的草稿', restart_failed: '后端未启动：上次设置已保留，请恢复后端', recovery_pending: '上次设置已还原，请点击恢复以确认后端可用', recovery_failed: '设置恢复未完成，恢复记录已保留；若重试仍失败，请修复配置目录中的 settings.json.recovery 或配置冲突后再恢复', complete: '设置已生效' };
@@ -48,10 +48,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         setCategory(resolveCategory(focus)); };
     useEffect(() => { mounted.current = true; const off = api?.onChanged?.((view: any) => { applyFocus(view?.focusCategory); controller.syncView(view); }); void api?.get?.().then((view: any) => { if (!mounted.current)
         return; applyFocus(view?.focusCategory); controller.setView(view); }).catch(() => { if (mounted.current)
-        setStatus(t('读取设置失败')); }); const activity = () => bridge?.wakeWord?.activity?.(); document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity); return () => { mounted.current = false; off?.(); document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity); for (const input of Object.values(secretInputs.current))
+        setStatus(message('读取设置失败')); }); const activity = () => bridge?.wakeWord?.activity?.(); document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity); return () => { mounted.current = false; off?.(); document.removeEventListener('pointerdown', activity); document.removeEventListener('keydown', activity); for (const input of Object.values(secretInputs.current))
         if (input)
             input.value = ''; secretWrites.current = null; }; }, [api, controller, bridge]);
-    const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: string) => setNotes((n: any) => ({ ...n, [id]: value }));
+    const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: any) => setNotes((n: any) => ({ ...n, [id]: value }));
     // The preview tests what is on screen, including a key that was typed but not saved: undefined keeps the saved key, '' means it was cleared.
     const ttsPreviewDraft = () => { const draft: any = {}; for (const field of TTS_DRAFT_FIELDS) if (view[field] !== undefined) draft[field] = view[field]; const name = ttsSecretName(view.cascadedTtsProvider), typed = secretInputs.current[name]?.value?.trim(); if (typed) draft.key = typed; else if (secretClears[name]) draft.key = ''; return draft; };
     const ttsPreview = useVoicePreview(api, ttsPreviewDraft);
@@ -107,7 +107,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (writeOutcome.current?.rejected?.length)
             result.rejectedSecrets = writeOutcome.current.rejected;
         if (result.rejectedSecrets?.length)
-            setStatus(t('部分密钥未保存(含非法字符): {0}', result.rejectedSecrets.map((k: string) => t(SECRET_LABELS[k])).join('、')));
+            setStatus(message('部分密钥未保存(含非法字符): {0}', result.rejectedSecrets.map((k: string) => message(SECRET_LABELS[k]))) as any);
         return result;
     }
     finally {
@@ -117,20 +117,20 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     } }
     async function maintain(action: () => Promise<any>, kind = 'settings') { if (maintenanceLock.current || controller.busy)
         return; maintenanceLock.current = true; setMaintenance(true); if (kind === 'workspace')
-        setWorkspaceNote(t('正在处理…')); try {
+        setWorkspaceNote(message('正在处理…')); try {
         const result = await action();
         if (kind === 'workspace') {
-            setWorkspaceNote(t(WORKSPACE_TEXT[result?.status] ?? '操作未完成'));
+            setWorkspaceNote(message(WORKSPACE_TEXT[result?.status] ?? '操作未完成'));
             if (result.view)
                 controller.syncView(result.view, { trackRestart: false });
         }
         else if (result) {
             controller.syncView(result, { trackRestart: false });
-            setStatus(t(result.operationStatus === 'busy' ? '另一项操作进行中，请稍后重试' : result.operationStatus === 'applied' ? '后台已重启' : kind === 'restore' ? result.settingsRecoveryAvailable === false && result.settingsApplyStatus === 'applied' ? '上次设置已恢复并生效；草稿尚未保存' : '恢复未完成，请重试' : kind === 'rescan' ? (result.operationStatus === 'recovery_pending' ? 'Codex 未刷新：请先恢复上次可用设置' : result.operationStatus == null ? 'Codex 刷新完成' : 'Codex 刷新未完成') : '操作已完成'));
+            setStatus(message(result.operationStatus === 'busy' ? '另一项操作进行中，请稍后重试' : result.operationStatus === 'applied' ? '后台已重启' : kind === 'restore' ? result.settingsRecoveryAvailable === false && result.settingsApplyStatus === 'applied' ? '上次设置已恢复并生效；草稿尚未保存' : '恢复未完成，请重试' : kind === 'rescan' ? (result.operationStatus === 'recovery_pending' ? 'Codex 未刷新：请先恢复上次可用设置' : result.operationStatus == null ? 'Codex 刷新完成' : 'Codex 刷新未完成') : '操作已完成'));
         }
     }
     catch {
-        kind === 'workspace' ? setWorkspaceNote(t('操作未完成')) : setStatus(t('操作未完成，请重试'));
+        kind === 'workspace' ? setWorkspaceNote(message('操作未完成')) : setStatus(message('操作未完成，请重试'));
     }
     finally {
         maintenanceLock.current = false;
@@ -157,7 +157,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 await personal('news.configure', { enabled: edit.enabled, explore: edit.explore, interests, expected_version: edit.version });
                 setNewsLocal((prior: any) => prior.interestEdit === edit ? { ...prior, interestEdit: undefined } : prior);
             }
-        } catch (error: any) { setCategory('diary'); setStatus(error?.message || t('保存失败')); return false; }
+        } catch (error: any) { setCategory('diary'); setStatus(error?.message || message('保存失败')); return false; }
         return true;
     };
     // Anything edited while that save ran is saved too before the window may close.
@@ -183,7 +183,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         return t('应用连接；修改后需重启'); if (key === 'githubToken')
         return t('GitHub 连接与查询；建议用细粒度只读令牌'); if (key === 'tavilyApiKey')
         return t('联网搜索'); const required = (key === 'dashscopeApiKey' && ((view.pipelineMode === 'integrated' && view.integratedProvider === 'qwen') || view.cascadedLlmProvider === 'qwen')) || (key === 'stepfunApiKey' && view.integratedProvider === 'stepfun') || (key === 'openaiApiKey' && (view.integratedProvider === 'openai' || view.cascadedLlmProvider === 'openai')) || (key === 'geminiApiKey' && [view.integratedProvider, view.cascadedLlmProvider, view.cascadedAsrProvider, view.cascadedTtsProvider].includes('gemini')) || (key === 'doubaoBigmodelApiKey' && view.pipelineMode === 'cascaded' && [view.cascadedAsrProvider, view.cascadedTtsProvider].includes('volcengine')) || COMPATIBLE_STAGES.some(({ secret, provider }: any) => key === secret && view[provider] === 'openai-compatible') || SELF_HOSTED_STAGES.some(({ secret, provider }: any) => key === secret && view[provider] === 'self-hosted') || (key === 'deepseekApiKey' && view.cascadedLlmProvider === 'deepseek') || (key === 'arkApiKey' && view.cascadedLlmProvider === 'ark'); return t(required ? '必需' : key === ttsSecretName(view.cascadedTtsProvider) ? '语音合成与语音消息' : '当前未使用'); }
-    const integratedModels = toOptions(NATIVE_VOICE_PROVIDERS[view.integratedProvider] ? [{ value: view.integratedProvider, label: view.integratedProvider === 'minicpm-o' ? 'MiniCPM-o 4.5' : 'PersonaPlex 7B' }] : view.integratedProvider === 'openai' ? ['gpt-realtime-2.1-mini', 'gpt-realtime-2.1'] : view.integratedProvider === 'gemini' ? ['gemini-3.8-live'] : view.integratedProvider === 'stepfun' ? ['stepaudio-3-realtime-preview'] : ['qwen-audio-3.1-realtime-plus', 'qwen-audio-3.0-realtime-plus', 'qwen-audio-3.0-realtime-flash', 'qwen3.5-omni-flash-realtime', 'qwen3.5-omni-plus-realtime']);
+    const integratedModels = toOptions(NATIVE_VOICE_PROVIDERS[view.integratedProvider] ? [{ value: view.integratedProvider, label: 'PersonaPlex 7B' }] : view.integratedProvider === 'openai' ? ['gpt-realtime-2.1-mini', 'gpt-realtime-2.1'] : view.integratedProvider === 'gemini' ? ['gemini-3.8-live'] : view.integratedProvider === 'stepfun' ? ['stepaudio-3-realtime-preview'] : ['qwen-audio-3.1-realtime-plus', 'qwen-audio-3.0-realtime-plus', 'qwen-audio-3.0-realtime-flash', 'qwen3.5-omni-flash-realtime', 'qwen3.5-omni-plus-realtime']);
     if (view.integratedModel && !integratedModels.some(v => v.value === view.integratedModel))
         integratedModels.push({ value: view.integratedModel, label: view.integratedModel });
     const integratedVoices = NATIVE_VOICE_PROVIDERS[view.integratedProvider] ? toOptions(nativeVoices[view.personaplexRealtimeUrl] ?? ['NATF2']) : view.integratedProvider === 'openai' ? toOptions(['marin', 'cedar', 'alloy', 'coral']) : view.integratedProvider === 'gemini' ? toOptions(['Kore', 'Puck', 'Aoede', 'Charon', 'Fenrir']) : view.integratedProvider === 'stepfun' ? STEPFUN_VOICES : view.integratedModel?.startsWith('qwen3.5-omni-') ? toOptions(['Ethan']) : view.integratedModel === 'qwen-audio-3.1-realtime-plus' ? QWEN_31_VOICES : QWEN_VOICES;
@@ -297,7 +297,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id === 'tts-preview')
             return <Button key={key} id={id} type="button" aria-busy={ttsPreview.state === 'loading'} aria-label={t(ttsPreview.state === 'idle' ? '试听' : '停止')} onClick={ttsPreview.toggle}>{t(ttsPreview.state === 'idle' ? '试听' : ttsPreview.state === 'loading' ? '合成中…' : '停止')}</Button>;
         if (id === 'tts-preview-status')
-            return <p key={key} id={id} className="hint" role="status" aria-live="polite" data-tone={ttsPreview.message ? 'warning' : undefined}>{ttsPreview.message}</p>;
+            return <p key={key} id={id} className="hint" role="status" aria-live="polite" data-tone={ttsPreview.message ? 'warning' : undefined}>{shown(ttsPreview.message)}</p>;
         const p: any = { key };
         const names: any = { class: 'className', for: 'htmlFor', tabindex: 'tabIndex', maxlength: 'maxLength', autocomplete: 'autoComplete', spellcheck: 'spellCheck', 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', viewbox: 'viewBox' };
         for (const [k, v] of Object.entries(props)) {
@@ -330,9 +330,9 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             hidden[`self-hosted-${s}-settings`] = view[provider] !== 'self-hosted';
         for (const native of Object.keys(NATIVE_VOICE_PROVIDERS))
             hidden['native-' + native] = view.integratedProvider !== native;
-        if(props.class==='field'&&children.some((n:any)=>typeof n!=='string'&&n.props.for==='integratedVoicePreset'))p.hidden=view.integratedProvider==='minicpm-o'; if (Object.hasOwn(hidden, id))
+        if (Object.hasOwn(hidden, id))
             p.hidden = hidden[id];
-        const text: any = { 'heartbeat-value': t('{0} 秒', view.codexHeartbeatSeconds ?? 30), 'effective-workspace': view.effectivePaths?.workspace ?? '', 'effective-managed-root': view.effectivePaths?.managedRoot ?? '', 'data-root-notice': view.dataRootNotice ? (view.dataRootNotice.kind === 'link' ? t('数据已迁移，但兼容链接 {0} 缺失或指向别处。请先退出 Nova，再运行 {1} 修复。', view.dataRootNotice.path, view.dataRootNotice.command) : t('本地数据仍在 {0}。如需迁移到新目录，请先退出 Nova，再运行 {1}（可选）。', view.dataRootNotice.path, view.dataRootNotice.command)) : '', 'codex-status': view.codexStatus?.status === 'ready' ? t('已连接 {0}', view.codexStatus.version) : t('未找到可用的 Codex CLI；可刷新或指定完整路径，Windows 支持 npm 安装的 codex.cmd。'), 'workspace-action-status': workspaceNote || t((view.managedWorkspaces?.recoveryStatus ?? 'idle') !== 'idle' ? '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚' : ''), 'wake-word-status': t(view.wakeWord?.status === 'loading' ? '正在准备唤醒模型…' : view.wakeWord?.status === 'error' ? '唤醒模型不可用，请重试；可用托盘显示窗口。' : ''), 'capabilities-problems': (view.capabilities?.problems ?? []).join(' · '), 'coding-backend-title': GUIDANCE[view.codingBackend] ? t('{0} 配置', GUIDANCE[view.codingBackend][0]) : '', 'coding-backend-guidance': GUIDANCE[view.codingBackend] ? t(GUIDANCE[view.codingBackend][2]) : '', 'coding-config-label': GUIDANCE[view.codingBackend]?.[1] ?? '', 'coding-permission-note': view.codingBackend === 'pi' ? t('Pi 不支持逐项审批：询问模式下任务会被拒绝，不会自动改为 YOLO。') : GUIDANCE[view.codingBackend] ? t('审批由所选执行器在任务开始时协商；不支持当前审批模式时任务会被拒绝。') : '', 'coding-backend-status': view.codingBackends?.[view.codingBackend]?.binary === 'available' ? t('已找到可执行文件；登录状态尚未验证，会在任务开始时检查。') : t('未找到可执行文件，请安装或指定路径'), ...notes };
+        const text: any = { 'heartbeat-value': t('{0} 秒', view.codexHeartbeatSeconds ?? 30), 'effective-workspace': view.effectivePaths?.workspace ?? '', 'effective-managed-root': view.effectivePaths?.managedRoot ?? '', 'data-root-notice': view.dataRootNotice ? (view.dataRootNotice.kind === 'link' ? t('数据已迁移，但兼容链接 {0} 缺失或指向别处。请先退出 NearSide，再运行 {1} 修复。', view.dataRootNotice.path, view.dataRootNotice.command) : t('本地数据仍在 {0}。如需迁移到新目录，请先退出 NearSide，再运行 {1}（可选）。', view.dataRootNotice.path, view.dataRootNotice.command)) : '', 'codex-status': view.codexStatus?.status === 'ready' ? t('已连接 {0}', view.codexStatus.version) : t('未找到可用的 Codex CLI；可刷新或指定完整路径，Windows 支持 npm 安装的 codex.cmd。'), 'workspace-action-status': workspaceNote || t((view.managedWorkspaces?.recoveryStatus ?? 'idle') !== 'idle' ? '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚' : ''), 'wake-word-status': t(view.wakeWord?.status === 'loading' ? '正在准备唤醒模型…' : view.wakeWord?.status === 'error' ? '唤醒模型不可用，请重试；可用托盘显示窗口。' : ''), 'capabilities-problems': (view.capabilities?.problems ?? []).join(' · '), 'coding-backend-title': GUIDANCE[view.codingBackend] ? t('{0} 配置', GUIDANCE[view.codingBackend][0]) : '', 'coding-backend-guidance': GUIDANCE[view.codingBackend] ? t(GUIDANCE[view.codingBackend][2]) : '', 'coding-config-label': GUIDANCE[view.codingBackend]?.[1] ?? '', 'coding-permission-note': view.codingBackend === 'pi' ? t('Pi 不支持逐项审批：询问模式下任务会被拒绝，不会自动改为 YOLO。') : GUIDANCE[view.codingBackend] ? t('审批由所选执行器在任务开始时协商；不支持当前审批模式时任务会被拒绝。') : '', 'coding-backend-status': view.codingBackends?.[view.codingBackend]?.binary === 'available' ? t('已找到可执行文件；登录状态尚未验证，会在任务开始时检查。') : t('未找到可执行文件，请安装或指定路径'), ...notes };
         if (id === 'codex-status')
             p['data-ready'] = view.codexStatus?.status === 'ready' ? '1' : '0';
         if (id.startsWith('badge-')) {
@@ -425,7 +425,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             if (id === 'integratedModel')
                 return createElement('select', p, ...integratedModels.map(v => <option key={v.value} value={v.value}>{v.label}</option>));
         }
-        const actions: any = { 'coding-executor-configure': () => { setCategory('capabilities'); setExecutorPane('coding'); }, 'wake-word-retry': () => bridge?.wakeWord?.retry?.(), 'codex-rescan': () => maintain(() => api.rescanCodex(), 'rescan'), 'projects-repair': async () => { const results = await Promise.all(['state', 'managed', 'workspace'].map(root => api.repairProjects(root))); setStatus(t(results.every(r => r?.status === 'ok') ? 'Projects 目录权限已修复' : '部分 Projects 目录无法修复，请检查路径是否存在')); }, 'workspace-open-current': () => maintain(() => api.openCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-current': () => maintain(() => api.clearCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-all': () => maintain(() => api.clearAllManagedWorkspaces(), 'workspace'), 'workspace-retry-recovery': () => maintain(async () => { const v = await api.retryBackend(); return { view: v, status: v?.managedWorkspaces?.recoveryStatus === 'idle' ? 'recovered' : 'recovery_failed' }; }, 'workspace') };
+        const actions: any = { 'coding-executor-configure': () => { setCategory('capabilities'); setExecutorPane('coding'); }, 'wake-word-retry': () => bridge?.wakeWord?.retry?.(), 'codex-rescan': () => maintain(() => api.rescanCodex(), 'rescan'), 'projects-repair': async () => { const results = await Promise.all(['state', 'managed', 'workspace'].map(root => api.repairProjects(root))); setStatus(message(results.every(r => r?.status === 'ok') ? 'Projects 目录权限已修复' : '部分 Projects 目录无法修复，请检查路径是否存在')); }, 'workspace-open-current': () => maintain(() => api.openCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-current': () => maintain(() => api.clearCurrentManagedWorkspace(), 'workspace'), 'workspace-clear-all': () => maintain(() => api.clearAllManagedWorkspaces(), 'workspace'), 'workspace-retry-recovery': () => maintain(async () => { const v = await api.retryBackend(); return { view: v, status: v?.managedWorkspaces?.recoveryStatus === 'idle' ? 'recovered' : 'recovery_failed' }; }, 'workspace') };
         if (id.startsWith('voice-preset-') && ['import', 'export'].includes(id.slice(13)))
             actions[id] = async () => { const action = id.slice(13); try {
                 const r = await api.voicePreset(action, action === 'export' ? controller.snapshot().view : undefined);
@@ -436,27 +436,27 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 if (r.patch)
                     endpointPatch(r.patch);
                 const hosts = [...new Set(SELF_HOSTED_STAGES.filter(({ endpoint }: any) => r.patch?.[endpoint]).map(({ endpoint }: any) => new URL(r.patch[endpoint]).host))];
-                setNote('voice-preset-status', t(action === 'import' ? '预设已导入，请保存。' : '语音预设已导出（不含密钥）。') + (hosts.length ? ' → ' + hosts.join(', ') : ''));
+                setNote('voice-preset-status', message('{0}{1}', message(action === 'import' ? '预设已导入，请保存。' : '语音预设已导出（不含密钥）。'), hosts.length ? ' → ' + hosts.join(', ') : ''));
             }
             catch {
-                setNote('voice-preset-status', t('预设操作失败：请检查 JSON 版本、地址和模型；至少选择一个支持的完整阶段。'));
+                setNote('voice-preset-status', message('预设操作失败：请检查 JSON 版本、地址和模型；至少选择一个支持的完整阶段。'));
             } };
         if (id.startsWith('probe-') && !id.startsWith('probe-status-'))
-            actions[id] = async () => { const provider = id.slice(6); setNote('probe-status-' + provider, t('正在检查服务…')); try {
+            actions[id] = async () => { const provider = id.slice(6); setNote('probe-status-' + provider, message('正在检查服务…')); try {
                 const r = await api.nativeVoiceCapabilities(provider);
                 if (provider === 'personaplex')
                     setNativeVoices((v: any) => ({ ...v, [r.endpoint]: r.voices }));
-                setNote('probe-status-' + provider, t('服务已就绪'));
+                setNote('probe-status-' + provider, message('服务已就绪'));
             }
             catch {
-                setNote('probe-status-' + provider, t('无法确认服务能力，请先保存设置，并检查服务地址、连接和密钥。'));
+                setNote('probe-status-' + provider, message('无法确认服务能力，请先保存设置，并检查服务地址、连接和密钥。'));
             } };
         if (actions[id]) {
             const disabled = id === 'workspace-clear-all' ? buttons.workspaceDisabled : ['workspace-open-current', 'workspace-clear-current'].includes(id) ? buttons.currentDisabled : id === 'workspace-retry-recovery' ? buttons.recoveryDisabled  : snapshot.busy || maintenance;
             return <Action {...p} disabled={disabled} action={actions[id]}>{id === 'codex-rescan' ? <RefreshCw size={15} aria-hidden="true"/> : children.map(renderNode)}</Action>;
         }
         if (Object.hasOwn(text, id))
-            return createElement(tag, p, text[id]);
+            return createElement(tag, p, shown(text[id]));
         if (tag === 'main' && category === 'experience') {
             const experienceSection = <section className="setting-section experience-section" id="experience-section" key="experience-section">
                 <h2>{t('体验码')}</h2>
@@ -464,19 +464,13 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             </section>;
             return createElement(tag, p, experienceSection, ...children.map(renderNode));
         }
-        if (tag === 'main' && category === 'space') {
-            const spaceSection = <section className="setting-section space-host-section" id="space-host-section" key="space-host-section">
-                <h2>{t('设备')}</h2>
-                <p className="hint">{t('用一次性配对码把手机连到这台电脑上的 Nova。')}</p>
-                <SpaceHostPanel api={api} experienceActive={Boolean(experienceState?.active)}/>
-            </section>;
-            return createElement(tag, p, spaceSection, ...children.map(renderNode));
-        }
+        if (tag === 'main' && category === 'devices')
+            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
         return createElement(tag, p, ...children.map(renderNode));
     }
-    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{status}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
+    return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{shown(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
         e.preventDefault();
         setCategory(next);
         categoryButtons.current[next]?.focus();
-    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'phone' || category === 'hub' || category === 'space' || category === 'experience'}><div className="footer-copy"><p className="note">{t('服务配置保存后，点击重启生效。')}</p>{(notice || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
+    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'experience' || category === 'devices'}><div className="footer-copy"><p className="note">{t('服务配置保存后，点击重启生效。')}</p>{(notice || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
 }

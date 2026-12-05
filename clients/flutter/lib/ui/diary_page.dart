@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,6 +7,7 @@ import 'appear_once.dart';
 import 'local_dialog.dart';
 import 'nova_progress_line.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 export '../personal/local_diary.dart' show DiaryEntry;
 
@@ -41,8 +43,8 @@ String diaryEmptyText(
   return switch (state) {
     'no_model' =>
       zh
-          ? '还没有配置对话模型，配置好之后 $assistantName 就会开始写日记。'
-          : 'Set up a chat model and $assistantName will start its diary.',
+          ? '配好对话模型后，$assistantName 就开始写日记'
+          : 'Set up a chat model and $assistantName starts the diary',
     'timeout' || 'model_unavailable' =>
       zh
           ? '写日记时没连上模型，稍后会再试。'
@@ -92,74 +94,85 @@ class DiaryPage extends StatelessWidget {
   final String language;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
+  /// A short line stays on one line, shrinking for a long name; a long
+  /// explanation wraps.
+  Widget _empty(String text) {
+    final style = TextStyle(color: Nova.secondary, fontSize: 15, height: 1.6);
+    if (text.length > 50) {
+      return Text(text, textAlign: TextAlign.center, style: style);
+    }
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false, style: style),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.page,
-    appBar: AppBar(
-      title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
-    ),
-    body: ListenableBuilder(
-      listenable: changes,
-      builder: (context, _) {
-        final rows = entries();
-        final live = rows.any((entry) => writing?.call(entry) ?? false);
-        return NovaAppearScope(
-          ids: [
-            for (final entry in rows)
-              for (final (index, _) in _paragraphs(entry).indexed)
-                '${entry.id}:$index',
-          ],
-          live: live,
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              8,
-              20,
-              28 + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              Text(
-                t(
-                  '由 $assistantName 整理，可能不完整；只给你看，不会作为新的事实输入模型。',
-                  'Written by $assistantName and may be incomplete. For your eyes only; it never becomes model memory.',
-                ),
-                style: TextStyle(
-                  color: Nova.tertiary,
-                  fontSize: 12,
-                  height: 1.5,
-                ),
-              ),
-              if (rows.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 80),
-                  child: Column(
-                    children: [
-                      Icon(
-                        LucideIcons.notebookPen,
-                        size: 30,
-                        color: Nova.tertiary,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        emptyText(),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 15,
-                          height: 1.6,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              for (final (index, entry) in rows.indexed) ...[
-                if (index > 0) Divider(color: Nova.separator, height: 1),
-                _entry(context, entry),
-              ],
+  Widget build(BuildContext context) => DecoratedBox(
+    // Its own ground, so the page beneath never shows through as it slides in.
+    decoration: novaBackground,
+    child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+      ),
+      body: ListenableBuilder(
+        listenable: changes,
+        builder: (context, _) {
+          final rows = entries();
+          bool isWriting(DiaryEntry entry) => writing?.call(entry) ?? false;
+          final live = rows.any(isWriting);
+          // The newest finished day stays open; older days fold to a line.
+          final newest = rows.where((entry) => !isWriting(entry)).firstOrNull;
+          return NovaAppearScope(
+            ids: [
+              for (final entry in rows)
+                for (final (index, _) in _paragraphs(entry).indexed)
+                  '${entry.id}:$index',
             ],
-          ),
-        );
-      },
+            live: live,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                8,
+                18,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                if (rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 80),
+                    child: Column(
+                      children: [
+                        Icon(
+                          LucideIcons.notebookPen,
+                          size: 30,
+                          color: Nova.tertiary,
+                        ),
+                        const SizedBox(height: 12),
+                        _empty(emptyText()),
+                      ],
+                    ),
+                  ),
+                for (final entry in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _DiaryDay(
+                      key: ValueKey('diary:${entry.id}'),
+                      entry: entry,
+                      page: this,
+                      writing: isWriting(entry),
+                      openByDefault: isWriting(entry) || entry == newest,
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     ),
   );
 
@@ -167,53 +180,6 @@ class DiaryPage extends StatelessWidget {
     for (final paragraph in entry.text.split('\n\n'))
       if (paragraph.trim().isNotEmpty) paragraph.trim(),
   ];
-
-  Widget _entry(BuildContext context, DiaryEntry entry) => Padding(
-    key: ValueKey('diary:${entry.id}'),
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                diaryDate(entry.day, language),
-                style: NovaText.heading,
-              ),
-            ),
-            if (onDelete != null && !(writing?.call(entry) ?? false))
-              IconButton(
-                tooltip: t('删除日记', 'Delete entry'),
-                icon: Icon(LucideIcons.trash2, size: 18, color: Nova.tertiary),
-                onPressed: () => _delete(context, entry),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        for (final (index, paragraph) in _paragraphs(entry).indexed)
-          Padding(
-            padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
-            child: NovaAppear(
-              id: '${entry.id}:$index',
-              child: SelectableText(
-                paragraph,
-                style: TextStyle(color: Nova.text, fontSize: 16, height: 1.75),
-              ),
-            ),
-          ),
-        if (writing?.call(entry) ?? false)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: NovaSaying(
-              t('还在写这一天…', 'Still writing about this day…'),
-              key: ValueKey('diary-writing:${entry.id}'),
-              avatar: avatar,
-            ),
-          ),
-      ],
-    ),
-  );
 
   Future<void> _delete(BuildContext context, DiaryEntry entry) async {
     final confirmed = await showLocalDialog<bool>(
@@ -244,12 +210,229 @@ class DiaryPage extends StatelessWidget {
       await onDelete!(entry.id);
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(t('删除失败，请重试', 'Could not delete. Please retry.')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('删除失败，请重试', 'Could not delete. Please retry.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }
+  }
+}
+
+/// The colour a day's mood lends its date, the one place it shows. No
+/// mood is plain text.
+Color diaryMoodInk(DiaryMood? mood) => switch (mood) {
+  DiaryMood.bright => Nova.amber,
+  DiaryMood.warm => Nova.voice,
+  DiaryMood.calm => Nova.accent,
+  DiaryMood.low => Nova.tertiary,
+  null => Nova.text,
+};
+
+/// One day. Being written it is lifted; finished and open it rests; folded
+/// it settles to one line. The day's mood colours only its date. A tap on a
+/// folded day opens it.
+class _DiaryDay extends StatefulWidget {
+  const _DiaryDay({
+    super.key,
+    required this.entry,
+    required this.page,
+    required this.writing,
+    required this.openByDefault,
+  });
+  final DiaryEntry entry;
+  final DiaryPage page;
+  final bool writing, openByDefault;
+
+  @override
+  State<_DiaryDay> createState() => _DiaryDayState();
+}
+
+class _DiaryDayState extends State<_DiaryDay> {
+  /// The reader's own choice, kept over the default once made.
+  bool? opened;
+
+  String t(String zh, String en) => widget.page.t(zh, en);
+
+  ({String day, String month, String weekday}) _date() {
+    final date = DateTime.tryParse(widget.entry.day);
+    if (date == null) return (day: widget.entry.day, month: '', weekday: '');
+    final zh = widget.page.language == 'zh';
+    const zhWeek = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const enWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const enMonth = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return (
+      day: '${date.day}',
+      month: zh ? '${date.month}月' : enMonth[date.month - 1],
+      weekday: (zh ? zhWeek : enWeek)[date.weekday - 1],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final open = widget.writing || (opened ?? widget.openByDefault);
+    final ink = diaryMoodInk(entry.mood);
+    final date = _date();
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    final paragraphs = DiaryPage._paragraphs(entry);
+    final Widget body;
+    if (!open) {
+      body = Semantics(
+        button: true,
+        expanded: false,
+        label: diaryDate(entry.day, widget.page.language),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => opened = true),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 32,
+                    child: Text(
+                      date.day,
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  Text(
+                    date.weekday,
+                    style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      paragraphs.firstOrNull ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Nova.secondary, fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      body = Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  date.day,
+                  style: TextStyle(
+                    color: widget.writing ? Nova.text : ink,
+                    fontSize: 44,
+                    height: .95,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -1.5,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          date.month,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          date.weekday,
+                          style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.page.onDelete != null && !widget.writing)
+                  PopupMenuButton<String>(
+                    tooltip: t('更多', 'More'),
+                    icon: Icon(
+                      LucideIcons.ellipsis,
+                      size: 18,
+                      color: Nova.tertiary,
+                    ),
+                    onSelected: (_) => widget.page._delete(context, entry),
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(
+                          t('删除日记', 'Delete entry'),
+                          style: TextStyle(color: Nova.red),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            for (final (index, paragraph) in paragraphs.indexed)
+              Padding(
+                padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
+                child: NovaAppear(
+                  id: '${entry.id}:$index',
+                  child: SelectableText(
+                    paragraph,
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 16,
+                      height: 1.75,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.writing)
+              Padding(
+                padding: EdgeInsets.only(top: paragraphs.isEmpty ? 0 : 12),
+                child: NovaSaying(
+                  t('还在写这一天…', 'Still writing about this day…'),
+                  key: ValueKey('diary-writing:${entry.id}'),
+                  avatar: widget.page.avatar,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    return AnimatedContainer(
+      duration: animate ? NovaMotion.base : Duration.zero,
+      curve: NovaMotion.enter,
+      decoration: novaSurface(
+        context,
+        level: widget.writing
+            ? NovaLevel.lifted
+            : open
+            ? NovaLevel.resting
+            : NovaLevel.settled,
+        tint: widget.writing ? Nova.accent : null,
+      ),
+      child: Material(type: MaterialType.transparency, child: body),
+    );
   }
 }

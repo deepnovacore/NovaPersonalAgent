@@ -257,7 +257,7 @@ export function ImPanel({ api }: any) {
 
             {!state ? <p>{t('正在读取连接状态…')}</p> : !state.available ? <>
                 <p className="personal-hint">{state.error || t('当前运行环境尚未启用飞书连接。')}</p>
-                <p className="personal-hint">{t('需要安装 lark-cli 1.0.69 或更高版本，再重新打开 Nova。')}</p>
+                <p className="personal-hint">{t('需要安装 lark-cli 1.0.69 或更高版本，再重新打开 NearSide。')}</p>
             </> : <>
                 {!connected && <ol className="im-steps" aria-label={t('飞书连接进度')}>
                     {['连接应用', '授权账号', '选择会话'].map((title, index) => <li key={title} aria-current={index === (!state.configured ? 0 : !connected ? 1 : 2) ? 'step' : undefined}>

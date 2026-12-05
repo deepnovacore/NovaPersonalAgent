@@ -1,4 +1,3 @@
-import '../space/space_storage.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/widgets.dart';
@@ -18,6 +17,24 @@ import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
+import '../services/preferences.dart' show savedAppLanguage;
+import '../sync/background_owner.dart';
+import '../sync/space_schedules.dart' show noticeTag;
+
+/// 15 §3.2 on the phone: in a synced Space the `work` log decides which
+/// device runs each slot (set by the app while the Space's logs are attached).
+abstract interface class ScheduleSpaceGate {
+  /// `run`, `wait`, `skip` (another device has it) or `missed`.
+  Future<String> gate(Map<String, dynamic> run, {required bool foreground});
+
+  /// A run this phone settled: its result to the log, a notice to the
+  /// others. Only a slot this phone holds and has not reported reads
+  /// [result].
+  Future<void> finished(
+    Map<String, dynamic> run,
+    Future<String> Function() result,
+  );
+}
 
 /// Deletes one run's task conversation and tool journal from secure storage.
 Future<void> purgeScheduleRunStorage(String runId) async {
@@ -42,6 +59,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ModelSettings models;
   final ModelClient Function()? clientFactory;
   final AgentWorkspace? workspace;
+
+  /// Set while a synced Space's logs are attached; without it a synced Space
+  /// runs nothing new (the headless engine has no hub link).
+  ScheduleSpaceGate? space;
 
   /// Answers `web.search` in runs with the web scope. The app sets its own
   /// search so the user's key and the sources' rest periods are shared; the
@@ -85,9 +106,6 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     bool headless = false,
     AgentWorkspace? workspace,
   }) async {
-    if (SpaceStorage.active?.mode == SpaceMode.client) {
-      throw StateError('client_runtime_forbidden');
-    }
     final nativeWake = ScheduleWake();
     await nativeWake.acquire(headless: headless);
     try {
@@ -157,15 +175,68 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> wake() {
-    if (_disposed || SpaceStorage.active?.mode == SpaceMode.client) {
+    if (_disposed) {
+      return Future.value();
+    }
+    // In a synced Space the planner decides per slot (15 §3.2), not the owner.
+    if (!BackgroundGate.shared() &&
+        !BackgroundGate.allows(BackgroundWork.all)) {
       return Future.value();
     }
     return _wakeInFlight ??= _wake().whenComplete(() => _wakeInFlight = null);
   }
 
+  /// 15 §3.2: what the Space says about a queued run. Settles one another
+  /// device has, or nobody ran in time; true when it may start now.
+  Future<bool> _admit(Map<String, dynamic> run) async {
+    if (!BackgroundGate.shared()) return true;
+    final decision = space == null
+        ? 'wait'
+        : await space!.gate(run, foreground: foreground);
+    if (decision == 'run') return true;
+    if (decision != 'wait') {
+      await repository.settleElsewhere(
+        run['run_id'],
+        decision == 'skip' ? 'skipped' : 'missed',
+        decision == 'skip' ? 'ran_elsewhere' : 'missed_slot',
+      );
+    }
+    return false;
+  }
+
+  /// Ended runs that may hold a slot of the Space (a won slot missed too).
+  static const _ended = {
+    'completed',
+    'failed',
+    'outcome_unknown',
+    'cancelled',
+    'missed',
+  };
+
   Future<void> _wake() async {
     try {
-      await repository.claimDue();
+      // An expired run settles before the next slot is collected, so it
+      // does not cost that slot.
+      if (BackgroundGate.shared() && space != null) {
+        for (final run in repository.runs.where(
+          (r) => r['status'] == 'claimed',
+        )) {
+          try {
+            if (await space!.gate(run, foreground: false)
+                case 'skip' || 'missed') {
+              await _admit(run);
+            }
+          } catch (_) {
+            // Looked at again below.
+          }
+        }
+      }
+      // A synced Space collects new slots only with its logs attached: a run
+      // still waiting from the last slot must settle first (the headless
+      // engine and a cold start have no link yet).
+      if (!BackgroundGate.shared() || space != null) {
+        await repository.claimDue();
+      }
       var failed = false;
       for (final queued in repository.runs.where(
         (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
@@ -192,10 +263,26 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           } else if (run['status'] != 'claimed') {
             continue;
           }
+          // A released run too: it may have been parked before this phone
+          // joined the Space.
+          if (!await _admit(repository.run(run['run_id']))) continue;
           await _execute(repository.run(run['run_id']));
         } catch (_) {
           // One unreadable run must not starve the rules queued behind it.
           failed = true;
+        }
+      }
+      // Every run this phone won and settled reports to the log, those an
+      // interrupted process left `outcome_unknown` included (once each).
+      if (BackgroundGate.shared() && space != null) {
+        for (final done in repository.runs.where(
+          (r) => _ended.contains(r['status']),
+        )) {
+          try {
+            await space!.finished(done, () => result(done['run_id']));
+          } catch (_) {
+            // Next wake.
+          }
         }
       }
       if (failed) throw StateError('run_failed');
@@ -217,22 +304,31 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     final (title, body) = switch (outcome) {
       'completed' => (
         spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
-        spaceText('打开 Nova 查看结果', 'Open Nova to see the result'),
+        spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
       ),
       'failed' => (
         spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
-        spaceText('打开 Nova 查看原因', 'Open Nova to see why'),
+        spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
       ),
       _ => (
         spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
         spaceText(
-          '部分操作可能已经执行，请打开 Nova 核对',
-          'Some actions may have run. Open Nova to check.',
+          '部分操作可能已经执行，请打开 NearSide 核对',
+          'Some actions may have run. Open NearSide to check.',
         ),
       ),
     };
+    final schedule = repository.runs
+        .where((r) => r['run_id'] == runId)
+        .firstOrNull?['schedule_id'];
     try {
-      await _nativeWake.notifyResult('schedule.$runId', title, body);
+      await _nativeWake.notifyResult(
+        'schedule.$runId',
+        title,
+        body,
+        // The result stands in for the "time's up" reminder (15 §3.5).
+        remind: schedule is String ? noticeTag(schedule) : null,
+      );
     } catch (_) {
       // Best effort: the run row already holds the outcome.
     }
@@ -288,8 +384,14 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       await journal.open();
       final taskId = await store.create();
       await repository.bindTask(id, taskId);
-      if (config == null ||
-          '${config.endpoint}|${config.model}' != definition['provider']) {
+      // A definition from the Space runs on this phone's model of the moment,
+      // kept for the whole run.
+      final bound =
+          definition['provider'] == ScheduleRepository.spaceProvider &&
+              config != null
+          ? '${config.endpoint}|${config.model}'
+          : definition['provider'];
+      if (config == null || '${config.endpoint}|${config.model}' != bound) {
         await repository.checkpoint(
           id,
           revision,
@@ -341,7 +443,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         backgroundExecution: BackgroundExecution(),
         clientFactory: clientFactory,
         beforeModel: (config) async {
-          if ('${config.endpoint}|${config.model}' != definition['provider'] ||
+          if ('${config.endpoint}|${config.model}' != bound ||
               repository.run(id)['control_revision'] != revision) {
             throw StateError('authorization_changed');
           }
@@ -350,8 +452,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       _active = host;
       _changed();
       await repository.checkpoint(id, revision, 'running');
+      final language = await savedAppLanguage();
       await host.send(
         taskId,
+        language: language,
         'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nReport what was actually observed or done. A denied action or unknown outcome is not success. Do not broaden the selected context or execution scope.',
         userAuthored: false,
         approve: (offer) async {

@@ -96,6 +96,9 @@ class ChatCompletionsCascadeLlm implements CascadeLlm {
       for (final call in normalized) {
         yield call;
       }
+    } on AgentFailure catch (failure) {
+      // Keep the code (`local_model_background` above all): the call decides by it.
+      throw CascadeFailure(failure.code);
     } finally {
       remove();
       client.cancel();

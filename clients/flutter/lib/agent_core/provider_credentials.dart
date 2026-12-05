@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../space/space_storage.dart';
 import 'model_client.dart';
+import 'dev_key_seed.dart';
 import 'model_presets.dart';
 
 class ProviderCredential {
@@ -17,8 +18,13 @@ class ProviderCredential {
     required this.label,
     required this.key,
     this.protocol,
+    this.auth = CredentialAuth.bearer,
   });
   final String id, endpoint, label, key;
+
+  /// How [key] is sent. An account sign-in and a pasted key for the same
+  /// address are separate records; a record without one is a pasted key.
+  final CredentialAuth auth;
 
   /// The API this endpoint was saved with (a custom endpoint may speak
   /// Responses). Absent in older records, which read as the preset's protocol
@@ -30,16 +36,42 @@ class ProviderCredential {
     'label': label,
     'key': key,
     if (protocol != null) 'protocol': protocol!.name,
+    if (auth.isAccount) 'auth': auth.name,
   };
 }
 
-/// Device-wide API keys; model selections and OAuth accounts stay Space-scoped.
+/// API keys of one Space (all Spaces in development builds); model
+/// selections and OAuth accounts stay Space-scoped.
 class ProviderCredentials {
   ProviderCredentials({
     this.storage = const FlutterSecureStorage(),
     this.readOnly = false,
-  });
+    bool? shared,
+  }) : shared = shared ?? sharedByDefault,
+       _suffix = SpaceStorage.secureKey('');
   final FlutterSecureStorage storage;
+
+  /// Development builds (`NOVA_DEV_KEYS`) share; tests switch it.
+  static bool sharedByDefault = devKeysEnabled;
+
+  /// One registry for every Space on this device: development builds only
+  /// (`NOVA_DEV_KEYS`), so debugging does not mean pasting keys per Space.
+  /// Otherwise each Space keeps its own keys, captured at construction: a
+  /// later Space switch never moves an instance to another Space's keys.
+  final bool shared;
+  final String _suffix;
+
+  /// [base] as this instance stores it: shared, or in its own Space.
+  String _scoped(String base) => shared ? base : '$base$_suffix';
+  String get _key => _scoped(storageKey);
+  String get _aliasKey => _scoped(aliasKey);
+  String get _noticeKey => _scoped(mergeNoticeKey);
+
+  /// Whether a stored setting [key] (of [base]) is one this registry serves:
+  /// every Space's when shared, else only its own Space's.
+  bool _serves(String key, String base) => shared
+      ? key == base || key.startsWith('$base.space.')
+      : key == _scoped(base);
 
   /// For the headless scheduled-run engine. It runs in its own isolate, so the
   /// queue below cannot order its writes against the app's: it never writes.
@@ -94,7 +126,7 @@ class ProviderCredentials {
 
   /// [body] gets the migrated registry.
   Future<T> _run<T>(Future<T> Function(List<ProviderCredential> entries) body) {
-    final old = _tails[storageKey];
+    final old = _tails[_key];
     Future<T> execute() async {
       try {
         // [_migrate] records its setting rewrites here, so [_mergeDuplicates]
@@ -103,8 +135,8 @@ class ProviderCredentials {
         // imported in decides which duplicate is kept, so every reader (the
         // headless engine included) must import them in the same order.
         final records = SplayTreeMap.of(await storage.readAll());
-        final entries = _load(records[storageKey]);
-        _aliases = _loadAliases(records[aliasKey]);
+        final entries = _load(records[_key]);
+        _aliases = _loadAliases(records[_aliasKey]);
         await _migrateRegistries(entries, records);
         await _migrate(entries, records);
         await _mergeDuplicates(entries, records);
@@ -119,10 +151,10 @@ class ProviderCredentials {
 
     final result = old == null ? execute() : old.then((_) => execute());
     final tail = result.then<void>((_) {}, onError: (Object _) {});
-    _tails[storageKey] = tail;
+    _tails[_key] = tail;
     unawaited(
       tail.whenComplete(() {
-        if (identical(_tails[storageKey], tail)) _tails.remove(storageKey);
+        if (identical(_tails[_key], tail)) _tails.remove(_key);
       }),
     );
     return result;
@@ -176,19 +208,25 @@ class ProviderCredentials {
       _run((entries) async => List.unmodifiable(entries));
   Future<ProviderCredential?> get(String id) =>
       _run((entries) async => entries.where((e) => e.id == id).firstOrNull);
+
+  /// The credential [credentialId] names (whatever its [CredentialAuth]),
+  /// or else the one saved for [endpoint] with [auth].
   Future<ProviderCredential?> resolve(
     String endpoint, {
     String? credentialId,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) => _run(
-    (entries) async => _resolveIn(entries, endpoint, credentialId, _aliases),
+    (entries) async =>
+        _resolveIn(entries, endpoint, credentialId, _aliases, auth),
   );
 
   static ProviderCredential? _resolveIn(
     List<ProviderCredential> entries,
     String endpoint,
     String? credentialId,
-    Map<String, String> aliases,
-  ) {
+    Map<String, String> aliases, [
+    CredentialAuth auth = CredentialAuth.bearer,
+  ]) {
     final scope = scopeForEndpoint(endpoint);
     if (credentialId != null) {
       // An id merged away (perhaps by another instance since it was read)
@@ -200,9 +238,10 @@ class ProviderCredentials {
           ? selected
           : null;
     }
+    final same = entries.where((e) => e.auth == auth);
     // Doubao recognition and synthesis accept one big-model speech key.
-    return entries.where((e) => e.endpoint == scope).firstOrNull ??
-        entries.where((e) => _covers(e.endpoint, scope)).firstOrNull;
+    return same.where((e) => e.endpoint == scope).firstOrNull ??
+        same.where((e) => _covers(e.endpoint, scope)).firstOrNull;
   }
 
   /// Unreadable aliases read as none: they only ever widen what resolves.
@@ -220,7 +259,7 @@ class ProviderCredentials {
   }
 
   Future<void> _writeAliases() =>
-      storage.write(key: aliasKey, value: jsonEncode(_aliases));
+      storage.write(key: _aliasKey, value: jsonEncode(_aliases));
 
   Future<ProviderCredential> save({
     String? id,
@@ -228,13 +267,14 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) async {
     // The on-device model has no endpoint or key to keep. Checked before the
     // registry is opened, which would report any failure as unavailable.
     if (protocol == ModelProtocol.local) {
       throw const AgentFailure('invalid_model_settings');
     }
-    return _save(id, endpoint, key, label, protocol);
+    return _save(id, endpoint, key, label, protocol, auth);
   }
 
   Future<ProviderCredential> _save(
@@ -243,6 +283,7 @@ class ProviderCredentials {
     String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth,
   ) => _run((entries) async {
     if (readOnly) throw const AgentFailure(_readOnlyFailure);
     final (value, changed) = _saveIn(
@@ -252,6 +293,7 @@ class ProviderCredentials {
       key: key,
       label: label,
       protocol: protocol,
+      auth: auth,
     );
     if (changed) await _write(entries);
     return value;
@@ -288,6 +330,10 @@ class ProviderCredentials {
   }
 
   /// [save] on [entries] in memory; also says whether anything changed.
+  /// [auth] is part of the record's identity: a new [key] for [id] naming a
+  /// record of another kind (a key typed over an account sign-in, say) does
+  /// not edit it, the record for [endpoint] with [auth] is. An empty [key]
+  /// keeps the named record's secret and so its kind (a protocol change).
   static (ProviderCredential, bool) _saveIn(
     List<ProviderCredential> entries, {
     String? id,
@@ -295,6 +341,7 @@ class ProviderCredentials {
     required String key,
     String? label,
     ModelProtocol? protocol,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) {
     // The on-device model has no endpoint or key to keep (also guards
     // [CredentialTransaction.save], whose failures reach the caller as is).
@@ -302,19 +349,24 @@ class ProviderCredentials {
       throw const AgentFailure('invalid_model_settings');
     }
     final requested = scopeForEndpoint(endpoint);
-    final byId = entries.where((e) => e.id == id).firstOrNull;
-    if (id != null && byId == null) {
+    final named = entries.where((e) => e.id == id).firstOrNull;
+    if (id != null && named == null) {
       throw const AgentFailure('provider_credential_missing');
     }
+    final byId = named != null && (named.auth == auth || key.isEmpty)
+        ? named
+        : null;
+    if (byId != null) auth = byId.auth;
+    bool kin(ProviderCredential e, String scope) =>
+        e.endpoint == scope && e.auth == auth;
     // Editing a shared key from its partner side keeps the record where it is.
     final scope = byId != null && _covers(byId.endpoint, requested)
         ? byId.endpoint
         : requested;
     // One key per provider: a key typed for a provider that already has one
     // replaces it in place, so every setting that refers to it keeps working.
-    final existing =
-        byId ?? entries.where((e) => e.endpoint == scope).firstOrNull;
-    if (entries.any((e) => e.endpoint == scope && e != existing)) {
+    final existing = byId ?? entries.where((e) => kin(e, scope)).firstOrNull;
+    if (entries.any((e) => kin(e, scope) && e != existing)) {
       throw const AgentFailure('provider_credential_conflict');
     }
     final secret = key.isEmpty && existing?.endpoint == scope
@@ -336,10 +388,16 @@ class ProviderCredentials {
       endpoint: scope,
       label: label?.trim().isNotEmpty == true
           ? label!.trim()
-          : existing?.label ?? ModelPreset.forEndpoint(scope)?.name ?? scope,
+          : existing?.label ??
+                (auth.isAccount
+                        ? ModelPreset.forAccount(auth)
+                        : ModelPreset.forEndpoint(scope))
+                    ?.name ??
+                scope,
       key: secret,
       protocol:
           chosen ?? (existing?.endpoint == scope ? existing?.protocol : null),
+      auth: auth,
     );
     if (existing != null) {
       entries[entries.indexOf(existing)] = value;
@@ -354,12 +412,12 @@ class ProviderCredentials {
   /// merged registry, so it survives a crash between the two; it is only
   /// reported once the registry really holds one key per provider.
   Future<bool> takeMergeNotice() => _run((entries) async {
-    if (readOnly || await storage.read(key: mergeNoticeKey) == null) {
+    if (readOnly || await storage.read(key: _noticeKey) == null) {
       return false;
     }
-    final scopes = entries.map((e) => e.endpoint).toSet();
+    final scopes = entries.map((e) => (e.endpoint, e.auth)).toSet();
     if (scopes.length != entries.length) return false;
-    await storage.delete(key: mergeNoticeKey);
+    await storage.delete(key: _noticeKey);
     return true;
   });
 
@@ -404,6 +462,7 @@ class ProviderCredentials {
         label: v['label'] as String,
         key: v['key'] as String,
         protocol: _storedProtocol(v['protocol']),
+        auth: CredentialAuth.parse(v['auth']),
       );
       if (entry.id.isEmpty ||
           !ids.add(entry.id) ||
@@ -425,7 +484,7 @@ class ProviderCredentials {
 
   Future<void> _write(List<ProviderCredential> entries) async {
     await storage.write(
-      key: storageKey,
+      key: _key,
       value: jsonEncode({
         'version': 1,
         'credentials': entries.map((e) => e.toJson()).toList(),
@@ -434,15 +493,21 @@ class ProviderCredentials {
     _changes.add(null);
   }
 
+  /// Shared (development): every Space's registry folds into the device one.
+  /// Per Space: the device-wide registry an earlier build kept moves into the
+  /// first Space that opens it; the other Spaces start without its keys.
   Future<void> _migrateRegistries(
     List<ProviderCredential> entries,
     Map<String, String> records,
   ) async {
-    final oldKeys = records.keys
-        .where((key) => key.startsWith('$storageKey.space.'))
-        .toList();
+    final oldKeys = shared
+        ? records.keys.where((key) => key.startsWith('$storageKey.space.'))
+        : [
+            if (_key != storageKey && records.containsKey(storageKey))
+              storageKey,
+          ];
     if (oldKeys.isEmpty) return;
-    for (final key in oldKeys) {
+    for (final key in oldKeys.toList()) {
       for (final entry in _load(records[key])) {
         final existing = entries.where((e) => e.id == entry.id).firstOrNull;
         if (existing == null) {
@@ -453,10 +518,17 @@ class ProviderCredentials {
         }
       }
     }
+    if (!shared) {
+      _aliases = {..._loadAliases(records[aliasKey]), ..._aliases};
+    }
     // Preserve IDs; keys sharing an endpoint are merged by [_mergeDuplicates].
     if (readOnly) return;
     await _write(entries);
-    for (final key in oldKeys) {
+    if (!shared) {
+      await _writeAliases();
+      await storage.delete(key: aliasKey);
+    }
+    for (final key in oldKeys.toList()) {
       await storage.delete(key: key);
     }
   }
@@ -469,12 +541,8 @@ class ProviderCredentials {
     var registryChanged = false;
     for (final record in records.entries) {
       final configKey = record.key;
-      final model =
-          configKey == 'nova.dart-model.v1' ||
-          configKey.startsWith('nova.dart-model.v1.space.');
-      final voice =
-          configKey == 'nova.voice.v1' ||
-          configKey.startsWith('nova.voice.v1.space.');
+      final model = _serves(configKey, 'nova.dart-model.v1');
+      final voice = _serves(configKey, 'nova.voice.v1');
       if (!model && !voice) continue;
       Map<String, dynamic> value;
       try {
@@ -495,7 +563,10 @@ class ProviderCredentials {
             return; // Preserve malformed legacy secrets for explicit repair.
           }
           var credential = entries
-              .where((e) => e.endpoint == scope && e.key == secret)
+              .where(
+                (e) =>
+                    e.endpoint == scope && !e.auth.isAccount && e.key == secret,
+              )
               .firstOrNull;
           if (credential == null) {
             credential = ProviderCredential(
@@ -553,14 +624,9 @@ class ProviderCredentials {
     }
   }
 
-  static bool _isModelConfig(String key) =>
-      key == 'nova.dart-model.v1' ||
-      key.startsWith('nova.dart-model.v1.space.');
-  static bool _isSupportConfig(String key) =>
-      key == 'nova.model-support.v1' ||
-      key.startsWith('nova.model-support.v1.space.');
-  static bool _isVoiceConfig(String key) =>
-      key == 'nova.voice.v1' || key.startsWith('nova.voice.v1.space.');
+  bool _isModelConfig(String key) => _serves(key, 'nova.dart-model.v1');
+  bool _isSupportConfig(String key) => _serves(key, 'nova.model-support.v1');
+  bool _isVoiceConfig(String key) => _serves(key, 'nova.voice.v1');
   static const _voiceSlots = ['integrated', 'asr', 'tts', 'fastLlm'];
 
   /// Older builds kept several keys per endpoint; now there is one. For each
@@ -575,9 +641,9 @@ class ProviderCredentials {
     List<ProviderCredential> entries,
     Map<String, String> records,
   ) async {
-    final groups = <String, List<ProviderCredential>>{};
+    final groups = <(String, CredentialAuth), List<ProviderCredential>>{};
     for (final entry in entries) {
-      groups.putIfAbsent(entry.endpoint, () => []).add(entry);
+      groups.putIfAbsent((entry.endpoint, entry.auth), () => []).add(entry);
     }
     if (groups.values.every((group) => group.length == 1)) return;
     final configs = <String, Map<String, dynamic>>{};
@@ -642,7 +708,7 @@ class ProviderCredentials {
     // between the two would lose them for good, since the next run finds
     // nothing to merge.
     await _writeAliases();
-    await storage.write(key: mergeNoticeKey, value: '1');
+    await storage.write(key: _noticeKey, value: '1');
     entries.removeWhere((e) => keeperOf.containsKey(e.id));
     await _write(entries);
   }

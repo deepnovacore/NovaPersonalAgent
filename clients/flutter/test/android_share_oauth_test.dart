@@ -63,7 +63,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         final zh = language == 'zh';
-        expect(find.text(zh ? '分享到 Nova' : 'Share to Nova'), findsOneWidget);
+        expect(
+          find.text(zh ? '分享到 NearSide' : 'Share to NearSide'),
+          findsOneWidget,
+        );
         for (final ios in [
           '快捷指令',
           '轻点背面',
@@ -76,9 +79,9 @@ void main() {
         ]) {
           expect(find.textContaining(ios), findsNothing, reason: ios);
         }
-        expect(find.textContaining('NovaCore'), findsWidgets);
+        expect(find.textContaining('NearSide'), findsWidgets);
         expect(
-          find.textContaining(zh ? '发给 Nova' : 'Send to Nova'),
+          find.textContaining(zh ? '发给 NearSide' : 'Send to NearSide'),
           findsOneWidget,
         );
       }, variant: android);
@@ -128,7 +131,7 @@ void main() {
     });
     tearDown(() {
       debugDefaultTargetPlatformOverride = null;
-      BrowserReturn.grace = const Duration(milliseconds: 1200);
+      BrowserReturn.grace = BrowserReturn.defaultGrace;
       _lifecycle(const [AppLifecycleState.resumed]);
     });
 
@@ -175,7 +178,7 @@ void main() {
     });
     tearDown(() {
       debugDefaultTargetPlatformOverride = null;
-      BrowserReturn.grace = const Duration(milliseconds: 1200);
+      BrowserReturn.grace = BrowserReturn.defaultGrace;
       _lifecycle(const [AppLifecycleState.resumed]);
     });
 

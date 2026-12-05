@@ -5,8 +5,7 @@ import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {EventEmitter} from 'node:events'
-import {HostModelRoutesStore} from '../src/space-host/model-settings.js'
-import type {SpaceHostController} from '../src/space-host/config.js'
+import {HostModelRoutesStore} from '../src/data-space/model-settings.js'
 import {test} from 'node:test'
 import {installDesktopControl, handleFeishuSettings, handlePersonalSettings, connectionsProjection, PERSONAL_SETTINGS_METHODS, desktopBudgetFailure, type DesktopCapabilityState} from '../src/desktop/desktop-control.js'
 import {runDesktopEntry} from '../src/desktop/desktop-session.js'
@@ -134,17 +133,17 @@ test('settings connections port admits only sources, connectors and discovery sc
 })
 
 
-test('settings Space port routes pairing controls but rejects mobile commands', async () => {
+test('settings Space port routes only model controls', async () => {
   const calls: unknown[] = []
   const command = (input: unknown) => {calls.push(input); return Promise.resolve({ok: true, data: {available: true}})}
-  for (const method of ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke']) {
+  for (const method of ['space.models.status', 'space.models.configure']) {
     assert.ok(PERSONAL_SETTINGS_METHODS.includes(method), method)
     assert.deepEqual(await handlePersonalSettings(command, method, {}), {available: true}, method)
   }
-  assert.equal(calls.length, 5)
-  for (const method of ['space.mobile_action', 'space.mobile_result'])
+  assert.equal(calls.length, 2)
+  for (const method of ['space.status', 'space.invitation', 'space.pairings', 'space.mobile_action'])
     assert.deepEqual(await handlePersonalSettings(command, method, {}), {error: 'unsupported'})
-  assert.equal(calls.length, 5)
+  assert.equal(calls.length, 2)
 })
 
 
@@ -153,10 +152,8 @@ test('private settings pass local identity to the real Host without authorizing 
   const host = new PersonalAgentHost({path: join(dir, 'personal.json'), userScope: 'fixture', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
   try {
     await host.open({deferBackground: true})
-    const status = host.spaceHostStatus()
-    assert.deepEqual(await handlePersonalSettings(host.command.bind(host), 'space.status', {}), status)
     for (const context of [undefined, {client_id: 'phone:fixture'}]) {
-      for (const method of ['space.status', 'space.models.status', 'space.models.configure']) {
+      for (const method of ['space.models.status', 'space.models.configure']) {
         const result = await host.command({type: 'personal.command', request_id: 'remote', method, params: {}}, context) as {ok: boolean; error: string}
         assert.equal(result.ok, false)
         assert.equal(result.error, 'local_desktop_required')
@@ -236,7 +233,7 @@ test('desktop model commands reach the shared store and durable writes notify on
   const models = new HostModelRoutesStore(join(dir, 'space.json'), {DEEPSEEK_API_KEY: 'private-key'})
   const parentPort = new Parent(), stop = new AbortController()
   const control = installDesktopControl({parentPort, signal: stop.signal, status: () => undefined})
-  host.setSpaceHost({modelsStatus: () => models.view(), configureModels: (params: unknown, opId: string) => models.configure(params, opId), open: () => Promise.resolve(), close: () => Promise.resolve(), status: () => ({mode: 'host', clients: []})} as unknown as SpaceHostController)
+  host.setSpaceModels(models)
   try {
     await host.open({deferBackground: true})
     const command = host.command.bind(host)

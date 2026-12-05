@@ -84,6 +84,8 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:experience:select',
     'nova:experience:send',
     'nova:knowledge:action',
+    'nova:language:changed',
+    'nova:language:get',
     'nova:local-models:command',
     'nova:local-models:event',
     'nova:memory-board:clear',
@@ -102,6 +104,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:native-audio:terminal',
     'nova:orb-menu:show',
     'nova:orb:dormant',
+    'nova:orch:workspace-directory',
     'nova:personal:article',
     'nova:personal:build-directory',
     'nova:personal:collapsed',
@@ -142,7 +145,10 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:setup:save',
     'nova:setup:status',
     'nova:setup:test-key',
-    'nova:space:create',
+    'nova:space:action',
+    'nova:space:approval',
+    'nova:space:local-auth',
+    'nova:space:task',
     'nova:visor:configure',
     'nova:visor:get',
     'nova:visor:refresh',
@@ -315,7 +321,7 @@ test('the orb menu opens the settings panel above the quit separator', async () 
     'the settings entry sits above the separator',
   )
   assert.ok(
-    body.indexOf("{ type: 'separator' }") < body.indexOf('退出 Nova Personal Agent'),
+    body.indexOf("{ type: 'separator' }") < body.indexOf('退出 NearSide'),
     'quit still sits below the separator',
   )
 })
@@ -491,7 +497,9 @@ test('every settings write goes through one queue so overlapping patches merge',
 
 test('a stored secret that would poison the child environment blocks spawn', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const decrypt = source.slice(source.indexOf('function decryptSecretsForSpawn('))
+  // The check sits in decryptSavedSecrets, which decryptSecretsForSpawn calls (also used by credential sync, 17).
+  assert.match(source, /function decryptSecretsForSpawn\([^)]*\) \{\n  const decrypted = decryptSavedSecrets\(/)
+  const decrypt = source.slice(source.indexOf('function decryptSavedSecrets('))
   const body = decrypt.slice(0, decrypt.indexOf('\n}\n'))
 
   // A NUL in an env value makes Node refuse the spawn, which would quit the app
@@ -868,7 +876,7 @@ test('quit kills a local engine that does not stop before its deadline', async (
   const deadline = Number(source.match(/^const ENGINE_STOP_DEADLINE_MS = (\d+)$/m)[1])
   let beforeQuit, releaseDeadline, kills = 0, quits = 0
   const context = vm.createContext({
-    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}}, tailscaleRelay: {close: async () => {}},
+    computerOverlay: null, sourceSmokeStage() {}, feishuSetupOwner: {release: async () => {}},
     app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
     settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
@@ -1344,7 +1352,7 @@ test('main owns the fixed orb menu and validates every menu and board sender', a
 
   assert.match(source, /ipcMain\.on\('nova:orb-menu:show', event => \{\n\s*if \(mainWindow && event\.sender === mainWindow\.webContents\)/)
   assert.match(source, /记忆面板/)
-  assert.match(source, /退出 Nova Personal Agent/)
+  assert.match(source, /退出 NearSide/)
   assert.match(source, /click: \(\) => app\.quit\(\)/)
   assert.match(source, /event\.sender !== boardWindow\.webContents/)
   assert.match(source, /event\.sender === mainWindow\.webContents/)
@@ -1378,7 +1386,7 @@ test('drag and orb menu paths stay sender validated and bounded', async () => {
   assert.match(mainSource, /validDragDelta/)
   assert.match(mainSource, /ipcMain\.on\('nova:confirmation-mode', \(event, active\) => \{\n\s*if \(!mainWindow \|\| event\.sender !== mainWindow\.webContents\) return\n\s*if \(typeof active !== 'boolean'\) return/u)
   assert.match(mainSource, /orbWindow\.finishDrag\(position\)/u)
-  assert.match(mainSource, /label: t\("退出 Nova Personal Agent"\)/)
+  assert.match(mainSource, /label: t\("退出 NearSide"\)/)
   assert.match(mainSource, /click: \(\) => app\.quit\(\)/)
 })
 

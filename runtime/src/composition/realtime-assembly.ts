@@ -1,9 +1,20 @@
+import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
+import {desktopCredentials} from '../desktop/space-credentials.js'
+import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
+import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
+import {SpaceApprovals} from '../personal-agent/space-approvals.js'
+import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
+import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
+import {SpaceSchedules} from '../personal-agent/space-schedules.js'
+import type {DeviceInfo} from '../personal-agent/settings-sync.js'
+import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
 export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerifierConsumer} from '../memory/consumer.js'
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
-import {readHostSpaceConfig,loadSpaceHostController} from '../space-host/config.js'
+import {readHostSpaceConfig} from '../data-space/config.js'
+import {HostModelRoutesStore} from '../data-space/model-settings.js'
 import type {UsageContext} from '../usage/context.js'
 import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
@@ -208,6 +219,12 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostConfigPath?:string
   /** Environment the Space owner credential projection must read; defaults to the Host process environment. */
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+  /** The personal memory's Space directory (`<ledger>.space`); without it the desktop runs no Space logs, schedules or tasks. */
+  readonly spaceDirectory?: string
+  /** The host's ledger carries its Space: it runs even when local memory is off for want of memory models. */
+  readonly spaceLedger?: boolean
+  /** S7: whether this device may start background work now; read again on every check. */
+  readonly backgroundAllowed?: (work: BackgroundWork) => boolean
   /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
   readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
@@ -307,6 +324,11 @@ export class RealtimeAssembly {
   readonly tools: CompiledTools
 
   readonly #sharedPersonal: boolean
+  readonly #spaceDirectory: string | undefined
+  #spaceLogs: SpaceLogs | undefined
+  #spaceApprovals: SpaceApprovals | undefined
+  #spaceTasks: SpaceTasks | undefined
+  #spaceTasksHostOff: (() => void) | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -379,6 +401,9 @@ export class RealtimeAssembly {
     readonly spaceHostEnvironment?:NodeJS.ProcessEnv
     readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
+    readonly backgroundAllowed?: (work: BackgroundWork) => boolean
+    /** 14: the Space directory whose binding the conversation and settings logs ride on. */
+    readonly spaceDirectory?: string
     readonly personalMemoryOpenTimeoutMs?: number
     readonly memoryConsumerFingerprint?:string
     readonly onUsage?:UsageReporter
@@ -403,6 +428,7 @@ export class RealtimeAssembly {
     this.#idFactory = input.idFactory
     this.#unbindSuggestionSelected = input.unbindSuggestionSelected
     this.#sharedPersonal = input.sharedPersonal !== undefined
+    this.#spaceDirectory = input.spaceDirectory
     this.#spaceHostConfigPath=input.spaceHostConfigPath??process.env.NOVA_SPACE_HOST_CONFIG
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
@@ -411,6 +437,7 @@ export class RealtimeAssembly {
     this.personalAgent = input.sharedPersonal?.host ?? new PersonalAgentHost({
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),
+      ...(input.backgroundAllowed?{backgroundAllowed:input.backgroundAllowed}:{}),
       newsLanguage: input.core.personalAgentConfig?.newsLanguage ?? 'en',
       profileParticipantMessages: input.core.personalAgentConfig?.profileParticipantMessages === true,
       path: spaceConfig?.personal_path ?? input.core.personalAgentConfig?.path ?? join(mkdtempSync(join(realpathSync(tmpdir()), 'nova-personal-')), 'personal.json'),
@@ -516,6 +543,103 @@ export class RealtimeAssembly {
     return operation
   }
 
+  /**
+   * 13 §6: one of the desktop's Space actions, for the settings page. A change the settings log carries (this
+   * device's name after binding, the background owner) goes out with a round right after.
+   */
+  async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    const memory = this.#personalMemory
+    if (memory?.space === undefined) return {error: 'memory_unavailable'}
+    const result = await memory.space(input)
+    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
+    if (changed && result.error === undefined) void this.#spaceLogs?.round()
+    // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
+    // Every action that answers with a status says it, or the page's notice would vanish after the next change.
+    if (typeof result.mode === 'string' && result.error === undefined && !learnsMemory(memory)) return {...result, memoryLearning: false}
+    return result
+  }
+
+  /** 17 §4: before main refreshes a ChatGPT token, whether this desktop refreshes it or another device already did. */
+  async claimCredentialRefresh(credential: string): Promise<'refresh' | 'updated'> {
+    return this.#spaceLogs ? this.#spaceLogs.refresher.decide(credential) : 'refresh'
+  }
+
+  /** Members' names and models from the settings log (14 §3.1). */
+  spaceDeviceNames(): Record<string, DeviceInfo> {
+    return this.#spaceLogs?.settings?.deviceNames ?? {}
+  }
+
+  /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
+  spaceApprovalCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), self = this.#spaceLogs?.work?.device
+    const name = (device: string | undefined) => device === undefined ? undefined : names[device]?.name ?? device
+    return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
+      ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
+  }
+
+  /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
+  spaceTaskCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), name = (device: string) => names[device]?.name ?? device
+    const targets = this.#delegateTargets()
+    return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
+      others: targets.filter(t => t.device !== card.executor).map(t => ({device: t.device, name: t.name}))}))
+  }
+
+  /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
+  #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
+    if (!settings) return []
+    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+  }
+
+  /** A task card's button from this desktop (15 §P4, board A ①). */
+  spaceTask(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const tasks = this.#spaceTasks
+    if (tasks === undefined) return {error: 'unavailable'}
+    const {action, task, device, start} = input
+    if (typeof task !== 'string') return {error: 'invalid'}
+    switch (action) {
+      case 'cancel': return tasks.cancel(task) ? {ok: true} : {error: 'refused'}
+      case 'confirm': return tasks.confirm(task, start === true) ? {ok: true} : {error: 'refused'}
+      case 'reassign': { const next = typeof device === 'string' ? tasks.reassign(task, device) : null; return next ? {ok: true, task: next} : {error: 'refused'} }
+      case 'redo': { const next = tasks.redo(task); return next ? {ok: true, task: next} : {error: 'refused'} }
+      default: return {error: 'invalid'}
+    }
+  }
+
+  #closeSpaceApprovals(): void {
+    if (this.#spaceTasks !== undefined) {
+      this.#spaceTasksHostOff?.()
+      this.#spaceTasksHostOff = undefined
+      this.personalAgent.setSpaceTasks(undefined)
+      this.personalAgent.spaceDelegate = undefined
+      this.personalAgent.spaceDelegateTargets = undefined
+      this.#spaceTasks.interrupt()
+      this.#spaceTasks.dispose()
+      this.#spaceTasks = undefined
+    }
+    this.personalAgent.spaceSchedules = undefined
+    if (this.#spaceApprovals === undefined) return
+    this.personalAgent.setSpaceApprovals(undefined)
+    this.#spaceApprovals.dispose()
+    this.#spaceApprovals = undefined
+  }
+
+  /** For the work that runs here (P4 delegated tasks, P6 scheduled runs): asks every device of the Space. */
+  get spaceApprovals(): SpaceApprovals | undefined {
+    return this.#spaceApprovals
+  }
+
+  /** Answers a card from this desktop; `verified` only after the person passed Touch ID in the main process (Q15). */
+  answerSpaceApproval(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const approvals = this.#spaceApprovals
+    if (approvals === undefined) return {error: 'unavailable'}
+    const {approval, decision, for_task: forTask, verified, binding} = input
+    if (typeof approval !== 'string' || (decision !== 'approve' && decision !== 'deny')) return {error: 'invalid'}
+    return approvals.answer(approval, decision, {forTask: forTask === true, verified: verified === true, ...(typeof binding === 'number' ? {binding} : {})})
+  }
+
   /** Replace the audible conversation and its durable blackboard while preserving external work. */
   clearConversation(): Promise<void> {
     if (this.#clearConversationOperation !== null) return this.#clearConversationOperation
@@ -577,8 +701,69 @@ export class RealtimeAssembly {
         this.#acceptProjectContext(context)
       }
       await this.core.start()
-      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceHost(await loadSpaceHostController(this.personalAgent,memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      // 15 §3 (P6): scheduled tasks shared through the Space's `work` log, results noticed to the phones. Installed
+      // before `open()`, whose first reconcile must already hold back a slot another device may win.
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined && this.personalAgent.spaceSchedules === undefined) {
+        const scope = this.personalAgent.userScope
+        this.personalAgent.spaceSchedules = new SpaceSchedules({directory: this.#spaceDirectory, schedules: this.personalAgent.schedules,
+          authority: (id, context) => ({user_scope: scope, source: 'ui', origin_ref: 'space-schedule:' + id, source_refs: [], allowed_context: context}),
+          logs: () => {
+            const logs = this.#spaceLogs
+            return logs ? {work: logs.work, device: logs.device, members: logs.members, notifyPhones: (notice, tag) => logs.notifyPhones(notice, tag),
+              deviceName: device => logs.settings?.deviceNames[device]?.name ?? device} : null
+          }})
+      }
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
+        const credentials = desktopCredentials()
+        // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
+        const learns = learnsMemory(this.#personalMemory)
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
+        this.#spaceLogs.start()
+        // 15 §P3: the other devices' published tools for the conversation loop.
+        this.personalAgent.peerTools = {
+          list: language => {
+            const settings = this.#spaceLogs?.settings
+            return settings ? peerToolEntries(settings.deviceTools, settings.deviceNames, settings.device, language, this.#spaceLogs?.members) : []
+          },
+          call: (entry, args, language) => callPeerTool(async (to, method, params, timeoutMs) =>
+            await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
+        }
+        if (this.#spaceApprovals === undefined) {
+          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener), members: () => logs.members,
+            // 15 §3.4: the phones learn of it; no approve button in the notice, the card is answered in the app.
+            requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, approvalNoticeTag(approval))})
+          this.#spaceApprovals = approvals
+          this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
+        }
+        if (this.#spaceTasks === undefined) {
+          // 15 §P4: tasks the other devices hand to this desktop run as Builds; results of its own come back here.
+          const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host)
+          const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
+            executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
+            delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
+            parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
+            name: device => this.spaceDeviceNames()[device]?.name ?? device})
+          this.#spaceTasks = tasks
+          // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
+          let free = executor.canRun()
+          this.#spaceTasksHostOff = host.subscribe(() => { if (executor.canRun() !== free) { free = !free; tasks.poke() } })
+          host.setSpaceTasks({cards: () => this.spaceTaskCards(), subscribe: listener => tasks.subscribe(listener)})
+          host.spaceDelegateTargets = () => this.#delegateTargets()
+          host.spaceDelegate = input => {
+            const targets = this.#delegateTargets()
+            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.name === input.device || t.device === input.device)
+            if (target === undefined) return {error: 'device_not_found'}
+            try {
+              const task = tasks.create({goal: input.goal, acceptance: input.acceptance, ...(input.title ? {title: input.title} : {}), conversation: input.conversation, executor: target.device})
+              return {task, device: target.name}
+            } catch (error) {
+              return {error: error instanceof Error ? error.message : 'failed'}
+            }
+          }
+        }
+      }
     } catch (error) {
       if (this.#state === 'starting') {
         await this.#closePersonalMemory()
@@ -640,6 +825,8 @@ export class RealtimeAssembly {
 
     this.#unsubscribePersonalEvents()
     this.#unbindPersonalModelContext()
+    this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     this.#unbindSuggestionSelected?.()
 
@@ -797,6 +984,8 @@ export class RealtimeAssembly {
 
   async #closePersonalMemory(): Promise<CleanupResult> {
     if (this.#sharedPersonal) return {kind: 'resolved'}
+    this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     const personalMemory = this.#personalMemory
     if (personalMemory === undefined) return {kind: 'resolved'}
@@ -1184,7 +1373,6 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       },
     }}),
     idFactory,
-    spaceMobile:{invoke:(args,context)=>{const host=options.sharedPersonal?.host??assemblyHolder.current?.personalAgent;if(!host)throw Error('personal_store_not_ready');return host.invokeSpaceMobile(args,context)}},
     ...(options.scheduleHost?{scheduleHost:options.scheduleHost}:{}),
     ...(options.scopedTool?{scopedTool:options.scopedTool}:{}),
     ...(options.validateScopedContext?{validateScopedContext:options.validateScopedContext}:{}),
@@ -1269,6 +1457,9 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       }
     },
     ...(options.spaceHostConfigPath?{spaceHostConfigPath:options.spaceHostConfigPath}:{}),
+    ...(options.spaceHostEnvironment===undefined?{}:{spaceHostEnvironment:options.spaceHostEnvironment}),
+    ...(options.spaceDirectory===undefined?{}:{spaceDirectory:options.spaceDirectory}),
+    ...(options.backgroundAllowed===undefined?{}:{backgroundAllowed:options.backgroundAllowed}),
     toolCount: count,
     core,
     provider,
@@ -1506,12 +1697,17 @@ export function filterDisabledCoding<T extends AssemblyOptions & Pick<RealtimeAs
 /** Local extraction and Profile share one explicitly configured model transport. */
 export const createLocalMemoryGateway=(options:OpenAIGatewayOptions)=>new OpenAIModelGateway({...options,...(options.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?{thinkingControl:'qwen' as const}:{})})
 
+/** Whether this computer's memory learns (extracts) at all: the devices page notice and the Space device entry say the
+ * same. An isolated Space without memory models runs the full resource with extraction off. */
+export const learnsMemory = (memory: PersonalMemoryResource | undefined): boolean =>
+  memory instanceof SubstrateMemoryResource && memory.options.personalMemoryEnabled !== false
+
 /** Resolve the same Space override before tool compilation and resource composition. */
-export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition'>) {
+export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition' | 'spaceLedger'>) {
   const spaceConfigPath = options.spaceHostConfigPath ?? process.env.NOVA_SPACE_HOST_CONFIG
   const spaceConfig = spaceConfigPath ? readHostSpaceConfig(memoryPath(spaceConfigPath)) : undefined
   return planMemoryToolCapabilities({settings: options.settings, knowledge: options.knowledge !== undefined,
-    createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {})})
+    createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {}), ...(options.spaceLedger ? {spaceLedger: true} : {})})
 }
 
 /** Shared production wiring; provider policy remains at each pipeline boundary. */
@@ -1526,12 +1722,17 @@ export function composeRealtime(
   const composition = options.memoryComposition
   const local = composition?.kind === 'ledger' ? composition.local : undefined
   let sharedClient: MemoryLedgerClient | undefined
-  const getClient = () => sharedClient ??= new MemoryLedgerClient(spaceConfig&&spaceConfig.data_mode!=='existing'?spaceConfig.personal_path+'.memory.sqlite':memoryPath(options.settings.workspace_graph_path.replace(/^~(?=\/)/u, memoryHome())))
+  const ledgerPath = spaceConfig&&spaceConfig.data_mode!=='existing'?spaceConfig.personal_path+'.memory.sqlite':memoryPath(options.settings.workspace_graph_path.replace(/^~(?=\/)/u, memoryHome()))
+  // 13-desktop-spec §6: the personal memory's Space ledger lives next to its database.
+  const spaceDirectory = ledgerPath === ':memory:' ? null : ledgerPath + '.space'
+  const getClient = () => sharedClient ??= new MemoryLedgerClient(ledgerPath, spaceDirectory === null ? {} : {spaceDirectory})
+  // S7: in a synced Space only the elected device does background work; the memory worker keeps the decision current.
+  const backgroundAllowed = (work: BackgroundWork) => backgroundAllows(spaceDirectory, work)
   const sharedEmbedding=core.knowledge?.embedding??(local?new DashScopeEmbeddingProvider({...(options.onUsage?{onUsage:options.onUsage}:{}),baseUrl:local.embedding.baseUrl,apiKey:local.embedding.apiKey,model:local.embedding.model}):undefined)
   const extraction=local?.extraction??(()=>{const connection=resolveMemoryExtractionConnection(options.settings);return {baseUrl:connection.baseUrl,apiKey:connection.apiKey}})()
   const memoryGateway=local?(extraction.apiKey.trim()?createLocalMemoryGateway({...(options.onUsage?{onUsage:options.onUsage}:{}),...extraction,clock:new RealClock()}):unconfiguredModelGateway):core.gateway
   const isolatedSpace=spaceConfig!==undefined&&spaceConfig.data_mode!=='existing'
-  const localLedger = useLocalLedger({knowledge: core.knowledge !== undefined, createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {})})
+  const localLedger = useLocalLedger({knowledge: core.knowledge !== undefined, createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {}), ...(options.spaceLedger ? {spaceLedger: true} : {})})
   const createPersonalMemory = localLedger ? () => {
     const memory = new SubstrateMemoryResource({
       ...(composition?.kind==='ledger'?{engine:{recall:composition.engine,styles:composition.extractors.includes('voicemem'),consumer:options.memoryConsumerFingerprint??configuredMemoryConsumer(options.settings,options.memoryReadMode??'voice')??'',config:{path:composition.local.path+'.engines',embedding:composition.local.embedding,extraction:composition.local.extraction,extractionModel:composition.local.extractionModel}}}:{}),
@@ -1539,7 +1740,7 @@ export function composeRealtime(
       ...(sharedEmbedding?{embedding:sharedEmbedding,embeddingFingerprint:embeddingHash('sha256').update((core.knowledge?resolveEmbeddingConnection(options.settings).baseUrl:local!.embedding.baseUrl)+'|'+sharedEmbedding.id).digest('hex')} : {}),
       sourceProcessingLlm:extraction,
       extractionFingerprint:embeddingHash('sha256').update(extraction.baseUrl+'|'+(local?.extractionModel??options.settings.fast_model)).digest('hex'),
-      personalMemoryEnabled:local!==undefined,inputConsent:local!==undefined,includeWorkspaceGraph:false,profileParticipantMessages:options.settings.profile_participant_messages,
+      personalMemoryEnabled:local!==undefined,backgroundAllowed,inputConsent:local!==undefined,includeWorkspaceGraph:false,profileParticipantMessages:options.settings.profile_participant_messages,
       conversationProviders: configuredMemoryConsumers(options.settings),
       conversationRecipients:Object.fromEntries((['text','voice'] as const).flatMap(mode=>{const recipient=configuredMemoryRecipient(options.settings,mode);return recipient?[[recipient.consumer,recipient.provider]]:[]})),
       consolidation:{enabled:options.settings.memory_consolidation_enabled,timezone:options.settings.memory_consolidation_timezone,hour:options.settings.memory_consolidation_hour},
@@ -1549,17 +1750,27 @@ export function composeRealtime(
     if(local||isolatedSpace){
       return memory
     }
-    // Knowledge-only mode owns A originals, without enabling personal capture or B projections.
+    // Without memory models the ledger runs only for the Space (sync, devices page); knowledge-only mode also owns A
+    // originals. Neither enables personal capture or B projections.
     let opened=false
-    return {open:async()=>{await memory.open();opened=true},close:async()=>{opened=false;await memory.close()},
+    // The host opens with deferBackground and starts background work once it is up: keep both, or a ledger with much
+    // synced data would refresh it inside the open deadline.
+    const ledgerOnly={open:async(openOptions)=>{await memory.open(openOptions);opened=true},startBackgroundWork:()=>memory.startBackgroundWork(),close:async()=>{opened=false;await memory.close()},
       recall:(_query,queryOptions)=>opened?Promise.resolve({source:'personal',state:'empty',scope:queryOptions?.scope??'any',hits:[],degraded:false}):Promise.reject(Error('memory_unavailable')),
       requiresConversationConsumer:true,canReadConversationEvidence:(id,consumer)=>memory.canReadConversationEvidence(id,consumer),recallAuthorityRevision:()=>memory.recallAuthorityRevision(),
+      space:input=>memory.space(input),
+    } satisfies PersonalMemoryResource
+    // Space only: it recalls nothing, so turns and results stay product (09 non_product marks other backends).
+    if(!core.knowledge)return {...ledgerOnly,spaceOnly:true} satisfies PersonalMemoryResource
+    return {...ledgerOnly,
       processingStamp:ids=>memory.processingStamp(ids),canProcessEvidence:(...args)=>memory.canProcessEvidence(...args),processingGrant:(...args)=>memory.processingGrant(...args),setProcessingConsent:(...args)=>memory.setProcessingConsent(...args),feishuProcessingConsent:(...args)=>memory.feishuProcessingConsent(...args),recordEvidence:input=>memory.recordEvidence(input),recordEvidenceBatch:inputs=>memory.recordEvidenceBatch(inputs),readEvidence:id=>memory.readEvidence(id),forgetSource:id=>memory.forgetSource(id),...(memory.forgetSources?{forgetSources:(refs:readonly string[])=>memory.forgetSources(refs)}:{}),
     } satisfies PersonalMemoryResource
   } : options.createPersonalMemory ?? (composition ? factoryForMemoryComposition(composition, options.settings) : undefined)
   const memoryConsumerFingerprint = options.memoryConsumerFingerprint ?? configuredMemoryConsumer(options.settings,options.memoryReadMode ?? 'voice')
   return buildRealtimeAssembly({
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
+    ...(localLedger ? {backgroundAllowed} : {}),
+    ...(localLedger && spaceDirectory !== null ? {spaceDirectory} : {}),
     core,
     provider,
     ...(options.identityContext === undefined ? {} : {identityContext: options.identityContext}),

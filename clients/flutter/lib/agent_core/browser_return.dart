@@ -16,9 +16,12 @@ final class BrowserReturn with WidgetsBindingObserver {
   BrowserReturn._(this._onAbandoned);
 
   /// How long after coming back the redirect may still arrive: the browser
-  /// shows the "return to Nova" page only after the listener has answered.
+  /// shows the "return to Nova" page only after the listener has answered,
+  /// and a sign-in can hop out to the service's own app (Notion, ChatGPT)
+  /// and back, or wait on a slow redirect, before it gets there.
+  static const defaultGrace = Duration(seconds: 5);
   @visibleForTesting
-  static Duration grace = const Duration(milliseconds: 1200);
+  static Duration grace = defaultGrace;
 
   final VoidCallback _onAbandoned;
   bool _away = false;

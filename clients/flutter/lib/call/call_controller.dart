@@ -334,7 +334,7 @@ class CallController extends ChangeNotifier {
     }
     await _quietly(() async => deliverMessage?.call(lines.toString()));
     final summary = r.result.isEmpty
-        ? (zh ? '点开查看通话记录' : 'Open Nova for the call record')
+        ? (zh ? '点开查看通话记录' : 'Open NearSide for the call record')
         : String.fromCharCodes(r.result.runes.take(120));
     await _tell(zh ? 'Nova 替你接了一通电话' : 'Nova took a call for you', summary);
   }

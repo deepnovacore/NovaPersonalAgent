@@ -81,11 +81,23 @@ test('settings notification controls invoke the same bounded channels as the mai
   ])
 })
 
+test('preload exposes the Space action channel and the approval card answer', async () => {
+  const {exposed, invokes} = await loadPreload()
+  assert.deepEqual(Object.keys(exposed.space), ['action', 'answerApproval', 'task', 'touchId'])
+  await exposed.space.action({action: 'status'})
+  await exposed.space.answerApproval({approval: 'a1', decision: 'approve'})
+  await exposed.space.task({action: 'cancel', task: 't1'})
+  await exposed.space.touchId()
+  assert.deepEqual(invokes, [{channel: 'nova:space:action', payload: {action: 'status'}},
+    {channel: 'nova:space:approval', payload: {approval: 'a1', decision: 'approve'}}, {channel: 'nova:space:task', payload: {action: 'cancel', task: 't1'}},
+    {channel: 'nova:space:local-auth', payload: undefined}])
+})
+
 test('preload exposes the settings bridge as invoke/invoke/removable listener', async () => {
   const { exposed, ipcRenderer, invokes } = await loadPreload()
 
   assert.deepEqual(Object.keys(exposed.settings).sort(), [
-    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'spaceCreate', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
+    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
   ])
   assert.ok(Object.isFrozen(exposed.settings))
 
@@ -99,7 +111,6 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
   await exposed.settings.clearAllManagedWorkspaces()
   await exposed.settings.knowledgeAction({action: 'status'})
   await exposed.settings.nativeVoiceCapabilities('personaplex')
-  await exposed.settings.spaceCreate({relayUrl: 'https://relay.example', bootstrapToken: 'x'})
   await exposed.settings.testKey('dashscopeApiKey', '')
   assert.deepEqual(invokes, [
     { channel: 'nova:settings:get', payload: undefined },
@@ -112,7 +123,6 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
     { channel: 'nova:workspaces:clear-all', payload: undefined },
     { channel: 'nova:knowledge:action', payload: {action: 'status'} },
     { channel: 'nova:settings:native-voice', payload: 'personaplex' },
-    { channel: 'nova:space:create', payload: {relayUrl: 'https://relay.example', bootstrapToken: 'x'} },
     { channel: 'nova:settings:test-key', payload: 'dashscopeApiKey' },
   ])
 
@@ -262,4 +272,12 @@ test('preload declares each bridge namespace exactly once', async () => {
     const declarations = source.match(new RegExp(`^  ${namespace}: `, 'gm')) || []
     assert.equal(declarations.length, 1, `${namespace} is declared once`)
   }
+})
+
+test('preload exposes the workspace directory chooser through the personal bridge', async () => {
+  const {exposed, invokes} = await loadPreload()
+
+  assert.equal(typeof exposed.personal.chooseWorkspaceDirectory, 'function')
+  await exposed.personal.chooseWorkspaceDirectory()
+  assert.deepEqual(invokes, [{channel: 'nova:orch:workspace-directory', payload: undefined}])
 })

@@ -1,6 +1,4 @@
-/// Scheduled-task shapes shared with the Host
-/// (`runtime/src/space-host/contracts.ts`). Both sides are tested against
-/// `tests/fixtures/personal-agent/v1/contract/space-schedules`.
+/// Scheduled-task shapes of the Space schedule contract.
 library;
 
 const scheduleSnapshotItems = 64;

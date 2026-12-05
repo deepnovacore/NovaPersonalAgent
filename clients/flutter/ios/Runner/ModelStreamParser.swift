@@ -28,7 +28,10 @@ final class ModelStreamParser {
     guard !lines.isEmpty else { return }
     let text = lines.joined(separator: "\n"); lines.removeAll(keepingCapacity: true)
     if text == "[DONE]" { guard !responses || finished else { throw LocalAgentError("model_stream_interrupted") }; finished = true; return }
-    guard let root = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], root["error"] == nil else { throw LocalAgentError("invalid_model_response") }
+    guard let root = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw LocalAgentError("invalid_model_response") }
+    // JSON null decodes to NSNull: `"error": null` means no error. A real
+    // error keeps the provider's own code, as the Dart client reports it.
+    if let error = root["error"], !(error is NSNull) { throw Self.failure(root) }
     if responses { try responseEvent(root); return }
     guard let choices = root["choices"] as? [[String:Any]] else { throw LocalAgentError("invalid_model_response") }
     if choices.isEmpty { return }
@@ -86,12 +89,18 @@ final class ModelStreamParser {
       guard let response = root["response"] as? [String:Any], response["status"] == nil || response["status"] as? String == "completed" else { throw LocalAgentError("model_stream_interrupted") }
       finished = true
     case "response.failed", "response.incomplete", "error":
-      let response = root["response"] as? [String:Any]
-      let error = (response?["error"] ?? root["error"]) as? [String:Any]
-      throw LocalAgentError(error?["code"] as? String ?? "model_response_failed")
+      throw Self.failure(root)
     default: break
     }
     guard outputBytes <= 512 * 1024 else { throw LocalAgentError("model_response_too_large") }
+  }
+  /// Mirrors Dart `responseFailure`: the response's error, else the event's.
+  static func failure(_ root: [String:Any]) -> LocalAgentError {
+    let response = root["response"] as? [String:Any]
+    let error = (response?["error"] as? [String:Any]) ?? (root["error"] as? [String:Any])
+    let code = (error?["code"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "model_response_failed"
+    NSLog("Nova model stream failure: %@ %@", code, String((error?["message"] as? String ?? "").prefix(300)))
+    return LocalAgentError(code)
   }
   func response() -> [String: Any] {
     var message: [String: Any] = ["content":content]

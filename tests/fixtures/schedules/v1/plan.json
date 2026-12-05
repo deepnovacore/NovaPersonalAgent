@@ -1,0 +1,404 @@
+{
+ "note": "15 §3.2-3.3 (T7): planSlot(input) on every end must give `expect`. Times in epoch ms.",
+ "cases": [
+  {
+   "name": "the owner claims at the slot",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "before the slot everyone waits",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457599999,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "disabled is skipped",
+   "input": {
+    "executor": "auto",
+    "enabled": false,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "skip"
+  },
+  {
+   "name": "already claimed is skipped",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": true
+   },
+   "expect": "skip"
+  },
+  {
+   "name": "a non-owner waits while the owner is around",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796460000000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796459940000,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "a non-owner waits the first 30 minutes even if the owner is away",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459340000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796450400000,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "T7: 30 minutes on, owner unseen 30 minutes: a desktop takes over",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459400000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457599999,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "T7: owner seen 30 minutes ago exactly still counts as around",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459400000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457600000,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "T7: a phone takes over only in the foreground",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457599999,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "T7: a phone in the foreground takes over",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457599999,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "past the catch-up window it is missed",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796464800001,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "missed"
+  },
+  {
+   "name": "at the end of the catch-up window it still runs",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796464800000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "pinned to this phone: in the foreground it claims",
+   "input": {
+    "executor": "iphone",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "pinned to this phone: in the background it waits",
+   "input": {
+    "executor": "iphone",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "pinned elsewhere: never taken over",
+   "input": {
+    "executor": "iphone",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796461200000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": null,
+    "claimed": false
+   },
+   "expect": "skip"
+  },
+  {
+   "name": "pinned to a device that left: auto",
+   "input": {
+    "executor": "gone",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "mac",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "an owner that is no longer a member counts as away",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459400000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "gone",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "no owner known: anyone after 30 minutes",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459400000,
+    "self": "mbp",
+    "phone": false,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": null,
+    "ownerSeen": null,
+    "claimed": false
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "a phone owner runs only in the foreground",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796457600000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": false,
+    "members": [
+     "mac",
+     "iphone",
+     "mbp"
+    ],
+    "owner": "iphone",
+    "ownerSeen": 1796457540000,
+    "claimed": false
+   },
+   "expect": "wait"
+  }
+ ]
+}

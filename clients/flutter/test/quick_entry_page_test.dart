@@ -4,10 +4,10 @@ import 'package:nova_mobile/ui/quick_entry_page.dart';
 
 void main() {
   testWidgets(
-    '分享到 Nova is numbered steps and nothing else',
+    '分享到 NearSide is numbered steps and nothing else',
     (tester) async {
       await tester.pumpWidget(const MaterialApp(home: QuickEntryPage()));
-      expect(find.text('分享到 Nova'), findsOneWidget);
+      expect(find.text('分享到 NearSide'), findsOneWidget);
       for (final n in ['1', '2', '3', '4']) {
         expect(find.text(n), findsAtLeastNWidgets(1));
       }

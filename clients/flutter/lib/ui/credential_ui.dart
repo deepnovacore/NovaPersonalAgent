@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../agent_core/provider_credentials.dart';
 import 'components.dart';
 import 'local_dialog.dart';
 import 'theme.dart';
@@ -31,10 +32,15 @@ class CredentialCopy {
   String get cancel => t('取消', 'Cancel');
   String get save => t('保存', 'Save');
   String get whereTitle => t('密钥存在哪', 'Where keys are kept');
-  String get whereBody => t(
-    '只存在这台手机的钥匙串里，所有 Space 共用，改一次处处生效。ChatGPT 登录不提供 API Key。',
-    'Only in this phone’s keychain, shared by every Space: change it once and it changes everywhere. ChatGPT sign-in does not provide an API key.',
-  );
+  String get whereBody => ProviderCredentials.sharedByDefault
+      ? t(
+          '开发版：只存在这台手机的钥匙串里，所有空间共用，改一次处处生效。ChatGPT 登录不提供 API Key。',
+          'Development build: only in this phone’s keychain, shared by every Space. ChatGPT sign-in does not provide an API key.',
+        )
+      : t(
+          '只存在这台手机的钥匙串里，只用于当前空间，其他空间各自填写。ChatGPT 登录不提供 API Key。',
+          'Only in this phone’s keychain, for this Space only; other Spaces keep their own. ChatGPT sign-in does not provide an API key.',
+        );
   String get getKey => t('还没有 Key？去获取', 'No key yet? Get one');
   String get badKey => t(
     'Key 里有换行或控制字符，复制时可能多带了内容',
@@ -47,7 +53,7 @@ class CredentialCopy {
   String get storeFailed =>
       t('没能存进钥匙串，再点一次保存', 'Could not write to the keychain; tap Save again');
   String get notApplied => t(
-    'Key 已保存，但没能应用到当前 Space，下次打开 App 会再试',
+    'Key 已保存，但没能应用到当前空间，下次打开 App 会再试',
     'The key is saved but could not be applied to this Space; the app retries next launch',
   );
 }

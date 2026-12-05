@@ -335,7 +335,7 @@ test('manual hide requests host background mode without waking or mutating the w
 })
 test('tray and shortcut request workbench on explicit return', () => {
   const source=readFileSync(new URL('../src/main/main.mjs',import.meta.url),'utf8')
-  const trayBody=source.match(/function createTray\(\) \{([\s\S]*?)\n\}/)[1]
+  const trayBody=source.match(/function trayMenu\(\) \{[\s\S]*?\n\}/)[0]+source.match(/function createTray\(\) \{([\s\S]*?)\n\}/)[1]
   const handlers=[],requests=[];let menu,visible=true,hidden=0
   class Tray{setToolTip(){}setContextMenu(value){menu=value}on(event,callback){if(event==='click')handlers.push(callback)}}
   const window={isVisible:()=>visible}

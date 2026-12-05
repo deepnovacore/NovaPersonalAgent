@@ -1,4 +1,3 @@
-import type {PersonalMemoryResource} from '../src/memory/personal-memory.js';
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -52,7 +51,3 @@ test('a correction stored by an earlier version never reaches the model context'
  }finally{db.close()}
 });
 
-test('invalid source inputs return a bounded code without reflecting private field names',async()=>{
- const {applySpaceSourceInput}=await import('../src/space-host/context-input.js');
- await assert.rejects(applySpaceSourceInput({} as PersonalMemoryResource,{space:'space',sender:'phone',opId:'invalid'},{kind:'correction',key:'about',value:'I design software','private-account-and-secret':'private-text'}),error=>error instanceof Error&&error.message==='invalid_source_input');
-});

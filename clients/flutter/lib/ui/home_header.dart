@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../persona/persona.dart';
 import 'pet_avatar.dart';
 import 'glass.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// Height of [NovaHomeHeader] below the status bar.
 const novaHomeHeaderHeight = 120.0;
@@ -71,7 +73,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   /// The standalone persona; its name replaces [name].
   final PersonaStore? persona;
 
-  /// Opens 「Nova 的样子」, the same page as the card in 我的.
+  /// Opens 「定制你的伙伴」, the same page as the card in 我的.
   final VoidCallback? onAvatar;
 
   /// A voice call is running: the pet wears the voice ring and the call key
@@ -157,7 +159,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                   builder: (context, _) => AnimatedSwitcher(
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 180),
+                        : NovaMotion.quick,
                     layoutBuilder: (current, previous) => Stack(
                       alignment: Alignment.topCenter,
                       children: [...previous, ?current],
@@ -194,44 +196,93 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
 String _presenceLabel(String name, String language, bool onDevice) {
   final zh = language == 'zh';
-  final base = zh ? '$name 的样子' : 'How $name shows up';
+  final base = zh ? '定制你的伙伴' : 'Make $name yours';
   if (!onDevice) return base;
   return zh ? '$base，正在用这台手机上的模型' : '$base, using this phone’s own model';
 }
 
 /// One line saying the conversation runs on this phone.
 void showOnDeviceNote(BuildContext context, String language) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  messenger?.hideCurrentSnackBar();
-  messenger?.showSnackBar(
-    SnackBar(
-      duration: const Duration(seconds: 2),
-      behavior: SnackBarBehavior.floating,
-      content: Text(
-        language == 'zh' ? '正在用这台手机上的模型' : 'Using this phone’s own model',
-      ),
-    ),
+  NovaFloatingNotice.show(
+    context,
+    title: language == 'zh' ? '正在用这台手机上的模型' : 'Using this phone’s own model',
+    duration: const Duration(seconds: 2),
   );
 }
 
-/// The 6 pt mint dot that marks a conversation or call running on this
-/// phone's own models. A tap explains it.
+/// Marks a conversation or call running on this phone's own models: a mint
+/// dot and the word 本地, so it is noticed. A tap switches the model when the
+/// shell has said how ([openModels]); otherwise it explains.
 class OnDeviceDot extends StatelessWidget {
   const OnDeviceDot({super.key, required this.language});
   final String language;
 
+  /// Opens the chat model settings; set once by the app shell.
+  static VoidCallback? openModels;
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    key: const ValueKey('home.onDevice'),
-    behavior: HitTestBehavior.opaque,
-    onTap: () => showOnDeviceNote(context, language),
-    // A larger target than the dot itself.
-    child: Padding(
-      padding: const EdgeInsets.all(4),
-      child: Container(
-        width: 6,
-        height: 6,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: Nova.mint),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: language == 'zh' ? '正在用本地模型，点按切换' : 'On-device model. Tap to switch',
+    child: GestureDetector(
+      key: const ValueKey('home.onDevice'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        final open = openModels;
+        open == null ? showOnDeviceNote(context, language) : open();
+      },
+      // A larger target than the pill itself.
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        // A fixed-height pill with the label's leading split evenly, so the
+        // CJK fallback font's taller metrics can't push 本地 below the dot
+        // or past the pill's edge.
+        child: Container(
+          height: 18,
+          padding: const EdgeInsets.fromLTRB(6, 0, 7, 0),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Nova.inset,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Nova.mint,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                language == 'zh' ? '本地' : 'On-device',
+                // The pill is a fixed height, so the label stays at its
+                // design size rather than growing out of it.
+                textScaler: TextScaler.noScaling,
+                textHeightBehavior: const TextHeightBehavior(
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+                strutStyle: const StrutStyle(
+                  fontSize: 11,
+                  height: 1.2,
+                  forceStrutHeight: true,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+                style: TextStyle(
+                  color: Nova.secondary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -384,7 +435,7 @@ class _PresenceState extends State<_Presence> {
                 AnimatedContainer(
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 220),
+                      : NovaMotion.base,
                   // The ring sits around the pet, not inside its size.
                   width: size + 10,
                   height: size + 10,
@@ -456,15 +507,11 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
     this.center,
     this.trailing = const [],
     this.language = 'zh',
-    this.wash = false,
   });
   final VoidCallback? onMenu;
 
   /// Centred on the bar, e.g. a page's [NovaSegments].
   final Widget? center;
-
-  /// Paints the timeline's wash behind the bar so it continues into the page.
-  final bool wash;
 
   /// Replaces the drawer key, e.g. with a way back.
   final Widget? leading;
@@ -476,12 +523,12 @@ class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bar = _bar(context);
-    return wash ? NovaTimelineWash(child: bar) : bar;
+    return _bar(context);
   }
 
+  // Clear, so the ground runs unbroken from the bar into the page.
   Widget _bar(BuildContext context) => Material(
-    color: wash ? Colors.transparent : Nova.page,
+    color: Colors.transparent,
     child: SafeArea(
       bottom: false,
       child: SizedBox(

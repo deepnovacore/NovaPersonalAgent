@@ -128,7 +128,9 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
       );
       request.followRedirects = false;
       request.headers.contentType = ContentType.json;
-      request.headers.set('Authorization', 'Bearer ${configuration.key}');
+      // The same headers the chat sends: an account route carries its token
+      // in its own header, not as a bearer.
+      configuration.authHeaders.forEach(request.headers.set);
       request.headers.set('Accept', 'text/event-stream');
       request.add(body);
       final response = await wait(request.close());

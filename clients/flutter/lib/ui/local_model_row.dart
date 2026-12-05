@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -9,26 +10,34 @@ import '../local_models/local_model_manager.dart';
 import '../local_models/local_model_selections.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// A download size in the reader's units: "1.74 GB", "313 MB".
 String localModelSize(int bytes) => bytes >= 1000000000
     ? '${(bytes / 1000000000).toStringAsFixed(2)} GB'
+    : bytes > 0 && bytes < 500000
+    ? '<1 MB'
     : '${(bytes / 1000000).round()} MB';
 
 /// The chat models a phone with [manager]'s memory can run; the default alone
 /// when it can run none, so one row says why.
 List<String> localChatModelRows(LocalModelManager manager) {
   final fitting = [
-    for (final id in iosLocalLlmIds)
-      if (manager.catalog.find(id)?.iosFit(manager.ramBytes) !=
-          LocalModelFit.unsupported)
+    for (final id in manager.target.llmIds)
+      if (manager.catalog.find(id) case final model?
+          when manager.fit(model) != LocalModelFit.unsupported)
         id,
   ];
-  return fitting.isEmpty ? const [iosLocalLlmId] : fitting;
+  return fitting.isEmpty ? [manager.target.defaultLlmId] : fitting;
 }
 
-/// The default model keeps the plain `chat` keys.
-String _chatKey(String id) => id == iosLocalLlmId ? 'chat' : 'chat.$id';
+/// Each phone's default model keeps the plain `chat` keys.
+String _chatKey(String id) =>
+    id == iosLocalLlmId || id == androidLocalLlmId ? 'chat' : 'chat.$id';
+
+/// What a chat model's row says: its download size.
+String localChatModelSummary(LocalModelManager manager, LocalModel model) =>
+    localModelSize(manager.downloadBytes(model));
 
 /// The disk-full message the manager last reported per model; it carries the
 /// space still needed, which the status alone does not.
@@ -70,7 +79,7 @@ class LocalModelRow extends StatefulWidget {
     canDelete: canDelete,
   );
 
-  /// One of the on-device chat models ([iosLocalLlmIds]).
+  /// One of the on-device chat models ([LocalModelTarget.llmIds]).
   factory LocalModelRow.chat(
     LocalModelManager manager, {
     Key? key,
@@ -148,14 +157,25 @@ class _LocalModelRowState extends State<LocalModelRow> {
     for (final id in widget.ids) _manager.model(id),
   ];
   int get _total =>
-      _models.fold(0, (sum, model) => sum + model.iosDownloadBytes);
+      _models.fold(0, (sum, model) => sum + _manager.downloadBytes(model));
+  bool _installedNow(String id) =>
+      _status[id]?.state == LocalModelState.installed;
+
+  bool _outdatedNow(String id) {
+    try {
+      return _manager.outdated(id);
+    } catch (_) {
+      return false;
+    }
+  }
+
   int get _received => widget.ids.fold(
     0,
     (sum, id) =>
         sum +
         (_status[id]?.receivedBytes ?? 0).clamp(
           0,
-          _manager.model(id).iosDownloadBytes,
+          _manager.downloadBytes(_manager.model(id)),
         ),
   );
 
@@ -357,8 +377,18 @@ class _LocalModelRowState extends State<LocalModelRow> {
     setState(() {});
   }
 
-  /// What deleting does for this person, in their terms.
-  String _deleteConsequence(LocalModelUsage? usage) {
+  /// What deleting does for this person, in their terms. Without an
+  /// installed member only the unfinished download goes ([partialOnly]).
+  String _deleteConsequence(
+    LocalModelUsage? usage, {
+    required bool partialOnly,
+  }) {
+    if (partialOnly) {
+      return t(
+        '删除已下载的部分，以后要用再重新下载。',
+        'Delete the part already downloaded; download it again to use it.',
+      );
+    }
     final uses = usage?.uses ?? const <LocalModelUse>{};
     if (uses.contains(LocalModelUse.conversation) &&
         uses.contains(LocalModelUse.calls)) {
@@ -408,12 +438,13 @@ class _LocalModelRowState extends State<LocalModelRow> {
   /// False, with the reason shown, while the engines may be in use.
   bool _mayDelete() {
     if (widget.canDelete?.call() != false) return true;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          t('先结束当前的对话或通话，再删除。', 'Finish the chat or call first, then delete.'),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: t(
+        '先结束当前的对话或通话，再删除。',
+        'Finish the chat or call first, then delete.',
       ),
+      tone: NovaNoticeTone.warning,
     );
     return false;
   }
@@ -421,32 +452,46 @@ class _LocalModelRowState extends State<LocalModelRow> {
   Future<void> _confirmDelete() async {
     final selections = widget.selections;
     if (selections == null || _asking || _deleting) return;
-    if (!_mayDelete()) return;
+    final manager = _manager, ids = widget.ids;
+    // Decided once, so the sheet and the deletion agree even if a state event
+    // lands while the sheet is being prepared. An unfinished download (an
+    // update paused over an earlier version still in use, for one) deletes
+    // only its own part: no choice is undone and no engine unloaded. So does
+    // a pack with any member updating over an earlier copy: the row offers
+    // that update, and the members in use stay.
+    Set<String> installedNow() => {...ids.where(_installedNow)};
+    final installed = installedNow();
+    final partialOnly = installed.isEmpty || ids.any(_outdatedNow);
+    if (!partialOnly && !_mayDelete()) return;
     setState(() {
       _asking = true;
       _deleteFailed = false;
     });
-    final manager = _manager, ids = widget.ids;
     // Asked before the sheet opens, so it says what will really happen.
     LocalModelUsage? usage;
     int? freed;
-    try {
-      usage = await selections.usage(ids).timeout(const Duration(seconds: 3));
-    } catch (_) {}
-    try {
-      final sizes = await Future.wait([
-        for (final id in ids) manager.installedBytes(id),
-      ]).timeout(const Duration(seconds: 3));
-      if (sizes.every((size) => size != null)) {
-        freed = sizes.fold<int>(0, (sum, size) => sum + size!);
-      }
-    } catch (_) {}
+    if (!partialOnly) {
+      try {
+        usage = await selections.usage(ids).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      try {
+        final sizes = await Future.wait([
+          for (final id in ids) manager.installedBytes(id),
+        ]).timeout(const Duration(seconds: 3));
+        if (sizes.every((size) => size != null)) {
+          freed = sizes.fold<int>(0, (sum, size) => sum + size!);
+        }
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() => _asking = false);
+    // A member installed, or no longer installed, while the sheet was being
+    // prepared: what it would say is stale, so nothing is offered.
+    if (!setEquals(installed, installedNow())) return;
     final choice = await showNovaActions(
       context,
       language: widget.language,
-      title: _deleteConsequence(usage),
+      title: _deleteConsequence(usage, partialOnly: partialOnly),
       actions: [
         (
           value: 'delete',
@@ -461,14 +506,22 @@ class _LocalModelRowState extends State<LocalModelRow> {
       ],
     );
     if (choice != 'delete' || !mounted) return;
+    if (!setEquals(installed, installedNow())) return;
     // A chat or call may have started while the sheet was up.
-    if (!_mayDelete()) return;
+    if (!partialOnly && !_mayDelete()) return;
     setState(() => _deleting = true);
-    final deleted = await _delete(manager, selections, ids);
+    final deleted = await _delete(
+      manager,
+      selections,
+      ids,
+      partialOnly: partialOnly,
+    );
     if (!mounted) return;
     setState(() {
       _deleting = false;
       _deleteFailed = !deleted;
+      // A refusal kept from before must not outlive what it was about.
+      if (deleted) ids.forEach(_refused.remove);
     });
     for (final id in ids) {
       unawaited(_refresh(id));
@@ -477,15 +530,17 @@ class _LocalModelRowState extends State<LocalModelRow> {
 
   /// Self-contained, so it finishes even if the page closes meanwhile: the
   /// choices that use these models are undone and the engines freed before
-  /// any file goes. Nothing is deleted if the choices cannot be undone.
+  /// any file goes. Nothing is deleted if the choices cannot be undone. With
+  /// [partialOnly] nothing that runs is touched, so nothing is undone.
   static Future<bool> _delete(
     LocalModelManager manager,
     LocalModelSelections selections,
-    List<String> ids,
-  ) async {
+    List<String> ids, {
+    required bool partialOnly,
+  }) async {
     try {
-      await selections.release(ids);
-      await manager.removePack(ids);
+      if (!partialOnly) await selections.release(ids);
+      await manager.removePack(ids, partialOnly: partialOnly);
       return true;
     } catch (_) {
       return false;
@@ -595,15 +650,18 @@ class _LocalModelRowState extends State<LocalModelRow> {
             '没网也能语音输入和朗读 · $size',
             'Voice input and read-aloud without a network · $size',
           )
-        : [size, ?widget.note].join(' · ');
+        : [
+            localChatModelSummary(_manager, _models.single),
+            ?widget.note,
+          ].join(' · ');
     final key = widget.voicePack ? 'voicePack' : _chatKey(widget.ids.single);
 
     final unsupported = _models.where(
-      (model) => model.iosFit(_manager.ramBytes) == LocalModelFit.unsupported,
+      (model) => _manager.fit(model) == LocalModelFit.unsupported,
     );
     if (unsupported.isNotEmpty) {
       final gb = unsupported
-          .map((model) => model.ios.minRamGB)
+          .map((model) => model.minRamGBFor(_manager.target))
           .reduce((a, b) => a > b ? a : b);
       return _frame(
         key: ValueKey('localModels.$key.unsupported'),
@@ -774,7 +832,7 @@ class _LocalModelRowState extends State<LocalModelRow> {
     }
 
     if (failed != null) {
-      return NovaTile(
+      final tile = NovaTile(
         surface: Nova.sheetCell,
         leading: NovaIconTile(icon),
         title: title,
@@ -792,6 +850,8 @@ class _LocalModelRowState extends State<LocalModelRow> {
           ),
         ),
       );
+      // What a failed download kept can be deleted like a paused one.
+      return _received > 0 ? _swipeToDelete(key: key, child: tile) : tile;
     }
 
     if (states.every((state) => state == LocalModelState.installed) &&
@@ -842,21 +902,24 @@ class _LocalModelRowState extends State<LocalModelRow> {
           (_status[id]?.receivedBytes ?? 0) > 0,
     );
     if (kept > 0 && (!update || partial)) {
-      return NovaTile(
-        surface: Nova.sheetCell,
-        leading: NovaIconTile(icon),
-        title: title,
-        subtitle: Text(
-          t(
-            '已暂停，已保留 ${localModelSize(kept)}',
-            'Paused. ${localModelSize(kept)} kept',
+      return _swipeToDelete(
+        key: key,
+        child: NovaTile(
+          surface: Nova.sheetCell,
+          leading: NovaIconTile(icon),
+          title: title,
+          subtitle: Text(
+            t(
+              '已暂停，已保留 ${localModelSize(kept)}',
+              'Paused. ${localModelSize(kept)} kept',
+            ),
+            style: TextStyle(color: Nova.amber),
           ),
-          style: TextStyle(color: Nova.amber),
-        ),
-        trailing: _pill(
-          t('继续', 'Resume'),
-          _download,
-          key: ValueKey('localModels.$key.resume'),
+          trailing: _pill(
+            t('继续', 'Resume'),
+            _download,
+            key: ValueKey('localModels.$key.resume'),
+          ),
         ),
       );
     }
@@ -883,15 +946,14 @@ class _LocalModelRowState extends State<LocalModelRow> {
   }
 
   /// An installed model on the chat models page: a tap picks it, a swipe
-  /// (or the screen reader's delete action) offers deletion, except for the
-  /// one in use, which another model has to replace first.
+  /// (or the screen reader's delete action) offers deletion. Deleting the one
+  /// in use turns on-device chat off first; the sheet says so.
   Widget _pickable({
     required String key,
     required IconData icon,
     required String title,
     required String summary,
   }) {
-    final deletable = widget.selections != null && !widget.inUse;
     final tile = NovaTile(
       key: ValueKey('localModels.$key.installed'),
       surface: Nova.sheetCell,
@@ -923,18 +985,27 @@ class _LocalModelRowState extends State<LocalModelRow> {
           : null,
       onTap: widget.inUse ? null : widget.onUse,
     );
-    final row = Semantics(
-      selected: widget.inUse,
-      inMutuallyExclusiveGroup: true,
-      customSemanticsActions: deletable
-          ? {
-              CustomSemanticsAction(label: t('删除', 'Delete')): () =>
-                  unawaited(_confirmDelete()),
-            }
-          : null,
-      child: tile,
+    return _swipeToDelete(
+      key: key,
+      child: Semantics(
+        selected: widget.inUse,
+        inMutuallyExclusiveGroup: true,
+        child: tile,
+      ),
     );
-    if (!deletable) return row;
+  }
+
+  /// [child] with a leftward swipe, and the screen reader's delete action,
+  /// that open the delete sheet; without [LocalModelRow.selections], as is.
+  Widget _swipeToDelete({required String key, required Widget child}) {
+    if (widget.selections == null) return child;
+    final row = Semantics(
+      customSemanticsActions: {
+        CustomSemanticsAction(label: t('删除', 'Delete')): () =>
+            unawaited(_confirmDelete()),
+      },
+      child: child,
+    );
     return Dismissible(
       key: ValueKey('localModels.$key.swipe'),
       direction: DismissDirection.endToStart,

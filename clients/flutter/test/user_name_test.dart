@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/persona/user_name.dart';
+import 'package:nova_mobile/space/space_identity.dart';
+import 'package:nova_mobile/space/space_storage.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -80,6 +83,57 @@ void main() {
     expect(await store.set(''), '阿雨');
     expect(store.name, isEmpty);
   });
+
+  SpaceRecord space(String id) => SpaceRecord(
+    id: id,
+    name: id,
+    mode: SpaceMode.standalone,
+    device: 'device-$id',
+  );
+
+  test('each Space keeps its own name', () async {
+    SharedPreferences.setMockInitialValues({});
+    debugResetIdentityMigration();
+    final store = UserNameStore();
+    await store.load(space: space('a'));
+    await store.set('小雨');
+    await store.load(space: space('b'));
+    expect(store.name, isEmpty);
+    await store.set('Sam');
+    await store.load(space: space('a'));
+    expect(store.name, '小雨');
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('$userNamePreferenceKey.space.b'), 'Sam');
+    expect(preferences.getString(userNamePreferenceKey), isNull);
+  });
+
+  test(
+    'the old shared name and portrait move into the first Space only',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        userNamePreferenceKey: '小雨',
+        petAvatarPreferenceKey: '{"mode":"default"}',
+      });
+      debugResetIdentityMigration();
+      final store = UserNameStore();
+      await store.load(space: space('first'));
+      expect(store.name, '小雨');
+      await store.load(space: space('other'));
+      expect(store.name, isEmpty);
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString(userNamePreferenceKey), isNull);
+      expect(preferences.getString(petAvatarPreferenceKey), isNull);
+      expect(
+        preferences.getString('$petAvatarPreferenceKey.space.first'),
+        '{"mode":"default"}',
+      );
+      // Once only: a later launch never moves anything again.
+      await preferences.setString(userNamePreferenceKey, '阿雨');
+      debugResetIdentityMigration();
+      await UserNameStore().load(space: space('other'));
+      expect(preferences.getString(userNamePreferenceKey), '阿雨');
+    },
+  );
 
   test('the chat saves a name without asking', () async {
     final registry = ToolRegistry(

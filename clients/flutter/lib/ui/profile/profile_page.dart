@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../appear_once.dart';
 import '../components.dart';
+import '../nova_notice.dart';
 import '../theme.dart';
 import 'pending_forget.dart';
 import 'photo_bubbles.dart';
@@ -92,8 +93,9 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  late final _pending = PendingForget(onError: (_) => _toast(_failedText));
-  ScaffoldMessengerState? _messenger;
+  late final _pending = PendingForget(
+    onError: (_) => _toast(_failedText, tone: NovaNoticeTone.error),
+  );
   int? _seenBefore;
   bool _visited = false;
 
@@ -125,12 +127,6 @@ class _ProfilePageState extends State<ProfilePage> {
     _pending.addListener(_changed);
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _messenger = ScaffoldMessenger.maybeOf(context);
-  }
-
   void _changed() {
     if (mounted) setState(() {});
   }
@@ -153,7 +149,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void dispose() {
     _pending.removeListener(_changed);
-    _messenger?.hideCurrentSnackBar();
+    NovaFloatingNotice.dismiss();
     _pending.dispose();
     super.dispose();
   }
@@ -194,19 +190,21 @@ class _ProfilePageState extends State<ProfilePage> {
 
   ProfileView get _view => widget.view.without(_pending.hidden);
 
-  void _toast(String text, {SnackBarAction? action}) {
-    final messenger = _messenger;
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          action: action,
-          persist: false,
-          duration: _pending.window,
-        ),
-      );
+  void _toast(
+    String text, {
+    NovaNoticeTone tone = NovaNoticeTone.info,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    if (!mounted) return;
+    NovaFloatingNotice.show(
+      context,
+      title: text,
+      tone: tone,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: _pending.window,
+    );
   }
 
   String _title(ProfileItem item) => switch (item.section) {
@@ -279,10 +277,8 @@ class _ProfilePageState extends State<ProfilePage> {
     final short = label.length > 18 ? '${label.substring(0, 18)}…' : label;
     _toast(
       t('已忘掉“$short”', 'Forgot “$short”'),
-      action: SnackBarAction(
-        label: t('撤销', 'Undo'),
-        onPressed: () => _pending.undo(item.key),
-      ),
+      actionLabel: t('撤销', 'Undo'),
+      onAction: () => _pending.undo(item.key),
     );
   }
 
@@ -308,17 +304,20 @@ class _ProfilePageState extends State<ProfilePage> {
     try {
       await save(text);
     } catch (_) {
-      _toast(t('没能保存，再试一次？', 'Couldn’t save. Try again?'));
+      _toast(
+        t('没能保存，再试一次？', 'Couldn’t save. Try again?'),
+        tone: NovaNoticeTone.error,
+      );
       return;
     }
     _toast(
       t('已更新', 'Updated'),
-      action: SnackBarAction(
-        label: t('撤销', 'Undo'),
-        onPressed: () => unawaited(
-          save(
-            previous,
-          ).catchError((Object _) => _toast(t('没能撤销', 'Couldn’t undo'))),
+      tone: NovaNoticeTone.success,
+      actionLabel: t('撤销', 'Undo'),
+      onAction: () => unawaited(
+        save(previous).catchError(
+          (Object _) =>
+              _toast(t('没能撤销', 'Couldn’t undo'), tone: NovaNoticeTone.error),
         ),
       ),
     );
@@ -326,7 +325,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _copy(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
-    _toast(t('已复制', 'Copied'));
+    _toast(t('已复制', 'Copied'), tone: NovaNoticeTone.success);
   }
 
   Future<void> _showAll(String title, List<ProfileItem> Function() items) =>
@@ -622,10 +621,16 @@ class _ProfilePageState extends State<ProfilePage> {
                     try {
                       await widget.onRestore!(row.section, row.name);
                       if (sheet.mounted) Navigator.of(sheet).pop();
-                      _toast(t('已恢复', 'Restored'));
+                      _toast(
+                        t('已恢复', 'Restored'),
+                        tone: NovaNoticeTone.success,
+                      );
                     } catch (_) {
                       restoring = false;
-                      _toast(t('没能恢复，再试一次？', 'Couldn’t restore. Try again?'));
+                      _toast(
+                        t('没能恢复，再试一次？', 'Couldn’t restore. Try again?'),
+                        tone: NovaNoticeTone.error,
+                      );
                     }
                   },
                   child: Text(t('恢复', 'Restore')),
@@ -1404,22 +1409,23 @@ class ProfileSummary extends StatelessWidget {
       return const _Bars(widths: [1, .8, .55]);
     }
     final empty = about.isEmpty && topics.isEmpty;
+    if (empty) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          t('还在认识你，多聊几次就有了', 'Still getting to know you. Chat a bit more.'),
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.5),
+        ),
+      );
+    }
     return Text(
-      about.isNotEmpty
-          ? about
-          : topics.isNotEmpty
-          ? topics
-          : t(
-              '我还在认识你。多聊几次，我会把记住的你写在这里。',
-              'I’m still getting to know you. Chat a little more and I’ll write down what I learn here.',
-            ),
+      about.isNotEmpty ? about : topics,
       maxLines: 4,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: empty ? Nova.secondary : Nova.text,
-        fontSize: empty ? 14 : 15,
-        height: empty ? 1.5 : 1.6,
-      ),
+      style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
     );
   }
 }

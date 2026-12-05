@@ -2,7 +2,13 @@ import {join} from 'node:path'
 import * as nodeFs from 'node:fs'
 import {electronProfileInUse} from './data-root.mjs'
 
-export const DESKTOP_PRODUCT_NAME = 'Nova Personal Agent'
+/** The name users see: windows, menus, tray, notifications, the app bundle and executable. */
+export const DESKTOP_PRODUCT_NAME = 'NearSide'
+/**
+ * The packaged profile directory and safeStorage name ("storage ABI"), kept from before the NearSide rename so an
+ * existing profile and its encrypted keys stay where they are. Not shown to users.
+ */
+export const PROFILE_STORAGE_NAME = 'Nova Personal Agent'
 /** macOS bundle id, Windows AppUserModelId and Linux desktop identity; must match electron-builder.yml `appId`. */
 export const DESKTOP_APP_ID = 'ai.deepnovacore.nova-personal-agent'
 /** Profile directory of source (unpackaged) launches, matching the workspace package name. */
@@ -46,7 +52,7 @@ export function profileInUse(directory, {fs = nodeFs, platform = process.platfor
 
 /** Every profile directory a desktop build of any age may hold open. */
 export function desktopProfileDirectories(appData) {
-  return [DESKTOP_PRODUCT_NAME, SOURCE_STORAGE_NAME, LEGACY_STORAGE_NAME, LEGACY_SOURCE_STORAGE_NAME].map(name => join(appData, name))
+  return [PROFILE_STORAGE_NAME, SOURCE_STORAGE_NAME, LEGACY_STORAGE_NAME, LEGACY_SOURCE_STORAGE_NAME].map(name => join(appData, name))
 }
 
 /**
@@ -76,7 +82,7 @@ export function configureDesktopIdentity(app, {fs = nodeFs, now = () => new Date
     profile = {userData: null, safeStorageName: record?.safeStorageName ?? (app.isPackaged ? LEGACY_STORAGE_NAME : LEGACY_SOURCE_STORAGE_NAME), legacy: false}
   } else {
     const appData = app.getPath('appData')
-    const freshName = app.isPackaged ? DESKTOP_PRODUCT_NAME : SOURCE_STORAGE_NAME
+    const freshName = app.isPackaged ? PROFILE_STORAGE_NAME : SOURCE_STORAGE_NAME
     const target = join(appData, freshName)
     const record = readRecord(fs, target)
     const existing = record === null ? existingLegacyProfile(fs, appData, app.isPackaged) : null

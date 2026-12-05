@@ -3,6 +3,7 @@ import {installExperienceIpc} from './experience-ipc.mjs'
 import {completeConfiguredExperience} from './experience-model.mjs'
 import {probeNativeVoice} from './native-voice-service.mjs'
 import {ChatGptAccounts} from './chatgpt-auth.mjs'
+import {chatGptId, localCredentials, planCredentialWrites, spaceCredentialsKey, unmanagedCredentials} from './space-credentials.mjs'
 import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {createGitHubAuth} from './github-cli.mjs'
 import {isClearableSecret} from '../renderer/compatible-providers.mjs'
@@ -19,6 +20,7 @@ import {updateTrayUnread, resetTrayUnreadForBackend, trayClickAction} from './tr
 import {createSystemNotifier} from './system-notifier.mjs'
 import {createFeishuSetupOwner} from './feishu-setup.mjs'
 import {setLanguage, currentLanguage, preferredLanguage, t} from '../renderer/locale.mjs'
+import {languageArgument, syncInterfaceLanguage} from './interface-language.mjs'
 import {createBackendControl, classifyBackendFailure, configWarnings, startupErrors, createBackendDiagnosticCollector, createBackendSupervisor} from './backend-supervisor.mjs'
 import {codingBackendStatus, codingBlockedByCodex} from './coding-settings.mjs'
 import {ensureBuiltInSkills, listSkills} from './skills-dir.mjs'
@@ -28,8 +30,8 @@ import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
-import {createSpaceCreateHandler} from './space-create.mjs'
-import {createTailscaleRelay} from './tailscale-relay.mjs'
+import {createSpaceActions} from './space-actions.mjs'
+import {createSpaceApproval, touchIdAvailable} from './space-approval.mjs'
 import {createLocalModelService} from './local-models/service.mjs'
 import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
@@ -195,11 +197,9 @@ const packageRoot = resolve(here, '../..')
 const developmentEnvFile = resolve(packageRoot, '../../.env')
 const developmentEnv = !app.isPackaged && existsSync(developmentEnvFile)
   ? parseEnv(readFileSync(developmentEnvFile, 'utf8')) : {}
-// Loaded only when the settings page creates a Host Space; the relay SDK stays out of startup.
 const loadModelRuntime = () => import('@nova-personal-agent/runtime')
 const githubAuth = createGitHubAuth()
-const loadSpaceHostRuntime = () => import('@nova-personal-agent/runtime/space-host')
-const tailscaleRelay = createTailscaleRelay({directory: () => resolve(app.getPath('userData'), 'space', 'relay')})
+const loadDataSpaceRuntime = () => import('@nova-personal-agent/runtime/data-space')
 // Preserve paths and launch flags already normalized by the source launcher.
 for (const name of Object.values(SECRET_ENV_MAP)) {
   if (developmentEnv[name] !== undefined) process.env[name] = developmentEnv[name]
@@ -243,6 +243,8 @@ let capabilityEditorCache = null
 let skillsCache = []
 const feishuSetupOwner = createFeishuSetupOwner({Connector: FeishuConnector})
 let backendControl = null
+/** 17 §5: whether the running backend got a key for the Space's credentials log. */
+let spaceCredentialsEnabled = false
 let settingsApplyStatus = 'idle'
 let settingsRestartPending = false
 let spaceModelsCache = null
@@ -449,7 +451,7 @@ function managedWorkspacesView() {
 }
 
 function configuredSpaceModelsPath() {
-  return process.env.NOVA_SPACE_HOST_CONFIG || currentSettings?.spaceHostConfigPath || null
+  return process.env.NOVA_SPACE_HOST_CONFIG || null
 }
 
 function projectSpaceModels(value) {
@@ -468,7 +470,7 @@ async function refreshSpaceModels({seed = false, status = true} = {}) {
   const configPath = configuredSpaceModelsPath()
   if (!configPath) { spaceModelsCache = null; spaceModelsAppliedVersion = null; return }
   try {
-    const runtime = await loadSpaceHostRuntime()
+    const runtime = await loadDataSpaceRuntime()
     runtime.readHostSpaceConfig(configPath)
     const operatorRoutes = process.env.MODEL_ROUTES?.trim()
     if (seed && !operatorRoutes) await runtime.seedHostModelRoutes(configPath, currentSettings.modelRoutes)
@@ -686,6 +688,8 @@ async function loadMemoryBoardExport() {
 function publishSettingsApplyStatus(status) {
   settingsApplyStatus = status
   sendToSettings('nova:settings:changed', settingsView())
+  // Every save, rollback or recovery ends on a settled status; renderers then switch in place.
+  if (!['saving', 'refreshing', 'restarting'].includes(status)) setTimeout(applySavedInterfaceLanguage)
 }
 
 // One writer for the whole process, so overlapping panel changes queue instead
@@ -781,7 +785,7 @@ function wait(ms, schedule = setTimeout) {
 }
 
 function localizedWindowOptions(options) {
-  return {...options, ...(options.title ? {title: t(options.title)} : {}), webPreferences: {...options.webPreferences, additionalArguments: [`--nova-language=${currentLanguage()}`]}}
+  return {...options, ...(options.title ? {title: t(options.title)} : {}), webPreferences: {...options.webPreferences, additionalArguments: [languageArgument(currentLanguage())]}}
 }
 
 async function createWindow(launchId) {
@@ -1035,6 +1039,16 @@ async function applyDesktopSettings(payload, restart = false) {
   return {...settingsView(), ...applied}
 }
 
+/** A saved language reaches main, the tray and every open renderer without restarting the app. */
+function applySavedInterfaceLanguage() {
+  const windows = [mainWindow, boardWindow, setupWindow, settingsWindow, ...(visor?.windows() ?? []), ...(computerOverlay?.windows() ?? [])]
+  syncInterfaceLanguage({
+    language: currentSettings.language, current: currentLanguage, setLanguage,
+    contents: windows.filter(window => window && !window.isDestroyed()).map(window => window.webContents),
+    onChanged: () => tray?.setContextMenu(trayMenu()),
+  })
+}
+
 function visorUsage() {
   const usage = frontendUsage.snapshot()
   return {requests:usage.requests,costCny:usage.costCny,costUsd:usage.costUsd,reportedCostReports:usage.reportedCostReports,estimatedCostReports:usage.estimatedCostReports,pricedReports:usage.pricedReports,
@@ -1121,7 +1135,7 @@ function showOrbMenu(launchId) {
       }
     } },
     { type: 'separator' },
-    { label: t("退出 Nova Personal Agent"), click: () => app.quit() },
+    { label: t("退出 NearSide"), click: () => app.quit() },
   ]).popup({ window: mainWindow })
 }
 
@@ -1177,14 +1191,18 @@ const systemNotifier = createSystemNotifier({
   log: message => console.warn(`[nova-personal-agent-desktop] ${message}`),
 })
 
-function createTray() {
-  const next = new Tray(trayImage())
-  next.setToolTip(DESKTOP_PRODUCT_NAME)
-  next.setContextMenu(Menu.buildFromTemplate([
+function trayMenu() {
+  return Menu.buildFromTemplate([
     ...[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([mode,label]) => ({label:t(label),click:()=>requestPresentation(mode)})),
     { type: 'separator' },
     { label: t("退出"), click: () => app.quit() },
-  ]))
+  ])
+}
+
+function createTray() {
+  const next = new Tray(trayImage())
+  next.setToolTip(DESKTOP_PRODUCT_NAME)
+  next.setContextMenu(trayMenu())
   next.on('click', () => {
     const action = trayClickAction(backendStatus.state === 'connected' ? trayUnread : 0, Boolean(mainWindow?.isVisible()))
     if (action === 'hide') hideOrb()
@@ -1198,6 +1216,11 @@ function createTray() {
 // the panel projection caches only examined public data for its settings generation.
 // Unreadable or invalid entries stop the attempt with a bounded, non-retrying error.
 function decryptSecretsForSpawn(settings, codec, auth) {
+  const decrypted = decryptSavedSecrets(settings, codec)
+  return (auth ?? githubAuth).apply(settings, withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv))
+}
+/** The saved secret slots only, never the environment or a dotenv file. */
+function decryptSavedSecrets(settings, codec) {
   const present = secretsPresent(settings)
   const decrypted = {}
   for (const key of SECRET_KEYS) {
@@ -1214,13 +1237,61 @@ function decryptSecretsForSpawn(settings, codec, auth) {
       decrypted[key] = plaintext
     }
   }
-  return (auth ?? githubAuth).apply(settings, withoutForeignTtsKeys(resolveSecretConfiguration(decrypted, process.env, developmentEnv), settings, process.env, developmentEnv))
+  return decrypted
 }
 
 let chatGptAccounts, chatGptBroker
 const chatGptFile = () => resolve(app.getPath('userData'), 'chatgpt-accounts.enc')
+// 17 §5: the Space's credentials log runs in the runtime; main owns what it syncs (saved keys, ChatGPT accounts).
+const spaceCredentialsKeyFile = () => path.join(app.getPath('userData'), 'space-credentials.key')
+async function localSpaceCredentials() {
+  // 17 §2: what this desktop saved, not keys it only finds in its shell environment.
+  const secrets = await accessCredentials(() => decryptSavedSecrets(currentSettings, secretCodec))
+  const chatgpt = existsSync(chatGptFile()) ? (await getChatGptAccounts()).syncRecords() : []
+  return localCredentials({secrets, githubAuth: currentSettings.githubAuth, chatgpt})
+}
+/** Tells the runtime this desktop's synced credentials; `answer` answers one of its writes ({ack} or {failed}). */
+async function pushSpaceCredentials(answer = {}) {
+  const control = backendControl
+  if (!control || !spaceCredentialsEnabled) return
+  try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), unmanaged: unmanagedCredentials({githubAuth: currentSettings.githubAuth}), ...answer}) }
+  catch { console.error('[desktop-diagnostic] space_credentials_push_failed') }
+}
+async function writeSpaceCredentials({id, values}) {
+  try {
+    // Synced keys are only ever stored sealed: with the keychain gone, no answer, and the write is tried again.
+    if (!secretCodec.available()) throw Error('secure_storage_unavailable')
+    const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
+    const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
+    const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
+    if (Object.keys(plan.secrets).length > 0) {
+      const result = await applyDesktopSettings({settingsPatch: {secrets: plan.secrets}})
+      if (result?.saved === false) throw Error('space_credentials_save_failed')
+    }
+    if (accounts && (plan.upsert.length > 0 || plan.remove.length > 0)) await accounts.applySynced(plan.upsert, plan.remove)
+    sendToSettings('nova:settings:changed', settingsView())
+    await pushSpaceCredentials({ack: id})
+  } catch {
+    // Answered with what is stored now (part of it may be): the log applies the rest again next round.
+    console.error('[desktop-diagnostic] space_credentials_write_failed')
+    await pushSpaceCredentials({failed: id})
+  }
+}
+/** 17 §4: before a ChatGPT refresh, whether this desktop refreshes or another device already did. */
+async function claimSpaceCredentialRefresh(account) {
+  const control = backendControl
+  if (!spaceCredentialsEnabled) return 'refresh'
+  // The runtime decides (it knows whether this desktop is in a Space and with whom); while it is restarting a
+  // refresh here could race another device's with the same rotating token, so this one fails and is retried.
+  if (!control || backendStatus.state !== 'connected') throw Error('credential_refresh_unavailable')
+  const reply = await control.request('space.credentials.claim', {credential: chatGptId(account.subject)}, {timeoutMs: 60_000})
+  if (reply?.decision === 'refresh' || reply?.decision === 'updated') return reply.decision
+  throw Error('credential_refresh_unavailable')
+}
+
 async function getChatGptAccounts() {
-  chatGptAccounts ??= new ChatGptAccounts({file:chatGptFile(),codec:secretCodec,openBrowser:url=>shell.openExternal(url),onAccountChanged:()=>chatGptBroker?.cancel(),fetcher:(...args)=>net.fetch(...args)})
+  chatGptAccounts ??= new ChatGptAccounts({file:chatGptFile(),codec:secretCodec,openBrowser:url=>shell.openExternal(url),onAccountChanged:()=>chatGptBroker?.cancel(),fetcher:(...args)=>net.fetch(...args),
+    beforeRefresh:claimSpaceCredentialRefresh,onSaved:()=>void pushSpaceCredentials()})
   await chatGptAccounts.load()
   return chatGptAccounts
 }
@@ -1466,13 +1537,6 @@ const workspaceActions = createWorkspaceActions({
 
 async function launchBackend(smokeChannel, onExit) {
   await refreshSpaceModels({seed: true, status: false})
-  const spaceConfig = process.env.NOVA_SPACE_HOST_CONFIG || currentSettings?.spaceHostConfigPath
-  if (spaceConfig && spaceConfig === resolve(app.getPath('userData'), 'space', 'config.json') && existsSync(spaceConfig)) {
-    try {
-      const runtime = await loadSpaceHostRuntime()
-      await tailscaleRelay.restore(runtime.readHostSpaceConfig(spaceConfig).relay_url)
-    } catch { console.error('[desktop-diagnostic] tailscale_relay_restore_failed') }
-  }
   capabilityEditorCache = null
   let launchDocument
   try { launchDocument = readCapabilityDocument(currentSettings, process.env) }
@@ -1544,13 +1608,20 @@ async function launchBackend(smokeChannel, onExit) {
         applyChatGptEnvironment(spec.env,view,chatGptBroker)
       }
     }
+    // 17 §5: sealed by the keychain here, handed to the runtime only; without a keychain credentials do not sync.
+    // Under accessCredentials, so a keychain prompt shows the credentials stage instead of looking stuck on configuration.
+    delete spec.env.NOVA_SPACE_CREDENTIALS_KEY
+    const credentialsKey = acceptance ? null : await accessCredentials(() => spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec), {startupAttempt: true}).catch(() => null)
+    if (credentialsKey) spec.env.NOVA_SPACE_CREDENTIALS_KEY = credentialsKey
+    spaceCredentialsEnabled = credentialsKey !== null
+    let credentialsAnnounced = false
     // The tool profile and engine address follow the local-model settings only, never an inherited environment.
     delete spec.env.CONVERSATION_TOOL_PROFILE
     delete spec.env.LOCAL_ENGINE_BASE_URL
     if (!acceptance && currentSettings?.modelService === 'local') {
       // A Host Space keeps its routes in its own document; local lanes are merged over them.
       const hostRoutes = spec.env.NOVA_SPACE_HOST_CONFIG && !spec.env.MODEL_ROUTES?.trim()
-        ? await loadSpaceHostRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
+        ? await loadDataSpaceRuntime().then(runtime => runtime.readHostModelRoutes(spec.env.NOVA_SPACE_HOST_CONFIG)?.routes ?? {}).catch(() => null)
         : undefined
       await configureLocalEnvironment(spec.env, currentSettings, {hostRoutes, loadRuntime: loadModelRuntime,
         // A launch that outlives the start of a quit must not load a model the quit would then wait for.
@@ -1573,7 +1644,7 @@ async function launchBackend(smokeChannel, onExit) {
       cwd: workspace,
       env: spec.env,
       stdio: spec.stdio,
-      serviceName: 'Nova Personal Agent Runtime',
+      serviceName: 'NearSide Runtime',
     })
     const acceptanceProof=acceptance?waitForAcceptanceRuntimeGate(spawnedBackend,{buildCommit:acceptance.buildCommit,runtimeHash:acceptanceRuntimeHash(spec.entry)}):Promise.resolve()
     backend = spawnedBackend
@@ -1586,8 +1657,13 @@ async function launchBackend(smokeChannel, onExit) {
     }, onUsage: () => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       refreshRuntimeUsage()
+    }, onCredentialsWrite: request => {
+      if (backend !== spawnedBackend || launchGeneration !== generation) return
+      void writeSpaceCredentials(request)
     }, onStatus: status => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
+      // The runtime's control port is up: tell it this desktop's credentials once per launch (17 §5).
+      if (!credentialsAnnounced) { credentialsAnnounced = true; void pushSpaceCredentials() }
       refreshRuntimeUsage()
       diagnostic.pushCapabilityStatus(status)
       runtimeCapabilities = {...status, generation, diskGeneration, state: backendStatus.state === 'connected' ? 'running' : status.state}
@@ -1679,7 +1755,7 @@ let dataRootNotice = null
 function prepareLocalData() {
   const gate = checkDataRootStartup({home: homedir()})
   if (!gate.ok) {
-    dialog.showErrorBox('Nova Personal Agent cannot start',
+    dialog.showErrorBox('NearSide cannot start',
       `Moving your local data from\n${gate.legacyRoot}\nto\n${gate.root}\nis running or did not finish. Nothing has been deleted. `
       + `Keep Nova closed and let \`npa migrate-data\` finish, or run it again in a terminal to finish or roll it back.`
       + `\n\n${gate.lock ? `Migration lock: ${gate.lock}` : `Migration journal: ${gate.journal}`}`)
@@ -1866,6 +1942,11 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:artifact:thumbnail', async (event, preview) => {
     if (event.sender !== mainWindow.webContents) throw new Error('thumbnail request rejected')
     return artifactThumbnail(preview)
+  })
+  ipcMain.handle('nova:orch:workspace-directory',async event=>{
+    if(event.sender!==mainWindow.webContents)throw new Error('directory request rejected')
+    const result=await dialog.showOpenDialog(mainWindow,{title:t('选择工作区目录'),properties:['openDirectory']})
+    return result.canceled?null:result.filePaths[0]??null
   })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')
@@ -2354,7 +2435,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:personal', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('connections request rejected')
-    const allowed = ['space.status', 'space.invitation', 'space.pairings', 'space.confirm_pairing', 'space.revoke', 'state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
+    const allowed = ['state', 'identity.configure', 'sources.add', 'sources.authorize_computer', 'sources.priority.add', 'sources.priority.remove', 'sources.consent', 'sources.pause', 'sources.resume', 'sources.sync', 'sources.disconnect', 'sources.delete', 'connector.status', 'connector.link', 'connector.complete', 'connector.scopes', 'connector.configure', 'connector.consent', 'connector.sync', 'connector.pause', 'connector.resume', 'connector.disconnect', 'connector.delete', 'connector.local_status', 'connector.local_connect', 'connector.local_access', 'connector.mail_status', 'connector.mail_connect', 'connector.mail_access', 'connector.github_connect', 'discovery.configure', 'news.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('connections request rejected')
@@ -2366,12 +2447,6 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!owner) throw new Error('connections unavailable')
     const result = await owner.request(payload.method, payload.params, {timeoutMs: 180000})
     if (owner !== backendControl || generation !== settingsGeneration) throw new Error('connections changed')
-    if (payload.method === 'space.invitation' && result && !result.error) {
-      const value = JSON.stringify(result)
-      if (value.length > 8192) throw new Error('pairing payload too large')
-      const {default: QRCode} = await import('qrcode')
-      return {...result, qr_image: await QRCode.toDataURL(value, {width: 360, margin: 2})}
-    }
     return result
   })
   ipcMain.handle('nova:knowledge:action', async (event, payload) => {
@@ -2423,6 +2498,45 @@ async function startSelectedCamera(camera, smokeChannel) {
     if(!acceptance&&presentationMode!=='background')wakeWord?.start()
     return settingsView()
   })
+  // 15 §P5: cross-device approval cards are answered from the chat window.
+  ipcMain.handle('nova:space:local-auth', event => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
+    return touchIdAvailable(systemPreferences)
+  })
+  // 15 §P4: a delegated task card's buttons (cancel, "换一台", redo, start after a long wait).
+  ipcMain.handle('nova:space:task', async (event, payload) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space task rejected')
+    const owner = backendControl
+    if (!owner || payload === null || typeof payload !== 'object' || Array.isArray(payload)) return {error: 'unavailable'}
+    const {action, task, device, start} = payload
+    try { return await owner.request('space.task', {action, task, ...(typeof device === 'string' ? {device} : {}), ...(typeof start === 'boolean' ? {start} : {})}, {timeoutMs: 15000}) }
+    catch { return {error: 'unavailable'} }
+  })
+  ipcMain.handle('nova:space:approval', async (event, payload) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
+    const owner = backendControl
+    const approval = createSpaceApproval({
+      request: params => {
+        if (!owner || owner !== backendControl) throw new Error('space unavailable')
+        return owner.request('space.approval.answer', params, {timeoutMs: 15000})
+      },
+      touchId: {available: () => touchIdAvailable(systemPreferences), prompt: reason => systemPreferences.promptTouchID(reason)},
+    })
+    try { return await approval.answer(payload) }
+    catch { return {error: 'unavailable'} }
+  })
+  ipcMain.handle('nova:space:action', async (event, payload) => {
+    if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('space action rejected')
+    const owner = backendControl
+    const spaceActions = createSpaceActions({
+      request: params => {
+        if (!owner || owner !== backendControl) throw new Error('space unavailable')
+        return owner.request('space.action', params, {timeoutMs: 60000})
+      },
+    })
+    try { return await spaceActions.run(payload) }
+    catch (error) { return {error: error?.message === 'space action rejected' ? 'invalid_action' : 'space_unavailable'} }
+  })
   ipcMain.handle('nova:local-models:command', async (event, command, id) => {
     if (event.sender !== settingsWindow?.webContents) throw new Error('local model command rejected')
     const service = localModels()
@@ -2461,20 +2575,6 @@ async function startSelectedCamera(camera, smokeChannel) {
       return {ok: true}
     } catch { return {error: 'invalid_voice_preset'} }
   })
-  // The bootstrap token stays in main memory; the reply is {ok} or a closed error code.
-  // The renderer restarts the backend afterwards so NOVA_SPACE_HOST_CONFIG takes effect.
-  ipcMain.handle('nova:space:create', createSpaceCreateHandler({
-    allowed: event => !app.isQuitting && Boolean(settingsWindow) && event.sender === settingsWindow.webContents && event.senderFrame === event.sender.mainFrame,
-    directory: () => resolve(app.getPath('userData'), 'space'),
-    configured: () => Boolean(process.env.NOVA_SPACE_HOST_CONFIG) || (Boolean(currentSettings?.spaceHostConfigPath) && existsSync(currentSettings.spaceHostConfigPath)),
-    loadRuntime: loadSpaceHostRuntime,
-    existingPersonalPath: runtime => {
-      if(backendStatus.state!=='connected')throw Error('space_existing_data_unavailable')
-      return runtime.existingHostPersonalPath(computerLaunchEnvironment)
-    },
-    prepareRelay: () => tailscaleRelay.ensure(),
-    persist: configPath => accessCredentials(() => settingsWriter({spaceHostConfigPath: configPath}, undefined, {preserveSecrets: true})),
-  }))
   // Tests one key from the settings page: the typed value, or the saved one decrypted here. Replies carry a status only.
   ipcMain.handle('nova:settings:test-key', async (event, key, value) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('settings update rejected')
@@ -2506,10 +2606,15 @@ async function startSelectedCamera(camera, smokeChannel) {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) {
       throw new Error('settings update rejected')
     }
-    return applyDesktopSettings(payload, restart)
+    const result = await applyDesktopSettings(payload, restart)
+    // A key saved here goes to the Space's credentials log (17 §3.1).
+    if (result?.saved !== false && (payload?.settingsPatch?.secrets || payload?.settingsPatch?.githubAuth !== undefined)) void pushSpaceCredentials()
+    return result
   })
+  // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
+  ipcMain.handle('nova:language:get', () => currentLanguage())
   installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
-  installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadSpaceHostRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
+  installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadDataSpaceRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
     return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
       configureLocal:env=>configureLocalEnvironment(env,currentSettings,{loadRuntime:loadModelRuntime,engine:async({blocked})=>blocked?null:localModels().runningEndpoint(currentSettings)})},messages,signal)
@@ -2938,8 +3043,8 @@ app.on('before-quit', event => {
   // which would otherwise hold the drain for the full load timeout.
   const engine = localModelService
   const engineStop = engine && Promise.race([Promise.resolve(engine.stop()).catch(() => {}), wait(ENGINE_STOP_DEADLINE_MS).then(() => engine.killNow())])
-  const relayDrain = backendDrain.finally(() => Promise.all([tailscaleRelay.close(), engineStop]))
-  const drain = Promise.all([relayDrain, maintenanceDrain, feishuSetupOwner.release()])
+  const engineDrain = backendDrain.finally(() => engineStop)
+  const drain = Promise.all([engineDrain, maintenanceDrain, feishuSetupOwner.release()])
   const resumeQuit = () => { quitDrained = true; sourceSmokeStage('quit_resumed'); app.quit() }
   quitDrain = drain.then(resumeQuit, resumeQuit)
 })

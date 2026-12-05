@@ -1,0 +1,839 @@
+{
+  "description": "11-sync-spec §10: the merge op a joining device writes once. The Space joined wins collisions; forgotten hashes and closed days are unioned first; merged items are redacted like import.",
+  "cases": [
+    {
+      "name": "merge into a Space: the Space wins collisions, new items are added in order",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "user",
+          "type": "entry.put",
+          "body": {
+            "entry": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "content": {
+              "text": "space version"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1",
+                "quote": "space version"
+              }
+            ]
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "user",
+          "type": "life.apply",
+          "body": {
+            "request": "r1",
+            "input": {
+              "op": "create",
+              "kind": "todo",
+              "title": "Space todo"
+            }
+          }
+        },
+        {
+          "id": "A:3",
+          "device": "A",
+          "n": 3,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "model",
+          "type": "diary.write",
+          "body": {
+            "day": "2026-12-01",
+            "text": "space diary",
+            "sources": [],
+            "generated_at": "2026-12-02T07:00:00Z"
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:04.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "joiner version"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e1",
+                    "quote": "joiner version",
+                    "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                ],
+                "hashes": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              },
+              {
+                "id": "e2",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "joiner only"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e2",
+                    "quote": "joiner only",
+                    "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  }
+                ],
+                "hashes": [
+                  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ],
+            "life": {
+              "todos": [
+                {
+                  "id": "t-joiner",
+                  "version": 2,
+                  "title": "Joiner todo"
+                },
+                {
+                  "id": "t-joiner",
+                  "version": 5,
+                  "title": "dup"
+                }
+              ],
+              "ideas": [
+                {
+                  "id": "i1",
+                  "version": 1,
+                  "title": "Idea"
+                }
+              ],
+              "about": {
+                "about": "joiner about",
+                "version": 3
+              }
+            },
+            "diary": {
+              "entries": [
+                {
+                  "id": "diary:2026-12-01",
+                  "day": "2026-12-01",
+                  "text": "joiner same day",
+                  "sources": []
+                },
+                {
+                  "id": "diary:2026-11-30",
+                  "day": "2026-11-30",
+                  "text": "joiner older day",
+                  "sources": []
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {
+          "e1": {
+            "id": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": null,
+            "content": {
+              "text": "space version"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1",
+                "quote": "space version"
+              }
+            ],
+            "hashes": [],
+            "valid_until": null,
+            "created_at": "2026-12-02T08:00:01.000Z",
+            "updated_at": "2026-12-02T08:00:01.000Z",
+            "op": "A:1"
+          },
+          "e2": {
+            "id": "e2",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": null,
+            "content": {
+              "text": "joiner only"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c9:e2",
+                "quote": "joiner only",
+                "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              }
+            ],
+            "hashes": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ],
+            "valid_until": null,
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": "2026-11-01T00:00:00Z",
+            "op": "B:1"
+          }
+        },
+        "forgotten": {},
+        "receipts": {},
+        "life": {
+          "todos": [
+            {
+              "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+              "version": 1,
+              "title": "Space todo",
+              "note": "",
+              "created_at": "2026-12-02T08:00:02.000Z",
+              "updated_at": "2026-12-02T08:00:02.000Z",
+              "status": "open",
+              "due": null,
+              "goal_id": null,
+              "idea_id": null
+            },
+            {
+              "id": "t-joiner",
+              "version": 2,
+              "title": "Joiner todo"
+            }
+          ],
+          "ideas": [
+            {
+              "id": "i1",
+              "version": 1,
+              "title": "Idea"
+            }
+          ],
+          "goals": [],
+          "profile": {
+            "about": "joiner about",
+            "version": 3
+          }
+        },
+        "life_receipts": {
+          "r1": {
+            "hash": "967135583c93f795d64a97f3ab0898ae6d704669b4a67c79075526153073ff5e",
+            "result": {
+              "id": "82f3e9c695dc6b8d1b11818d5701919e286de8d47f7c3eb3100c485f79e57828",
+              "version": 1
+            }
+          }
+        },
+        "diary": {
+          "entries": {
+            "2026-12-01": {
+              "id": "diary:2026-12-01",
+              "day": "2026-12-01",
+              "text": "space diary",
+              "sources": [],
+              "generated_at": "2026-12-02T07:00:00Z",
+              "op": "A:3"
+            },
+            "2026-11-30": {
+              "id": "diary:2026-11-30",
+              "day": "2026-11-30",
+              "text": "joiner older day",
+              "sources": [],
+              "op": "B:1"
+            }
+          },
+          "closed": {}
+        },
+        "dropped": 0
+      }
+    },
+    {
+      "name": "merge: forgotten hashes are unioned first and filter the joiner entries; closed days are unioned before entries",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:05.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "forgotten": [
+              "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            ],
+            "memory": [
+              {
+                "id": "e3",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "from a forgotten source"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e3",
+                    "quote": "from a forgotten source",
+                    "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                  }
+                ],
+                "hashes": [
+                  "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              },
+              {
+                "id": "e4",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "kept"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e4",
+                    "quote": "kept",
+                    "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                  }
+                ],
+                "hashes": [
+                  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ],
+            "diary": {
+              "closed": {
+                "2026-11-29": true
+              },
+              "entries": [
+                {
+                  "id": "diary:2026-11-29",
+                  "day": "2026-11-29",
+                  "text": "deleted on joiner",
+                  "sources": []
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {
+          "e4": {
+            "id": "e4",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": null,
+            "content": {
+              "text": "kept"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c9:e4",
+                "quote": "kept",
+                "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+              }
+            ],
+            "hashes": [
+              "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            ],
+            "valid_until": null,
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": "2026-11-01T00:00:00Z",
+            "op": "B:1"
+          }
+        },
+        "forgotten": {
+          "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": true
+        },
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {
+            "2026-11-29": true
+          }
+        },
+        "dropped": 0
+      }
+    },
+    {
+      "name": "merge: the about text is adopted only while the Space has none",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:06.000Z",
+          "by": "user",
+          "type": "life.apply",
+          "body": {
+            "request": "r-about",
+            "input": {
+              "op": "profile",
+              "about": "space about"
+            }
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:07.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "life": {
+              "about": {
+                "about": "joiner about",
+                "version": 4
+              }
+            }
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {},
+        "forgotten": {},
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "space about",
+            "version": 1
+          }
+        },
+        "life_receipts": {
+          "r-about": {
+            "hash": "8e614fc954190109597e30ac2e230086ceff0f4580b6d2beddf9ae56cc9f3b94",
+            "result": {
+              "id": "profile",
+              "version": 1
+            }
+          }
+        },
+        "diary": {
+          "entries": {},
+          "closed": {}
+        },
+        "dropped": 0
+      }
+    },
+    {
+      "name": "merge entries are redacted by a later forget, delete or targeted drop, like import",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:08.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e5",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "SECRET merged"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e5",
+                    "quote": "SECRET merged",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "hashes": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ],
+            "diary": {
+              "entries": [
+                {
+                  "id": "diary:2026-11-20",
+                  "day": "2026-11-20",
+                  "text": "SECRET diary",
+                  "sources": []
+                },
+                {
+                  "id": "diary:2026-11-21",
+                  "day": "2026-11-21",
+                  "text": "SECRET dropped",
+                  "sources": [
+                    "local:chat:gone"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:09.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e5"
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:10.000Z",
+          "by": "user",
+          "type": "diary.delete",
+          "body": {
+            "day": "2026-11-20"
+          }
+        },
+        {
+          "id": "A:3",
+          "device": "A",
+          "n": 3,
+          "at": "2026-12-02T08:00:11.000Z",
+          "by": "system",
+          "type": "diary.drop",
+          "body": {
+            "day": "2026-11-21",
+            "write": "B:1"
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {
+          "e5": {
+            "id": "e5",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": "user",
+            "content": {},
+            "evidence": [],
+            "hashes": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "valid_until": null,
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": "2026-12-02T08:00:09.000Z",
+            "op": "A:1"
+          }
+        },
+        "forgotten": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": true
+        },
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {
+            "2026-11-20": true
+          }
+        },
+        "dropped": 0
+      },
+      "redacted_ops": [
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:08.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e5",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {},
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e5",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "hashes": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ],
+            "diary": {
+              "entries": [
+                {
+                  "id": "diary:2026-11-20",
+                  "day": "2026-11-20",
+                  "text": "",
+                  "sources": []
+                },
+                {
+                  "id": "diary:2026-11-21",
+                  "day": "2026-11-21",
+                  "text": "",
+                  "sources": [
+                    "local:chat:gone"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:09.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e5"
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:10.000Z",
+          "by": "user",
+          "type": "diary.delete",
+          "body": {
+            "day": "2026-11-20"
+          }
+        },
+        {
+          "id": "A:3",
+          "device": "A",
+          "n": 3,
+          "at": "2026-12-02T08:00:11.000Z",
+          "by": "system",
+          "type": "diary.drop",
+          "body": {
+            "day": "2026-11-21",
+            "write": "B:1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge: wrong author, empty body, forgotten entry or bad about are refused whole",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:12.000Z",
+          "by": "user",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "x1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "by user"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:x1",
+                    "quote": "by user",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "hashes": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:2",
+          "device": "B",
+          "n": 2,
+          "at": "2026-12-02T08:00:13.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {}
+        },
+        {
+          "id": "B:3",
+          "device": "B",
+          "n": 3,
+          "at": "2026-12-02T08:00:14.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "x2",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": "user",
+                "content": {},
+                "evidence": [],
+                "hashes": [
+                  "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:4",
+          "device": "B",
+          "n": 4,
+          "at": "2026-12-02T08:00:15.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "life": {
+              "about": {
+                "about": "x",
+                "version": 0
+              }
+            }
+          }
+        },
+        {
+          "id": "B:5",
+          "device": "B",
+          "n": 5,
+          "at": "2026-12-02T08:00:16.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "forgotten": [
+              "not-a-hash"
+            ]
+          }
+        },
+        {
+          "id": "B:6",
+          "device": "B",
+          "n": 6,
+          "at": "2026-12-02T08:00:17.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "life": {
+              "todos": [
+                {
+                  "id": "",
+                  "version": 1
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {},
+        "forgotten": {},
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {}
+        },
+        "dropped": 6
+      }
+    }
+  ]
+}

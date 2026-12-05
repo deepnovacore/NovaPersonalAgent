@@ -52,3 +52,6 @@ app.*.map.json
 # Generated real-device acceptance inputs (synthetic workbook/public paper).
 /test/support/device_e2e_materials.g.dart
 /test/support/device_e2e_acceptance.dart
+
+# Private demo seeds copied in for development builds (tool/dev_seeds.mjs).
+/assets/dev_seeds/*.json

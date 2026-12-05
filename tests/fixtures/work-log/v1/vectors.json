@@ -1,0 +1,1048 @@
+{
+  "scenarios": [
+    {
+      "name": "only the executor claims a task, the first claim wins, only the claimer finishes it",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t1",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.claim",
+            "task": "t1"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t1"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t1"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.result",
+            "task": "t1",
+            "status": "done",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t1",
+            "status": "done",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t1",
+            "status": "failed",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        },
+        {
+          "from": "q",
+          "op": {
+            "type": "task.create",
+            "task": "t1",
+            "executor": "q",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        }
+      ],
+      "items": {
+        "task:t1": {
+          "kind": "task",
+          "by": "p",
+          "state": "finished",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "d",
+          "status": "done",
+          "result": {
+            "summary": "ok"
+          },
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "only the creator reassigns an open task; the old executor can no longer claim it",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t2",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.reassign",
+            "task": "t2",
+            "executor": "x"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.reassign",
+            "task": "t2",
+            "executor": "e"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t2"
+          }
+        },
+        {
+          "from": "e",
+          "op": {
+            "type": "task.claim",
+            "task": "t2"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.reassign",
+            "task": "t2",
+            "executor": "d"
+          }
+        }
+      ],
+      "items": {
+        "task:t2": {
+          "kind": "task",
+          "by": "p",
+          "state": "running",
+          "executor": "e",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "e"
+        }
+      }
+    },
+    {
+      "name": "an open task cancelled by its creator cannot be claimed",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t3",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.cancel",
+            "task": "t3"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.cancel",
+            "task": "t3"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t3"
+          }
+        }
+      ],
+      "items": {
+        "task:t3": {
+          "kind": "task",
+          "by": "p",
+          "state": "cancelled",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "cancelling a running task only asks the executor to stop",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t4",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t4"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.cancel",
+            "task": "t4"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t4",
+            "status": "failed",
+            "result": {
+              "summary": "stopped"
+            }
+          }
+        }
+      ],
+      "items": {
+        "task:t4": {
+          "kind": "task",
+          "by": "p",
+          "state": "finished",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "d",
+          "cancelRequested": true,
+          "status": "failed",
+          "result": {
+            "summary": "stopped"
+          },
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "the executor marks an unclaimed task expired; later claims are void",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t5",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.result",
+            "task": "t5",
+            "status": "expired",
+            "result": {}
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t5",
+            "status": "expired",
+            "result": {}
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t5"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t6",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t6"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t6",
+            "status": "expired",
+            "result": {}
+          }
+        }
+      ],
+      "items": {
+        "task:t5": {
+          "kind": "task",
+          "by": "p",
+          "state": "finished",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "status": "expired",
+          "result": {},
+          "done": 1
+        },
+        "task:t6": {
+          "kind": "task",
+          "by": "p",
+          "state": "running",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "d"
+        }
+      }
+    },
+    {
+      "name": "a critical approval cannot be answered by its requester; the first other answer wins",
+      "ops": [
+        {
+          "from": "d",
+          "op": {
+            "type": "approval.request",
+            "approval": "a1",
+            "task": "t1",
+            "critical": true,
+            "ask": {
+              "action": "pay"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a1",
+            "decision": "approve"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a1",
+            "decision": "deny"
+          }
+        },
+        {
+          "from": "q",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a1",
+            "decision": "approve"
+          }
+        },
+        {
+          "from": "q",
+          "op": {
+            "type": "approval.request",
+            "approval": "a1",
+            "task": null,
+            "critical": false,
+            "ask": {}
+          }
+        }
+      ],
+      "items": {
+        "approval:a1": {
+          "kind": "approval",
+          "by": "d",
+          "state": "answered",
+          "task": "t1",
+          "critical": true,
+          "ask": {
+            "action": "pay"
+          },
+          "decision": "deny",
+          "answeredBy": "p",
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "a non-critical approval may be answered by its requester",
+      "ops": [
+        {
+          "from": "d",
+          "op": {
+            "type": "approval.request",
+            "approval": "a2",
+            "task": null,
+            "critical": false,
+            "ask": {
+              "action": "write"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a2",
+            "decision": "approve"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a2",
+            "decision": "deny"
+          }
+        }
+      ],
+      "items": {
+        "approval:a2": {
+          "kind": "approval",
+          "by": "d",
+          "state": "answered",
+          "task": null,
+          "critical": false,
+          "ask": {
+            "action": "write"
+          },
+          "decision": "approve",
+          "answeredBy": "d",
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "the first claim of a scheduled run wins and only it records the result",
+      "ops": [
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s1",
+            "slot": "2026-12-03T08:00:00.000Z"
+          }
+        },
+        {
+          "from": "b",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s1",
+            "slot": "2026-12-03T08:00:00.000Z"
+          }
+        },
+        {
+          "from": "b",
+          "op": {
+            "type": "schedule.result",
+            "schedule": "s1",
+            "slot": "2026-12-03T08:00:00.000Z",
+            "status": "done",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        },
+        {
+          "from": "b",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s1",
+            "slot": "2026-12-04T08:00:00.000Z"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.result",
+            "schedule": "s1",
+            "slot": "2026-12-03T08:00:00.000Z",
+            "status": "done",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.result",
+            "schedule": "s1",
+            "slot": "2026-12-03T08:00:00.000Z",
+            "status": "failed",
+            "result": {
+              "summary": "ok"
+            }
+          }
+        }
+      ],
+      "items": {
+        "schedule:s1|2026-12-03T08:00:00.000Z": {
+          "kind": "schedule",
+          "by": "a",
+          "state": "finished",
+          "claimer": "a",
+          "status": "done",
+          "result": {
+            "summary": "ok"
+          },
+          "done": 1
+        },
+        "schedule:s1|2026-12-04T08:00:00.000Z": {
+          "kind": "schedule",
+          "by": "b",
+          "state": "running",
+          "claimer": "b"
+        }
+      }
+    },
+    {
+      "name": "one refresher per token generation",
+      "ops": [
+        {
+          "from": "b",
+          "op": {
+            "type": "credential.refresh.claim",
+            "credential": "gmail",
+            "generation": 3
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "credential.refresh.claim",
+            "credential": "gmail",
+            "generation": 3
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "credential.refresh.claim",
+            "credential": "gmail",
+            "generation": 4
+          }
+        }
+      ],
+      "items": {
+        "credential:gmail|3": {
+          "kind": "credential",
+          "by": "b",
+          "state": "claimed",
+          "claimer": "b",
+          "done": 1
+        },
+        "credential:gmail|4": {
+          "kind": "credential",
+          "by": "a",
+          "state": "claimed",
+          "claimer": "a",
+          "done": 2
+        }
+      }
+    },
+    {
+      "name": "malformed ops and ops on unknown keys are ignored",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "bad id",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t7",
+            "executor": "d",
+            "spec": [],
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t8",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "soon"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "nothing"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "approval.answer",
+            "approval": "nothing",
+            "decision": "approve"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "approval.answer",
+            "approval": "a3",
+            "decision": "maybe"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "credential.refresh.claim",
+            "credential": "x",
+            "generation": -1
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s2",
+            "slot": "later"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "task.unknown",
+            "task": "t9"
+          }
+        }
+      ],
+      "items": {}
+    },
+    {
+      "name": "one instant has one spelling: other spellings and out-of-range times are ignored",
+      "ops": [
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s9",
+            "slot": "2026-12-03T08:00:00Z"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s9",
+            "slot": "2026-12-03T08:00:00.000000Z"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s9",
+            "slot": "2026-13-01T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s9",
+            "slot": "2026-02-30T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "a",
+          "op": {
+            "type": "schedule.claim",
+            "schedule": "s9",
+            "slot": "2026-12-03T24:00:00.000Z"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t9",
+            "executor": "e",
+            "spec": {},
+            "expires": "2026-12-03T08:00:00+08:00"
+          }
+        }
+      ],
+      "items": {}
+    },
+    {
+      "name": "only the claimer reports progress while running; the last 5 steps stay after the result",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "task.create",
+            "task": "t9",
+            "executor": "d",
+            "spec": {
+              "goal": "Run the tests"
+            },
+            "expires": "2026-12-04T00:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "before the claim"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.claim",
+            "task": "t9"
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "not the claimer"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": ""
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 1"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 2"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 3"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 4"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 5"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "step 6",
+            "at": "2026-12-03T10:00:00.000Z"
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.result",
+            "task": "t9",
+            "status": "unknown",
+            "result": {
+              "reason": "interrupted"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "task.progress",
+            "task": "t9",
+            "step": "after the result"
+          }
+        }
+      ],
+      "items": {
+        "task:t9": {
+          "kind": "task",
+          "by": "p",
+          "state": "finished",
+          "executor": "d",
+          "spec": {
+            "goal": "Run the tests"
+          },
+          "expires": "2026-12-04T00:00:00.000Z",
+          "claimer": "d",
+          "progress": [
+            {
+              "text": "step 2"
+            },
+            {
+              "text": "step 3"
+            },
+            {
+              "text": "step 4"
+            },
+            {
+              "text": "step 5"
+            },
+            {
+              "text": "step 6",
+              "at": "2026-12-03T10:00:00.000Z"
+            }
+          ],
+          "status": "unknown",
+          "result": {
+            "reason": "interrupted"
+          },
+          "done": 1
+        }
+      }
+    },
+    {
+      "name": "definitions: any member edits, the later one in hub order wins; removal is final",
+      "ops": [
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s1",
+            "def": {
+              "title": "晨间简报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s1",
+            "def": {
+              "title": "早报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "x",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "missing"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s2",
+            "def": {
+              "title": "周报",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "d",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "s2"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s2",
+            "def": {
+              "title": "周报 again",
+              "rule": {
+                "kind": "daily",
+                "timezone": "UTC",
+                "time": "08:00"
+              },
+              "executor": "auto"
+            }
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.remove",
+            "schedule": "s2"
+          }
+        },
+        {
+          "from": "p",
+          "op": {
+            "type": "schedule.define",
+            "schedule": "s3",
+            "def": "not an object"
+          }
+        }
+      ],
+      "items": {
+        "def:s1": {
+          "kind": "definition",
+          "by": "p",
+          "state": "active",
+          "def": {
+            "title": "早报",
+            "rule": {
+              "kind": "daily",
+              "timezone": "UTC",
+              "time": "08:00"
+            },
+            "executor": "auto"
+          },
+          "editedBy": "d"
+        },
+        "def:s2": {
+          "kind": "definition",
+          "by": "p",
+          "state": "removed",
+          "editedBy": "d",
+          "done": 1
+        }
+      }
+    }
+  ]
+}

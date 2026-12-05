@@ -198,9 +198,14 @@ class VoiceServiceConfiguration {
     this.voice = '',
     this.resourceId = '',
     this.credentialId,
+    this.auth = CredentialAuth.bearer,
   });
   final String endpoint, model, key, voice, resourceId;
   final String? credentialId;
+
+  /// How [key] is sent, from the credential it was resolved from; never
+  /// stored, since the credential records it.
+  final CredentialAuth auth;
 
   VoiceServiceConfiguration copyWith({
     String? endpoint,
@@ -209,6 +214,7 @@ class VoiceServiceConfiguration {
     String? voice,
     String? resourceId,
     String? credentialId,
+    CredentialAuth? auth,
   }) => VoiceServiceConfiguration(
     endpoint: endpoint ?? this.endpoint,
     model: model ?? this.model,
@@ -220,6 +226,8 @@ class VoiceServiceConfiguration {
         (endpoint == null || endpoint.trim() == this.endpoint.trim()
             ? this.credentialId
             : null),
+    // A typed key is a pasted key; otherwise the resolved credential decides.
+    auth: auth ?? (key != null ? CredentialAuth.bearer : this.auth),
   );
 
   Map<String, dynamic> toJson() => {
@@ -458,6 +466,7 @@ class VoiceConfiguration {
           protocol: fastLlmProtocol == FastLlmProtocol.responses
               ? ModelProtocol.responses
               : ModelProtocol.chatCompletions,
+          auth: fastLlm.auth,
         );
 
   /// Whether calls are answered by the on-device model.
@@ -708,20 +717,39 @@ class VoiceSettings {
 
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
   Future<VoiceConfiguration?> readForDictation() async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      if (draft == null) return null;
-      final config = draft.copyWith(
-        asr: await _resolveService(
-          draft.asr,
-          useDefault: draft.asrProvider != SpeechProvider.selfHosted,
-        ),
-      );
-      config.validateAsr();
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('dictation_settings_required');
     }
+    if (draft != null) {
+      try {
+        final config = draft.copyWith(
+          asr: await _resolveService(
+            draft.asr,
+            useDefault: draft.asrProvider != SpeechProvider.selfHosted,
+          ),
+        );
+        config.validateAsr();
+        // A saved offline recognizer whose files are gone cannot listen.
+        if (config.asrProvider != SpeechProvider.local ||
+            await _localInstalled(config.asr.model)) {
+          return config;
+        }
+      } catch (_) {
+        // Falls through to the offline recognizer, if there is one.
+      }
+    }
+    // Like speech: the installed offline pack is enough, nothing to save.
+    if (await _localInstalled(iosDefaultAsrId)) {
+      return (draft ?? const VoiceConfiguration()).copyWith(
+        asrProvider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('dictation_settings_required');
   }
 
   /// Speech output needs only TTS, whatever the call pipeline is. When the
@@ -884,6 +912,7 @@ class VoiceSettings {
     return service.copyWith(
       key: credential?.key ?? '',
       credentialId: credential?.id ?? service.credentialId,
+      auth: credential?.auth ?? CredentialAuth.bearer,
     );
   }
 
@@ -1158,7 +1187,11 @@ class VoiceSettings {
               : await fromRecord(await modelSettings.readLastCloudRecord()));
       if (chat != null) return chat;
       for (final credential in await credentials.list()) {
-        final preset = ModelPreset.forEndpoint(credential.endpoint);
+        // An account's models come with its kind; a pasted key's with its
+        // address.
+        final preset = credential.auth.isAccount
+            ? ModelPreset.forAccount(credential.auth)
+            : ModelPreset.forEndpoint(credential.endpoint);
         final model = preset?.recommendedModels.firstOrNull;
         final protocol = protocolOf(preset?.protocol.name);
         if (credential.key.isEmpty || model == null || protocol == null) {
@@ -1247,11 +1280,18 @@ class VoiceSettings {
       final referenced = service.credentialId == null
           ? null
           : tx.resolve(service.endpoint, credentialId: service.credentialId);
-      credential = tx.save(
-        id: referenced?.id,
-        endpoint: service.endpoint,
-        key: service.key,
-      );
+      // A key read back from its credential (a resolved configuration saved
+      // again) is that credential, not a new pasted key: saving it would copy
+      // an account token into the key record at the same address.
+      // An account's token whose credential is gone (signed out since) is
+      // never kept as a pasted key: the reference stays and fails closed.
+      credential = service.auth.isAccount || referenced?.key == service.key
+          ? referenced
+          : tx.save(
+              id: referenced?.id,
+              endpoint: service.endpoint,
+              key: service.key,
+            );
     } else if (active && (service.credentialId != null || useDefault)) {
       credential = tx.resolve(
         service.endpoint,
@@ -1316,6 +1356,7 @@ class VoiceSettings {
           ? previous!.resourceId
           : next.resourceId.trim(),
       key: next.key,
+      auth: next.auth,
       credentialId: sameProvider && sameEndpoint
           ? next.credentialId ?? previous?.credentialId
           : next.credentialId == previous?.credentialId

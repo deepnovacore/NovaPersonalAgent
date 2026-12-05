@@ -64,6 +64,7 @@ void main() {
       expect(find.text('Memory writing'), findsOneWidget);
       expect(find.text('Calls'), findsOneWidget);
       expect(find.text('Read aloud'), findsOneWidget);
+      expect(find.text('Speech to text'), findsOneWidget);
       expect(find.text('Provider credentials'), findsNothing);
       expect(find.text('Configure keys'), findsNothing);
       expect(find.text('Separate model · organizer'), findsOneWidget);
@@ -92,21 +93,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('model.save')));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Follows the chat model · also writes the diary'),
-        findsOneWidget,
-      );
+      // Back to following the chat model: the row has nothing left to set.
+      expect(find.text('Memory writing'), findsNothing);
       for (final (entry, leave) in [
         ('Conversation model', find.byType(BackButton)),
         ('Calls', find.text('Cancel')),
         ('Read aloud', find.text('Cancel')),
+        ('Speech to text', find.text('Cancel')),
       ]) {
         await tester.tap(find.text(entry));
         await tester.pumpAndSettle();
         await tester.tap(leave.last);
         await tester.pumpAndSettle();
         expect(find.text('Model services'), findsOneWidget);
-        expect(find.text('Memory writing'), findsOneWidget);
+        expect(find.text('Speech to text'), findsOneWidget);
       }
       expect(find.text('hidden-key'), findsNothing);
       await tester.pageBack();
@@ -220,19 +220,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
-      // Launch adopts the installed pack for speech too: both rows say so.
-      expect(find.text('On-device'), findsNWidgets(2));
+      // Launch adopts the installed pack for speech and dictation too: the
+      // three voice rows say so.
+      expect(find.text('On-device'), findsNWidgets(3));
       expect(find.text('Offline voice and on-device chat'), findsOneWidget);
       expect(find.text('Offline voice'), findsOneWidget);
       expect(find.text('Installed'), findsOneWidget);
       // The chat models sit one level down, behind a single row.
       expect(find.text('Qwen3.5 2B'), findsNothing);
-      expect(find.text('3 to choose from'), findsOneWidget);
+      expect(find.text('2 to choose from'), findsOneWidget);
       expect(find.textContaining('On-device models only chat'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('localModels.chatModels')));
       await tester.pumpAndSettle();
       expect(find.text('On-device chat models'), findsOneWidget);
-      for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B', 'MiniCPM-V 4.7 1B']) {
+      for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B']) {
         expect(find.text(name), findsOneWidget);
       }
       await tester.pageBack();

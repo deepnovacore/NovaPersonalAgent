@@ -8,6 +8,10 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
   private var events: FlutterEventSink?
   private var pending: [[String: Any]] = []
   private var method: FlutterMethodChannel?
+  /// The open background window of a "new data" wakeup (12-hub-spec §2.7).
+  private var wakeCompletion: ((UIBackgroundFetchResult) -> Void)?
+  /// Which wakeup the open window belongs to: a late answer or timer for an earlier one never closes it.
+  private var wakeID = 0
   private var stream: FlutterEventChannel?
   func install(_ messenger: FlutterBinaryMessenger) {
     method = FlutterMethodChannel(name: "nova/space_push", binaryMessenger: messenger)
@@ -26,6 +30,14 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
         guard let handle = args["handle"] as? String else { reply(FlutterError(code: "invalid_push_config", message: nil, details: nil)); return }
         do { if let key = args["notificationKey"] as? String { try NovaPushCrypto.save(handle: handle, encoded: key) }; reply(nil) }
         catch { reply(FlutterError(code: "push_key_unavailable", message: nil, details: nil)) }
+      case "wakeDone":
+        if let id = args["id"] as? Int, id == self.wakeID { self.finishWake(args["synced"] as? Bool == true ? .newData : .failed) }
+        reply(nil)
+      case "setNoticePrefs":
+        // T3 and quiet hours: the notification service extension reads these (12-hub-spec §2.7.1).
+        let prefs = NovaPushCrypto.Prefs(showContent: args["showContent"] as? Bool ?? true,
+          quietStart: args["quietStart"] as? String, quietEnd: args["quietEnd"] as? String)
+        do { try NovaPushCrypto.savePrefs(prefs); reply(nil) } catch { reply(FlutterError(code: "push_prefs_unavailable", message: nil, details: nil)) }
       case "removeSpace":
         if let handle = args["handle"] as? String { NovaPushCrypto.remove(handle: handle) }; reply(nil)
       default: reply(FlutterMethodNotImplemented)
@@ -43,6 +55,24 @@ final class NovaSpacePush: NSObject, FlutterStreamHandler {
     var event: [String: Any] = ["type": "open", "notificationId": notificationID]
     if let handle = info["handle"] as? String { event["handle"] = handle }
     emit(event)
+  }
+  /// A silent push: Dart runs one sync round and answers `wakeDone`. With no
+  /// Dart listener (the process was started in the background, no scene and
+  /// no Flutter engine) nothing syncs now; opening the app does.
+  func wake(_ completion: @escaping (UIBackgroundFetchResult) -> Void) {
+    guard events != nil else { completion(.noData); return }
+    finishWake(.noData)
+    wakeID += 1
+    let id = wakeID
+    wakeCompletion = completion
+    emit(["type": "wake", "id": id])
+    // iOS allows about 30 seconds.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+      if let self, self.wakeID == id { self.finishWake(.failed) }
+    }
+  }
+  private func finishWake(_ result: UIBackgroundFetchResult) {
+    let done = wakeCompletion; wakeCompletion = nil; done?(result)
   }
   private func emit(_ event: [String: Any]) {
     if let events { events(event) } else { pending.append(event); if pending.count > 32 { pending.removeFirst() } }

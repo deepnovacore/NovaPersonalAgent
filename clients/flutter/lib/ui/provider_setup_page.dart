@@ -287,6 +287,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     if (!_canTest) return;
     // The keyboard would otherwise cover the result.
     FocusScope.of(context).unfocus();
+    // A coding-plan key works only at its plan's address: move there rather
+    // than fail on the pay-as-you-go one.
+    final plan = ModelPreset.planFor(_preset?.id, _key.text);
+    if (plan != null) _choose(plan.id, keepKey: true);
+    if (!await _settlePlan()) return;
     final copy = _copy;
     final revision = ++_revision;
     void checkFresh() {
@@ -418,6 +423,8 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         '密钥已保存，当前模型未更改。请在模型设置中选择要使用的模型。',
         'Key saved. Your current model is unchanged. Choose a model in model settings.',
       );
+      final billing = copy.billingNote(preset);
+      if (billing != null) note = '$billing\n$note';
       setState(() {
         _test = _Test.idle;
         _note = note;
@@ -436,6 +443,45 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         _failure = copy.failed(copy.saveFailed);
       });
     }
+  }
+
+  /// Where plan and pay-as-you-go share one key, asks the plan's address once,
+  /// before saving, and keeps the key at whichever address serves it. The
+  /// choice stays fixed afterwards: a plan that runs out later is reported,
+  /// never quietly moved to the balance. False when the form changed meanwhile.
+  Future<bool> _settlePlan() async {
+    final check = ModelPreset.planCheckFor(_preset?.id);
+    final key = _key.text.trim();
+    if (check == null || key.isEmpty) return true;
+    final revision = _revision;
+    setState(() {
+      _test = _Test.running;
+      _failure = null;
+      _note = null;
+    });
+    ProbeResult result;
+    try {
+      result = await widget.backend.probe(
+        ModelSettingsInput(
+          providerId: check.plan.id,
+          endpoint: check.plan.endpoint,
+          model: check.model,
+          protocol: check.plan.protocol,
+          newKey: key,
+        ),
+      );
+    } catch (_) {
+      result = const ProbeFailed(AgentFailure('model_request_failed'));
+    }
+    if (!mounted || revision != _revision) return false;
+    switch (planAnswer(result)) {
+      case PlanAnswer.hasPlan when _presetId != check.plan.id:
+        _choose(check.plan.id, keepKey: true);
+      case PlanAnswer.noPlan when _presetId != check.payAsYouGo.id:
+        _choose(check.payAsYouGo.id, keepKey: true);
+      case _:
+    }
+    return true;
   }
 
   Future<void> _openDetail(SavedProvider provider) async {
@@ -493,7 +539,16 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                       title: p.labelFor(widget.language),
                       subtitle: Text(
                         _shortUrl(p.endpoint) +
-                            (_isCurrent(p.endpoint)
+                            switch (ModelPreset.billingOf(
+                              p.presetId ??
+                                  ModelPreset.forEndpoint(p.endpoint)?.id,
+                            )) {
+                              Billing.plan => ' · ${copy.planBilling}',
+                              Billing.payAsYouGo =>
+                                ' · ${copy.payAsYouGoBilling}',
+                              null => '',
+                            } +
+                            (_isCurrentProvider(p)
                                 ? ' · ${copy.inUse} ${_view.model}'
                                 : ''),
                       ),
@@ -713,6 +768,12 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     );
   }
 
+  /// The saved record the selection uses; by address only when the
+  /// selection names none.
+  bool _isCurrentProvider(SavedProvider provider) => _view.credentialId != null
+      ? provider.id == _view.credentialId
+      : _isCurrent(provider.endpoint);
+
   bool _isCurrent(String endpoint) {
     try {
       return ProviderCredentials.scopeForEndpoint(endpoint) ==
@@ -848,10 +909,11 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   late final ModelSettingsView _view = widget.view;
 
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
-  ModelPreset? get _preset => ModelPreset.forEndpoint(widget.provider.endpoint);
+  ModelPreset? get _preset => widget.provider.preset;
   ModelProtocol? _declared;
   ModelProtocol get _protocol => _declared ?? widget.provider.protocol;
   bool get _isCurrent {
+    if (_view.credentialId case final id?) return widget.provider.id == id;
     try {
       return ProviderCredentials.scopeForEndpoint(widget.provider.endpoint) ==
           ProviderCredentials.scopeForEndpoint(_view.endpoint);
@@ -1194,8 +1256,11 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                       language: widget.language,
                     ),
                   ),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: _busy ? null : _changeKey,
+                  // An account's token comes from signing in, not typing.
+                  trailing: widget.provider.account
+                      ? null
+                      : const CupertinoListTileChevron(),
+                  onTap: _busy || widget.provider.account ? null : _changeKey,
                 ),
               ],
             ),

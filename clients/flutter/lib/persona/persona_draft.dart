@@ -54,6 +54,9 @@ List<Map<String, dynamic>> personaDraftMessages({
           ? '用户想换一个：给出和 previous 明显不同的另一种诠释。'
           : 'The user wants another take: make it clearly different from previous.',
     zh
+        ? '风格里不要要求动作、神态或括号旁白，示例话里也不要出现括号里的动作；助手只用说出口的话表达。'
+        : 'The style must never ask for actions, expressions or parenthetical narration, and the sample line has none: the assistant expresses itself only in the words it says.',
+    zh
         ? '用不超过 16 字概括它的性格，像「温和、直接，偶尔开个玩笑」。'
         : 'Sum up its personality in at most 8 words, like "Warm, direct, the odd joke".',
     zh

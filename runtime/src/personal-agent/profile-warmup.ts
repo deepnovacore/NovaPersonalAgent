@@ -46,8 +46,10 @@ export interface ProfileCompactionStats {entries_before:number;entries_after:num
  */
 export type ProfileGenerator=(entries:readonly ProfileInput[],signal:AbortSignal,observations?:readonly ProfileObservation[],previous?:ProfileDraft|null)=>Promise<z.input<typeof profileDraftSchema>>
 export interface ProfileOutcome {outcome:'ok'|'timeout'|'aborted'|'schema'|'evidence'|'consent'|'provider'|'persist';latency_ms:number;items:number}
-export interface ProfileWarmupOptions extends JobPort {participants?:boolean;report?:(outcome:ProfileOutcome)=>void;timeoutMs?:number;backoffMs?:readonly number[];minIntervalMs?:number}
+export interface ProfileWarmupOptions extends JobPort {/** S7: false while another device of the synced Space generates the profile. */allowed?:()=>boolean;participants?:boolean;report?:(outcome:ProfileOutcome)=>void;timeoutMs?:number;backoffMs?:readonly number[];minIntervalMs?:number}
 /** Raise this whenever the way a profile is generated changes: drafts written by an older pipeline are then replaced whole instead of being mixed into the new one. */
+/** How often a device that does not own background work (S7) looks again. */
+const NOT_OWNER_RETRY_MS=10*60_000
 export const PROFILE_GENERATION_VERSION='understanding-v11'
 const diskSchema=z.object({key:z.string(),generation_version:z.string().default(''),participants:z.boolean().default(false),news_cleanup_pending:z.boolean().default(false),draft:profileDraftSchema.nullable(),started_at:z.number().nonnegative().default(0),generated_at:z.number().nonnegative().default(0),last_attempt_at:z.string().nullable().default(null),stage:z.number().int().min(0).max(3).default(0),automatic_day:z.string().regex(/^$|^legacy$|^\d{4}-\d{2}-\d{2}$/).default('legacy')})
 const localDay=(at:number)=>{const date=new Date(at);return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
@@ -72,8 +74,9 @@ export class ProfileWarmup{
  #stale=false;#timer:ReturnType<typeof setTimeout>|undefined;#firstChangeAt=0;#lastRunAt=0;#failures=0;#failedKey='';#withdrawals=0;#withdrawnDuringRun=new Set<string>()
  readonly #participants:boolean;readonly #timeoutMs:number;readonly #minIntervalMs:number;readonly #report:((outcome:ProfileOutcome)=>void)|undefined
  #port:JobPort
+ #allowed:(()=>boolean)|undefined
  constructor(path:string,readonly generate:ProfileGenerator|undefined,readonly changed:()=>void,options:ProfileWarmupOptions={}){
-  this.#store=new BoundedJsonStore(path,diskSchema);this.#report=options.report;this.#participants=options.participants===true;this.#port=options
+  this.#store=new BoundedJsonStore(path,diskSchema);this.#report=options.report;this.#participants=options.participants===true;this.#port=options;this.#allowed=options.allowed
   this.#timeoutMs=options.timeoutMs??180_000;this.#minIntervalMs=options.minIntervalMs??300_000
  }
  async open({deferGeneration=false}:{deferGeneration?:boolean}={}){this.#deferGeneration=deferGeneration;
@@ -164,8 +167,9 @@ export class ProfileWarmup{
   if(this.#cache.automatic_day>=localDay(now))due=Math.max(due,nextDay(now))
   // An automatic run never starts while the user is in a conversation.
   if(this.#port.foregroundBusy?.())due=Math.max(due,now+(this.#port.foregroundRetryMs??FOREGROUND_RETRY_MS))
+  if(this.#allowed?.()===false)due=Math.max(due,now+NOT_OWNER_RETRY_MS)
   if(due<=now){void this.refresh(false,true);return}
-  this.#timer=setTimeout(()=>{this.#timer=undefined;if(this.#port.foregroundBusy?.())this.#schedule();else void this.refresh(false,true)},due-now)
+  this.#timer=setTimeout(()=>{this.#timer=undefined;if(this.#port.foregroundBusy?.()||this.#allowed?.()===false)this.#schedule();else void this.refresh(false,true)},due-now)
   this.#timer.unref()
  }
  refresh(retry=false,automatic=false):Promise<void>{

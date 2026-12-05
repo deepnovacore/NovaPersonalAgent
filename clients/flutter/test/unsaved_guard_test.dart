@@ -84,4 +84,27 @@ void main() {
       expect(find.text('还没保存'), findsNothing);
     });
   }
+
+  testWidgets('a text sheet survives the keyboard going down as it closes', (
+    tester,
+  ) async {
+    String? saved;
+    await open(tester, (context) async {
+      saved = await editTextSheet(context, language: 'zh', title: 'form');
+    });
+    await tester.enterText(find.byType(TextField), 'kept');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    // The keyboard leaves frame by frame while the sheet slides away, so the
+    // field rebuilds well after the frame the sheet was closed in.
+    for (var inset = 280.0; inset >= 0; inset -= 40) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(saved, 'kept');
+  });
 }

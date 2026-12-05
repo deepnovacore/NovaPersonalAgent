@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 import 'dart:convert';
@@ -204,15 +205,16 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     ArtifactType.video => (LucideIcons.clapperboard, Nova.amber),
   };
 
-  /// The unsent request an empty kind offers to start.
-  String _draft(ArtifactType type) => switch (type) {
+  /// The unsent request an empty kind offers to start; null for a kind
+  /// Nova cannot make, which then offers nothing.
+  String? _draft(ArtifactType type) => switch (type) {
     ArtifactType.web => t('帮我做一个网页：', 'Make me a web page: '),
     ArtifactType.document => t('帮我写一份文档：', 'Write me a document: '),
     ArtifactType.sheet => t('帮我做一个表格：', 'Make me a spreadsheet: '),
-    ArtifactType.image => t('帮我做一张图：', 'Make me a chart or picture: '),
-    ArtifactType.slides => t('帮我做一份演示：', 'Make me a slide deck: '),
-    ArtifactType.audio => t('帮我做一段音频：', 'Make me an audio clip: '),
-    ArtifactType.video => t('帮我做一段视频：', 'Make me a video: '),
+    ArtifactType.image ||
+    ArtifactType.slides ||
+    ArtifactType.audio ||
+    ArtifactType.video => null,
   };
 
   @override
@@ -307,7 +309,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         excludeSemantics: true,
         onTap: () => setState(() => _type = selected ? null : type),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: NovaMotion.quick,
           decoration: BoxDecoration(
             color: selected ? color.withValues(alpha: 0.14) : Nova.cell,
             borderRadius: BorderRadius.circular(NovaRadius.panel),
@@ -408,10 +410,10 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       t('还没有$name', 'No ${name.toLowerCase()} yet'),
       icon: _typeLook(type).$1,
       actions: [
-        if (create != null)
+        if ((create, _draft(type)) case (final ask?, final draft?))
           (
             label: named(t('让 Nova 做一个', 'Ask Nova to make one')),
-            onPressed: () => create(_draft(type)),
+            onPressed: () => ask(draft),
           ),
       ],
     );

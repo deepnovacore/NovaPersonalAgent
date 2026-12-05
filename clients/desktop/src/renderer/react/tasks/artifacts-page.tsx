@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BarChart3, File, FileAudio, FileText, FileVideo, FolderOpen, Globe, Image, LayoutGrid, List, MessageSquare, MoreHorizontal, Presentation, Search, Table2 } from 'lucide-react'
-import { t } from '../../locale.mjs'
+import { t, message, shown as display } from '../../locale.mjs'
 import { ARTIFACT_TYPES, artifactCode, artifactError, artifactsKey, relativeTime, taskErrorText } from './helpers.mjs'
 
 type Artifact = { id:string; title:string; name:string; type:string; size:number; updated_at:string; source:{ kind:'build'|'task'; conversation_id:string; task_id?:string; title:string; ref?:string } }
@@ -62,7 +62,7 @@ export function ArtifactsPage({c,run,api,openTask,openConversation,compose,now=D
     if (!connected) return
     let live=true
     // A running Build changes its log often; one read after it settles is enough.
-    const timer=setTimeout(()=>{ void c.command('artifacts.list',{}).then((result:any)=>{ if (live) { if (!loaded.current) setError(''); loaded.current=true; setItems(result?.items??[]) } }).catch(()=>{ if (live&&!loaded.current) setError(t('无法读取作品，请重试')) }) },loaded.current?600:0)
+    const timer=setTimeout(()=>{ void c.command('artifacts.list',{}).then((result:any)=>{ if (live) { if (!loaded.current) setError(''); loaded.current=true; setItems(result?.items??[]) } }).catch(()=>{ if (live&&!loaded.current) setError(message('无法读取作品，请重试')) }) },loaded.current?600:0)
     return ()=>{live=false;clearTimeout(timer)}
   },[key,connected,attempt])
   useEffect(()=>{
@@ -86,7 +86,7 @@ export function ArtifactsPage({c,run,api,openTask,openConversation,compose,now=D
   return <section className="artifacts-page" aria-label={t('作品')}>
     <h3 className="artifact-heading">{t('让 Nova 做点新的')}</h3>
     {starters}
-    {error&&<p className="artifact-error" role="alert">{error}{!items&&<button type="button" onClick={()=>{setError('');setAttempt(value=>value+1)}}>{t('重试')}</button>}</p>}
+    {error&&<p className="artifact-error" role="alert">{display(error)}{!items&&<button type="button" onClick={()=>{setError('');setAttempt(value=>value+1)}}>{t('重试')}</button>}</p>}
     {!!items?.length&&<div className="artifact-toolbar">
       <label className="artifact-search"><Search size={15} aria-hidden="true"/><input type="search" value={query} placeholder={t('搜索作品')} aria-label={t('搜索作品')} onChange={event=>setQuery(event.target.value)}/></label>
       <select aria-label={t('作品类型')} value={filter} onChange={event=>setType(event.target.value)}><option value="all">{t('全部类型')}</option>{types.map(name=><option key={name} value={name}>{t((ARTIFACT_TYPES as any)[name])}</option>)}</select>

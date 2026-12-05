@@ -135,9 +135,20 @@ class BrowserSession {
           clearConfirm: true,
           clearHandover: true,
         );
-        _rest = Timer(restAfter, rest);
+        _restLater();
       }
     }
+  }
+
+  /// Opens [url] for the user and hands them the page full screen, as when
+  /// they tap a local server Nova keeps running. Does nothing while the
+  /// agent is using the browser.
+  Future<bool> openForUser(String url) async {
+    if (_running) return false;
+    final result = await run('browser.navigate', {'url': url});
+    if (result['status'] == 'failed') return false;
+    _takeOver();
+    return true;
   }
 
   /// Hides the picture once the agent has finished. The page stays loaded.
@@ -582,23 +593,42 @@ class BrowserSession {
     return {'resumed': true, ...page};
   }
 
+  /// Hides the picture after [restAfter], unless the user holds the page by
+  /// then: a page handed over full screen is closed by the user, not a timer.
+  void _restLater() {
+    _rest?.cancel();
+    _rest = Timer(restAfter, () {
+      if (view.phase != BrowserPhase.takenOver) rest();
+    });
+  }
+
   void _takeOver() {
     if (view.phase != BrowserPhase.needsUser &&
         view.phase != BrowserPhase.working) {
       return;
     }
+    _rest?.cancel();
     // Taking over while the agent works ends the call in flight: the page is
     // the user's from here, and nothing more is sent to it.
     if (_running && _handover == null) {
       _stopped = true;
       unawaited(port.cancelInput().catchError((_) {}));
     }
-    _handover ??= Completer<bool>();
+    // A handover the agent asked for stays its own; one made here is undone
+    // if the page could not be handed over.
+    final made = _handover == null ? Completer<bool>() : null;
+    _handover ??= made;
     unawaited(
       port
           .setTakeover(true)
           .then((_) => view.update(phase: BrowserPhase.takenOver))
-          .catchError((_) {}),
+          .catchError((_) {
+            // Not handed over: the picture rests as if never taken.
+            if (!_disposed && view.phase != BrowserPhase.takenOver) {
+              if (made != null && identical(_handover, made)) _handover = null;
+              _restLater();
+            }
+          }),
     );
   }
 
@@ -613,6 +643,6 @@ class BrowserSession {
     _handover = null;
     unawaited(port.setTakeover(false).catchError((_) {}));
     view.update(phase: BrowserPhase.working, clearHandover: true);
-    _rest = Timer(restAfter, rest);
+    _restLater();
   }
 }

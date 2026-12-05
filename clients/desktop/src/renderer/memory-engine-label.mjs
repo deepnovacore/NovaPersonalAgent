@@ -1,6 +1,6 @@
-import {t} from './locale.mjs'
+import {message} from './locale.mjs'
 
-/** Inspection identifies the engine; absent or unknown metadata must not imply mem0. */
+/** A message, so it follows the interface language when shown. Inspection identifies the engine; absent or unknown metadata must not imply mem0. */
 export function memoryEngineLabel(inspection) {
-  return ['ledger', 'voicemem', 'mem0'].includes(inspection?.engine) ? inspection.engine : t('本机记忆')
+  return ['ledger', 'voicemem', 'mem0'].includes(inspection?.engine) ? inspection.engine : message('本机记忆')
 }

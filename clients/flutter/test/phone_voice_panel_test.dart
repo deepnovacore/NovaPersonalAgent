@@ -472,44 +472,41 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
-  testWidgets(
-    'controls separate playback interruption and task cancellation; end dismisses before cleanup',
-    (tester) async {
-      final session = PanelSession()..playing = true;
-      addTearDown(session.dispose);
-      var minimized = 0;
-      var ended = 0;
-      await tester.pumpWidget(
-        panelHost(
-          session,
-          reduced: true,
-          onMinimize: () => minimized++,
-          onEnd: () => ended++,
-        ),
-      );
-      await tester.tap(find.byTooltip('静音'));
-      await tester.pump();
-      expect(session.muted, isTrue);
-      await tester.tap(find.byTooltip('扬声器'));
-      await tester.pump();
-      expect(session.speaker, isTrue);
-      await tester.tap(find.text('打断播放'));
-      await tester.pump();
-      expect(session.interruptions, 1);
-      expect(session.taskCancellations, 0);
-      session.finishStop = Completer<void>();
-      await tester.tap(find.byTooltip('挂断'));
-      await tester.pump();
-      expect(minimized, 0);
-      expect(ended, 1);
-      expect(session.active, isTrue);
-      session.finishStop!.complete();
-      await tester.pump();
-      expect(minimized, 0);
-      expect(ended, 1);
-      expect(session.endings, 1);
-    },
-  );
+  testWidgets('controls: no interrupt button; end dismisses before cleanup', (
+    tester,
+  ) async {
+    final session = PanelSession()..playing = true;
+    addTearDown(session.dispose);
+    var minimized = 0;
+    var ended = 0;
+    await tester.pumpWidget(
+      panelHost(
+        session,
+        reduced: true,
+        onMinimize: () => minimized++,
+        onEnd: () => ended++,
+      ),
+    );
+    await tester.tap(find.byTooltip('静音'));
+    await tester.pump();
+    expect(session.muted, isTrue);
+    await tester.tap(find.byTooltip('扬声器'));
+    await tester.pump();
+    expect(session.speaker, isTrue);
+    // Speaking interrupts Nova; the call screen has no button for it.
+    expect(find.text('打断播放'), findsNothing);
+    session.finishStop = Completer<void>();
+    await tester.tap(find.byTooltip('挂断'));
+    await tester.pump();
+    expect(minimized, 0);
+    expect(ended, 1);
+    expect(session.active, isTrue);
+    session.finishStop!.complete();
+    await tester.pump();
+    expect(minimized, 0);
+    expect(ended, 1);
+    expect(session.endings, 1);
+  });
 
   test('captions keep only the latest sentence', () {
     expect(lastSentence(''), '');

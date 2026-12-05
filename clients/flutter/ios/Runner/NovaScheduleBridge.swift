@@ -43,7 +43,7 @@ final class NovaScheduleBridge {
         headless = engine
         GeneratedPluginRegistrant.register(with: engine)
         install(messenger: engine.binaryMessenger)
-        workspace = NovaWorkspaceBridge(messenger: engine.binaryMessenger)
+        workspace = NovaWorkspaceBridge(messenger: engine.binaryMessenger, keepsJobs: false)
         artifactHost = ArtifactWebHost(messenger: engine.binaryMessenger)
         NovaBackgroundExecution.install(with: engine.binaryMessenger)
         if !engine.run(withEntrypoint: "novaScheduleMain") { finish(false) }
@@ -103,7 +103,17 @@ final class NovaScheduleBridge {
           // Task outcomes: one notification per task id, a newer one replaces it.
           guard let id = args["id"] as? String, !id.isEmpty, let title = args["title"] as? String, let body = args["body"] as? String else { throw Failure.invalid }
           post("nova.task.\(id)", title: String(title.prefix(120)), body: String(body.prefix(240)), task: id)
-          reply(nil)
+          // The result stands in for the "time's up" reminder that fired for this run (15 §3.5).
+          // A reminder for this run still pending (it fires late) is withdrawn too.
+          if let remind = args["remind"] as? String, NovaReminders.valid(remind) {
+            NovaReminders.dismissDelivered(remind)
+            NovaReminders.withdraw(remind) { DispatchQueue.main.async { reply(nil) } }
+          } else { reply(nil) }
+        case "remind":
+          guard let list = args["reminders"] as? [[String: Any]] else { throw Failure.invalid }
+          try NovaReminders.book(list) { error in
+            reply(error == nil ? true : FlutterError(code: "schedule_unavailable", message: "Reminders unavailable", details: nil))
+          }
         default: reply(FlutterMethodNotImplemented)
         }
       } catch { reply(FlutterError(code: "schedule_unavailable", message: "Schedule operation unavailable", details: nil)) }
@@ -150,3 +160,4 @@ final class NovaScheduleBridge {
   }
   enum Failure: Error { case invalid }
 }
+

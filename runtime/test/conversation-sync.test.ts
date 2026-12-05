@@ -1,0 +1,465 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, readFile, readdir, realpath, stat} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {OpLog, opBudget, type LogModel, type LoggedOp, type Obj, type OpLogFile} from '../src/ledger-v2/op-log.js'
+import {ConversationSyncModel, type DesktopConversations} from '../src/personal-agent/conversation-sync.js'
+import {SettingsSyncModel, applyPersonalSettings, personalSettingsView, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
+import {createConversation, initialConversations, type ConversationsState} from '../src/personal-agent/conversations.js'
+import {PersonalStore, initialState} from '../src/personal-agent/store.js'
+import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
+
+// 14-conversation-sync-spec.md on the desktop, against the in-process hub.
+
+class MemoryConversations implements DesktopConversations {
+  current: ConversationsState = initialConversations()
+  state(): Readonly<ConversationsState> { return this.current }
+  async edit(change: (state: ConversationsState) => void): Promise<void> {
+    const next = structuredClone(this.current)
+    change(next)
+    this.current = next
+  }
+}
+
+class MemorySettings implements SettingsBinding {
+  values: Record<string, unknown> = {}
+  read(): Record<string, unknown> { return {...this.values} }
+  async write(next: Record<string, unknown>): Promise<void> { Object.assign(this.values, next) }
+}
+
+/** A phone-like peer that writes raw ops (tool calls) the desktop cannot show. */
+class RawModel implements LogModel {
+  state: Obj = {}
+  queued: Obj[] = []
+  seen: Obj[] = []
+  async changes(): Promise<Obj[]> { const out = this.queued; this.queued = []; return out }
+  async apply(ops: LoggedOp[]): Promise<void> { this.seen.push(...ops.map(o => o.op)) }
+  snapshot(): Obj { return {} }
+  async restore(): Promise<void> { /* not used */ }
+  erases(): boolean { return false }
+  valid(): boolean { return true }
+}
+
+let clock = 0
+const at = (): string => new Date(Date.UTC(2026, 11, 3, 8, 0, 0) + (clock += 1000)).toISOString()
+let ids = 0
+const say = (store: MemoryConversations, conversation: string, role: 'user' | 'assistant', text: string): Promise<void> =>
+  store.edit(state => { state.items.find(i => i.id === conversation)!.messages.push({id: `m-${++ids}`, conversation_id: conversation, role, text, created_at: at()}) })
+
+interface Device {conversations: MemoryConversations, settings: MemorySettings, log: OpLog, settingsLog: OpLog, saved: OpLogFile | null, round(): Promise<void>}
+
+function device(hub: FakeHub, settingsHub: FakeHub, keys: Keyring, name: string, owner = false): Device {
+  const identity = new FakeIdentity(name, keys)
+  const d = {conversations: new MemoryConversations(), settings: new MemorySettings(), saved: null} as unknown as Device
+  const options = {identity, save: (file: OpLogFile) => { d.saved = file }, maxEntryBytes: hub.maxEntryBytes, owner}
+  d.log = OpLog.open({name: 'conversations', space: hub.space, model: new ConversationSyncModel(d.conversations, null, opBudget(hub.maxEntryBytes)), options})
+  d.settingsLog = OpLog.open({name: 'settings', space: settingsHub.space, model: new SettingsSyncModel(d.settings, null, name, {name: `${name} mac`, model: 'MacBook Pro'}), options})
+  d.round = async () => { await d.log.sync(hub.as(name)); await d.settingsLog.sync(settingsHub.as(name)) }
+  return d
+}
+
+function pair(maxEntryBytes = 64 * 1024): {hub: FakeHub, keys: Keyring, a: Device, b: Device, settingsHub: FakeHub} {
+  const hub = new FakeHub('space-1', {maxEntryBytes}), settingsHub = new FakeHub('space-1'), keys = new Keyring()
+  return {hub, keys, settingsHub, a: device(hub, settingsHub, keys, 'a', true), b: device(hub, settingsHub, keys, 'b')}
+}
+
+const texts = (d: Device, id = 'chat:main'): string[] => d.conversations.current.items.find(i => i.id === id)!.messages.map(m => `${m.role}:${m.text}`)
+
+test('talked on one desktop, the other remembers, and back', async () => {
+  const {a, b} = pair()
+  const topic = createConversation('chat', 'Trip')
+  await a.conversations.edit(state => { state.items.push(topic) })
+  await say(a.conversations, topic.id, 'user', 'book Kyoto')
+  await say(a.conversations, 'chat:main', 'user', 'my cat is Mochi')
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(b, topic.id), ['user:book Kyoto'])
+  assert.equal(b.conversations.current.items.find(i => i.id === topic.id)!.title, 'Trip')
+  await say(b.conversations, 'chat:main', 'assistant', 'nice name')
+  await b.round()
+  await a.round()
+  assert.deepEqual(texts(a), ['user:my cat is Mochi', 'assistant:nice name'])
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(b), texts(a))
+  assert.equal(a.log.hasUnsent || b.log.hasUnsent, false)
+})
+
+test('two desktops speaking in one session are ordered by the hub', async () => {
+  const {a, b} = pair()
+  await say(a.conversations, 'chat:main', 'user', 'a1')
+  await say(b.conversations, 'chat:main', 'user', 'b1')
+  await say(a.conversations, 'chat:main', 'user', 'a2')
+  await b.round()
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(a), ['user:b1', 'user:a1', 'user:a2'])
+  assert.deepEqual(texts(b), texts(a))
+})
+
+test('phone tool messages stay out of sight but keep their place in the formal state', async () => {
+  const {hub, keys, a} = pair()
+  const phoneModel = new RawModel()
+  const phone = OpLog.open({name: 'conversations', space: hub.space, model: phoneModel, options: {identity: new FakeIdentity('phone', keys), save: () => {}}})
+  const message = (id: string, role: string, text: string, extra: Obj = {}): Obj => ({type: 'message.append', session: 'chat:main', message: {id, role, text, at: at(), ...extra}})
+  phoneModel.queued = [
+    {type: 'session.create', session: 'chat:main', title: null},
+    message('p:1', 'user', 'weather?'),
+    message('p:2', 'assistant', '', {tool_calls: [{id: 'c1', name: 'weather', arguments: '{}'}]}),
+    message('p:3', 'tool', 'sunny', {tool_call_id: 'c1'}),
+    message('p:4', 'assistant', 'It is sunny. '.repeat(2000)),
+  ]
+  await phone.sync(hub.as('phone'))
+  await a.round()
+  const shown = a.conversations.current.items.find(i => i.id === 'chat:main')!.messages
+  assert.deepEqual(shown.map(m => m.id), ['p:1', 'p:4'])
+  assert.equal(shown[1]!.text.length, 16000)
+  const formal = (a.log.model.snapshot().sessions as Obj[]).find(s => s.id === 'chat:main')!.messages as Obj[]
+  assert.deepEqual(formal.map(m => m.id), ['p:1', 'p:2', 'p:3', 'p:4'])
+  assert.equal(formal[3]!.text, 'It is sunny. '.repeat(2000))
+  // Nothing the desktop could not show is sent back as removed.
+  await a.round()
+  assert.equal(a.log.hasUnsent, false)
+  await phone.sync(hub.as('phone'))
+  assert.equal(phoneModel.seen.filter(op => op.type === 'message.mark').length, 0)
+})
+
+test('a long message crosses several records', async () => {
+  const {a, b} = pair(4096)
+  const text = Array.from({length: 2000}, (_, i) => `字${i}`).join('').slice(0, 15000)
+  await say(a.conversations, 'chat:main', 'user', text)
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(b), [`user:${text}`])
+})
+
+test('deletes reach the other desktop, leave the hub, and a new desktop starts from the snapshot', async () => {
+  const {hub, settingsHub, keys, a, b} = pair()
+  const topic = createConversation('chat', 'Secret')
+  await a.conversations.edit(state => { state.items.push(topic) })
+  await say(a.conversations, topic.id, 'user', 'secret plan')
+  await say(a.conversations, 'chat:main', 'user', 'keep me')
+  await a.round()
+  await b.round()
+  await a.conversations.edit(state => { state.items = state.items.filter(i => i.id !== topic.id) })
+  await a.round()
+  await b.round()
+  assert.equal(b.conversations.current.items.some(i => i.id === topic.id), false)
+  assert.ok(hub.snapshot)
+  assert.equal(hub.plaintext().includes('secret plan'), false)
+  const c = device(hub, settingsHub, keys, 'c')
+  await c.round()
+  assert.deepEqual(texts(c), ['user:keep me'])
+  assert.equal(c.conversations.current.items.some(i => i.id === topic.id), false)
+})
+
+test('settings: the later write in hub order wins, mapped onto personal settings', async () => {
+  const {a, b} = pair()
+  a.settings.values = personalSettingsView({...initialState().settings, user_name: '小雨', quiet_start: '22:00', quiet_end: '07:00'})
+  await a.round()
+  await b.round()
+  assert.equal(b.settings.values.user_name, '小雨')
+  const applied = applyPersonalSettings(initialState().settings, b.settings.values)
+  assert.equal(applied.quiet_start, '22:00')
+  assert.equal(applied.user_name, '小雨')
+  b.settings.values.user_name = '雨'
+  a.settings.values.user_name = 'Yu'
+  await b.round()
+  await a.round()
+  await b.round()
+  assert.equal(a.settings.values.user_name, 'Yu')
+  assert.equal(b.settings.values.user_name, 'Yu')
+})
+
+test('the personal store keeps one file per conversation without the old caps', async () => {
+  const path = join(await realpath(await mkdtemp(join(tmpdir(), 'nova-store-'))), 'personal.json')
+  const store = new PersonalStore(path)
+  const state = initialState()
+  for (let i = 0; i < 200; i++) state.conversations.items.push(createConversation('chat', `c${i}`))
+  const main = state.conversations.items[0]!
+  for (let i = 0; i < 600; i++) main.messages.push({id: `m${i}`, conversation_id: main.id, role: 'user', text: `t${i}`, created_at: at()})
+  await store.write(state)
+  const saved = JSON.parse(await readFile(path, 'utf8')) as {conversations: {item_files: string[], items?: unknown}}
+  assert.equal(saved.conversations.items, undefined)
+  assert.equal(saved.conversations.item_files.length, 201)
+  assert.equal((await readdir(store.conversationDirectory)).length, 201)
+  const reread = await new PersonalStore(path).read()
+  assert.equal(reread.conversations.items.length, 201)
+  assert.equal(reread.conversations.items[0]!.messages.length, 600)
+
+  // Only the conversation that changed is written again; a deleted one loses its file.
+  const other = join(store.conversationDirectory, `${Buffer.from(state.conversations.items[5]!.id).toString('base64url')}.json`)
+  const before = (await stat(other)).mtimeMs
+  await new Promise(resolve => setTimeout(resolve, 20))
+  main.messages.push({id: 'late', conversation_id: main.id, role: 'user', text: 'late', created_at: at()})
+  state.conversations.items.splice(10, 1)
+  await store.write(state)
+  assert.equal((await stat(other)).mtimeMs, before)
+  assert.equal((await readdir(store.conversationDirectory)).length, 200)
+  assert.equal((await new PersonalStore(path).read()).conversations.items[0]!.messages.at(-1)!.id, 'late')
+})
+
+test('device names and the background owner travel in settings', async () => {
+  const {a, b} = pair()
+  a.settings.values['background.owner'] = 'b'
+  a.settings.values['device.b'] = {name: 'fake', model: 'x'}
+  await a.round()
+  await b.round()
+  await a.round()
+  const model = b.settingsLog.model as SettingsSyncModel
+  assert.equal(model.backgroundOwner, 'b')
+  assert.equal(model.deviceNames.a?.name, 'a mac')
+  assert.equal(model.deviceNames.b?.name, 'b mac')
+  assert.equal((a.settingsLog.model as SettingsSyncModel).deviceNames.b?.name, 'b mac')
+})
+
+test('a failed apply is read again on the next round', async () => {
+  const {a, b} = pair()
+  a.settings.values.user_name = 'Yu'
+  await a.round()
+  const write = b.settings.write.bind(b.settings)
+  let fail = true
+  b.settings.write = async next => { if (fail) { fail = false; throw Error('disk full') } await write(next) }
+  await assert.rejects(b.round(), /disk full/)
+  assert.equal(b.settings.values.user_name, undefined)
+  await b.round()
+  assert.equal(b.settings.values.user_name, 'Yu')
+})
+
+test('a joining desktop takes the Space settings over its defaults', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.settings.values = {user_name: 'Yu', quiet_hours: {start: '22:00', end: '07:00'}}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  c.settings.values = personalSettingsView(initialState().settings)
+  await c.round()
+  await a.round()
+  assert.equal(c.settings.values.user_name, 'Yu')
+  assert.equal(a.settings.values.user_name, 'Yu')
+  assert.deepEqual(a.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
+  // A key the Space did not have yet comes from the new desktop; key order does not make a change.
+  assert.equal(a.settings.values.proactive_daily_cap, 5)
+  c.settings.values.quiet_hours = {end: '07:00', start: '22:00'}
+  await c.round()
+  assert.equal(c.settingsLog.hasUnsent, false)
+})
+
+test('orphan marks neither create nor delete a conversation', async () => {
+  const {b} = pair()
+  await b.round()
+  await b.log.model.apply([{op: {type: 'message.mark', session: 'ghost', message: 'x:1', set: {removed: true}, n: 1, at: at()}, from: 'a', own: false},
+    {op: {type: 'message.more', session: 'ghost2', message: 'x:2', text: 'tail', n: 2, at: at()}, from: 'a', own: false}])
+  assert.equal(b.conversations.current.items.some(i => i.id.startsWith('ghost')), false)
+  assert.equal((await b.log.model.changes()).some(op => op.type === 'session.delete'), false)
+})
+
+test('a rename that loses to a local one still converges', async () => {
+  const {a, b} = pair()
+  const topic = createConversation('chat', 'Trip')
+  await a.conversations.edit(state => { state.items.push(topic) })
+  await a.round()
+  await b.round()
+  await a.conversations.edit(state => { state.items.find(i => i.id === topic.id)!.title = 'A' })
+  await b.conversations.edit(state => { state.items.find(i => i.id === topic.id)!.title = 'B' })
+  await a.round()
+  await b.round()
+  await a.round()
+  const title = (d: Device): string => d.conversations.current.items.find(i => i.id === topic.id)!.title
+  assert.equal(title(a), 'B')
+  assert.equal(title(b), 'B')
+})
+
+test('a long edit is split, arrives whole and survives the snapshot', async () => {
+  const {hub, settingsHub, keys, a, b} = pair(4096)
+  await say(a.conversations, 'chat:main', 'assistant', 'short')
+  await a.round()
+  await b.round()
+  const text = Array.from({length: 9000}, (_, i) => `字${i % 10}`).join('')
+  await a.conversations.edit(state => { state.items[0]!.messages[0]!.text = text })
+  await a.round()
+  await b.round()
+  assert.equal(b.conversations.current.items[0]!.messages[0]!.text, [...text].slice(0, 16000).join(''))
+  const formal = (b.log.model.snapshot().sessions as Obj[]).find(s => s.id === 'chat:main')!.messages as Obj[]
+  assert.equal(formal[0]!.text, text)
+  void hub; void settingsHub; void keys
+})
+
+test('a snapshot does not overwrite an edit not sent yet', async () => {
+  const {a, b} = pair()
+  await say(a.conversations, 'chat:main', 'user', 'first')
+  await a.round()
+  await b.round()
+  await b.conversations.edit(state => { state.items[0]!.messages[0]!.text = 'edited' })
+  await b.log.model.restore(a.log.model.snapshot())
+  assert.equal(b.conversations.current.items[0]!.messages[0]!.text, 'edited')
+  await b.round()
+  await a.round()
+  assert.deepEqual(texts(a), ['user:edited'])
+})
+
+test('the schedule backup holds conversations inline and stays readable after a delete', async () => {
+  const path = join(await realpath(await mkdtemp(join(tmpdir(), 'nova-store-'))), 'personal.json')
+  const store = new PersonalStore(path)
+  const state = initialState()
+  state.conversations.items.push(createConversation('chat', 'gone soon'))
+  await store.write(state)
+  await store.ensureScheduleBackup()
+  state.conversations.items.splice(1, 1)
+  await store.write(state)
+  await store.ensureScheduleBackup()
+  const backup = JSON.parse(await readFile(path + '.before-schedules.json', 'utf8')) as {conversations: {items: {title: string}[]}}
+  assert.equal(backup.conversations.items[1]!.title, 'gone soon')
+})
+
+test('"use this device\'s settings" writes the desktop\'s values over the Space\'s, not the owner choice', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.settings.values = {user_name: 'Yu', 'background.owner': 'a', diary_enabled: true, quiet_hours: {start: '22:00', end: '07:00'}}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  // Unset here: pushing it would clear the Space's.
+  c.settings.values = {user_name: 'Mine', 'background.owner': 'auto', diary_enabled: true, quiet_hours: null}
+  const model = c.settingsLog.model as SettingsSyncModel
+  model.pushLocal()
+  await c.round()
+  assert.equal(model.pushPending, false)
+  assert.equal(c.settings.values.user_name, 'Mine')
+  await a.round()
+  assert.equal(a.settings.values.user_name, 'Mine')
+  assert.equal(a.settings.values['background.owner'], 'a')
+  assert.equal(model.backgroundOwner, 'a')
+  assert.ok(settingsHub.plaintext().includes('diary_enabled'))
+  assert.deepEqual(a.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
+  assert.deepEqual(c.settings.values.quiet_hours, {start: '22:00', end: '07:00'})
+})
+
+test('"use this device\'s settings" from a desktop without a briefing keeps the Space\'s', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  const briefing = {outlook_enabled: true, review_enabled: false, outlook_time: '08:00', review_time: null, weekdays: [1, 2, 3]}
+  a.settings.values = {briefing}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  c.settings.values = personalSettingsView(initialState().settings)
+  assert.equal(c.settings.values.briefing, null)
+  ;(c.settingsLog.model as SettingsSyncModel).pushLocal()
+  await c.round()
+  await a.round()
+  assert.deepEqual(a.settings.values.briefing, briefing)
+  assert.deepEqual(c.settings.values.briefing, briefing)
+  assert.deepEqual(personalSettingsView({...initialState().settings, briefing_review_time: '21:00'}).briefing,
+    {outlook_enabled: null, review_enabled: null, outlook_time: null, review_time: '21:00', weekdays: null})
+})
+
+test('the desktop persona travels as style and template, keeping its avatar and version', () => {
+  const settings = {...initialState().settings, persona: {style: 'warm', preset: 'calm', avatar: {sha256: 'a'.repeat(64), mime: 'image/png' as const}, version: 4}}
+  assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
+  const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
+  assert.deepEqual(next.persona, {avatar: settings.persona.avatar, style: 'plain', version: 5})
+  assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
+})
+
+test('a malformed snapshot is refused before anything is restored', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.log.options.snapshotEvery = 1
+  for (const text of ['one', 'two']) {
+    await say(a.conversations, 'chat:main', 'user', text)
+    await a.round()
+  }
+  const seq = hub.snapshot!.snapshotSeq
+  const forger = new FakeIdentity('a', keys)
+  const forged = (text: string): NonNullable<typeof hub.snapshot> => {
+    const ad = `${hub.space}|a|${keys.epoch}|snapshot-${seq}|1`
+    const unsigned = {v: 1 as const, space: hub.space, snapshotSeq: seq, from: 'a', epoch: keys.epoch, parts: [forger.seal(keys.epoch, ad, text)]}
+    return {...unsigned, sig: forger.signSnapshot(unsigned)}
+  }
+  const state = a.log.model.snapshot()
+  for (const text of [
+    '{not json',
+    JSON.stringify({v: 1, log: 'conversations', seq, applied: ['a'], state}),
+    JSON.stringify({v: 1, log: 'conversations', seq, applied: {a: 'two'}, state}),
+  ]) {
+    hub.snapshot = forged(text)
+    const c = device(hub, settingsHub, keys, 'c')
+    await assert.rejects(c.log.sync(hub.as('c')), {reason: 'bad_snapshot'})
+    assert.deepEqual(texts(c), [])
+    assert.equal(c.log.cursor, 0)
+  }
+})
+
+test('cursor_expired answered with a snapshot not past the cursor is a reset, not a loop or a rollback', async () => {
+  const {hub, a, b} = pair()
+  a.log.options.snapshotEvery = 1
+  await say(a.conversations, 'chat:main', 'user', 'one')
+  await a.round()
+  await say(a.conversations, 'chat:main', 'user', 'two')
+  await a.round()
+  await b.round()
+  const old = structuredClone(hub.snapshot)
+  assert.ok(old !== null && old.snapshotSeq === b.log.cursor)
+  for (const text of ['three', 'four', 'five']) {
+    await say(a.conversations, 'chat:main', 'user', text)
+    await a.round()
+  }
+  assert.ok(hub.floorSeq > b.log.cursor)
+  hub.snapshot = old
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'hub_reset'})
+  assert.equal(b.log.cursor, old.snapshotSeq)
+})
+
+test('a session the phone created untitled keeps the desktop placeholder local, and takes the phone\'s title', async () => {
+  const {hub, keys, b} = pair()
+  const raw = new RawModel()
+  const phone = OpLog.open({name: 'conversations', space: hub.space, model: raw, options: {identity: new FakeIdentity('p', keys), save: () => {}}})
+  raw.queued.push({type: 'session.create', session: 'chat:trip', title: null})
+  await phone.sync(hub.as('p'))
+  await b.round()
+  const placeholder = b.conversations.current.items.find(i => i.id === 'chat:trip')!.title
+  assert.ok(placeholder.length > 0)
+  await b.round()
+  await phone.sync(hub.as('p'))
+  assert.equal(raw.seen.some(op => op.type === 'session.rename'), false)
+  raw.queued.push({type: 'session.rename', session: 'chat:trip', title: 'Trip'})
+  await phone.sync(hub.as('p'))
+  await b.round()
+  assert.equal(b.conversations.current.items.find(i => i.id === 'chat:trip')!.title, 'Trip')
+})
+
+test('a record from a sender the chain does not know yet stops the pull and is read once it is known', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  class Gated extends FakeIdentity {
+    known = new Set(['a', 'b'])
+    override knows(device: string): boolean { return this.known.has(device) }
+  }
+  const identity = new Gated('b', keys)
+  const b = device(hub, settingsHub, keys, 'b')
+  b.log = OpLog.open({name: 'conversations', space: hub.space, model: new ConversationSyncModel(b.conversations, null, opBudget()), options: {identity, save: () => {}}})
+  const c = device(hub, settingsHub, keys, 'c')
+  await say(a.conversations, 'chat:main', 'user', 'from a')
+  await a.round()
+  await say(c.conversations, 'chat:main', 'user', 'from c')
+  await c.round()
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  // What came before is taken; c's record is not passed over.
+  assert.deepEqual(texts(b), ['user:from a'])
+  const stopped = b.log.cursor
+  await assert.rejects(b.log.sync(hub.as('b')), {reason: 'unverified'})
+  assert.equal(b.log.cursor, stopped)
+  identity.known.add('c')
+  await b.log.sync(hub.as('b'))
+  assert.deepEqual(texts(b), ['user:from a', 'user:from c'])
+})
+
+test('a known sender\'s record with a bad or missing signature is passed over for good', async () => {
+  const {hub, a, b} = pair()
+  await say(a.conversations, 'chat:main', 'user', 'forged')
+  await a.round()
+  hub.entries.at(-1)!.entry.sig = 'a:forged'
+  await say(a.conversations, 'chat:main', 'user', 'no sig')
+  await a.round()
+  ;(hub.entries.at(-1)!.entry as {sig: unknown}).sig = 42
+  await say(a.conversations, 'chat:main', 'user', 'good')
+  await a.round()
+  await b.round()
+  assert.deepEqual(texts(b), ['user:good'])
+  assert.equal(b.log.cursor, hub.lastSeq)
+})

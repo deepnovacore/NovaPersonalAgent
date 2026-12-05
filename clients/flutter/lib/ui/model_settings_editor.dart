@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, setEquals;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../agent_core/provider_credentials.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_presets.dart';
 import '../local_models/local_model_catalog.dart';
@@ -14,10 +16,11 @@ import 'components.dart';
 import 'local_dialog.dart';
 import 'local_model_row.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// An account route the conversation can run on: signed in from the
 /// "Account" segment rather than set up with a pasted key.
-enum AccountRoute { chatGpt, openRouter }
+enum AccountRoute { chatGpt, openRouter, kimiCode, deepSeek }
 
 /// Builds the "Account" segment of the page. The panel calls [onInUse] with
 /// the account route in use after each change, or null when none is.
@@ -147,7 +150,11 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   /// The on-device model the stored record names. It is dormant while a
   /// ChatGPT account is active.
   late var _localModel = widget.view.localModel;
-  late var _localStored = iosLocalLlmIds.contains(_localModel);
+  late var _localStored = _phoneLlmIds.contains(_localModel);
+
+  /// This phone's chat models; iOS's when no manager says which phone.
+  List<String> get _phoneLlmIds =>
+      widget.localModels?.target.llmIds ?? iosLocalLlmIds;
 
   /// Whether conversations run on the on-device model now.
   bool get _localActive => _localStored && _accountInUse == null;
@@ -158,10 +165,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final manager = widget.localModels;
     if (manager == null || widget.view.canFollow) return const <String>[];
     return [
-      for (final id in iosLocalLlmIds)
+      for (final id in manager.target.llmIds)
         if (manager.catalog.find(id) case final model?
             when manager.runsHere(model) &&
-                model.iosFit(manager.ramBytes) != LocalModelFit.unsupported)
+                manager.fit(model) != LocalModelFit.unsupported)
           id,
     ];
   }();
@@ -410,8 +417,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     if (route != null && route != _accountInUse) _dropUndo();
     setState(() {
       _accountInUse = route;
-      // The OpenRouter route replaced whatever record was stored.
-      if (route == AccountRoute.openRouter) _localStored = false;
+      // A key-based account route replaced whatever record was stored.
+      if (route != null && route != AccountRoute.chatGpt) {
+        _localStored = false;
+      }
     });
     // The panel's first word only confirms what the page opened with.
     final confirming = !_heardFromAccounts && route == widget.accountInUse;
@@ -441,7 +450,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _protocol = next.protocol;
       _key.clear();
       _localModel = next.localModel;
-      _localStored = iosLocalLlmIds.contains(_localModel);
+      _localStored = _phoneLlmIds.contains(_localModel);
       _error = null;
     });
     _dirty = _snapshot();
@@ -554,15 +563,20 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       inMutuallyExclusiveGroup: true,
       child: NovaTile(
         key: ValueKey(
-          id == iosLocalLlmId ? 'model.local.select' : 'model.local.select.$id',
+          id == manager.target.defaultLlmId
+              ? 'model.local.select'
+              : 'model.local.select.$id',
         ),
         surface: Nova.sheetCell,
         leading: NovaIconTile(LucideIcons.cpu),
         title: model.name,
-        subtitle: Text(localModelSize(model.iosDownloadBytes)),
-        trailing: active
-            ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-            : null,
+        subtitle: Text(
+          localChatModelSummary(manager, model),
+        ),
+        trailing: NovaCheck(
+          on: active,
+          icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
+        ),
         onTap: _held || active ? null : () => _selectLocal(id),
       ),
     );
@@ -582,7 +596,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   }
 
   /// A new pick retires a pending "back on the trial model" Undo.
-  void _dropUndo() => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+  void _dropUndo() => NovaFloatingNotice.dismiss();
 
   /// Set from the first tap on, so a second tap before the row rebuilds
   /// disabled cannot clear twice.
@@ -593,7 +607,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _clearing = true;
     // Everything the snack bars need is taken now: once the page has popped,
     // this State may be gone before Undo is tapped.
-    final messenger = ScaffoldMessenger.of(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
     final done = t('已改回体验模型', 'Back on the trial model');
     final undoLabel = t('撤销', 'Undo');
     final undoFailed = t(
@@ -622,35 +636,34 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       return;
     }
     if (mounted) Navigator.of(context).pop();
-    if (!messenger.mounted) return;
+    if (overlay == null || !overlay.mounted) return;
     var undone = false;
-    messenger.showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(done),
-        duration: const Duration(seconds: 5),
-        action: restore == null
-            ? null
-            : SnackBarAction(
-                label: undoLabel,
-                onPressed: () async {
-                  if (undone) return;
-                  undone = true;
-                  try {
-                    await restore!();
-                  } catch (e) {
-                    final stale =
-                        e is StateError &&
-                        e.message == 'conversation_selection_changed';
-                    if (messenger.mounted) {
-                      messenger.showSnackBar(
-                        SnackBar(content: Text(stale ? undoStale : undoFailed)),
-                      );
-                    }
-                  }
-                },
-              ),
-      ),
+    NovaFloatingNotice.showIn(
+      overlay,
+      title: done,
+      tone: NovaNoticeTone.success,
+      duration: const Duration(seconds: 6),
+      actionLabel: restore == null ? null : undoLabel,
+      onAction: restore == null
+          ? null
+          : () async {
+              if (undone) return;
+              undone = true;
+              try {
+                await restore!();
+              } catch (e) {
+                final stale =
+                    e is StateError &&
+                    e.message == 'conversation_selection_changed';
+                if (overlay.mounted) {
+                  NovaFloatingNotice.showIn(
+                    overlay,
+                    title: stale ? undoStale : undoFailed,
+                    tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
+                  );
+                }
+              }
+            },
     );
   }
 
@@ -1001,10 +1014,15 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         ),
       _caption(
         _view.securityText ??
-            t(
-              'Key 只存在这台手机，所有 Space 共用。',
-              'Keys stay on this phone, shared by every Space.',
-            ),
+            (ProviderCredentials.sharedByDefault
+                ? t(
+                    'Key 只存在这台手机，所有空间共用（开发版）。',
+                    'Keys stay on this phone, shared by every Space (development build).',
+                  )
+                : t(
+                    'Key 只存在这台手机，只用于当前空间。',
+                    'Keys stay on this phone, for this Space only.',
+                  )),
       ),
     ];
   }

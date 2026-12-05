@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
@@ -87,6 +88,17 @@ LocalMemoryEntry _memory(String id, String kind, int day) => LocalMemoryEntry(
 );
 
 void main() {
+  test('a work line takes its colon from its own script', () {
+    ProfileItem work(String title, String text) =>
+        ProfileItem(section: 'work', title: title, text: text);
+    expect(
+      ProfileView.workLine(work('Payments', 'rewriting the API')),
+      'Payments: rewriting the API',
+    );
+    expect(ProfileView.workLine(work('支付', '重构接口')), '支付：重构接口');
+    expect(ProfileView.workLine(work('支付', '重构接口'), english: true), '支付: 重构接口');
+  });
+
   group('local view', () {
     test('maps sections, newest first, and dedupes keywords', () {
       final view = ProfileView.local(value: _value());
@@ -243,7 +255,7 @@ void main() {
       }, written: '以前手写的');
       // A generated profile replaces the typed introduction.
       expect(generated.about, isNull);
-      expect(generated.work!.text, 'Orchard：Keeps building');
+      expect(generated.work!.text, 'Orchard: Keeps building');
       expect(generated.interests.single.title, 'Running');
       expect(generated.interests.single.text, 'weekends');
       expect(generated.coreTags.single.title, 'Planning');
@@ -329,6 +341,41 @@ void main() {
         pending.dispose();
         async.flushMicrotasks();
         expect(written, ['b', 'c', 'd']);
+      });
+    });
+
+    test('a flush while the window\'s own write runs waits for it', () {
+      fakeAsync((async) {
+        final write = Completer<void>();
+        final pending = PendingForget();
+        pending.forget('a', () => write.future);
+        async.elapse(const Duration(seconds: 5));
+        var flushed = false;
+        pending.flush().then((_) => flushed = true);
+        async.flushMicrotasks();
+        expect(flushed, isFalse);
+        write.complete();
+        async.flushMicrotasks();
+        expect(flushed, isTrue);
+        pending.dispose();
+      });
+    });
+
+    test('a flush waits for an earlier write that ends last', () {
+      fakeAsync((async) {
+        final first = Completer<void>(), second = Completer<void>();
+        final pending = PendingForget();
+        pending.forget('a', () => first.future);
+        pending.forget('b', () => second.future);
+        var flushed = false;
+        pending.flush().then((_) => flushed = true);
+        second.complete();
+        async.flushMicrotasks();
+        expect(flushed, isFalse);
+        first.complete();
+        async.flushMicrotasks();
+        expect(flushed, isTrue);
+        pending.dispose();
       });
     });
 

@@ -32,7 +32,7 @@ case "${1:-}" in
 esac
 
 release_id=com.nova.novaMobile
-release_name=NovaCore
+release_name=NearSide
 mkdir -p "$NOVA_BUILD_ROOT"
 archive="$NOVA_BUILD_ROOT/Runner.xcarchive"
 rm -rf "$archive" "$NOVA_BUILD_ROOT/export" "$NOVA_BUILD_ROOT/source"
@@ -40,8 +40,14 @@ rm -rf "$archive" "$NOVA_BUILD_ROOT/export" "$NOVA_BUILD_ROOT/source"
 # directory are never shared with another build of this checkout.
 rsync -a --exclude=build --exclude=.dart_tool --exclude=Pods \
   --exclude=ios/Flutter/Generated.xcconfig --exclude=ios/Flutter/ephemeral \
+  --exclude='assets/dev_seeds/*.json' \
   "$(cd "$(dirname "$0")/../.." && pwd)/" "$NOVA_BUILD_ROOT/source/"
 cd "$NOVA_BUILD_ROOT/source"
+# Private demo seeds (tool/dev_seeds.mjs) belong to development builds only.
+if compgen -G 'assets/dev_seeds/*.json' >/dev/null; then
+  echo "Refusing to archive: demo seeds are present in assets/dev_seeds." >&2
+  exit 65
+fi
 
 auth=(
   -allowProvisioningUpdates
@@ -73,7 +79,8 @@ app="$archive/Products/Applications/Runner.app"
 for pair in \
   ":$release_id" \
   "PlugIns/NovaNotificationService.appex/:$release_id.NotificationService" \
-  "PlugIns/NovaShareExtension.appex/:$release_id.ShareExtension"; do
+  "PlugIns/NovaShareExtension.appex/:$release_id.ShareExtension" \
+  "PlugIns/NovaWidgets.appex/:$release_id.Widgets"; do
   plist="$app/${pair%%:*}Info.plist"
   want="${pair#*:}"
   id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/ledger/replay.dart' show replay;
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/personal/diary_material.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
@@ -24,6 +25,11 @@ String _reply(List<(String, List<String>)> paragraphs) => jsonEncode({
     for (final (text, refs) in paragraphs) {'text': text, 'refs': refs},
   ],
 });
+
+/// The diary section the stored ops replay to.
+Map<String, dynamic> _storedDiary(MemoryLifePersistence disk) =>
+    replay('local', (jsonDecode(disk.value!) as Map)['ops'])['diary']
+        as Map<String, dynamic>;
 
 class _Disk extends MemoryLifePersistence {
   Completer<void>? hold;
@@ -176,6 +182,39 @@ void main() {
     expect(again.entries.single.text, entry.text);
   });
 
+  test(
+    'the day keeps the mood its own line names, never as a paragraph',
+    () async {
+      final f = _Fixture(
+        [_source('a', '预算3万元定了，有点紧张')],
+        reply: (call) => [
+          jsonEncode({
+            'text': '你把预算定下来了，我替你松了口气。',
+            'refs': ['s1'],
+          }),
+          jsonEncode({'mood': call == 1 ? 'warm' : 'thrilled'}),
+        ].join('\n'),
+      );
+      final diary = await f.open();
+      await diary.check();
+      expect(diary.state, 'written');
+      final entry = diary.entries.single;
+      expect(entry.text, '你把预算定下来了，我替你松了口气。');
+      expect(entry.mood, DiaryMood.warm);
+      // Saved with the entry and read back.
+      expect((await f.open()).entries.single.mood, DiaryMood.warm);
+      // A word outside the four reads as no mood.
+      expect(DiaryMood.parse('thrilled'), isNull);
+      // An older entry without one stays neutral.
+      expect(
+        DiaryEntry.fromSnapshot([
+          {'id': 'diary:2026-11-20', 'day': '2026-11-20', 'text': '旧的'},
+        ]).single.mood,
+        isNull,
+      );
+    },
+  );
+
   test('catches up on missed days, one per run, newest first', () async {
     final f = _Fixture(
       [
@@ -282,7 +321,9 @@ void main() {
       f.sources.removeWhere((row) => row.id == 'a');
       await diary.reconcile();
       expect(diary.entries.map((row) => row.day), ['2026-11-23']);
-      expect(f.disk.value, isNot(contains('diary:2026-11-24')));
+      // Gone from the stored diary, and its day is not blocked.
+      expect((_storedDiary(f.disk)['entries'] as Map).keys, ['2026-11-23']);
+      expect(_storedDiary(f.disk)['closed'], isEmpty);
       f.sources.clear();
       expect((await f.open()).entries, isEmpty);
     },
@@ -348,7 +389,9 @@ void main() {
     f.now = _now;
     await (await f.open()).check();
     expect(f.prompts, hasLength(2));
-    expect(f.disk.value, isNot(contains('"diary:2026-11-24"')));
+    final stored = _storedDiary(f.disk);
+    expect(stored['entries'], isNot(contains('2026-11-24')));
+    expect(stored['closed'], contains('2026-11-24'));
   });
 
   test('nothing is sent once it is withdrawn while preparing', () async {

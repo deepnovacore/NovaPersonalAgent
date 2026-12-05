@@ -13,6 +13,7 @@ import '../settings/model_settings_backend.dart';
 import 'provider_setup_page.dart';
 import '../agent_core/provider_credentials.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'nova_notice.dart';
 
 List<(String, String)> _orderedSpeechServices(String language) {
   final isZh = language.toLowerCase().startsWith('zh');
@@ -403,9 +404,11 @@ Future<String?> _editCredential(
         // The key is stored; applying it to this Space is a separate step,
         // retried once, and its failure must not read as a failed save.
         if (!await _apply(onChanged, result.id) && context.mounted) {
-          ScaffoldMessenger.maybeOf(
+          NovaFloatingNotice.show(
             context,
-          )?.showSnackBar(SnackBar(content: Text(copy.notApplied)));
+            title: copy.notApplied,
+            tone: NovaNoticeTone.warning,
+          );
         }
         return CredentialSaveOutcome.done(result.id);
       },

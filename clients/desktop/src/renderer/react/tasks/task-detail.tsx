@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { t } from '../../locale.mjs'
+import { t, message, shown } from '../../locale.mjs'
 import { TASK_PHASE_LABEL, taskWaitingLabel, taskDraftKey, taskErrorText, taskHeadline, sessionLabel, evidenceLabel, publicEventSummary, artifactLabel, artifactError } from './helpers.mjs'
 
 export type TaskHistory = { items: Map<number, any>; cursor: number; incomplete: boolean; truncated: boolean }
@@ -32,7 +32,7 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
   const emit = useCallback(() => { if (!m.disposed) redraw(n=>n+1) }, [m])
   const key = () => m.detail?.viewer?.client_id && m.session ? taskDraftKey(m.detail.viewer.client_id, props.id, m.session) : null
   function save(state=m.draft, storageKey=key()) {
-    if (storageKey) try { storage?.setItem(storageKey,JSON.stringify(state)) } catch { m.error=t('无法保存本地草稿，请保留此窗口。') }
+    if (storageKey) try { storage?.setItem(storageKey,JSON.stringify(state)) } catch { m.error=message('无法保存本地草稿，请保留此窗口。') }
   }
   function load() {
     m.draft={}
@@ -87,7 +87,7 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
     try {
       const receipt=await latest.current.c.command('tasks.input',params,{request_id})
       if(receipt?.status==='accepted'){sent.text='';delete sent.pending}
-      else m.error=t('发送状态待确认，草稿已保留。')
+      else m.error=message('发送状态待确认，草稿已保留。')
     }catch(e:any){m.error=taskErrorText(e.refusal_code??e.message);if(e.input_status==='failed')delete sent.pending}
     finally { save(sent,sentKey);m.busy=false;emit();await refresh().catch(()=>{}) }
   }
@@ -153,6 +153,6 @@ const TaskDetailView = forwardRef<TaskDetailHandle, TaskDetailProps>(function Ta
       <section className="task-section">{!!detail.artifact_refs?.length&&<h3>{t('产物引用')}</h3>}{(detail.artifact_refs??[]).map((value:string,i:number)=>{const artifact=artifacts.find(item=>item.source.ref===value);return <p key={i} title={String(value)}>{artifact?<button type="button" className="artifact-ref" disabled={disabled} onClick={()=>void props.c.command('artifacts.open',{id:artifact.id}).catch((error:any)=>{m.error=artifactError(error);emit()})}>{artifactLabel(value)}</button>:artifactLabel(value)}</p>})}</section>
       <div className="task-section" hidden={noSession}><button type="button" disabled={draftDisabled||!m.draft.text?.trim()} onClick={()=>void send()}>{t('发送给执行器')}</button><p>{t('发送至执行器会话：{0}{1}',m.session?sessionLabel(detail.session_ids,m.session,detail):t('尚无会话'),m.draft.text&&m.draft.control_revision!==detail.control_revision?t(' · 上一控制期间的草稿（不会自动发送）'):'')}</p><textarea aria-label={t('回复执行器')} maxLength={16000} disabled={draftDisabled} value={m.draft.text??''} onChange={e=>{m.draft.text=e.target.value;m.draft.control_revision=detail.control_revision;save();emit()}} /></div>
     </>}
-    <p role="alert">{m.error}</p>
+    <p role="alert">{shown(m.error)}</p>
   </section>
 })

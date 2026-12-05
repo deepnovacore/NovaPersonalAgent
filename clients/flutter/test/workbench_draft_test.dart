@@ -9,6 +9,7 @@ import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/draft_examples.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+import 'package:nova_mobile/ui/nova_notice.dart';
 
 Future<({LocalLife life, PersonalStore store})> _local() async {
   final life = LocalLife(MemoryLifePersistence());
@@ -136,8 +137,8 @@ void main() {
     expect(delegated, hasLength(2));
     expect(delegated, everyElement(startsWith('Help me set a goal: ')));
     expect(delegated[0], isNot(delegated[1]));
-    await tester.tap(find.text('Talk it over with Nova'));
-    expect(delegated.last, 'I want to set a goal: ');
+    await tester.tap(find.text('Health'));
+    expect(delegated.last, 'I want to set a goal for Health: ');
 
     await _pump(tester, store, 3, delegated, language: 'zh');
     await tester.tap(find.text('记个想法'));
@@ -206,9 +207,7 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(life.life[rows], isEmpty, reason: target);
-      ScaffoldMessenger.of(
-        tester.element(find.byType(WorkbenchPage)),
-      ).clearSnackBars();
+      NovaFloatingNotice.dismiss();
       await tester.pumpAndSettle();
     }
 

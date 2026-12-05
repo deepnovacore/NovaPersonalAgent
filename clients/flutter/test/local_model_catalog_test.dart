@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
 import 'package:nova_mobile/local_models/local_runtime.dart';
@@ -90,12 +91,6 @@ void main() {
       'tokenizer',
       'tokenizer-config',
     ]);
-    // MiniCPM-V also needs its end-of-sequence settings, and the publisher's format record
-    // without which its norm weights would be read wrongly.
-    expect(
-      catalog.find(iosMiniCpmLlmId)!.iosFiles.map((file) => file.name),
-      containsAll(['generation_config.json', 'jang_config.json']),
-    );
     for (final id in iosLocalLlmIds) {
       expect(catalog.find(id)!.capabilities['vision'], isTrue, reason: id);
     }
@@ -215,5 +210,14 @@ void main() {
     expect(model.iosFit(6 * _gib), LocalModelFit.supported);
     // An "8 GB" phone reports about 7.5 GiB.
     expect(model.iosFit(8053063680), LocalModelFit.recommended);
+  });
+
+  test('a retired chat model id reads as the phone\'s default model', () {
+    expect(offeredLocalLlmId(iosSmallLlmId), iosSmallLlmId);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    expect(offeredLocalLlmId('retired-llm'), iosLocalLlmId);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    expect(offeredLocalLlmId('retired-llm'), androidLocalLlmId);
+    debugDefaultTargetPlatformOverride = null;
   });
 }

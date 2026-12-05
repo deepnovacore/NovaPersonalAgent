@@ -15,7 +15,9 @@ Future<Map<String, dynamic>?> requestLocalTask(
   Map<String, dynamic>? lifeSnapshot,
   String? goal,
   String? taskId,
+  String language = 'zh',
 }) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
   final replies = await Future.wait<dynamic>([
     agent.call('apps'),
     agent.call('modelSettings'),
@@ -38,7 +40,7 @@ Future<Map<String, dynamic>?> requestLocalTask(
       ], () => (package, consent)),
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
-          title: const Text('在这台手机执行'),
+          title: Text(t('在这台手机执行', 'Run on this phone')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -47,7 +49,9 @@ Future<Map<String, dynamic>?> requestLocalTask(
                   borderRadius: BorderRadius.circular(NovaRadius.panel),
                   dropdownColor: Nova.inset,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '允许操作的范围'),
+                  decoration: InputDecoration(
+                    labelText: t('允许操作的范围', 'What it may operate'),
+                  ),
                   items: apps
                       .map(
                         (app) => DropdownMenuItem<String>(
@@ -64,13 +68,17 @@ Future<Map<String, dynamic>?> requestLocalTask(
                 TextField(
                   controller: goalController,
                   maxLength: 4000,
-                  decoration: const InputDecoration(labelText: '希望完成什么'),
+                  decoration: InputDecoration(
+                    labelText: t('希望完成什么', 'What should get done'),
+                  ),
                   maxLines: 2,
                 ),
                 TextField(
                   controller: acceptanceController,
                   maxLength: 2000,
-                  decoration: const InputDecoration(labelText: '怎样确认完成'),
+                  decoration: InputDecoration(
+                    labelText: t('怎样确认完成', 'How to tell it’s done'),
+                  ),
                   maxLines: 2,
                 ),
                 CheckboxListTile(
@@ -78,14 +86,29 @@ Future<Map<String, dynamic>?> requestLocalTask(
                   value: consent,
                   onChanged: (value) =>
                       setDialog(() => consent = value ?? false),
-                  title: Text(
-                    '允许将本次目标、${capabilities['platform'] == 'ios' ? '所选范围的待办／目标或日历／提醒事项内容' : '所选 App 界面和截图'}发送给 ${Uri.tryParse(settings['endpoint'] as String? ?? '')?.host ?? '模型服务'}，模型 ${settings['model']}。',
-                  ),
+                  title: Text(() {
+                    final ios = capabilities['platform'] == 'ios';
+                    final host =
+                        Uri.tryParse(
+                          settings['endpoint'] as String? ?? '',
+                        )?.host ??
+                        t('模型服务', 'the model service');
+                    return t(
+                      '允许将本次目标、${ios ? '所选范围的待办／目标或日历／提醒事项内容' : '所选 App 界面和截图'}发送给 $host，模型 ${settings['model']}。',
+                      'Allow sending this goal and ${ios ? 'the selected to-dos/goals or calendar/reminders' : 'the selected app’s screens and screenshots'} to $host, model ${settings['model']}.',
+                    );
+                  }()),
                 ),
                 Text(
                   capabilities['platform'] == 'ios'
-                      ? '请保持 Nova 在前台，每一步修改由你确认。进入后台会停止执行，任务最多运行 5 分钟。系统可能请求日历或提醒事项权限。'
-                      : '开始后打开所选 App，并自动执行后续操作，无需逐步确认。可随时点屏幕上的停止按钮。任务最多运行 5 分钟。',
+                      ? t(
+                          '请保持 Nova 在前台，每一步修改由你确认。进入后台会停止执行，任务最多运行 5 分钟。系统可能请求日历或提醒事项权限。',
+                          'Keep Nova open; you confirm every change. Leaving the app stops the task, which runs at most 5 minutes. iOS may ask for calendar or reminders access.',
+                        )
+                      : t(
+                          '开始后打开所选 App，并自动执行后续操作，无需逐步确认。可随时点屏幕上的停止按钮。任务最多运行 5 分钟。',
+                          'Once started it opens the selected app and carries on by itself, without asking at each step. Tap the on-screen stop button anytime. The task runs at most 5 minutes.',
+                        ),
                 ),
               ],
             ),
@@ -93,7 +116,7 @@ Future<Map<String, dynamic>?> requestLocalTask(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: Text(t('取消', 'Cancel')),
             ),
             FilledButton(
               onPressed: !consent || package == null
@@ -110,7 +133,7 @@ Future<Map<String, dynamic>?> requestLocalTask(
                         'target_package': package,
                       });
                     },
-              child: const Text('开始任务'),
+              child: Text(t('开始任务', 'Start task')),
             ),
           ],
         ),

@@ -47,7 +47,7 @@ private final class CaptureGate: @unchecked Sendable {
                 guard let self, self.engine === changedEngine, self.running else { return }
                 let capture = self.tapping
                 guard (!capture || !self.captureGate.hasReceived), self.startupReconfigurations < 2 else {
-                    self.stop(); self.onStopped?("音频设备配置已变化，请重新连接。"); return
+                    self.stop(); self.onStopped?(wireText("音频设备配置已变化，请重新连接。", "Audio devices changed; please reconnect.")); return
                 }
                 self.startupReconfigurations += 1
                 self.clearCurrent(type: "playback.stopped")

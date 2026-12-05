@@ -4,7 +4,7 @@ import {fixture as projectFixture} from './fixtures/codex/project-adapter-fixtur
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import {FULL_MEMORY_TOOLS} from '../src/memory/tool-capabilities.js'
 import assert from 'node:assert/strict'
-import {mkdtemp, realpath, rm, writeFile, readFile, stat} from 'node:fs/promises'
+import {mkdir, mkdtemp, realpath, rm, writeFile, readFile, stat} from 'node:fs/promises'
 import {once} from 'node:events'
 import {setTimeout as delay, setImmediate as yieldImmediate} from 'node:timers/promises'
 import {type BlackboardSessionOptions} from '../src/memory/blackboard-session.js'
@@ -3694,6 +3694,92 @@ test('knowledge-only composition opens canonical originals without enabling pers
     assert.equal((await realtime.retrieval.evidence(second.evidence_id,{consumer})).evidence,null)
     assert.deepEqual((await memory.recall('demo')).hits,[])
   } finally {await realtime.stop();await knowledge.close();await rm(directory,{recursive:true,force:true})}
+})
+test('composeRealtime hands the Space directory and the S7 background decision to start()', async () => {
+  // F2: buildRealtimeAssembly once dropped these, so the desktop never synced conversations, settings or work.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-space-composed-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:true}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',embedding_api_key:'embedding-key',knowledge_path:join(directory,'knowledge.sqlite'),workspace_graph_path:join(directory,'memory.sqlite'),memory_connection:'disabled'})
+  const spaceDirectory=join(directory,'memory.sqlite.space')
+  // Another member owns background work: this desktop must hold back (S7).
+  await mkdir(spaceDirectory,{recursive:true})
+  await writeFile(join(spaceDirectory,'sync-owner.json'),JSON.stringify({extraction:false,all:false,sole:false,at:Date.now()}))
+  const knowledge=await prepareKnowledge(settings,capabilities)
+  assert.ok(knowledge)
+  const core=buildAssembly({settings,capabilities,knowledge,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryReadMode:'text',idFactory:()=> 'space-composed-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    const host=realtime.personalAgent
+    assert.ok(host.spaceSchedules,'SpaceSchedules is installed for the Space directory')
+    assert.ok(host.peerTools,'SpaceLogs started and peer tools are wired')
+    assert.ok(host.spaceDelegate,'SpaceTasks is wired')
+    assert.equal(host.options.backgroundAllowed?.('all'),false,'the S7 owner decision reaches the host')
+    assert.equal(host.options.backgroundAllowed?.('extraction'),false)
+    await writeFile(join(spaceDirectory,'sync-owner.json'),JSON.stringify({extraction:true,all:true,sole:true,at:Date.now()}))
+    assert.equal(host.options.backgroundAllowed?.('all'),true,'the decision is read again each time')
+  } finally {await realtime.stop();await knowledge.close();await rm(directory,{recursive:true,force:true})}
+})
+test('a composition that does not carry a Space opens no ledger when memory is off', async () => {
+  // Only the production host opts in; anything else (tests on the default path among them) must not open one.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-no-space-ledger-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:false}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',workspace_graph_path:join(directory,'memory.sqlite')})
+  const {resolveMemoryComposition}=await import('../src/config/config.js')
+  const core=buildAssembly({settings,capabilities,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryComposition:resolveMemoryComposition(settings),memoryReadMode:'text',idFactory:()=> 'no-space-ledger-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    assert.equal(realtime.personalMemory,undefined)
+    assert.equal(realtime.personalAgent.peerTools,undefined)
+    await assert.rejects(stat(join(directory,'memory.sqlite')),{code:'ENOENT'})
+  } finally {await realtime.stop();await rm(directory,{recursive:true,force:true})}
+})
+test('a desktop without memory models still runs its Space logs and ledger', async () => {
+  // F3: no embedding or extraction model left local memory 'disabled', and composeRealtime then built neither the
+  // Space logs nor the ledger client, so a joined desktop silently stopped syncing.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-space-no-models-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:false}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',workspace_graph_path:join(directory,'memory.sqlite')})
+  const {resolveMemoryComposition}=await import('../src/config/config.js')
+  const memoryComposition=resolveMemoryComposition(settings)
+  assert.equal(memoryComposition.kind,'disabled','no embedding model: local memory is off')
+  const core=buildAssembly({settings,capabilities,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryComposition,spaceLedger:true,memoryReadMode:'text',idFactory:()=> 'space-no-models-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    const host=realtime.personalAgent
+    assert.ok(host.peerTools,'SpaceLogs started')
+    assert.ok(host.spaceSchedules,'SpaceSchedules is installed')
+    assert.equal(typeof host.options.backgroundAllowed,'function')
+    const status=await realtime.space({action:'status'})
+    assert.equal(status.error,undefined,'the devices page can manage the Space')
+    assert.equal(status.mode,'local')
+    assert.equal(status.memoryLearning,false,'the devices page can say this computer learns no memories')
+    // The ledger the Space syncs is open (its file is written when the store opens with the Space directory).
+    await stat(join(directory,'memory.sqlite.space','ledger.json'))
+    const memory=realtime.personalMemory
+    assert.ok(memory)
+    assert.equal(memory.remember,undefined,'no capture without a memory model')
+    // It recalls nothing, so what it backs is product: no non_product mark on turns, task or scheduled results.
+    const {nonProductMemory}=await import('../src/memory/personal-memory.js')
+    assert.equal(memory.spaceOnly,true)
+    assert.equal(nonProductMemory(memory),false)
+    // The device entry and the devices page notice share one answer; an isolated Space's full resource with extraction
+    // off learns nothing either.
+    const {learnsMemory}=await import('../src/composition/realtime-assembly.js')
+    const {SubstrateMemoryResource}=await import('../src/memory-substrate/resource.js')
+    assert.equal(learnsMemory(memory),false)
+    const full=(enabled:boolean)=>Object.assign(Object.create(SubstrateMemoryResource.prototype),{options:{personalMemoryEnabled:enabled}})
+    assert.equal(learnsMemory(full(false)),false)
+    assert.equal(learnsMemory(full(true)),true)
+    const {spaceOnly:_spaceOnly,...otherBackend}=memory
+    assert.equal(nonProductMemory(otherBackend),true,'any other backend without productSurfaces stays non_product')
+    // Every answer that carries a status keeps saying it, or the notice vanishes after a change on the page.
+    const synced=await realtime.space({action:'sync'})
+    assert.equal(synced.mode,'local')
+    assert.equal(synced.memoryLearning,false)
+  } finally {await realtime.stop();await rm(directory,{recursive:true,force:true})}
 })
 for(const [recipient,scenario] of [['provider-a','immediate'],['provider-b','immediate'],['provider-a','valid'],['provider-a','revoked'],['provider-a','receiver'],['provider-a','reconnect'],['provider-a','shutdown']] as const)test(`primary nonpooled personal delivery authorizes actual receiving provider (${recipient}, ${scenario})`,async t=>{
  const directory=await realpath(await mkdtemp(join(tmpdir(),'nova-primary-recipient-'))),core=realCore(),provider=new RecordingProgressProvider()

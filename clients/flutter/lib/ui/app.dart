@@ -1,4 +1,5 @@
 import '../persona/persona.dart';
+import '../voice/voice_self_test.dart';
 import '../persona/user_name.dart';
 import '../persona/user_name_editor.dart';
 import '../persona/persona_page.dart';
@@ -13,10 +14,17 @@ import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
 import '../space/space_storage.dart';
+import '../space/notice_prefs.dart';
+import 'notification_settings_page.dart';
+import '../sync/space_schedules.dart';
+import '../sync/schedule_reminders.dart';
+import '../sync/schedule_view.dart' show ScheduleSpaceView;
+import '../sync/work_log.dart' show WorkModel, scheduleKey;
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
+import '../memory/memory_page.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
@@ -57,12 +65,17 @@ import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
+import '../voice/avatar/avatar_availability.dart';
+import '../voice/avatar/avatar_call_page.dart';
+import '../voice/avatar/avatar_look_sheet.dart';
+import '../voice/avatar/avatar_service.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_run.dart';
 import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
+import '../agent_core/shell_jobs.dart';
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -77,7 +90,9 @@ import 'profile/profile_page.dart';
 import 'profile/profile_view.dart';
 import 'goals_page.dart';
 import 'home_tab_bar.dart';
+import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
+import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
@@ -88,6 +103,8 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'motion.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
@@ -120,6 +137,7 @@ import '../agent_core/ios_model_client.dart';
 import '../agent_core/model_activity.dart';
 import '../context/evidence_source.dart';
 import '../context/local_evidence_sources.dart';
+import '../local_models/tool_intent.dart';
 import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
@@ -129,14 +147,22 @@ import '../local_models/offline_voice_auto_enable.dart';
 import 'local_chat_models_page.dart';
 import 'local_model_row.dart';
 import '../agent_core/tool_registry.dart';
+import '../agent_core/skill_store.dart';
+import 'skills_settings_page.dart';
 import '../agent_core/tool_owner.dart';
 import '../agent_core/web_fetch.dart';
 import '../agent_core/web_search.dart';
 import '../browser/browser_overlay.dart';
+import '../browser/browser_policy.dart';
 import '../browser/browser_session.dart';
 import '../browser/channel_browser_port.dart';
 import 'browser_logins_page.dart';
 import 'quick_entry_page.dart';
+import 'dev_test_cases.dart';
+import '../experience/get_started.dart';
+import '../conversation/task_titles.dart';
+import '../conversation/message_tags.dart';
+import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
 import '../agent_core/provider_credentials.dart';
@@ -145,6 +171,17 @@ import 'package:path_provider/path_provider.dart';
 import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
+import 'nova_notice.dart';
+import '../sync/settings_sync.dart';
+import '../sync/phone_credentials.dart';
+import '../sync/space_logs.dart';
+import '../sync/peer_tools.dart';
+import '../sync/space_approvals.dart';
+import 'space_task_cards.dart';
+import '../sync/space_task_runner.dart';
+import '../sync/space_tasks.dart';
+import 'space_approval_cards.dart';
+import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -195,7 +232,7 @@ part 'app_settings.dart';
   }
   return (
     hint: zh
-        ? '还没有可显示的近况。资料按 Space 隔离，其他 Space 的记录不会出现在这里。'
+        ? '还没有可显示的近况。资料按空间隔离，其他空间的记录不会出现在这里。'
         : 'No updates available yet. Data is per-Space; records from other Spaces are not shown here.',
     connect: false,
   );
@@ -221,34 +258,55 @@ class NovaApp extends StatelessWidget {
   /// bridge on Android and nothing elsewhere.
   final PhoneChannel? phoneChannel;
   static final _sharedIdeas = SharedIdeas();
+
+  /// The palette chosen in Settings, laid over [child] (the navigator).
+  Widget _appearance(Widget? child) => ListenableBuilder(
+    listenable: Listenable.merge([NovaAppearance.theme, NovaAppearance.accent]),
+    builder: (context, _) {
+      final forced = NovaAppearance.brightnessFor(NovaAppearance.theme.value);
+      final tint = NovaAppearance.accent.value;
+      final app = NovaBrightness(
+        brightness: forced,
+        tint: tint,
+        child: SharedIdeasScope(
+          notifier: _sharedIdeas,
+          // A Builder so the background re-reads the palette when it flips.
+          child: Builder(
+            builder: (_) =>
+                DecoratedBox(decoration: novaBackground, child: child),
+          ),
+        ),
+      );
+      // Always wrapped, so switching modes never remounts the navigator.
+      return Theme(
+        data: forced == null && tint == NovaTint.nova
+            ? Theme.of(context)
+            : novaTheme(
+                forced ?? MediaQuery.platformBrightnessOf(context),
+                tint,
+              ),
+        child: app,
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
+    supportedLocales: const [Locale('en'), Locale('zh')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: novaTheme(),
     darkTheme: novaTheme(Brightness.dark),
-    // The app follows the system; a palette chosen in Settings is laid over
-    // every route here, so MaterialApp itself never has to be rebuilt.
-    builder: (context, child) => ValueListenableBuilder<ThemeMode>(
-      valueListenable: NovaAppearance.theme,
-      builder: (context, mode, _) {
-        final forced = NovaAppearance.brightnessFor(mode);
-        final app = NovaBrightness(
-          brightness: forced,
-          child: SharedIdeasScope(
-            notifier: _sharedIdeas,
-            // A Builder so the background re-reads the palette when it flips.
-            child: Builder(
-              builder: (_) =>
-                  DecoratedBox(decoration: novaBackground, child: child),
-            ),
-          ),
-        );
-        // Always wrapped, so switching modes never remounts the navigator.
-        return Theme(
-          data: forced == null ? Theme.of(context) : novaTheme(forced),
-          child: app,
-        );
-      },
+    // The app follows the system; a palette and the app language chosen in
+    // Settings are laid over every route here, so MaterialApp itself never has
+    // to be rebuilt.
+    builder: (context, child) => ValueListenableBuilder<Locale?>(
+      valueListenable: NovaAppearance.locale,
+      builder: (context, locale, _) => Localizations.override(
+        context: context,
+        locale: locale,
+        child: _appearance(child),
+      ),
     ),
     home:
         (audio != null ||
@@ -265,10 +323,6 @@ class NovaApp extends StatelessWidget {
             phoneChannel: phoneChannel,
           )
         : SpaceRoot(
-            // Null in production: each Client Space screen opens its own
-            // native audio port, since one ChannelAudio owns the channel.
-            audio: audio,
-            requestMicrophone: requestMicrophone,
             standalonePageBuilder: (space, onSwitch) => _WorkbenchShell(
               space: space,
               onSwitchSpace: onSwitch,
@@ -337,6 +391,28 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   final _experienceSession = ExperienceSession();
+
+  /// The avatar look is offered only to a redeemed experience code whose
+  /// gateway lists characters; nobody else sees any of it.
+  late final _avatarService = AvatarService(
+    token: () async => _experienceSession.token(
+      await _experienceSession.enrolledTester(),
+      'avatar',
+    ),
+    origin: ExperienceSession.origin,
+    cacheDirectory: getApplicationCacheDirectory,
+  );
+  late final _avatarAvailability = AvatarAvailability(
+    enrolled: () async =>
+        _canUseExperience && await _experienceSession.enrolled(),
+    fetch: _avatarService.characters,
+  )..addListener(_avatarChanged);
+  // A code redeemed anywhere (settings, the sample chooser) may open calls.
+  late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
+      .listen((_) => unawaited(_avatarAvailability.refresh()));
+  AvatarHint? _avatarHint;
+  AvatarCallSetup? _avatarCall;
+  bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
   ExperiencePersonaSources? _personaSources;
@@ -347,7 +423,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final Future<bool> Function() requestMicrophone;
   final emptyStore = PersonalStore(send: (_) => false);
   String language = 'en';
-  bool showProcess = true;
+  bool showProcess = false;
   String? startupError;
   Preferences? preferences;
   late final LifeHost lifeHost;
@@ -360,6 +436,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     audio: audio,
     owner: audioOwner,
     readConfiguration: voiceSettings.readForSpeech,
+    createTts: (config) => createVoiceTts(config, language: language),
   );
   PhoneVoiceSession? phoneVoice;
   CallController? callController;
@@ -370,6 +447,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final voiceSettings = VoiceSettings();
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
+
+  /// Completes when the call start under way ([_phoneVoiceStarting]) ends.
+  Completer<void>? _phoneVoiceStarted;
+
+  /// The look sheet is open or its switch is under way.
+  bool _choosingLook = false;
 
   /// The running call hears and speaks on the phone (the mint dot).
   bool _callOnDevice = false;
@@ -395,6 +478,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// a single callback handler.
   NativeVoiceCompanion? _companion;
   PhoneTaskPet? _taskPet;
+  void Function()? _unbindPipAvatar;
   PetAvatarStore? _petAvatarStore;
   HomeTab _tab = HomeTab.chat;
   GoalsSection _goalsSection = GoalsSection.goals;
@@ -412,6 +496,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   AgentCoreHost? agentCore;
   TaskOutcomeNotifier? _taskNotifier;
+  TaskTitler? _taskTitler;
+  MessageTagger? _messageTagger;
+  AgentCoreHost? _hintHost;
   LocalMemoryStore? _localMemory;
 
   /// The photo library as tagged on this phone (iOS, personal standalone
@@ -421,6 +508,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+
+  /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
+  final Map<AppleConnectorKind, AppleConnector> _apple = {};
   bool _agentCoreOpening = false;
   FeishuHost? feishu;
   int _profileRevision = 0;
@@ -447,13 +537,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _memoryObserverTimer = Timer(_memoryObserverIdle, () {
       if (!mounted) return;
       if (ModelActivity.busy) return _scheduleMemoryObserver();
+      if (!BackgroundGate.allows(BackgroundWork.extraction)) return;
       unawaited(_memoryObserver?.run());
     });
   }
 
   void _memoryObserverNow() {
     _memoryObserverTimer?.cancel();
-    if (mounted && !ModelActivity.busy) unawaited(_memoryObserver?.run());
+    if (mounted &&
+        !ModelActivity.busy &&
+        BackgroundGate.allows(BackgroundWork.extraction)) {
+      unawaited(_memoryObserver?.run());
+    }
   }
 
   /// The conversation on screen at the last build, null when none was.
@@ -470,6 +565,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   ProfileGenerationCoordinator? profileGeneration;
+  String? _demoRemark;
 
   /// What the run under way last said, for Nova's progress line.
   ProfileProgress? profileProgress;
@@ -570,12 +666,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    _reminders?.refresh(force: true);
+    unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
     // Until that run has checked the index, readers get nothing: the
     // selection may have shrunk while Nova was away.
     if (_photos case final photos?) photos.recheck();
+    // 15 §P4: tasks handed to the phone run only in the foreground.
+    _tasks.poke();
   });
   bool _takingShared = false;
 
@@ -585,6 +685,66 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The "comes in once sent" note is shown once per wait.
   bool _sharedWaitShown = false;
 
+  /// The home-screen widgets: what they show and where their taps lead.
+  final _homeWidgets = HomeWidgets();
+  bool _homeWidgetAvatarWatched = false;
+
+  /// Hands the widgets today's todos, the brief and the portrait. Cheap to
+  /// call on every build: the snapshot is made at most once a second.
+  void _publishHomeWidgets() {
+    // A trial Space is someone else's sample: the widgets keep the user's own.
+    if (_experience) return;
+    _homeWidgets.publish(
+      () => homeWidgetSnapshot(
+        todos:
+            lifeHost.store?.snapshot?.object('life')['todos'] as List? ??
+            const [],
+        timeline: profileAgent?.repository.value,
+        assistantName: _assistantName,
+        language: language,
+      ),
+    );
+    final pets = petAvatarStore;
+    if (!_homeWidgetAvatarWatched) {
+      _homeWidgetAvatarWatched = true;
+      pets.addListener(_publishHomeWidgets);
+      // A new brief or opening line rebuilds only the timeline, not this.
+      _profileChanges.addListener(_publishHomeWidgets);
+    }
+    if (pets.loaded && !pets.busy) {
+      final file = pets.customFileExists ? pets.customPath : null;
+      unawaited(
+        _homeWidgets.setAvatar(
+          key: file ?? 'default',
+          file: file,
+          asset: petAvatarAnimatedAsset,
+        ),
+      );
+    }
+  }
+
+  /// A widget tap: the timeline, the chat ready to type, or a voice call.
+  Future<void> _takeWidgetRoute() async {
+    // The tap is kept natively until there is a chat to open.
+    if (agentCore == null) return;
+    final route = await _homeWidgets.takeRoute();
+    if (route == null || !mounted) return;
+    final shell = ModalRoute.of(context);
+    Navigator.of(context).popUntil((r) => r == shell || r.isFirst);
+    switch (route) {
+      case HomeWidgetRoute.timeline:
+        setState(() => _tab = HomeTab.timeline);
+      case HomeWidgetRoute.chat:
+        setState(() => _tab = HomeTab.chat);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => localConversation.currentState?.focusInput(),
+        );
+      case HomeWidgetRoute.voice:
+        setState(() => _tab = HomeTab.chat);
+        _openVoice();
+    }
+  }
+
   /// A task notification the user tapped opens that task.
   Future<void> _takeOpenedTask() async {
     // The tap is kept natively until there is a chat to open it in.
@@ -592,16 +752,66 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final id = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (id == null || !mounted || host == null) return;
-    if (id == ConversationStore.mainId) {
-      setState(() => _tab = HomeTab.chat);
+    _openTask(id);
+  }
+
+  /// Conversations already told the on-device model has no tools.
+  final _toolHinted = <String>{};
+
+  /// The on-device model has no tools: when a message plainly needs them,
+  /// say so once per conversation, with the way to a cloud model.
+  void _hintToolsOnDevice() {
+    final host = agentCore;
+    final id = host?.activeConversationId;
+    if (host == null || !host.busy || id == null || !_chatOnDevice.value) {
       return;
     }
-    if (!host.store.conversations.any((c) => c['id'] == id)) return;
+    if (_toolHinted.contains(id)) return;
+    final row = host.store.conversations
+        .where((c) => c['id'] == id)
+        .firstOrNull;
+    final last = (row?['messages'] as List? ?? [])
+        .whereType<Map>()
+        .where((m) => m['role'] == 'user')
+        .lastOrNull;
+    final text = last?['content'];
+    if (text is! String || !needsTools(text)) return;
+    _toolHinted.add(id);
+    NovaFloatingNotice.show(
+      context,
+      title: _t('本地模型用不了工具', 'The on-device model has no tools'),
+      detail: _t(
+        '待办、日程、搜索这类事要换成云端模型',
+        'To-dos, calendar and search need a cloud model',
+      ),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('换云端', 'Switch'),
+      onAction: () => unawaited(_openSetting('chat_model')),
+    );
+  }
+
+  /// Opens a task from anywhere: a notice, a notification or a link. Pages
+  /// pushed over the home screen (settings, the drawer's pages) are closed
+  /// first, or the switch would happen out of sight underneath them.
+  bool _openTask(String id) {
+    final host = agentCore;
+    if (!mounted || host == null) return false;
+    final main = id == ConversationStore.mainId;
+    if (!main && !host.store.conversations.any((c) => c['id'] == id)) {
+      return false;
+    }
+    Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+    _scaffold.currentState?.closeDrawer();
     setState(() {
-      taskChatId = id;
-      _taskOpen = true;
-      _tab = HomeTab.tasks;
+      if (main) {
+        _tab = HomeTab.chat;
+      } else {
+        taskChatId = id;
+        _taskOpen = true;
+        _tab = HomeTab.tasks;
+      }
     });
+    return true;
   }
 
   /// Moves what was shared to Nova from outside the app into the main chat.
@@ -631,15 +841,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _moreShared = true;
           if (_sharedWaitShown) return;
           _sharedWaitShown = true;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                _t(
-                  '有分享给 Nova 的内容，发完当前输入后再回来就会放进来',
-                  'Something was shared to Nova; it comes in once what you are typing is sent',
-                ),
-              ),
+          NovaFloatingNotice.show(
+            context,
+            title: _t('有分享给 NearSide 的内容', 'Something was shared to NearSide'),
+            detail: _t(
+              '发完当前输入后再回来就会放进来',
+              'It comes in once what you are typing is sent',
             ),
+            tone: NovaNoticeTone.info,
           );
           return;
         }
@@ -659,8 +868,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    _redeemed;
+    OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
+    _homeWidgets.onRoute(() => unawaited(_takeWidgetRoute()));
     unawaited(_mcp.reload());
     for (final account in _accounts) {
       unawaited(account.open().catchError((Object _) {}));
@@ -688,9 +900,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ? null
         : (PhoneRunTracker(phoneChannel!)..start());
     if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
-      browser = BrowserSession(port: ChannelBrowserPort())
-        ..onUserStop = _stopBrowserTurn;
+      browser = BrowserSession(
+        port: ChannelBrowserPort(
+          // Android has no guard yet that keeps websites off this device.
+          allowLoopback: Platform.isIOS,
+          workspaceRoot: () => agentCore?.tools?.registry.workspace?.root.path,
+        ),
+        // Android's host opens neither workspace files nor local servers.
+        policy: BrowserPolicy(ownPages: Platform.isIOS),
+      )..onUserStop = _stopBrowserTurn;
     }
+    // Native tells the chat when the command Nova keeps running changes.
+    if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
     // At once, so the Space this one replaces never lends it its sources.
@@ -698,8 +919,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     PersonaStore.shared.addListener(_personaChanged);
     _personaChanged();
     UserNameStore.shared.addListener(_userNameChanged);
+    // Each Space keeps its own name; this screen is rebuilt per Space.
+    if (widget.space case final space?) {
+      unawaited(UserNameStore.shared.load(space: space));
+    }
     _userNameChanged();
     unawaited(lifeHost.open().catchError((Object _) {}));
+    unawaited(maybeRunVoiceSelfTest(voiceSettings.read));
     final nativeAudio = ChannelAudio();
     audio = widget.audio ?? nativeAudio;
     requestMicrophone =
@@ -724,7 +950,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         },
         createProvider: () async {
           final config = await voiceSettings.read();
-          return config == null ? null : createVoiceProvider(config);
+          return config == null
+              ? null
+              : createVoiceProvider(config, language: language);
         },
         loadMonitor: () async {
           final saved =
@@ -785,6 +1013,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               .catchError((Object _) {}),
         ),
       )..start(avatar: petAvatarStore);
+    } else if (companion != null && !kIsWeb && Platform.isIOS) {
+      // The call's picture-in-picture shows the selected persona's portrait.
+      unawaited(
+        bindTaskAvatar(
+          companion,
+          petAvatarStore,
+          onError: (Object _, StackTrace _) {},
+        ).then((unbind) {
+          if (mounted) {
+            _unbindPipAvatar = unbind;
+          } else {
+            unbind();
+          }
+        }, onError: (Object _) {}),
+      );
     }
     language =
         WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh'
@@ -821,22 +1064,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   void _offlineVoiceAdopted(LocalVoiceAdoption adoption) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        key: const ValueKey('offlineVoice.adopted'),
-        duration: const Duration(seconds: 8),
-        content: Text(
-          adoption.adopted?.localFastLlm == true
-              ? _t('通话已改为全程离线', 'Calls now run fully offline')
-              : _t('已改用离线语音', 'Now using offline voice'),
-        ),
-        action: SnackBarAction(
-          key: const ValueKey('offlineVoice.undo'),
-          label: _t('撤销', 'Undo'),
-          onPressed: () => unawaited(_undoOfflineVoice(adoption)),
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: adoption.adopted?.localFastLlm == true
+          ? _t('通话已改为全程离线', 'Calls now run fully offline')
+          : _t('已改用离线语音', 'Now using offline voice'),
+      tone: NovaNoticeTone.success,
+      actionLabel: _t('撤销', 'Undo'),
+      onAction: () => unawaited(_undoOfflineVoice(adoption)),
+      actionButtonKey: const ValueKey('offlineVoice.undo'),
+      duration: const Duration(seconds: 8),
     );
   }
 
@@ -845,17 +1082,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await OfflineVoiceAutoEnable.markDeclined();
     final restored = await voiceSettings.undoLocalVoice(adoption);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          restored
-              ? _t('已改回原来的语音设置', 'Voice settings restored')
-              : _t(
-                  '语音设置之后又改过，没有撤销',
-                  'Voice settings changed since, so nothing was undone',
-                ),
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: restored
+          ? _t('已改回原来的语音设置', 'Voice settings restored')
+          : _t(
+              '语音设置之后又改过，没有撤销',
+              'Voice settings changed since, so nothing was undone',
+            ),
+      tone: restored ? NovaNoticeTone.success : NovaNoticeTone.warning,
     );
   }
 
@@ -868,7 +1103,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         preferences = saved;
         language = saved.language(language);
         showProcess = saved.showProcess;
+        _avatarHint = AvatarHint(
+          seen: saved.avatarHintSeen,
+          save: saved.saveAvatarHintSeen,
+        );
       });
+      unawaited(_avatarAvailability.refresh());
+      NovaAppearance.setLanguage(language);
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
@@ -900,10 +1141,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (!mounted) return;
       final spaceMode = SpaceStorage.scope?.mode;
       if (spaceMode == SpaceMode.standalone) {
+        // The Space ledger, unless a test injected the life repository.
+        final shared = await lifeHost.openLedger();
+        if (!mounted) return;
         final directory = await SpaceStorage.directory();
-        localMemory = LocalMemoryStore(
-          FileLifePersistence(File('${directory.path}/local_memory.json')),
-        );
+        localMemory = shared != null
+            ? LocalMemoryStore.onLedger(shared)
+            : LocalMemoryStore(
+                FileLifePersistence(
+                  File('${directory.path}/local_memory.json'),
+                ),
+              );
         await localMemory.open();
         if (!mounted) return;
       }
@@ -978,10 +1226,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
+              // The main chat uses the chat scope; every other conversation
+              // is a task.
+              final active = agentCore?.activeConversationId;
               return personaContext(
                     PersonaStore.shared.persona,
                     language: language,
                     userName: UserNameStore.shared.name,
+                    scope: active == null || active == ConversationStore.mainId
+                        ? PersonaScope.chat
+                        : PersonaScope.tasks,
                   ) ??
                   '';
             },
@@ -996,6 +1250,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               () => ModelActivity.track(
                 iosTasks == null ? ModelClient() : IosModelClient(),
               ),
+              // The on-device model replaces the host's system messages, so
+              // the persona is handed to it here (it only ever chats).
+              persona: () => _experience
+                  ? null
+                  : personaLocalContext(
+                      PersonaStore.shared.persona,
+                      language: language,
+                      userName: UserNameStore.shared.name,
+                    ),
+              uiLanguage: () => language,
             ),
             registry: _experience
                 ? ToolRegistry(
@@ -1023,6 +1287,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 : ToolRegistry(
                     spaceMode: spaceMode,
                     localMemory: localMemory,
+                    skills: SkillStore.shared.catalog,
                     snapshot: lifeHost.snapshot,
                     mutate: lifeHost.mutate,
                     hasConflict: () => lifeHost.hasConflict,
@@ -1047,6 +1312,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    appleMaps: _appleTool(AppleConnectorKind.maps),
+                    appleMusic: _appleTool(AppleConnectorKind.music),
+                    appleAlarms: _appleTool(AppleConnectorKind.alarms),
+                    connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
                     schedules: (tool, args) =>
                         runScheduleTool(localSchedules, tool, args),
@@ -1054,7 +1323,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     // changes the owner's name.
                     setUserName: _experience ? null : _saveUserName,
                     automaticExecution: true,
-                    external: [_mcp, ..._accounts],
+                    external: [_mcp, ..._accounts, _delegateTool],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -1063,16 +1332,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             userUtterance: utterance,
                             turnId: turnId,
                           ),
+                    browserOwnPages: browser?.policy.ownPages ?? true,
                     cancelBrowser: browser?.stop,
                     workspace: workspace,
-                    shell: workspace == null ? null : WorkspaceShell(workspace),
+                    shell: workspace == null
+                        ? null
+                        : WorkspaceShell(
+                            workspace,
+                            keepRunning: !kIsWeb && Platform.isIOS,
+                          ),
                     queryNative: iosTasks == null && !android
                         ? null
                         : (input) async => Map<String, dynamic>.from(
                             await const NativeLocalAgent().call('query', input)
                                 as Map,
                           ),
-                    writeNative: android
+                    // Android and iOS both write the system Calendar directly
+                    // (iOS through EventKit), after the user confirmed.
+                    writeNative: android || iosTasks != null
                         ? (input) => saveNativeCalendar(
                             const NativeLocalAgent(),
                             input,
@@ -1113,6 +1390,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
+        _attachSpaceLogs();
         _selectionChanges?.cancel();
         _selectionChanges = host.settings.changes.listen(
           (_) => _selectionChanged(),
@@ -1125,7 +1403,28 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           unawaited(_takeShared());
           unawaited(_takeOpenedTask());
+          unawaited(_takeWidgetRoute());
         });
+        // Get started asked to go on to the model settings.
+        if (GetStartedHandoff.take() != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_openSetting('model_services'));
+          });
+        }
+        _hintHost?.removeListener(_hintToolsOnDevice);
+        _hintHost = host..addListener(_hintToolsOnDevice);
+        _taskTitler?.dispose();
+        _messageTagger?.dispose();
+        _taskTitler = TaskTitler(
+          host,
+          model: settingsDiaryModel(host.settings),
+          language: () => language,
+        );
+        _messageTagger?.dispose();
+        _messageTagger = MessageTagger(
+          host,
+          model: settingsDiaryModel(host.settings),
+        );
         _taskNotifier = TaskOutcomeNotifier(
           host,
           onForeground: _showTaskNotice,
@@ -1144,6 +1443,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
             defaultTargetPlatform == TargetPlatform.iOS) {
+          _openApple();
           // A failed open leaves Photos on Connect, which opens it again.
           unawaited(
             _openPhotos().catchError((Object error) {
@@ -1264,7 +1564,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : null,
       yieldTo: () => ModelActivity.busy,
     );
+    var autoSchedule = true;
+    if (devToolsEnabled) {
+      try {
+        final dir = await SpaceStorage.directory(space: widget.space);
+        if (await File('${dir.path}/${DemoSeed.seededProfileFlag}').exists()) {
+          autoSchedule = false;
+        }
+        final remarkFile = File('${dir.path}/${DemoSeed.seededRemarkFile}');
+        if (await remarkFile.exists()) {
+          final text = (await remarkFile.readAsString()).trim();
+          if (text.isNotEmpty) _demoRemark = text;
+        }
+      } catch (_) {}
+    }
     final generation = ProfileGenerationCoordinator(
+      autoSchedule: autoSchedule,
       pauseAfterRound: const bool.fromEnvironment(
         'NOVA_PROFILE_PAUSE_AFTER_ROUND',
       ),
@@ -1437,6 +1752,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       scheduler.repository.onCreated = () =>
           unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
+      _bindSpaceSchedules();
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
       // scheduler or protected storage cannot be opened.
@@ -1456,12 +1772,373 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    _attachSpaceLogs();
+    _showRemovedNotice();
     if (mounted) setState(() {});
+  }
+
+  /// Board space-removed-1205 A: one line on the home screen, once, after
+  /// another device removed this phone from the Space.
+  void _showRemovedNotice() {
+    final notice = lifeHost.removedNotice;
+    if (!mounted ||
+        notice == null ||
+        notice.seenHome ||
+        notice.seenDevices ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    lifeHost.markRemovedSeen(home: true);
+    NovaFloatingNotice.show(
+      context,
+      title: _t(
+        '这台手机已被移出“${notice.space}”',
+        'This phone was removed from “${notice.space}”',
+      ),
+      detail: _t('内容都还在本机', 'Everything is still on this phone'),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('查看', 'View'),
+      onAction: () => unawaited(_devices()),
+    );
+  }
+
+  /// 14: the conversation and settings logs ride on the Space's hub link
+  /// once both the link and the conversation store are here.
+  SpaceLogs? _spaceLogs;
+
+  /// 15 §P5: approval cards from the Space's work log, on every device.
+  late final _approvals = SpaceApprovals(
+    members: () => _spaceLogs?.sync.chain.members.keys.toSet(),
+  );
+
+  /// 15 §P4: tasks handed between the Space's devices. A task handed to the
+  /// phone runs in the foreground with the chat's agent; results of the
+  /// phone's own tasks go back into their conversation.
+  late final _taskExecutor = PhoneTaskExecutor(
+    host: () => agentCore,
+    foreground: () =>
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    language: savedAppLanguage,
+  );
+  final _taskDelivered = FileDeliveredTasks();
+  final _taskParked = FileParkedTasks();
+  late final _tasks = SpaceTasks(
+    executor: _taskExecutor,
+    approvals: _approvals,
+    canRun: () => _taskExecutor.canRun,
+    deliver: (message) {
+      final store = agentCore?.store;
+      // Not open yet: tried again on a later pass.
+      if (store == null) throw StateError('conversations_unavailable');
+      return deliverTaskResult(store, message);
+    },
+    delivered: _taskDelivered,
+    parked: _taskParked,
+    name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
+  );
+  late final _delegateTool = SpaceDelegateSource(
+    tasks: _tasks,
+    targets: _delegateTargets,
+    conversation: () =>
+        agentCore?.activeConversationId ?? ConversationStore.mainId,
+  );
+  bool? _agentBusy;
+
+  /// Other member devices that can take a task (phones publish tools with
+  /// their kind, 15 §P3).
+  List<DelegateTarget> _delegateTargets() {
+    final logs = _spaceLogs, settings = logs?.settings;
+    if (logs == null || settings == null) return const [];
+    final members = logs.sync.chain.members.keys.toSet();
+    return [
+      for (final MapEntry(key: device, value: info)
+          in settings.deviceNames.entries)
+        if (device != logs.sync.device && members.contains(device))
+          (
+            device: device,
+            name: info.name.isEmpty ? device : info.name,
+            kind:
+                settings.deviceTools[device]?.kind ??
+                (RegExp(
+                      'iphone|ipad|android|phone',
+                      caseSensitive: false,
+                    ).hasMatch(info.model)
+                    ? 'phone'
+                    : 'desktop'),
+          ),
+    ];
+  }
+
+  void _attachSpaceLogs() {
+    final sync = lifeHost.sync, store = agentCore?.store;
+    final current = _spaceLogs;
+    if (current != null &&
+        identical(current.sync, sync) &&
+        identical(current.store, store)) {
+      return;
+    }
+    current?.detach();
+    _spaceLogs = null;
+    _approvals.bind(null);
+    _tasks.bind(null);
+    _taskDelivered.open(null);
+    _taskParked.open(null);
+    if (sync == null || store == null) {
+      _bindSpaceSchedules();
+      return;
+    }
+    _spaceLogs = SpaceLogs.attach(
+      sync,
+      store: store,
+      directory: sync.directory,
+      settings: PhoneSettingsBinding(
+        UserNameStore.shared,
+        PersonaStore.shared,
+        NoticePrefsStore.shared,
+      ),
+      settingsChanges: Listenable.merge([
+        UserNameStore.shared,
+        PersonaStore.shared,
+        NoticePrefsStore.shared,
+      ]),
+      self: SpaceLogs.thisDevice(),
+      tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
+    );
+    // 15 §P3: the other devices' calls run through the chat registry, under
+    // its approval rules.
+    sync.toolHandler = (from, tool, args) => runPhonePeerTool(
+      agentCore?.tools?.registry,
+      tool,
+      args,
+      'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    _approvals.bind(_spaceLogs?.work);
+    // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
+    unawaited(
+      _spaceLogs!.attachCredentials(
+        PhoneCredentialBinding(github: _github),
+        changes: phoneCredentialChanges(_github),
+      ),
+    );
+    _taskDelivered.open(
+      File('${sync.directory.path}/space-tasks-delivered.json'),
+    );
+    _taskParked.open(File('${sync.directory.path}/space-tasks-parked.json'));
+    _tasks.bind(_spaceLogs?.work);
+    _bindSpaceSchedules();
+  }
+
+  /// 15 §3 (P6): scheduled tasks shared through the Space's work log, once
+  /// both the logs and the scheduler are here.
+  void Function()? _spaceSchedules;
+  (SpaceLogs, ScheduledAgentRunner)? _spaceSchedulesFor;
+  void _bindSpaceSchedules() {
+    _bindReminders();
+    final logs = _spaceLogs, runner = localSchedules;
+    final current = _spaceSchedulesFor;
+    if (current != null &&
+        identical(current.$1, logs) &&
+        identical(current.$2, runner)) {
+      return;
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
+    _spaceSchedulesFor = null;
+    if (logs == null || runner == null) return;
+    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedulesFor = (logs, runner);
+  }
+
+  /// 15 §3.5: "time's up" reminders for the scheduler's tasks, booked again
+  /// on each open and whenever the tasks, the Space or its results change.
+  ScheduleReminders? _reminders;
+  (WorkModel, void Function())? _remindersWork;
+  bool _remindersPrefs = false;
+  // Content and quiet hours are applied natively when booking (board B ⑤).
+  void _noticePrefsChanged() => _reminders?.refresh(force: true);
+  void _bindReminders() {
+    if (!_remindersPrefs) {
+      _remindersPrefs = true;
+      NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
+    }
+    final repository = localSchedules?.repository;
+    if (!identical(_reminders?.repository, repository)) {
+      _reminders?.dispose();
+      // Another Space, or none that runs tasks here: its reminders go too.
+      if (_reminders != null && repository == null) {
+        unawaited(ScheduleWake.remind(const []));
+      }
+      _reminders = repository == null
+          ? null
+          : ScheduleReminders(repository: repository, space: _reminderSpace);
+    }
+    final work = repository == null ? null : _spaceLogs?.work;
+    if (!identical(_remindersWork?.$1, work)) {
+      _remindersWork?.$2();
+      _remindersWork = work == null
+          ? null
+          : (
+              work,
+              work.subscribe(() {
+                _reminders?.refresh();
+                _scheduleSpaceTick.value++;
+              }),
+            );
+    }
+    _reminders?.refresh();
+    _scheduleSpaceTick.value++;
+  }
+
+  /// Board B ④: who else is in the Space, for the schedule pages.
+  final _scheduleSpaceTick = ValueNotifier<int>(0);
+
+  /// Members, names and the owner come from the Space link, results from the
+  /// work log.
+  Listenable get _scheduleSpaceChanges =>
+      Listenable.merge([_scheduleSpaceTick, lifeHost, ?lifeHost.sync]);
+  ScheduleSpaceView _scheduleSpace() {
+    final logs = _spaceLogs, sync = logs?.sync;
+    if (logs == null || sync == null) return ScheduleSpaceView.alone;
+    return ScheduleSpaceView(
+      self: sync.device,
+      members: sync.chain.members.keys.toSet(),
+      names: sync.deviceNames,
+      owner: sync.schedulePresence?.owner,
+      work: logs.work,
+    );
+  }
+
+  ReminderSpace _reminderSpace() {
+    final logs = _spaceLogs, sync = logs?.sync, work = logs?.work;
+    final device = sync?.device ?? localSchedules?.repository.deviceId ?? '';
+    return (
+      shared: sync?.chain.members.keys.any((m) => m != device) ?? false,
+      device: device,
+      finished: work == null
+          ? null
+          : (schedule, slot) =>
+                work.item(scheduleKey(schedule, slot))?['state'] == 'finished',
+    );
+  }
+
+  void _avatarChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _maybeShowAvatarHint();
+  }
+
+  void _releaseAvatarCall() {
+    final avatar = _avatarCall;
+    if (avatar == null) return;
+    _avatarCall = null;
+    avatar.controller.dispose();
+  }
+
+  /// Once, the first time a call runs with the avatar on offer.
+  void _maybeShowAvatarHint() {
+    final call = phoneVoice, hint = _avatarHint;
+    if (!mounted ||
+        hint == null ||
+        call == null ||
+        !(call.active || call.connecting) ||
+        !_phoneVoiceExpanded ||
+        _avatarCall != null ||
+        !hint.pending(_avatarAvailability.available)) {
+      return;
+    }
+    unawaited(hint.markSeen());
+    setState(() => _lookDot = true);
+    NovaFloatingNotice.show(
+      context,
+      title: _t('可以换成数字人视频通话', 'Try an avatar video call'),
+      detail: _t('点右上角形象按钮随时切换', 'Switch any time with the look button'),
+      actionLabel: _t('试试', 'Try'),
+      onAction: () => unawaited(_chooseLook()),
+    );
+  }
+
+  Future<void> _chooseLook() async {
+    final saved = preferences;
+    if (saved == null || !_avatarAvailability.available || _choosingLook) {
+      return;
+    }
+    _choosingLook = true;
+    try {
+      await _chooseLookOnce(saved);
+    } finally {
+      _choosingLook = false;
+    }
+  }
+
+  Future<void> _chooseLookOnce(Preferences saved) async {
+    setState(() => _lookDot = false);
+    unawaited(_avatarHint?.markSeen());
+    final call = phoneVoice;
+    // A start still preparing (reading the look, leasing) counts as a call:
+    // it has already picked the saved look, which choosing must still change.
+    final starting = _phoneVoiceStarting;
+    final running =
+        call != null && (call.active || call.connecting || starting);
+    final current = running
+        ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
+        : saved.avatarCharacter;
+    final choice = await showAvatarLookSheet(
+      context,
+      characters: _avatarAvailability.characters,
+      selected: current,
+      petAvatar: petAvatarStore,
+      language: language,
+      portrait: _avatarService.portrait,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      await saved.saveAvatarCharacter(choice.id);
+    } catch (_) {}
+    // Not compared with the look shown when the sheet opened: a start may
+    // since have fallen back to voice, so the call's real look decides below.
+    if (!running || !mounted) return;
+    // A call still starting is let finish first: stopping it now would leave
+    // the restart below refused while that start winds down, and the call
+    // would simply end.
+    while (_phoneVoiceStarting && mounted) {
+      await _phoneVoiceStarted?.future;
+    }
+    // The call may have ended while the sheet was open: never restart it.
+    // Nor for a look withdrawn meanwhile (the code no longer counts): the
+    // call goes on as it is.
+    if (!(call.active || call.connecting) ||
+        _avatarCall?.character.id == choice.id ||
+        (choice.id != null && _avatarAvailability.byId(choice.id) == null) ||
+        !mounted) {
+      return;
+    }
+    // The same conversation goes on with the new look, muted if it was.
+    final muted = call.muted;
+    _switchingLook = true;
+    try {
+      await call.stop();
+    } finally {
+      _switchingLook = false;
+    }
+    if (!mounted) return;
+    await _startPhoneVoice();
+    if (muted && call.active && !call.muted) {
+      try {
+        await call.toggleMute();
+      } catch (_) {}
+    }
   }
 
   void _phoneVoiceChanged() {
     final call = phoneVoice;
     final active = call?.active == true, connecting = call?.connecting == true;
+    if (_avatarCall != null &&
+        !active &&
+        !connecting &&
+        !_phoneVoiceStarting &&
+        mounted) {
+      setState(_releaseAvatarCall);
+    }
     final lifecycleChanged =
         active != _phoneVoiceWasActive ||
         connecting != _phoneVoiceWasConnecting;
@@ -1476,7 +2153,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (lifecycleChanged) {
         setState(() {
           // Startup and call failures stay visible with their error and retry.
-          if (ended && call.error == null) {
+          if (ended && call.error == null && !_switchingLook) {
             _phoneVoiceShown = false;
             _phoneVoiceExpanded = false;
           }
@@ -1484,29 +2161,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
       if (ended && isVoiceIdleEnd(call.error)) {
         // The compact bar is gone with the call; say why it ended.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 10),
-            content: Text(
-              _t(
-                '通话因长时间静音已自动结束，可随时重新开始。',
-                'The call ended after a long silence. Start it again any time.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '通话因长时间静音已自动结束，可随时重新开始。',
+            'The call ended after a long silence. Start it again any time.',
           ),
+          tone: NovaNoticeTone.info,
+          duration: const Duration(seconds: 10),
         );
       }
       final cleanupError = call?.cleanupError;
       if (cleanupError != null && cleanupError != _reportedCleanupError) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '通话没完全关掉，麦克风可能还开着。可以从通知栏结束它。',
-                'The call didn’t fully close; the microphone may still be on. End it from the notification.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '通话没完全关掉，麦克风可能还开着',
+            'The call didn’t fully close; the microphone may still be on',
           ),
+          detail: _t('可以从通知栏结束它', 'End it from the notification'),
+          tone: NovaNoticeTone.error,
         );
       }
       _reportedCleanupError = cleanupError;
@@ -1553,7 +2227,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PetAvatarStore get petAvatarStore {
     final existing = _petAvatarStore;
     if (existing != null) return existing;
-    final store = PetAvatarStore();
+    final store = PetAvatarStore(space: widget.space);
     unawaited(store.load());
     return _petAvatarStore = store;
   }
@@ -1563,8 +2237,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   String? _artifactDraft;
 
   /// Opens an empty task, optionally with [draft] waiting in its composer for
-  /// the user to finish and send.
-  Future<void> _newChat({String? draft}) async {
+  /// the user to finish and send. [send] instead goes out at once, always in
+  /// a chat of its own (the developer test cases).
+  Future<void> _newChat({String? draft, String? send}) async {
     final host = agentCore;
     if (host == null || _creatingChat) return;
     setState(() => _creatingChat = true);
@@ -1585,11 +2260,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         true),
           )
           .toList();
-      final id =
-          empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
-              as String? ??
-          (empty.lastOrNull?['id'] as String?) ??
-          await host.store.create();
+      final id = send != null
+          ? await host.store.create()
+          : empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
+                    as String? ??
+                (empty.lastOrNull?['id'] as String?) ??
+                await host.store.create();
       if (mounted) {
         setState(() {
           taskChatId = id;
@@ -1604,18 +2280,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           _artifactDraft = draft;
         }
       }
+      // The turn may run for minutes and reports its own failures; the
+      // chat is open either way, so it is not awaited here.
+      if (send != null) unawaited(_sendWhenShown(id, send));
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t('新话题没开成，再试一次？', 'Couldn’t start a new chat. Try again?'),
-            ),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('新话题没开成，再试一次？', 'Couldn’t start a new chat. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
       if (mounted) setState(() => _creatingChat = false);
+    }
+  }
+
+  Future<void> _sendWhenShown(String id, String text) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && chatId == id) {
+      await localConversation.currentState?.sendPreset(text);
     }
   }
 
@@ -1628,15 +2312,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     if (agentCore == null || chatId == null) {
       // Nothing to hold the text yet; say so instead of dropping the tap.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _t(
-              'Nova 还在准备，稍等再点一次。',
-              'Nova is still getting ready. Tap again in a moment.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          'Nova 还在准备，稍等再点一次。',
+          'Nova is still getting ready. Tap again in a moment.',
         ),
+        tone: NovaNoticeTone.warning,
       );
       return;
     }
@@ -1684,10 +2366,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_t('没打开这件事，再试一次？', 'Couldn’t open that. Try again?')),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('没打开这件事，再试一次？', 'Couldn’t open that. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1725,6 +2407,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     sources: _personaSources,
     onRefresh: _personaSnapshotFile == null ? null : _refreshPersona,
     refreshing: _personaRefreshing,
+    language: language,
   );
 
   Future<void> _refreshPersona() async {
@@ -1744,8 +2427,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       await sources.replaceSnapshot(result, storage, current);
     } catch (_) {
       if (mounted && current()) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('无法重新提取。请检查体验码、额度或网络，已保存的资料仍可查看。')),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('无法重新提取', 'Couldn’t re-extract'),
+          detail: _t(
+            '请检查体验码、额度或网络，已保存的资料仍可查看',
+            'Check the experience code, quota or network; saved data is still available',
+          ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -1846,27 +2535,50 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final complete = settingsDiaryModel(host.settings);
     final request = settingsDiaryStreamModel(host.settings);
 
-    final diary = LocalDiary(
-      persistence: FileLifePersistence(
-        File('${directory.path}/local-diary.json'),
-      ),
-      enabled: preferences?.dailyDiary ?? true,
-      material: () =>
-          lifeHost.repo == null || (memory != null && !memory.available)
-          ? null
-          : diaryMaterial(
-              conversations: host.store,
-              life: lifeHost.snapshot(),
-              memory: memory,
+    DiaryMaterial? material() =>
+        lifeHost.repo == null || (memory != null && !memory.available)
+        ? null
+        : diaryMaterial(
+            conversations: host.store,
+            life: lifeHost.snapshot(),
+            memory: memory,
+          );
+    final shared = await lifeHost.openLedger();
+    if (!mounted) return;
+    final diary = shared != null
+        ? LocalDiary.onLedger(
+            shared,
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          )
+        : LocalDiary(
+            persistence: FileLifePersistence(
+              File('${directory.path}/local-diary.json'),
             ),
-      model: complete,
-      streamModel: request,
-    );
+            enabled: preferences?.dailyDiary ?? true,
+            material: material,
+            model: complete,
+            streamModel: request,
+          );
     try {
       await lifeHost.open();
       await diary.open();
     } catch (_) {
       diary.dispose();
+      // An unavailable ledger: open again once it opens (a retry or a reset).
+      if (shared != null && !shared.available) {
+        void retry() {
+          if (!shared.available) return;
+          shared.removeListener(retry);
+          if (mounted && _diary == null) {
+            unawaited(_openDiary(host, memory).catchError((Object _) {}));
+          }
+        }
+
+        shared.addListener(retry);
+      }
       rethrow;
     }
     if (!mounted) {
@@ -1942,15 +2654,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       diary.setEnabled(selected);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法保存日记设置，请重试。',
-                'Could not save the diary setting. Please retry.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法保存日记设置，请重试。',
+            'Could not save the diary setting. Please retry.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -2017,6 +2727,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ? () => unawaited(_openExperienceCode())
           : null,
       onNova: () => unawaited(_openNova()),
+      onMemory: switch (_localMemory) {
+        final memory? when memory.available && !_experience => () => unawaited(
+          _openMemory(memory),
+        ),
+        _ => null,
+      },
+      memoryCount: _localMemory?.active.length,
       language: language,
       diary: diary?.entries.firstOrNull,
       diaryHint: diary == null
@@ -2085,28 +2802,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (_tab == HomeTab.tasks && _taskOpen && taskChatId == notice.id)) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        content: Text(notice.title),
-        action: SnackBarAction(
-          label: _t('查看', 'View'),
-          onPressed: () {
-            if (!mounted ||
-                !(agentCore?.store.conversations.any(
-                      (c) => c['id'] == notice.id,
-                    ) ??
-                    false)) {
-              return;
-            }
-            setState(() {
-              taskChatId = notice.id;
-              _taskOpen = true;
-              _tab = HomeTab.tasks;
-            });
-          },
-        ),
-      ),
+    NovaFloatingNotice.show(
+      context,
+      title: notice.title,
+      detail: notice.body,
+      tone: notice.failed ? NovaNoticeTone.error : NovaNoticeTone.success,
+      actionLabel: _t('查看', 'View'),
+      onAction: () => _openTask(notice.id),
     );
   }
 
@@ -2138,6 +2840,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       context,
       voiceSettings,
       speechOnly: true,
+      language: language,
+      speech: speechPlayer,
+    );
+  }
+
+  /// The recognizer the composer's dictation uses, apart from calls.
+  Future<void> _dictationSettings() async {
+    await showVoiceSettings(
+      context,
+      voiceSettings,
+      dictationOnly: true,
       language: language,
       speech: speechPlayer,
     );
@@ -2194,6 +2907,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _phoneVoiceStarting) {
       return;
     }
+    final started = _phoneVoiceStarted = Completer<void>();
     setState(() {
       _phoneVoiceStarting = true;
       _phoneVoiceStartError = null;
@@ -2228,16 +2942,87 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         personal = jsonEncode(snapshot['profile'] ?? {});
         if (personal.length > 8000) personal = '';
       } catch (_) {}
-      await call.start(
-        provider: createVoiceProvider(config),
-        recordingCompatible: config.recordingCompatible,
-        conversation: id,
-        personalContext: personal,
-        language: language,
+      final voice = config;
+      final wanted = preferences?.avatarCharacter;
+      var character = _avatarAvailability.byId(wanted);
+      if (wanted != null && character == null) {
+        // Not read yet this launch: a short wait, else the call is voice.
+        await _avatarAvailability.refresh().timeout(
+          const Duration(seconds: 4),
+          onTimeout: () {},
+        );
+        if (!mounted || chatId != id) return;
+        character = _avatarAvailability.byId(wanted);
+      } else {
+        unawaited(_avatarAvailability.refresh());
+      }
+      setState(_releaseAvatarCall);
+      final prepared = await prepareAvatarCall(
+        character: character,
+        voice: () => createVoiceProvider(voice, language: language),
+        start: (character, inner) async => _avatarService.start(
+          character: character,
+          inner: inner,
+          session: _AvatarControls(call),
+          language: language,
+          portrait: await _avatarService
+              .portrait(character)
+              .timeout(const Duration(seconds: 2), onTimeout: () => null),
+        ),
       );
+      // The code no longer counts whether or not this call goes ahead (a
+      // refused microphone, another chat opened meanwhile): the entry goes.
+      if (prepared.fallback case final code?
+          when mounted && avatarAuthCodes.contains(code)) {
+        _avatarAvailability.clear();
+      }
+      if (!mounted || chatId != id) {
+        prepared.avatar?.controller.dispose();
+        await prepared.provider.close();
+        return;
+      }
+      if (prepared.avatar != null) {
+        setState(() => _avatarCall = prepared.avatar);
+      }
+      try {
+        await call.start(
+          provider: prepared.provider,
+          recordingCompatible: voice.recordingCompatible,
+          conversation: id,
+          personalContext: personal,
+          language: language,
+        );
+      } catch (_) {
+        // Refused before the session owned it: give the lease back now.
+        if (prepared.avatar != null) {
+          if (mounted && identical(_avatarCall, prepared.avatar)) {
+            setState(_releaseAvatarCall);
+          }
+          unawaited(prepared.provider.close().catchError((Object _) {}));
+        }
+        rethrow;
+      }
       // Only once the call is admitted and the microphone allowed: a refused
       // call must not leave the model loading.
-      if (call.active || call.connecting) prewarmVoiceModel(config);
+      if (call.active || call.connecting) {
+        prewarmVoiceModel(voice, language: language);
+        if (prepared.fallback case final code? when mounted) {
+          final copy = avatarFallbackCopy(code, language);
+          NovaFloatingNotice.show(
+            context,
+            title: copy.title,
+            detail: copy.detail,
+            tone: NovaNoticeTone.warning,
+          );
+        } else {
+          _maybeShowAvatarHint();
+        }
+      } else if (prepared.avatar != null) {
+        if (mounted && identical(_avatarCall, prepared.avatar)) {
+          setState(_releaseAvatarCall);
+        }
+        unawaited(prepared.provider.close().catchError((Object _) {}));
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -2248,7 +3033,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         );
       }
     } finally {
-      if (mounted) setState(() => _phoneVoiceStarting = false);
+      if (mounted) {
+        setState(() => _phoneVoiceStarting = false);
+      } else {
+        _phoneVoiceStarting = false;
+      }
+      started.complete();
     }
   }
 
@@ -2358,12 +3148,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The cached remark for this persona and profile; a missing one is
   /// written in the background and simply not shown until then.
   ProfileView _withRemark(ProfileView view) {
+    if (devToolsEnabled && _demoRemark != null) {
+      return view.withRemark(_demoRemark);
+    }
     final remark = _remark, persona = _ownPersona?.persona;
     if (remark == null || persona == null) return view;
-    final input = (
-      name: persona.name,
-      style: persona.style,
-      profile: profileRemarkText(view.remarkSource),
+    final input = profileRemarkInputFor(
+      persona,
+      profileRemarkText(view.remarkSource),
     );
     if (input.profile.isNotEmpty) {
       scheduleMicrotask(() => remark.refresh(input));
@@ -2464,6 +3256,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       onChat: () => unawaited(_chatAboutYou()),
       onSources: () => unawaited(_openConnectors()),
     );
+  }
+
+  Future<void> _openMemory(LocalMemoryStore memory) async {
+    await openMemoryPage(
+      context,
+      store: memory,
+      language: language,
+      assistantName: _assistantName,
+    );
+    if (!mounted) return;
+    _profileChanges.value++;
+    setState(() => _profileRevision++);
   }
 
   /// The empty profile's way in: Nova opens the conversation in the main
@@ -2589,14 +3393,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ? _t('正在进行的任务会停止。', 'The task in progress will stop.')
       : localConversation.currentState?.dictating == true
       ? _t('正在听写的内容会丢失。', 'What you are dictating will be lost.')
+      : !kIsWeb && Platform.isIOS
+      ? ShellJobs.instance.leaveLoss(language)
       : null;
 
   @override
   void dispose() {
+    _tasks.interrupt();
+    _tasks.dispose();
+    _reminders?.dispose();
+    _remindersWork?.$2();
+    _scheduleSpaceTick.dispose();
+    if (_remindersPrefs) {
+      NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
+    _spaceLogs?.detach();
+    _spaceLogs = null;
+    _approvals.dispose();
+    _homeWidgets.dispose();
+    if (_homeWidgetAvatarWatched) {
+      _petAvatarStore?.removeListener(_publishHomeWidgets);
+      _profileChanges.removeListener(_publishHomeWidgets);
+    }
     WidgetsBinding.instance.removeObserver(_resumed);
     _artifactSearch.dispose();
     _chatHeaderCollapsed.dispose();
     _chatOnDevice.dispose();
+    OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
@@ -2618,14 +3443,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _photos?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
+    for (final connector in _apple.values) {
+      connector.removeListener(_weatherChanged);
+      connector.dispose();
+    }
     _spaceLeave?.remove(_leaveLoss);
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
+    _releaseAvatarCall();
+    unawaited(_redeemed.cancel());
+    _avatarAvailability.removeListener(_avatarChanged);
+    _avatarAvailability.dispose();
     _experienceSession.dispose();
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
     _taskPet?.dispose();
+    _unbindPipAvatar?.call();
     phoneRun?.dispose();
     _chatReserve.dispose();
     unawaited(browser?.dispose());
@@ -2653,6 +3487,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     localSchedules?.dispose();
     _petAvatarStore?.dispose();
     _taskNotifier?.dispose();
+    _taskTitler?.dispose();
+    _messageTagger?.dispose();
+    _hintHost?.removeListener(_hintToolsOnDevice);
     if (widget.agentCore == null) agentCore?.dispose();
     unawaited(_localMemory?.close());
     emptyStore.dispose();
@@ -2670,6 +3507,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
 
   void _agentChanged() {
+    // 15 §P4: a task handed to the phone waits while the chat is busy.
+    if (agentCore?.busy != _agentBusy) {
+      _agentBusy = agentCore?.busy;
+      _tasks.poke();
+    }
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
       unawaited(_takeShared());
@@ -2735,7 +3577,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final s = await channel.status().timeout(const Duration(seconds: 2));
       return 'Live phone task readiness, checked just now: accessibility ${s.accessibility ? 'on' : 'off'}; virtual screen ${s.helperRunning && s.tier == PhoneTier.virtual ? 'available' : 'unavailable (main screen only)'}. '
           'This supersedes earlier claims about current accessibility or screen availability, not prior action outcomes or user authorization. '
-          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NovaCore in system accessibility settings.'}';
+          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NearSide in system accessibility settings.'}';
     } catch (_) {
       return null;
     }
@@ -2756,21 +3598,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void _overlayPermissionHint() {
     final companion = _companion;
     if (!mounted || companion == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        showCloseIcon: true,
-        content: Text(
-          _t(
-            '允许 NovaCore 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
-            'Allow NovaCore to display over other apps to see task progress while you use other apps.',
-          ),
-        ),
-        action: SnackBarAction(
-          label: _t('去允许', 'Allow'),
-          onPressed: () => unawaited(
-            companion.requestOverlayPermission().catchError((Object _) {}),
-          ),
-        ),
+    NovaFloatingNotice.show(
+      context,
+      title: _t(
+        '允许 NearSide 显示在其他应用上层后，切到别的 App 时也能看到任务进度。',
+        'Allow NearSide to display over other apps to see task progress while you use other apps.',
+      ),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('去允许', 'Allow'),
+      onAction: () => unawaited(
+        companion.requestOverlayPermission().catchError((Object _) {}),
       ),
     );
   }
@@ -2822,7 +3659,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return NovaPageBar(
       onMenu: _openDrawer,
       language: language,
-      wash: _tab == HomeTab.timeline,
       center: _tab == HomeTab.goals
           ? GoalsPage.segments(
               section: _goalsSection,
@@ -2853,6 +3689,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// Where Nova runs, as the drawer's header and Settings' identity card
+  /// both say it.
+  String get _whereNovaRuns =>
+      widget.space?.name ?? _t('在这台手机上', 'On this phone');
+
   Widget _drawer() {
     final host = agentCore;
     final space = widget.space;
@@ -2868,21 +3709,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       avatar: petAvatarStore,
       language: language,
       title: _assistantName,
-      subtitle: space == null
-          ? _t('在这台手机上', 'On this phone')
-          : _t('${space.name} · 独立运行', '${space.name} · On this device'),
+      subtitle: _whereNovaRuns,
+      onDevice: _chatOnDevice.value,
+      mode: space == null
+          ? null
+          : NovaDrawerMode(
+              LucideIcons.smartphone,
+              _t('在这台手机上独立运行', 'Runs on this phone'),
+            ),
       headerActions: [
         if (space != null && widget.onSwitchSpace != null)
           NovaDrawerItem(
             id: 'switch_space',
             icon: LucideIcons.arrowLeftRight,
-            label: _t('切换 Space', 'Switch Space'),
+            label: _t('切换空间', 'Switch Space'),
             onTap: widget.onSwitchSpace,
           ),
       ],
       items: [
         NovaDrawerItem(
           id: 'call',
+          hue: NovaHue.conversation,
           // A voice chat with Nova in the app, not the AI phone calls.
           icon: LucideIcons.audioLines,
           label: _t('电话', 'Call'),
@@ -2895,6 +3742,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (diary != null)
           NovaDrawerItem(
             id: 'diary',
+            hue: NovaHue.conversation,
             icon: LucideIcons.notebookPen,
             label: _t('日记', 'Diary'),
             subtitle: switch (diary.entries.firstOrNull) {
@@ -2911,18 +3759,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
         NovaDrawerItem(
           id: 'about_you',
+          hue: NovaHue.conversation,
           icon: LucideIcons.userRound,
           label: aboutUserTitle(language),
           onTap: () => unawaited(_workspace(5)),
         ),
         NovaDrawerItem(
           id: 'news',
+          hue: NovaHue.outside,
           icon: LucideIcons.newspaper,
           label: _t('资讯', 'News'),
           onTap: () => unawaited(_workspace(1)),
         ),
         NovaDrawerItem(
           id: 'abilities',
+          hue: NovaHue.models,
           icon: LucideIcons.sparkles,
           label: _t('能力', 'Abilities'),
           onTap: null,
@@ -2969,6 +3820,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       trailingItems: [
         NovaDrawerItem(
           id: 'new_task',
+          primary: true,
           icon: LucideIcons.squarePen,
           label: _t('开个新话题', 'New chat'),
           onTap: host == null ? null : () => unawaited(_newChat()),
@@ -3073,8 +3925,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_t('没清掉，再试一次？', 'Didn’t clear. Try again?'))),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('没清掉，再试一次？', 'Didn’t clear. Try again?'),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -3086,6 +3940,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     centerTitle: true,
     leadingWidth: 56,
     automaticallyImplyLeading: false,
+    // The task's name: written after its first turn, the first message
+    // until then.
+    title: ListenableBuilder(
+      listenable: Listenable.merge([?agentCore?.store, _chatOnDevice]),
+      builder: (context, _) {
+        final row = agentCore?.store.conversations
+            .where((c) => c['id'] == taskChatId)
+            .firstOrNull;
+        if (row == null) return const SizedBox.shrink();
+        final hasMessage = (row['messages'] as List? ?? []).isNotEmpty;
+        return NovaSwitcher(
+          style: NovaSwitch.fade,
+          child: !hasMessage && row['title'] is! String
+              ? const SizedBox.shrink()
+              : Text(
+                  taskTitle(row, language),
+                  key: ValueKey(row['title'] ?? 'first'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        );
+      },
+    ),
+    actions: [
+      ValueListenableBuilder<bool>(
+        valueListenable: _chatOnDevice,
+        builder: (context, onDevice, _) => onDevice
+            ? Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: OnDeviceDot(language: language),
+              )
+            : const SizedBox(width: 56),
+      ),
+    ],
     leading: IconButton(
       tooltip: _t('所有任务', 'All tasks'),
       icon: const Icon(LucideIcons.chevronLeft, size: 23),
@@ -3138,6 +4031,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   Widget build(BuildContext context) {
+    _publishHomeWidgets();
     final host = agentCore;
     final selectedChat = chatId;
     final selectedHost = host == null || selectedChat == null
@@ -3201,7 +4095,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               enabled: !fullCall,
               child: Scaffold(
                 key: _scaffold,
-                backgroundColor: Nova.page,
+                // Clear, so the home tabs stand on the app's ground.
+                backgroundColor: Colors.transparent,
                 extendBody: true,
                 extendBodyBehindAppBar: floatingHeader,
                 appBar: appBar,
@@ -3242,14 +4137,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                               padding: const EdgeInsets.all(12),
                               child: Text(
                                 _t(
-                                  '此 Space 的本地记忆不可用。聊天和语音仍可使用。',
+                                  '此空间的本地记忆不可用。聊天和语音仍可使用。',
                                   'Local memory is unavailable in this Space. Chat and voice still work.',
                                 ),
                               ),
                             ),
                           if (compactCall && !callInHeader) _compactCallPanel(),
+                          SpaceApprovalCards(
+                            approvals: _approvals,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            language: language,
+                          ),
+                          SpaceTaskCards(
+                            tasks: _tasks,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            conversation: () => chatId,
+                            targets: _delegateTargets,
+                            language: language,
+                          ),
                           Expanded(
-                            child: IndexedStack(
+                            child: NovaFadeIndexedStack(
+                              trigger: _tab,
                               index: switch (_tab) {
                                 HomeTab.chat => host == null ? 0 : 1,
                                 HomeTab.tasks =>
@@ -3266,6 +4174,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    scheduleSpace: _scheduleSpace,
+                                    scheduleSpaceChanges: _scheduleSpaceChanges,
+                                    permissions: _permissions,
                                     workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
                                     onCreateArtifact: (draft) =>
@@ -3306,6 +4217,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         ? _chatHeaderCollapsed
                                         : null,
                                     onChooseModel: _chooseConversationModel,
+                                    shellJobs: !kIsWeb && Platform.isIOS
+                                        ? ShellJobs.instance
+                                        : null,
+                                    onOpenLocalUrl: (url) =>
+                                        unawaited(browser?.openForUser(url)),
+                                    onLocalModels:
+                                        !kIsWeb &&
+                                            (Platform.isIOS ||
+                                                Platform.isAndroid)
+                                        ? () =>
+                                              unawaited(_openLocalChatModels())
+                                        : null,
                                     onExperienceCode: _canUseExperience
                                         ? _openExperienceCode
                                         : null,
@@ -3326,6 +4249,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         _weather == null || _weather!.connected
                                         ? null
                                         : _connectWeather,
+                                    onConnectSkill: _connectForSkill,
+                                    canConnectSkill: _canConnectForSkill,
                                     externalTaskBusy:
                                         voiceDelegates?.busy == true &&
                                         (voiceDelegates?.conversationId ==
@@ -3345,6 +4270,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 selectedChat!,
                                                 text,
                                                 approve: approve,
+                                                language: language,
                                               )
                                         : null,
                                     onOpenTask: (id) => setState(() {
@@ -3400,6 +4326,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           anchor:
                                               widget.space!.experienceSeededAt,
                                           sources: _personaSources,
+                                          language: language,
+                                          onAction: (draft) =>
+                                              unawaited(_delegate(draft)),
                                         )
                                       : connector == null
                                       ? null
@@ -3461,35 +4390,55 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: PhoneVoicePanel(
-                petAvatar: petAvatarStore,
-                callClips: _callClips,
-                onDevice: _callOnDevice,
-                session: phoneVoice!,
-                startupError: _phoneVoiceStartError,
-                language: language,
-                onMinimize: _minimizePhoneVoice,
-                onEnd: _dismissPhoneVoice,
-                onExpand: _expandPhoneVoice,
-                onSettings: () => unawaited(_voiceSettings()),
-                onStart: () => unawaited(_startPhoneVoice()),
-                phoneRun: phoneRun,
-              ),
+              child: _avatarCall != null
+                  ? AvatarCallPage(
+                      key: ObjectKey(_avatarCall),
+                      state: _avatarCall!.controller,
+                      language: language,
+                      onBack: _minimizePhoneVoice,
+                      onHangUp: _dismissPhoneVoice,
+                      onLook: _avatarAvailability.available
+                          ? () => unawaited(_chooseLook())
+                          : null,
+                    )
+                  : PhoneVoicePanel(
+                      petAvatar: petAvatarStore,
+                      callClips: _callClips,
+                      onDevice: _callOnDevice,
+                      session: phoneVoice!,
+                      startupError: _phoneVoiceStartError,
+                      language: language,
+                      onMinimize: _minimizePhoneVoice,
+                      onEnd: _dismissPhoneVoice,
+                      onExpand: _expandPhoneVoice,
+                      onSettings: () => unawaited(_voiceSettings()),
+                      onStart: () => unawaited(_startPhoneVoice()),
+                      phoneRun: phoneRun,
+                      onLook: _avatarAvailability.available
+                          ? () => unawaited(_chooseLook())
+                          : null,
+                      lookDot: _lookDot,
+                    ),
             ),
           if (browser != null)
             Positioned.fill(
-              child: BrowserOverlay(
-                key: const ValueKey('browser-overlay'),
-                state: browser!.view,
-                reserve: _chatReserve,
-                webView: (_) => browserPlatformView(),
-                language: language,
-                topInset: MediaQuery.paddingOf(context).top + 64,
-                // Clear of the call controls, or the tab bar and composer.
-                bottomInset: fullCall
-                    ? MediaQuery.paddingOf(context).bottom + 150
-                    : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                          (chatShown ? 78 : 8),
+              child: ValueListenableBuilder<double>(
+                valueListenable: ShellJobs.instance.pillExtent,
+                builder: (context, pill, _) => BrowserOverlay(
+                  key: const ValueKey('browser-overlay'),
+                  state: browser!.view,
+                  reserve: _chatReserve,
+                  webView: (_) => browserPlatformView(),
+                  language: language,
+                  topInset: MediaQuery.paddingOf(context).top + 64,
+                  // Clear of the call controls, or the tab bar, the composer
+                  // and the strip of a kept server above it (its × and
+                  // Restart sit where the picture would).
+                  bottomInset: fullCall
+                      ? MediaQuery.paddingOf(context).bottom + 150
+                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
+                            (chatShown ? 78 + pill : 8),
+                ),
               ),
             ),
         ],
@@ -3508,4 +4457,17 @@ class _ResumeObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) onResume();
   }
+}
+
+final class _AvatarControls implements AvatarSessionControls {
+  _AvatarControls(this._session);
+  final PhoneVoiceSession _session;
+  @override
+  bool get muted => _session.muted;
+  @override
+  Future<void> toggleMute() => _session.toggleMute();
+  @override
+  Future<void> stop() => _session.stop();
+  @override
+  Listenable get changes => _session;
 }

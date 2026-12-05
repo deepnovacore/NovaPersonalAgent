@@ -154,7 +154,7 @@ The project owner supplied and reviewed the silver-white Eclipse artwork and aut
 
 ## Nova Personal Agent desktop Eclipse launcher icon (2026-11-08)
 
-The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore, and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
+The owner confirmed the desktop display name as Nova Personal Agent (NPA), the mobile display name as NovaCore (renamed NearSide on 2026-11-30; dev builds NearSideDev), and the existing approved white Eclipse logo on all three platforms. Desktop icon sizes below are mechanical resizes of the approved mobile default PNG (`eb8c6a9d101491d0729f2d8e1de6895e8ed172302e8aaaf05cd2687fc8def152`), without new character artwork. Application/storage identifiers remain unchanged.
 
 | File | SHA-256 |
 | --- | --- |
@@ -311,7 +311,7 @@ On 2026-11-23 the project owner asked for the default Star Beast call animation 
 
 ## Persona templates (2026-11-26)
 
-The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay on their own devices and Space Host; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
+The persona feature (name, speaking style and portrait the user chooses for the assistant) is generic code and is public. Its template catalogue in public source contains the characters approved on 2026-11-27 (below). Each further template is a character asset under this policy: its name, style text, portrait and any example lines are confidential until the owner approves the exact files and text, and an approval is recorded here with the hashes before it is merged. A style that borrows a historical figure's way of speaking is still a template under review, and its portrait must be stylized rather than a likeness. Personas users write or import stay in their own Space and devices; they are never bundled, and imported `.nova-persona` files are data that only shape tone.
 
 ## Redrawn Nova and persona templates (2026-11-27, Nova replaced 2026-11-28)
 
@@ -321,17 +321,24 @@ Reference portraits were made with Codex's built-in image generation (1024 px); 
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/pets/nova.webp` | Nova idle loop | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
-| `clients/flutter/assets/pets/nova.png` | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
-| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
-| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | Nova v5-1 idle loop, replaced on 2026-12-03 (see below) | `f50a186a89f5278a0b986bdb6ec77d7b707de3d947c1402e9c34505efecadf4f` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png`~~ (identical copy) | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
+| ~~`clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png`~~ (identical copy) | Nova v5-1 still, replaced on 2026-12-03 | `fe6afba579440d2539c9cb2bf364dc839980ddf7a04f1c15b3c717f405cbdec2` |
 | ~~`clients/flutter/assets/personas/sprig.webp`~~ | 芽芽 full-body idle loop, replaced on 2026-11-28 (see below) | `cb43390bd57ecc4ff530b5d0146606816fa7a4144b528b4d5d45b521fee3265e` |
 | `clients/flutter/assets/personas/mallow.webp` | 棉棉 idle loop | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
 | `clients/flutter/assets/personas/pip.webp` | 啾啾 idle loop | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
 
+The rejected soft-vinyl Nova stays in Git history (commit `0ec9efec`) only. It was approved for public source on 2026-11-27 and replaced on 2026-11-28 for its look, not withdrawn as confidential; on 2026-12-01 the owner chose to publish that history unchanged rather than rewrite it. These versions are not referenced by any current source:
+
+| File (historical version) | Character | SHA-256 |
+| --- | --- | --- |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | soft-vinyl Nova idle loop | `1b7f07c12839f957ff11f7e4cc9335a39fae266b9d9195874cd1852be1e8d15b` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ and both ~~`nova_orb_avatar.png`~~ copies | soft-vinyl Nova still | `d668d51ff510a09986bcf50e3a38310b557fb77ef01fff04903aea679d15acd1` |
+
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
-On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. The stored default persona stays `Nova`, so the name follows the interface language.
+On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. On 2026-11-30 the owner renamed the app NearSide (dev builds NearSideDev); the persona names are unchanged. The stored default persona stays `Nova`, so the name follows the interface language.
 
 ## Persona call clips and the big-head 芽芽 (2026-11-28)
 
@@ -341,8 +348,8 @@ The 芽芽 reference portrait was made with Codex's built-in image generation an
 
 | File | Character | SHA-256 |
 | --- | --- | --- |
-| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
-| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the chest; the owner asked for no hand gesture) | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
+| ~~`clients/flutter/assets/personas/calls/nova-listening.webp`~~ | Nova v5-1 listening, replaced on 2026-12-03 | `891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7` |
+| ~~`clients/flutter/assets/personas/calls/nova-speaking.webp`~~ | Nova v5-1 speaking (paws stay on the chest; the owner asked for no hand gesture), replaced on 2026-12-03 | `731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3` |
 | `clients/flutter/assets/personas/sprig.webp` | 芽芽 idle loop (head close-up) | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
 | `clients/flutter/assets/personas/calls/sprig-listening.webp` | 芽芽 listening | `3449bdeaa7d81a4aab1ad8a334b6aed683e12d867b46791b01e143005e30c3d7` |
 | `clients/flutter/assets/personas/calls/sprig-speaking.webp` | 芽芽 speaking | `9ddf88999e46a38a9a32a5b4b18b5a327761b5ccfe261c69b54d08cb73fb347e` |
@@ -352,6 +359,92 @@ The 芽芽 reference portrait was made with Codex's built-in image generation an
 | `clients/flutter/assets/personas/calls/pip-speaking.webp` | 啾啾 speaking | `db6a39b49895cb17ab3bde6bc7a5abe006009ccb42987a1a20ef9bb59a88a744` |
 
 Re-encoded, retimed or new derivatives need separate review.
+
+## Matted persona listening loops (2026-11-30)
+
+On 2026-11-30 the owner chose, from a design board, option B for the meet-your-assistant cover: each character stands in a disc of its own colour instead of on the cream square. The board showed these mattes, and the owner approved them for public `v1.0.0dev` source. They are derivatives of the 2026-11-28 listening loops above. Each frame's cream surround, and the ground shadow joined to it, was flood-filled from the frame edges and made transparent by `clients/flutter/tool/cutout_personas.py`. The figure, frame count and timing are unchanged, and the files are saved as looping WebP with alpha at quality 64. They are used only on the meet-your-assistant screen.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| ~~`clients/flutter/assets/personas/cutout/nova-listening.webp`~~ | Nova v5-1 listening, matted, replaced on 2026-12-03 | `f17d0ed71c3dace38466d4259100e0f296d2c934c31be7c634fc4ae92bfd04bb` |
+| `clients/flutter/assets/personas/cutout/sprig-listening.webp` | 芽芽 listening, matted | `1c57bc7e20ac93079441957d0b986edd7091d55fe7f01e2d1ec2a47c7e862d42` |
+| `clients/flutter/assets/personas/cutout/mallow-listening.webp` | 棉棉 listening, matted | `53fa6f4678fdb72d39b13e32f1a86f66e3a0f92d2052d67f62ddb890e599f0de` |
+| `clients/flutter/assets/personas/cutout/pip-listening.webp` | 啾啾 listening, matted | `3c26ff037f62032ea29dbfe5b7ba463bdd8580e00b1853abf917cc622f099b2c` |
+
+Re-encoded, retimed or new derivatives need separate review.
+
+## NearSide 1.1.0 README screenshots (2026-12-01)
+
+On 2026-12-01 the owner asked for these iPhone screenshots to appear in the public README (English under `en/`, Chinese under `zh/`). They were captured on the owner's iPhone 13 Pro and re-encoded to WebP at 720 px wide, quality 80. The profile, artifacts, schedules, timeline, diary and model-settings screens, and the English meet and chat screens, come from fictional demo Spaces seeded by the dev tools. The Chinese meet and chat screens were supplied by the owner the same day from a demo Space; the chat one shows an English UI with a Chinese conversation. The browser and offline call screens were recorded live by the owner and show only public web pages and the call screen. The companion portraits shown are already approved public assets: Nova (v5-1 redraw, 2026-11-28), 芽芽, 棉棉 and 啾啾 (2026-11-27). At screenshot size they count as derivatives, and their approval covers this use only.
+
+`poster.webp` in each folder lays out ten of these screenshots, rendered from a local HTML page. The screens sit in phone frames on a soft background, each with a translucent caption pill at the top. The offline call screen also has a round magnifier showing its own status bar (airplane mode, battery) at about 3×, cropped from the same capture. Output is 2080 × 1740, quality 82. It adds no new character art.
+
+The browser screens show third-party websites (BOSS 直聘, Product Hunt) as the agent saw them. In the Chinese `b1-browser.webp`, the recruiters' names are blurred. Uncropped captures, discarded frames and the poster source stay outside Git.
+
+On 2026-12-01 the Chinese `a2-chat-tools.webp` and `a5-profile.webp` were replaced with captures from a Space using the approved 芽芽 preset, taken on the build with the new chat bubbles. The Chinese poster captions 02 and 03 now read 「你的伙伴」 and 「Browser-Use」.
+
+| File | SHA-256 |
+| --- | --- |
+| `assets/gallery/launch/en/a1-meet.webp` | `f3c98d89d8f761f110f3c107bdbbc0ece232916b5c6440c45aae23ab69c37422` |
+| `assets/gallery/launch/en/a2-chat-tools.webp` | `378f77fb03a4f06d71bc856b240d60c132540bab9480d13442abd27773978d7a` |
+| `assets/gallery/launch/en/a4-offline-call.webp` | `65efa977320e98492520b57c7a88e238fe7def9e0ca3909dbe26e4218916272f` |
+| `assets/gallery/launch/en/a5-profile.webp` | `fe6b30f7c157e39a46ccd7feb396aeccb61055c55a5f70d655e457fa0886e2d1` |
+| `assets/gallery/launch/en/b1-browser.webp` | `a786b63ff0889f154e715ea885367b47ec929c057e23052a021b5610f4d1088e` |
+| `assets/gallery/launch/en/b3-artifacts.webp` | `08026234f9e22664b0bc58d574f8f8f976edafcaeb5b0f90514510c9fd5c01fe` |
+| `assets/gallery/launch/en/b4-schedules.webp` | `f8f378fc91683767d31a13ce1d9600e42fa0e62c5482e185a6be31f0fc6c2711` |
+| `assets/gallery/launch/en/b5-timeline.webp` | `a57820ae530b6d7d41c8aa30c433fd0e3ef632d65a8faf4f1e76ee4f9d791f11` |
+| `assets/gallery/launch/en/b6-diary.webp` | `edea5492a3012b73163d379a9a7a542dc0fc14ca1f6f84f5150819ede213380f` |
+| `assets/gallery/launch/en/poster.webp` | `fc5070f7420aaec6ff537e1360546c884a8ed216fb1d55f6980f76eabdf65868` |
+| `assets/gallery/launch/en/t2-models.webp` | `c62f51305ac9da5a8da89639c915344321ea43127c98e2f29a372c4e93d01b11` |
+| `assets/gallery/launch/zh/a1-meet.webp` | `eea6b01e3a715279f8b37ebf8a2a9be89b0836917847ef7dd16556a6bc5a418a` |
+| `assets/gallery/launch/zh/a2-chat-tools.webp` | `978c1d296127c847ddcb45b5043ebfc084fefc562154c202791126803fae23b1` |
+| `assets/gallery/launch/zh/a4-offline-call.webp` | `c8b0b7f272a9d3e6c06b063c4e5a1701c7a63c7635dcc55dc54e4b4f5e1f7a1d` |
+| `assets/gallery/launch/zh/a5-profile.webp` | `83105d8f639327170c23498871b93a741ed460da567aef0afe0a67e7ea17b7ed` |
+| `assets/gallery/launch/zh/b1-browser.webp` | `f50c16f5dc670eda346fbe81349d461cd738a12959ef7686b6098d375455bb9e` |
+| `assets/gallery/launch/zh/b3-artifacts.webp` | `499dbb9d78863f4035821aa4a261e6336b3dbf974b333c6a2be920365bbba671` |
+| `assets/gallery/launch/zh/b4-schedules.webp` | `8602efcf7014341923fd0a1ca54a46ec5e5f0454bb6d1a5542c93dda4d70e00b` |
+| `assets/gallery/launch/zh/b5-timeline.webp` | `b9c4b3024d75096e69bd04dc5fce7f40a77c9964984c1b1bb9c477740123f8bb` |
+| `assets/gallery/launch/zh/b6-diary.webp` | `8aaa0a5a6f0da08223989c2f9067f712a2a5c4f580581f2e662d09e1143b97be` |
+| `assets/gallery/launch/zh/poster.webp` | `6f5be022d71c41e22afe960467c0dffbf48eed6e1b79a54036667f4a69e2001d` |
+| `assets/gallery/launch/zh/t2-models.webp` | `2cec65791328bfd18110a7f03935c282f811ed62b2e9e31286d102f3e8f97502` |
+
+New captures, crops or re-encodes need separate review.
+
+## Soft-clay beaver Nova (2026-12-03)
+
+On 2026-12-03 the owner replaced the v5-1 Nova (2026-11-28) with a new soft-clay beaver so that Nova matches the 芽芽, 棉棉 and 啾啾 templates: a round dusty slate-blue beaver with a cream muzzle and belly, hugging an amber star, framed as a front-facing half-body bust that fills most of the frame. The owner felt the v5-1 Nova was too small in its frame, flat next to the other templates and on an unattractive cream ground; the new one sits on a pale cool blue ground (`#e8f0f9`) instead. The owner picked candidate C from four, asked for a bigger half-body framing without the tail and without teeth (version C1), then picked one of three idle loops and approved the listening and speaking loops, for public `v1.0.0dev` source. Nova is an original character; the 芽芽 and 棉棉 portraits only set the series style.
+
+The portrait was made with Codex's built-in image generation (1254 px). Every loop was made with MiniMax H3 (`fl2va`, the C1 portrait at 768 px as both first and last frame, 480p, which H3 rendered as 480×480, 4 s, 50 steps, seed 20261127), then cut to 14 fps at 320×320 and saved as a looping WebP with no audio (idle quality 70, call loops quality 64). Unlike v5-1, the Nova still is the C1 portrait itself scaled to 512×512, because the loop's first frame is only 480 px; the loops start and end on that same portrait. The matted listening loop was made from the new listening loop with the `matte()` function of `clients/flutter/tool/cutout_personas.py` at Nova's tolerance; frame count and timing are unchanged. Prompts and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| ~~`clients/flutter/assets/pets/nova.webp`~~ | Nova star idle loop, replaced on 2026-12-05 (see below) | `7601b810ce0b0b53d5b5ec4cd7ab0e51f48467e2845fc2c6d97ccc912ef0e2b0` |
+| ~~`clients/flutter/assets/pets/nova.png`~~ | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png`~~ (identical copy) | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png`~~ (identical copy) | Nova star still, replaced on 2026-12-05 | `731c9a18eb57d15c23a65cd0357d6e31c93dee0c95b1ffa549191191d3f7452e` |
+| ~~`clients/flutter/assets/personas/calls/nova-listening.webp`~~ | Nova star listening, replaced on 2026-12-05 | `8694affb6dd7251cec2304a1f65ba57ec1cef0ad04fabc88eb685c3cd306d89f` |
+| ~~`clients/flutter/assets/personas/calls/nova-speaking.webp`~~ | Nova star speaking (paws stay on the star; no hand gesture), replaced on 2026-12-05 | `6597a14e3b63163beb4d8ff97ac57344c90ff180dee7077d1d47a13472b8adc8` |
+| ~~`clients/flutter/assets/personas/cutout/nova-listening.webp`~~ | Nova star listening, matted, replaced on 2026-12-05 | `311c7f8243db2aa4c2c092980d8bdeb92c2a7e5014f57b287672b7e9ede7651e` |
+
+The v5-1 Nova files stay in Git history only and are not referenced by any current source. The README screenshots and posters of 2026-12-01 still show the v5-1 Nova; that approved use is unchanged until they are recaptured. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
+
+## Nova with a honey jar (2026-12-05)
+
+On 2026-12-05 the owner, reviewing the meet-your-assistant cover, asked to swap the amber star that the soft-clay Nova hugs for something else, honey or a burger. From a board of six candidates (three honey, three burger) the owner picked H1: a round glass honey jar of amber honey with a checked cloth cover tied with string. Everything else about the 2026-12-03 Nova is unchanged: the character, face, pose, soft-clay material, framing and pale cool blue ground (`#e8f0f9`). The owner reviewed the idle, listening and speaking loops and the matted listening loop side by side with the star versions, and approved them for public `v1.0.0dev` source. The honey jar carries no text, label or brand mark.
+
+The portrait is an edit of the 2026-12-03 C1 portrait (1254 px) made with Codex's built-in image generation, asked to replace only the hugged object. The still and loops follow the 2026-12-03 recipe exactly: MiniMax H3 (`fl2va`, the new portrait at 768 px as both first and last frame, 480×480, 4 s, 50 steps, seed 20261127), cut to 14 fps at 320×320 and saved as a looping WebP with no audio (idle quality 70, call loops quality 64); the still is the portrait scaled to 512×512; the matted listening loop is the new listening loop passed through `matte()` in `clients/flutter/tool/cutout_personas.py` at Nova's tolerance. The listening loop briefly opens the mouth in one stretch; the owner accepted it. Prompts, candidates and intermediate files stay outside the repository.
+
+| File | Character | SHA-256 |
+| --- | --- | --- |
+| `clients/flutter/assets/pets/nova.webp` | Nova idle loop (breathing, one blink) | `3739bbb9255e8d6023423ae17f71cbbc15f4745edaa3a4b762964be15f103a61` |
+| `clients/flutter/assets/pets/nova.png` | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` (identical copy) | Nova still | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/flutter/assets/personas/calls/nova-listening.webp` | Nova listening | `1777fa2ae789791d43f9fe5546a6cbc2d0d3aa4a1096b605607bde92ea7b6a46` |
+| `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the jar; no hand gesture) | `53e4b9427a6b70d6fbc538ca667f5ac6fd0d7f8a6317505c673684b865f63328` |
+| `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `7b9badea63ebbd84939fb435ef854f97ba3327b7c94efd7bf639622a10077779` |
+
+The star versions stay in Git history only and are not referenced by any current source. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 
@@ -363,3 +456,15 @@ Connector rows show the service's own logo so it can be recognised. These are th
 | `clients/flutter/assets/connectors/github.png` | `1290519b51e21c8b0121847581d0f39a4cbd4686cb6c23fbd8d57de70c613692` | GitHub logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 | `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 
+
+## PENDING OWNER PUBLICATION REVIEW: Apple-owned artwork, NOT approved (2026-12-02)
+
+The Connectors page shows Apple's own app icons for the Maps, Calendar and Photos rows. These are Apple's artwork, not Nova's, and they have **not** been approved for public source, packages, screenshots or documentation. Review them (including Apple's icon and trademark terms) before any push or release that includes them; the release checklist must stop on these files until a recorded decision exists. The same icons are embedded in `docs/design/ios-apple-connectors-1202-board.svg` and `.png`.
+
+Source: the `AppIcon` 1024x1024 `UIAppearanceAny` rendition in `Assets.car` of `Maps.app`, `MobileCal.app` and `Photos.app` in the local iOS 27.2 Simulator runtime, extracted unmodified and scaled down to 256x256. No other edit.
+
+| File | SHA-256 |
+| --- | --- |
+| `clients/flutter/assets/apple_icons/maps.png` | `8cc23b5172df6a42d1afe9611a4a6e7271febd0850eaf9ee7e4b5af5feb43ece` |
+| `clients/flutter/assets/apple_icons/calendar.png` | `6bb1c48c5ae84f4c7c0eadee58b14be5bb9dfcf0a47a92306338218db162c368` |
+| `clients/flutter/assets/apple_icons/photos.png` | `90a967fc7f8d3648c5395dac0a12185ec35ddce67453a761f8b9b677d5b17f38` |

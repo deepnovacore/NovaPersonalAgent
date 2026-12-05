@@ -61,6 +61,15 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
     widget.state.addListener(_sync);
   }
 
+  /// Read where dependencies may be taken, not in the state listener.
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  }
+
   @override
   void didUpdateWidget(BrowserOverlay old) {
     super.didUpdateWidget(old);
@@ -96,7 +105,13 @@ class _BrowserOverlayState extends State<BrowserOverlay> {
       // Stopped or timed out while the page was open.
       final route = _takeover!;
       _takeover = null;
-      if (route.isActive) navigator.removeRoute(route);
+      // Slide it away as a person closing it would, not a cut; under
+      // Reduce Motion it simply goes.
+      if (route.isCurrent && !_reduceMotion) {
+        navigator.pop();
+      } else if (route.isActive) {
+        navigator.removeRoute(route);
+      }
     }
   }
 

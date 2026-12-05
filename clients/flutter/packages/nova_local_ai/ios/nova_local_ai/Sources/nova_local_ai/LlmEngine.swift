@@ -24,15 +24,8 @@ private extension LlmTurn {
 
 /// How a picture is scaled before a Qwen model reads it: to at most 512 of its 32-pixel tokens, the share of the
 /// context the app budgets per picture. The session's default would shrink it to 512 pixels a side, too small to read
-/// a screenshot. MiniCPM-V slices pictures itself and ignores this.
+/// a screenshot.
 private let pictureProcessing = UserInput.Processing(maxPixels: 512 * 32 * 32)
-
-/// The model directory's `model_type`, which decides how it is loaded.
-private func modelType(of directory: String) -> String? {
-    struct Config: Decodable { let model_type: String }
-    let data = try? Data(contentsOf: URL(fileURLWithPath: directory).appendingPathComponent("config.json"))
-    return data.flatMap { try? JSONDecoder().decode(Config.self, from: $0) }?.model_type
-}
 
 /// The process's one MLX model and at most one generation at a time, shared by every Flutter engine's plugin instance
 /// (the app's and the headless schedule engine's), so a second engine never loads a second model. All state is
@@ -46,8 +39,6 @@ final class LlmEngine {
         self?.observers[owner]?(fields.merging(["type": "llm", "id": id]) { current, _ in current })
     }
     private var container: ModelContainer?
-    /// The loaded model is MiniCPM-V, which samples as its model card says.
-    private var isMiniCPM = false
     private var loading: Task<Void, Never>?
     /// The session keeps the KV cache of `transcript`; a request that extends it only encodes the new turn.
     private var session: ChatSession?
@@ -101,14 +92,9 @@ final class LlmEngine {
         loading = Task { [weak self] in
             let outcome: Result<ModelContainer, Error>
             let folder = URL(fileURLWithPath: directory, isDirectory: true)
-            let miniCPM = modelType(of: directory) == MiniCPMV.modelType
             do {
                 // Every model reads pictures. A vision tower is read into memory with the first picture.
-                if miniCPM {
-                    outcome = .success(ModelContainer(context: try await MiniCPMV.load(from: folder, using: TokenizerDirectory())))
-                } else {
-                    outcome = .success(ModelContainer(context: try await Qwen.load(from: folder, using: TokenizerDirectory())))
-                }
+                outcome = .success(ModelContainer(context: try await Qwen.load(from: folder, using: TokenizerDirectory())))
             } catch { outcome = .failure(error) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -119,7 +105,7 @@ final class LlmEngine {
                 self.loading = nil
                 switch finished.outcome {
                 case .loaded:
-                    if case .success(let container) = outcome { self.container = container; self.isMiniCPM = miniCPM }
+                    if case .success(let container) = outcome { self.container = container }
                     finished.waiters.forEach { $0(nil) }
                 case .failed(let error):
                     finished.waiters.forEach { $0(error) }
@@ -149,12 +135,19 @@ final class LlmEngine {
                 var parameters = GenerateParameters()
                 parameters.maxTokens = maxTokens
                 parameters.maxKVSize = contextTokens
-                if self.isMiniCPM {
-                    // The model card's sampling.
-                    parameters.temperature = 0.7
+                if thinking {
+                    // Qwen3.5's card for thinking on text.
+                    parameters.temperature = 1.0
                     parameters.topP = 0.95
-                    parameters.topK = 100
-                    parameters.repetitionPenalty = 1.03
+                    parameters.topK = 20
+                    parameters.presencePenalty = 1.5
+                } else {
+                    // Qwen3.5's card for chat, but cooler: the small models wander and roleplay at the card's
+                    // 0.7 to 1.0 (SmallChatEvalTests).
+                    parameters.temperature = 0.4
+                    parameters.topP = 0.8
+                    parameters.topK = 20
+                    parameters.presencePenalty = 1.5
                 }
                 active = ChatSession(
                     container, instructions: instructions,

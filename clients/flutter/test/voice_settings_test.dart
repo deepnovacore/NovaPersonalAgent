@@ -7,6 +7,7 @@ import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
+import 'package:nova_mobile/agent_core/provider_credentials.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
@@ -444,6 +445,9 @@ void main() {
   test(
     'retained voice settings follow the one device-wide key per provider',
     () async {
+      // Development builds: one key per provider for every Space.
+      ProviderCredentials.sharedByDefault = true;
+      addTearDown(() => ProviderCredentials.sharedByDefault = false);
       final previousSpace = SpaceStorage.active;
       addTearDown(() => SpaceStorage.active = previousSpace);
       const storage = FlutterSecureStorage();

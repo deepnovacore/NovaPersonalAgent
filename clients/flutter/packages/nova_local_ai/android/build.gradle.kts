@@ -7,7 +7,29 @@ plugins {
 android {
     namespace = "com.nova.nova_local_ai"
     compileSdk = 36
-    defaultConfig { minSdk = 24 }
+    // The on-device LLM (src/main/cpp): llama.cpp for 64-bit Arm phones only, as the app ships.
+    ndkVersion = "28.2.13676358"
+    defaultConfig {
+        minSdk = 24
+        ndk { abiFilters += "arm64-v8a" }
+        consumerProguardFiles("consumer-rules.pro")
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release")
+                // A local llama.cpp checkout instead of the pinned download (same release), for offline builds.
+                providers.gradleProperty("novaLlamaCppSource").orNull?.let { arguments += "-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=$it" }
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+            // The CMake/Ninja staging directory (default `.cxx` in this checkout); give each concurrent build its
+            // own, outside the checkout, so they never share objects or Ninja state.
+            providers.gradleProperty("novaNativeBuildDir").orNull?.let { buildStagingDirectory = file(it) }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

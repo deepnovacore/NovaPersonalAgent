@@ -1,9 +1,11 @@
+import 'motion.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'components.dart';
 import 'pet_avatar.dart';
 import 'glass.dart';
 import 'theme.dart';
@@ -20,7 +22,16 @@ class NovaDrawerItem {
     this.destructive = false,
     this.chevron = false,
     this.children = const [],
+    this.hue,
+    this.primary = false,
   });
+
+  /// The row's [NovaHue], shown as a tinted icon well. Null keeps a bare
+  /// ink icon.
+  final Color? hue;
+
+  /// The drawer's one action in Nova blue, on the accent wash.
+  final bool primary;
   final String id;
   final IconData icon;
   final String label;
@@ -39,6 +50,15 @@ class NovaDrawerItem {
 /// A recent task in the drawer.
 typedef NovaDrawerRecent = ({String id, String title});
 
+/// How the Space in the drawer runs: [label] is read aloud and shown on a
+/// long press; [active] tints the icon (a connected computer that is online).
+class NovaDrawerMode {
+  const NovaDrawerMode(this.icon, this.label, {this.active = false});
+  final IconData icon;
+  final String label;
+  final bool active;
+}
+
 /// Width of the drawer on a screen [width] wide.
 double novaDrawerWidth(double width) => math.min(320, width * .84);
 
@@ -54,15 +74,24 @@ class NovaDrawer extends StatelessWidget {
     required this.items,
     required this.onSettings,
     this.subtitle,
+    this.mode,
     this.headerActions = const [],
     this.recent = const [],
     this.onRecent,
     this.trailingItems = const [],
     this.language = 'zh',
+    this.onDevice = false,
   });
+
+  /// The chat runs on this phone's own model: the mint dot and 「本地模型」
+  /// after [subtitle], as on Settings' identity card.
+  final bool onDevice;
   final PetAvatarStore avatar;
   final String title;
   final String? subtitle;
+
+  /// How this Space runs, as an icon before [subtitle].
+  final NovaDrawerMode? mode;
 
   /// Keys beside the header, such as switching Space.
   final List<NovaDrawerItem> headerActions;
@@ -100,7 +129,18 @@ class NovaDrawer extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               children: [
-                _group(context, items),
+                DecoratedBox(
+                  key: const ValueKey('drawer.card'),
+                  decoration: novaSurface(
+                    context,
+                    level: NovaLevel.resting,
+                    radius: BorderRadius.circular(16),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: _group(context, items),
+                  ),
+                ),
                 if (recent.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
@@ -109,7 +149,7 @@ class NovaDrawer extends StatelessWidget {
                       style: TextStyle(
                         color: Nova.secondary,
                         fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -136,7 +176,8 @@ class NovaDrawer extends StatelessWidget {
       key: const ValueKey('nova.drawer'),
       width: novaDrawerWidth(media.size.width),
       // iOS 26: a floating glass panel inset from the screen's edges, as
-      // the system's own sidebars are. Elsewhere the opaque sheet.
+      // the system's own sidebars are. Elsewhere the opaque sheet on the
+      // home's cool-to-warm ground, so the white card reads as raised.
       backgroundColor: glass ? Colors.transparent : Nova.sheet,
       elevation: glass ? 0 : null,
       shadowColor: glass ? Colors.transparent : null,
@@ -145,6 +186,7 @@ class NovaDrawer extends StatelessWidget {
           : const RoundedRectangleBorder(
               borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
             ),
+      clipBehavior: glass ? Clip.none : Clip.antiAlias,
       child: glass
           ? Padding(
               padding: EdgeInsets.fromLTRB(
@@ -167,16 +209,33 @@ class NovaDrawer extends StatelessWidget {
                 ),
               ),
             )
-          : body,
+          : DecoratedBox(
+              decoration: media.highContrast
+                  ? BoxDecoration(color: Nova.sheet)
+                  : novaBackground,
+              child: body,
+            ),
     );
   }
 
   Widget _header(BuildContext context) => Row(
     children: [
-      PetAvatar(
-        store: avatar,
-        size: 56,
-        borderRadius: BorderRadius.circular(28),
+      // A white ring and a faint iris edge: the companion is the first
+      // thing the eye lands on.
+      DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Nova.dark ? Nova.cell : Nova.page,
+          border: Border.all(color: Nova.voice.withValues(alpha: .35)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: PetAvatar(
+            store: avatar,
+            size: 52,
+            borderRadius: BorderRadius.circular(26),
+          ),
+        ),
       ),
       const SizedBox(width: 12),
       Expanded(
@@ -195,11 +254,45 @@ class NovaDrawer extends StatelessWidget {
               ),
             ),
             if (subtitle case final line?)
-              Text(
-                line,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              Row(
+                children: [
+                  if (mode case final m?) ...[
+                    Tooltip(
+                      message: m.label,
+                      excludeFromSemantics: true,
+                      child: Icon(
+                        m.icon,
+                        key: const ValueKey('drawer.mode'),
+                        size: 14,
+                        semanticLabel: m.label,
+                        color: m.active ? Nova.accent : Nova.secondary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (onDevice) ...[
+                    Container(
+                      key: const ValueKey('drawer.onDevice'),
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Nova.mint,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Expanded(
+                    child: Text(
+                      onDevice
+                          ? '$line · ${_t('本地模型', 'On-device model')}'
+                          : line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Nova.secondary, fontSize: 13),
+                    ),
+                  ),
+                ],
               ),
           ],
         ),
@@ -252,6 +345,8 @@ class NovaDrawer extends StatelessWidget {
             subtitle: item.subtitle,
             destructive: item.destructive,
             chevron: item.chevron,
+            hue: item.hue,
+            primary: item.primary,
             onTap: item.onTap == null
                 ? null
                 : () => _closeThen(context, item.onTap!),
@@ -282,7 +377,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.of(context).disableAnimations;
-    final duration = still ? Duration.zero : const Duration(milliseconds: 200);
+    final duration = still ? Duration.zero : NovaMotion.quick;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -293,6 +388,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
             icon: widget.item.icon,
             label: widget.item.label,
             subtitle: widget.item.subtitle,
+            hue: widget.item.hue,
             trailing: AnimatedRotation(
               turns: _open ? .25 : 0,
               duration: duration,
@@ -303,7 +399,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
         ),
         AnimatedSize(
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: NovaMotion.enter,
           alignment: Alignment.topCenter,
           child: AnimatedOpacity(
             opacity: _open ? 1 : 0,
@@ -332,8 +428,12 @@ class _Row extends StatelessWidget {
     this.destructive = false,
     this.trailing,
     this.indent = 0,
+    this.hue,
+    this.primary = false,
   });
   final double indent;
+  final Color? hue;
+  final bool primary;
   final Widget? trailing;
   final IconData? icon;
   final String label;
@@ -344,13 +444,16 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
+    final lead = primary && enabled;
     final color = !enabled
         ? Nova.tertiary
         : destructive
         ? Nova.red
+        : lead
+        ? Nova.accentInk
         : Nova.text;
     return Material(
-      color: Colors.transparent,
+      color: lead ? Nova.wash : Colors.transparent,
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -361,10 +464,14 @@ class _Row extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(12 + indent, 8, 12, 8),
             child: Row(
               children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 20, color: color),
-                  const SizedBox(width: 14),
-                ],
+                if (icon case final glyph?)
+                  if (hue case final tint?) ...[
+                    NovaIconTile(glyph, color: enabled ? tint : Nova.tertiary),
+                    const SizedBox(width: 12),
+                  ] else ...[
+                    Icon(glyph, size: 20, color: lead ? Nova.accent : color),
+                    const SizedBox(width: 14),
+                  ],
                 Expanded(
                   child: Text(
                     label,
@@ -373,6 +480,7 @@ class _Row extends StatelessWidget {
                     style: TextStyle(
                       color: icon == null && enabled ? Nova.secondary : color,
                       fontSize: icon == null ? 15 : 16,
+                      fontWeight: lead ? FontWeight.w600 : null,
                     ),
                   ),
                 ),

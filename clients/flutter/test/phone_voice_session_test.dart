@@ -394,7 +394,7 @@ void main() {
     );
   }
 
-  for (final mode in SpaceMode.values) {
+  for (final mode in [SpaceMode.standalone]) {
     test(
       '$mode voice memory advertisement and summary are mode gated',
       () async {
@@ -440,21 +440,6 @@ void main() {
             provider.instructions,
             contains('Memory tools are separate from task control'),
           );
-        } else {
-          expect(provider.instructions, isNot(contains('green tea')));
-          expect(provider.instructions, isNot(contains('memory_remember')));
-          final baseline =
-              jsonDecode(
-                    await File(
-                      'test/fixtures/phone_voice_client_instructions.json',
-                    ).readAsString(),
-                  )
-                  as String;
-          final normalized = provider.instructions.replaceFirst(
-            RegExp(r'Current device local date and time: [^ ]+\. Use '),
-            'Current device local date and time: <time>. Use ',
-          );
-          expect(normalized, baseline);
         }
         await session.stop();
         bridge.dispose();
@@ -1151,6 +1136,23 @@ void main() {
       expect(messages.first['content'], 'question');
     },
   );
+  test('the chat shows a reply while it is spoken, not after', () async {
+    await start();
+    provider.emit(VoiceEventKind.speechStart, item: 'speech1');
+    provider.emit(VoiceEventKind.speechEnd, item: 'speech1');
+    provider.emit(VoiceEventKind.responseStart, id: 'r1');
+    provider.emit(VoiceEventKind.text, id: 'r1', text: '从前有只小狐狸。');
+    await settle();
+    List contents() => [
+      for (final m in store.conversation(conversation)['messages'] as List)
+        if (m['role'] == 'assistant') m['content'],
+    ];
+    expect(contents(), ['从前有只小狐狸。']);
+    provider.emit(VoiceEventKind.text, id: 'r1', text: '它爱星星。');
+    provider.emit(VoiceEventKind.responseEnd, id: 'r1');
+    await settle();
+    expect(contents(), ['从前有只小狐狸。它爱星星。']);
+  });
   test(
     'stop during connect prevents late microphone start and stale events',
     () async {

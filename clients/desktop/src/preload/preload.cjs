@@ -1,4 +1,15 @@
 const { contextBridge, ipcRenderer } = require('electron')
+// The language the window was launched in; later saved changes arrive through
+// onLanguageChanged and are applied in place by the renderer, never by reloading.
+const launchLanguage = process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN'
+const languageBridge = {
+  interfaceLanguage: () => ipcRenderer.invoke('nova:language:get'),
+  onLanguageChanged: callback => {
+    const listener = (_event, value) => { if (value === 'en' || value === 'zh-CN') callback(value) }
+    ipcRenderer.on('nova:language:changed', listener)
+    return () => ipcRenderer.removeListener('nova:language:changed', listener)
+  },
+}
 
 let lastVisorState = null
 
@@ -24,6 +35,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     permission:kind=>ipcRenderer.invoke('nova:welcome:permission',kind),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:welcome:changed',listener);return()=>ipcRenderer.removeListener('nova:welcome:changed',listener)},
   }),
+  space: Object.freeze({action:input=>ipcRenderer.invoke('nova:space:action',input),answerApproval:input=>ipcRenderer.invoke('nova:space:approval',input),task:input=>ipcRenderer.invoke('nova:space:task',input),touchId:()=>ipcRenderer.invoke('nova:space:local-auth')}),
   experience: Object.freeze({
     list:()=>ipcRenderer.invoke('nova:experience:list'),
     select:id=>ipcRenderer.invoke('nova:experience:select',id),
@@ -36,6 +48,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     artifactThumbnail: preview => ipcRenderer.invoke('nova:artifact:thumbnail', preview),
     openArticle: url => ipcRenderer.invoke('nova:personal:article', url),
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
+    chooseWorkspaceDirectory: () => ipcRenderer.invoke('nova:orch:workspace-directory'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
     wake: () => ipcRenderer.invoke('nova:personal:wake'),
@@ -67,7 +80,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('nova:computer-overlay:stop-request', listener)
     },
   }),
-  language: process.argv.includes('--nova-language=en') ? 'en' : 'zh-CN',
+  language: launchLanguage,
+  ...languageBridge,
   wakeWord: Object.freeze({
     sleep: () => ipcRenderer.send('nova:wake-word:sleep'),
     wake: () => ipcRenderer.send('nova:wake-word:wake'),
@@ -287,7 +301,6 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseDirectory: () => ipcRenderer.invoke('nova:personal:directory'),
     openFeishuVerification: url => ipcRenderer.invoke('nova:personal:feishu-verification', url),
     knowledgeAction: payload => ipcRenderer.invoke('nova:knowledge:action', payload),
-    spaceCreate: request => ipcRenderer.invoke('nova:space:create', request),
     localModels: (command, id) => ipcRenderer.invoke('nova:local-models:command', command, id),
     onLocalModelEvent: callback => {
       if (typeof callback !== 'function') return () => {}

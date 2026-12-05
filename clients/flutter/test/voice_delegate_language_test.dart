@@ -7,6 +7,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/voice/voice_delegate.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'support/turn_time.dart';
 
 class _Settings extends ModelSettings {
   @override
@@ -328,7 +329,9 @@ void main() {
       await bridge.continueTask(context, '搜索今天天气', approve: (_) async => true);
       final followup = model.rounds.last;
       expect(
-        followup.where((m) => m['role'] == 'user').map((m) => m['content']),
+        followup
+            .where((m) => m['role'] == 'user')
+            .map((m) => withoutTurnTime(m['content'])),
         ['打开小红书', '搜索今天天气'],
       );
       expect(followup.where((m) => m['role'] == 'tool'), hasLength(1));
@@ -352,14 +355,14 @@ void main() {
       expect(
         model.rounds.last
             .where((m) => m['role'] == 'user')
-            .map((m) => m['content']),
+            .map((m) => withoutTurnTime(m['content'])),
         ['另一个独立任务'],
       );
       await delegate(other, 'other', '独立查询');
       expect(
         model.rounds.last
             .where((m) => m['role'] == 'user')
-            .map((m) => m['content']),
+            .map((m) => withoutTurnTime(m['content'])),
         ['独立查询'],
       );
       expect(model.rounds.last.where((m) => m['role'] == 'tool'), isEmpty);

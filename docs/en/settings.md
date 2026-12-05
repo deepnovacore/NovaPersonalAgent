@@ -14,7 +14,6 @@ Open Settings from the orb menu. The desktop panel groups controls by purpose:
 | Executors | Vision and coding agents, executor configuration and workspaces |
 | MCP | MCP servers and exposed tools |
 | Connectors | IM channels, authorized sources and connected applications |
-| Devices | Space Host settings and paired Clients |
 | Permissions | Desktop system permissions and approval controls |
 | Privacy & data | Consent for sending conversation content to model services |
 | Knowledge Base | Imported documents, embeddings, storage and retrieval |

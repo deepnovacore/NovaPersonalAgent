@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -71,13 +72,29 @@ class SettingsGroup extends StatelessWidget {
     required this.title,
     required this.rows,
     this.subtitles = const {},
+    this.details = const {},
+    this.attention = const {},
     this.selected,
     this.onSelected,
     this.disabled = const {},
+    this.hue,
+    this.raised = false,
   });
   final String? title;
+
+  /// The group's [NovaHue], tinting every row's icon; null keeps them ink.
+  final Color? hue;
+
+  /// See [NovaSection.raised].
+  final bool raised;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
+
+  /// Rows whose subtitle asks for a look: an amber dot and amber text.
+  final Set<String> attention;
+
+  /// Short state shown after a row's label on the same line.
+  final Map<String, String> details;
   final String? selected;
   final ValueChanged<String>? onSelected;
   final Set<String> disabled;
@@ -85,18 +102,41 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) => NovaSection(
     header: title,
     surface: Nova.sheetCell,
+    raised: raised,
     children: [
       for (final row in rows)
         NovaTile(
           surface: Nova.sheetCell,
-          leading: NovaIconTile(row.$3),
+          leading: NovaIconTile(row.$3, color: hue),
           title: row.$2,
-          subtitle: subtitles[row.$1] == null ? null : Text(subtitles[row.$1]!),
+          titleDetail: details[row.$1],
+          muted: disabled.contains(row.$1),
+          subtitle: switch (subtitles[row.$1]) {
+            null => null,
+            final text when attention.contains(row.$1) => Row(
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: Nova.amber,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                Flexible(
+                  child: Text(text, style: TextStyle(color: Nova.amber)),
+                ),
+              ],
+            ),
+            final text => Text(text),
+          },
           trailing: selected == null
               ? const CupertinoListTileChevron()
-              : selected == row.$1
-              ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-              : null,
+              : NovaCheck(
+                  on: selected == row.$1,
+                  icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
+                ),
           onTap: disabled.contains(row.$1)
               ? null
               : () => onSelected != null

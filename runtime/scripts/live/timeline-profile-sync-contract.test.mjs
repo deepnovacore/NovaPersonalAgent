@@ -31,11 +31,11 @@ test('sync pulls the selected chat through the product connector, dedupes, recor
   try {
     const home = join(root, 'home'), data = join(root, 'data'), log = join(root, 'commands.log')
     mkdirSync(join(home, '.nova-audio-agent'), {recursive: true, mode: 0o700}); mkdirSync(data, {mode: 0o700})
-    assert.equal(node([stub, data, dist], {HOME: home}).status, 0)
-    const sync = (extra = []) => node([script, '--data-root', data, '--dist', dist, '--test-connectors', stub, ...extra], {HOME: home, NOVA_TP_SYNC_COMMAND_LOG: log})
+    assert.equal(node([stub, data, dist], {HOME: home, USERPROFILE: home}).status, 0)
+    const sync = (extra = []) => node([script, '--data-root', data, '--dist', dist, '--test-connectors', stub, ...extra], {HOME: home, USERPROFILE: home, NOVA_TP_SYNC_COMMAND_LOG: log})
 
     // Guards shared with timeline-profile.mjs: the real data root is refused before any command runs.
-    const refused = node([script, '--data-root', join(home, '.nova-audio-agent'), '--dist', dist, '--test-connectors', stub], {HOME: home, NOVA_TP_SYNC_COMMAND_LOG: log})
+    const refused = node([script, '--data-root', join(home, '.nova-audio-agent'), '--dist', dist, '--test-connectors', stub], {HOME: home, USERPROFILE: home, NOVA_TP_SYNC_COMMAND_LOG: log})
     assert.equal(refused.status, 2); assert.match(refused.stderr, /real data root/); assert.equal(existsSync(log), false)
     assert.equal(sync(['--only', 'imap']).status, 2)
 
@@ -67,7 +67,7 @@ test('sync pulls the selected chat through the product connector, dedupes, recor
     assert.ok(kinds.includes('messages_list'))
 
     // The acceptance run admits the synced chat exactly as host startup would.
-    const accepted = node([timeline, '--data-root', data, '--out', join(root, 'out'), '--label', 'synced', '--dist', dist, '--test-models', models, '--timezone', 'UTC', '--only', 'timeline'], {HOME: home})
+    const accepted = node([timeline, '--data-root', data, '--out', join(root, 'out'), '--label', 'synced', '--dist', dist, '--test-models', models, '--timezone', 'UTC', '--only', 'timeline'], {HOME: home, USERPROFILE: home})
     assert.equal(accepted.status, 0, accepted.stderr)
     const run = JSON.parse(readFileSync(join(root, 'out', 'synced', 'report.json'), 'utf8'))
     assert.deepEqual(run.inputs.feishu_consent, {state_present: true, active: true}); assert.equal(run.inputs.timeline.by_kind.im, 2)

@@ -45,26 +45,39 @@ void main() {
   }
 
   test('repos lists the acceptance repository', () async {
-    expect(await text('github.search', {'kind': 'repos', 'query': 'npa-live'}),
-        contains(repo));
+    expect(
+      await text('github.search', {'kind': 'repos', 'query': 'npa-live'}),
+      contains(repo),
+    );
   }, skip: skip);
 
   test('issue search finds the fixture', () async {
     expect(
-      await text('github.search', {'kind': 'issues', 'query': 'repo:$repo is:open Fixture'}),
+      await text('github.search', {
+        'kind': 'issues',
+        'query': 'repo:$repo is:open Fixture',
+      }),
       contains('$repo#1'),
     );
     // Unscoped search is narrowed to the user and still finds it.
-    expect(await text('github.search', {'kind': 'issues', 'query': '验收夹具'}),
-        contains('$repo#1'));
+    expect(
+      await text('github.search', {'kind': 'issues', 'query': '验收夹具'}),
+      contains('$repo#1'),
+    );
   }, skip: skip);
 
   test('read: repo overview with README, the fixture issue, a file', () async {
     expect(await text('github.read', {'target': repo}), contains('README'));
-    expect(await text('github.read', {'target': 'https://github.com/$repo/issues/1'}),
-        contains('Fixture'));
-    expect(await text('github.read', {'target': '$repo/README.md'}),
-        contains('npa-live-acceptance'));
+    expect(
+      await text('github.read', {
+        'target': 'https://github.com/$repo/issues/1',
+      }),
+      contains('Fixture'),
+    );
+    expect(
+      await text('github.read', {'target': '$repo/README.md'}),
+      contains('npa-live-acceptance'),
+    );
   }, skip: skip);
 
   test('create an issue, comment, then close it', () async {
@@ -75,15 +88,23 @@ void main() {
       'body': 'Opened by github_live_test.dart',
     });
     final number = int.parse(RegExp(r'#(\d+)').firstMatch(opened)![1]!);
-    expect(await text('github.comment', {'target': '$repo#$number', 'body': 'Comment from live test'}),
-        contains('Commented on $repo#$number'));
+    expect(
+      await text('github.comment', {
+        'target': '$repo#$number',
+        'body': 'Comment from live test',
+      }),
+      contains('Commented on $repo#$number'),
+    );
     final read = await text('github.read', {'target': '$repo#$number'});
     expect(read, contains('Comment from live test'));
     // Clean up with the API directly; the connector offers no close tool.
     final response = await connectorHttp(
       'PATCH',
       Uri.parse('https://api.github.com/repos/$repo/issues/$number'),
-      headers: {'Authorization': 'Bearer $token', 'Accept': 'application/vnd.github+json'},
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/vnd.github+json',
+      },
       json: {'state': 'closed', 'state_reason': 'completed'},
     );
     expect(response.status, 200);
@@ -91,7 +112,9 @@ void main() {
 
   test('a bad token turns the row amber instead of failing silently', () async {
     final bad = GitHubConnector(
-      persistence: _Memory(jsonEncode({'token': 'gho_invalid', 'login': owner})),
+      persistence: _Memory(
+        jsonEncode({'token': 'gho_invalid', 'login': owner}),
+      ),
     );
     await bad.open();
     final result = await bad.execute('github.read', {'target': repo});

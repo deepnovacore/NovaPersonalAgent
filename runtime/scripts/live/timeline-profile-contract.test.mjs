@@ -15,15 +15,15 @@ test('timeline/profile live script refuses unsafe locations and runs end to end 
   try {
     const home = join(root, 'home'), data = join(root, 'data'), out = join(root, 'out')
     mkdirSync(join(home, '.nova-personal-agent'), {recursive: true, mode: 0o700}); mkdirSync(data, {mode: 0o700})
-    const seeded = node([stub, data, dist], {HOME: home}); assert.equal(seeded.status, 0, seeded.stderr)
-    const run = (label, extra = [], env = {}) => node([script, '--data-root', data, '--out', out, '--label', label, '--dist', dist, '--test-models', stub, '--timezone', 'UTC', ...extra], {HOME: home, ...env})
+    const seeded = node([stub, data, dist], {HOME: home, USERPROFILE: home}); assert.equal(seeded.status, 0, seeded.stderr)
+    const run = (label, extra = [], env = {}) => node([script, '--data-root', data, '--out', out, '--label', label, '--dist', dist, '--test-models', stub, '--timezone', 'UTC', ...extra], {HOME: home, USERPROFILE: home, ...env})
 
     // Guards: the default data root, an --out inside the repository, and a missing label are refused before any work.
-    const realRoot = node([script, '--data-root', join(home, '.nova-personal-agent'), '--out', out, '--label', 'x', '--dist', dist, '--test-models', stub], {HOME: home})
+    const realRoot = node([script, '--data-root', join(home, '.nova-personal-agent'), '--out', out, '--label', 'x', '--dist', dist, '--test-models', stub], {HOME: home, USERPROFILE: home})
     assert.equal(realRoot.status, 2); assert.match(realRoot.stderr, /real data root/)
     const inRepo = run('x', ['--out', join(import.meta.dirname, 'never-written')])
     assert.equal(inRepo.status, 2); assert.match(inRepo.stderr, /outside the repository/); assert.equal(existsSync(join(import.meta.dirname, 'never-written')), false)
-    assert.equal(node([script, '--data-root', data, '--out', out, '--dist', dist], {HOME: home}).status, 2)
+    assert.equal(node([script, '--data-root', data, '--out', out, '--dist', dist], {HOME: home, USERPROFILE: home}).status, 2)
 
     for (const label of ['baseline', 'after']) { const result = run(label); assert.equal(result.status, 0, result.stderr) }
     const report = JSON.parse(readFileSync(join(out, 'baseline', 'report.json'), 'utf8'))
@@ -52,7 +52,7 @@ test('timeline/profile live script refuses unsafe locations and runs end to end 
     for (const item of [...p.draft.work, ...p.draft.interests, ...p.draft.keywords]) { assert.match(item.id, /^[wik]_[0-9a-f]{12}/u); assert.ok(item.added_at) }
     assert.ok(p.draft.about && p.draft.interests[0].label)
 
-    const compared = node([script, '--compare', join(out, 'baseline'), join(out, 'after'), '--out', out], {HOME: home})
+    const compared = node([script, '--compare', join(out, 'baseline'), join(out, 'after'), '--out', out], {HOME: home, USERPROFILE: home})
     assert.equal(compared.status, 0, compared.stderr); assert.match(compared.stdout, /timeline cards: 1 -> 1/)
     const comparison = JSON.parse(readFileSync(join(out, 'compare-baseline-vs-after.json'), 'utf8'))
     assert.equal(comparison.timeline.cards.delta, 0); assert.deepEqual(comparison.profile.interface, ['append-compact', 'append-compact'])
@@ -61,7 +61,7 @@ test('timeline/profile live script refuses unsafe locations and runs end to end 
     const failed = {...report, label: 'failed', timeline: {status: 'failed', error: null, failure: {code: 'synthetic_failure'}, card_count: 0, cards: [], diagnostics: null, drops: null},
       profile: {...report.profile, interface: undefined, calls: undefined, appended: undefined}}
     mkdirSync(join(out, 'failed'), {mode: 0o700}); writeFileSync(join(out, 'failed', 'report.json'), JSON.stringify(failed))
-    const fromFailed = node([script, '--compare', join(out, 'failed'), join(out, 'after'), '--out', out], {HOME: home})
+    const fromFailed = node([script, '--compare', join(out, 'failed'), join(out, 'after'), '--out', out], {HOME: home, USERPROFILE: home})
     assert.equal(fromFailed.status, 0, fromFailed.stderr); assert.match(fromFailed.stdout, /timeline cards: 0 -> 1; status failed -> completed; failure synthetic_failure -> -/)
   } finally { rmSync(root, {recursive: true, force: true}) }
 })
@@ -73,15 +73,15 @@ test('the script still runs against a legacy build and compares it with this one
   try {
     const home = join(root, 'home'), data = join(root, 'data'), out = join(root, 'out')
     mkdirSync(home, {mode: 0o700}); mkdirSync(data, {mode: 0o700})
-    assert.equal(node([stub, data, resolve(legacyDist)], {HOME: home}).status, 0)
+    assert.equal(node([stub, data, resolve(legacyDist)], {HOME: home, USERPROFILE: home}).status, 0)
     for (const [label, build] of [['legacy', resolve(legacyDist)], ['current', dist]]) {
-      const result = node([script, '--data-root', data, '--out', out, '--label', label, '--dist', build, '--test-models', stub, '--timezone', 'UTC'], {HOME: home})
+      const result = node([script, '--data-root', data, '--out', out, '--label', label, '--dist', build, '--test-models', stub, '--timezone', 'UTC'], {HOME: home, USERPROFILE: home})
       assert.equal(result.status, 0, result.stderr)
     }
     const legacy = JSON.parse(readFileSync(join(out, 'legacy', 'report.json'), 'utf8'))
     assert.equal(legacy.profile.interface, 'legacy-generate'); assert.equal(legacy.profile.status, 'completed'); assert.equal(legacy.timeline.companion.opening, false)
     assert.equal(legacy.timeline.grounding.quotes_dropped, null)
-    const compared = node([script, '--compare', join(out, 'legacy'), join(out, 'current'), '--out', out], {HOME: home})
+    const compared = node([script, '--compare', join(out, 'legacy'), join(out, 'current'), '--out', out], {HOME: home, USERPROFILE: home})
     assert.equal(compared.status, 0, compared.stderr); assert.match(compared.stdout, /interface legacy-generate -> append-compact/)
   } finally { rmSync(root, {recursive: true, force: true}) }
 })
@@ -91,8 +91,8 @@ test('without model credentials the run is blocked with a structured report and 
   try {
     const home = join(root, 'home'), data = join(root, 'data'), out = join(root, 'out')
     mkdirSync(home, {mode: 0o700}); mkdirSync(data, {mode: 0o700})
-    assert.equal(node([stub, data, dist], {HOME: home}).status, 0)
-    const result = node([script, '--data-root', data, '--out', out, '--label', 'blocked', '--dist', dist], {HOME: home})
+    assert.equal(node([stub, data, dist], {HOME: home, USERPROFILE: home}).status, 0)
+    const result = node([script, '--data-root', data, '--out', out, '--label', 'blocked', '--dist', dist], {HOME: home, USERPROFILE: home})
     assert.equal(result.status, 2, result.stderr)
     const report = JSON.parse(readFileSync(join(out, 'blocked', 'report.json'), 'utf8'))
     assert.equal(report.status, 'blocked'); assert.match(report.failure, /^missing_/); assert.deepEqual(report.model.calls, [])

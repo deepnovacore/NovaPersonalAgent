@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import SafariServices
 import UserNotifications
+import LocalAuthentication
 import nova_local_ai
 #if NOVA_WORKSPACE_ACCEPTANCE
 import Network
@@ -18,6 +19,7 @@ import Network
   private var artifactHost: ArtifactWebHost?
   private var browserHost: BrowserWebHost?
   private var scheduleOpened: FlutterMethodChannel?
+  private var localAuth: FlutterMethodChannel?
   #if NOVA_WORKSPACE_ACCEPTANCE
   private var acceptanceNetwork: FlutterMethodChannel?
   #endif
@@ -33,6 +35,16 @@ import Network
     application.isIdleTimerDisabled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
     #endif
+    // A device self-test (lib/voice/voice_self_test.dart) runs unattended: keep the screen on
+    // so auto-lock does not suspend it while the model loads. Debug and profile builds only
+    // (NOVA_SELFTEST), as the self-test itself never runs in release.
+    #if NOVA_SELFTEST
+    if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+       FileManager.default.fileExists(atPath: documents.appendingPathComponent("selftest/run").path) {
+      application.isIdleTimerDisabled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 600) { application.isIdleTimerDisabled = false }
+    }
+    #endif
     NovaScheduleBridge.register()
     UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
@@ -41,6 +53,9 @@ import Network
   override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
     NovaSpacePush.shared.registered(deviceToken)
     super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+  override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+    NovaSpacePush.shared.wake(completionHandler)
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
@@ -66,6 +81,25 @@ import Network
       scheduleOpened = FlutterMethodChannel(name: "nova/schedule/opened", binaryMessenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaSpaceTools") { spaceTools = NovaSpaceTools(registrar: registrar) }
+    // 15 Q15: a critical cross-device approval is confirmed with Face ID, Touch ID or the passcode on this phone.
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaLocalAuth") {
+      let channel = FlutterMethodChannel(name: "nova/local_auth/v1", binaryMessenger: registrar.messenger())
+      localAuth = channel
+      channel.setMethodCallHandler { call, reply in
+        let context = LAContext()
+        var error: NSError?
+        let able = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        switch call.method {
+        case "kind":
+          reply(!able ? "none" : context.biometryType == .faceID ? "face" : context.biometryType == .touchID ? "touch" : "passcode")
+        case "authenticate":
+          guard able, let reason = (call.arguments as? [String: Any])?["reason"] as? String, !reason.isEmpty else { reply(false); return }
+          context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in DispatchQueue.main.async { reply(ok) } }
+        default:
+          reply(FlutterMethodNotImplemented)
+        }
+      }
+    }
     #if NOVA_WORKSPACE_ACCEPTANCE
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaAcceptanceNetwork") {
       let channel = FlutterMethodChannel(name: "nova/acceptance_network/v1", binaryMessenger: registrar.messenger())
@@ -122,11 +156,13 @@ import Network
         }
         guard call.method == "open", let args = call.arguments as? [String:Any],
               let text = args["url"] as? String, let url = URL(string:text),
-              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter
-              // and Notion's MCP consent page.
+              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter,
+              // Kimi Code, DeepSeek Platform and Notion's MCP consent page.
               url.scheme == "https",
               (url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")
                 || (url.host == "openrouter.ai" && url.path == "/auth")
+                || (url.host == "www.kimi.com" && url.path == "/code/authorize_device")
+                || (url.host == "platform.deepseek.com" && url.path == "/dsh/authorize")
                 || (url.host == "mcp.notion.com" && url.path == "/authorize"),
               self.chatGptBrowser == nil,
               let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }).first(where: { $0.isKeyWindow })?.rootViewController else { reply(false); return }
@@ -144,8 +180,14 @@ import Network
       NovaBackgroundExecution.install(with: registrar.messenger())
       NativeModelTransfer.shared.install(messenger: registrar.messenger())
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaWidgets") { NovaWidgetBridge.install(registrar: registrar) }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaWorkspace") {
-      workspace = NovaWorkspaceBridge(messenger: registrar.messenger())
+      let bridge = NovaWorkspaceBridge(messenger: registrar.messenger())
+      workspace = bridge
+      registrar.publish(NovaWorkspaceDetach { [weak self, weak bridge] in
+        bridge?.close()
+        if let self, self.workspace === bridge { self.workspace = nil }
+      })
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NovaArtifacts") {
       artifactHost = ArtifactWebHost(messenger: registrar.messenger())

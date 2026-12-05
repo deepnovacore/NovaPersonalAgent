@@ -97,6 +97,13 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
   static func taskKey(description: String?, identifier: Int) -> String {
     (description?.hasSuffix(foregroundMarker) == true ? "f" : "b") + String(identifier)
   }
+  /// A successful reply to a streamed request is SSE. iOS reports no MIME
+  /// type for the ChatGPT plan's `/v1/responses` stream, so a 200 without a
+  /// declared type is SSE too; a declared other type (JSON) is not.
+  static func isEventStream(_ response: URLResponse?) -> Bool {
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+    return http.mimeType == nil || http.mimeType == "text/event-stream"
+  }
   static func streams(_ description: String?) -> Bool {
     description?.components(separatedBy: "/").contains("stream") == true
   }
@@ -144,7 +151,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       }
       guard call.method == "request", let raw = input["configuration"] as? [String: Any], let body = input["body"] as? [String: Any],
         let endpoint = raw["endpoint"] as? String, let model = raw["model"] as? String, let key = raw["key"] as? String else { reply(FlutterMethodNotImplemented); return }
-      let configuration = NativeModelConfiguration(endpoint: endpoint, model: model, key: key, apiProtocol:raw["protocol"] as? String)
+      let configuration = NativeModelConfiguration(endpoint: endpoint, model: model, key: key, apiProtocol:raw["protocol"] as? String, authHeader:raw["auth_header"] as? String)
       self.request(id: id, reservation: token, configuration: configuration, body: body) { result in
         switch result {
         case .success(let value): reply(value)
@@ -198,7 +205,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       let file = files.request(id + "." + token)
       try payload.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       var request = URLRequest(url: configuration.requestURL)
-      request.httpMethod = "POST"; request.setValue("Bearer \(configuration.key)", forHTTPHeaderField: "Authorization")
+      request.httpMethod = "POST"; request.setValue(configuration.authorization.value, forHTTPHeaderField: configuration.authorization.name)
       request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.setValue(body["stream"] as? Bool == true ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
       let streaming = body["stream"] as? Bool == true
       let description = "scope=" + spaceId + "/" + id + "/token=" + token + "/authority=" + epoch + (configuration.isResponses ? "/responses" : "") + (streaming ? "/stream" : "")
@@ -419,7 +426,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
     if relayed.contains(key(dataTask)) { return }
     let value = entry(dataTask)
     guard owns(value) else { cancelTask(dataTask, value); return }
-    if let parser = value.parser, dataTask.response?.mimeType == "text/event-stream" {
+    if let parser = value.parser, Self.isEventStream(dataTask.response) {
       do { try parser.append(data) }
       catch { value.failure = (error as? LocalAgentError)?.code ?? "invalid_model_response"; dataTask.cancel() }
       return
@@ -457,8 +464,16 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
         }
       }
       guard let http = task.response as? HTTPURLResponse else { throw LocalAgentError("model_request_failed") }
-      guard http.statusCode == 200 else { throw LocalAgentError("model_http_\(http.statusCode)") }
-      if let parser = value.parser, task.response?.mimeType == "text/event-stream" {
+      guard http.statusCode == 200 else {
+        // Kimi Code answers 403 to a signed-in account whose membership has no coding quota.
+        if http.statusCode == 403, let url = task.originalRequest?.url, url.host == "api.kimi.com", url.path.hasPrefix("/coding/") {
+          throw LocalAgentError("kimi_code_plan_required")
+        }
+        throw LocalAgentError("model_http_\(http.statusCode)")
+      }
+      if let parser = value.parser {
+        // A streamed request answered with plain JSON is not a usable reply.
+        guard Self.isEventStream(task.response) else { throw LocalAgentError("model_stream_required") }
         guard parser.finished else { throw LocalAgentError("model_stream_interrupted") }
         result = .success(value.quiet ? Self.replacingReasoning(parser.response()) : parser.response())
       } else {

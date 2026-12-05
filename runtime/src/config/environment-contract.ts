@@ -24,8 +24,7 @@ type Row = readonly [
 
 const rows: readonly Row[] = [
   ['NOVACORE_EXPERIENCE_DIR', 'host_private', false, false, null, 'Private experience asset directory for an unpackaged desktop run.', '未打包桌面运行使用的私有体验资源目录。'],
-  ['NOVA_SPACE_HOST_CONFIG', 'core', false, true, null, 'Absolute path to a private Host Space configuration; runtime data stays on this Host.', 'Host Space 私密配置的绝对路径；runtime 与数据保留在本机 Host。'],
-  ['MINICPM_REALTIME_API_KEY', 'host_private', true, false, null, 'Desktop MiniCPM serving credential.', '桌面 MiniCPM 服务凭据。'],
+  ['NOVA_SPACE_HOST_CONFIG', 'core', false, true, null, 'Absolute path to a private isolated data-space configuration that points this runtime at its own data and model routes.', '隔离数据空间私密配置的绝对路径，让本 runtime 使用自己的数据与模型路由。'],
   ['PERSONAPLEX_REALTIME_API_KEY', 'host_private', true, false, null, 'Desktop PersonaPlex serving credential.', '桌面 PersonaPlex 服务凭据。'],
   ['NATIVE_REALTIME_URL', 'host_private', false, false, 'ws://127.0.0.1:8000/v1/realtime', 'Research SGLang native duplex endpoint.', '预研 SGLang 原生双工端点。'],
   ['NATIVE_REALTIME_API_KEY', 'host_private', true, false, null, 'Dedicated native serving credential.', '原生语音服务独立凭据。'],
@@ -184,6 +183,7 @@ const rows: readonly Row[] = [
   ['NOVA_HUB_URL', 'host_private', false, false, null, 'HTTPS origin of the sync Hub used by the hub command-line client.', 'Hub 命令行客户端使用的同步 Hub HTTPS 地址。'],
   ['NOVA_HUB_TOKEN', 'host_private', true, false, null, 'Device token for the sync Hub command-line client.', 'Hub 命令行客户端使用的设备令牌。'],
   ['DESKTOP_READY_ENDPOINT', 'host_private', false, false, null, 'Desktop readiness endpoint.', '桌面就绪端点。'],
+  ['NOVA_SPACE_CREDENTIALS_KEY', 'host_private', true, false, null, 'Key the desktop hands the runtime to encrypt the Space credentials engine file; removed from the environment once read.', '桌面交给运行时、用来加密 Space 凭据引擎文件的密钥；读到后即从环境变量删除。'],
   ['NOVA_DESKTOP_RENDERER_OUTPUT_ROOT', 'host_private', false, false, null, 'Isolated renderer build output directory for an unpackaged desktop source run.', '未打包桌面源码运行使用的隔离渲染器构建输出目录。'],
   ['DEV_BACKEND_ENTRY', 'host_private', false, false, null, 'Unpackaged desktop backend entry override.', '未打包桌面的开发后端入口覆盖。'],
   ['DEV_START_MUTED', 'host_private', false, false, null, 'Start the unpackaged desktop with microphone muted.', '未打包桌面以闭麦状态启动。'],
@@ -192,6 +192,7 @@ const rows: readonly Row[] = [
   ['DEVELOPER_DIR', 'host_private', false, false, null, 'Host Xcode developer directory used when binding an iOS Simulator.', '绑定 iOS 模拟器时使用的宿主 Xcode 开发者目录。'],
   ['CODEX_HOME', 'host_private', false, false, null, 'Host Codex credential home.', '主机 Codex 凭据目录。'],
   ['HOME', 'host_private', false, false, null, 'Host home directory.', '主机用户目录。'],
+  ['TMPDIR', 'host_private', false, false, null, 'Host temporary directory passed to the ACP process guardian.', '传给 ACP 进程守护的主机临时目录。'],
   ['BROWSER_ENGINE', 'browser', false, true, 'chromium', 'Managed engine: chromium, firefox or webkit.', '专用引擎：chromium、firefox 或 webkit。'],
   ['BROWSER_URL', 'browser', false, true, null, 'Explicit starting URL; HTTPS or localhost HTTP.', '明确的起始 URL；HTTPS 或本机 HTTP。'],
   ['BROWSER_HEADLESS', 'browser', false, true, 'true', 'Run the dedicated browser without occupying the foreground.', '专用浏览器是否在后台运行。'],
@@ -212,6 +213,7 @@ const rows: readonly Row[] = [
   ['MOBILE_WDA_URL', 'mobile', false, true, 'http://127.0.0.1:8100', 'WebDriverAgent endpoint for the configured iOS device.', '配置的 iOS 设备 WebDriverAgent 地址。'],
   ['CODING_BACKEND', 'core', false, true, 'codex', 'Backend for new coding sessions: codex, opencode, codebuddy, pi or deepseek. Existing sessions keep theirs.', '新编程会话使用的执行器：codex、opencode、codebuddy、pi 或 deepseek；已有会话保持原执行器。'],
   ['CODING_PROFILES', 'host_private', false, false, null, 'Desktop-supplied registry of immutable ACP configuration-source profiles.', '桌面端提供的不可变 ACP 配置来源档案。'],
+  ['CODEX_PATH', 'core', false, true, 'codex on PATH', 'Absolute path to the Codex executable that codex-acp drives for workspace workers.', '工作区 worker 经 codex-acp 调用的 Codex 可执行文件绝对路径。'],
   ['OPENCODE_ACP_BIN', 'core', false, true, 'opencode on PATH', 'Absolute path to the OpenCode executable used for ACP.', '用于 ACP 的 OpenCode 可执行文件绝对路径。'],
   ['CODEBUDDY_ACP_BIN', 'core', false, true, 'codebuddy on PATH', 'Absolute path to the CodeBuddy executable used for ACP.', '用于 ACP 的 CodeBuddy 可执行文件绝对路径。'],
   ['PI_ACP_BIN', 'core', false, true, 'pi-acp on PATH', 'Absolute path to the pi-acp adapter executable.', 'pi-acp 适配器可执行文件绝对路径。'],

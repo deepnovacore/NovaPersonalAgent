@@ -11,6 +11,9 @@ import 'package:nova_mobile/space/space_storage.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // Development builds share keys across Spaces.
+  setUp(() => ProviderCredentials.sharedByDefault = true);
+  tearDown(() => ProviderCredentials.sharedByDefault = false);
 
   test(
     'native tasks refresh shared keys and reject deleted credentials',

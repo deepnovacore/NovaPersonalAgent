@@ -16,11 +16,11 @@
   "signed_indexes": [
     {
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/APKINDEX.tar.gz",
-      "sha256": "d19440d7f3394b5a8c71baabedaca77bbf58a3e7d3ef65805e56758cd6aacb01"
+      "sha256": "91e81a29dfeea44e4f05c5ae89ce8bd3fc9a4e716be5406b3efed77f87902e2a"
     },
     {
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/community/aarch64/APKINDEX.tar.gz",
-      "sha256": "8f00ffba55570acb9ace37a77f82ebf2d8bcce1437e43b689680693b2efbc4cc"
+      "sha256": "e3ad74934cc197b4bea09112949d1f124cadfdba90e100d54ebc59908e57c586"
     }
   ],
   "apks": [
@@ -50,19 +50,19 @@
     },
     {
       "name": "libexpat",
-      "version": "2.10.0-r0",
-      "filename": "libexpat-2.10.0-r0.apk",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libexpat-2.10.0-r0.apk",
-      "sha256": "2352b71e3e94d18a97ca28de2e2f36fcf2cb259344377cf8f65ac24406051302",
-      "apkindex_checksum": "Q1sJWNmb2sDZNim9D0Hm+S1cHLDjo="
+      "version": "2.11.0-r0",
+      "filename": "libexpat-2.11.0-r0.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libexpat-2.11.0-r0.apk",
+      "sha256": "74c1fe2f0dbae0669caa39b900503cd943b7bb12ac7a597fdd64a3488a2f944c",
+      "apkindex_checksum": "Q1J7S6Hyeu7+HJJr8c6YRXVpXT12g="
     },
     {
       "name": "libffi",
-      "version": "3.4.7-r0",
-      "filename": "libffi-3.4.7-r0.apk",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libffi-3.4.7-r0.apk",
-      "sha256": "814579137f32e94e54370f2e5d93d992c4148515b426c168e87102d4d6f6ddc6",
-      "apkindex_checksum": "Q1XQXjcSa5erIFHbERBLpsXGVC5g0="
+      "version": "3.8.2-r0",
+      "filename": "libffi-3.8.2-r0.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libffi-3.8.2-r0.apk",
+      "sha256": "f97a7174a3189e14759bde01dd489cb6f28b68f2e539b27b9a9f23dfdff1f48f",
+      "apkindex_checksum": "Q1qiGOC4jbNdc6V+dfcqojrwT8IJY="
     },
     {
       "name": "libgcc",

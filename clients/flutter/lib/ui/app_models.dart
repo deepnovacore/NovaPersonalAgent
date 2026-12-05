@@ -22,9 +22,11 @@ extension _ModelRoutes on _WorkbenchShellState {
       // Said, never swallowed: a tap that does nothing reads as broken.
       final why = _chatModelBlock;
       if (why != null && mounted) {
-        ScaffoldMessenger.maybeOf(
+        NovaFloatingNotice.show(
           pageContext ?? context,
-        )?.showSnackBar(SnackBar(content: Text(why)));
+          title: why,
+          tone: NovaNoticeTone.info,
+        );
       }
       return;
     }
@@ -44,24 +46,26 @@ extension _ModelRoutes on _WorkbenchShellState {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '模型设置暂时读不到，再试一次？',
-                'I can’t read the model settings right now. Try again?',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '模型设置暂时读不到，再试一次？',
+            'I can’t read the model settings right now. Try again?',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
   }
 
-  /// What the 「通话」 and 「朗读」 rows say they use, read from the saved
-  /// voice settings. A row not on the phone's own voice says when that voice
-  /// is ready, and 「自动朗读开」 joins the reading row when it is on.
-  Future<(String, String)> _voiceNotes(LocalModelManager? localModels) async {
+  /// What the 「通话」, 「朗读」 and 「语音识别」 rows say they use, read from
+  /// the saved voice settings. A row not on the phone's own voice says when
+  /// that voice is ready, and 「自动朗读开」 joins the reading row when it is
+  /// on. Recognition with nothing saved falls back to the offline pack, so
+  /// it says that rather than 「未设置」 once the pack is here.
+  Future<(String, String, String)> _voiceNotes(
+    LocalModelManager? localModels,
+  ) async {
     VoiceConfiguration? voice;
     try {
       voice = await voiceSettings.readDraft();
@@ -73,7 +77,10 @@ extension _ModelRoutes on _WorkbenchShellState {
           OfflineVoiceAutoEnable.pack.every(localModels.installed);
     } catch (_) {}
     var (call, read) = voiceSummary(voice, language);
-    final available = _t('本机离线可用', 'on-device available');
+    var dictation = voice == null
+        ? (packReady ? _t('本地离线', 'On-device') : _t('未设置', 'Not set up'))
+        : speechProviderLabel(voice.asrProvider, asr: true, language: language);
+    final available = _t('本地离线可用', 'on-device available');
     if (packReady && voice != null) {
       // A call already using part of the phone's voice needs no hint.
       final callUsesPhone =
@@ -84,11 +91,53 @@ extension _ModelRoutes on _WorkbenchShellState {
       if (voice.ttsProvider != SpeechProvider.local) {
         read = '$read · $available';
       }
+      if (voice.asrProvider != SpeechProvider.local) {
+        dictation = '$dictation · $available';
+      }
     }
     if (AutoRead.enabled.value) {
       read = _t('$read · 自动朗读开', '$read · reads replies');
     }
-    return (call, read);
+    return (call, read, dictation);
+  }
+
+  /// The on-device chat model list, opened straight from the chat when no
+  /// model is set up. Falls back to the model services page when this phone
+  /// runs none of them.
+  Future<void> _openLocalChatModels() async {
+    final settings = agentCore?.settings;
+    final localModels = await LocalRuntime.instance.manager();
+    final fits =
+        localModels != null &&
+        localChatModelRows(localModels).any((id) {
+          final model = localModels.catalog.find(id);
+          return model != null &&
+              localModels.fit(model) != LocalModelFit.unsupported;
+        });
+    if (!mounted) return;
+    if (settings == null || !fits) return _modelServices();
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute(
+        builder: (_) => LocalChatModelsPage(
+          manager: localModels,
+          settings: settings,
+          selections: SettingsLocalModelSelections(
+            model: settings,
+            voice: voiceSettings,
+          ),
+          canDelete: () =>
+              agentCore?.busy != true &&
+              phoneVoice?.active != true &&
+              phoneVoice?.connecting != true,
+          blocked: () => _chatModelBlock,
+          language: language,
+        ),
+      ),
+    );
+    if (mounted) {
+      _update(() => _modelRevision++);
+      unawaited(_readOnDevice());
+    }
   }
 
   Future<void> _modelServices() async {
@@ -96,9 +145,11 @@ extension _ModelRoutes on _WorkbenchShellState {
     try {
       var support = await settings.readSupportDraft();
       // Null off iOS and Android: the on-device group is not shown at all
-      // there. Android runs offline voice only, so it gets no chat row.
+      // there. Chat rows appear where this phone runs its default chat model.
       final localModels = await LocalRuntime.instance.manager();
-      final chatModel = localModels?.catalog.find(iosLocalLlmId);
+      final chatModel = localModels?.catalog.find(
+        localModels.target.defaultLlmId,
+      );
       final localChat =
           localModels != null &&
           chatModel != null &&
@@ -109,11 +160,11 @@ extension _ModelRoutes on _WorkbenchShellState {
       // single row that says why not stays inline.
       final localChatFits =
           localModels != null &&
-          localChatModelRows(localModels).any(
-            (id) =>
-                localModels.catalog.find(id)?.iosFit(localModels.ramBytes) !=
-                LocalModelFit.unsupported,
-          );
+          localChatModelRows(localModels).any((id) {
+            final model = localModels.catalog.find(id);
+            return model != null &&
+                localModels.fit(model) != LocalModelFit.unsupported;
+          });
       // Deleting a model first undoes the choices that use it.
       final selections = SettingsLocalModelSelections(
         model: settings,
@@ -174,30 +225,36 @@ extension _ModelRoutes on _WorkbenchShellState {
                               _t('对话模型', 'Conversation model'),
                               LucideIcons.messageCircle,
                             ),
-                            (
-                              'support_model',
-                              _t('记忆生成', 'Memory writing'),
-                              LucideIcons.sparkles,
-                            ),
+                            // Memory and the diary follow the chat model; the
+                            // row stays only while an older separate model is
+                            // still saved, so it can be set back.
+                            if (support != null)
+                              (
+                                'support_model',
+                                _t('记忆生成', 'Memory writing'),
+                                LucideIcons.sparkles,
+                              ),
                             ('call', _t('通话', 'Calls'), LucideIcons.phone),
                             (
                               'read',
                               _t('朗读', 'Read aloud'),
                               LucideIcons.volume2,
                             ),
+                            (
+                              'dictation',
+                              _t('语音识别', 'Speech to text'),
+                              LucideIcons.mic,
+                            ),
                           ],
                           subtitles: {
-                            'support_model': support == null
-                                ? _t(
-                                    '跟随对话模型 · 也用来写日记',
-                                    'Follows the chat model · also writes the diary',
-                                  )
-                                : _t(
-                                    '独立配置 · ${support!['model']}',
-                                    'Separate model · ${support!['model']}',
-                                  ),
+                            if (support != null)
+                              'support_model': _t(
+                                '独立配置 · ${support!['model']}',
+                                'Separate model · ${support!['model']}',
+                              ),
                             'call': voiceNotes.$1,
                             'read': voiceNotes.$2,
+                            'dictation': voiceNotes.$3,
                             'chat_model': ?_chatModelBlock,
                           },
                           onSelected: (choice) async {
@@ -218,6 +275,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   await _voiceSettings();
                                 case 'read':
                                   await _readAloudSettings();
+                                case 'dictation':
+                                  await _dictationSettings();
                               }
                               final next = await settings.readSupportDraft();
                               final notes = await _voiceNotes(localModels);
@@ -231,15 +290,13 @@ extension _ModelRoutes on _WorkbenchShellState {
                               }
                             } catch (_) {
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      _t(
-                                        '无法读取服务设置，请重试。',
-                                        'Could not read service settings. Try again.',
-                                      ),
-                                    ),
+                                NovaFloatingNotice.show(
+                                  context,
+                                  title: _t(
+                                    '无法读取服务设置，请重试。',
+                                    'Could not read service settings. Try again.',
                                   ),
+                                  tone: NovaNoticeTone.error,
                                 );
                               }
                             }
@@ -330,15 +387,13 @@ extension _ModelRoutes on _WorkbenchShellState {
           .whenComplete(stopWatching);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法读取服务设置，请重试。',
-                'Could not read service settings. Try again.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法读取服务设置，请重试。',
+            'Could not read service settings. Try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }

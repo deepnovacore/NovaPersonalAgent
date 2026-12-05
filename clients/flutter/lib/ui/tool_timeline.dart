@@ -2,6 +2,7 @@
 // Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by Nova:
 // reimplemented in Flutter on Nova tool messages (ChatViewModel.rows, StepLine,
 // DoneLine; no Mika code or assets are copied).
+import 'motion.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -348,25 +349,28 @@ class _ToolTimelineState extends State<ToolTimeline> {
       onShowEarlier: () => setState(() => showAll = true),
     );
     if (widget.running) {
+      // The rail shows each step as it lands, straight on the ground.
       return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: rail,
       );
     }
     final incomplete = !widget.steps.every((step) => step.completed);
     final body = open
-        ? Padding(padding: const EdgeInsets.fromLTRB(8, 0, 8, 6), child: rail)
+        ? Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 2), child: rail)
         : const SizedBox(width: double.infinity);
-    final bodySmall = Theme.of(context).textTheme.bodySmall;
     final summary = toolTimelineSummary(
       language: language,
       steps: widget.steps,
       incomplete: incomplete,
     );
     void toggle() => setState(() => open = !open);
-    return Column(
+    // Done, it folds into one quiet line; a run that left steps unfinished
+    // or waiting on the reader says so with a red mark.
+    final stuck = Nova.red;
+    final capsule = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           button: true,
@@ -378,23 +382,34 @@ class _ToolTimelineState extends State<ToolTimeline> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: toggle,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: _tapTargetHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: novaChipTarget(
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: novaProcessChip(),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       incomplete ? LucideIcons.info : LucideIcons.circleCheck,
-                      size: 15,
+                      size: 14,
+                      color: incomplete ? stuck : Nova.tertiary,
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(child: Text(summary, style: bodySmall)),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        summary,
+                        style: novaProcessText(
+                          color: incomplete ? Nova.text : Nova.secondary,
+                        ),
+                      ),
+                    ),
                     const SizedBox(width: 4),
                     Icon(
                       open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                      size: 16,
+                      size: 12,
                       color: Nova.tertiary,
                     ),
                   ],
@@ -409,11 +424,22 @@ class _ToolTimelineState extends State<ToolTimeline> {
           body
         else
           AnimatedSize(
-            duration: const Duration(milliseconds: 200),
+            duration: NovaMotion.quick,
             alignment: Alignment.topLeft,
             child: body,
           ),
       ],
+    );
+    // The whole line toggles.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: toggle,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: capsule,
+      ),
     );
   }
 }

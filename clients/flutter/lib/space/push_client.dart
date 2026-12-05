@@ -1,820 +1,385 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/services.dart';
-import 'client_state.dart';
-import 'space_language.dart';
-import 'relay_transport.dart';
-import 'space_crypto.dart';
-import 'space_storage.dart';
 
-typedef SpaceGatewayRequest =
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../sync/push_notice.dart' show newNoticeKey;
+import '../sync/space_sync.dart' show BindingStore;
+
+// "New data" wakeups (12-hub-spec §2.7). This device registers its push
+// token with the push gateway and hands the hub only the opaque handle and
+// credential it gets back; when another member writes, the hub asks the
+// gateway for a content-free silent push and this device runs one sync round.
+// Best effort throughout: sync stays authoritative, a missed wake only waits
+// for the next open.
+//
+// Notices with content (12-hub-spec §2.7.1): this phone also keeps its own
+// 32-byte notification key per Space, hands it to the native extension under
+// the handle (`configureSpace`) and publishes it to the members through the
+// settings log (`device.<id>.push`); a new key after every change of epoch.
+
+/// The push gateway this build registers with: deployment configuration,
+/// empty in public source (wakeups off).
+const configuredPushGateway = String.fromEnvironment('NOVA_PUSH_GATEWAY_URL');
+
+/// One gateway call; throws [PushGatewayFailure] on a refusal.
+typedef PushGatewayRequest =
     Future<Map<String, dynamic>> Function(
-      String gateway,
       String method,
-      String path,
-      String credential, {
+      Uri url, {
+      String? token,
       Map<String, dynamic>? body,
     });
 
-/// Every writer to one Space registration shares this queue, including inactive
-/// Space token refresh, foreground registration, key installation and disable.
-class _PushLocks {
-  static final Map<String, Future<void>> tails = {};
-  static Future<T> run<T>(String id, Future<T> Function() body) {
-    final old = tails[id];
-    final result = old == null ? body() : old.then((_) => body());
-    final tail = result.then<void>((_) {}, onError: (Object _) {});
-    tails[id] = tail;
-    unawaited(
-      tail.whenComplete(() {
-        if (identical(tails[id], tail)) tails.remove(id);
-      }),
+class PushGatewayFailure implements Exception {
+  const PushGatewayFailure(this.status);
+  final int status;
+  @override
+  String toString() => 'PushGatewayFailure($status)';
+}
+
+/// The native side: the device's push token and its wakeups.
+abstract interface class PushPlatform {
+  /// `{provider, token}`, or null until the OS hands one out.
+  Future<Map<String, dynamic>?> token();
+
+  /// `token`, `wake` and `syncRequired` events.
+  Stream<Map<String, dynamic>> get events;
+
+  /// Ends the OS wake window opened by the `wake` event [id].
+  Future<void> wakeDone({required int id, required bool synced});
+
+  /// Stores [key] for notices arriving under [handle] (12 §2.7.1).
+  Future<void> configureSpace({required String handle, required String key});
+
+  /// Forgets the key for [handle].
+  Future<void> removeSpace(String handle);
+
+  /// What notices show: content (T3) and quiet hours, "HH:mm" local.
+  Future<void> setNoticePrefs({
+    required bool showContent,
+    String? quietStart,
+    String? quietEnd,
+  });
+}
+
+class NativePushPlatform implements PushPlatform {
+  const NativePushPlatform();
+  static const _channel = MethodChannel('nova/space_push');
+  static final Stream<Map<String, dynamic>> _events = const EventChannel(
+    'nova/space_push/events',
+  ).receiveBroadcastStream().map((e) => Map<String, dynamic>.from(e as Map));
+
+  @override
+  Future<Map<String, dynamic>?> token() =>
+      _channel.invokeMapMethod<String, dynamic>('getToken');
+  @override
+  Stream<Map<String, dynamic>> get events => _events;
+  @override
+  Future<void> wakeDone({required int id, required bool synced}) =>
+      _channel.invokeMethod<void>('wakeDone', {'id': id, 'synced': synced});
+  @override
+  Future<void> configureSpace({required String handle, required String key}) =>
+      _channel.invokeMethod<void>('configureSpace', {
+        'handle': handle,
+        'notificationKey': key,
+      });
+  @override
+  Future<void> removeSpace(String handle) =>
+      _channel.invokeMethod<void>('removeSpace', {'handle': handle});
+  @override
+  Future<void> setNoticePrefs({
+    required bool showContent,
+    String? quietStart,
+    String? quietEnd,
+  }) => _channel.invokeMethod<void>('setNoticePrefs', {
+    'showContent': showContent,
+    'quietStart': ?quietStart,
+    'quietEnd': ?quietEnd,
+  });
+}
+
+/// Wakeups for one synced Space; one instance while its sync is attached.
+class SpacePush {
+  SpacePush({
+    required this.localSpace,
+    required this.store,
+    required this.setHubTarget,
+    required this.getGrant,
+    required this.onWake,
+    this.epoch,
+    this.onNoticeKey,
+    this.gatewayUrl = configuredPushGateway,
+    this.platform = const NativePushPlatform(),
+    PushGatewayRequest? request,
+    DateTime Function()? now,
+  }) : request = request ?? gatewayRequest,
+       now = now ?? DateTime.now;
+
+  final String localSpace;
+  final BindingStore store;
+
+  /// Hands the hub `{handle, credential}` (12 §2.7, `PUT /v1/push`).
+  final Future<void> Function(Map<String, String> target) setHubTarget;
+
+  /// A short-lived registration grant from the hub (12 §2.7,
+  /// `POST /v1/push/grant`); null when the hub sends no wakeups.
+  final Future<String?> Function() getGrant;
+
+  /// One sync round; concurrent wakes may share it.
+  final Future<void> Function() onWake;
+
+  /// The Space's newest epoch: a key made under an older one is replaced.
+  final int Function()? epoch;
+
+  /// This phone's notification key, once the native side holds it: for the
+  /// settings log (`device.<id>.push`).
+  final void Function(String key)? onNoticeKey;
+  final String gatewayUrl;
+  final PushPlatform platform;
+  final PushGatewayRequest request;
+  final DateTime Function() now;
+
+  /// A registration is renewed (and the hub told again) at most this often.
+  static const renewEvery = Duration(days: 1);
+
+  static String _key(String localSpace) => 'nova.push.wake.$localSpace';
+  static String _noticeKey(String localSpace) => 'nova.push.notice.$localSpace';
+
+  StreamSubscription<Map<String, dynamic>>? _events;
+  Future<void> _registering = Future.value();
+  bool _stopped = false;
+
+  /// HTTPS only, or HTTP on loopback for local development; anything else
+  /// leaves wakeups off rather than sending a token in the clear.
+  static bool usableGateway(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' ||
+            (uri.scheme == 'http' &&
+                ['localhost', '127.0.0.1', '::1'].contains(uri.host)));
+  }
+
+  /// Listens for wakeups and registers this device; never throws.
+  Future<void> start() async {
+    if (!usableGateway(gatewayUrl) || _stopped) return;
+    _events = platform.events.listen(
+      _event,
+      onError: (Object _) {},
+      cancelOnError: false,
     );
-    return result;
+    await refresh();
+  }
+
+  /// Registers or renews with the current token: on start and on every
+  /// return to the foreground (renewal itself is at most daily). Never throws.
+  Future<void> refresh() async {
+    if (_events == null || _stopped) return;
+    try {
+      final token = await platform.token();
+      if (token != null) await register(token);
+    } on MissingPluginException {
+      /* A host without the native push channel. */
+    } on PlatformException {
+      /* No push service on this device. */
+    }
+  }
+
+  void stop() {
+    _stopped = true;
+    unawaited(_events?.cancel());
+    _events = null;
+  }
+
+  void _event(Map<String, dynamic> event) {
+    switch (event['type']) {
+      case 'token':
+        unawaited(register(event));
+      case 'wake':
+        unawaited(_wake(id: event['id'] as int?));
+      case 'syncRequired':
+        unawaited(_wake(id: null));
+    }
+  }
+
+  /// One round; [id] names the OS window to close (none for `syncRequired`).
+  Future<void> _wake({required int? id}) async {
+    var synced = false;
+    try {
+      await onWake();
+      synced = true;
+    } catch (_) {
+      /* The next open syncs anyway. */
+    }
+    if (id == null) return;
+    try {
+      await platform.wakeDone(id: id, synced: synced);
+    } catch (_) {
+      /* The native side ends the window on its own timeout. */
+    }
+  }
+
+  /// Registers [token] (`{provider, token}`) with the gateway and hands the
+  /// result to the hub; serialised, best effort.
+  Future<void> register(Map<String, dynamic> token) =>
+      _registering = _registering.then((_) => _register(token));
+
+  Future<void> _register(Map<String, dynamic> token) async {
+    final provider = token['provider'], value = token['token'];
+    if (_stopped || provider is! String || value is! String) return;
+    final wanted = {
+      'provider': provider,
+      'token': value,
+      // Matches aps-environment: Debug builds are signed for development.
+      if (provider == 'apns')
+        'environment': kDebugMode ? 'sandbox' : 'production',
+    };
+    try {
+      final raw = await store.read(_key(localSpace));
+      var saved = raw == null
+          ? null
+          : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      if (saved != null && saved['gateway'] != gatewayUrl) saved = null;
+      final at = now().millisecondsSinceEpoch;
+      final sameToken =
+          saved != null &&
+          wanted.entries.every((e) => saved![e.key] == e.value);
+      if (saved != null &&
+          sameToken &&
+          at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
+        await _noticeReady(saved['handle'] as String);
+        return;
+      }
+      final before = saved?['handle'] as String?;
+      // The gateway registers only members its trusted hub vouches for; a
+      // removed device gets no grant and its lease runs out.
+      final grant = await getGrant();
+      if (grant == null) return;
+      final body = {...wanted, 'grant': grant};
+      final base = Uri.parse(gatewayUrl);
+      if (saved != null) {
+        try {
+          await request(
+            'PUT',
+            base.resolve('/v1/registrations/${saved['handle']}'),
+            token: saved['credential'] as String,
+            body: body,
+          );
+        } on PushGatewayFailure catch (failure) {
+          // Expired or dropped (a dead token): start over.
+          if (failure.status != 401) rethrow;
+          saved = null;
+        }
+      }
+      if (saved == null) {
+        final created = await request(
+          'POST',
+          base.resolve('/v1/registrations'),
+          body: body,
+        );
+        saved = {
+          'handle': created['handle'] as String,
+          'credential': created['credential'] as String,
+        };
+      }
+      saved = {...saved, ...wanted, 'gateway': gatewayUrl, 'renewedAt': at};
+      // The hub before the record: a failed hand-over is retried next open.
+      await setHubTarget({
+        'handle': saved['handle'] as String,
+        'credential': saved['credential'] as String,
+      });
+      if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
+      final handle = saved['handle'] as String;
+      if (before != null && before != handle) {
+        await platform.removeSpace(before).catchError((Object _) {});
+      }
+      await _noticeReady(handle);
+    } catch (error) {
+      debugPrint('[Nova] push wake registration skipped: $error');
+    }
+  }
+
+  /// Makes sure the native side holds this phone's notification key under
+  /// [handle], a new one when the epoch moved on (a member may have been
+  /// removed), then hands it on for the settings log.
+  Future<void> _noticeReady(String handle) async {
+    if (_stopped) return;
+    final current = epoch?.call() ?? 0;
+    final raw = await store.read(_noticeKey(localSpace));
+    final saved = raw == null
+        ? null
+        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final fresh =
+        saved == null ||
+        saved['key'] is! String ||
+        (saved['epoch'] as int? ?? 0) < current;
+    final key = fresh ? newNoticeKey() : saved['key'] as String;
+    if (fresh || saved['handle'] != handle) {
+      await platform.configureSpace(handle: handle, key: key);
+      await store.write(
+        _noticeKey(localSpace),
+        jsonEncode({'key': key, 'epoch': current, 'handle': handle}),
+      );
+    }
+    if (!_stopped) onNoticeKey?.call(key);
+  }
+
+  /// Sync turned off or this device left: the gateway forgets the handle.
+  /// Never throws.
+  static Future<void> forget(
+    String localSpace,
+    BindingStore store, {
+    PushGatewayRequest? request,
+    PushPlatform platform = const NativePushPlatform(),
+  }) async {
+    try {
+      await store.write(_noticeKey(localSpace), null);
+      final raw = await store.read(_key(localSpace));
+      if (raw == null) return;
+      await store.write(_key(localSpace), null);
+      final saved = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      await platform
+          .removeSpace(saved['handle'] as String)
+          .catchError((Object _) {});
+      await (request ?? gatewayRequest)(
+        'DELETE',
+        Uri.parse(
+          saved['gateway'] as String,
+        ).resolve('/v1/registrations/${saved['handle']}'),
+        token: saved['credential'] as String,
+      ).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      /* The handle expires with its lease. */
+    }
   }
 }
 
-/// Device tokens go only to the configured gateway. The Host receives a scoped
-/// opaque handle and credential through the authenticated E2E channel.
-class SpacePushClient {
-  SpacePushClient(
-    this.space,
-    this.state, {
-    required this.onWake,
-    SpacePersistence? persistence,
-    this.gatewayUrl = const String.fromEnvironment('NOVA_PUSH_GATEWAY_URL'),
-    SpacePersistence? installationPersistence,
-    DateTime Function()? now,
-    this.environment = const String.fromEnvironment(
-      'NOVA_APNS_ENVIRONMENT',
-      defaultValue: 'production',
-    ),
-    SpaceGatewayRequest? request,
-  }) : persistence =
-           persistence ?? SpaceSecurePersistence('nova.space.push.${space.id}'),
-       installationPersistence =
-           installationPersistence ??
-           SpaceSecurePersistence(
-             'nova.push.installation.${b64url(utf8.encode(gatewayUrl))}',
-           ),
-       now = now ?? DateTime.now,
-       request = request ?? gatewayRequest;
-  final SpaceRecord space;
-  final SpaceClientState? state;
-  final SpacePersistence persistence, installationPersistence;
-  final DateTime Function() now;
-  final Future<void> Function() onWake;
-  final String gatewayUrl, environment;
-  final SpaceGatewayRequest request;
-  static const channel = MethodChannel('nova/space_push');
-  static const events = EventChannel('nova/space_push/events');
-  static final Stream<dynamic> eventStream = events.receiveBroadcastStream();
-  Map<String, dynamic> registration = {};
-  StreamSubscription<dynamic>? _events;
-  bool _disposed = false;
-  Timer? _leaseTimer;
-  String status = spaceText(
-    '尚未启用锁屏通知',
-    'Lock-screen notifications are not enabled yet',
-  );
-  Future<void> _load() async {
-    final raw = await persistence.read();
-    registration = raw == null ? {} : jsonMap(raw);
-  }
-
-  Future<void> _save() => persistence.write(jsonEncode(registration));
-  Future<T> _locked<T>(Future<T> Function() body) =>
-      _PushLocks.run(space.id, body);
-
-  String get _installationLock => 'push-installation:$gatewayUrl';
-  Future<Map<String, dynamic>> _installation() async {
-    final raw = await installationPersistence.read();
-    return raw == null ? {} : jsonMap(raw);
-  }
-
-  // Caller holds the installation lock. A lost enrollment response must be
-  // recoverable using the already-persisted credential even after invite expiry.
-  Future<Map<String, dynamic>> _recoverInstallation({
-    bool verifyExisting = false,
-  }) async {
-    final saved = await _installation();
-    if ((saved['installationId'] == null || verifyExisting) &&
-        saved['credential'] is String) {
-      try {
-        final recovered = await request(
-          gatewayUrl,
-          'GET',
-          '/v1/installation',
-          saved['credential'] as String,
-        );
-        if (recovered['installationId'] is! String) {
-          throw StateError(
-            spaceText(
-              '通知网关返回无效安装信息',
-              'The notification gateway returned invalid installation info',
-            ),
-          );
-        }
-        saved['installationId'] = recovered['installationId'];
-        saved.remove('invitation');
-        await installationPersistence.write(jsonEncode(saved));
-      } on RelayFailure catch (error) {
-        if (error.code != 'gateway_401') rethrow;
-        saved.remove('installationId');
-        await installationPersistence.write(jsonEncode(saved));
-      }
+Future<Map<String, dynamic>> gatewayRequest(
+  String method,
+  Uri url, {
+  String? token,
+  Map<String, dynamic>? body,
+}) async {
+  if (!SpacePush.usableGateway('$url')) throw const PushGatewayFailure(0);
+  final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final req = await http.openUrl(method, url);
+    req.followRedirects = false;
+    if (token != null) req.headers.set('authorization', 'Bearer $token');
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
     }
-    return saved;
-  }
-
-  Future<bool> needsInvitation({bool verifyExisting = false}) => _PushLocks.run(
-    _installationLock,
-    () async {
-      if (gatewayUrl.isEmpty) {
-        throw StateError(
-          spaceText(
-            '此构建尚未配置通知网关',
-            'This build has no notification gateway configured',
-          ),
-        );
-      }
-      final saved = await _recoverInstallation(verifyExisting: verifyExisting);
-      return saved['installationId'] == null || saved['credential'] == null;
-    },
-  );
-  Future<void> redeemInvitation(
-    String invitation,
-  ) => _PushLocks.run(_installationLock, () async {
-    if (gatewayUrl.isEmpty) {
-      throw StateError(
-        spaceText(
-          '此构建尚未配置通知网关',
-          'This build has no notification gateway configured',
-        ),
-      );
+    final response = await req.close().timeout(const Duration(seconds: 30));
+    final text = await response.transform(utf8.decoder).join();
+    if (response.statusCode < 200 || response.statusCode > 299) {
+      throw PushGatewayFailure(response.statusCode);
     }
-    relayUri(gatewayUrl);
-    invitation = invitation.trim();
-    if (invitation.isEmpty || invitation.length > 4096) {
-      throw StateError(
-        spaceText('请输入有效的一次性邀请', 'Enter a valid one-time invitation'),
-      );
-    }
-    var saved = await _recoverInstallation();
-    // Another Space may have completed enrollment while this dialog was open.
-    // Do not replace a working installation or consume its second invitation.
-    if (saved['installationId'] != null && saved['credential'] is String) {
-      return;
-    }
-    if (saved['invitation'] != invitation) {
-      saved = {'invitation': invitation, 'credential': b64url(randomBytes(32))};
-      // Commit the redemption secret first: response loss must not consume the
-      // same invitation with a different installation identity after restart.
-      await installationPersistence.write(jsonEncode(saved));
-    }
-    final created = await request(
-      gatewayUrl,
-      'POST',
-      '/v1/installations',
-      invitation,
-      body: {'credential': saved['credential']},
-    );
-    if (created['installationId'] is! String) {
-      throw StateError(
-        spaceText(
-          '通知网关返回无效安装信息',
-          'The notification gateway returned invalid installation info',
-        ),
-      );
-    }
-    await installationPersistence.write(
-      jsonEncode({
-        'installationId': created['installationId'],
-        'credential': saved['credential'],
-      }),
-    );
-  });
-  Future<String?> _installationCredential() =>
-      _PushLocks.run(_installationLock, () async {
-        final saved = await _recoverInstallation();
-        return saved['installationId'] == null
-            ? null
-            : saved['credential'] as String?;
-      });
-  bool get _leaseDue {
-    final expiresAt = registration['expiresAt'];
-    return expiresAt is num &&
-        expiresAt <=
-            now().millisecondsSinceEpoch +
-                const Duration(days: 1).inMilliseconds;
-  }
-
-  Future<void> refreshRegistration() async {
-    final enabled = await _locked(() async {
-      await _load();
-      return !_disposed && registration['enabled'] == true;
-    });
-    if (!enabled) return;
-    final token = await channel.invokeMapMethod<String, dynamic>('getToken');
-    if (token != null) await _register(token);
-  }
-
-  Future<void> start() async {
-    if (_disposed) return;
-    await _locked(() async {
-      await _load();
-      if (registration['enabled'] == true) {
-        await _ensureHostRegistration();
-        if (registration['notification_key'] != null) {
-          await channel.invokeMethod<void>('configureSpace', {
-            'handle': registration['handle'],
-            'notificationKey': registration['notification_key'],
-          });
-        }
-        status = registration['notification_key'] != null
-            ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
-            : spaceText(
-                '等待 Host 完成通知密钥配置',
-                'Waiting for the host to finish notification key setup',
-              );
-      }
-    });
-    if (_disposed) return;
-    unawaited(flushPendingKeys());
-    try {
-      _events = eventStream.listen(
-        (raw) {
-          final event = Map<String, dynamic>.from(raw as Map);
-          if (event['type'] == 'token') {
-            unawaited(
-              _register(event).catchError((Object _) {
-                status = spaceText(
-                  '通知令牌更新失败，将在恢复连接后重试',
-                  'Notification token update failed; it will retry when the connection is back',
-                );
-                state?.changed();
-              }),
-            );
-          }
-          if (event['type'] == 'syncRequired' ||
-              (event['type'] == 'open' &&
-                  (event['handle'] == null ||
-                      event['handle'] == registration['handle']))) {
-            unawaited(onWake());
-          }
-        },
-        onError: (Object _) {
-          status = spaceText(
-            '此平台推送服务暂不可用',
-            'Push service is unavailable on this platform right now',
-          );
-          state?.changed();
-        },
-      );
-      if (registration['enabled'] == true) {
-        final token = await channel.invokeMapMethod<String, dynamic>(
-          'getToken',
-        );
-        if (token != null) await _register(token);
-      }
-      unawaited(
-        _locked(() async {
-          await _load();
-          await _retire();
-        }).catchError((Object _) {}),
-      );
-    } on MissingPluginException {
-      status = spaceText(
-        '此平台不支持锁屏通知',
-        'Lock-screen notifications are not supported on this platform',
-      );
-    } on PlatformException {
-      status = spaceText(
-        '推送服务暂不可用，请重试',
-        'Push service is unavailable; please try again',
-      );
-    }
-    if (_disposed) return;
-    _leaseTimer?.cancel();
-    _leaseTimer = Timer.periodic(const Duration(hours: 1), (_) {
-      unawaited(
-        refreshRegistration().catchError((Object _) {
-          if (registration['enabled'] == true) {
-            status = spaceText(
-              '通知注册等待重试，空间内容仍可同步',
-              'Notification registration will retry; Space content still syncs',
-            );
-            state?.changed();
-          }
-        }),
-      );
-    });
-    state?.changed();
-  }
-
-  Future<bool> _enableCurrent(String generation) => _locked(() async {
-    await _load();
-    return !_disposed && registration['enable_request'] == generation;
-  });
-  Future<void> enable({Future<String?> Function()? requestInvitation}) async {
-    if (gatewayUrl.isEmpty) {
-      throw StateError(
-        spaceText(
-          '此构建尚未配置通知网关',
-          'This build has no notification gateway configured',
-        ),
-      );
-    }
-    relayUri(gatewayUrl);
-    final generation = newSpaceId();
-    await _locked(() async {
-      await _load();
-      registration['enable_request'] = generation;
-      await _save();
-    });
-    try {
-      if (await needsInvitation(verifyExisting: true)) {
-        if (!await _enableCurrent(generation)) return;
-        if (requestInvitation == null) {
-          throw StateError(
-            spaceText(
-              '请先兑换通知网关的一次性邀请',
-              'Redeem the notification gateway’s one-time invitation first',
-            ),
-          );
-        }
-        final invitation = await requestInvitation();
-        if (invitation == null ||
-            invitation.isEmpty ||
-            !await _enableCurrent(generation)) {
-          return;
-        }
-        await redeemInvitation(invitation);
-      }
-      if (!await _enableCurrent(generation)) return;
-      final allowed =
-          await channel.invokeMethod<bool>('requestPermission') ?? false;
-      if (!await _enableCurrent(generation)) return;
-      if (!allowed) {
-        status = spaceText(
-          '通知权限未授予',
-          'Notification permission was not granted',
-        );
-        state?.changed();
-        return;
-      }
-      final enabled = await _locked(() async {
-        await _load();
-        if (_disposed || registration['enable_request'] != generation) {
-          return false;
-        }
-        if (registration['enabled'] != true) {
-          final retired = _retired();
-          _addRetired(retired, registration);
-          registration = {
-            'enabled': true,
-            'retired': retired,
-            'enable_request': generation,
-          };
-          await _save();
-        }
-        return true;
-      });
-      if (!enabled) return;
-      final token = await channel.invokeMapMethod<String, dynamic>('getToken');
-      if (!await _enableCurrent(generation)) return;
-      if (token == null) {
-        status = spaceText(
-          '等待系统提供推送令牌',
-          'Waiting for the system to provide a push token',
-        );
-        state?.changed();
-        return;
-      }
-      await _register(token);
-    } finally {
-      await _locked(() async {
-        await _load();
-        if (registration['enable_request'] == generation) {
-          registration.remove('enable_request');
-          await _save();
-        }
-      });
-    }
-  }
-
-  List<Map<String, dynamic>> _retired() =>
-      ((registration['retired'] as List?) ?? [])
-          .whereType<Map>()
-          .map((v) => Map<String, dynamic>.from(v))
-          .toList();
-  void _addRetired(
-    List<Map<String, dynamic>> retired,
-    Map<String, dynamic> value,
-  ) {
-    if (value['handle'] != null &&
-        !retired.any((r) => r['handle'] == value['handle'])) {
-      retired.add({
-        'handle': value['handle'],
-        'credential': value['credential'],
-        'gateway_url': value['gateway_url'] ?? gatewayUrl,
-      });
-    }
-  }
-
-  Future<void> _retire() async {
-    final remaining = <Map<String, dynamic>>[];
-    for (final old in _retired()) {
-      try {
-        await request(
-          old['gateway_url'] as String,
-          'DELETE',
-          '/v1/registrations/${old['handle']}',
-          old['credential'] as String,
-        );
-      } on RelayFailure catch (error) {
-        if (error.code != 'gateway_401') remaining.add(old);
-      } catch (_) {
-        remaining.add(old);
-      }
-    }
-    registration['retired'] = remaining;
-    await _save();
-  }
-
-  Future<void> _register(Map<String, dynamic> token) => _locked(() async {
-    await _load();
-    if (_disposed || registration['enabled'] != true || gatewayUrl.isEmpty) {
-      return;
-    }
-    if (token['token'] == registration['token'] &&
-        token['provider'] == registration['provider'] &&
-        registration['handle'] != null &&
-        registration['refresh_error'] == null &&
-        registration['expiresAt'] is num &&
-        !_leaseDue) {
-      await _ensureHostRegistration();
-      status = registration['notification_key'] != null
-          ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
-          : spaceText(
-              '等待 Host 完成通知密钥配置',
-              'Waiting for the host to finish notification key setup',
-            );
-      state?.changed();
-      return;
-    }
-    if (registration['handle'] != null &&
-        registration['provider'] == token['provider'] &&
-        !_leaseDue) {
-      try {
-        final updated = await request(
-          gatewayUrl,
-          'PUT',
-          '/v1/registrations/${registration['handle']}',
-          registration['credential'] as String,
-          body: {
-            'provider': token['provider'],
-            'token': token['token'],
-            if (token['provider'] == 'apns') 'environment': environment,
-          },
-        );
-        registration.addAll({
-          'token': token['token'],
-          'gateway_url': gatewayUrl,
-          if (updated['expiresAt'] is num) 'expiresAt': updated['expiresAt'],
-        });
-        registration.remove('refresh_error');
-        await _save();
-        await _ensureHostRegistration();
-        status = registration['notification_key'] != null
-            ? spaceText('锁屏通知已启用', 'Lock-screen notifications are on')
-            : spaceText(
-                '等待 Host 完成通知密钥配置',
-                'Waiting for the host to finish notification key setup',
-              );
-        state?.changed();
-        return;
-      } on RelayFailure catch (error) {
-        if (error.code != 'gateway_401') rethrow;
-      }
-    }
-    final installationCredential = await _installationCredential();
-    if (installationCredential == null) {
-      status = spaceText(
-        '需要一次性邀请才能注册或续期锁屏通知',
-        'A one-time invitation is required to register or renew lock-screen notifications',
-      );
-      state?.changed();
-      return;
-    }
-    final old = {...registration};
-    var pending = registration['pending_registration'] as Map?;
-    if (pending == null) {
-      pending = {
-        'registrationId': newSpaceId(),
-        'provider': token['provider'],
-        'token': token['token'],
-        if (token['provider'] == 'apns') 'environment': environment,
-      };
-      registration['pending_registration'] = pending;
-      await _save();
-    }
-    late Map<String, dynamic> created;
-    try {
-      created = await request(
-        gatewayUrl,
-        'POST',
-        '/v1/registrations',
-        installationCredential,
-        body: Map<String, dynamic>.from(pending),
-      );
-    } on RelayFailure catch (error) {
-      if (error.code == 'gateway_401') {
-        await _PushLocks.run(_installationLock, () async {
-          final current = await _installation();
-          if (current['credential'] == installationCredential) {
-            current.remove('installationId');
-            await installationPersistence.write(jsonEncode(current));
-          }
-        });
-        status = spaceText(
-          '通知准入已失效，请兑换新的一次性邀请',
-          'Notification access expired; redeem a new one-time invitation',
-        );
-        state?.changed();
-      }
-      rethrow;
-    }
-    if (created['handle'] is! String ||
-        created['credential'] is! String ||
-        created['expiresAt'] is! num) {
-      throw StateError(
-        spaceText(
-          '通知网关返回无效注册信息',
-          'The notification gateway returned invalid registration info',
-        ),
-      );
-    }
-    final retired = _retired();
-    _addRetired(retired, old);
-    registration = {
-      'enabled': true,
-      'gateway_url': gatewayUrl,
-      'provider': pending['provider'],
-      'token': pending['token'],
-      if (pending['environment'] != null) 'environment': pending['environment'],
-      'expiresAt': created['expiresAt'],
-      'handle': created['handle'],
-      'credential': created['credential'],
-      'retired': retired,
-    };
-    await _save();
-    await _ensureHostRegistration();
-    if (old['handle'] != null) {
-      await channel.invokeMethod<void>('removeSpace', {
-        'handle': old['handle'],
-      });
-    }
-    await _retire();
-    status = spaceText(
-      '等待 Host 完成通知密钥配置',
-      'Waiting for the host to finish notification key setup',
-    );
-    state?.changed();
-    unawaited(onWake());
-    if (registration['token'] != token['token'] ||
-        registration['provider'] != token['provider']) {
-      // Finish an uncertain registration first; then process a newer token.
-      unawaited(
-        _register(token).catchError((Object _) {
-          status = spaceText(
-            '通知令牌更新等待重试',
-            'Notification token update will retry',
-          );
-          state?.changed();
-        }),
-      );
-    }
-  });
-  Future<void> _ensureHostRegistration() async {
-    if (registration['enabled'] != true ||
-        registration['handle'] == null ||
-        registration['credential'] == null) {
-      return;
-    }
-    await state?.enqueue('push.register', {
-      'handle': registration['handle'],
-      'credential': registration['credential'],
-      'gateway_url': registration['gateway_url'] ?? gatewayUrl,
-    }, operationId: 'push_${registration['handle']}');
-  }
-
-  SpacePersistence get _keyInbox =>
-      SpaceSecurePersistence('nova.space.push.key-inbox.${space.id}');
-  Future<void>? _drainingKeys;
-  int _keyGeneration = 0;
-
-  /// Receive from E2E before ACK without waiting for gateway registration I/O.
-  /// Keys stay in device-only secure storage while the independent worker waits
-  /// for registration mutations. A crash leaves a retryable durable inbox.
-  Future<void> acceptKey(Map<String, dynamic> payload) async {
-    final key = payload['notification_key'] as String;
-    if (payload['handle'] is! String || unb64(key).length != 32) {
-      throw StateError('invalid_notification_key');
-    }
-    await _PushLocks.run(
-      '${space.id}/key-inbox',
-      () =>
-          _keyInbox.write(jsonEncode({'id': newSpaceId(), 'payload': payload})),
-    );
-    _keyGeneration++;
-    unawaited(flushPendingKeys());
-  }
-
-  Future<void> flushPendingKeys() {
-    if (_disposed) return Future.value();
-    final existing = _drainingKeys;
-    if (existing != null) return existing;
-    final generation = _keyGeneration;
-    final work =
-        _locked(() async {
-          final raw = await _PushLocks.run(
-            '${space.id}/key-inbox',
-            _keyInbox.read,
-          );
-          if (raw == null || raw == '{}') return;
-          final item = jsonMap(raw);
-          await _installKeyUnlocked(
-            Map<String, dynamic>.from(item['payload'] as Map),
-          );
-          await _PushLocks.run('${space.id}/key-inbox', () async {
-            final current = await _keyInbox.read();
-            if (current != null && jsonMap(current)['id'] == item['id']) {
-              await _keyInbox.write('{}');
-            }
-          });
-        }).catchError((Object _) {
-          status = spaceText(
-            '通知密钥等待系统存储恢复，将自动重试',
-            'Waiting for system storage to recover the notification key; it will retry automatically',
-          );
-          state?.changed();
-        });
-    _drainingKeys = work.whenComplete(() {
-      _drainingKeys = null;
-      if (generation != _keyGeneration && !_disposed) {
-        unawaited(flushPendingKeys());
-      }
-    });
-    return _drainingKeys!;
-  }
-
-  Future<void> installKey(Map<String, dynamic> payload) =>
-      _locked(() => _installKeyUnlocked(payload));
-  Future<void> _installKeyUnlocked(Map<String, dynamic> payload) async {
-    await _load();
-    if (registration['enabled'] != true ||
-        payload['handle'] != registration['handle']) {
-      return;
-    }
-    final key = payload['notification_key'] as String;
-    if (unb64(key).length != 32) throw StateError('invalid_notification_key');
-    registration['notification_key'] = key;
-    await _save();
-    await channel.invokeMethod<void>('configureSpace', {
-      'handle': registration['handle'],
-      'notificationKey': key,
-    });
-    status = spaceText('锁屏通知已启用', 'Lock-screen notifications are on');
-    state?.changed();
-  }
-
-  Future<void> disable() => _locked(() async {
-    await _load();
-    final old = {...registration};
-    final retired = _retired();
-    _addRetired(retired, old);
-    // Durable opt-out precedes external calls. An offline gateway or stale key
-    // delivery cannot erase this tombstone or silently re-enable notifications.
-    registration = {'enabled': false, 'retired': retired};
-    await _save();
-    if (old['handle'] != null) {
-      await channel.invokeMethod<void>('removeSpace', {
-        'handle': old['handle'],
-      });
-      await state?.enqueue('push.unregister', {
-        'handle': old['handle'],
-      }, operationId: 'unregister_${old['handle']}');
-    }
-    await _retire();
-    status = _retired().isEmpty
-        ? spaceText('锁屏通知已关闭', 'Lock-screen notifications are off')
-        : spaceText(
-            '已在本机关闭，等待网关注销',
-            'Turned off on this device; waiting for the gateway to unregister',
-          );
-    state?.changed();
-    unawaited(onWake());
-  });
-  static Future<void> refreshSavedTokens(
-    Map<String, dynamic> token,
-    Iterable<SpaceRecord> spaces, {
-    SpaceGatewayRequest? request,
-  }) async {
-    final send = request ?? gatewayRequest;
-    for (final space
-        in spaces.where((s) => s.mode == SpaceMode.client).toList()) {
-      await _PushLocks.run(space.id, () async {
-        final persistence = SpaceSecurePersistence(
-          'nova.space.push.${space.id}',
-        );
-        final raw = await persistence.read();
-        if (raw == null) return;
-        final saved = jsonMap(raw);
-        if (saved['enabled'] != true ||
-            saved['handle'] == null ||
-            saved['provider'] != token['provider'] ||
-            saved['token'] == token['token']) {
-          return;
-        }
-        final gateway =
-            saved['gateway_url'] as String? ??
-            const String.fromEnvironment('NOVA_PUSH_GATEWAY_URL');
-        if (gateway.isEmpty) return;
-        try {
-          final updated = await send(
-            gateway,
-            'PUT',
-            '/v1/registrations/${saved['handle']}',
-            saved['credential'] as String,
-            body: {
-              'provider': token['provider'],
-              'token': token['token'],
-              if (saved['environment'] != null)
-                'environment': saved['environment'],
-            },
-          );
-          saved['token'] = token['token'];
-          if (updated['expiresAt'] is num) {
-            saved['expiresAt'] = updated['expiresAt'];
-          }
-          saved.remove('refresh_error');
-        } catch (_) {
-          saved['refresh_error'] = 'registration_refresh_required';
-        }
-        await persistence.write(jsonEncode(saved));
-      });
-    }
-  }
-
-  static Future<Map<String, dynamic>> gatewayRequest(
-    String gateway,
-    String method,
-    String path,
-    String credential, {
-    Map<String, dynamic>? body,
-    Duration responseBodyTimeout = const Duration(seconds: 20),
-    bool allowLoopback = false,
-  }) async {
-    final client = HttpClient();
-    try {
-      final req = await client
-          .openUrl(
-            method,
-            relayUri(gateway, allowLoopback: allowLoopback).resolve(path),
-          )
-          .timeout(const Duration(seconds: 15));
-      req.followRedirects = false;
-      req.headers.set('authorization', 'Bearer $credential');
-      if (body != null) {
-        req.headers.contentType = ContentType.json;
-        req.write(jsonEncode(body));
-      }
-      final response = await req.close().timeout(const Duration(seconds: 20));
-      final bytes = await (() async {
-        final collected = <int>[];
-        await for (final chunk in response) {
-          collected.addAll(chunk);
-          if (collected.length > 32768) {
-            throw StateError('gateway_response_too_large');
-          }
-        }
-        return collected;
-      })().timeout(responseBodyTimeout);
-      final result = jsonMap(utf8.decode(bytes));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw RelayFailure('gateway_${response.statusCode}');
-      }
-      return result;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  Future<void> dispose() async {
-    _disposed = true;
-    _leaseTimer?.cancel();
-    await _events?.cancel();
+    return Map<String, dynamic>.from(jsonDecode(text) as Map);
+  } finally {
+    http.close();
   }
 }

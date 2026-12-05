@@ -9,7 +9,7 @@ import {join, resolve} from 'node:path'
 import test from 'node:test'
 import tar from 'tar-stream'
 
-import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, validateCatalog} from '../src/main/local-models/catalog.mjs'
+import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, modelDownloadBytes, validateCatalog} from '../src/main/local-models/catalog.mjs'
 import {LocalModelManager, orderSources, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
 
 const GIB = 1024 ** 3
@@ -81,8 +81,8 @@ test('the MLX entry is for iOS only: mirrored per file and invisible to the desk
   assert.deepEqual(mlx.files.map(file => file.role), ['model', 'config', 'template', 'tokenizer', 'tokenizer-config'])
   for (const file of mlx.files) {
     assert.deepEqual(file.sources, [
-      `https://modelscope.cn/models/mlx-community/Qwen3.5-2B-4bit/resolve/master/${file.name}`,
-      `https://huggingface.co/mlx-community/Qwen3.5-2B-4bit/resolve/674aaa7240b91e8012fcad5d791b7dfe5ba90207/${file.name}`,
+      `https://modelscope.cn/models/mlx-community/Qwen3.5-2B-6bit/resolve/master/${file.name}`,
+      `https://huggingface.co/mlx-community/Qwen3.5-2B-6bit/resolve/ba2bcf03dd5b502646de7e32b003cf538f2ca4d6/${file.name}`,
     ])
   }
   const desktop = loadDesktopCatalog()
@@ -103,6 +103,24 @@ test('catalog validation refuses unsafe sources and archive rules', () => {
   assert.throws(() => catalogWith([{...file, role: 'archive', name: 'm.tar.bz2', sources: ['https://example.com/m'], extract: ['../x']}]), /extract/)
 })
 
+test('Android additions are validated but never change what the desktop downloads', () => {
+  const file = role => ({role, name: `${role}.gguf`, bytes: 10, sha256: 'a'.repeat(64), sources: ['https://example.com/m']})
+  const files = [file('model'), file('mmproj')]
+  const requirements = {macos: {minRamGB: 8, recommendedRamGB: 16}, ios: {minRamGB: 6, recommendedRamGB: 8}, android: {minRamGB: 4, recommendedRamGB: 6}}
+  const catalog = catalogWith(files, {requirements, android: {imageMaxTokens: 256}})
+  assert.deepEqual(catalog.models[0].files, files)
+  assert.throws(() => catalogWith(files, {android: {imageMaxTokens: 256}}), /requirements/)
+  assert.throws(() => catalogWith(files, {requirements: {...requirements, android: {minRamGB: 6, recommendedRamGB: 4}}}), /requirements/)
+  assert.throws(() => catalogWith(files, {requirements, android: {imageMaxTokens: 8}}), /imageMaxTokens/)
+  assert.throws(() => catalogWith(files, {requirements, android: {files: []}}), /android/)
+
+  // The shipped entries: the desktop still downloads the same projector as before.
+  const shipped = loadCatalog().models.find(model => model.id === 'qwen3.5-0.8b')
+  assert.equal(shipped.files.find(entry => entry.role === 'mmproj').bytes, 204987232)
+  assert.equal(shipped.android.imageMaxTokens, 256)
+  assert.equal(modelDownloadBytes(shipped), 532517120 + 204987232)
+})
+
 test('device assessment follows physical memory and refuses Intel Macs', () => {
   const [model] = catalogWith([{role: 'model', name: 'model.gguf', bytes: 1, sha256: 'a'.repeat(64), sources: ['https://example.com/m']}]).models
   assert.equal(assessModel(model, {platform: 'macos', ramBytes: 8 * GIB, arch: 'arm64'}), 'supported')
@@ -120,7 +138,7 @@ test('default selection prefers the largest recommended Chinese-first LLM and th
     {llm: 'qwen3.5-4b', asr: 'sensevoice-small-int8', tts: 'kokoro-zh-en-v1.1-int8'})
   assert.equal(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 8 * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b')
   const failed = catalog.models.filter(model => model.capabilities?.taskExecution === 'unsupported').map(model => model.id)
-  assert.deepEqual(failed.sort(), ['minicpm-v4.7-1b', 'qwen3.5-0.8b'])
+  assert.deepEqual(failed.sort(), ['qwen3.5-0.8b'])
   // The largest tier that fits is skipped once it fails the task evaluation.
   const demoted = {...catalog, models: catalog.models.map(model => model.id === 'qwen3.5-4b' ? {...model, capabilities: {...model.capabilities, taskExecution: 'unsupported'}} : model)}
   const fallback = defaultLocalSelection(demoted, {platform: 'macos', ramBytes: 32 * GIB, arch: 'arm64'}).llm
@@ -198,8 +216,8 @@ test('a 200 response that carries Content-Range resumes instead of overwriting t
 
 test('every sherpa-onnx file has a mirror reachable from mainland China', () => {
   for (const model of loadCatalog().models.filter(model => model.engine === 'sherpa-onnx')) {
-    // No byte-identical ModelScope copy of the Matcha archive exists yet; it is not a default model.
-    for (const file of model.files.filter(file => !(model.id === 'matcha-zh-en' && file.role === 'archive'))) {
+    // No byte-identical ModelScope copy of the Matcha or SenseVoice archives exists yet; neither is a default model.
+    for (const file of model.files.filter(file => !(['matcha-zh-en', 'sensevoice-small-int8'].includes(model.id) && file.role === 'archive'))) {
       assert.ok(file.sources.some(source => source.startsWith('https://modelscope.cn/')), `${model.id} ${file.name}`)
     }
   }
@@ -563,7 +581,11 @@ function supervisorWith(t, spawnImpl, extra = {}) {
   t.after(() => rmSync(keyDirectory, {recursive: true, force: true}))
   return new LlamaServerSupervisor({binary: '/bin/llama-server', keyDirectory, spawnImpl, fetchImpl: async () => ({ok: true}), portImpl: async () => 40300, ...extra})
 }
-const within = (promise, ms = 2_000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), ms).unref())])
+// A referenced timer keeps the loop alive while the code under test waits on unreferenced ones (Node 22 would otherwise cancel the test).
+const within = (promise, ms = 2_000) => {
+  let timer
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms) })]).finally(() => clearTimeout(timer))
+}
 
 test('a spawn that fails leaves nothing behind and never blocks stop or the next start', async t => {
   for (const binary of ['/no/such/llama-server', temporary()]) {
@@ -653,7 +675,7 @@ test('another program answering on the port is never taken for the engine', asyn
   await assert.rejects(starting, {code: 'engine_exited'})
 })
 
-test('a later start clears what a crashed app left, and only that', async t => {
+test('a later start clears what a crashed app left, and only that', {skip: process.platform === 'win32' && 'local models run only on Apple silicon Macs; the sweep is POSIX-only'}, async t => {
   const directory = temporary()
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const owned = (parent, hex, pid) => {
@@ -665,7 +687,7 @@ test('a later start clears what a crashed app left, and only that', async t => {
   const orphan = owned(11, 'a', 101), live = owned(12, 'b', 102), reused = owned(13, 'c', 103), gone = owned(14, 'd', 104), keyOnly = owned(15, 'e', null), keyLive = owned(16, 'f', null)
   const unreadable = owned(17, '1', 107), mentions = owned(18, '2', 108), elsewhere = owned(19, '3', 109)
   writeFileSync(join(directory, 'notes.pid'), '105')
-  const server = (base, dir = directory) => `/Apps/Nova Personal Agent.app/native/llama.cpp/llama-server --model /m.gguf --api-key-file ${dir}/${base}.key --alias a`
+  const server = (base, dir = directory) => `/Apps/NearSide.app/native/llama.cpp/llama-server --model /m.gguf --api-key-file ${dir}/${base}.key --alias a`
   const processes = {101: {parent: 1, command: server(orphan)}, 102: {parent: 12, command: server(live)}, 103: {parent: 1, command: '/usr/bin/vim'}, 105: {parent: 1, command: 'notes.key'},
     108: {parent: 1, command: `/usr/bin/tail -f ${directory}/${mentions}.key`}, 109: {parent: 1, command: server(elsewhere, '/other')}}
   const killed = []

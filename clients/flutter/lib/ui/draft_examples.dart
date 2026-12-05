@@ -37,8 +37,8 @@ abstract final class DraftExamples {
         'lose 5 kg this quarter',
         'build my own small website within two months',
         'call my family once a week',
-        'get my driving licence within six months',
-        'practise guitar 20 minutes a day until the end of the year',
+        'get my driving license within six months',
+        'practice guitar 20 minutes a day until the end of the year',
       ],
     },
     'todo': {
@@ -59,7 +59,7 @@ abstract final class DraftExamples {
       'en': [
         'pick up the parcel at 3 pm tomorrow',
         'hand in the quarterly report by Friday',
-        'call Mum at 8 tonight',
+        'call Mom at 8 tonight',
         'do the grocery shopping on Saturday morning',
         'pay the rent before next Monday',
         'take an umbrella when I leave tomorrow morning',

@@ -9,26 +9,63 @@ extension _SettingsRoutes on _WorkbenchShellState {
       language: () => language,
       sections: _settingsSections,
       onOpen: _openSetting,
-      changes: Listenable.merge([?agentCore, ?callController]),
+      header: () => SettingsIdentityCard(
+        avatar: petAvatarStore,
+        name: _assistantName,
+        where: _whereNovaRuns,
+        language: language,
+        onDevice: _chatOnDevice.value,
+        onTap: preferences != null && _avatarAvailability.available
+            ? () => unawaited(_chooseLook())
+            : null,
+      ),
+      changes: Listenable.merge([
+        _chatOnDevice,
+        lifeHost,
+        ?agentCore,
+        ?callController,
+        SkillStore.shared,
+      ]),
     );
   }
 
   List<SettingsSection> _settingsSections() {
     final busy = agentCore?.busy == true;
     final locked = {
-      if (busy) ...{'chat_model', 'experience_code', 'credentials'},
+      if (busy) ...{'chat_model', 'experience_code', 'credentials', 'skills'},
     };
     return [
       if (_canUseExperience)
-        SettingsSection(_t('体验与额度', 'Trial access'), [
-          ('experience_code', _t('体验码', 'Experience code'), LucideIcons.ticket),
-        ], disabled: locked),
+        SettingsSection(
+          _t('体验与额度', 'Trial access'),
+          [
+            (
+              'experience_code',
+              _t('体验码', 'Experience code'),
+              LucideIcons.ticket,
+            ),
+          ],
+          disabled: locked,
+          hue: NovaHue.outside,
+        ),
       // The conversation model is the first row of 模型服务; one place only.
-      SettingsSection(_t('模型与密钥', 'Models and keys'), [
-        ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
-        ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-        ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
-      ], disabled: locked),
+      SettingsSection(
+        _t('模型与密钥', 'Models and keys'),
+        [
+          ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+          ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
+          ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
+          ('skills', _t('技能', 'Skills'), LucideIcons.puzzle),
+        ],
+        details: {
+          'skills': _t(
+            '${enabledSkillCount(SkillStore.shared)} 个已启用',
+            '${enabledSkillCount(SkillStore.shared)} on',
+          ),
+        },
+        disabled: locked,
+        hue: NovaHue.models,
+      ),
       SettingsSection(_t('对话', 'Conversation'), [
         (
           'message_display',
@@ -37,28 +74,62 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ),
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
+          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
-      ]),
+      ], hue: NovaHue.conversation),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
+        hue: NovaHue.appearance,
       ),
-      SettingsSection(_t('手机与设备', 'Phone and devices'), [
-        ...phoneControlSettingsRows(language, available: phoneChannel != null),
-        if (browser != null)
-          (
-            'browser_logins',
-            _t('网站登录', 'Website sign-ins'),
-            LucideIcons.keyRound,
+      SettingsSection(
+        _t('手机与设备', 'Phone and devices'),
+        [
+          ...phoneControlSettingsRows(
+            language,
+            available: phoneChannel != null,
           ),
-        if (defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.android)
-          ('quick_entry', _t('分享到 Nova', 'Share to Nova'), LucideIcons.share),
-        ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
-      ]),
+          if (browser != null)
+            (
+              'browser_logins',
+              _t('网站登录', 'Website sign-ins'),
+              LucideIcons.keyRound,
+            ),
+          if (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.android)
+            (
+              'quick_entry',
+              _t('分享到 NearSide', 'Share to NearSide'),
+              LucideIcons.share,
+            ),
+          ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+        ],
+        subtitles: {
+          if (lifeHost.removedNotice?.seenDevices == false)
+            'devices': _t('已移出空间', 'Removed from Space'),
+        },
+        attention: {'devices'},
+        hue: NovaHue.devices,
+      ),
       SettingsSection(_t('数据', 'Data'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-      ]),
+      ], hue: NovaHue.data),
+      // Experience Spaces leave out most of the tools these cases check.
+      if (devToolsEnabled && agentCore != null && !_experience)
+        SettingsSection(
+          _t('开发者', 'Developer'),
+          [
+            (
+              'dev_tests',
+              _t('开发者测试', 'Developer tests'),
+              LucideIcons.flaskConical,
+            ),
+          ],
+          disabled: {if (busy) 'dev_tests'},
+          hue: NovaHue.data,
+        ),
     ];
   }
 
@@ -69,25 +140,46 @@ extension _SettingsRoutes on _WorkbenchShellState {
       case 'local_schedules':
         final runner = localSchedules;
         if (runner == null) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(
-              content: Text(
-                _t(
-                  '定时任务还没准备好，稍等一下再来。',
-                  'Schedules aren’t ready yet. Try again in a moment.',
-                ),
-              ),
+          NovaFloatingNotice.show(
+            context,
+            title: _t(
+              '定时任务还没准备好，稍等一下再来。',
+              'Schedules aren’t ready yet. Try again in a moment.',
             ),
+            tone: NovaNoticeTone.warning,
           );
         } else {
-          await Navigator.of(context).push<void>(
+          final navigator = Navigator.of(context);
+          final home = ModalRoute.of(context);
+          await navigator.push<void>(
             MaterialPageRoute(
-              builder: (_) => LocalSchedulesPage(runner: runner),
+              builder: (_) => LocalSchedulesPage(
+                runner: runner,
+                language: language,
+                space: _scheduleSpace,
+                spaceChanges: _scheduleSpaceChanges,
+                permissions: _permissions,
+                // Back to the home, with the example waiting in a new chat's
+                // composer; the same hand-off as the Tasks tab.
+                onAsk: (text) {
+                  navigator.popUntil((route) => route == home);
+                  unawaited(_newChat(draft: text));
+                },
+              ),
             ),
           );
         }
       case 'connectors':
         await _openConnectors();
+      case 'skills':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => SkillsSettingsPage(
+              store: SkillStore.shared,
+              language: language,
+            ),
+          ),
+        );
       case 'browser_logins':
         final port = browser?.port;
         if (port != null) {
@@ -108,6 +200,19 @@ extension _SettingsRoutes on _WorkbenchShellState {
         );
         unawaited(_mcp.reload());
         if (mounted) _update(() => _modelRevision++);
+      case 'dev_tests':
+        await Navigator.of(context).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => DevTestCasesPage(
+              language: language,
+              seeds: DemoSeedScope.read(context),
+              onRun: (prompt) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+                unawaited(_newChat(send: prompt));
+              },
+            ),
+          ),
+        );
       case 'quick_entry':
         await Navigator.of(context).push<void>(
           CupertinoPageRoute(
@@ -131,6 +236,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _diarySettings();
       case 'message_display':
         await _messageDisplaySettings();
+      case 'notifications':
+        await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
       case 'calls':
@@ -151,7 +258,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
             builder: (_) => Scaffold(
               backgroundColor: Nova.sheet,
               appBar: AppBar(title: Text(_t('本机事项', 'Local data'))),
-              body: SingleChildScrollView(child: LifeControls(host: lifeHost)),
+              body: SingleChildScrollView(
+                child: LifeControls(host: lifeHost, language: language),
+              ),
             ),
           ),
         );
@@ -165,7 +274,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
     }
   }
 
-  /// 「Nova 的样子」, from the card in 我的 and the pet in the chat header.
+  /// 「定制你的伙伴」, from the card in 我的 and the pet in the chat header.
   Future<void> _openNova() async {
     if (!mounted) return;
     final settings = agentCore?.settings;
@@ -194,22 +303,24 @@ extension _SettingsRoutes on _WorkbenchShellState {
           agentCore?.error = null;
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _t(
-              '已兑换，这台设备上的 Space 都可以使用。',
-              'Code redeemed for all Spaces on this device.',
-            ),
-          ),
+      NovaFloatingNotice.show(
+        context,
+        title: _t(
+          '已兑换，这台设备上的空间都可以使用。',
+          'Code redeemed for all Spaces on this device.',
         ),
+        tone: NovaNoticeTone.success,
       );
     }
   }
 
   Future<void> _devices() => Navigator.of(context).push<void>(
     CupertinoPageRoute(
-      builder: (_) => DevicesPage(host: lifeHost, language: language),
+      builder: (_) => DevicesPage(
+        host: lifeHost,
+        language: language,
+        onReplaceKeys: () => unawaited(_modelServices()),
+      ),
     ),
   );
 
@@ -253,15 +364,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
       if (mounted) _update(() => showProcess = selected);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t(
-                '无法保存消息显示设置，请重试。',
-                'Could not save message display settings. Please retry.',
-              ),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法保存消息显示设置，请重试。',
+            'Could not save message display settings. Please retry.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     }
@@ -300,16 +409,15 @@ extension _SettingsRoutes on _WorkbenchShellState {
       await saved.saveLanguage(selected);
       if (mounted) {
         _update(() => language = selected);
+        NovaAppearance.setLanguage(selected);
         announceAssistantName(_assistantName);
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _t('无法保存语言设置，请重试。', 'Could not save language. Please retry.'),
-            ),
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: _t('无法保存语言设置，请重试。', 'Could not save language. Please retry.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }

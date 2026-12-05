@@ -337,9 +337,45 @@ class ChatGptAccounts {
     };
   }
 
-  Future<Map<String, dynamic>> credentials({
-    bool allowRefresh = true,
-  }) => _exclusive(() async {
+  /// 17 §4: asked, outside the token queue, before a refresh while this
+  /// Space syncs credentials: `refresh` (this device refreshes) or `updated`
+  /// (another device did, and its tokens are already stored here). A throw
+  /// fails the refresh. Set by the app while the Space's logs are attached.
+  static Future<String> Function(String subject)? refreshGate;
+
+  /// Called after this device refreshed tokens while [refreshGate] is set, so
+  /// a device waiting for them gets them soon (17 §4).
+  static void Function()? afterRefresh;
+
+  Future<Map<String, dynamic>> credentials({bool allowRefresh = true}) async {
+    final gate = refreshGate;
+    var mode = gate == null ? _Gate.refresh : _Gate.ask;
+    String? decidedFor;
+    for (;;) {
+      final result = await _exclusive(
+        () => _credentials(allowRefresh, mode, decidedFor),
+      );
+      if (result case final Map<String, dynamic> account) return account;
+      // Asked first, or the active account changed while the gate decided
+      // for another one: decide for this one.
+      final subject = result as String;
+      try {
+        mode = await gate!(subject) == 'updated' ? _Gate.none : _Gate.refresh;
+      } catch (_) {
+        throw const AgentFailure('chatgpt_refresh_failed');
+      }
+      decidedFor = subject;
+    }
+  }
+
+  /// The active account, refreshed when due; with [_Gate.ask] a due refresh
+  /// returns the account's subject instead, for [refreshGate], as it does
+  /// when a decision was made for another account than [decidedFor].
+  Future<Object> _credentials(
+    bool allowRefresh,
+    _Gate gate, [
+    String? decidedFor,
+  ]) async {
     final data = await read();
     final accounts = data['accounts'] as List;
     final index = accounts.indexWhere((a) => a['client_id'] == data['active']);
@@ -355,6 +391,18 @@ class ChatGptAccounts {
       }
       if (account['refresh_token'] is! String) {
         throw const AgentFailure('chatgpt_sign_in_required');
+      }
+      if (gate == _Gate.ask && account['subject'] is String) {
+        return account['subject'] as String;
+      }
+      if (decidedFor != null &&
+          account['subject'] != decidedFor &&
+          account['subject'] is String) {
+        return account['subject'] as String;
+      }
+      // Another device refreshed, yet what arrived is due too.
+      if (gate == _Gate.none) {
+        throw const AgentFailure('chatgpt_refresh_failed');
       }
       try {
         final tokens = await request(
@@ -376,6 +424,7 @@ class ChatGptAccounts {
         account = _tokens(tokens, account);
         accounts[index] = account;
         await _save(data);
+        if (decidedFor != null) afterRefresh?.call();
       } on AgentFailure catch (failure) {
         if (const [
           'invalid_grant',
@@ -397,7 +446,65 @@ class ChatGptAccounts {
       throw const AgentFailure('chatgpt_plan_disabled');
     }
     return account;
-  });
+  }
+
+  /// 17 §2: accounts holding tokens, as this device keeps them.
+  Future<List<Map<String, dynamic>>> syncRecords() async {
+    final data = await read();
+    return [
+      for (final a in data['accounts'] as List)
+        if (a['access_token'] is String && a['subject'] is String)
+          Map<String, dynamic>.from(a as Map),
+    ];
+  }
+
+  /// 17 §3.1: accounts from the Space, matched by subject, so another
+  /// device's sign-in replaces this one's; [remove] drops the tokens of
+  /// subjects signed out elsewhere (that device revoked them).
+  Future<void> applySynced(
+    List<Map<String, dynamic>> upsert,
+    List<String> remove,
+  ) async {
+    await _exclusive(() async {
+      final data = await read();
+      final accounts = [
+        for (final a in data['accounts'] as List)
+          Map<String, dynamic>.from(a as Map),
+      ];
+      for (final record in upsert) {
+        final index = accounts.indexWhere(
+          (a) => a['subject'] == record['subject'],
+        );
+        final old = index < 0 ? const <String, dynamic>{} : accounts[index];
+        final next = {
+          ...old,
+          ...record,
+          // Absent stays absent: what is read back is what arrived (17 §3.1).
+          'email': record['email'],
+          'model': old['model'],
+        }..removeWhere((_, v) => v == null);
+        for (final key in ['refresh_token', 'id_token']) {
+          if (!record.containsKey(key)) next.remove(key);
+        }
+        if (index < 0) {
+          accounts.add(next);
+        } else {
+          if (data['active'] == old['client_id']) {
+            data['active'] = record['client_id'];
+          }
+          accounts[index] = next;
+        }
+      }
+      for (final subject in remove) {
+        for (final a in accounts) {
+          if (a['subject'] == subject) _clearTokens(a);
+        }
+      }
+      data['accounts'] = accounts;
+      await _save(data);
+    });
+    changes.add(null);
+  }
 
   Future<List<Map<String, String>>> models() async {
     final account = await credentials();
@@ -616,3 +723,5 @@ String validateChatGptCallback(Uri uri, String state, String? clientId) {
   }
   return issued;
 }
+
+enum _Gate { ask, refresh, none }

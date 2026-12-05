@@ -104,6 +104,32 @@ void main() {
     expect(visionSupportByName('my-local-model'), VisionSupport.unknown);
   });
 
+  test('on-device models read pictures only on their own phone', () async {
+    ModelConfiguration local(String id) => ModelConfiguration(
+      endpoint: localModelEndpoint,
+      model: id,
+      key: '',
+      protocol: ModelProtocol.local,
+    );
+    for (final android in [false, true]) {
+      expect(
+        await visionSupportFor(local(iosLocalLlmId), android: android),
+        VisionSupport.supported,
+      );
+    }
+    for (final id in androidLocalLlmIds) {
+      expect(
+        await visionSupportFor(local(id), android: false),
+        VisionSupport.unsupported,
+        reason: 'iOS cannot run $id',
+      );
+      expect(
+        await visionSupportFor(local(id), android: true),
+        VisionSupport.supported,
+      );
+    }
+  });
+
   test('a listing overrides the name and survives a restart', () async {
     final config = ModelConfiguration(
       endpoint: 'https://model.example/v1/',

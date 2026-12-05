@@ -44,6 +44,9 @@ LocalModelManager installedManager(
 
 class FakeLlm implements LocalLlmEngine {
   final loads = <(String, int)>[];
+
+  /// The Android-only picture cap of each load, in order.
+  final loadOptions = <int?>[];
   final generations =
       <({List<Map<String, Object>> messages, int maxTokens, bool thinking})>[];
   int cancels = 0, unloads = 0, cancelledStreams = 0;
@@ -59,8 +62,10 @@ class FakeLlm implements LocalLlmEngine {
   Future<void> load({
     required String directory,
     required int contextTokens,
+    int? imageMaxTokens,
   }) async {
     loads.add((directory, contextTokens));
+    loadOptions.add(imageMaxTokens);
     log.add('load');
     await loadGate?.future;
     if (loadError != null) throw loadError!;

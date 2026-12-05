@@ -6,6 +6,7 @@ import '../agent_core/model_client.dart'
 import '../agent_core/model_presets.dart';
 import '../agent_core/model_probe.dart';
 import '../agent_core/model_settings.dart';
+import '../agent_core/subscription_accounts.dart';
 import '../agent_core/provider_credentials.dart';
 import '../agent_core/vision_support.dart';
 
@@ -27,8 +28,13 @@ class ModelSettingsView {
     this.followLabel,
     this.securityText,
     this.localModel,
+    this.credentialId,
   });
   final String? providerId;
+
+  /// The saved credential the selection uses, if any: two records may share
+  /// an address (a pasted key beside an account sign-in).
+  final String? credentialId;
   final String endpoint, model;
   final ModelProtocol protocol;
   final List<ModelPreset> providers;
@@ -57,8 +63,12 @@ class SavedProvider {
     required this.label,
     this.presetId,
     this.protocol = ModelProtocol.chatCompletions,
+    this.account = false,
   });
   final String id, endpoint, label;
+
+  /// An account sign-in: its token comes from signing in, never typed.
+  final bool account;
 
   /// The preset this endpoint belongs to, if any: its name can be shown in the
   /// reader's language, unlike [label].
@@ -67,6 +77,12 @@ class SavedProvider {
   /// The API the endpoint was saved with. Records without one read as the
   /// preset's protocol, or Chat Completions.
   final ModelProtocol protocol;
+
+  /// The preset this record belongs to: by [presetId], else (a pasted key
+  /// only) by its address.
+  ModelPreset? get preset =>
+      ModelPreset.byId(presetId ?? '') ??
+      (account ? null : ModelPreset.forEndpoint(endpoint));
 
   /// [label], or the preset's name in [language] when there is a preset.
   String labelFor(String language) =>
@@ -79,7 +95,11 @@ class SavedProvider {
 const _migratedRoles = {'对话', '端到端语音', '语音识别', '语音合成', '前脑'};
 
 SavedProvider _savedProvider(ProviderCredential entry) {
-  final preset = ModelPreset.forEndpoint(entry.endpoint);
+  // An account sign-in is named by its own kind, never by the key preset at
+  // its address.
+  final preset = entry.auth.isAccount
+      ? ModelPreset.forAccount(entry.auth)
+      : ModelPreset.forEndpoint(entry.endpoint);
   final at = entry.label.lastIndexOf(' · ');
   final migrated =
       at >= 0 && _migratedRoles.contains(entry.label.substring(at + 3).trim());
@@ -91,6 +111,7 @@ SavedProvider _savedProvider(ProviderCredential entry) {
     presetId: preset?.id,
     protocol:
         entry.protocol ?? preset?.protocol ?? ModelProtocol.chatCompletions,
+    account: entry.auth.isAccount,
   );
 }
 
@@ -185,11 +206,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
         'endpoint': fallback.endpoint,
         'credentialId': fallback.id,
         'protocol': fallback.protocol.name,
-        'model':
-            ModelPreset.forEndpoint(
-              fallback.endpoint,
-            )?.recommendedModels.firstOrNull ??
-            '',
+        'model': fallback.preset?.recommendedModels.firstOrNull ?? '',
       };
       address = fallback.endpoint;
       selected = fallback;
@@ -208,13 +225,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
                   nameEn: p.labelFor('en'),
                   endpoint: p.endpoint,
                   protocol: p.protocol,
-                  recommendedModels:
-                      ModelPreset.forEndpoint(p.endpoint)?.recommendedModels ??
-                      const [],
+                  recommendedModels: p.preset?.recommendedModels ?? const [],
                   keyUrl: '',
-                  sessionHeader: ModelPreset.forEndpoint(
-                    p.endpoint,
-                  )?.sessionHeader,
+                  sessionHeader: p.preset?.sessionHeader,
                 ),
             ],
       customEndpoint: credentialsOnly,
@@ -230,6 +243,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       following: support && _draft == null,
       allowKeyEntry: credentialsOnly,
       localModel: support ? null : localModel,
+      credentialId: _draft?['credentialId'] as String?,
     );
   }
 
@@ -237,8 +251,12 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
     if (providerId != null && ModelPreset.byId(providerId) == null) {
       return providerId;
     }
+    // The credential manager adds and tests pasted keys: the selection's
+    // credential at the same address may be an account sign-in.
     final draft = _draft;
-    if (draft == null || draft['endpoint'] != endpoint) return null;
+    if (credentialsOnly || draft == null || draft['endpoint'] != endpoint) {
+      return null;
+    }
     return draft['credentialId'] as String?;
   }
 
@@ -288,28 +306,38 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
     return settings.useLocal(modelId);
   }
 
-  Future<String> _key(ModelSettingsInput input) async => input.newKey.isNotEmpty
-      ? input.newKey
-      : (await settings.credentials.resolve(
-              input.endpoint,
-              credentialId: _credentialId(input.endpoint, input.providerId),
-            ))?.key ??
-            '';
+  /// The key to try for [input] and how it is sent: a newly typed key is a
+  /// pasted key, a saved one goes as its credential says.
+  Future<(String, CredentialAuth)> _secret(ModelSettingsInput input) async {
+    if (input.newKey.isNotEmpty) return (input.newKey, CredentialAuth.bearer);
+    final saved = await settings.credentials.resolve(
+      input.endpoint,
+      credentialId: _credentialId(input.endpoint, input.providerId),
+    );
+    if (saved == null) return ('', CredentialAuth.bearer);
+    // A Kimi sign-in's token is renewed first, as a conversation would.
+    return (await SubscriptionAccounts(settings).freshKey(saved), saved.auth);
+  }
 
   @override
-  Future<List<String>> listModels(ModelSettingsInput input) async =>
-      await discovery.listModels(
-        endpoint: input.endpoint,
-        key: await _key(input),
-        kind: _kind(input),
-      );
+  Future<List<String>> listModels(ModelSettingsInput input) async {
+    final (key, auth) = await _secret(input);
+    return await discovery.listModels(
+      endpoint: input.endpoint,
+      key: key,
+      kind: _kind(input),
+      auth: auth,
+    );
+  }
 
   @override
   Future<ModelListResult> listModelsDetailed(ModelSettingsInput input) async {
+    final (key, auth) = await _secret(input);
     final result = await discovery.listModelsDetailed(
       endpoint: input.endpoint,
-      key: await _key(input),
+      key: key,
       kind: _kind(input),
+      auth: auth,
     );
     // The chat composer asks before it offers photos; remember the answer.
     if (result is ModelListOk) {
@@ -328,11 +356,13 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
   Future<ProbeResult> probe(ModelSettingsInput input) async {
     final ModelConfiguration config;
     try {
+      final (key, auth) = await _secret(input);
       config = ModelConfiguration(
         endpoint: input.endpoint.trim(),
         model: input.model.trim(),
-        key: await _key(input),
+        key: key,
         protocol: input.protocol,
+        auth: auth,
       );
     } on AgentFailure catch (failure) {
       return ProbeFailed(failure);

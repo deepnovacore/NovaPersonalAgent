@@ -3,9 +3,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../agent/local_agent.dart';
+import '../local_models/local_model_catalog.dart' show offeredLocalLlmId;
 import 'model_client.dart';
 import 'chatgpt_accounts.dart';
 import 'provider_credentials.dart';
+import 'subscription_accounts.dart';
 
 enum ModelPurpose { conversationText, support }
 
@@ -102,8 +104,9 @@ class ModelSettings {
       return ModelConfiguration(
         endpoint: draft['endpoint'] as String,
         model: draft['model'] as String,
-        key: credential.key,
+        key: await _freshKey(credential),
         protocol: protocol,
+        auth: credential.auth,
       );
     } on AgentFailure {
       rethrow;
@@ -190,18 +193,20 @@ class ModelSettings {
     _changed();
   });
 
-  /// Drops the stored API record when it still uses [endpoint]'s key (read
-  /// and dropped in one queued step, so a newer selection is never lost). An
-  /// active ChatGPT account stays in use; without one the conversation goes
-  /// back to the trial model, as [clearConversationSelection] does.
-  Future<void> clearApiRecordFor(String endpoint) =>
+  /// Drops the stored API record when it still uses [endpoint]'s key, or
+  /// with [credentialId] that very credential (read and dropped in one queued
+  /// step, so a newer selection is never lost). An active ChatGPT account
+  /// stays in use; without one the conversation goes back to the trial model,
+  /// as [clearConversationSelection] does.
+  Future<void> clearApiRecordFor(String endpoint, {String? credentialId}) =>
       _serializeProjection(() async {
         final record = await _readRecord();
         final address = record?['endpoint'];
         if (address is! String ||
             record!['protocol'] == ModelProtocol.local.name ||
             ProviderCredentials.scopeForEndpoint(address) !=
-                ProviderCredentials.scopeForEndpoint(endpoint)) {
+                ProviderCredentials.scopeForEndpoint(endpoint) ||
+            (credentialId != null && record['credentialId'] != credentialId)) {
           return;
         }
         if (!headless && await chatGpt.active() == null) {
@@ -265,7 +270,7 @@ class ModelSettings {
         await validateSelection();
         return config;
       }
-      final config = await readApiKey();
+      final config = await readApiKey(allowRefresh: allowRefresh);
       // An account that became active while the API record was read (Undo
       // restores the account before the record), or any selection write
       // meanwhile (an Undo rolled back, even to nothing), means the answer
@@ -428,7 +433,8 @@ class ModelSettings {
     } catch (e) {
       // The projection is a cache; the next foreground read() refreshes it.
       if (e is AgentFailure &&
-          e.code == 'chatgpt_foreground_refresh_required') {
+          (e.code == 'chatgpt_foreground_refresh_required' ||
+              e.code == 'kimi_code_foreground_refresh_required')) {
         return;
       }
       // Only what this Undo wrote: a model picked since stays.
@@ -442,14 +448,25 @@ class ModelSettings {
     }
   }
 
-  Future<ModelConfiguration?> readApiKey() async {
+  /// A signed-in account's token, renewed when it is about to expire; a
+  /// pasted key as is.
+  /// Without [allowRefresh] (Undo) an expired Kimi token is reported, never
+  /// renewed over the network.
+  Future<String> _freshKey(
+    ProviderCredential credential, {
+    bool allowRefresh = true,
+  }) => SubscriptionAccounts(
+    this,
+  ).freshKey(credential, canWrite: allowRefresh && !headless);
+
+  Future<ModelConfiguration?> readApiKey({bool allowRefresh = true}) async {
     try {
       final value = await _readRecord();
       if (value == null) return null;
       if (value['protocol'] == ModelProtocol.local.name) {
         return ModelConfiguration(
           endpoint: localModelEndpoint,
-          model: value['model'] as String,
+          model: offeredLocalLlmId(value['model'] as String),
           key: '',
           protocol: ModelProtocol.local,
         );
@@ -465,10 +482,11 @@ class ModelSettings {
       return ModelConfiguration(
         endpoint: endpoint,
         model: value['model'] as String,
-        key: credential.key,
+        key: await _freshKey(credential, allowRefresh: allowRefresh),
         protocol: ModelProtocol.values.byName(
           value['protocol'] as String? ?? 'chatCompletions',
         ),
+        auth: credential.auth,
       );
     } on AgentFailure {
       rethrow;
@@ -477,22 +495,26 @@ class ModelSettings {
     }
   }
 
-  Future<void> _projectApiKey(ModelConfiguration config) =>
-      _serializeProjection(() async {
-        final projection = jsonEncode(config.toJson());
-        if (_projection == projection || await chatGpt.active() != null) return;
-        if (jsonEncode((await readApiKey())?.toJson()) != projection) return;
-        // Native tasks cannot use the on-device model; they see no model.
-        if (config.isLocal) {
-          await native.call('clearModelSettings', _nativeScope);
-        } else {
-          await native.call('saveModelSettings', {
-            ...config.toJson(),
-            ..._nativeScope,
-          });
-        }
-        _projection = projection;
+  /// Without [allowRefresh] (Undo) the check read never renews a token.
+  Future<void> _projectApiKey(
+    ModelConfiguration config, {
+    bool allowRefresh = true,
+  }) => _serializeProjection(() async {
+    final projection = jsonEncode(config.toJson());
+    if (_projection == projection || await chatGpt.active() != null) return;
+    final current = await readApiKey(allowRefresh: allowRefresh);
+    if (jsonEncode(current?.toJson()) != projection) return;
+    // Native tasks cannot use the on-device model; they see no model.
+    if (config.isLocal) {
+      await native.call('clearModelSettings', _nativeScope);
+    } else {
+      await native.call('saveModelSettings', {
+        ...config.toJson(),
+        ..._nativeScope,
       });
+    }
+    _projection = projection;
+  });
 
   /// Credential edits do not change the selected conversation or OAuth mode.
   Future<void> refreshApiKeyProjection([String? changedCredentialId]) async {
@@ -513,7 +535,7 @@ class ModelSettings {
       if (config == null) {
         await native.call('clearModelSettings', _nativeScope);
       } else if (config.protocol != ModelProtocol.chatgptResponses) {
-        await _projectApiKey(config);
+        await _projectApiKey(config, allowRefresh: allowRefresh);
       }
     } on AgentFailure {
       await native.call('clearModelSettings', _nativeScope);
@@ -521,12 +543,17 @@ class ModelSettings {
     }
   }
 
+  /// Selects [model] at [endpoint] for conversations. A non-empty [key] is
+  /// stored as a credential of kind [auth] (a pasted key unless an account
+  /// sign-in says otherwise); an empty one reuses [credentialId], or else the
+  /// credential of kind [auth] for [endpoint].
   Future<void> save({
     required String endpoint,
     required String model,
     required String key,
     String? credentialId,
     ModelProtocol protocol = ModelProtocol.chatCompletions,
+    CredentialAuth auth = CredentialAuth.bearer,
   }) async {
     if (protocol == ModelProtocol.local) {
       throw const AgentFailure('invalid_model_settings');
@@ -538,16 +565,33 @@ class ModelSettings {
         old['protocol'] != ModelProtocol.local.name &&
         ProviderCredentials.scopeForEndpoint(old['endpoint'] as String) ==
             ProviderCredentials.scopeForEndpoint(address);
-    final credential = await credentials.resolve(
-      address,
-      credentialId:
-          credentialId ?? (sameScope ? (old['credentialId'] as String?) : null),
-    );
+    // A credential of another kind is never written over: a key typed where
+    // an account is signed in is a key of its own, and the account's model
+    // picker never lands on a pasted key.
+    ProviderCredential? credential;
+    if (credentialId != null) {
+      credential = await credentials.resolve(
+        address,
+        credentialId: credentialId,
+      );
+      if (key.isNotEmpty && credential?.auth != auth) credential = null;
+    } else if (sameScope) {
+      final previous = await credentials.resolve(
+        address,
+        credentialId: old['credentialId'] as String?,
+      );
+      if (previous?.auth == auth) credential = previous;
+    }
+    if (credential == null && (credentialId == null || key.isNotEmpty)) {
+      credential = await credentials.resolve(address, auth: auth);
+    }
+    final kind = key.isEmpty ? credential?.auth ?? auth : auth;
     final value = ModelConfiguration(
       endpoint: address,
       protocol: protocol,
       model: model.trim(),
       key: key.isEmpty ? credential?.key ?? '' : key,
+      auth: kind,
     );
     try {
       // The credential also records the protocol, so the provider list can
@@ -559,6 +603,7 @@ class ModelSettings {
               endpoint: address,
               key: key,
               protocol: protocol,
+              auth: kind,
             );
       // Dart is authoritative; a failed projection is visible and can be retried.
       // Queued with Undo, so neither overwrites the other halfway.

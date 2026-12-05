@@ -285,6 +285,35 @@ void main() {
       });
     });
 
+    test('an English chat: English names, None and empty words', () {
+      final said = [
+        _message(
+          'e1',
+          'self',
+          'I am refactoring the payment service backend this week',
+        ),
+      ];
+      expect(_parse('None', messages: said), {
+        'work': [],
+        'interests': [],
+        'keywords': [],
+      });
+      expect(_parse('Output: none.', messages: said), {
+        'work': [],
+        'interests': [],
+        'keywords': [],
+      });
+      expect(
+        _labels(
+          _parse(
+            'Work｜1\nrefactoring the payment service backend｜1',
+            messages: said,
+          ),
+        ),
+        ['refactoring the payment service backend'],
+      );
+    });
+
     test('every empty name is dropped while the answer still parses', () {
       for (final name in [
         '我', '他人', '助手', '无', '名称', '编号', '测试', '输出', '工作', //

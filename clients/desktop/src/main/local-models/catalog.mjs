@@ -25,6 +25,34 @@ function validRequirement(value) {
     && value.minRamGB > 0 && value.recommendedRamGB >= value.minRamGB
 }
 
+function validateFile(id, file, names) {
+  if (!FILE_NAME.test(file?.name ?? '') || names.has(file.name)) fail(`${id} file name`)
+  names.add(file.name)
+  if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0 || !SHA256.test(file.sha256 ?? '')) fail(`${id} ${file.name} digest`)
+  if (!Array.isArray(file.sources) || file.sources.length === 0 || !file.sources.every(validSource)) fail(`${id} ${file.name} sources`)
+  if (file.role === 'archive') {
+    if (!file.name.endsWith('.tar.bz2') || !Array.isArray(file.extract) || !file.extract.every(entry => EXTRACT_ENTRY.test(entry))) fail(`${id} ${file.name} extract`)
+  } else if (file.extract !== undefined) fail(`${id} ${file.name} extract`)
+}
+
+/**
+ * The Android app's additions to an llama.cpp entry; the desktop never reads them. `requirements.android` is the
+ * phone memory gate and `android.imageMaxTokens` caps the tokens one picture is encoded into. Android downloads the
+ * entry's own `files`.
+ */
+function validateAndroid(model) {
+  if (model.stage !== 'llm' || model.engine !== 'llama.cpp') fail(`${model.id} android`)
+  if (!validRequirement(model.requirements.android)) fail(`${model.id} requirements`)
+  const android = model.android
+  if (android === undefined) return
+  if (!android || typeof android !== 'object' || Array.isArray(android)) fail(`${model.id} android`)
+  if (Object.keys(android).some(key => key !== 'imageMaxTokens')) fail(`${model.id} android`)
+  if (android.imageMaxTokens !== undefined
+    && (!Number.isInteger(android.imageMaxTokens) || android.imageMaxTokens < 64 || android.imageMaxTokens > 4096)) {
+    fail(`${model.id} android imageMaxTokens`)
+  }
+}
+
 /** Rejects anything the download manager or the sidecars could not safely act on. */
 export function validateCatalog(document) {
   if (document?.schema !== 'nova.local-models' || document.version !== 1 || !Array.isArray(document.models)) fail('schema')
@@ -41,16 +69,9 @@ export function validateCatalog(document) {
     }
     if (!Array.isArray(model.files) || model.files.length === 0) fail(`${model.id} files`)
     const names = new Set()
-    for (const file of model.files) {
-      if (!FILE_NAME.test(file?.name ?? '') || names.has(file.name)) fail(`${model.id} file name`)
-      names.add(file.name)
-      if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0 || !SHA256.test(file.sha256 ?? '')) fail(`${model.id} ${file.name} digest`)
-      if (!Array.isArray(file.sources) || file.sources.length === 0 || !file.sources.every(validSource)) fail(`${model.id} ${file.name} sources`)
-      if (file.role === 'archive') {
-        if (!file.name.endsWith('.tar.bz2') || !Array.isArray(file.extract) || !file.extract.every(entry => EXTRACT_ENTRY.test(entry))) fail(`${model.id} ${file.name} extract`)
-      } else if (file.extract !== undefined) fail(`${model.id} ${file.name} extract`)
-    }
+    for (const file of model.files) validateFile(model.id, file, names)
     if (model.stage === 'llm' && !model.files.some(file => file.role === 'model')) fail(`${model.id} model file`)
+    if (model.requirements.android !== undefined || model.android !== undefined) validateAndroid(model)
   }
   return document
 }

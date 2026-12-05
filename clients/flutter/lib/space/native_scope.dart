@@ -22,6 +22,9 @@ class SpaceNativeScope {
     }
   }
 
+  /// Completes once every scope change asked for so far has been applied.
+  static Future<void> settled() => _tail ?? Future.value();
+
   static Future<void> activate(SpaceRecord? space) {
     final previous = _tail;
     final next = previous == null

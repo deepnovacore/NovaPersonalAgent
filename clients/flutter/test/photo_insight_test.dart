@@ -492,7 +492,7 @@ void main() {
           place: '千岛湖',
         ),
       });
-      final source = PhotoEvidenceSource(() => index, now: () => _now);
+      final source = PhotoEvidenceSource(() => index);
       expect(source.ready, isTrue);
       final rows = await source.read(DateTime(2026, 9, 1), _now);
       expect(rows, hasLength(2));
@@ -502,21 +502,12 @@ void main() {
       expect(day['text'], '2026-11-20 · 西湖 · 2 张 · 湖、日落、猫 · 有人物 1 张 · 有宠物 1 张');
       for (final row in rows) {
         expect(row.keys.toSet().difference(photoRecordFields), isEmpty);
-        final card = row['card'];
-        if (card != null) {
-          expect(
-            (card as Map).keys.toSet().difference(photoCardFields),
-            isEmpty,
-          );
-        }
+        expect(row['card'], isNull);
         final text = jsonEncode(row);
         expect(_coordinate.hasMatch(text), isFalse);
         expect(text, isNot(contains('"a"')));
         expect(text, isNot(contains('structure')));
       }
-      // Only the last two weeks carry a card.
-      expect(rows.first['card'], isNull);
-      expect(day['card'], isNotNull);
       expect(
         source.byIds(['local:photos:day:2026-11-20']).single['text'],
         day['text'],
@@ -524,12 +515,12 @@ void main() {
     });
 
     test('not ready and empty before the index opens', () async {
-      final source = PhotoEvidenceSource(() => null, now: () => _now);
+      final source = PhotoEvidenceSource(() => null);
       expect(source.ready, isFalse);
       expect(await source.read(DateTime(2026, 9), _now), isEmpty);
     });
 
-    test('day cards pass host validation as an event on that day', () async {
+    test('days write no timeline cards', () async {
       final index = await indexed({
         'a': PhotoRecord(
           at: DateTime(2026, 11, 20, 15),
@@ -537,13 +528,34 @@ void main() {
           place: '西湖',
         ),
       });
-      final source = PhotoEvidenceSource(() => index, now: () => _now);
+      final source = PhotoEvidenceSource(() => index);
       final rows = await source.read(DateTime(2026, 11), _now);
-      final cards = hostTimelineCards(rows, now: _now);
-      expect(cards, hasLength(1));
-      expect(cards.single['time']['anchor_date'], '2026-11-20');
-      expect(cards.single['time']['kind'], 'event');
-      expect(cards.single['evidence_ids'], ['local:photos:day:2026-11-20']);
+      expect(rows, hasLength(1));
+      expect(hostTimelineCards(rows, now: _now), isEmpty);
+    });
+
+    test('a timeline card resting on photos alone stays off the timeline', () {
+      Map entry(List ids, {String kind = 'timeline'}) => {
+        'kind': kind,
+        'evidence_ids': ids,
+      };
+      expect(
+        photoOnlyTimelineEntry(entry(['local:photos:day:2026-11-20'])),
+        isTrue,
+      );
+      expect(
+        photoOnlyTimelineEntry(
+          entry(['local:photos:day:2026-11-20', 'local:calendar:e1']),
+        ),
+        isFalse,
+      );
+      expect(
+        photoOnlyTimelineEntry(
+          entry(['local:photos:day:2026-11-20'], kind: 'profile'),
+        ),
+        isFalse,
+      );
+      expect(photoOnlyTimelineEntry(entry([])), isFalse);
     });
   });
 

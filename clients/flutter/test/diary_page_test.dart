@@ -46,8 +46,9 @@ void main() {
     expect(opacity('$id:0'), lessThan(1));
     expect(writing, findsOneWidget);
     expect(find.text('还在写这一天…'), findsOneWidget);
-    // The unfinished entry cannot be deleted; the saved one can.
-    expect(find.byTooltip('删除日记'), findsOneWidget);
+    // The unfinished entry cannot be deleted; the saved one can, from its
+    // menu.
+    expect(find.byTooltip('更多'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 400));
 
     show('上午整理了 board。\n\n下午去看了电源。');
@@ -64,6 +65,15 @@ void main() {
     expect(writing, findsNothing);
     expect(opacity('$id:0'), 1);
     expect(opacity('$id:1'), 1);
-    expect(find.byTooltip('删除日记'), findsNWidgets(2));
+    // The newest finished day stays open; the older one folds to a line
+    // and opens again on a tap.
+    expect(find.byTooltip('更多'), findsOneWidget);
+    expect(find.byKey(ValueKey('appear:${old.id}:0')), findsNothing);
+    await tester.tap(find.text('旧的一篇。'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('更多'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('更多').last);
+    await tester.pumpAndSettle();
+    expect(find.text('删除日记'), findsOneWidget);
   });
 }

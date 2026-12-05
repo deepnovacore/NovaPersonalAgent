@@ -54,6 +54,42 @@ void main() {
     expect(usage.promptTokens, 100);
     expect(usage.completionTokens, 20);
   });
+  test('cached prompt tokens are read when reported, never required', () {
+    int? cached(Map<String, dynamic> usage, {String model = 'qwen3-vl-plus'}) {
+      final parser = ChatCompletionUsage(model);
+      parser.add(chunk(model: model, reason: 'stop'));
+      parser.add(chunk(model: model, usage: {...valid, ...usage}));
+      return parser.finish()!.cachedPromptTokens;
+    }
+
+    expect(
+      cached({
+        'prompt_tokens_details': {'cached_tokens': 64},
+      }),
+      64,
+    );
+    expect(cached({'prompt_cache_hit_tokens': 80}), 80);
+    expect(
+      cached({
+        'prompt_tokens_details': <String, dynamic>{},
+        'prompt_cache_hit_tokens': 80,
+      }),
+      80,
+    );
+    expect(cached({}), isNull);
+    expect(
+      cached({
+        'prompt_tokens_details': {'cached_tokens': 101},
+      }),
+      isNull,
+    );
+    expect(
+      cached({
+        'prompt_tokens_details': {'cached_tokens': '64'},
+      }),
+      isNull,
+    );
+  });
   test('terminal-choice usage stays strict outside official DeepSeek', () {
     for (final model in ['deepseek-flash', 'qwen3-vl-plus']) {
       final parser = ChatCompletionUsage(model);

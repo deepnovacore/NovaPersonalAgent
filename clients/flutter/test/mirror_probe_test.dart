@@ -89,6 +89,25 @@ void main() {
     },
   );
 
+  test(
+    'outside Chinese, a voice pack without Hugging Face starts at GitHub',
+    () async {
+      final sources = [
+        'https://modelscope.cn/models/kokoro.tar.bz2',
+        'https://github.com/k2-fsa/kokoro.tar.bz2',
+      ];
+      final prober = MirrorLatencyProber(
+        probe: (uri, {required timeout}) async => null,
+      );
+
+      expect(await prober.orderSources(sources, 'en'), [
+        'https://github.com/k2-fsa/kokoro.tar.bz2',
+        'https://modelscope.cn/models/kokoro.tar.bz2',
+      ]);
+      expect(await prober.orderSources(sources, 'zh-CN'), sources);
+    },
+  );
+
   test('falls back to locale order when all probes fail', () async {
     final sources = [
       'https://huggingface.co/models/a.gguf',

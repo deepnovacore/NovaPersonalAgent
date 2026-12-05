@@ -4,7 +4,7 @@ Nova v1.0.0 delivers dual-brain realtime voice and text interaction, a React-bas
 
 The next directions after v1.0.0 are:
 
-- **Native duplex voice models.** Evaluate end-to-end full-duplex speech models (such as MiniCPM-o and PersonaPlex) behind explicit capability contracts.
+- **Native duplex voice models.** Evaluate end-to-end full-duplex speech models (such as PersonaPlex) behind explicit capability contracts.
 - **Broader connectors and personal sources.** Extend beyond the current Google (Gmail/Calendar), macOS Calendar/Apple Mail, and Feishu sources to additional read-only personal accounts and services.
 - **Richer mobile and cross-device experience.** Expand real-device push notification coverage, standalone mobile memory/workspace capabilities, and low-latency encrypted relay optimizations.
 - **Customizable skins and desktop HUD.** Mature the experimental orb-skin and transparent desktop visor specifications into stable, contributor-friendly extension formats.

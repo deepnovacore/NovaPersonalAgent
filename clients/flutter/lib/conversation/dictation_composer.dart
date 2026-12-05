@@ -91,7 +91,7 @@ class DictationMode extends ChangeNotifier {
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
-/// Leading composer key: microphone while typing, keyboard on the pad, and
+/// Trailing composer key: microphone while typing, keyboard on the pad, and
 /// cancel while a recording nobody is holding runs or is being recognized.
 class DictationToggle extends StatelessWidget {
   const DictationToggle({
@@ -123,7 +123,7 @@ class DictationToggle extends StatelessWidget {
         ? (LucideIcons.x, _t(language, '取消', 'Cancel'))
         : mode.pad
         ? (LucideIcons.keyboard, _t(language, '键盘输入', 'Keyboard'))
-        : (LucideIcons.mic, _t(language, '语音输入', 'Voice input'));
+        : (null, _t(language, '语音输入', 'Voice input'));
     return DictationCollapse(
       collapsed: mode.holding,
       child: IconButton(
@@ -146,7 +146,14 @@ class DictationToggle extends StatelessWidget {
                 mode.open();
                 onChoose?.call(true);
               },
-        icon: Icon(icon, size: 22, color: Nova.secondary),
+        icon: icon == null
+            ? Icon(
+                LucideIcons.audioLines,
+                key: const ValueKey('composer.voiceWaves'),
+                size: 22,
+                color: Nova.secondary,
+              )
+            : Icon(icon, size: 22, color: Nova.secondary),
       ),
     );
   }

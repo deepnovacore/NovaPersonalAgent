@@ -16,8 +16,27 @@ const _profileTextMax = 3000;
 /// What one remark is written from: who says it and the neutral profile.
 typedef ProfileRemarkInput = ({String name, String style, String profile});
 
+/// The input for [persona]: its style only when the impression scope is on
+/// and the strength is not off.
+ProfileRemarkInput profileRemarkInputFor(Persona persona, String profile) => (
+  name: persona.name,
+  style: persona.styles(PersonaScope.impression) ? persona.style : '',
+  profile: profile,
+);
+
+/// The cache key; the strength is part of it, so a remark written at one
+/// strength is not shown after switching to another.
 String profileRemarkKey(ProfileRemarkInput input) => sha256
-    .convert(utf8.encode(jsonEncode([input.name, input.style, input.profile])))
+    .convert(
+      utf8.encode(
+        jsonEncode([
+          input.name,
+          input.style,
+          input.profile,
+          PersonaStore.shared.persona.strength.name,
+        ]),
+      ),
+    )
     .toString();
 
 /// The profile as the plain text a remark may draw on, capped like the
@@ -32,8 +51,11 @@ String profileRemarkText(Iterable<String> lines) {
 
 /// Mirrors the runtime's profile remark prompt.
 @visibleForTesting
-List<Map<String, dynamic>> profileRemarkMessages(ProfileRemarkInput input) {
-  final style = personaStyleContext(input.style);
+List<Map<String, dynamic>> profileRemarkMessages(
+  ProfileRemarkInput input, {
+  PersonaStrength strength = PersonaStrength.standard,
+}) {
+  final style = personaStyleContext(input.style, strength: strength);
   return [
     {
       'role': 'system',
@@ -127,7 +149,13 @@ class ProfileRemark extends ChangeNotifier {
     }
     _running = key;
     try {
-      final raw = await model(profileRemarkMessages(input), _cancel.future);
+      final raw = await model(
+        profileRemarkMessages(
+          input,
+          strength: PersonaStore.shared.persona.strength,
+        ),
+        _cancel.future,
+      );
       final remark = acceptProfileRemark(raw, input.profile);
       if (_disposed) return;
       if (remark == null) {

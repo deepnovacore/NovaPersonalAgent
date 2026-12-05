@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Action, Card, Field, useCommand } from './controls';
-import { t } from '../../locale.mjs';
+import { t, message, shown } from '../../locale.mjs';
 import { briefQuietConflict } from '../../brief-quiet.mjs';
 import { refusalText } from '../../host-refusals.mjs';
 import { SystemNotificationsCard } from './system-notifications';
@@ -125,11 +125,11 @@ export function ChatGptPanel({ api }: any) { const [view, setView] = useState<an
         active.current = r.active;
         setView(r);
         setDraft({ active: r.active ?? '', useModels: r.useModels, useCodex: r.useCodex, model: r.model ?? '' });
-        setStatus(t(r.remoteRevocationConfirmed === false ? '已在本机退出，远端撤销未确认；可在 ChatGPT 设置断开授权。' : r.restartRequired ? '配置已保存，服务重启未完成，请重试。' : r.pending ? '请在浏览器中完成授权，然后刷新账号状态。' : r.accounts.some((a: any) => a.id === r.active && a.connected && a.planEnabled) ? 'ChatGPT 套餐授权已连接。' : '请登录并授权 ChatGPT 套餐使用。'));
+        setStatus(message(r.remoteRevocationConfirmed === false ? '已在本机退出，远端撤销未确认；可在 ChatGPT 设置断开授权。' : r.restartRequired ? '配置已保存，服务重启未完成，请重试。' : r.pending ? '请在浏览器中完成授权，然后刷新账号状态。' : r.accounts.some((a: any) => a.id === r.active && a.connected && a.planEnabled) ? 'ChatGPT 套餐授权已连接。' : '请登录并授权 ChatGPT 套餐使用。'));
     }
 }
 catch {
-    setStatus(t('操作未完成，请检查网络、账号授权及系统安全存储后重试。'));
+    setStatus(message('操作未完成，请检查网络、账号授权及系统安全存储后重试。'));
 } } const patch = (k: string, v: any) => setDraft((d: any) => ({ ...d, [k]: v })); return <details id="chatgpt-settings" onToggle={e => { if (e.currentTarget.open)
     void run('status'); }}><summary>{t('ChatGPT 账号（官方登录）')}</summary><p>{t('主对话可使用 ChatGPT 套餐；语音识别和合成仍使用各自的服务。')}</p><Field label="账号" value={draft.active ?? ''} options={[{ value: '', label: '添加账号' }, ...(view?.accounts ?? []).map((a: any) => ({ value: a.id, label: `${a.email} · ${a.id.slice(-8)}${a.connected ? '' : ' · ' + t('已退出')}` }))]} onChange={(active: string) => { patch('active', active); setModels([]); if (active)
-    void run('configure', { active }); }}/><Action disabled={!api} action={() => run('login', draft.active || null)}>Continue with ChatGPT</Action>{[['cancel', '取消登录'], ['status', '刷新账号状态'], ['logout', '退出当前账号']].map(([a, label]) => <Action key={a} disabled={!api} action={() => run(a)}>{t(label)}</Action>)}<Field label="ChatGPT 模型" value={draft.model ?? ''} options={[...models, ...(draft.model && !models.some(m => m.id === draft.model) ? [{ id: draft.model, name: draft.model }] : [])].map(m => ({ value: m.id, label: m.name }))} onChange={(v: string) => patch('model', v)}/><Action disabled={!api} action={() => run('models')}>{t('获取可用模型')}</Action><Field label="主对话与辅助推理使用 ChatGPT" type="checkbox" value={draft.useModels} onChange={(v: boolean) => patch('useModels', v)}/><Field label="Codex 执行器使用 ChatGPT" type="checkbox" value={draft.useCodex} onChange={(v: boolean) => patch('useCodex', v)}/><Action disabled={!api} action={() => run('configure', { ...(draft.active ? { active: draft.active } : {}), useModels: !!draft.useModels, useCodex: !!draft.useCodex, ...(draft.model ? { model: draft.model } : {}) })}>{t('应用并重启服务')}</Action><Action disabled={!api} action={() => run('usage')}>{t('ChatGPT 用量与授权')}</Action><p role="status">{status}</p></details>; }
+    void run('configure', { active }); }}/><Action disabled={!api} action={() => run('login', draft.active || null)}>Continue with ChatGPT</Action>{[['cancel', '取消登录'], ['status', '刷新账号状态'], ['logout', '退出当前账号']].map(([a, label]) => <Action key={a} disabled={!api} action={() => run(a)}>{t(label)}</Action>)}<Field label="ChatGPT 模型" value={draft.model ?? ''} options={[...models, ...(draft.model && !models.some(m => m.id === draft.model) ? [{ id: draft.model, name: draft.model }] : [])].map(m => ({ value: m.id, label: m.name }))} onChange={(v: string) => patch('model', v)}/><Action disabled={!api} action={() => run('models')}>{t('获取可用模型')}</Action><Field label="主对话与辅助推理使用 ChatGPT" type="checkbox" value={draft.useModels} onChange={(v: boolean) => patch('useModels', v)}/><Field label="Codex 执行器使用 ChatGPT" type="checkbox" value={draft.useCodex} onChange={(v: boolean) => patch('useCodex', v)}/><Action disabled={!api} action={() => run('configure', { ...(draft.active ? { active: draft.active } : {}), useModels: !!draft.useModels, useCodex: !!draft.useCodex, ...(draft.model ? { model: draft.model } : {}) })}>{t('应用并重启服务')}</Action><Action disabled={!api} action={() => run('usage')}>{t('ChatGPT 用量与授权')}</Action><p role="status">{shown(status)}</p></details>; }

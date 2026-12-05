@@ -32,11 +32,43 @@ function withoutPendingMemory(inputs:readonly CascadedLlmInput[]):CascadedLlmInp
   try{return (JSON.parse(input.content) as {purpose?:unknown}|null)?.purpose!=='possible_memory'}catch{return true}
  })
 }
+const delegateArguments=z.object({goal:z.string().trim().min(1).max(4000),acceptance:z.array(z.string().trim().min(1).max(500)).max(16).default([]),title:z.string().trim().min(1).max(60).optional(),device:z.string().trim().min(1).max(200).optional()}).strict()
+/** 15 §P4: hand a confirmed task to another device of the Space; it runs there with that device's assistant. */
+function delegateTool(targets:ReadonlyArray<{name:string;kind:'desktop'|'phone'}>):CascadedLlmTool{
+ return {name:'space_delegate',description:'Hand a confirmed task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (it does not wait here). Use it only for work that needs that device, such as its system permissions (the phone\'s calendar, photos, contacts), or when the user names the device. If the device is offline the task waits until it comes online (24 hours at most). Devices: '+targets.map(t=>`${t.name} (${t.kind==='phone'?'phone':'computer'})`).join(', ')+'.',
+  parameters:{type:'object',properties:{goal:{type:'string',minLength:1,maxLength:4000,description:'The complete, already confirmed task; the other device does not re-plan it.'},acceptance:{type:'array',items:{type:'string',minLength:1,maxLength:500},maxItems:16},title:{type:'string',minLength:1,maxLength:60,description:'A short name for the task card.'},device:{type:'string',enum:targets.map(t=>t.name)}},required:['goal'],additionalProperties:false}}
+}
+const SPACE_ASK_SUMMARY:Record<string,string>={shell_execute:'运行命令',file_write:'写入文件',file_edit:'修改文件',file_read:'读取项目外的文件'}
+const spaceAskSummary=(name:string)=>SPACE_ASK_SUMMARY[name]??(name.startsWith('computer_')?'操作电脑':'执行操作')
+/** One step of a delegated Build as the creator sees it live ("查看进展", 15 §P4). */
+const SPACE_STEP:Record<string,string>={file_read:'读取文件',file_list:'查看目录',file_search:'搜索文件',finish_build:'收尾'}
+const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
+ const args=(call.arguments??{}) as Record<string,unknown>
+ const what=SPACE_STEP[call.name]??spaceAskSummary(call.name)
+ const detail=typeof args.command==='string'?args.command:typeof args.path==='string'?args.path:''
+ return (detail?`${what}：${detail.replace(/\s+/gu,' ')}`:what).slice(0,200)
+}
+/**
+ * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
+ * deleting, force-pushing, privileged commands, moving or re-permissioning files, code fetched or given inline, and (decided in `ask`)
+ * file access outside the project.
+ */
+export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command))
+const SPACE_CRITICAL_COMMAND=new RegExp([
+ String.raw`(^|[\s;&|(/\\\x60])(rm|unlink|rmdir|rd|del|erase|sudo|su|doas|shred|mkfs|dd|format|remove-item|ri|clear-content|mv|move|move-item|ren|rename|chmod|chown|chflags|icacls|takeown|ln|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|invoke-expression|iex|start-process|eval|exec|source|xargs|osascript)(\s|$)`,
+ String.raw`(^|[\s;&|(/\\\x60])(python[0-9.]*|py|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh|pwsh|powershell|cmd)(\.exe)?\s+(-[A-Za-z]*[ce]\b|\/c\b|-command\b|-encodedcommand\b|-\s*$|-\s*[;&|])`,
+ String.raw`\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh|pwsh|powershell)\b`,
+ String.raw`(^|[;&|(]\s*)\.\s|\$\(|\x60`,
+ String.raw`\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b`,
+].join('|'),'iu')
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench
  const reasoningMode:'enabled'|'disabled'=options.reasoning===true?'enabled':'disabled'
- const approvalMode=():'ask'|'never'=>typeof options.approval==='function'?options.approval():options.approval
+ // 15 §P4/Q16: a Build running a task delegated from another device asks every time; its approvals go to the Space's devices.
+ const spaceApproval=()=>host.spaceBuildApproval(conversation.id)
+ const spaceProgress=()=>host.spaceBuildProgress(conversation.id)
+ const approvalMode=():'ask'|'never'=>spaceApproval()?'ask':typeof options.approval==='function'?options.approval():options.approval
  const turnToolLimit=build?128:24
  const copy=workbenchCopy(options.language)
   const roundLimitReply=()=>copy.roundLimit(build,state.calls.filter(call=>call.state==='completed').length,turnToolLimit)
@@ -113,6 +145,20 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
   state.status=state.pending_calls.some(call=>(call.result as {status?:string}|undefined)?.status==='outcome_unknown')?'outcome_unknown':'paused';state.reason='restart_requires_resume';await save()
  }
  async function ask(call:WorkbenchCall,signal:AbortSignal,preview?:Pick<WorkbenchCall,'name'|'arguments'>):Promise<boolean>{
+  const remote=spaceApproval()
+  if(remote){
+   const shown=preview?{...call,...preview}:call,args=shown.arguments as Record<string,unknown>
+   const command=typeof args.command==='string'?args.command:undefined
+   const detail=(command??(typeof args.path==='string'?args.path:JSON.stringify(args))).slice(0,2000)
+   call.approval_id=randomUUID();call.state='awaiting_approval';state.status='awaiting_approval';await save()
+   try{
+    if(signal.aborted)return false
+    // A file outside the project is critical too: an approval for the task covers the project only.
+    const outside=build&&typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)
+    const answer=remote({summary:spaceAskSummary(shown.name),detail},outside||spaceCritical(shown.name,command,args))
+    return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
+   }finally{delete call.approval_id}
+  }
   const id=randomUUID();call.approval_id=id;call.state='awaiting_approval';state.status='awaiting_approval'
   let resolve!:(value:boolean)=>void;const promise=new Promise<boolean>(done=>{resolve=done});approval={id,call:preview?{...call,...preview}:call,resolve};await save()
   const cancel=()=>resolve(false);signal.addEventListener('abort',cancel,{once:true})
@@ -191,9 +237,15 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       state.inputs.push({kind:'host_context',content:JSON.stringify({purpose:'denial_resume',declined,instruction:DENIED_RESUME_INSTRUCTION})})
      }
     state.status='running';state.reason=null;state.assistant='';delete state.model_failure;await save()
-    const fullTools=build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]
+    // 15 §P4: never offered inside a task that was itself delegated here, nor to a local model.
+    const delegateTargets=options.localModel===true||spaceApproval()||!host.spaceDelegate?[]:host.spaceDelegateTargets?.()??[]
+    const fullTools=[...(build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]),...(delegateTargets.length?[delegateTool(delegateTargets)]:[])]
     // A local model keeps only the local tool set, and no computer use, which needs a vision model.
-    const baseTools=options.localModel===true?fullTools.filter(tool=>localModelToolAllowed(tool.name)):fullTools
+    // 15 §P3: the other Space devices' published tools, run there under their own approval rules; Plan keeps the read-only ones. Not for a local model.
+    const peerAccess=options.localModel===true?undefined:host.peerTools
+    const peerEntries=(peerAccess?.list(options.language)??[]).filter(entry=>build||entry.readonly).slice(0,Math.max(0,128-fullTools.length-32))
+    const peerByName=new Map(peerEntries.map(entry=>[entry.name,entry]))
+    const baseTools=[...(options.localModel===true?fullTools.filter(tool=>localModelToolAllowed(tool.name)):fullTools),...peerEntries.map(({name,description,parameters}):CascadedLlmTool=>({name,description,parameters}))]
     const authorizedTools=[...baseTools,...(build&&options.localModel!==true?computerTools(true):[])]
     const allowed=new Set(authorizedTools.map(tool=>tool.name));if(allowed.size!==authorizedTools.length||authorizedTools.length>128)throw Error('workbench_tool_configuration')
     let toolRounds=0,finishedReply:string|undefined,denials=0,batchDenied=false,unknownCall:WorkbenchCall|undefined,leftoverCall:WorkbenchCall|undefined
@@ -223,6 +275,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       if(!wasCompleted&&toolRounds>=turnToolLimit)return
       if(call.state!=='completed'){
        toolRounds++
+       try{spaceProgress()?.(spaceStep(call))}catch{/* progress is display only */}
        if(isComputerTool(call.name)&&!computerState().enabled){call.result={code:'computer_use_disabled',message:'在 Build 会话里打开 Computer Use 后才能操作电脑'};call.state='completed'}
        else if(isComputerTool(call.name)&&!computerState().direct){call.result={code:'vision_model_required',message:COMPUTER_VISION_REQUIRED_MESSAGE};call.state='completed'}
        else if(!allowed.has(call.name)){call.result={code:'tool_not_authorized',state:'refused'};call.state='completed'}
@@ -285,6 +338,24 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          call.state='completed';call.finished_at=new Date().toISOString();await save()
         }
        }
+       else if(call.name==='space_delegate'){
+        const q=delegateArguments.safeParse(call.arguments)
+        const out=!q.success?{error:'invalid_params'}:host.spaceDelegate?.({...q.data,conversation:conversation.id})??{error:'space_unavailable'}
+        call.result='error' in out?{status:'failed',code:out.error}:{status:'completed',task:out.task,device:out.device,message:'Handed over. The task card shows its progress; the result will arrive in this conversation. Do not wait for it.'}
+        call.state='completed';call.finished_at=new Date().toISOString();await save()
+       }
+       else if(peerByName.has(call.name)){
+        call.state='running';call.started_at=new Date().toISOString();await save()
+        // A stop during the save sends nothing; one after it stops waiting, and the call may still run there.
+        if(signal.aborted){call.result={status:'cancelled_before_execution'};call.state='completed';call.finished_at=new Date().toISOString();await save();signal.throwIfAborted()}
+        const unknown={status:'outcome_unknown',code:'cancelled',message:'Stopped while the other device was running it; it may or may not have run. Check there before repeating it.'}
+        call.result=await new Promise<JsonValue>(resolve=>{
+         const abort=()=>resolve(unknown)
+         signal.addEventListener('abort',abort,{once:true})
+         peerAccess!.call(peerByName.get(call.name)!,call.arguments as JsonValue,options.language).then(resolve,()=>resolve({status:'failed',code:'failed'})).finally(()=>signal.removeEventListener('abort',abort))
+        })
+        call.state='completed';call.finished_at=new Date().toISOString();await save()
+       }
        else if(isLocalTool(call.name)){
         if(!build)throw Error('local_tools_not_authorized')
         const validation=localToolArguments[call.name].safeParse(call.arguments)
@@ -332,8 +403,14 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          call.result={published:true,id:plan.id,version:plan.version,title:plan.title};call.state='completed';call.finished_at=new Date().toISOString()
         }
         await save()
+       }else if(spaceApproval()&&!toolBridge.readonlyNames.includes(call.name)&&!await ask(call,signal)){
+        // Q16: a delegated run asks the Space before any write, not only local and computer ones.
+        if(signal.aborted){call.result={status:'denied',message:'This call was not executed. Wait for new user instructions.'};state.reason='stopped'}
+        else{call.result=recordDenial(call,[],false);state.status='running'}
+        call.state='completed';await save()
        }else{
-        call.state='running';call.started_at=new Date().toISOString();await save()
+        // After an approved Space write the run is no longer waiting on anyone.
+        state.status='running';call.state='running';call.started_at=new Date().toISOString();await save()
         try{call.result=await toolBridge.invoke(state.last_user,call,signal)}catch(error){call.result={status:signal.aborted?'outcome_unknown':'failed',code:error instanceof Error?error.message:'tool_failed'}}
         call.state='completed';call.finished_at=new Date().toISOString();await save()
        }

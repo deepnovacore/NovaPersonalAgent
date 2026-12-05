@@ -4,22 +4,30 @@
 <dict>
 	<key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 	<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+	<!-- Home-screen widget taps (NovaWidgets) open <bundle id base>://timeline|chat|voice; the app routes them itself. -->
+	<key>CFBundleURLTypes</key>
+	<array><dict><key>CFBundleURLName</key><string>nova.widget</string><key>CFBundleURLSchemes</key><array><string>$(NOVA_BUNDLE_ID_BASE)</string></array></dict></array>
+	<key>FlutterDeepLinkingEnabled</key><false/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>com.nova.mobile.schedule.refresh</string></array>
 	<key>UIBackgroundModes</key>
-	<array><string>fetch</string><string>audio</string></array>
+	<array><string>fetch</string><string>audio</string><string>remote-notification</string></array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
+	<string>When you ask about your schedule in a conversation, NearSide reads your calendar. It asks you before changing anything.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>When you ask NearSide to add something to your calendar, it asks you first, then creates the event.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>When you ask about your schedule in a conversation, Nova reads your calendar. It asks you before changing anything.</string>
+	<string>When you ask about your schedule in a conversation, NearSide reads your calendar. It asks you before changing anything.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.</string>
+	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>When you ask about your reminders in a conversation, Nova reads them. It asks you before changing anything.</string>
+	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID confirms it is you before another of your devices does something important, such as deleting files.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Nova uses the microphone only after you start a call or dictation.</string>
+	<string>NearSide uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos you pick become your Star Beast avatar, or are sent with a chat message to the model you chose. If you connect Photos, Nova also tags your recent photos on this phone (scenes, dates, people and pet counts); the photos are never uploaded. To name places, coordinates are sent to Apple; you can turn that off.</string>
+	<string>Photos you pick become your assistant&apos;s avatar, or are sent with a chat message to the model you chose. If you connect Photos, NearSide also tags your recent photos on this phone (scenes, dates, people and pet counts); the photos are never uploaded. To name places, coordinates are sent to Apple; you can turn that off.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -33,7 +41,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>NovaCore</string>
+	<string>$(NOVA_DISPLAY_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -85,8 +93,12 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Weather uses your approximate location while Nova is open. It goes to Apple Weather, rounded to about a kilometre.</string>
+	<string>Weather uses your approximate location while NearSide is open. It goes to Apple Weather, rounded to about a kilometer.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo to send in chat, or scan a Nova host pairing code.</string>
+	<string>Take a photo to send in chat, or scan a computer&apos;s pairing code.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>When you ask in a conversation, NearSide searches your music library and Apple Music and plays what you choose. It asks you before playing.</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>When you ask NearSide to set an alarm, it asks you first, then schedules a one-time alarm that rings even when the phone is silent.</string>
 </dict>
 </plist>

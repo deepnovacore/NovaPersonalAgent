@@ -40,11 +40,17 @@ class FailingStorage extends FlutterSecureStorage {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // These cover the shared registry of development builds; per-Space keys
+  // (release builds) are in provider_credentials_space_test.dart.
   setUp(() {
+    ProviderCredentials.sharedByDefault = true;
     FlutterSecureStorage.setMockInitialValues({});
     SpaceStorage.active = null;
   });
-  tearDown(() => SpaceStorage.active = null);
+  tearDown(() {
+    SpaceStorage.active = null;
+    ProviderCredentials.sharedByDefault = false;
+  });
   test('providers coexist and custom paths never share a key', () async {
     final store = ProviderCredentials();
     final a = await store.save(endpoint: 'https://api.openai.com/v1', key: 'a');

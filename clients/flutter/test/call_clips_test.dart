@@ -10,9 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The exact bytes the owner approved (docs/ASSET_PUBLICATION.md).
 const _approved = {
   'assets/personas/calls/nova-listening.webp':
-      '891e6f8d9dc98e854ad7cfdef78eefc18aca64cc94b3aaa95fc0dccf278366b7',
+      '1777fa2ae789791d43f9fe5546a6cbc2d0d3aa4a1096b605607bde92ea7b6a46',
   'assets/personas/calls/nova-speaking.webp':
-      '731706085db6bea08760a22ba5f07a922deff83656f501bce7665602808810a3',
+      '53e4b9427a6b70d6fbc538ca667f5ac6fd0d7f8a6317505c673684b865f63328',
   'assets/personas/sprig.webp':
       'ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8',
   'assets/personas/calls/sprig-listening.webp':
@@ -79,7 +79,7 @@ void main() {
       final nova = publicPersonaPresets.first.callClips;
       expect(await callClipsFor(presetId: 'nova', avatar: avatar), isNull);
       await avatar.resetToDefault();
-            expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
+      expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
       expect(await callClipsFor(presetId: null, avatar: avatar), nova);
     });
   });

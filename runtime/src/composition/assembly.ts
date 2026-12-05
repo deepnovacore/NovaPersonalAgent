@@ -85,7 +85,6 @@ export interface AssemblyOptions {
   readonly memoryTools?: MemoryToolCapabilities
   readonly taskHost?: boolean
   readonly includeSchedules?: boolean
-  readonly includeSpaceMobile?:boolean
   readonly scheduledContext?: boolean
   /** Borrow deployment resources; this scoped core closes only its own state. */
   readonly sharedResources?: boolean
@@ -126,7 +125,7 @@ export interface Assembly {
     profileParticipantMessages?: boolean
     models: Required<Pick<HostOptions,
       'generateProfile' | 'generateDigests' | 'generateContext' | 'generateWorkbench' | 'generateTimeline' | 'rankNews' | 'understand'
-      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark'>
+      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark' | 'replyToFeishuCard'>
     taskVerifier: Pick<GatewayTaskVerifier, 'evaluateTask'>
   }
 
@@ -308,7 +307,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
 
   // Preserve Python's validation order: the model credential is checked before
   // Tavily when neither production transport is injected.
-  const nativeWithoutSupport = settings.pipeline_mode === 'integrated' && ['minicpm-o','personaplex'].includes(settings.integrated_provider)
+  const nativeWithoutSupport = settings.pipeline_mode === 'integrated' && settings.integrated_provider === 'personaplex'
   const selectedConnection = resolveSelectedModelConnection(settings)
   let baseGateway: ModelGateway | undefined = options.gateway
   const legacyBaseGateway = (): ModelGateway => baseGateway ??= (nativeWithoutSupport || selectedConnection === null ? unconfiguredModelGateway : new OpenAIModelGateway({
@@ -405,7 +404,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       || !descriptor.ownedChannels.some(channel => (options.executors ?? []).some(adapter => adapter.manifest.name === channel && adapter.manifest.roles.includes('coding')))),
     ...(cameraModuleEnabled ? [VISION_AGENT_DESCRIPTOR] : []),
   ]
-  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {includeSpaceMobile:(options.includeSpaceMobile===true||!!process.env.NOVA_SPACE_HOST_CONFIG)&&options.scheduledContext!==true,memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true})
+  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true})
 
   const proactive = new GatewayProactivity({
     gateway: supportGateway,
@@ -497,6 +496,11 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       generateProfile: observeOperation('profile',writer.generateProfile),
       generateDigests: observeOperation('digest',writer.generateDigests),
       generateContext: observeOperation('context',writer.generateContext),
+      replyToFeishuCard: async (prompt,signal)=>(await supportGateway.complete({
+        model:routedSettings.support_model,
+        system:'You are a Nova assistant handling a Feishu card. Use only the provided evidence and user messages. Never claim to have used tools or contacted anyone.',
+        prompt,signal,timeoutSeconds:90,reasoning:'disabled',maxTokens:800,
+      })).text,
       generateWorkbench: observeOperation('context',createWorkbenchGenerator(supportGateway,routedSettings.support_model)),
       generateTimeline:observeOperation('timeline',writer.generateTimeline),
       rankNews: observeOperation('news',createJevNewsRanker(jev)),

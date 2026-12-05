@@ -30,12 +30,12 @@ Loop Camera（独立摄像头监控）在 v1.0 桌面应用中暂不提供；运
 
 ## 手机与其他设备
 
-- **Space / Host / Client。** Space 保存在你掌控的 Host 上；客户端通过端到端加密的 relay 连接，relay 可自托管，也可由桌面端基于 Tailscale 自动配置。见 [Space / Host / Client](space-host-client.md) 与 [relay 部署说明](../../relay/README.md)。
-- **NovaCore（iOS 与 Android）** 可作为 Host 的 Client，或在手机上运行独立 Space，界面支持中英文。Client 可以聊天、听写、查看任务，并由 Space 所有者批准 Host 操作；Client Space 的实时语音暂未提供。见[能力对照表](iphone.md#两种模式各提供什么)。
+- **一个空间，几台设备。** 手机和电脑各自保存完整空间，经你自己部署的同步服务器同步；服务器只存密文，不能冒充设备。见[多设备](multi-device.md)与 [hub 部署说明](../../relay/README.md)。
+- **NovaCore（iOS 与 Android）** 在手机上直接运行 Nova，界面支持中英文：对话、听写、实时语音、任务、记忆与定时任务。见[手机使用指南](iphone.md)。
 - **无头服务**支持 Ubuntu 22.04+ x64，使用 `nova-personal-agent-server` 包。见[远程服务](deployment/remote-server.md)。
 
 ## 使用限制
 
-模型与搜索服务需要相应凭据；本地记忆和知识库仍可能把文本发送给你配置的远程模型。Client 聊天需要 Host 在线。桌面支持 macOS arm64、Windows x64 和 Ubuntu 22.04+ x64；服务商与模型见[支持矩阵](support-matrix.md)，哪些数据留在本地见[安全与隐私](security.md)。
+模型与搜索服务需要相应凭据；本地记忆和知识库仍可能把文本发送给你配置的远程模型。桌面支持 macOS arm64、Windows x64 和 Ubuntu 22.04+ x64；服务商与模型见[支持矩阵](support-matrix.md)，哪些数据留在本地见[安全与隐私](security.md)。
 
 [开始使用](getting-started.md) · [连接手机](iphone.md) · [工作原理](architecture.md)

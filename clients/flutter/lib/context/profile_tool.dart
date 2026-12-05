@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'profile_repository.dart';
 import 'evidence_source.dart';
 import 'source_store.dart';
+import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 
 /// Character budget for one profile_read page, leaving room for the tool
 /// envelope inside provider limits.
@@ -71,7 +72,10 @@ Future<Map<String, dynamic>> readProfileForModel({
   final rows = [
     for (final entry in (value['entries'] as List).whereType<Map>())
       if ((entry['kind'] ?? 'profile') == section &&
-          _authorized(entry, available))
+          _authorized(entry, available) &&
+          // A day of photos is evidence, not an event: cards earlier versions
+          // wrote from photos alone stay out, as they do on screen.
+          !photoOnlyTimelineEntry(entry))
         _project(entry),
   ];
   return {..._page(rows, args), 'historical': value['historical'] == true};

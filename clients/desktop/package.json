@@ -1,7 +1,7 @@
 {
   "name": "@nova-personal-agent/desktop",
-  "version": "1.0.2",
-  "description": "Nova Personal Agent (NPA) desktop client",
+  "version": "1.2.0",
+  "description": "NearSide desktop client",
   "homepage": "https://github.com/deepnovacore/NovaPersonalAgent",
   "author": {
     "name": "DeepNova Core",
@@ -44,13 +44,12 @@
     "test:react": "node scripts/test-react.mjs"
   },
   "dependencies": {
-    "@nova-personal-agent/relay": "1.0.2",
-    "@nova-personal-agent/runtime": "1.0.2",
+    "@nova-personal-agent/relay": "1.2.0",
+    "@nova-personal-agent/runtime": "1.2.0",
     "sherpa-onnx": "1.13.4",
     "tar-stream": "3.1.7",
     "unbzip2-stream": "1.4.3",
     "jose": "6.2.10",
-    "qrcode": "1.5.4",
     "ws": "8.21.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -69,5 +68,5 @@
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.8"
   },
-  "productName": "Nova Personal Agent"
+  "productName": "NearSide"
 }

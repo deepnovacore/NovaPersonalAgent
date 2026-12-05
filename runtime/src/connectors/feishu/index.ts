@@ -4,6 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createFeishuRunner, FeishuAppNotConfigured, object, parseFeishuJson, type FeishuRun } from './cli.js';
+import { feishuChatKind, type FeishuChatKind } from './chat-kind.js';
+import type { FeishuUserIdentity, FeishuUserReader } from '../../orchestration/feishu.js';
 
 /**
  * Only an explicit server-side rejection of the stored credential may invalidate a login. Every other verify failure is
@@ -22,13 +24,14 @@ export interface FeishuMessage {
   id: string; source_id: string; source_kind: 'im'; locator: string; raw_text: string;
   observed_at: string; retention_until: string; sender_id: string; account_id: string;
 }
+type FeishuChat = {id: string; name: string; kind?: FeishuChatKind};
 export interface FeishuSnapshot {
   available: boolean; configured: boolean; state: 'unauthorized' | 'ready' | 'paused' | 'disconnected' | 'error';
   /** Authenticated account connection; paused and disconnected views keep account_id, so only this says signed in. */
   signed_in?: boolean;
   /** Set while a transient transport failure keeps the saved login unverified; collection and delivery are fenced. */
   unverified?: boolean;
-  account_name?: string; account_id?: string; chats: { id: string; name: string; selected: boolean }[];
+  account_name?: string; account_id?: string; chats: (FeishuChat & {selected: boolean})[];
   last_sync?: string; error?: string; bot_enabled: boolean; retention_days: 30; verification_url?: string;
   app_id?: string;
   notification_ready?: boolean;
@@ -49,7 +52,7 @@ interface Saved {
   account?: string; openId?: string; name?: string; paused: boolean; connected: boolean;
   scopeConfigured?: boolean;
   allHistory?: boolean;
-  chatDiscovery?: {page: string; chats: {id: string; name: string}[]};
+  chatDiscovery?: {page: string; chats: FeishuChat[]};
   backfills?: Record<string, Cursor>;
   unsupportedMessageKeys?: Record<string, UnsupportedReason>;
   processingConsent?: ProcessingGrant;
@@ -176,6 +179,64 @@ function readSaved(value: unknown): Saved {
 }
 
 export class FeishuConnector {
+  readonly workReader: FeishuUserReader = {
+    identity: async signal => {
+      const status = await this.status(signal);
+      signal.throwIfAborted();
+      if (status.unverified) throw Error('feishu_user_verification_failed');
+      if (!status.signed_in || !this.saved.account || !this.saved.openId) throw Error('feishu_user_authorization_required');
+      const displayName = this.saved.name?.trim();
+      return { account: this.saved.account, self: this.saved.openId, ...(displayName && displayName !== '已登录' ? { displayName } : {}) };
+    },
+    page: async (identity, chat, start, end, page, signal) => {
+      this.checkWorkIdentity(identity,signal);
+      const query = {container_id_type:'chat',container_id:chat.chat_id,start_time:String(Math.floor(start/1000)),end_time:String(Math.ceil(end/1000)),sort_type:'ByCreateTimeAsc',page_size:50,...(page?{page_token:page}:{})};
+      const data = parseFeishuJson(await this.run(['api','GET','/open-apis/im/v1/messages','--params',JSON.stringify(query),'--as','user','--format','json'],{signal}));
+      this.checkWorkIdentity(identity,signal);
+      const messages = pageItems(data,'messages').flatMap(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw Error('Invalid Feishu message');
+        const row = object(item);
+        const sender = row.sender ? object(row.sender) : {};
+        const senderId = str(sender.id);
+        if (row.deleted === true || sender.sender_type !== 'user' || sender.is_agent === true || sender.id_type !== 'open_id' || !senderId.startsWith('ou_') || row.chat_id !== chat.chat_id) return [];
+        const type = chat.kind === 'p2p' ? 'p2p' as const : 'group' as const;
+        const direct = structuredMention(row,identity.self) === 'direct';
+        const thread = str(row.thread_id ?? row.root_id);
+        if (type === 'group' && !direct && !thread) return [];
+        let content: string|null;
+        try { content = messageText(row); } catch { return []; }
+        if (!content?.trim()) return [];
+        return [{chat_id:chat.chat_id,chat_type:type,message_id:str(row.message_id),sender_id:senderId,sender_type:'user',content:this.workMessageText(content,row.mentions,identity.self),create_time:str(row.create_time),...(thread?{thread_id:thread}:{}),mentions:direct?[{id:identity.self}]:[]}];
+      });
+      const next = data.has_more === true ? str(data.page_token) : null;
+      if (next !== null && (!next || next === page)) throw Error('Invalid Feishu message cursor');
+      return {messages,next};
+    },
+    details: async (identity, ids, signal) => {
+      this.checkWorkIdentity(identity,signal);
+      const data = parseFeishuJson(await this.run(['im','+messages-mget','--message-ids',ids.join(','),'--as','user','--no-reactions','--format','json'],{signal}));
+      this.checkWorkIdentity(identity,signal);
+      if (!Array.isArray(data.messages)) throw Error('Invalid Feishu message details');
+      return data.messages.flatMap(item => {
+        const row=object(item),sender=object(row.sender??{}),id=str(row.message_id);
+        if (!ids.includes(id) || row.deleted===true || sender.sender_type!=='user') return [];
+        const name=str(sender.name).trim();
+        return [{id,chatId:str(row.chat_id),senderId:str(sender.id),senderName:name.startsWith('ou_')||name===sender.id?'':name,content:this.workMessageText(str(row.content),row.mentions,identity.self)}];
+      });
+    },
+  };
+  private checkWorkIdentity(identity:FeishuUserIdentity,signal:AbortSignal):void {
+    signal.throwIfAborted();
+    if (!this.saved.connected || this.unverified || this.saved.account!==identity.account || this.saved.openId!==identity.self) throw Error('feishu_user_authorization_required');
+  }
+  private workMessageText(content:string,mentions:unknown,self:string):string {
+    const targets=new Map((Array.isArray(mentions)?mentions:[]).flatMap(value=>{
+      if (!value||typeof value!=='object'||Array.isArray(value)) return [];
+      const item=object(value);
+      return [[str(item.key),item.id===self?'@你':str(item.name)?'@'+str(item.name):'']] as const;
+    }));
+    return content.replace(/@_user_\d+\b/gu,key=>targets.get(key)||'').trim().slice(0,16000);
+  }
   private readonly run: FeishuRun;
   private saved = fresh();
   private view: FeishuSnapshot = { available: false, configured: false, state: 'unauthorized', chats: [], bot_enabled: false, retention_days: 30 };
@@ -445,13 +506,13 @@ export class FeishuConnector {
       for (const item of items) {
         const row = object(item); const id = str(row.chat_id);
         if (!id) throw new Error('Missing Feishu chat ID');
-        if (!chats.some((chat) => chat.id === id)) chats.push({ id, name: str(row.name) || '未命名会话', selected: this.saved.selected.includes(id) });
+        if (!chats.some((chat) => chat.id === id)) chats.push({ id, name: str(row.name) || '未命名会话', kind: feishuChatKind(row.chat_mode,row.chat_type), selected: this.saved.selected.includes(id) });
       }
       if (data.has_more !== true) { this.view.chats = chats; delete this.saved.chatDiscovery; await this.save(); return this.snapshot(); }
       const next = str(data.page_token);
       if (!next || next === page) throw new Error('Invalid Feishu chat cursor');
       page = next;
-      this.saved.chatDiscovery={page,chats:chats.map(({id,name})=>({id,name}))};
+      this.saved.chatDiscovery={page,chats:chats.map(({selected: _selected,...chat})=>chat)};
       this.view.chats=chats;
       await this.save();
     }

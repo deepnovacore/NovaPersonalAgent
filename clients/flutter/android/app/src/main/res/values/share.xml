@@ -1,4 +1,4 @@
 <resources>
-    <string name="nova_send_to_nova">Send to Nova</string>
-    <string name="nova_send_to_nova_long">Send what you copied to Nova</string>
+    <string name="nova_send_to_nova">Send to NearSide</string>
+    <string name="nova_send_to_nova_long">Send what you copied to NearSide</string>
 </resources>

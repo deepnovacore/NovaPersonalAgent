@@ -15,7 +15,7 @@ function output() {
 test('help, version, and invalid commands do not install the desktop', async () => {
   for (const [argv, code, expected] of [
     [['--help'], 0, HELP_TEXT],
-    [['--version'], 0, '1.0.2'],
+    [['--version'], 0, '1.2.0'],
     [['unknown'], 2, HELP_TEXT],
     [['start', 'extra'], 2, HELP_TEXT],
   ]) {
@@ -85,8 +85,8 @@ test('doctor lists voice keys, guides a first run, and fails while one is missin
   assert.match(cascaded.read(), /Voice pipeline: cascaded \(ASR gemini, LLM openai-compatible, TTS self-hosted\)\n/u)
   assert.match(cascaded.read(), /enter GEMINI_API_KEY in the setup window/u)
   const local = output()
-  assert.equal(await main(['doctor'], {stdout: local.stream, doctor: doctorReport({pipeline: 'integrated', providers: {integrated: 'minicpm-o'}, keys: []})}), 0)
-  assert.match(local.read(), /Voice pipeline: integrated \(minicpm-o\)\n {2}No cloud API key required by the selected providers\.\n/u)
+  assert.equal(await main(['doctor'], {stdout: local.stream, doctor: doctorReport({pipeline: 'integrated', providers: {integrated: 'personaplex'}, keys: []})}), 0)
+  assert.match(local.read(), /Voice pipeline: integrated \(personaplex\)\n {2}No cloud API key required by the selected providers\.\n/u)
   assert.doesNotMatch(local.read(), /First run/u)
 
   const ready = output()

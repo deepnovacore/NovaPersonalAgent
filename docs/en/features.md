@@ -30,12 +30,12 @@ Loop Camera (independent camera monitoring) is not offered in the v1.0 desktop a
 
 ## Phones and other devices
 
-- **Space / Host / Client.** Your Space lives on a Host you control; clients reach it through an end-to-end encrypted relay, self-hosted or set up automatically over Tailscale. See [Space / Host / Client](space-host-client.md) and the [relay guide](../../relay/README.md).
-- **NovaCore for iOS and Android** runs as a Client of your Host or as a Standalone Space on the phone, in English or Chinese. A Client can chat, dictate, follow tasks, and let the Space owner approve Host actions; realtime voice in a Client Space is not yet available. See the [capability matrix](iphone.md#what-each-mode-offers).
+- **One Space, several devices.** Phones and computers each keep the whole Space and sync through a sync server you deploy; the server stores only ciphertext and cannot impersonate a device. See [Multiple devices](multi-device.md) and the [hub guide](../../relay/README.md).
+- **NovaCore for iOS and Android** runs Nova on the phone itself, in English or Chinese: chat, dictation, realtime voice, tasks, memory and schedules. See the [mobile guide](iphone.md).
 - **Headless server** on Ubuntu 22.04+ x64 through the `nova-personal-agent-server` package. See [Remote server](deployment/remote-server.md).
 
 ## Limits
 
-Model and search services need credentials, and local memory or knowledge can still send text to remote models you configure. Phones need their Host online for Client chat. Desktop targets macOS arm64, Windows x64 and Ubuntu 22.04+ x64; see the [support matrix](support-matrix.md) for providers and models, and [Security and privacy](security.md) for what stays local.
+Model and search services need credentials, and local memory or knowledge can still send text to remote models you configure. Desktop targets macOS arm64, Windows x64 and Ubuntu 22.04+ x64; see the [support matrix](support-matrix.md) for providers and models, and [Security and privacy](security.md) for what stays local.
 
 [Get started](getting-started.md) · [Connect a phone](iphone.md) · [Architecture](architecture.md)

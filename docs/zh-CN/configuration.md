@@ -48,7 +48,7 @@ DASHSCOPE_API_KEY=你的百炼密钥
 <!-- BEGIN GENERATED ENV CONTRACT -->
 | 变量 | 默认 | 用途 |
 |---|---|---|
-| `NOVA_SPACE_HOST_CONFIG` | 无 | Host Space 私密配置的绝对路径；runtime 与数据保留在本机 Host。 |
+| `NOVA_SPACE_HOST_CONFIG` | 无 | 隔离数据空间私密配置的绝对路径，让本 runtime 使用自己的数据与模型路由。 |
 | `NOVA_LOCAL_TOOL_APPROVAL` | ask | 本地 Build 写入、编辑和命令审批：ask 或 never；独立于执行器审批。 |
 | `DASHSCOPE_MODEL_BASE_URL` | https://dashscope.aliyuncs.com/compatible-mode/v1 | Qwen 文本与视觉模型地址；独立于实时音频、ASR、TTS、搜索和嵌入。 |
 | `DEEPSEEK_MODEL_BASE_URL` | https://api.deepseek.com | DeepSeek 文本与视觉模型地址。 |

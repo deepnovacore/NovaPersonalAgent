@@ -48,7 +48,7 @@ Set only what you need to change. Keep credentials out of Git.
 <!-- BEGIN GENERATED ENV CONTRACT -->
 | Variable | Default | Purpose |
 |---|---|---|
-| `NOVA_SPACE_HOST_CONFIG` | None | Absolute path to a private Host Space configuration; runtime data stays on this Host. |
+| `NOVA_SPACE_HOST_CONFIG` | None | Absolute path to a private isolated data-space configuration that points this runtime at its own data and model routes. |
 | `NOVA_LOCAL_TOOL_APPROVAL` | ask | Local Build file writes, edits and shell approval: ask or never; independent of executor approval. |
 | `DASHSCOPE_MODEL_BASE_URL` | https://dashscope.aliyuncs.com/compatible-mode/v1 | Qwen text and vision model endpoint; independent of realtime audio, ASR, TTS, search and embedding. |
 | `DEEPSEEK_MODEL_BASE_URL` | https://api.deepseek.com | DeepSeek text and vision model endpoint. |

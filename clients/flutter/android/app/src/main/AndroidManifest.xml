@@ -25,7 +25,7 @@
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:label="NovaCore"
+        android:label="NearSide"
         android:name=".NovaPushApplication"
         android:icon="@mipmap/ic_launcher">
         <provider android:name="androidx.core.content.FileProvider"
@@ -40,6 +40,7 @@
         <receiver android:name=".phone.setup.PairingCodeInput" android:exported="false" />
         <receiver android:name=".phone.HandoverAction" android:exported="false" />
         <receiver android:name=".phone.HandBackAction" android:exported="false" />
+        <receiver android:name=".NovaReminderReceiver" android:exported="false" />
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />
@@ -74,7 +75,7 @@
             android:taskAffinity=""
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:label="NovaCore"
+            android:label="NearSide"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
@@ -89,6 +90,30 @@
                 <data android:mimeType="text/plain"/>
                 <data android:mimeType="image/*"/>
                 <data android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity>
+        <!-- Home-screen widgets (NovaWidgets.kt); the app writes what they show. -->
+        <receiver android:name=".NovaTodayWidget" android:exported="false" android:label="@string/nova_widget_today_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/nova_widget_today_info" />
+        </receiver>
+        <receiver android:name=".NovaAskWidget" android:exported="false" android:label="@string/nova_widget_ask_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/nova_widget_ask_info" />
+        </receiver>
+        <!-- A sign-in page's "返回 Nova" hop (nearside://oauth-return): brings Nova's task back over the browser. -->
+        <activity
+            android:name=".OAuthReturnActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="nearside" android:host="oauth-return"/>
             </intent-filter>
         </activity>
         <service android:name=".NovaFirebaseMessagingService" android:exported="false">

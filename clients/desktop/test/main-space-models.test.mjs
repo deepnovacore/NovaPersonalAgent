@@ -26,7 +26,7 @@ function fixture({operator, disconnected = false, corrupt = false, providerUncon
   }}
   const context = vm.createContext({process: {env: {NOVA_SPACE_HOST_CONFIG: configPath, ...(operator ? {MODEL_ROUTES: operator} : {})}},
     currentSettings: {modelRoutes: {fast: {provider: 'qwen', model: 'old-global'}}}, spaceModelsCache: null, spaceModelsAppliedVersion: null,
-    loadSpaceHostRuntime: async () => runtime, backendControl: disconnected ? null : control,
+    loadDataSpaceRuntime: async () => runtime, backendControl: disconnected ? null : control,
     normalizeSettings, invalidCommit, validatePreparedSettings, parseSettingsCommit,
     classifyBackendFailure: code => ({code}), t: text => text, settingsRestartPending: false,
     lifecycleCoordinator: {run: async (_kind, operation) => ({status: 'completed', value: await operation()})},

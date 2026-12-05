@@ -20,6 +20,22 @@ class ProviderSetupCopy {
   String get chatGptRowSubtitle =>
       t('用 Plus / Pro 套餐的额度', 'Use your Plus / Pro plan allowance');
   String get inUse => t('正在使用', 'In use');
+  String get planBilling => t('套餐', 'Plan');
+  String get payAsYouGoBilling => t('按量', 'Pay as you go');
+
+  /// Says how the saved key will be paid for, where the provider sells both.
+  String? billingNote(ModelPreset? preset) =>
+      switch (ModelPreset.billingOf(preset?.id)) {
+        Billing.plan => t(
+          '按${preset!.label('zh')}的套餐额度用，不从余额扣费。',
+          'Uses your ${preset.label('en')} quota, not your balance.',
+        ),
+        Billing.payAsYouGo => t(
+          '按量付费，用量从账户余额扣。',
+          'Pay as you go: usage comes out of your account balance.',
+        ),
+        null => null,
+      };
   String get manageCredentials => t('管理服务密钥', 'Manage provider credentials');
 
   // Form.
@@ -27,7 +43,7 @@ class ProviderSetupCopy {
   String get keyHint => t('粘贴服务商给的 Key', 'Paste the key from the provider');
   String get keyOptional => t('本地服务可不填', 'Optional for local services');
   String get keysStayHere => t(
-    'Key 只存在这台手机，所有 Space 共用。',
+    'Key 只存在这台手机，所有空间共用。',
     'Keys stay on this phone, shared by every Space.',
   );
   String get show => t('显示', 'Show');
@@ -262,8 +278,8 @@ class ProviderSetupCopy {
   );
   String deleteTitle(String name) => t('删除「$name」？', 'Delete “$name”?');
   String get deleteBody => t(
-    '这家的 API Key 会从这台手机删掉；所有 Space 中使用同一把 Key 的对话、语音等功能都会失效。',
-    'This provider’s API key is removed from this phone; conversations, voice and other features using this key in any Space stop working too.',
+    '这家的 API Key 会从这个空间删掉；这个空间里用它的对话、语音等功能都会失效。',
+    'This provider’s API key is removed from this Space; conversations, voice and other features using it here stop working.',
   );
   String get deleteConfirm => t('删除', 'Delete');
   String get actionFailed =>

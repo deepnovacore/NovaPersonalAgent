@@ -1,0 +1,47 @@
+{
+  "skewMs": 300000,
+  "cases": [
+    {
+      "name": "a replay from before a restart inside the skew runs here; the seen ids stop it",
+      "now": 1764720001000,
+      "at": 1764719940000,
+      "outcome": "run"
+    },
+    {
+      "name": "stamped after the start runs",
+      "now": 1764720000010,
+      "at": 1764720000001,
+      "outcome": "run"
+    },
+    {
+      "name": "beyond the skew in the past is dropped",
+      "now": 1764720000000,
+      "at": 1764719699999,
+      "outcome": "drop"
+    },
+    {
+      "name": "at the skew edge in the past still counts",
+      "now": 1764720000000,
+      "at": 1764719700000,
+      "outcome": "run"
+    },
+    {
+      "name": "at the skew edge in the future runs",
+      "now": 1764720000001,
+      "at": 1764720300001,
+      "outcome": "run"
+    },
+    {
+      "name": "beyond the skew in the future is dropped",
+      "now": 1764720000001,
+      "at": 1764720300002,
+      "outcome": "drop"
+    },
+    {
+      "name": "stale and beyond the skew is dropped",
+      "now": 1764720400000,
+      "at": 1764719999999,
+      "outcome": "drop"
+    }
+  ]
+}

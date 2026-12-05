@@ -23,7 +23,7 @@
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:var(--cu-font);-webkit-user-select:none;user-select:none}
 
 /* ---------- edge ---------- */
-.computer-edge{position:fixed;inset:0;pointer-events:none;border-radius:0;opacity:0;transition:opacity .35s ease}
+.computer-edge{position:fixed;inset:0;pointer-events:none;border-radius:0;opacity:0;transition:opacity var(--dur-page) var(--ease-standard)}
 .computer-edge:not([data-state="idle"]){opacity:1}
 /* The frame: a rotating conic gradient, masked to a ring. */
 .computer-edge::before{content:'';position:absolute;inset:0;padding:4px;
@@ -31,7 +31,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-famil
  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
  animation:cu-spin 6s linear infinite}
 /* A soft inner bloom so the frame is visible over both light and dark content. */
-.computer-edge::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 28px 6px var(--cu-glow),inset 0 0 2px 1px rgba(255,255,255,.35);transition:box-shadow .3s ease}
+.computer-edge::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 28px 6px var(--cu-glow),inset 0 0 2px 1px rgba(255,255,255,.35);transition:box-shadow var(--dur-page) var(--ease-standard)}
 .computer-edge[data-state="acting"]::before{animation-duration:2.4s;padding:5px}
 .computer-edge[data-state="acting"]::after{box-shadow:inset 0 0 44px 10px var(--cu-glow),inset 0 0 2px 1px rgba(255,255,255,.45)}
 .corner{position:absolute;width:26px;height:26px;border:0 solid #fff;opacity:.85;filter:drop-shadow(0 0 4px var(--cu-a))}
@@ -67,9 +67,9 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-famil
 .computer-bar[data-state="approval"] .computer-copy span{color:var(--cu-approval);font-weight:500}
 #stop{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;height:32px;padding:0 14px 0 12px;border:0;border-radius:999px;
  background:var(--cu-stop);color:var(--cu-stop-ink);font:600 12px/1 var(--cu-font);cursor:pointer;
- box-shadow:0 2px 8px rgba(217,58,43,.35);transition:transform .12s ease,filter .12s ease}
+ box-shadow:0 2px 8px rgba(217,58,43,.35);transition:transform var(--dur-press) var(--ease-standard),filter var(--dur-press) var(--ease-standard)}
 #stop:hover{filter:brightness(1.08)}
-#stop:active{transform:scale(.96)}
+#stop:active{transform:scale(var(--press-scale,.96))}
 #stop:focus-visible{outline:2px solid var(--cu-a);outline-offset:2px}
 #stop:disabled{cursor:default;filter:saturate(.4) brightness(.95)}
 .computer-stop-icon{width:9px;height:9px;border-radius:2px;background:currentColor}

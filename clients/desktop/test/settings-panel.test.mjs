@@ -2,7 +2,7 @@ import {NATIVE_VOICE_PROVIDERS} from '../src/renderer/native-voice.mjs'
 import * as compatibleProviders from '../src/renderer/compatible-providers.mjs'
 import * as voicePreset from '../src/renderer/voice-preset.mjs'
 import {createStartupNotice, startupMessage} from '../src/renderer/startup-notice.mjs'
-import {t, setLanguage, localizeDocument, currentLanguage} from '../src/renderer/locale.mjs'
+import {t, setLanguage, localizeDocument, currentLanguage, shown} from '../src/renderer/locale.mjs'
 import {frontendUsageText, renderFrontendUsage} from '../src/renderer/frontend-usage.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -273,7 +273,7 @@ test('a failed restart retains drafts and secrets for recovery', async () => {
   assert.equal(controller.dirty, true)
   assert.deepEqual(controller.snapshot().drafts, {palette: 'graphite'})
   assert.deepEqual(result.acceptedSecrets, [])
-  assert.equal(statuses.at(-1), '未生效，已保留上次设置；请恢复后端')
+  assert.equal(shown(statuses.at(-1)), '未生效，已保留上次设置；请恢复后端')
   assert.deepEqual(notices, ['restart_failed'])
 })
 
@@ -486,7 +486,7 @@ test('every API key is a password field with a badge, hint, and clear button', (
   assert.match(html, /Codex/)
   assert.match(html, /Ark/)
   assert.match(html, /火山语音/)
-  assert.equal((html.match(/type="password"/g) || []).length, 19)
+  assert.equal((html.match(/type="password"/g) || []).length, 18)
 })
 
 test('API keys live in a collapsed semantic disclosure with a readable summary', () => {
@@ -692,7 +692,8 @@ test('the Orb receives one committed palette notification only inside the save t
   ) ?? []
   assert.equal(notifications.length, 1)
   const handler = mainScript.slice(mainScript.indexOf("ipcMain.handle('nova:settings:set'"))
-  assert.match(handler.slice(0, handler.indexOf('\n  })')), /return applyDesktopSettings\(payload, restart\)/)
+  // The result is returned as is; a saved key is then offered to the Space's credentials log (17 §3.1).
+  assert.match(handler.slice(0, handler.indexOf('\n  })')), /const result = await applyDesktopSettings\(payload, restart\)[\s\S]*return result$/)
   const shared = mainScript.slice(mainScript.indexOf('async function applyDesktopSettings('))
   const body = shared.slice(0, shared.indexOf('\n}'))
   assert.match(body, /publishCommitted: publishCommittedSettings/)
@@ -727,7 +728,7 @@ test('a stale capability document keeps its draft and asks the user to reopen se
   controller.stage({capabilitiesDocument: {version: 1, frontbrainToolBudget: 6}})
   assert.equal((await controller.save()).saved, false)
   assert.equal(controller.snapshot().dirty, true)
-  assert.match(note, /关闭并重新打开设置/u)
+  assert.match(shown(note), /关闭并重新打开设置/u)
 })
 
 test('every settings block belongs to exactly one sidebar category', () => {
@@ -791,7 +792,7 @@ test('main serves a held category once and drops it with the window', async () =
 })
 
 test('native, StepFun and connector secrets retain boolean presence while plaintext stays write only', async () => {
-  const keys = ['minicpmRealtimeApiKey', 'personaplexRealtimeApiKey', 'stepfunApiKey', 'composioApiKey']
+  const keys = ['personaplexRealtimeApiKey', 'stepfunApiKey', 'composioApiKey']
   const plaintext = Object.fromEntries(keys.map(key => [key, `private-value-${key}`]))
   const presence = Object.fromEntries(keys.map(key => [key, true]))
   const sources = Object.fromEntries(keys.map(key => [key, 'environment']))
@@ -813,8 +814,8 @@ test('native, StepFun and connector secrets retain boolean presence while plaint
     for (const key of keys) assert.equal(Object.hasOwn(snapshot.view, key), false)
     assert.equal(Object.hasOwn(snapshot.view, 'secrets'), false)
   }
-  controller.syncView(publicView({secretsPresent: {...presence, stepfunApiKey: 'unsafe-plaintext', minicpmRealtimeApiKey: false}}))
-  assert.deepEqual(controller.snapshot().view.secretsPresent, {minicpmRealtimeApiKey:false,personaplexRealtimeApiKey:true,composioApiKey:true})
+  controller.syncView(publicView({secretsPresent: {...presence, stepfunApiKey: 'unsafe-plaintext', personaplexRealtimeApiKey: false}}))
+  assert.deepEqual(controller.snapshot().view.secretsPresent, {personaplexRealtimeApiKey:false,composioApiKey:true})
 })
 
 test('the settings controller announces completion without stale applied-state copy', () => {

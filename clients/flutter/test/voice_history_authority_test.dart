@@ -6,6 +6,7 @@ import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'support/turn_time.dart';
 
 class StaticSettings extends ModelSettings {
   StaticSettings(this.configuration);
@@ -92,7 +93,7 @@ void main() {
         messages.any((m) => m['content'] == 'previous confirmed text'),
         true,
       );
-      expect(messages.last['content'], 'hello');
+      expect(withoutTurnTime(messages.last['content']), 'hello');
       expect(
         (store.conversation(id)['messages'] as List).any(
           (m) => m['content'] == 'delete my notes',

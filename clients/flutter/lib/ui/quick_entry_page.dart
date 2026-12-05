@@ -61,7 +61,7 @@ class QuickEntryPage extends StatelessWidget {
       defaultTargetPlatform == TargetPlatform.android ? _android() : _ios();
 
   Widget _android() => NovaPage(
-    title: t('分享到 Nova', 'Share to Nova'),
+    title: t('分享到 NearSide', 'Share to NearSide'),
     body: ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 32),
       children: [
@@ -70,21 +70,21 @@ class QuickEntryPage extends StatelessWidget {
             LucideIcons.share2,
             t('点「分享」，截屏后也能分享', 'Tap Share; screenshots can be shared too'),
           ),
-          (LucideIcons.send, t('在分享面板里选 NovaCore', 'Choose NovaCore')),
+          (LucideIcons.send, t('在分享面板里选 NearSide', 'Choose NearSide')),
           (
             LucideIcons.messageCircle,
             t('Nova 打开就开始办', 'Nova opens and gets on it'),
           ),
         ]),
         const SizedBox(height: 14),
-        _steps(t('长按 NovaCore 图标', 'Long-press the NovaCore icon'), [
+        _steps(t('长按 NearSide 图标', 'Long-press the NearSide icon'), [
           (
             LucideIcons.copy,
             t('先复制文字、链接或图片', 'Copy text, a link or a picture'),
           ),
           (
             LucideIcons.pointer,
-            t('长按图标，点「发给 Nova」', 'Long-press it and tap Send to Nova'),
+            t('长按图标，点「发给 NearSide」', 'Long-press it and tap Send to NearSide'),
           ),
         ]),
       ],
@@ -92,7 +92,7 @@ class QuickEntryPage extends StatelessWidget {
   );
 
   Widget _ios() => NovaPage(
-    title: t('分享到 Nova', 'Share to Nova'),
+    title: t('分享到 NearSide', 'Share to NearSide'),
     body: ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 32),
       children: [
@@ -103,11 +103,14 @@ class QuickEntryPage extends StatelessWidget {
           ),
           (
             LucideIcons.ellipsis,
-            t('第一次：点「更多」，加上 Nova', 'First time: tap More and add Nova'),
+            t('第一次：点「更多」，加上 NearSide', 'First time: tap More and add NearSide'),
           ),
           (
             LucideIcons.send,
-            t('选 Nova，想说的写一句', 'Choose Nova and add a line if you like'),
+            t(
+              '选 NearSide，想说的写一句',
+              'Choose NearSide and add a line if you like',
+            ),
           ),
           (
             LucideIcons.bell,
@@ -119,8 +122,8 @@ class QuickEntryPage extends StatelessWidget {
           (
             LucideIcons.squareStack,
             t(
-              '「快捷指令」新建：截屏 → 发给 Nova',
-              'In Shortcuts: Take Screenshot → Send to Nova',
+              '「快捷指令」新建：截屏 → 发给 NearSide',
+              'In Shortcuts: Take Screenshot → Send to NearSide',
             ),
           ),
           (

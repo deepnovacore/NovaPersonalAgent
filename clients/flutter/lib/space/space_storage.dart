@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -16,48 +15,6 @@ String newSpaceId() => List.generate(
 abstract interface class SpacePersistence {
   Future<String?> read();
   Future<void> write(String value);
-}
-
-class SpaceFilePersistence implements SpacePersistence {
-  SpaceFilePersistence(this.file, this.keyStorage);
-  final File file;
-  final SpacePersistence keyStorage;
-  static final cipher = AesGcm.with256bits();
-  @override
-  Future<String?> read() async {
-    if (!await file.exists()) return null;
-    final key = await keyStorage.read();
-    if (key == null) throw StateError('missing_client_storage_key');
-    final box = SecretBox.fromConcatenation(
-      await file.readAsBytes(),
-      nonceLength: 12,
-      macLength: 16,
-    );
-    return utf8.decode(
-      await cipher.decrypt(box, secretKey: SecretKey(base64Decode(key))),
-    );
-  }
-
-  @override
-  Future<void> write(String value) async {
-    var encoded = await keyStorage.read();
-    if (encoded == null) {
-      // Never replace an existing encrypted store when its key is unavailable.
-      if (await file.exists()) throw StateError('missing_client_storage_key');
-      encoded = base64Encode(
-        await (await cipher.newSecretKey()).extractBytes(),
-      );
-      await keyStorage.write(encoded);
-    }
-    final box = await cipher.encrypt(
-      utf8.encode(value),
-      secretKey: SecretKey(base64Decode(encoded)),
-    );
-    await file.parent.create(recursive: true);
-    final temporary = File('${file.path}.writing');
-    await temporary.writeAsBytes(box.concatenation(), flush: true);
-    await temporary.rename(file.path);
-  }
 }
 
 class SpaceSecurePersistence implements SpacePersistence {
@@ -74,6 +31,9 @@ class SpaceSecurePersistence implements SpacePersistence {
   Future<void> write(String value) => storage.write(key: key, value: value);
 }
 
+/// `client` is the retired thin-remote mode (phase 2 removed it). It stays
+/// only so catalogs written before the upgrade still parse; such a Space is
+/// never opened, only offered the upgrade guide.
 enum SpaceMode { standalone, client }
 
 @immutable
@@ -145,8 +105,7 @@ class SpaceRecord {
   };
 }
 
-/// Scope is fixed before any local engine is constructed. Client UI never opens
-/// LifeHost, AgentCoreHost, ProfileGenerationCoordinator or a scheduler.
+/// Scope is fixed before any local engine is constructed.
 class SpaceStorage {
   static SpaceRecord? active;
   static SpaceRecord? get scope =>
@@ -181,24 +140,6 @@ class SpaceStorage {
   }
 }
 
-bool sameClientHost(SpaceRecord a, SpaceRecord b) {
-  if (a.mode != SpaceMode.client ||
-      b.mode != SpaceMode.client ||
-      a.remoteSpace == null ||
-      a.hostSigningKey == null ||
-      b.hostSigningKey == null) {
-    return false;
-  }
-  return a.remoteSpace == b.remoteSpace &&
-      a.hostDevice == b.hostDevice &&
-      [
-        'kty',
-        'crv',
-        'x',
-        'y',
-      ].every((k) => a.hostSigningKey![k] == b.hostSigningKey![k]);
-}
-
 class SpaceCatalog extends ChangeNotifier {
   SpaceCatalog({SpacePersistence? persistence})
     : persistence = persistence ?? _stored;
@@ -207,43 +148,12 @@ class SpaceCatalog extends ChangeNotifier {
   final List<SpaceRecord> spaces = [];
   String? selectedId;
   bool ready = false;
-  bool _pairing = false;
   final List<SpaceRecord> retired = [];
-  Future<SpaceRecord> pairOnce(Future<SpaceRecord> Function() work) async {
-    if (_pairing) throw StateError('pairing_in_progress');
-    _pairing = true;
-    try {
-      return await work();
-    } finally {
-      _pairing = false;
-    }
-  }
 
-  List<SpaceRecord> bindings(SpaceRecord space) => spaces
-      .where((v) => v.id == space.id || sameClientHost(v, space))
-      .toList();
-
-  /// Binding ids in the order they were last selected (most recent last),
-  /// persisted so the chooser stays stable across restarts.
+  /// Space ids in the order they were last selected (most recent last).
   final List<String> recent = [];
 
-  /// One entry per Host: the selected binding, else the most recently
-  /// selected one, else the first. A re-pair selects its fresh binding, so the
-  /// chooser keeps showing it instead of an old revoked or needs-repair one.
-  List<SpaceRecord> get visibleSpaces {
-    int rank(SpaceRecord space) =>
-        space.id == selectedId ? recent.length : recent.indexOf(space.id);
-    final result = <SpaceRecord>[];
-    for (final space in spaces) {
-      final index = result.indexWhere((v) => sameClientHost(v, space));
-      if (index < 0) {
-        result.add(space);
-      } else if (rank(space) > rank(result[index])) {
-        result[index] = space;
-      }
-    }
-    return result;
-  }
+  List<SpaceRecord> get visibleSpaces => spaces;
 
   Future<void> _mutations = Future.value();
 
@@ -256,19 +166,10 @@ class SpaceCatalog extends ChangeNotifier {
     return result;
   }
 
-  Future<void> retireBindings(SpaceRecord keep) => _serial(() async {
-    final obsolete = bindings(keep).where((v) => v.id != keep.id).toList();
-    await _commit(
-      selectedId,
-      nextSpaces: spaces.where((v) => !obsolete.contains(v)).toList(),
-      nextRetired: [...retired, ...obsolete],
-    );
-  });
-
   Future<List<SpaceRecord>> removeSpace(String id) => _serial(() async {
     final space = spaces.where((v) => v.id == id).firstOrNull;
     if (space == null) return const [];
-    final removed = bindings(space);
+    final removed = [space];
     await _commit(
       removed.any((v) => v.id == selectedId) ? null : selectedId,
       nextSpaces: spaces.where((v) => !removed.contains(v)).toList(),
@@ -308,8 +209,7 @@ class SpaceCatalog extends ChangeNotifier {
       if (saved is List) {
         recent.addAll(saved.whereType<String>());
       } else if (selectedId != null) {
-        // Catalogs written before `recent` existed: the current selection is
-        // the most recent; other Hosts keep the first-binding fallback.
+        // Catalogs written before `recent` existed.
         recent.add(selectedId!);
       }
     }
@@ -356,31 +256,8 @@ class SpaceCatalog extends ChangeNotifier {
   }
 
   Future<void> add(SpaceRecord space) => _serial(() async {
-    if (spaces.any((v) => sameClientHost(v, space))) {
-      throw StateError('client_binding_exists');
-    }
     if (spaces.any((v) => v.id == space.id)) throw StateError('space_exists');
     await _commit(space.id, nextSpaces: [...spaces, space]);
-  });
-
-  Future<void> updateBinding(SpaceRecord record) => _serial(() async {
-    final index = spaces.indexWhere((v) => v.id == record.id);
-    if (index < 0 || !sameClientHost(spaces[index], record)) {
-      throw StateError('binding_identity_changed');
-    }
-    final next = List<SpaceRecord>.of(spaces)..[index] = record;
-    await _commit(record.id, nextSpaces: next);
-  });
-
-  /// Add a fresh device binding next to the existing ones for the same Host
-  /// and select it. Older bindings are never retired automatically: a relay
-  /// can forge "inactive", so only the Host-confirmed cleanup flow removes them.
-  Future<void> addBinding(SpaceRecord next) => _serial(() async {
-    if (!spaces.any((v) => sameClientHost(v, next)) ||
-        spaces.any((v) => v.id == next.id || v.device == next.device)) {
-      throw StateError('binding_identity_changed');
-    }
-    await _commit(next.id, nextSpaces: [...spaces, next]);
   });
 
   Future<void> select(String? id, {bool ignoreMissing = false}) =>

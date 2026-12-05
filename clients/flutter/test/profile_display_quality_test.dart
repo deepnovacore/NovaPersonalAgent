@@ -175,4 +175,37 @@ void main() {
       expect(jsonEncode(record), before);
     },
   );
+
+  test('the profile speaks to the user as 你, never as 我', () async {
+    final prompts = <String, String>{};
+    final writer = ProfileWriter(
+      complete: (stage, instructions, input) async {
+        prompts[stage] = instructions;
+        if (stage == 'observations') {
+          return {
+            'work': [
+              {
+                'title': '接口验收',
+                'text': '协调接口验收',
+                'refs': ['e1'],
+              },
+            ],
+          };
+        }
+        return {};
+      },
+    );
+    await writer.generate([
+      {
+        'evidence_id': 'e1',
+        'chat': 'c1',
+        'speaker': 'p1',
+        'relation': 'self',
+        'created_at': '2026-10-19T00:00:00Z',
+        'text': '我在协调接口验收',
+      },
+    ]);
+    expect(prompts['profile_compact'], contains('用第二人称“你”称呼本人'));
+    expect(prompts['observations'], contains('不用第一人称“我”'));
+  });
 }

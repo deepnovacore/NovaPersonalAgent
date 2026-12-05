@@ -111,6 +111,22 @@ import ObjectiveC
         if window != nil { attached?(self) }
     }
 
+    /// The persona's portrait; nil restores the bundled Nova orb.
+    func setAvatar(_ image: UIImage?) {
+        guard let image else {
+            #if SWIFT_PACKAGE
+            let bundle = Bundle.module
+            #else
+            let bundle = Bundle.main
+            #endif
+            avatar.image = UIImage(named: "nova_orb_avatar", in: bundle, compatibleWith: nil)
+            avatar.contentMode = .scaleAspectFill
+            return
+        }
+        avatar.image = image
+        avatar.contentMode = .scaleAspectFill
+    }
+
     func update(muted: Bool, phase: String, language: String, dark: Bool) {
         let changed = self.muted != muted || self.phase != phase || self.dark != dark
         self.muted = muted
@@ -218,11 +234,19 @@ import ObjectiveC
     private var restoring = false
     private var restoreSequence = 0
     private var muted = false, phase = "listening", language = "zh", dark = false
+    private var avatarImage: UIImage?
+
+    func setAvatar(_ image: UIImage?) {
+        avatarImage = image
+        source?.setAvatar(image)
+        picture.setAvatar(image)
+    }
 
     private func resetContent() {
         // AVKit presentation state belongs to one call, even after its controller stops.
         content = AVPictureInPictureVideoCallViewController()
         picture = CallPiPView(frame: .zero)
+        if let avatarImage { picture.setAvatar(avatarImage) }
         picture.update(muted: muted, phase: phase, language: language, dark: dark)
         content.preferredContentSize = CGSize(width: 88, height: 104)
         picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -320,6 +344,7 @@ import ObjectiveC
     }
     func attach(_ view: CallPiPView) {
         source = view
+        if let avatarImage { view.setAvatar(avatarImage) }
         view.update(muted: muted, phase: phase, language: language, dark: dark)
         configure()
     }

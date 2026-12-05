@@ -1,6 +1,8 @@
 import '../memory/memory_tool_history.dart';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../generic/nova_opening.dart';
 import '../personal/local_life.dart';
@@ -19,9 +21,72 @@ String delegateRequestLabel(String text) {
       : text;
 }
 
+/// One file per conversation (14 §4.1). The index stays in the store's
+/// [LifePersistence].
+abstract interface class ConversationFiles {
+  /// Every conversation file, by conversation id.
+  Future<Map<String, String>> readAll();
+  Future<void> write(String id, String text);
+  Future<void> delete(String id);
+}
+
+class DirectoryConversationFiles implements ConversationFiles {
+  DirectoryConversationFiles(this.directory);
+  final Directory directory;
+
+  static String _name(String id) =>
+      '${base64Url.encode(utf8.encode(id)).replaceAll('=', '')}.json';
+
+  static String? _id(String name) {
+    if (!name.endsWith('.json')) return null;
+    var stem = name.substring(0, name.length - 5);
+    stem = stem.padRight((stem.length + 3) ~/ 4 * 4, '=');
+    try {
+      return utf8.decode(base64Url.decode(stem));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<Map<String, String>> readAll() async {
+    if (!await directory.exists()) return {};
+    final out = <String, String>{};
+    await for (final entry in directory.list()) {
+      if (entry is! File) continue;
+      final id = _id(entry.uri.pathSegments.last);
+      if (id != null) out[id] = await entry.readAsString();
+    }
+    return out;
+  }
+
+  @override
+  Future<void> write(String id, String text) async {
+    await directory.create(recursive: true);
+    final target = File('${directory.path}/${_name(id)}');
+    final temporary = File('${target.path}.writing');
+    await temporary.writeAsString(text, flush: true);
+    await temporary.rename(target.path);
+  }
+
+  @override
+  Future<void> delete(String id) async {
+    final target = File('${directory.path}/${_name(id)}');
+    if (await target.exists()) await target.delete();
+  }
+}
+
 class ConversationStore extends ChangeNotifier {
-  ConversationStore(this.persistence);
+  ConversationStore(this.persistence, {this.files});
   final LifePersistence persistence;
+
+  /// Set: one file per conversation and [persistence] holds the index.
+  /// Unset (tests, scheduled runs): everything in [persistence].
+  final ConversationFiles? files;
+
+  /// The text last written per conversation file.
+  final _written = <String, String>{};
+  String? _writtenIndex;
   Map<String, dynamic> _data = {
     'schema_version': 1,
     'conversations': <dynamic>[],
@@ -84,11 +149,24 @@ class ConversationStore extends ChangeNotifier {
 
   Future<void> open() async {
     final raw = await persistence.read();
+    Map<String, dynamic>? data;
+    var migrate = false;
     if (raw != null) {
-      final data = jsonDecode(raw) as Map<String, dynamic>;
-      if (data['schema_version'] != 1) {
+      data = jsonDecode(raw) as Map<String, dynamic>;
+      final version = data['schema_version'];
+      if (version == 2 && files != null) {
+        data = await _assemble(data);
+      } else if (version == 1) {
+        migrate = files != null;
+        if (migrate) _written.addAll(await files!.readAll());
+      } else {
         throw const FormatException('unsupported_conversation_schema');
       }
+    } else if (files != null) {
+      // A crash after splitting but before the index: nothing committed.
+      _written.addAll(await files!.readAll());
+    }
+    if (data != null) {
       final conversations = data['conversations'] as List;
       for (final item in conversations) {
         if (item is! Map ||
@@ -109,13 +187,91 @@ class ConversationStore extends ChangeNotifier {
       final before = jsonEncode(data);
       final repaired = _recover(data);
       _redactMemory(data);
-      if (repaired || jsonEncode(data) != before) {
-        await persistence.write(jsonEncode(data));
+      _stampIds(data);
+      if (migrate || repaired || jsonEncode(data) != before) {
+        await _persist(data);
       }
       _replace(data);
     }
     _ready = true;
   }
+
+  /// The conversations of a v2 index, in its order. Files outside the index
+  /// belong to a write that never committed, or to a deleted conversation.
+  Future<Map<String, dynamic>> _assemble(Map<String, dynamic> index) async {
+    final all = await files!.readAll();
+    _written.addAll(all);
+    _writtenIndex = jsonEncode(index);
+    final order = (index['order'] as List).cast<String>();
+    final rows = <dynamic>[
+      for (final id in order)
+        if (all[id] case final text?) jsonDecode(text),
+    ];
+    final data = Map<String, dynamic>.from(index)
+      ..remove('order')
+      ..['schema_version'] = 1
+      ..['conversations'] = rows;
+    return data;
+  }
+
+  Future<void> _persist(Map<String, dynamic> data) async {
+    final split = files;
+    if (split == null) {
+      await persistence.write(jsonEncode(data));
+      return;
+    }
+    final rows = (data['conversations'] as List).cast<Map>();
+    final live = <String>{};
+    for (final row in rows) {
+      final id = row['id'] as String;
+      live.add(id);
+      final text = jsonEncode(row);
+      if (_written[id] != text) {
+        await split.write(id, text);
+        _written[id] = text;
+      }
+    }
+    final index = jsonEncode({
+      for (final e in data.entries)
+        if (e.key != 'conversations') e.key: e.value,
+      'schema_version': 2,
+      'order': [for (final row in rows) row['id']],
+    });
+    if (index != _writtenIndex) {
+      await persistence.write(index);
+      _writtenIndex = index;
+    }
+    for (final id in _written.keys.where((id) => !live.contains(id)).toList()) {
+      await split.delete(id);
+      _written.remove(id);
+    }
+  }
+
+  /// 14 §2.1: every message carries an id minted by this store.
+  void _stampIds(Map<String, dynamic> data) {
+    final device = data['message_device'] is String
+        ? data['message_device'] as String
+        : data['message_device'] = base64Url
+              .encode(
+                List<int>.generate(12, (_) => Random.secure().nextInt(256)),
+              )
+              .replaceAll('=', '');
+    var n = data['message_n'] is int ? data['message_n'] as int : 0;
+    for (final item in data['conversations'] as List) {
+      for (final message in item['messages'] as List) {
+        if (message['id'] is String && (message['id'] as String).isNotEmpty) {
+          continue;
+        }
+        n += 1;
+        message['id'] = '$device:$n';
+      }
+    }
+    data['message_n'] = n;
+  }
+
+  /// Applies sync changes to the stored rows in one write (14 §2).
+  Future<T> syncEdit<T>(T Function(List<Map<String, dynamic>> rows) change) =>
+      _write((data) => change((data['conversations'] as List).cast()));
 
   Future<void> recoverInterruptedCalls({String? conversationId}) =>
       _write((data) {
@@ -212,7 +368,8 @@ class ConversationStore extends ChangeNotifier {
       final next = _copy(_data)! as Map<String, dynamic>;
       final value = change(next);
       _redactMemory(next);
-      await persistence.write(jsonEncode(next));
+      _stampIds(next);
+      await _persist(next);
       _replace(next);
       notifyListeners();
       return value;
@@ -429,6 +586,40 @@ class ConversationStore extends ChangeNotifier {
 
   /// Drops every message and per-conversation derived state (voice delivery
   /// records, in-flight turn checkpoint). The conversation itself is kept.
+  /// A title written for a task after its first turn. A title already set
+  /// (by the user, a to-do or a delegation) is never replaced.
+  Future<bool> setAutoTitle(String id, String title) => _write((data) {
+    final row = (data['conversations'] as List)
+        .where((row) => row['id'] == id)
+        .firstOrNull;
+    if (row == null || row['title'] is String || title.trim().isEmpty) {
+      return false;
+    }
+    row['title'] = title.trim();
+    return true;
+  });
+
+  /// Tags the newest untagged user message in [id] whose text is [text]
+  /// (see `message_tags.dart`); false when there is none yet.
+  Future<bool> setUserMessageTag(String id, String text, String tag) =>
+      _write((data) {
+        final row = (data['conversations'] as List)
+            .where((row) => row['id'] == id)
+            .firstOrNull;
+        final messages = row?['messages'];
+        if (messages is! List) return false;
+        for (final message in messages.reversed) {
+          if (message is! Map || message['role'] != 'user') continue;
+          if ((message['content'] as String? ?? '').trim() != text) {
+            return false;
+          }
+          if (message['tag'] != null) return false;
+          message['tag'] = tag;
+          return true;
+        }
+        return false;
+      });
+
   /// Keeps unsent composer text across restarts. Unknown rows are ignored.
   Future<void> saveDraft(String id, String text) => _write((data) {
     final row = (data['conversations'] as List)
@@ -441,26 +632,20 @@ class ConversationStore extends ChangeNotifier {
     }
   });
 
-  /// Records that the one-time "the on-device model only chats" hint was shown
-  /// in this conversation, so it never shows there again, not even after
-  /// [clearConversation]. Unknown rows are ignored.
-  Future<void> markLocalHintShown(String id) => _write((data) {
-    (data['conversations'] as List)
-            .where((row) => row['id'] == id)
-            .firstOrNull?['local_hint_shown'] =
-        true;
-  });
+  /// Whether the one-time "Nova runs on this phone" hint was seen: dismissed,
+  /// acted on or written past. Once for every conversation, and it survives
+  /// [clearConversation]. A conversation that recorded the earlier
+  /// per-conversation hint counts as seen.
+  bool get localHintSeen =>
+      _data['local_hint_seen'] == true ||
+      (_data['conversations'] as List).any(
+        (row) => row is Map && row['local_hint_shown'] == true,
+      );
 
-  /// The on-device reply the one-time hint sits under: the first assistant
-  /// message the on-device model served (`served_by: "local"`), while the
-  /// conversation has not recorded the hint as shown.
-  static Map? localHintReply(Map conversation) {
-    if (conversation['local_hint_shown'] == true) return null;
-    return (conversation['messages'] as List? ?? const [])
-        .whereType<Map>()
-        .where((m) => m['role'] == 'assistant' && m['served_by'] == 'local')
-        .firstOrNull;
-  }
+  /// Records [localHintSeen].
+  Future<void> markLocalHintSeen() => _write((data) {
+    data['local_hint_seen'] = true;
+  });
 
   Future<void> clearConversation(String id) => _write((data) {
     final item = (data['conversations'] as List).firstWhere(
@@ -695,12 +880,6 @@ class ConversationStore extends ChangeNotifier {
       );
       sent.remove('experience_pending');
       sent['experience_text'] = true;
-    }
-    // Writing on after an on-device reply moves past the one-time hint.
-    if (!external &&
-        message['role'] == 'user' &&
-        localHintReply(item) != null) {
-      item['local_hint_shown'] = true;
     }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),

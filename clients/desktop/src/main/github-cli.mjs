@@ -1,7 +1,7 @@
 import {constants} from 'node:fs'
 import {access, stat} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
-import {delimiter, join} from 'node:path'
+import {posix, win32} from 'node:path'
 import {promisify} from 'node:util'
 import {CONTROL_CHARACTERS} from './settings-defaults.mjs'
 
@@ -10,8 +10,8 @@ const MAX_TOKEN_LENGTH = 4096
 
 /** A GUI launch has a short PATH, so the usual install locations follow it. */
 export function ghCandidates(environment = process.env, platform = process.platform) {
-  const name = platform === 'win32' ? 'gh.exe' : 'gh'
-  const path = (environment.PATH ?? environment.Path ?? '').split(platform === 'win32' ? ';' : delimiter).filter(Boolean).map(directory => join(directory, name))
+  const name = platform === 'win32' ? 'gh.exe' : 'gh', {delimiter, join} = platform === 'win32' ? win32 : posix
+  const path = (environment.PATH ?? environment.Path ?? '').split(delimiter).filter(Boolean).map(directory => join(directory, name))
   const common = platform === 'darwin' ? ['/opt/homebrew/bin/gh', '/usr/local/bin/gh']
     : platform === 'win32' ? [join(environment.ProgramFiles ?? 'C:\\Program Files', 'GitHub CLI', name)] : ['/usr/bin/gh', '/usr/local/bin/gh']
   return [...new Set([...path, ...common])]

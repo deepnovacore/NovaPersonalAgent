@@ -792,6 +792,9 @@ static int32_t _sweptContexts = 0;
 + (void)killProcessGroup:(int)pid ownership:(uint64_t)ownership {
     [self signalOwnedExecution:ownership];
 }
++ (BOOL)killOwnedExecution:(uint64_t)ownership {
+    return [self signalOwnedExecution:ownership];
+}
 + (void)finalizeTimedOutPid:(int)pid ownership:(uint64_t)ownership {
     ISHShellExecutionContext *ctx;
     @synchronized(_activeExecutions) { ctx = _activeExecutions[@(pid)]; }

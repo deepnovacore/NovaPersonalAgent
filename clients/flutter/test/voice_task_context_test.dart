@@ -11,6 +11,7 @@ import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/voice/voice_delegate.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
+import 'support/turn_time.dart';
 
 class _Settings extends ModelSettings {
   @override
@@ -224,7 +225,9 @@ void main() {
       final second = await run('report', '整理一份报告');
       expect(second, isNot(first));
       expect(
-        rounds.last.where((m) => m['role'] == 'user').map((m) => m['content']),
+        rounds.last
+            .where((m) => m['role'] == 'user')
+            .map((m) => withoutTurnTime(m['content'])),
         ['整理一份报告'],
       );
       expect(
@@ -236,7 +239,9 @@ void main() {
       expect(bridge.hostForConversation(origin), same(primary));
       await bridge.continueTask(first, '增加触屏按钮', approve: (_) async => true);
       expect(
-        rounds.last.where((m) => m['role'] == 'user').map((m) => m['content']),
+        rounds.last
+            .where((m) => m['role'] == 'user')
+            .map((m) => withoutTurnTime(m['content'])),
         ['开发俄罗斯方块', '增加触屏按钮'],
       );
       final parent = store.conversation(origin)['messages'] as List;
@@ -289,7 +294,9 @@ void main() {
       final continued = await run('tweak', '把最近的项目放首页', taskId: site);
       expect(continued.taskId, site);
       expect(
-        rounds.last.where((m) => m['role'] == 'user').map((m) => m['content']),
+        rounds.last
+            .where((m) => m['role'] == 'user')
+            .map((m) => withoutTurnTime(m['content'])),
         ['做一个个人网站', '把最近的项目放首页'],
       );
       expect(
@@ -807,7 +814,9 @@ void main() {
       expect(store.conversation(child)['title'], '第一行\n第二行');
       expect(store.conversation(child)['preview'], '第一行\n第二行');
       expect(
-        rounds.last.singleWhere((m) => m['role'] == 'user')['content'],
+        withoutTurnTime(
+          rounds.last.singleWhere((m) => m['role'] == 'user')['content'],
+        ),
         request,
       );
       const plain =

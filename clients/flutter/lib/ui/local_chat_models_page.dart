@@ -9,6 +9,7 @@ import '../local_models/local_model_selections.dart';
 import 'components.dart';
 import 'local_model_row.dart';
 import 'theme.dart';
+import 'nova_notice.dart';
 
 /// What the conversation runs on, when it is one of the on-device chat
 /// models: its catalog id, else null.
@@ -51,7 +52,6 @@ String? _note(LocalModel model, int ramBytes, bool zh) {
   final strength = switch (model.id) {
     iosLocalLlmId => zh ? '回答更好' : 'Better answers',
     iosSmallLlmId => zh ? '小而快' : 'Small and quick',
-    iosMiniCpmLlmId => zh ? '看图更强' : 'Better with photos',
     _ => null,
   };
   final fit = model.iosFit(ramBytes);
@@ -138,9 +138,7 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
     if (_switching || _inUse == id) return;
     final why = widget.blocked?.call();
     if (why != null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(why)));
+      NovaFloatingNotice.show(context, title: why, tone: NovaNoticeTone.info);
       return;
     }
     _switching = true;
@@ -149,12 +147,13 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
       if (mounted) setState(() => _inUse = id);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              t('没能换成这个模型，请重试。', 'Could not switch to this model. Try again.'),
-            ),
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '没能换成这个模型，请重试。',
+            'Could not switch to this model. Try again.',
           ),
+          tone: NovaNoticeTone.error,
         );
       }
     } finally {
@@ -185,10 +184,7 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
                 'Tap one to use it; it downloads first if needed.',
               ),
               if (widget.selections != null)
-                t(
-                  '左滑已下载的可以删除，正在用的要先换掉。',
-                  'Swipe left to delete one you are not using.',
-                ),
+                t('左滑可以删除。', 'Swipe left to delete one.'),
               if (gb > 0)
                 t('这台手机 $gb GB 内存。', 'This phone has $gb GB of memory.'),
             ].join(_zh ? '' : ' '),

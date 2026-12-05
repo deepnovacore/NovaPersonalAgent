@@ -7,7 +7,7 @@
 .skills-search:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .skills-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin-top:12px}
 .skills-grid>.empty-state{grid-column:1/-1}
-.skill-card{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:var(--radius);transition:background .15s}
+.skill-card{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:var(--radius);transition:background var(--dur-press)}
 .skill-card:hover{background:var(--surface-raised)}
 .skill-icon{flex:0 0 36px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--accent-wash);color:var(--accent)}
 #skills-panel .skill-icon .ui-icon{width:18px;height:18px}

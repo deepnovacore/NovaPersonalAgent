@@ -1,9 +1,12 @@
+import '../ui/motion.dart';
 import 'dart:math' as math;
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_audio/channel_audio.dart';
 import '../agent/phone_run.dart';
 import '../persona/persona.dart'
     show CallClips, activeAssistantName, assistantNameIn;
@@ -11,6 +14,7 @@ import '../ui/home_header.dart' show OnDeviceDot;
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/virtual_screen_pip.dart';
+import 'audio_owner.dart' show OwnedAudioPort;
 import 'phone_voice_session.dart';
 import 'tts_failure_copy.dart';
 import 'voice_companion.dart';
@@ -31,7 +35,15 @@ class PhoneVoicePanel extends StatefulWidget {
     this.phoneRun,
     this.callClips,
     this.onDevice = false,
+    this.onLook,
+    this.lookDot = false,
   });
+
+  /// Opens the call look sheet; null hides the button (no avatar on offer).
+  final VoidCallback? onLook;
+
+  /// The one-time dot on the look button.
+  final bool lookDot;
 
   /// Resolves the character's call loops; asked again when the portrait
   /// changes. Null plays the portrait alone.
@@ -131,7 +143,8 @@ String lastSentence(String text) {
   return parts.isEmpty ? text.trim() : parts.last;
 }
 
-class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
+class _PhoneVoicePanelState extends State<PhoneVoicePanel>
+    with WidgetsBindingObserver {
   bool _ending = false;
   String? _actionError;
 
@@ -159,10 +172,40 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     session.addListener(_syncClock);
     widget.petAvatar.addListener(_readClips);
     _syncClock();
     unawaited(_readClips());
+  }
+
+  /// The iOS microphone mode of the live call (standard, voiceIsolation,
+  /// wideSpectrum); null hides the chip.
+  String? _micMode;
+  bool _micRead = false;
+
+  ChannelAudio? get _channel {
+    final port = session.audio;
+    final audio = port is OwnedAudioPort ? port.native : port;
+    return !kIsWeb && Platform.isIOS && audio is ChannelAudio ? audio : null;
+  }
+
+  Future<void> _readMicMode() async {
+    final channel = _channel;
+    if (channel == null) return;
+    String? mode;
+    try {
+      mode = await channel.microphoneMode();
+    } catch (_) {}
+    if (mounted && mode != _micMode) setState(() => _micMode = mode);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The picker is a system sheet; the choice shows when the app is back.
+    if (state == AppLifecycleState.resumed && session.active) {
+      unawaited(_readMicMode());
+    }
   }
 
   @override
@@ -182,6 +225,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.petAvatar.removeListener(_readClips);
     session.removeListener(_syncClock);
     _ticker?.cancel();
@@ -192,6 +236,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   /// call ends; the compact bar has no timer, so it never ticks there.
   void _syncClock() {
     final live = session.active && session.status != 'connecting';
+    if (live && !_micRead) {
+      _micRead = true;
+      unawaited(_readMicMode());
+    } else if (!session.active) {
+      _micRead = false;
+    }
     if (live) {
       session.liveSince ??= DateTime.now();
     } else if (!session.active) {
@@ -334,7 +384,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                   ? () => unawaited(_action(session.toggleMute))
                   : null,
               color: session.muted ? Nova.red : Nova.text,
-              icon: Icon(session.muted ? LucideIcons.micOff : LucideIcons.mic),
+              icon: NovaSwitcher.icon(
+                child: Icon(
+                  session.muted ? LucideIcons.micOff : LucideIcons.mic,
+                  key: ValueKey(session.muted),
+                ),
+              ),
             ),
             IconButton.filled(
               tooltip: t('挂断', 'End'),
@@ -374,10 +429,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
   bool get _reduced => MediaQuery.disableAnimationsOf(context);
 
   Widget _round({
+    Key? key,
     required String tooltip,
     required IconData icon,
     required VoidCallback? onPressed,
   }) => IconButton(
+    key: key,
     tooltip: tooltip,
     onPressed: onPressed,
     style: IconButton.styleFrom(
@@ -404,7 +461,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
               duration: _reduced
                   ? Duration.zero
                   : const Duration(milliseconds: 700),
-              curve: Curves.easeOut,
+              curve: NovaMotion.enter,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
@@ -459,6 +516,38 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
               ),
             ],
             const Expanded(child: SizedBox(height: 44)),
+            if (widget.onLook != null) ...[
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _round(
+                    key: const ValueKey('call-look-button'),
+                    tooltip: t('形象', 'Look'),
+                    icon: LucideIcons.squareUser,
+                    onPressed: widget.onLook,
+                  ),
+                  if (widget.lookDot)
+                    Positioned(
+                      key: const ValueKey('call-look-dot'),
+                      top: 2,
+                      right: 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: _callHangUp,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: _palette.mid, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (!session.active && !session.connecting)
+                const SizedBox(width: 8),
+            ],
             // Voice settings cannot change a running call, so they only show
             // between calls.
             if (!session.active && !session.connecting)
@@ -467,7 +556,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                 icon: LucideIcons.slidersHorizontal,
                 onPressed: widget.onSettings,
               )
-            else
+            else if (widget.onLook == null)
               const SizedBox(width: 44),
           ],
         ),
@@ -566,6 +655,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                       ],
                     ),
                   ),
+                  if (session.active && _micMode != null && !widget.compact)
+                    _micChip(_micMode!),
                 ],
               );
             }
@@ -627,9 +718,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
                           : 112,
                       width: double.infinity,
                       child: AnimatedSwitcher(
-                        duration: _reduced
-                            ? Duration.zero
-                            : const Duration(milliseconds: 280),
+                        duration: _reduced ? Duration.zero : NovaMotion.base,
                         transitionBuilder: (child, animation) => FadeTransition(
                           opacity: animation,
                           child: SlideTransition(
@@ -721,8 +810,8 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       'Device audio was interrupted. Please restart the call.',
     ),
     'microphone_denied' => t(
-      '麦克风没有权限。去系统设置里允许 NovaCore 使用麦克风，再重新开始通话。',
-      'Microphone permission was denied. Allow NovaCore to use the microphone in system settings.',
+      '麦克风没有权限。去系统设置里允许 NearSide 使用麦克风，再重新开始通话。',
+      'Microphone permission was denied. Allow NearSide to use the microphone in system settings.',
     ),
     'connection_http_401' => t(
       '语音服务不认这把钥匙，去语音设置检查一下密钥。\n详情：HTTP 401',
@@ -771,6 +860,31 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
     ),
   };
 
+  /// The call's microphone mode; a tap opens the system picker.
+  Widget _micChip(String mode) {
+    final label = switch (mode) {
+      'voiceIsolation' => t('人声突显', 'Voice Isolation'),
+      'wideSpectrum' => t('宽谱', 'Wide Spectrum'),
+      _ => t('标准', 'Standard'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TextButton.icon(
+        key: const ValueKey('voice-mic-mode'),
+        onPressed: () => unawaited(_channel?.showMicrophoneModes()),
+        style: TextButton.styleFrom(
+          foregroundColor: _palette.soft(.8),
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: _palette.soft(.2)),
+        ),
+        icon: const Icon(LucideIcons.mic, size: 14),
+        label: Text(label, style: const TextStyle(fontSize: 13)),
+      ),
+    );
+  }
+
   Widget _notice(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Text(
@@ -814,7 +928,9 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
             disabledBackgroundColor: _palette.soft(.06),
             disabledForegroundColor: _palette.soft(.35),
           ),
-          icon: Icon(icon, size: 26),
+          icon: NovaSwitcher.icon(
+            child: Icon(icon, key: ValueKey(icon), size: 26),
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -835,24 +951,6 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Only while Nova talks; it never takes a key's place.
-          SizedBox(
-            height: 40,
-            child: AnimatedOpacity(
-              opacity: session.active && session.isPlaying ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
-              child: TextButton(
-                onPressed: session.active && session.isPlaying
-                    ? () => unawaited(_action(session.interruptPlayback))
-                    : null,
-                style: TextButton.styleFrom(
-                  foregroundColor: _palette.soft(.85),
-                ),
-                child: Text(t('打断播放', 'Interrupt playback')),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -894,7 +992,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel> {
 
   String _taskLabel(String? tool) => switch (tool) {
     'file_write' || 'file_edit' => t('正在编写文件', 'Writing files'),
-    'shell_execute' => t('正在执行命令', 'Running a command'),
+    'shell_execute' || 'shell_jobs' => t('正在执行命令', 'Running a command'),
     'file_read' => t('正在读取文件', 'Reading files'),
     'web_search' || 'web_fetch' => t('正在查找资料', 'Finding information'),
     final String name when name.startsWith('browser_') => t(
@@ -1054,7 +1152,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
       child: AnimatedScale(
         scale: widget.status == 'connecting' ? .88 : 1,
         duration: _reduced ? Duration.zero : const Duration(milliseconds: 600),
-        curve: Curves.easeOutBack,
+        curve: NovaMotion.enter,
         // The portrait or clip is built once per avatar change; the pulse
         // only repaints the aura around it, and the boundary keeps that
         // repaint off the rest of the call screen.
@@ -1091,7 +1189,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
         ? clips.listening
         : null;
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
+      duration: NovaMotion.quick,
       child: clip == null
           ? KeyedSubtree(key: const ValueKey('voice-clip-idle'), child: avatar)
           : ClipOval(

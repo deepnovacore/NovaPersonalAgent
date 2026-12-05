@@ -1,7 +1,7 @@
 {
   "name": "nova-personal-agent",
-  "version": "1.0.2",
-  "description": "Install and launch the Nova Personal Agent desktop client from the command line.",
+  "version": "1.2.0",
+  "description": "Install and launch the NearSide desktop client from the command line.",
   "type": "module",
   "bin": {
     "npa": "./bin/novapersonal.mjs",

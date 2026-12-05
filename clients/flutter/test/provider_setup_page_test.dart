@@ -174,6 +174,79 @@ bool _enabled(WidgetTester tester) =>
     tester.widget<FilledButton>(_key('provider.test')).onPressed != null;
 
 void main() {
+  group('Zhipu plan or pay as you go', () {
+    const plan = 'https://open.bigmodel.cn/api/coding/paas/v4';
+    const pay = 'https://open.bigmodel.cn/api/paas/v4';
+    const noPlan = ProbeFailed(
+      ModelRequestFailure(
+        'model_http_429',
+        status: 429,
+        body: '{"error":{"code":"1113","message":"余额不足或无可用资源包,请充值。"}}',
+      ),
+    );
+    _Backend zhipu(ProbeResult Function(ModelSettingsInput) planAnswer) =>
+        _Backend()
+          ..lister = ((_) => ModelListOk([_m('glm-4.5-air', tools: true)]))
+          ..prober = (input) => input.endpoint == plan
+              ? planAnswer(input)
+              : const ProbeToolCalled();
+
+    testWidgets('a key the plan serves is saved at the plan address', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await _test(tester);
+      expect(backend.probeCalls.first.endpoint, plan);
+      expect(backend.probeCalls.first.newKey, 'abc.def');
+      expect(backend.credentialSaves.single.providerId, 'zhipu-coding');
+      expect(backend.credentialSaves.single.endpoint, plan);
+      expect(find.textContaining('套餐额度'), findsOneWidget);
+      expect(find.textContaining(' · 套餐'), findsOneWidget);
+    });
+
+    testWidgets('without a plan the key goes to pay as you go, and says so', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => noPlan);
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu-coding');
+      await _type(tester, 'provider.key', 'abc.def');
+      await _test(tester);
+      expect(backend.credentialSaves.single.providerId, 'zhipu');
+      expect(backend.credentialSaves.single.endpoint, pay);
+      expect(find.textContaining('从账户余额扣'), findsOneWidget);
+      expect(find.textContaining(' · 按量'), findsOneWidget);
+    });
+
+    testWidgets('an unclear answer leaves the chosen address alone', (
+      tester,
+    ) async {
+      final backend = zhipu(
+        (_) => const ProbeFailed(AgentFailure('network_unavailable')),
+      );
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await _test(tester);
+      expect(backend.credentialSaves.single.endpoint, pay);
+    });
+
+    testWidgets('other providers send no plan request', (tester) async {
+      final backend = _Backend()
+        ..lister = (_) => ModelListOk([_m('deepseek-v3.1')]);
+      await _open(tester, backend);
+      await _chip(tester, 'deepseek');
+      await _type(tester, 'provider.key', 'sk-deep');
+      await _test(tester);
+      expect(backend.probeCalls.map((i) => i.endpoint).toSet(), {
+        'https://api.deepseek.com',
+      });
+    });
+  });
+
   testWidgets('credential setup opens the full page, not a dialog', (
     tester,
   ) async {
