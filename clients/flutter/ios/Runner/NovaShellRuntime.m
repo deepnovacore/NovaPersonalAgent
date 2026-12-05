@@ -224,6 +224,25 @@ static void announceJobs(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:NovaShellJobsChangedNotification object:nil userInfo:@{@"jobs":jobs}];
     });
 }
+// While a kept server runs: gives it its URL once it answers, and reports a
+// change in whether it answers on a network address (slow to bind, Wi-Fi
+// joined later). Each check is scheduled on its own, so no thread waits in
+// between, and the chain ends once the job exits or is stopped. Probes never
+// run on jobQueue.
+static void watchJob(NovaShellJob *job, NSInteger port, BOOL ready, BOOL reachable) {
+    if (job.exited || job.stopping) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((ready ? 5.0 : 0.5) * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (job.exited || job.stopping) return;
+        BOOL nowReady = ready || loopbackListening(port), nowReachable = reachable;
+        if (nowReady && !ready) {
+            dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
+        }
+        if (nowReady && (nowReachable = networkListening(port)) != reachable) {
+            dispatch_async(jobQueue, ^{ if (currentJob == job) { job.networkReachable = nowReachable; announceJobs(); } });
+        }
+        watchJob(job, port, nowReady, nowReachable);
+    });
+}
 // Whether every process the job started is gone. Its own exit may not have
 // confirmed it (a descendant outlived the sweep); sweep again before saying so.
 static BOOL jobCleared(NovaShellJob *job) {
@@ -439,30 +458,9 @@ static NSMutableDictionary *jobFailure(NSString *message) {
                 [response addEntriesFromDictionary:describeJob(job)];
                 response[@"status"] = @"running";
                 if (port > 0) response[@"listening"] = @(job.ready);
-                if (port > 0) {
-                    // A server that answers after this reply still gets its
-                    // URL, and one reachable from the network later (slow to
-                    // bind, or Wi-Fi joined afterwards) is still reported.
-                    // Started only now, so it never races the reply; probes
-                    // run here, never on jobQueue.
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                        BOOL ready = job.ready, reachable = job.networkReachable;
-                        while (!job.exited && !job.stopping) {
-                            if (!ready && loopbackListening(port)) {
-                                ready = YES;
-                                dispatch_async(jobQueue, ^{ if (currentJob == job && !job.ready) { job.ready = YES; announceJobs(); } });
-                            }
-                            if (ready) {
-                                BOOL now = networkListening(port);
-                                if (now != reachable) {
-                                    reachable = now;
-                                    dispatch_async(jobQueue, ^{ if (currentJob == job) { job.networkReachable = now; announceJobs(); } });
-                                }
-                            }
-                            usleep(ready ? 5000000 : 500000);
-                        }
-                    });
-                }
+                // Started only now, so it never races the reply. A server ready
+                // at start was just probed; its next check comes later.
+                if (port > 0) watchJob(job, port, job.ready, job.networkReachable);
                 response[@"expires_in_seconds"] = @((int)MAX(0, NovaShellJobLifetime + job.startedAt.timeIntervalSinceNow));
                 announceJobs();
             }
