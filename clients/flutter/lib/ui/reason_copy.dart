@@ -230,6 +230,11 @@ const _reasons = <String, (String, String)>{
     '等待确认超过 2 小时，这次任务没有执行',
     'Confirmation waited more than 2 hours; this run did not execute',
   ),
+  'ran_elsewhere': ('这次由另一台设备运行', 'Another device ran this one'),
+  'missed_slot': (
+    '到点后两小时内没有设备运行，这次已错过',
+    'No device ran it within two hours, so this one was missed',
+  ),
   'superseded_by_next_slot': (
     '一直没有等到确认，已由下一次任务接替',
     'Never confirmed; the next run replaced it',

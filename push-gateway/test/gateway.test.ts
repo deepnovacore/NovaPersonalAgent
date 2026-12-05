@@ -186,3 +186,48 @@ test('registration needs a valid grant from a trusted hub; one handle per subjec
     assert.throws(() => new Gateway({statePath: join(f.dir, 'none'), providers: {}, hubKeys: []}), /no_hub_keys/);
   } finally {f.close();}
 });
+
+// 12-hub-spec §2.7.1: an encrypted notice rides on a wake.
+const jwe = (ciphertext = 'Y2lwaGVy') => `${Buffer.from('{"alg":"dir","enc":"A256GCM"}').toString('base64url')}..AAAAAAAAAAAAAAAA.${ciphertext}.AAAAAAAAAAAAAAAAAAAAAA`;
+
+test('a notice passes through untouched; malformed ones are refused before any send', async () => {
+  const f = fixture();
+  try {
+    const r = f.gateway.register(g({provider: 'apns', token: 't', environment: 'sandbox'}));
+    assert.deepEqual(await f.gateway.wake(r.handle, r.credential, {ciphertext: jwe(), tag: 'task_1'}), {status: 'accepted'});
+    assert.deepEqual(f.sent.at(-1), {token: 't', handle: r.handle, environment: 'sandbox', notice: {ciphertext: jwe(), tag: 'task_1'}});
+    const other = Buffer.from('{"alg":"dir","enc":"A128GCM"}').toString('base64url');
+    for (const bad of [{ciphertext: 'x'}, {ciphertext: jwe('a'.repeat(3000))}, {ciphertext: jwe().replace('..', '.key.')},
+      {ciphertext: `${other}..AAAA.AAAA.AAAA`}, {ciphertext: jwe(), tag: 'bad tag'}, {ciphertext: jwe(), tag: 'x'.repeat(65)}]) {
+      await assert.rejects(f.gateway.wake(r.handle, r.credential, bad), /invalid_notice/);
+    }
+    assert.equal(f.sent.length, 1);
+  } finally {f.close();}
+});
+
+test('visible notices have their own daily allowance per handle; silent wakes keep theirs', async () => {
+  const f = fixture({limits: {perHandleNotice: 2}});
+  try {
+    const r = f.gateway.register(g({provider: 'fcm', token: 't'}));
+    for (const expected of ['accepted', 'accepted', 'quota_exceeded']) assert.equal((await f.gateway.wake(r.handle, r.credential, {ciphertext: jwe()})).status, expected);
+    assert.equal((await f.gateway.wake(r.handle, r.credential)).status, 'accepted');
+  } finally {f.close();}
+});
+
+test('HTTP: /v1/wake takes an optional ciphertext and tag', async () => {
+  const f = fixture();
+  const server = createServer(createGatewayServer(f.gateway));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (body: object, token: string) => (await fetch(base + '/v1/wake', {method: 'POST', headers: {'content-type': 'application/json', authorization: `Bearer ${token}`}, body: JSON.stringify(body)})).status;
+  try {
+    const r = f.gateway.register(g({provider: 'fcm', token: 'device'}));
+    assert.equal(await call({handle: r.handle, ciphertext: jwe(), tag: 'k'}, r.credential), 200);
+    assert.equal(await call({handle: r.handle, tag: 'k'}, r.credential), 400);
+    assert.equal(await call({handle: r.handle, ciphertext: jwe(), extra: 1}, r.credential), 400);
+    assert.deepEqual(f.sent.map(m => m.notice), [{ciphertext: jwe(), tag: 'k'}]);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    f.close();
+  }
+});

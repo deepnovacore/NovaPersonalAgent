@@ -134,6 +134,13 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   const created = await a.store.space({action: 'create', hubUrl})
   assert.equal(created.mode, 'synced', JSON.stringify(created))
   assert.match(created.recoveryCode as string, /^[A-Z2-9]{24}$/u)
+  // A healthy synced status carries no `error`: that key is an action's failure alone; a round's is `syncError`.
+  assert.equal('error' in created, false)
+  assert.equal(created.syncError, null)
+  // The code stays in memory until the page confirms it saved (a closed settings window shows it next time).
+  assert.equal((await a.store.space({action: 'status'})).recoveryCode, created.recoveryCode)
+  assert.equal('recoveryCode' in await a.store.space({action: 'recovery_saved'}), false)
+  assert.equal('recoveryCode' in await a.store.space({action: 'status'}), false)
   const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
   const joining = await b.store.space({action: 'join', invitation}) as {code: string}
   const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string, code: string}[]}
@@ -179,6 +186,11 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.deepEqual(await a.store.callDevice(deviceB, 'ping', null), {})
   await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
   await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
+  // A new background owner preference is elected at once, not on the minute timer.
+  const before = (await a.store.space({action: 'status'})).owner as {all: string}
+  const other = (status.members as string[]).find(d => d !== before.all)!
+  const chosen = await a.store.space({action: 'owner', preference: other})
+  assert.deepEqual(chosen.owner, {preference: other, extraction: other, all: other})
 })
 
 test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
@@ -190,6 +202,11 @@ test('a join cancelled before the other device admits it leaves this desktop loc
   configure(b.store)
   await a.store.space({action: 'create', hubUrl})
   const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+  // Cancelled while the request is still out: the answer, once it lands, is dropped rather than waited on.
+  const early = b.store.space({action: 'join', invitation})
+  await b.store.space({action: 'join_cancel'})
+  assert.deepEqual(await early, {error: 'not_joining'})
+  assert.equal((await b.store.space({action: 'status'})).joining, false)
   await b.store.space({action: 'join', invitation})
   assert.equal((await b.store.space({action: 'join_cancel'})).joining, false)
   const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string}[]}

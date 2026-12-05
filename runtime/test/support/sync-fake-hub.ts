@@ -270,6 +270,10 @@ export class FakeIdentity implements SyncIdentity {
     return `${snapshot.from}:${digest(snapshot)}`
   }
 
+  knows(_device: string): boolean {
+    return true
+  }
+
   verify(entry: HubEntry): boolean {
     const {sig, ...rest} = entry
     return sig === `${entry.from}:${digest(rest)}`

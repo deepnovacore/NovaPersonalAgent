@@ -22,6 +22,8 @@
 	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
 	<key>NSRemindersUsageDescription</key>
 	<string>When you ask about your reminders in a conversation, NearSide reads them. It asks you before changing anything.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID confirms it is you before another of your devices does something important, such as deleting files.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>NearSide uses the microphone only after you start a call or dictation.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

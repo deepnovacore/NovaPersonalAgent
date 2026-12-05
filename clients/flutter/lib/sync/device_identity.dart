@@ -79,6 +79,9 @@ class DeviceSyncIdentity implements SyncIdentity {
   );
 
   @override
+  bool knows(String device) => _signingX(device) != null;
+
+  @override
   bool verify(HubEntry entry) {
     final x = _signingX(entry['from'] as String);
     return x != null &&

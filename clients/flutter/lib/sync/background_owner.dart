@@ -45,5 +45,13 @@ String? backgroundOwner({
 abstract final class BackgroundGate {
   static bool Function(BackgroundWork work) allows = _always;
   static bool _always(BackgroundWork _) => true;
-  static void reset() => allows = _always;
+
+  /// Whether this Space is synced with other members: scheduled runs then
+  /// go by the `work` log's claims (15 §3.2).
+  static bool Function() shared = _never;
+  static bool _never() => false;
+  static void reset() {
+    allows = _always;
+    shared = _never;
+  }
 }

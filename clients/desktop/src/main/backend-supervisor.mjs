@@ -214,7 +214,7 @@ export function publicRuntimeCapabilityStatus(value) {
 const BLOCKING_CREDENTIALS = new Set(['OPENAI_API_KEY', 'GEMINI_API_KEY', 'STEPFUN_API_KEY', 'DASHSCOPE_API_KEY', 'DEEPSEEK_API_KEY', 'ARK_API_KEY', 'DOUBAO_BIGMODEL_API_KEY'])
 
 /** One private utility child owns every pending request; replacement closes this handle. */
-export function createBackendControl(child, {onStatus = () => {}, onUsage = () => {}, onSpaceModelsChanged = () => {}} = {}) {
+export function createBackendControl(child, {onStatus = () => {}, onUsage = () => {}, onSpaceModelsChanged = () => {}, onCredentialsWrite = () => {}} = {}) {
   const pending = new Map()
   let closed = false
   // Short, fixed reasons let the settings page tell a slow backend from a missing or restarting one.
@@ -225,6 +225,11 @@ export function createBackendControl(child, {onStatus = () => {}, onUsage = () =
     if (closed || !message || typeof message !== 'object') return
     if (message.type === 'nova.space.models.changed') {
       if (Object.keys(message).length === 1) onSpaceModelsChanged()
+      return
+    }
+    // 17 §5: values from the Space's credentials log for main to store; answered with `space.credentials.local`.
+    if (message.type === 'nova.space.credentials.write') {
+      if (typeof message.id === 'string' && message.id.length <= 80 && message.values && typeof message.values === 'object' && !Array.isArray(message.values)) onCredentialsWrite({id: message.id, values: message.values})
       return
     }
     if (message.type === 'nova.usage') {

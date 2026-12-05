@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../sync/push_notice.dart' show newNoticeKey;
 import '../sync/space_sync.dart' show BindingStore;
 
 // "New data" wakeups (12-hub-spec §2.7). This device registers its push
@@ -13,6 +14,11 @@ import '../sync/space_sync.dart' show BindingStore;
 // gateway for a content-free silent push and this device runs one sync round.
 // Best effort throughout: sync stays authoritative, a missed wake only waits
 // for the next open.
+//
+// Notices with content (12-hub-spec §2.7.1): this phone also keeps its own
+// 32-byte notification key per Space, hands it to the native extension under
+// the handle (`configureSpace`) and publishes it to the members through the
+// settings log (`device.<id>.push`); a new key after every change of epoch.
 
 /// The push gateway this build registers with: deployment configuration,
 /// empty in public source (wakeups off).
@@ -44,6 +50,19 @@ abstract interface class PushPlatform {
 
   /// Ends the OS wake window opened by the `wake` event [id].
   Future<void> wakeDone({required int id, required bool synced});
+
+  /// Stores [key] for notices arriving under [handle] (12 §2.7.1).
+  Future<void> configureSpace({required String handle, required String key});
+
+  /// Forgets the key for [handle].
+  Future<void> removeSpace(String handle);
+
+  /// What notices show: content (T3) and quiet hours, "HH:mm" local.
+  Future<void> setNoticePrefs({
+    required bool showContent,
+    String? quietStart,
+    String? quietEnd,
+  });
 }
 
 class NativePushPlatform implements PushPlatform {
@@ -61,6 +80,25 @@ class NativePushPlatform implements PushPlatform {
   @override
   Future<void> wakeDone({required int id, required bool synced}) =>
       _channel.invokeMethod<void>('wakeDone', {'id': id, 'synced': synced});
+  @override
+  Future<void> configureSpace({required String handle, required String key}) =>
+      _channel.invokeMethod<void>('configureSpace', {
+        'handle': handle,
+        'notificationKey': key,
+      });
+  @override
+  Future<void> removeSpace(String handle) =>
+      _channel.invokeMethod<void>('removeSpace', {'handle': handle});
+  @override
+  Future<void> setNoticePrefs({
+    required bool showContent,
+    String? quietStart,
+    String? quietEnd,
+  }) => _channel.invokeMethod<void>('setNoticePrefs', {
+    'showContent': showContent,
+    'quietStart': ?quietStart,
+    'quietEnd': ?quietEnd,
+  });
 }
 
 /// Wakeups for one synced Space; one instance while its sync is attached.
@@ -71,6 +109,8 @@ class SpacePush {
     required this.setHubTarget,
     required this.getGrant,
     required this.onWake,
+    this.epoch,
+    this.onNoticeKey,
     this.gatewayUrl = configuredPushGateway,
     this.platform = const NativePushPlatform(),
     PushGatewayRequest? request,
@@ -90,6 +130,13 @@ class SpacePush {
 
   /// One sync round; concurrent wakes may share it.
   final Future<void> Function() onWake;
+
+  /// The Space's newest epoch: a key made under an older one is replaced.
+  final int Function()? epoch;
+
+  /// This phone's notification key, once the native side holds it: for the
+  /// settings log (`device.<id>.push`).
+  final void Function(String key)? onNoticeKey;
   final String gatewayUrl;
   final PushPlatform platform;
   final PushGatewayRequest request;
@@ -99,6 +146,7 @@ class SpacePush {
   static const renewEvery = Duration(days: 1);
 
   static String _key(String localSpace) => 'nova.push.wake.$localSpace';
+  static String _noticeKey(String localSpace) => 'nova.push.notice.$localSpace';
 
   StreamSubscription<Map<String, dynamic>>? _events;
   Future<void> _registering = Future.value();
@@ -202,8 +250,10 @@ class SpacePush {
       if (saved != null &&
           sameToken &&
           at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
+        await _noticeReady(saved['handle'] as String);
         return;
       }
+      final before = saved?['handle'] as String?;
       // The gateway registers only members its trusted hub vouches for; a
       // removed device gets no grant and its lease runs out.
       final grant = await getGrant();
@@ -242,9 +292,39 @@ class SpacePush {
         'credential': saved['credential'] as String,
       });
       if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
+      final handle = saved['handle'] as String;
+      if (before != null && before != handle) {
+        await platform.removeSpace(before).catchError((Object _) {});
+      }
+      await _noticeReady(handle);
     } catch (error) {
       debugPrint('[Nova] push wake registration skipped: $error');
     }
+  }
+
+  /// Makes sure the native side holds this phone's notification key under
+  /// [handle], a new one when the epoch moved on (a member may have been
+  /// removed), then hands it on for the settings log.
+  Future<void> _noticeReady(String handle) async {
+    if (_stopped) return;
+    final current = epoch?.call() ?? 0;
+    final raw = await store.read(_noticeKey(localSpace));
+    final saved = raw == null
+        ? null
+        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final fresh =
+        saved == null ||
+        saved['key'] is! String ||
+        (saved['epoch'] as int? ?? 0) < current;
+    final key = fresh ? newNoticeKey() : saved['key'] as String;
+    if (fresh || saved['handle'] != handle) {
+      await platform.configureSpace(handle: handle, key: key);
+      await store.write(
+        _noticeKey(localSpace),
+        jsonEncode({'key': key, 'epoch': current, 'handle': handle}),
+      );
+    }
+    if (!_stopped) onNoticeKey?.call(key);
   }
 
   /// Sync turned off or this device left: the gateway forgets the handle.
@@ -253,12 +333,17 @@ class SpacePush {
     String localSpace,
     BindingStore store, {
     PushGatewayRequest? request,
+    PushPlatform platform = const NativePushPlatform(),
   }) async {
     try {
+      await store.write(_noticeKey(localSpace), null);
       final raw = await store.read(_key(localSpace));
       if (raw == null) return;
       await store.write(_key(localSpace), null);
       final saved = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      await platform
+          .removeSpace(saved['handle'] as String)
+          .catchError((Object _) {});
       await (request ?? gatewayRequest)(
         'DELETE',
         Uri.parse(

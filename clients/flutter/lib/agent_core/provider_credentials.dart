@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../space/space_storage.dart';
 import 'model_client.dart';
+import 'dev_key_seed.dart';
 import 'model_presets.dart';
 
 class ProviderCredential {
@@ -39,13 +40,38 @@ class ProviderCredential {
   };
 }
 
-/// Device-wide API keys; model selections and OAuth accounts stay Space-scoped.
+/// API keys of one Space (all Spaces in development builds); model
+/// selections and OAuth accounts stay Space-scoped.
 class ProviderCredentials {
   ProviderCredentials({
     this.storage = const FlutterSecureStorage(),
     this.readOnly = false,
-  });
+    bool? shared,
+  }) : shared = shared ?? sharedByDefault,
+       _suffix = SpaceStorage.secureKey('');
   final FlutterSecureStorage storage;
+
+  /// Development builds (`NOVA_DEV_KEYS`) share; tests switch it.
+  static bool sharedByDefault = devKeysEnabled;
+
+  /// One registry for every Space on this device: development builds only
+  /// (`NOVA_DEV_KEYS`), so debugging does not mean pasting keys per Space.
+  /// Otherwise each Space keeps its own keys, captured at construction: a
+  /// later Space switch never moves an instance to another Space's keys.
+  final bool shared;
+  final String _suffix;
+
+  /// [base] as this instance stores it: shared, or in its own Space.
+  String _scoped(String base) => shared ? base : '$base$_suffix';
+  String get _key => _scoped(storageKey);
+  String get _aliasKey => _scoped(aliasKey);
+  String get _noticeKey => _scoped(mergeNoticeKey);
+
+  /// Whether a stored setting [key] (of [base]) is one this registry serves:
+  /// every Space's when shared, else only its own Space's.
+  bool _serves(String key, String base) => shared
+      ? key == base || key.startsWith('$base.space.')
+      : key == _scoped(base);
 
   /// For the headless scheduled-run engine. It runs in its own isolate, so the
   /// queue below cannot order its writes against the app's: it never writes.
@@ -100,7 +126,7 @@ class ProviderCredentials {
 
   /// [body] gets the migrated registry.
   Future<T> _run<T>(Future<T> Function(List<ProviderCredential> entries) body) {
-    final old = _tails[storageKey];
+    final old = _tails[_key];
     Future<T> execute() async {
       try {
         // [_migrate] records its setting rewrites here, so [_mergeDuplicates]
@@ -109,8 +135,8 @@ class ProviderCredentials {
         // imported in decides which duplicate is kept, so every reader (the
         // headless engine included) must import them in the same order.
         final records = SplayTreeMap.of(await storage.readAll());
-        final entries = _load(records[storageKey]);
-        _aliases = _loadAliases(records[aliasKey]);
+        final entries = _load(records[_key]);
+        _aliases = _loadAliases(records[_aliasKey]);
         await _migrateRegistries(entries, records);
         await _migrate(entries, records);
         await _mergeDuplicates(entries, records);
@@ -125,10 +151,10 @@ class ProviderCredentials {
 
     final result = old == null ? execute() : old.then((_) => execute());
     final tail = result.then<void>((_) {}, onError: (Object _) {});
-    _tails[storageKey] = tail;
+    _tails[_key] = tail;
     unawaited(
       tail.whenComplete(() {
-        if (identical(_tails[storageKey], tail)) _tails.remove(storageKey);
+        if (identical(_tails[_key], tail)) _tails.remove(_key);
       }),
     );
     return result;
@@ -233,7 +259,7 @@ class ProviderCredentials {
   }
 
   Future<void> _writeAliases() =>
-      storage.write(key: aliasKey, value: jsonEncode(_aliases));
+      storage.write(key: _aliasKey, value: jsonEncode(_aliases));
 
   Future<ProviderCredential> save({
     String? id,
@@ -386,12 +412,12 @@ class ProviderCredentials {
   /// merged registry, so it survives a crash between the two; it is only
   /// reported once the registry really holds one key per provider.
   Future<bool> takeMergeNotice() => _run((entries) async {
-    if (readOnly || await storage.read(key: mergeNoticeKey) == null) {
+    if (readOnly || await storage.read(key: _noticeKey) == null) {
       return false;
     }
     final scopes = entries.map((e) => (e.endpoint, e.auth)).toSet();
     if (scopes.length != entries.length) return false;
-    await storage.delete(key: mergeNoticeKey);
+    await storage.delete(key: _noticeKey);
     return true;
   });
 
@@ -458,7 +484,7 @@ class ProviderCredentials {
 
   Future<void> _write(List<ProviderCredential> entries) async {
     await storage.write(
-      key: storageKey,
+      key: _key,
       value: jsonEncode({
         'version': 1,
         'credentials': entries.map((e) => e.toJson()).toList(),
@@ -467,15 +493,21 @@ class ProviderCredentials {
     _changes.add(null);
   }
 
+  /// Shared (development): every Space's registry folds into the device one.
+  /// Per Space: the device-wide registry an earlier build kept moves into the
+  /// first Space that opens it; the other Spaces start without its keys.
   Future<void> _migrateRegistries(
     List<ProviderCredential> entries,
     Map<String, String> records,
   ) async {
-    final oldKeys = records.keys
-        .where((key) => key.startsWith('$storageKey.space.'))
-        .toList();
+    final oldKeys = shared
+        ? records.keys.where((key) => key.startsWith('$storageKey.space.'))
+        : [
+            if (_key != storageKey && records.containsKey(storageKey))
+              storageKey,
+          ];
     if (oldKeys.isEmpty) return;
-    for (final key in oldKeys) {
+    for (final key in oldKeys.toList()) {
       for (final entry in _load(records[key])) {
         final existing = entries.where((e) => e.id == entry.id).firstOrNull;
         if (existing == null) {
@@ -486,10 +518,17 @@ class ProviderCredentials {
         }
       }
     }
+    if (!shared) {
+      _aliases = {..._loadAliases(records[aliasKey]), ..._aliases};
+    }
     // Preserve IDs; keys sharing an endpoint are merged by [_mergeDuplicates].
     if (readOnly) return;
     await _write(entries);
-    for (final key in oldKeys) {
+    if (!shared) {
+      await _writeAliases();
+      await storage.delete(key: aliasKey);
+    }
+    for (final key in oldKeys.toList()) {
       await storage.delete(key: key);
     }
   }
@@ -502,12 +541,8 @@ class ProviderCredentials {
     var registryChanged = false;
     for (final record in records.entries) {
       final configKey = record.key;
-      final model =
-          configKey == 'nova.dart-model.v1' ||
-          configKey.startsWith('nova.dart-model.v1.space.');
-      final voice =
-          configKey == 'nova.voice.v1' ||
-          configKey.startsWith('nova.voice.v1.space.');
+      final model = _serves(configKey, 'nova.dart-model.v1');
+      final voice = _serves(configKey, 'nova.voice.v1');
       if (!model && !voice) continue;
       Map<String, dynamic> value;
       try {
@@ -589,14 +624,9 @@ class ProviderCredentials {
     }
   }
 
-  static bool _isModelConfig(String key) =>
-      key == 'nova.dart-model.v1' ||
-      key.startsWith('nova.dart-model.v1.space.');
-  static bool _isSupportConfig(String key) =>
-      key == 'nova.model-support.v1' ||
-      key.startsWith('nova.model-support.v1.space.');
-  static bool _isVoiceConfig(String key) =>
-      key == 'nova.voice.v1' || key.startsWith('nova.voice.v1.space.');
+  bool _isModelConfig(String key) => _serves(key, 'nova.dart-model.v1');
+  bool _isSupportConfig(String key) => _serves(key, 'nova.model-support.v1');
+  bool _isVoiceConfig(String key) => _serves(key, 'nova.voice.v1');
   static const _voiceSlots = ['integrated', 'asr', 'tts', 'fastLlm'];
 
   /// Older builds kept several keys per endpoint; now there is one. For each
@@ -678,7 +708,7 @@ class ProviderCredentials {
     // between the two would lose them for good, since the next run finds
     // nothing to merge.
     await _writeAliases();
-    await storage.write(key: mergeNoticeKey, value: '1');
+    await storage.write(key: _noticeKey, value: '1');
     entries.removeWhere((e) => keeperOf.containsKey(e.id));
     await _write(entries);
   }

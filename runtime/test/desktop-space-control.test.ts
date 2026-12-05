@@ -15,6 +15,13 @@ test('a synced status carries every member name, this computer as it names itsel
   assert.deepEqual(c.inputs, [{action: 'status'}])
 })
 
+test('a synced status with the last round\'s failure still gets its names: only `error` is a failure', async () => {
+  const c = control({mode: 'synced', device: 'mac1', members: ['mac1'], health: 'offline', syncError: 'unreachable'})
+  const result = await handleSpace(c, {action: 'status'}) as {names: Record<string, unknown>, syncError: string}
+  assert.deepEqual(result.names, {mac1: self})
+  assert.equal(result.syncError, 'unreachable')
+})
+
 test('a local status, failures and malformed requests pass through without names', async () => {
   assert.deepEqual(await handleSpace(control({mode: 'local', available: true, joining: false}), {action: 'status'}), {mode: 'local', available: true, joining: false})
   assert.deepEqual(await handleSpace(control({error: 'unreachable'}), {action: 'sync'}), {error: 'unreachable'})

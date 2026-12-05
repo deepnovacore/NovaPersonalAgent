@@ -541,7 +541,8 @@ void main() {
         'memory_forget',
       ]);
       for (final tool in definitions) {
-        expect(tool.risk, 'low');
+        // Recall only reads: a delegated run does not ask the Space for it.
+        expect(tool.risk, tool.name == 'memory.recall' ? 'read' : 'low');
         expect(local.needsApproval(tool, {}), isFalse);
       }
       expect(

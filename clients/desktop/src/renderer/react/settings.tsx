@@ -465,7 +465,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return createElement(tag, p, experienceSection, ...children.map(renderNode));
         }
         if (tag === 'main' && category === 'devices')
-            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} experienceActive={Boolean(experienceState?.active)}/>, ...children.map(renderNode));
+            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
         return createElement(tag, p, ...children.map(renderNode));
     }
     return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{shown(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{navCategories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {

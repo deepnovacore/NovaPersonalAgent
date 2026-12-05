@@ -168,6 +168,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   static String _key(String localSpace) => 'nova.sync.binding.$localSpace';
 
+  /// The keychain entry holding a Space's credentials engine file (17 §5).
+  static String credentialsStorageKey(String hubSpace) =>
+      'nova.space-credentials.v1.$hubSpace';
+
   // ---- persistence ----
 
   Json _binding() => {
@@ -243,18 +247,40 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
-  /// Forgets the binding (sync turned off, or this device removed).
-  /// Forgets the binding; with [directory], also the owner decision, so the
-  /// Space is plain local again for the headless engine.
+  /// Forgets the binding (sync turned off, or this device removed); with
+  /// [directory], also the owner decision and the Space's log files
+  /// (space_logs.dart), so the Space is plain local again for the headless
+  /// engine and a later join starts clean.
   static Future<void> unbind(
     String localSpace,
     BindingStore store, {
     Directory? directory,
   }) async {
+    // The credentials engine file (17 §5) is in the keychain under the Space
+    // id: read it from the binding before the binding goes.
+    String? hubSpace;
+    try {
+      final raw = await store.read(_key(localSpace));
+      if (raw != null) hubSpace = (jsonDecode(raw) as Map)['space'] as String?;
+    } catch (_) {}
     await store.write(_key(localSpace), null);
+    if (hubSpace != null) {
+      await store.write(credentialsStorageKey(hubSpace), null);
+    }
     await SpacePush.forget(localSpace, store);
-    if (directory != null) {
-      final file = File('${directory.path}/sync-owner.json');
+    if (directory == null) return;
+    for (final name in [
+      'sync-owner.json',
+      'conversation-sync.json',
+      'settings-sync.json',
+      'settings-push',
+      'work-sync.json',
+      'schedule-sync.json',
+      'space-tasks-delivered.json',
+      'space-tasks-parked.json',
+      'calls-seen.json',
+    ]) {
+      final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
     }
   }
@@ -472,9 +498,38 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     identity.update(next, next.keysFor(device, keys.encryption));
     await _persist();
     notifyListeners();
+    if (removed) {
+      unawaited(_retire());
+    } else {
+      // A new epoch (a member removed) means a new notification key (§2.7.1).
+      unawaited(_push?.refresh());
+    }
   }
 
   bool get removed => !chain.members.containsKey(device);
+
+  /// Set by the Space's logs: lets go of what only works while a member
+  /// (the credentials log and its single-refresher gate).
+  void Function()? onRemoved;
+  bool _retired = false;
+
+  /// This device was removed: its local data stays, but nothing that only a
+  /// member can use (the notification key and gateway handle, the synced
+  /// credentials file, the refresh gate waiting on other devices) is kept.
+  Future<void> _retire() async {
+    if (_retired) return;
+    _retired = true;
+    _push?.stop();
+    _push = null;
+    onRemoved?.call();
+    onRemoved = null;
+    try {
+      await SpacePush.forget(localSpace, store);
+      await store.write(credentialsStorageKey(hubSpace), null);
+    } catch (_) {
+      _retired = false;
+    }
+  }
 
   // ---- background work (S7) ----
 
@@ -484,6 +539,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   /// Members' own names for themselves, from the settings log (14 §3.1).
   Map<String, String> deviceNames = const {};
+
+  // ---- notices with content (12 §2.7.1) ----
+
+  /// This phone's notification key, once the native side holds it.
+  String? noticeKey;
+
+  /// Hands [noticeKey] to the settings log (set by the logs).
+  void Function(String key)? noticeKeyListener;
 
   /// The owner of each kind of work as last decided with fresh hub data,
   /// and when.
@@ -512,6 +575,34 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   static const offlineGrace = extractionTakeover;
 
   String? ownerOf(BackgroundWork work) => _owners[work];
+
+  /// Synced with other members (15 §3.2: scheduled runs go by claims).
+  bool get shared => !removed && chain.members.length > 1;
+
+  /// Whether the last decision written for [directory] found other members,
+  /// at any age: a synced Space even before its logs are read.
+  static bool cachedShared(Directory directory) {
+    try {
+      final file = File('${directory.path}/sync-owner.json');
+      if (!file.existsSync()) return false;
+      return (jsonDecode(file.readAsStringSync()) as Map)['sole'] == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The owner of background work `all` and when the hub last saw it, on
+  /// this phone's clock, while the last decision is fresh (planner input,
+  /// 15 §3.3). Null without one.
+  ({String? owner, int? ownerSeen})? get schedulePresence {
+    final at = _decidedAt;
+    if (at == null || at.elapsed > offlineGrace) return null;
+    final owner = _owners[BackgroundWork.all];
+    return (owner: owner, ownerSeen: owner == null ? null : _seenLocal[owner]);
+  }
+
+  /// When the hub last saw each member, converted to this phone's clock.
+  Map<String, int> _seenLocal = const {};
 
   /// The last decision written for [directory], for the headless engine,
   /// which opens no hub link. Null when the Space has never synced.
@@ -564,6 +655,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     }
     // Freshness by the hub's clock: a phone's clock may be off.
     final now = DateTime.fromMillisecondsSinceEpoch(hubNow);
+    final local = DateTime.now().millisecondsSinceEpoch;
+    _seenLocal = {
+      for (final e in seen.entries) e.key: local - (hubNow - e.value.at),
+    };
     for (final work in BackgroundWork.values) {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,
@@ -631,11 +726,22 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         }
       },
     );
-    calls = DeviceCalls(live, _newestKeys, _served);
+    calls = DeviceCalls(
+      live,
+      _newestKeys,
+      _served,
+      seenFile: File('${directory.path}/calls-seen.json'),
+    );
     _live = live;
     _calls = calls;
     if (_foreground && !removed) _live!.start();
     unawaited(syncLedger(ledger));
+    // Removed before this start: let go of member-only state again rather
+    // than registering a notification key for a Space it left.
+    if (removed) {
+      unawaited(_retire());
+      return;
+    }
     unawaited(
       (_push = SpacePush(
         localSpace: localSpace,
@@ -648,6 +754,13 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         onWake: () async {
           await wake();
           if (health != SyncHealth.synced) throw StateError('$lastError');
+        },
+        epoch: () => _newestKeys()?.epoch ?? 0,
+        onNoticeKey: (key) {
+          if (noticeKey == key) return;
+          noticeKey = key;
+          noticeKeyListener?.call(key);
+          nudge();
         },
       )).start(),
     );
@@ -696,10 +809,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
   }
 
-  /// What other devices may call here. P3 adds the published tools; until
-  /// then only reachability.
+  /// Runs this device's published tools for another device (15 §P3), set by
+  /// the app; calls to `tool.<name>` answer `unavailable` without it.
+  Future<Object?> Function(String from, String tool, Object? args)? toolHandler;
+
+  /// What other devices may call here: reachability, and the tools this
+  /// device publishes (15 §P3).
   Future<Object?> _served(String from, String method, Object? params) async {
     if (method == 'ping') return const <String, Object?>{};
+    if (method.startsWith('tool.') && method.length > 5) {
+      final handler = toolHandler;
+      if (handler == null) throw const DeviceCallError('unavailable');
+      return handler(from, method.substring(5), params);
+    }
     throw const DeviceCallError('unknown_method');
   }
 
@@ -720,7 +842,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _hint = null;
     }
     if (value && _attached != null) unawaited(syncLedger(_attached!));
-    if (value) unawaited(_push?.refresh());
+    if (value && !removed) unawaited(_push?.refresh());
   }
 
   /// A hint earns a round that starts after it: if one is already running
@@ -743,6 +865,21 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     final ledger = _attached;
     if (ledger?.syncLedger?.hasUnsent != true) return;
     nudge();
+  }
+
+  /// A round now, after any running one (which may have collected the queue
+  /// before this): an approval answer must reach the others within seconds
+  /// (15 §P5).
+  void roundNow() {
+    final ledger = _attached;
+    if (ledger == null) return;
+    _debounce?.cancel();
+    _debounce = null;
+    unawaited(
+      (_round ?? Future<void>.value()).then((_) {
+        if (identical(_attached, ledger)) return syncLedger(ledger);
+      }),
+    );
   }
 
   /// A round soon, e.g. after a conversation or setting changed (14 §5).
@@ -803,6 +940,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       await refreshChain();
       if (removed) {
         _live?.stop();
+        await _retire();
         throw const ChainFailure('device_removed');
       }
       final hub = session.log('ledger');
@@ -811,7 +949,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       // One log stopping (capacity, a key not fetched yet) does not hold
       // back the others or the owner decision; the round still reports it.
       Object? stopped;
-      for (final log in logs) {
+      // A copy: logs attach and detach while a round awaits (the credentials
+      // log after its keychain read).
+      for (final log in logs.toList()) {
         try {
           await log.sync(session.log(log.name));
         } catch (failure) {

@@ -1,3 +1,4 @@
+import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
 import {applyPersonalSettings,personalSettingsView,type SettingsBinding} from './settings-sync.js';
 import type {BackgroundWork} from '../ledger-v2/background-owner.js'
@@ -97,6 +98,7 @@ import {emptyOrchestration} from '../orchestration/contracts.js';
 import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+import type {SpaceSchedules} from './space-schedules.js';
 /** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
 const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
 const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
@@ -249,6 +251,8 @@ export class PersonalAgentHost {
     readonly #localBuildAuthority=new Set<string>();
     /** Live override of the local tool approval setting; the next tool call reads it, pending approvals are untouched. */
     localToolApproval:'ask'|'never'|undefined;
+    /** The other Space devices' tools for the conversation loop (15 §P3); set by the assembly when the Space is bound. */
+    peerTools:PeerToolAccess|undefined;
     #workbenchModel:{provider:string;model:string}|undefined;
     setWorkbenchModel(model:{provider:string;model:string}):void{this.#workbenchModel={...model}}
     computerUseState(id:string):ComputerUseState{const state=this.#state.conversations.items.find(item=>item.id===id)?.build?.computer_use;return state?{...state,direct:state.enabled&&!!this.#workbenchModel&&supportsVision(this.#workbenchModel.provider,this.#workbenchModel.model)}:{enabled:false,direct:false}}
@@ -286,6 +290,49 @@ export class PersonalAgentHost {
             await this.#serial(async()=>{const next=structuredClone(this.#state);if(next.conversations.voice_id===id){next.conversations.voice_id=null;await this.#commit(next)}});
         }finally{this.#voiceTransition=false}
     }
+    /** 15 §P4: Builds running a task another device delegated here, and how each asks for approval (through SpaceApprovals). */
+    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}>();
+    /**
+     * Starts a Build for a delegated task. It is not selected and takes no voice: the person asked for it on another
+     * device. `workspace` is a managed workspace's name; without one the default workspace.
+     */
+    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}):Promise<void>{
+        if(!['darwin','win32'].includes(process.platform))throw Error('local_build_unavailable')
+        if(this.activeLocalBuild())throw Error('build_stop_required')
+        const workspaces=this.#codingTargets?.workspaces
+        const workspace_id=input.workspace?(await workspaces?.list())?.find(item=>item.name===input.workspace)?.workspace_id:undefined
+        if(input.workspace&&!workspace_id)throw Error('workspace_not_found')
+        const project=await this.#buildProject({workspace_id}),item=createConversation('build',input.title.slice(0,120)||'任务',null,input.id)
+        item.build={project,source_conversation_id:'chat:main',status:'idle',reason:null,approval:null,log_revision:0}
+        this.#spaceBuilds.set(input.id,{approve:input.approve,progress:input.progress})
+        try{await this.#beginBuild(item,input.text,false)}catch(error){this.#spaceBuilds.delete(input.id);throw error}
+        // The turn's end clears admission without a state change of its own: tell the executor.
+        void this.#conversationRuns.get(input.id)?.finally(()=>queueMicrotask(()=>this.#notify())).catch(()=>{/* recorded by the host */})
+    }
+    /** How a delegated task's Build stands: `active` while it runs or waits; its last reply. */
+    spaceBuildView(id:string):{active:boolean;status:string;reason:string|null;reply:string}|null{
+        const item=this.#state.conversations.items.find(item=>item.id===id)
+        if(!item?.build)return null
+        return {active:this.#admittingBuilds.has(id)||['running','awaiting_approval'].includes(item.build.status),status:item.build.status,reason:item.build.reason_detail??item.build.reason,reply:item.messages.findLast(message=>message.role==='assistant')?.text??''}
+    }
+    /** The approval route of a delegated task's Build; undefined for the person's own Builds. */
+    spaceBuildApproval(id:string){return this.#spaceBuilds.get(id)?.approve}
+    /** Where a delegated task's Build reports each step (15 §P4: the creator watches it live). */
+    spaceBuildProgress(id:string){return this.#spaceBuilds.get(id)?.progress}
+    endSpaceBuild(id:string):void{this.#spaceBuilds.delete(id)}
+    /** A delegated task's result, as an assistant message in the conversation it came from (15 §P4); once per id. */
+    deliverSpaceResult(input:{id:string;conversation:string;text:string}):Promise<boolean>{return this.#serial(async()=>{
+        const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===input.conversation)
+        if(!item||item.messages.some(message=>message.id===input.id))return false
+        item.messages.push({id:input.id,conversation_id:item.id,role:'assistant',text:input.text.slice(0,16000),created_at:this.#now().toISOString(),delivery:'completed',read:false})
+        item.updated_at=this.#now().toISOString()
+        await this.#commit(next);return true
+    })}
+    #spaceTasks:(()=>unknown[])|undefined;#spaceTasksOff:(()=>void)|undefined;
+    setSpaceTasks(source:{cards():unknown[],subscribe(listener:()=>void):()=>void}|undefined):void{this.#spaceTasksOff?.();this.#spaceTasksOff=source?.subscribe(()=>this.#notify());this.#spaceTasks=source?()=>source.cards():undefined;this.#notify()}
+    /** 15 §P4: hands a task to another device of the Space (Plan and Build sessions); set by the assembly. */
+    spaceDelegate:((input:{goal:string;acceptance:string[];title?:string|undefined;device?:string|undefined;conversation:string})=>{task:string;device:string}|{error:string})|undefined;
+    spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
     async stopLocalBuild(id:string):Promise<void>{this.#localBuildAuthority.delete(id);await this.#conversationPool?.stopBuild(id);await this.#conversationRuns.get(id);const item=this.#state.conversations.items.find(item=>item.id===id);if(item?.build&&['running','awaiting_approval'].includes(item.build.status))await this.updateLocalBuild(id,item.generation,{status:'paused',reason:'stopped',approval:null})}
     async stopLocalBuilds():Promise<void>{for(const item of this.#state.conversations.items.filter(item=>item.kind==='build'))await this.stopLocalBuild(item.id)}
     updateLocalBuild(id:string,generation:number,view:Pick<NonNullable<Conversation['build']>,'status'|'reason'|'approval'>&{reason_detail?:string|null}):Promise<void>{return this.#serial(async()=>{const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===id);if(item?.generation!==generation||!item.build)return;item.build={...item.build,...view,reason_detail:view.reason_detail??null,log_revision:(item.build.log_revision??0)+1};await this.#commit(next)})}
@@ -407,13 +454,13 @@ export class PersonalAgentHost {
         if(!this.#codingTargets?.workspaces)throw Error('workspaces_unavailable');
         return canonicalProject(await this.#codingTargets.workspaces.resolve(q.workspace_id));
     }
-    async #beginBuild(item:Conversation,text:string):Promise<unknown>{
+    async #beginBuild(item:Conversation,text:string,select=true):Promise<unknown>{
         if(this.activeLocalBuild())throw Error('build_stop_required');
         const voiceOwner=this.#state.conversations.voice_id;
         let previousSelection=this.#state.conversations.selected_id;
-        await this.#serial(async()=>{if(this.activeLocalBuild())throw Error('build_stop_required');if(taskResourcesBusy([projectResourceKey(item.build!.project)]))throw Error('project_busy');const next=structuredClone(this.#state);previousSelection=next.conversations.selected_id;next.conversations.items.push(item);next.conversations.selected_id=item.id;this.#admittingBuilds.add(item.id);try{await this.#commit(next)}catch(error){this.#admittingBuilds.delete(item.id);throw error}});
+        await this.#serial(async()=>{if(this.activeLocalBuild())throw Error('build_stop_required');if(taskResourcesBusy([projectResourceKey(item.build!.project)]))throw Error('project_busy');const next=structuredClone(this.#state);previousSelection=next.conversations.selected_id;next.conversations.items.push(item);if(select)next.conversations.selected_id=item.id;this.#admittingBuilds.add(item.id);try{await this.#commit(next)}catch(error){this.#admittingBuilds.delete(item.id);throw error}});
         // Admission may fail (busy project/limit/commit); only then hand voice back.
-        if(voiceOwner!==null)await this.#endVoice(voiceOwner);
+        if(select&&voiceOwner!==null)await this.#endVoice(voiceOwner);
         this.#localBuildAuthority.add(item.id);
         try{await this.submitConversationText(item.id,text,undefined,undefined,{local_desktop:true})}
         catch(error){
@@ -639,6 +686,12 @@ export class PersonalAgentHost {
     async #reconcileScheduledRuns():Promise<void>{
         for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
+            // 15 §3.2: in a synced Space a slot starts only once this desktop's claim won it.
+            if(!task&&this.spaceSchedules){
+                const gate=this.spaceSchedules.gate(run)
+                if(gate==='wait')continue
+                if(gate==='skip'||gate==='missed'){const who=gate==='skip'?this.spaceSchedules.winner(run):null;await this.schedules.markFinished(run.run_id,{outcome:gate==='skip'?'skipped':'missed',text:gate==='skip'?(who?`这次已在${who}上运行。`:'这次由另一台设备运行。'):'到点时没有设备运行，这次已错过。',evidence_refs:[],published:true});continue}
+            }
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
         }catch(error){
@@ -671,7 +724,7 @@ export class PersonalAgentHost {
     scheduledTaskTick():Promise<void>{
         const operation=this.#scheduledTail.then(async()=>{
             if(!this.#opened||!this.#sourceReady||this.#recovering)return
-            if(this.options.backgroundAllowed?.('extraction')!==false)await this.sourceProcessingAgent.tick();if(this.options.backgroundAllowed?.('all')!==false)await this.schedules.claimDue();await this.#reconcileScheduledRuns()
+            if(this.options.backgroundAllowed?.('extraction')!==false)await this.sourceProcessingAgent.tick();if(this.spaceSchedules){await this.spaceSchedules.sync();await this.#reconcileScheduledRuns()/* an expired claim ends before the next slot is collected */}if(this.spaceSchedules||this.options.backgroundAllowed?.('all')!==false)await this.schedules.claimDue();await this.#reconcileScheduledRuns()
             for(const run of this.schedules.activeRuns())try{
                 const task=run.task_id?this.tasks.get(run.task_id):null
                 // Host waits (recovery, model outage, uncertain delivery) carry a code and may still resolve within the catch-up
@@ -690,6 +743,7 @@ export class PersonalAgentHost {
                 }
             }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
+            if(this.spaceSchedules)for(const run of this.schedules.terminalRuns())if(run.terminal_summary?.published)try{await this.spaceSchedules.finished(run)}catch{/* the log and notice are best effort */}
             let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
                 if(run.stage==='prepared'||!run.task_id)continue
@@ -915,6 +969,12 @@ export class PersonalAgentHost {
     setCodingTargets(port:CodingTargetPort):void{this.#codingTargets=port}
     #approvalView:(()=>ApprovalView|undefined)|undefined;
     setApprovalView(view:()=>ApprovalView|undefined):void{this.#approvalView=view}
+    #spaceApprovals:(()=>unknown[])|undefined;#spaceApprovalsOff:(()=>void)|undefined;
+    /** 15 §P5: approval cards from the Space's work log, shown on every device; their changes republish the state. */
+    /** 15 §3 (P6): scheduled tasks shared through the Space, set while one is synced. */
+    spaceSchedules:SpaceSchedules|undefined;
+    get userScope():string{return this.options.userScope}
+    setSpaceApprovals(source:{cards():unknown[],subscribe(listener:()=>void):()=>void}|undefined):void{this.#spaceApprovalsOff?.();this.#spaceApprovalsOff=source?.subscribe(()=>this.#notify());this.#spaceApprovals=source?()=>source.cards():undefined;this.#notify()}
     #confirmationViews=new Map<string,ProjectConfirmationView>();
     recordConfirmation(id:string,view:ProjectConfirmationView):void{if(view.pending_confirmation)this.#confirmationViews.set(id,view);else this.#confirmationViews.delete(id);this.#notify()}
     #taskApprovals=new Map<string,{conversation_id:string;generation:number;view:ApprovalView}>();
@@ -2345,7 +2405,7 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, orchestration:this.#orchestration?.snapshot()??emptyOrchestration(), notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, orchestration:this.#orchestration?.snapshot()??emptyOrchestration(), notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), space_approvals:this.#spaceApprovals?.()??[], space_tasks:this.#spaceTasks?.()??[], revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.

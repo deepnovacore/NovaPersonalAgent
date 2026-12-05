@@ -1,16 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
+import '../agent_core/chatgpt_accounts.dart';
 import 'conversation_sync.dart';
+import 'credentials_log.dart';
 import 'op_log.dart';
+import 'push_notice.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
+import 'sync_crypto.dart' show unb64u;
+import 'work_log.dart';
 
-// 14 §4.1: the conversation and settings logs of one Space, their engine
+// 14 §4.1: the conversation, settings and work logs of one Space, their engine
 // files beside the conversation store, rounds driven by [SpaceSync].
 
 class SpaceLogs {
@@ -28,6 +35,8 @@ class SpaceLogs {
     SettingsBinding? settings,
     Listenable? settingsChanges,
     DeviceInfo? self,
+    // 15 §P3: what this phone lets the other devices call.
+    DeviceTools? tools,
   }) {
     OpLog open(
       String name,
@@ -71,14 +80,30 @@ class SpaceLogs {
         open(
           'settings',
           'settings-sync.json',
-          (state, _) => SettingsSyncModel(
-            settings,
-            state: state,
-            device: sync.device,
-            self: self,
-          ),
+          (state, _) =>
+              SettingsSyncModel(
+                  settings,
+                  state: state,
+                  device: sync.device,
+                  self: self,
+                )
+                ..tools = tools
+                ..noticeKey = sync.noticeKey == null
+                    ? null
+                    : DevicePush(sync.noticeKey!),
         ),
+      // 16: delegated tasks, approvals, scheduled runs, token refreshes.
+      open(
+        'work',
+        'work-sync.json',
+        (state, o) => WorkModel(sync.device, state: state, budget: o.opBudget),
+      ),
     ];
+    final work = logs.last;
+    (work.model as WorkModel).onWrite = () {
+      unawaited(work.persist());
+      sync.roundNow();
+    };
     sync.logs.addAll(logs);
     store.addListener(sync.nudge);
     settingsChanges?.addListener(sync.nudge);
@@ -101,13 +126,32 @@ class SpaceLogs {
 
     adopt();
     sync.afterLogs = adopt;
+    // 12 §2.7.1: this phone's notification key, once the native side holds it.
+    void noticeKey(String key) => model?.noticeKey = DevicePush(key);
+    sync.noticeKeyListener = noticeKey;
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
-    return SpaceLogs._(sync, store, logs, () {
+    late final SpaceLogs attached;
+    // 17 §4: the refresh gate from the start, not only once the credentials
+    // log is read: until then a decision waits instead of refreshing alone.
+    Future<String> gate(String subject) async =>
+        (await attached.refresher.decide(chatGptId(subject))).name;
+    ChatGptAccounts.refreshGate = gate;
+    ChatGptAccounts.afterRefresh = sync.roundNow;
+    return attached = SpaceLogs._(sync, store, logs, () {
+      attached._detached = true;
+      if (ChatGptAccounts.refreshGate == gate) {
+        ChatGptAccounts.refreshGate = null;
+        ChatGptAccounts.afterRefresh = null;
+      }
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sync.afterLogs == adopt) sync.afterLogs = null;
+      if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
       sync.logs.removeWhere(logs.contains);
+      // A model kept after detach must not overwrite a later log's file.
+      (work.model as WorkModel).onWrite = null;
+      work.closed = true;
     });
   }
 
@@ -152,12 +196,156 @@ class SpaceLogs {
         : Platform.operatingSystem,
   );
 
-  void detach() => _detach();
+  void detach() {
+    _detachCredentials?.call();
+    _detachCredentials = null;
+    _detach();
+  }
+
+  // ---- 17: the credentials log ----
+
+  void Function()? _detachCredentials;
+
+  /// Removed from the Space: the credentials log stops, and with it the
+  /// refresh gate that would wait for other devices.
+  void _onRemoved() {
+    _detachCredentials?.call();
+    _detachCredentials = null;
+  }
+
+  bool _detached = false;
+
+  /// The secure-storage key the credentials engine file is kept under: it
+  /// holds the values themselves, so never a plain file (17 §5).
+  static String credentialsStorageKey(String hubSpace) =>
+      SpaceSync.credentialsStorageKey(hubSpace);
+  static const _secureOptions = IOSOptions(
+    accessibility: KeychainAccessibility.unlocked_this_device,
+  );
+
+  /// 17 §4: whether this phone refreshes a rotating token or takes another
+  /// device's; also installed as [ChatGptAccounts.refreshGate].
+  late final refresher = CredentialRefresher(
+    credentials: () => credentials,
+    work: () => work,
+    members: () => sync.chain.members.length,
+    // Alone or removed (no longer a member: nobody refreshes with it, and
+    // its credentials log never opens), it decides alone; otherwise both
+    // logs read in this process.
+    ready: () {
+      if (sync.removed || sync.chain.members.length <= 1) return true;
+      final read = {
+        for (final log in logs)
+          if (log.caughtUp) log.name,
+      };
+      return read.contains('credentials') && read.contains('work');
+    },
+  );
+
+  /// The synced credentials, once [attachCredentials] finished.
+  CredentialsModel? get credentials => [
+    for (final log in logs)
+      if (log.model case final CredentialsModel m) m,
+  ].firstOrNull;
+
+  /// Adds the credentials log to the rounds once its engine file is read
+  /// from secure storage; [changes] asks for a round when local values move.
+  Future<void> attachCredentials(
+    CredentialBinding binding, {
+    Stream<void>? changes,
+    FlutterSecureStorage storage = const FlutterSecureStorage(),
+  }) async {
+    if (_detachCredentials != null || _detached || sync.removed) return;
+    final key = credentialsStorageKey(sync.hubSpace);
+    Json? saved;
+    try {
+      final raw = await storage.read(key: key, iOptions: _secureOptions);
+      if (raw != null) saved = jsonDecode(raw) as Json;
+      if (saved?['space'] != sync.hubSpace) saved = null;
+    } catch (_) {
+      saved = null;
+    }
+    if (_detachCredentials != null || _detached || sync.removed) return;
+    var tail = Future<void>.value();
+    var closed = false;
+    void save(Json value) {
+      final text = jsonEncode(value);
+      tail = tail.then((_) async {
+        if (closed) return;
+        try {
+          await storage.write(key: key, value: text, iOptions: _secureOptions);
+        } catch (e) {
+          debugPrint('credentials: engine file not saved ($e)');
+        }
+      });
+    }
+
+    final model = CredentialsModel(binding, state: saved?['model'] as Json?);
+    final log = OpLog.open(
+      name: 'credentials',
+      space: sync.hubSpace,
+      model: model,
+      options: sync.logOptions(save),
+      file: saved,
+    );
+    // 17 §3.1: baselines kept over a failed round's rollback are saved once
+    // that round has ended.
+    model.onLanded = () => unawaited(log.persist());
+    logs.add(log);
+    sync.logs.add(log);
+    final listening = changes?.listen((_) => sync.nudge());
+    ChatGptAccounts.refreshGate = (subject) async =>
+        (await refresher.decide(chatGptId(subject))).name;
+    // A round after any current one: a device waiting for these tokens.
+    ChatGptAccounts.afterRefresh = sync.roundNow;
+    _detachCredentials = () {
+      closed = true;
+      unawaited(listening?.cancel());
+      sync.logs.remove(log);
+      logs.remove(log);
+      ChatGptAccounts.refreshGate = null;
+      ChatGptAccounts.afterRefresh = null;
+      if (sync.onRemoved == _onRemoved) sync.onRemoved = null;
+    };
+    sync.onRemoved = _onRemoved;
+    sync.nudge();
+  }
 
   /// The settings log's model: `deviceNames`, `backgroundOwner`.
   SettingsSyncModel? get settings => [
     for (final log in logs)
       if (log.model case final SettingsSyncModel m) m,
+  ].firstOrNull;
+
+  /// Sends [notice] to every other member phone that published a
+  /// notification key (12-hub-spec §2.7.1); best effort.
+  Future<void> notifyPhones(Notice notice, String tag) async {
+    final keys = settings?.devicePush ?? const <String, DevicePush>{};
+    for (final e in keys.entries) {
+      if (e.key == sync.device || !sync.chain.members.containsKey(e.key)) {
+        continue;
+      }
+      try {
+        await sync.session.call(
+          'POST',
+          '/v1/push/notify',
+          body: {
+            'device': e.key,
+            'ciphertext': sealNotice(unb64u(e.value.key), notice.withTag(tag)),
+            'tag': tag,
+          },
+        );
+      } catch (_) {
+        // The result is in the log; the notice only says so sooner.
+      }
+    }
+  }
+
+  /// The `work` log's model (16); after [WorkModel.write], call
+  /// `sync.nudge()` to send it.
+  WorkModel? get work => [
+    for (final log in logs)
+      if (log.model case final WorkModel m) m,
   ].firstOrNull;
 }
 

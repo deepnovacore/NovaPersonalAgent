@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, readdir, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
+import {scheduleKey} from '../src/ledger-v2/work-log.js'
+import {apiKeyId} from '../src/ledger-v2/credentials-log.js'
+import {DesktopCredentialBridge} from '../src/desktop/space-credentials.js'
+import {randomBytes} from 'node:crypto'
+import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
+import type {SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
 
 test('two desktop hosts share conversations, settings, names and the owner choice', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -51,6 +57,13 @@ test('two desktop hosts share conversations, settings, names and the owner choic
     assert.deepEqual(main().messages.map(m => m.text), ['my cat is Mochi', 'nice name'])
     assert.equal(a.logs.settings?.deviceNames.b?.model, 'Mac')
 
+    // The work log rides the same rounds (16).
+    const slot = '2026-12-03T08:00:00.000Z'
+    assert.ok(a.logs.work?.write({type: 'schedule.claim', schedule: 'briefing', slot}))
+    await a.logs.round()
+    await b.logs.round()
+    assert.equal(b.logs.work?.claim(scheduleKey('briefing', slot)).winner, 'a')
+
     // A restarted host picks up where its engine files left off.
     a.logs.stop()
     await a.host.close()
@@ -87,7 +100,7 @@ test('without a binding the logs stay idle', async () => {
 
 test('the join flow can choose this desktop\'s settings before the logs first run', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -117,7 +130,7 @@ test('the join flow can choose this desktop\'s settings before the logs first ru
 
 test('the logs take the binding\'s identity each round, so a rekey or add is not stuck until restart', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
   const keys = new Keyring(), stale = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -161,6 +174,126 @@ test('a settings value this desktop cannot hold stays out, and the rest applies'
     const view = host.syncSettings().read()
     assert.equal(view.assistant_name, 'Mo')
     assert.equal(view.user_name, 'Yu')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('17: a write main could not finish is answered with what it stored, and fails', async () => {
+  const id = apiKeyId('https://api.deepseek.com'), stored = {[id]: {kind: 'api_key', value: {endpoint: 'https://api.deepseek.com', key: 'sk-1'}}}
+  const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(randomBytes(32), message => {
+    queueMicrotask(() => bridge.receive({values: stored, failed: (message as {id: string}).id}))
+  })
+  bridge.receive({values: {}})
+  await assert.rejects(bridge.binding.write({[id]: stored[id]!, 'chatgpt.x': null}), /credentials_write_failed/u)
+  assert.deepEqual(await bridge.binding.read(), stored)
+})
+
+test('17: credentials ride the rounds once the binding is ready, and their engine file is sealed', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const desktop = async (name: string) => {
+    const directory = join(root, name)
+    const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const posted: Array<{id: string, values: Record<string, unknown>}> = []
+    const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(randomBytes(32), message => {
+      const m = message as {id: string, values: Record<string, {kind: string, value: Record<string, unknown>} | null>}
+      posted.push(m)
+      // Main stores the values and answers with what it now holds.
+      const current = Object.fromEntries(Object.entries(local).filter(([id]) => !(id in m.values)))
+      for (const [id, v] of Object.entries(m.values)) if (v !== null) current[id] = v
+      local = current
+      queueMicrotask(() => bridge.receive({values: local, ack: m.id}))
+    })
+    let local: Record<string, {kind: string, value: Record<string, unknown>}> = {}
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: name, identity: new FakeIdentity(name, keys), isOwner: name === 'a', members: new Set(['a', 'b']), log: log => hubs[log as keyof typeof hubs].as(name)}
+    const logs = new SpaceLogs({directory, host, link: () => link, credentials: bridge})
+    return {directory, host, logs, bridge, posted, set: (values: typeof local) => { local = values; bridge.receive({values}) }, local: () => local}
+  }
+  const a = await desktop('a'), b = await desktop('b')
+  try {
+    const id = apiKeyId('https://api.deepseek.com')
+    await b.logs.round()
+    // Not ready: no credentials log yet, nothing posted.
+    assert.equal(b.logs.credentials?.entries[id], undefined)
+    a.set({[id]: {kind: 'api_key', value: {endpoint: 'https://api.deepseek.com', key: 'sk-secret-1'}}})
+    await a.logs.round()
+    assert.equal(a.logs.lastError, null)
+    b.set({})
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    assert.deepEqual(b.local()[id]?.value, {endpoint: 'https://api.deepseek.com', key: 'sk-secret-1'})
+    const file = await readFile(join(b.directory, 'credentials-sync.json'), 'utf8')
+    assert.ok(!file.includes('sk-secret-1'))
+    assert.ok(file.includes('"tag"'))
+  } finally {
+    a.logs.stop()
+    b.logs.stop()
+    await a.host.close()
+    await b.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('after a recover gives this desktop a new device id, its device entry is written under the new id', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const keys = new Keyring()
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let device = 'old'
+    const link = (): SpaceLogsLink => ({hubSpace: 'space-1', device, identity: new FakeIdentity(device, keys), isOwner: true, log: log => hubs[log as keyof typeof hubs].as(device)})
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link, self: {name: 'mac', model: 'Mac'}})
+    await logs.round()
+    device = 'new'
+    await logs.round()
+    assert.equal(logs.lastError, null)
+    assert.deepEqual(Object.keys((logs.settings as SettingsSyncModel).deviceNames).sort(), ['new', 'old'])
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('unbinding with the Space directory removes the log files and markers too', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const files = ['sync-owner.json', 'conversation-sync.json', 'settings-sync.json', 'settings-push', OWNER_PREFERENCE_FILE,
+      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json']
+    for (const file of files) await writeFile(join(root, file), '{}')
+    await writeFile(join(root, 'keep.json'), '{}')
+    SpaceSync.unbind('desktop', new FileBindingStore(join(root, 'bindings')), root)
+    assert.deepEqual((await readdir(root)).filter(f => f !== 'bindings'), ['keep.json'])
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('a synced Space\'s refresher waits while this desktop\'s credential values have not arrived', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const directory = join(root, 'space')
+    const {mkdir} = await import('node:fs/promises')
+    await mkdir(directory, {recursive: true})
+    const credentials = {binding: {} as never, ready: () => false, subscribe: () => () => {}, key: randomBytes(32)}
+    const decided = () => {
+      const logs = new SpaceLogs({directory, host, credentials})
+      return Promise.race([logs.refresher.decide('chatgpt').then(() => 'decided', () => 'unavailable'), new Promise(resolve => setTimeout(() => resolve('waiting'), 400))])
+    }
+    // Shared, or an owner file that does not read: wait.
+    await writeFile(join(directory, 'sync-owner.json'), JSON.stringify({sole: false}))
+    assert.equal(await decided(), 'waiting')
+    await writeFile(join(directory, 'sync-owner.json'), '{not json')
+    assert.equal(await decided(), 'waiting')
+    // Never shared: decide alone.
+    await rm(join(directory, 'sync-owner.json'))
+    assert.equal(await decided(), 'decided')
     await host.close()
   } finally {
     await rm(root, {recursive: true, force: true})

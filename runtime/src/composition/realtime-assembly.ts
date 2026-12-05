@@ -1,4 +1,11 @@
 import {SpaceLogs} from '../personal-agent/space-logs.js'
+import {desktopCredentials} from '../desktop/space-credentials.js'
+import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
+import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
+import {SpaceApprovals} from '../personal-agent/space-approvals.js'
+import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
+import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
+import {SpaceSchedules} from '../personal-agent/space-schedules.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
@@ -212,6 +219,10 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostConfigPath?:string
   /** Environment the Space owner credential projection must read; defaults to the Host process environment. */
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+  /** The personal memory's Space directory (`<ledger>.space`); without it the desktop runs no Space logs, schedules or tasks. */
+  readonly spaceDirectory?: string
+  /** S7: whether this device may start background work now; read again on every check. */
+  readonly backgroundAllowed?: (work: BackgroundWork) => boolean
   /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
   readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
@@ -313,6 +324,9 @@ export class RealtimeAssembly {
   readonly #sharedPersonal: boolean
   readonly #spaceDirectory: string | undefined
   #spaceLogs: SpaceLogs | undefined
+  #spaceApprovals: SpaceApprovals | undefined
+  #spaceTasks: SpaceTasks | undefined
+  #spaceTasksHostOff: (() => void) | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -540,9 +554,85 @@ export class RealtimeAssembly {
     return result
   }
 
+  /** 17 §4: before main refreshes a ChatGPT token, whether this desktop refreshes it or another device already did. */
+  async claimCredentialRefresh(credential: string): Promise<'refresh' | 'updated'> {
+    return this.#spaceLogs ? this.#spaceLogs.refresher.decide(credential) : 'refresh'
+  }
+
   /** Members' names and models from the settings log (14 §3.1). */
   spaceDeviceNames(): Record<string, DeviceInfo> {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
+  }
+
+  /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
+  spaceApprovalCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), self = this.#spaceLogs?.work?.device
+    const name = (device: string | undefined) => device === undefined ? undefined : names[device]?.name ?? device
+    return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
+      ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
+  }
+
+  /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
+  spaceTaskCards(): Array<Record<string, unknown>> {
+    const names = this.spaceDeviceNames(), name = (device: string) => names[device]?.name ?? device
+    const targets = this.#delegateTargets()
+    return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
+      others: targets.filter(t => t.device !== card.executor).map(t => ({device: t.device, name: t.name}))}))
+  }
+
+  /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
+  #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
+    if (!settings) return []
+    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+  }
+
+  /** A task card's button from this desktop (15 §P4, board A ①). */
+  spaceTask(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const tasks = this.#spaceTasks
+    if (tasks === undefined) return {error: 'unavailable'}
+    const {action, task, device, start} = input
+    if (typeof task !== 'string') return {error: 'invalid'}
+    switch (action) {
+      case 'cancel': return tasks.cancel(task) ? {ok: true} : {error: 'refused'}
+      case 'confirm': return tasks.confirm(task, start === true) ? {ok: true} : {error: 'refused'}
+      case 'reassign': { const next = typeof device === 'string' ? tasks.reassign(task, device) : null; return next ? {ok: true, task: next} : {error: 'refused'} }
+      case 'redo': { const next = tasks.redo(task); return next ? {ok: true, task: next} : {error: 'refused'} }
+      default: return {error: 'invalid'}
+    }
+  }
+
+  #closeSpaceApprovals(): void {
+    if (this.#spaceTasks !== undefined) {
+      this.#spaceTasksHostOff?.()
+      this.#spaceTasksHostOff = undefined
+      this.personalAgent.setSpaceTasks(undefined)
+      this.personalAgent.spaceDelegate = undefined
+      this.personalAgent.spaceDelegateTargets = undefined
+      this.#spaceTasks.interrupt()
+      this.#spaceTasks.dispose()
+      this.#spaceTasks = undefined
+    }
+    this.personalAgent.spaceSchedules = undefined
+    if (this.#spaceApprovals === undefined) return
+    this.personalAgent.setSpaceApprovals(undefined)
+    this.#spaceApprovals.dispose()
+    this.#spaceApprovals = undefined
+  }
+
+  /** For the work that runs here (P4 delegated tasks, P6 scheduled runs): asks every device of the Space. */
+  get spaceApprovals(): SpaceApprovals | undefined {
+    return this.#spaceApprovals
+  }
+
+  /** Answers a card from this desktop; `verified` only after the person passed Touch ID in the main process (Q15). */
+  answerSpaceApproval(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const approvals = this.#spaceApprovals
+    if (approvals === undefined) return {error: 'unavailable'}
+    const {approval, decision, for_task: forTask, verified, binding} = input
+    if (typeof approval !== 'string' || (decision !== 'approve' && decision !== 'deny')) return {error: 'invalid'}
+    return approvals.answer(approval, decision, {forTask: forTask === true, verified: verified === true, ...(typeof binding === 'number' ? {binding} : {})})
   }
 
   /** Replace the audible conversation and its durable blackboard while preserving external work. */
@@ -607,10 +697,65 @@ export class RealtimeAssembly {
       }
       await this.core.start()
       if(!this.#sharedPersonal&&!this.#spaceHostPrepared&&this.#spaceHostConfigPath){this.personalAgent.setSpaceModels(new HostModelRoutesStore(memoryPath(this.#spaceHostConfigPath),this.#spaceHostEnvironment));this.#spaceHostPrepared=true}
+      // 15 §3 (P6): scheduled tasks shared through the Space's `work` log, results noticed to the phones. Installed
+      // before `open()`, whose first reconcile must already hold back a slot another device may win.
+      if (!this.#sharedPersonal && this.#spaceDirectory !== undefined && this.personalAgent.spaceSchedules === undefined) {
+        const scope = this.personalAgent.userScope
+        this.personalAgent.spaceSchedules = new SpaceSchedules({directory: this.#spaceDirectory, schedules: this.personalAgent.schedules,
+          authority: (id, context) => ({user_scope: scope, source: 'ui', origin_ref: 'space-schedule:' + id, source_refs: [], allowed_context: context}),
+          logs: () => {
+            const logs = this.#spaceLogs
+            return logs ? {work: logs.work, device: logs.device, members: logs.members, notifyPhones: (notice, tag) => logs.notifyPhones(notice, tag),
+              deviceName: device => logs.settings?.deviceNames[device]?.name ?? device} : null
+          }})
+      }
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
-        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent})
+        const credentials = desktopCredentials()
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
+        // 15 §P3: the other devices' published tools for the conversation loop.
+        this.personalAgent.peerTools = {
+          list: language => {
+            const settings = this.#spaceLogs?.settings
+            return settings ? peerToolEntries(settings.deviceTools, settings.deviceNames, settings.device, language, this.#spaceLogs?.members) : []
+          },
+          call: (entry, args, language) => callPeerTool(async (to, method, params, timeoutMs) =>
+            await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
+        }
+        if (this.#spaceApprovals === undefined) {
+          const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener), members: () => logs.members,
+            // 15 §3.4: the phones learn of it; no approve button in the notice, the card is answered in the app.
+            requested: (ask, approval) => void logs.notifyPhones({kind: 'approval', title: '需要你确认', body: [ask.title, ask.summary].filter(Boolean).join('：')}, approvalNoticeTag(approval))})
+          this.#spaceApprovals = approvals
+          this.personalAgent.setSpaceApprovals({cards: () => this.spaceApprovalCards(), subscribe: listener => approvals.subscribe(listener)})
+        }
+        if (this.#spaceTasks === undefined) {
+          // 15 §P4: tasks the other devices hand to this desktop run as Builds; results of its own come back here.
+          const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host)
+          const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
+            executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
+            delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
+            parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
+            name: device => this.spaceDeviceNames()[device]?.name ?? device})
+          this.#spaceTasks = tasks
+          // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
+          let free = executor.canRun()
+          this.#spaceTasksHostOff = host.subscribe(() => { if (executor.canRun() !== free) { free = !free; tasks.poke() } })
+          host.setSpaceTasks({cards: () => this.spaceTaskCards(), subscribe: listener => tasks.subscribe(listener)})
+          host.spaceDelegateTargets = () => this.#delegateTargets()
+          host.spaceDelegate = input => {
+            const targets = this.#delegateTargets()
+            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.name === input.device || t.device === input.device)
+            if (target === undefined) return {error: 'device_not_found'}
+            try {
+              const task = tasks.create({goal: input.goal, acceptance: input.acceptance, ...(input.title ? {title: input.title} : {}), conversation: input.conversation, executor: target.device})
+              return {task, device: target.name}
+            } catch (error) {
+              return {error: error instanceof Error ? error.message : 'failed'}
+            }
+          }
+        }
       }
     } catch (error) {
       if (this.#state === 'starting') {
@@ -674,6 +819,7 @@ export class RealtimeAssembly {
     this.#unsubscribePersonalEvents()
     this.#unbindPersonalModelContext()
     this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     this.#unbindSuggestionSelected?.()
 
@@ -832,6 +978,7 @@ export class RealtimeAssembly {
   async #closePersonalMemory(): Promise<CleanupResult> {
     if (this.#sharedPersonal) return {kind: 'resolved'}
     this.#spaceLogs?.stop()
+    this.#closeSpaceApprovals()
     if (!this.#sharedPersonal) await this.personalAgent.close()
     const personalMemory = this.#personalMemory
     if (personalMemory === undefined) return {kind: 'resolved'}
@@ -1303,6 +1450,9 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       }
     },
     ...(options.spaceHostConfigPath?{spaceHostConfigPath:options.spaceHostConfigPath}:{}),
+    ...(options.spaceHostEnvironment===undefined?{}:{spaceHostEnvironment:options.spaceHostEnvironment}),
+    ...(options.spaceDirectory===undefined?{}:{spaceDirectory:options.spaceDirectory}),
+    ...(options.backgroundAllowed===undefined?{}:{backgroundAllowed:options.backgroundAllowed}),
     toolCount: count,
     core,
     provider,

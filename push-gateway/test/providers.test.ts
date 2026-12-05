@@ -48,6 +48,16 @@ test('FCM never revokes a token on a bare HTTP 400',async()=>{
  const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async input=>String(input).includes('oauth2')?new Response(JSON.stringify({access_token:'a'})):new Response('{}',{status:400}));
  assert.equal((await p.send(message)).status,'rejected');
 });
+test('FCM releases response bodies it does not read',async()=>{
+ const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);let cancelled=0;
+ const body=()=>new ReadableStream({cancel(){cancelled++;}});
+ const replies=[new Response(body(),{status:500}),new Response(JSON.stringify({access_token:'a'})),new Response(body(),{status:200})];
+ const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async()=>replies.shift()!);
+ // A failed token exchange, then an accepted send: neither body is read, both are released.
+ assert.equal((await p.send(message)).status,'rejected');
+ assert.equal((await p.send(message)).status,'accepted');
+ assert.equal(cancelled,2);
+});
 test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
  const {createServer}=await import('node:http2');const {apnsHttp2}=await import('../src/providers.js');
  let sessions=0;const server=createServer();server.on('session',()=>sessions++);
@@ -60,4 +70,19 @@ test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
   await Promise.all([1,2,3].map(()=>apnsHttp2(origin,'/3/device/a',{},'{}')));
   assert.equal(sessions,1);
  }finally{server.close();}
+});
+test('a notice is a visible APNs alert with mutable-content and a generic fallback; collapse follows the tag',async()=>{
+ const pair=await generateKeyPair('ES256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);const seen:{headers:Record<string,string>;body:Record<string,unknown>}[]=[];
+ const p=new ApnsProvider({teamId:'team',keyId:'key',privateKey,topic:'example.nova'},async(_origin,_path,headers,body)=>{seen.push({headers,body:JSON.parse(body)});return {status:200,reason:''}});
+ await p.send({...message,notice:{ciphertext:'jwe',tag:'a'}});await p.send({...message,notice:{ciphertext:'jwe',tag:'b'}});await p.send(message);
+ assert.equal(seen[0]!.headers['apns-push-type'],'alert');assert.equal(seen[0]!.headers['apns-priority'],'10');
+ assert.deepEqual(seen[0]!.body,{aps:{alert:{title:'NearSide',body:'Open NearSide to view new updates.'},'mutable-content':1,sound:'default'},handle:'opaque',ciphertext:'jwe',tag:'a'});
+ assert.notEqual(seen[0]!.headers['apns-collapse-id'],seen[1]!.headers['apns-collapse-id']);assert.notEqual(seen[0]!.headers['apns-collapse-id'],seen[2]!.headers['apns-collapse-id']);
+ assert.equal(seen[2]!.headers['apns-push-type'],'background');
+});
+test('a notice is an FCM data message carrying the handle and ciphertext',async()=>{
+ const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);let data:unknown;
+ const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},async(input,init)=>{if(String(input).includes('oauth2'))return new Response(JSON.stringify({access_token:'a'}));data=(JSON.parse(String(init!.body)) as {message:{data:unknown}}).message.data;return new Response('{}')});
+ assert.equal((await p.send({...message,notice:{ciphertext:'jwe',tag:'t'}})).status,'accepted');
+ assert.deepEqual(data,{type:'notice',handle:'opaque',ciphertext:'jwe',tag:'t'});
 });

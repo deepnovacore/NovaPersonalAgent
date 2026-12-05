@@ -36,20 +36,21 @@ internal object NovaPushCrypto {
     fun remove(context: Context, handle: String) {
         context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).edit().remove(handle).commit()
     }
-    fun decrypt(context: Context, handle: String, compact: String): Pair<String, String> {
-        require(compact.toByteArray().size <= 3000)
-        val parts = compact.split('.'); require(parts.size == 5 && parts[1].isEmpty())
-        val header = JSONObject(String(decode(parts[0]), Charsets.UTF_8))
-        require(header.optString("alg") == "dir" && header.optString("enc") == "A256GCM" && !header.has("zip"))
+    /** A notice for [handle] (12-hub-spec §2.7.1): `(kind, title, body)`; throws for anything else. */
+    /** The opened notice; [tag] only when the sender sealed one (the routing copy beside it is not trusted). */
+    data class Opened(val kind: String, val title: String, val body: String, val tag: String?)
+    fun decrypt(context: Context, handle: String, compact: String): Opened {
         val wrapped = context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).getString(handle, null)!!.split('.')
         val unwrap = Cipher.getInstance("AES/GCM/NoPadding")
         unwrap.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(128, decode(wrapped[0])))
         unwrap.updateAAD(handle.toByteArray(Charsets.UTF_8))
         val key = unwrap.doFinal(decode(wrapped[1]))
-        val iv = decode(parts[2]); val tag = decode(parts[4]); require(iv.size == 12 && tag.size == 16)
-        val plain = JSONObject(String(NovaPushJwe.decrypt(key, parts[0], iv, decode(parts[3]), tag), Charsets.UTF_8))
-        val title = plain.getString("title"); val body = plain.getString("body")
-        require(title.length <= 120 && body.length <= 1024)
-        return Pair(title, body)
+        val plain = JSONObject(String(NovaPushJwe.open(key, compact), Charsets.UTF_8))
+        // Strings only: getString would turn a number or null into its text.
+        fun text(name: String): String = plain.opt(name) as? String ?: throw IllegalArgumentException(name)
+        val kind = text("kind"); val title = text("title"); val body = text("body")
+        require(kind in setOf("result", "approval", "reminder") && title.length <= 120 && body.length <= 1024)
+        val tag = if (plain.has("tag")) text("tag").also { require(Regex("^[A-Za-z0-9_-]{1,64}$").matches(it)) } else null
+        return Opened(kind, title, body, tag)
     }
 }

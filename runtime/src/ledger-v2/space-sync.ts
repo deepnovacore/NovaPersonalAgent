@@ -179,8 +179,13 @@ export class SpaceSync implements LedgerSyncSetup {
   /** Forgets the binding (sync turned off, or this device removed). */
   static unbind(localSpace: string, store: BindingStore, directory?: string): void {
     store.write(bindingKey(localSpace), null)
-    // With `directory`, also the owner decision, so the Space is plain local again.
-    if (directory !== undefined) rmSync(join(directory, OWNER_FILE), {force: true})
+    // With `directory`, also the owner decision and the Space's log files (personal-agent/space-logs.ts), so the Space
+    // is plain local again and a later join starts clean.
+    if (directory === undefined) return
+    for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json',
+      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json']) {
+      rmSync(join(directory, file), {force: true})
+    }
   }
 
   // ---- LedgerSyncSetup ----
@@ -221,7 +226,9 @@ export class SpaceSync implements LedgerSyncSetup {
 
   private writeOwners(owns: Record<string, boolean>): void {
     mkdirSync(this.context.directory, {recursive: true})
-    writeFileAtomic(join(this.context.directory, OWNER_FILE), JSON.stringify({...owns, sole: this.chain.members.size <= 1, at: Date.now()}))
+    // The owners and when each member was last seen, for the scheduled-run planner on the main thread (15 §3.3).
+    writeFileAtomic(join(this.context.directory, OWNER_FILE), JSON.stringify({...owns, sole: this.chain.members.size <= 1, at: Date.now(),
+      owner: this.owners.get('all') ?? null, seen: Object.fromEntries([...this.lastSeen].map(([d, v]) => [d, v.at]))}))
   }
 
   /**

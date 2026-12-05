@@ -18,6 +18,19 @@ export interface PushWakeOptions {
 }
 
 const OPAQUE = /^[A-Za-z0-9_-]{43}$/;
+const DEVICE = /^[A-Za-z0-9_-]{1,256}$/;
+const TAG = /^[A-Za-z0-9_-]{1,64}$/;
+/** Visible notices one device may send per minute (12-hub-spec §2.7.1); the gateway keeps daily allowances besides. */
+export const NOTICES_PER_MINUTE = 30;
+/** The gateway's notice format: compact JWE dir/A256GCM of at most 3000 bytes, checked here too so a bad one costs nothing. */
+export function validNotice(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 3000 || !/^[\w-]+\.\.[\w-]{16}\.[\w-]{2,}\.[\w-]{22}$/.test(value)) return false;
+  try {
+    const h = JSON.parse(Buffer.from(value.split('.')[0]!, 'base64url').toString()) as Record<string, unknown>;
+    return Object.keys(h).length === 2 && h.alg === 'dir' && h.enc === 'A256GCM';
+  } catch {return false;}
+}
+export type NoticeStatus = 'sent' | 'no_target' | 'quota' | 'failed';
 /** How long a registration grant is valid. */
 export const GRANT_MS = 10 * 60_000;
 const loopback = (host: string): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(host);
@@ -30,6 +43,7 @@ export class PushWake {
   private readonly grantKey: KeyObject;
   private readonly windows = new Map<string, {timer: ReturnType<typeof setTimeout>; pending: boolean; retry: boolean}>();
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly notices = new Map<string, {minute: number; count: number}>();
   private closed = false;
 
   constructor(path: string, private readonly isMember: (space: string, device: string) => boolean, options: PushWakeOptions) {
@@ -88,6 +102,47 @@ export class PushWake {
     } catch {/* A failed wake changes nothing. */}
   }
 
+  /**
+   * A visible notice from [p] to one other member (12-hub-spec §2.7.1): the sender encrypted it to that phone's own
+   * notification key, so the hub forwards bytes it cannot read. Sent at once, never merged or retried: the content is
+   * also in the logs. `no_target` covers a device that is not a member or registered no target.
+   */
+  async notify(p: RelayPrincipal, body: Record<string, unknown>, now = Date.now()): Promise<NoticeStatus> {
+    if (Object.keys(body).some(key => !['device', 'ciphertext', 'tag'].includes(key)) ||
+      typeof body.device !== 'string' || !DEVICE.test(body.device) || body.device === p.device || !validNotice(body.ciphertext) ||
+      (body.tag !== undefined && (typeof body.tag !== 'string' || !TAG.test(body.tag)))) throw new RelayError('invalid_notice');
+    const sender = `${p.space}\0${p.device}`, minute = Math.floor(now / 60_000), spent = this.notices.get(sender);
+    const count = spent?.minute === minute ? spent.count : 0;
+    if (count >= NOTICES_PER_MINUTE) throw new RelayError('rate_limited');
+    if (this.notices.size > 10_000) this.notices.clear();
+    this.notices.set(sender, {minute, count: count + 1});
+    if (this.closed) return 'failed';
+    // The sender may have been removed while its request body was read.
+    if (!this.isMember(p.space, p.device)) throw new RelayError('device_inactive');
+    const row = this.db.prepare('SELECT handle,credential FROM push_targets WHERE space=? AND device=?').get(p.space, body.device);
+    if (!row) return 'no_target';
+    const handle = String(row.handle);
+    if (!this.isMember(p.space, body.device)) {this.forget(p.space, body.device, handle);return 'no_target';}
+    let response: Response;
+    try {
+      response = await this.request(new URL('/v1/wake', this.gateway), {
+        method: 'POST',
+        headers: {'content-type': 'application/json', authorization: `Bearer ${String(row.credential)}`},
+        body: JSON.stringify({handle, ciphertext: body.ciphertext, ...(body.tag !== undefined ? {tag: body.tag} : {})}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {return 'failed';}
+    // An unread body holds the gateway connection until it is collected.
+    if (response.status === 401) {await response.body?.cancel().catch(() => {});this.forget(p.space, body.device, handle);return 'no_target';}
+    if (!response.ok) {await response.body?.cancel().catch(() => {});return response.status === 429 ? 'quota' : 'failed';}
+    try {
+      const status = ((await response.json()) as {status?: unknown}).status;
+      if (status === 'invalid_token') {this.forget(p.space, body.device, handle);return 'no_target';}
+      return status === 'accepted' ? 'sent' : status === 'quota_exceeded' ? 'quota' : 'failed';
+    } catch {return 'failed';}
+  }
+
   /** Resolves once every wake already started has finished (tests, shutdown). */
   async settled(): Promise<void> {
     while (this.inFlight.size) await Promise.all([...this.inFlight]);
@@ -124,7 +179,8 @@ export class PushWake {
 
   /** A wake that could not be delivered (network, gateway 5xx or 429) is tried once more at the window's end. */
   private send(space: string, device: string, retry: boolean): void {
-    const work = this.wake(space, device).then(delivered => {
+    // A throw (database or membership lookup) counts as undelivered: it must never become an unhandled rejection.
+    const work = this.wake(space, device).catch(() => false).then(delivered => {
       const window = this.windows.get(`${space}\0${device}`);
       if (!delivered && !retry && window && !window.pending) {window.pending = true;window.retry = true;}
     });
@@ -151,8 +207,13 @@ export class PushWake {
       });
     } catch {return false;}
     // An expired or revoked handle, or a dead token: the device registers again when it next opens.
-    if (response.status === 401) {this.forget(space, device, handle);return true;}
-    if (response.status === 429 || response.status >= 500) return false;
+    if (response.status === 401 || response.status === 429 || response.status >= 500) {
+      // An unread body would hold its connection until garbage collection.
+      await response.body?.cancel().catch(() => {});
+      if (response.status !== 401) return false;
+      this.forget(space, device, handle);
+      return true;
+    }
     try {
       const status = ((await response.json()) as {status?: unknown}).status;
       if (status === 'invalid_token') this.forget(space, device, handle);

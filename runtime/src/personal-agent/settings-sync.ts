@@ -16,9 +16,46 @@ const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
   return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') ? o as unknown as DeviceInfo : null
 }
+/** `device.<id>.tools`: the tools other devices may call here (15 §P3), written only by that device. */
+export const DEVICE_TOOLS_SUFFIX = '.tools'
+/**
+ * One tool another device may call: `name` is the call's method (`tool.<name>`), `title` what the user and the model
+ * see, `readonly` whether it only reads (a Plan conversation offers only those).
+ */
+export interface PeerTool {name: string, title: string, description: string, parameters: Record<string, unknown>, readonly: boolean}
+export interface DeviceTools {kind: 'desktop' | 'phone', tools: PeerTool[]}
+const TOOL_NAME = /^[a-z0-9_]{1,48}$/u
+const DEVICE_ID = /^[A-Za-z0-9_-]{1,256}$/u
+const MAX_TOOLS = 32
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const peerTool = (v: unknown): v is PeerTool => isRecord(v) && typeof v.name === 'string' && TOOL_NAME.test(v.name) &&
+  typeof v.title === 'string' && v.title.length >= 1 && v.title.length <= 40 && typeof v.description === 'string' && v.description.length <= 1000 && isRecord(v.parameters) && v.parameters.type === 'object' && typeof v.readonly === 'boolean'
+export const deviceTools = (v: unknown): DeviceTools | null => isRecord(v) && (v.kind === 'desktop' || v.kind === 'phone') && Array.isArray(v.tools) &&
+  v.tools.length <= MAX_TOOLS && v.tools.every(peerTool) && new Set(v.tools.map(t => (t as PeerTool).name)).size === v.tools.length ? v as unknown as DeviceTools : null
+/** `device.<id>` or `device.<id>.tools` → `{device, tools}`; null for any other key. Device ids carry no dots. */
+export const deviceKey = (key: string): {device: string, tools: boolean} | null => {
+  if (!key.startsWith(DEVICE_KEY_PREFIX)) return null
+  const rest = key.slice(DEVICE_KEY_PREFIX.length)
+  const tools = rest.endsWith(DEVICE_TOOLS_SUFFIX)
+  const device = tools ? rest.slice(0, -DEVICE_TOOLS_SUFFIX.length) : rest
+  return DEVICE_ID.test(device) ? {device, tools} : null
+}
 /** "Use this device's settings" leaves out the owner choice and the device entries. */
+/** `device.<id>.push`: a phone's notification key (12-hub-spec §2.7.1), written only by that phone. */
+export const DEVICE_PUSH_SUFFIX = '.push'
+export interface DevicePush {v: 1, key: string}
+export const devicePush = (v: unknown): DevicePush | null =>
+  isRecord(v) && Object.keys(v).length === 2 && v.v === 1 && typeof v.key === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v.key) ? {v: 1, key: v.key} : null
+/** The device of a `device.<id>.push` key, else null. */
+export const devicePushKey = (key: string): string | null => {
+  if (!key.startsWith(DEVICE_KEY_PREFIX) || !key.endsWith(DEVICE_PUSH_SUFFIX) || key.length <= DEVICE_KEY_PREFIX.length + DEVICE_PUSH_SUFFIX.length) return null
+  const device = key.slice(DEVICE_KEY_PREFIX.length, -DEVICE_PUSH_SUFFIX.length)
+  return DEVICE_ID.test(device) ? device : null
+}
+/** The device that alone may write [key], for per-device entries. */
+export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
 const pushedKey = (key: string): boolean => key !== BACKGROUND_OWNER_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
-const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || (key.startsWith(DEVICE_KEY_PREFIX) && key.length > DEVICE_KEY_PREFIX.length))
+const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || keyOwner(key) !== null)
 
 export interface SettingsBinding {
   /** Current local values, only keys this device keeps. */
@@ -38,6 +75,8 @@ export class SettingsSyncModel implements LogModel {
    * without one was never reconciled: on joining, the Space's value wins over this device's own.
    */
   readonly #state: {settings: Record<string, unknown>, base: Record<string, string>, push?: boolean}
+  /** This device's `device.<id>.tools` (15 §P3); undefined leaves the entry alone. */
+  tools?: DeviceTools
   constructor(readonly binding: SettingsBinding, state?: Obj | null, readonly device?: string, public self?: DeviceInfo) {
     this.#state = (state as {settings: Record<string, unknown>, base: Record<string, string>} | undefined) ?? {settings: {}, base: {}}
     this.#state.base ??= {}
@@ -72,16 +111,38 @@ export class SettingsSyncModel implements LogModel {
 
   get state(): Obj { return this.#state }
   valid(op: Obj): boolean {
-    return op.type === 'setting.set' && syncedKey(op.key) &&
-      (!op.key.startsWith(DEVICE_KEY_PREFIX) || op.value === null || deviceInfo(op.value) !== null) &&
+    if (op.type !== 'setting.set' || !syncedKey(op.key)) return false
+    if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
+    const entry = deviceKey(op.key)
+    return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
       (op.key !== BACKGROUND_OWNER_KEY || op.value === null || typeof op.value === 'string')
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {
     const out: Record<string, DeviceInfo> = {}
     for (const [key, value] of Object.entries(this.#state.settings)) {
-      const info = key.startsWith(DEVICE_KEY_PREFIX) ? deviceInfo(value) : null
-      if (info) out[key.slice(DEVICE_KEY_PREFIX.length)] = info
+      const entry = deviceKey(key)
+      const info = entry !== null && !entry.tools ? deviceInfo(value) : null
+      if (info) out[entry!.device] = info
+    }
+    return out
+  }
+  /** What each member lets the others call, by device id (15 §P3). */
+  get deviceTools(): Record<string, DeviceTools> {
+    const out: Record<string, DeviceTools> = {}
+    for (const [key, value] of Object.entries(this.#state.settings)) {
+      const entry = deviceKey(key)
+      const tools = entry?.tools === true ? deviceTools(value) : null
+      if (tools) out[entry!.device] = tools
+    }
+    return out
+  }
+  /** Each member phone's notification key, by device id (12-hub-spec §2.7.1). */
+  get devicePush(): Record<string, DevicePush> {
+    const out: Record<string, DevicePush> = {}
+    for (const [key, value] of Object.entries(this.#state.settings)) {
+      const device = devicePushKey(key), push = device === null ? null : devicePush(value)
+      if (push) out[device!] = push
     }
     return out
   }
@@ -94,10 +155,12 @@ export class SettingsSyncModel implements LogModel {
     const push = this.pushPending
     delete this.#state.push
     if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
+    if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)
     for (const [key, value] of Object.entries(local)) {
       if (!syncedKey(key)) continue
-      // Only this device writes its own entry.
-      if (key.startsWith(DEVICE_KEY_PREFIX) && key !== DEVICE_KEY_PREFIX + this.device) continue
+      // Only this device writes its own entries.
+      const owner = keyOwner(key)
+      if (owner !== null && owner !== this.device) continue
       // An unset value is not pushed: it would clear what the Space has.
       const now = canon(value), forced = push && pushedKey(key) && value != null
       if (this.#state.base[key] === now && !forced) continue
@@ -114,7 +177,8 @@ export class SettingsSyncModel implements LogModel {
       const local = this.binding.read(), out: Record<string, unknown> = {}
       for (const {op, own, from} of ops) {
         const key = op.key as string
-        if (key.startsWith(DEVICE_KEY_PREFIX) && key !== DEVICE_KEY_PREFIX + from) continue
+        const owner = keyOwner(key)
+        if (owner !== null && owner !== from) continue
         // A local change not sent yet is sent next and wins.
         this.#state.settings[key] = op.value
         if (!this.#unsent(local, key) && !own) out[key] = op.value
@@ -138,13 +202,16 @@ export class SettingsSyncModel implements LogModel {
 /** The desktop's personal settings as synced keys (14 §3.1); grouped keys travel as one value. */
 export function personalSettingsView(settings: PersonalSettings): Record<string, unknown> {
   const pick = (value: unknown): unknown => value === undefined ? null : value
+  const briefing = [settings.briefing_outlook_enabled, settings.briefing_review_enabled, settings.briefing_outlook_time,
+    settings.briefing_review_time, settings.briefing_weekdays]
   return {
     user_name: pick(settings.user_name), assistant_name: pick(settings.assistant_name),
     // The portable part only: the avatar is a local file and the version a local counter.
     persona: settings.persona ? {style: settings.persona.style, ...(settings.persona.preset ? {preset: settings.persona.preset} : {})} : null,
     quiet_hours: settings.quiet_start || settings.quiet_end ? {start: pick(settings.quiet_start), end: pick(settings.quiet_end)} : null,
-    briefing: {outlook_enabled: pick(settings.briefing_outlook_enabled), review_enabled: pick(settings.briefing_review_enabled),
-      outlook_time: pick(settings.briefing_outlook_time), review_time: pick(settings.briefing_review_time), weekdays: pick(settings.briefing_weekdays)},
+    // Unset is null, not a group of nulls: "use this device's settings" must not clear the Space's briefing.
+    briefing: briefing.every(v => v === undefined) ? null
+      : {outlook_enabled: pick(briefing[0]), review_enabled: pick(briefing[1]), outlook_time: pick(briefing[2]), review_time: pick(briefing[3]), weekdays: pick(briefing[4])},
     proactive_daily_cap: settings.proactive_daily_cap, voice_message_frequency: pick(settings.voice_message_frequency),
     diary_enabled: pick(settings.diary_enabled), discovery: {enabled: settings.discovery_enabled, interval_minutes: settings.discovery_interval_minutes},
     news_rank_fallback: pick(settings.news_rank_fallback),

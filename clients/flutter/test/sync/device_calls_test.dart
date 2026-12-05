@@ -70,13 +70,15 @@ class _Net {
   final calls = <String, DeviceCalls>{};
   var now = DateTime.fromMillisecondsSinceEpoch(1000000);
 
-  DeviceCalls add(String device, CallHandler handler) =>
-      calls[device] = DeviceCalls(
-        _Hub(device, this),
-        () => _keysOf(device),
-        handler,
-        now: () => now,
-      );
+  DeviceCalls add(String device, CallHandler handler) {
+    final calls = DeviceCalls(
+      _Hub(device, this),
+      () => _keysOf(device),
+      handler,
+      now: () => now,
+    );
+    return this.calls[device] = calls;
+  }
 }
 
 Matcher _code(String code) =>
@@ -119,8 +121,9 @@ void main() {
       _code('timeout'),
     );
     final waiting = a.call('b', 'slow', null);
+    // Dropped after sending: it may have run there, so not `offline`.
     scheduleMicrotask(a.disconnected);
-    await expectLater(waiting, _code('offline'));
+    await expectLater(waiting, _code('disconnected'));
     await expectLater(
       a.call('b', 'ping', 'x' * frameLimit),
       _code('too_large'),
@@ -183,7 +186,7 @@ void main() {
       'kind': 'call',
       'method': 'count',
       'params': null,
-      'at': net.now.millisecondsSinceEpoch,
+      'at': net.now.millisecondsSinceEpoch + 1,
     });
     epoch = 4;
     b.receive((from: 'a', epoch: 3, id: id, body: body));
@@ -219,7 +222,7 @@ void main() {
       'kind': 'call',
       'method': 'count',
       'params': null,
-      'at': net.now.millisecondsSinceEpoch,
+      'at': net.now.millisecondsSinceEpoch + 1,
     };
     // x holds the content key but is not a member; then x speaks as a; then
     // an unsigned frame.
@@ -328,6 +331,69 @@ void main() {
           'nova-call',
         ),
         isTrue,
+      );
+    }
+  });
+
+  test('a call seen before a restart is not run again when redelivered', () async {
+    final net = _Net();
+    var runs = 0;
+    final dir = Directory.systemTemp.createTempSync('nova-calls-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final seen = File('${dir.path}/calls-seen.json');
+    String call(int at, String id) => _frameBody('a', 'b', id, {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': at,
+    });
+    DeviceCalls start() => DeviceCalls(
+      _Hub('b', net),
+      () => _keysOf('b'),
+      (_, _, _) async => ++runs,
+      now: () => net.now,
+      seenFile: seen,
+    );
+    // The caller's clock runs 4 minutes ahead: its stamp is later than the
+    // callee's restart.
+    const old = 'cKKKKKKKKKKKKKKKKKKKKKK', fresh = 'cLLLLLLLLLLLLLLLLLLLLLL';
+    final frame = call(
+      net.now.add(const Duration(minutes: 4)).millisecondsSinceEpoch,
+      old,
+    );
+    start().receive((from: 'a', epoch: 3, id: old, body: frame));
+    await Future<void>.delayed(Duration.zero);
+    net.now = net.now.add(const Duration(minutes: 1));
+    final restarted = start();
+    restarted.receive((from: 'a', epoch: 3, id: old, body: frame));
+    // A new call from a caller whose clock runs behind runs right away.
+    restarted.receive((
+      from: 'a',
+      epoch: 3,
+      id: fresh,
+      body: call(
+        net.now.subtract(const Duration(minutes: 4)).millisecondsSinceEpoch,
+        fresh,
+      ),
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 2);
+  });
+
+  test('shared acceptance vectors decide alike on this side', () {
+    final vectors =
+        jsonDecode(
+              File(
+                '../../tests/fixtures/device-calls/v1/acceptance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    for (final c in (vectors['cases'] as List).cast<Map<String, dynamic>>()) {
+      expect(
+        callAcceptance(c['now'] as int, c['at'] as num),
+        c['outcome'],
+        reason: c['name'] as String,
       );
     }
   });

@@ -35,6 +35,7 @@ class ApprovalOffer {
     Map<String, dynamic> arguments,
     this.expires, {
     this.priorUnknown = false,
+    this.alwaysConfirm = false,
   }) : _arguments = copyJson(arguments),
        fingerprint = lifeFingerprint({'tool': tool, 'arguments': arguments});
   final String tool, fingerprint;
@@ -43,6 +44,10 @@ class ApprovalOffer {
   /// An earlier identical write to the user's GitHub or Notion timed out and
   /// may already have gone through; the card says so.
   final bool priorUnknown;
+
+  /// The tool asks every time (a connector's user-visible write); a Space
+  /// approval for the whole task never covers it.
+  final bool alwaysConfirm;
   final Map<String, dynamic> _arguments;
   Map<String, dynamic> get arguments => copyJson(_arguments);
 }
@@ -55,11 +60,13 @@ class ApprovalGate {
     String tool,
     Map<String, dynamic> arguments, {
     bool priorUnknown = false,
+    bool alwaysConfirm = false,
   }) => ApprovalOffer(
     tool,
     arguments,
     now().add(const Duration(minutes: 2)),
     priorUnknown: priorUnknown,
+    alwaysConfirm: alwaysConfirm,
   );
   bool consume(
     ApprovalOffer offer,
@@ -321,12 +328,12 @@ const _kind = {
 };
 
 /// Tool names an [ExternalToolSource] may give the registry.
-const externalToolPrefixes = ['mcp.', 'github.', 'notion.'];
+const externalToolPrefixes = ['mcp.', 'github.', 'notion.', 'peer.', 'space.'];
 bool isExternalToolName(String name) =>
     externalToolPrefixes.any((prefix) => name.startsWith(prefix));
 
-/// Tools served from outside the app: a remote MCP server or an account
-/// connector (GitHub, Notion). Every name starts with one of
+/// Tools served from outside the app: a remote MCP server, an account
+/// connector (GitHub, Notion) or another device of the Space (15 §P3). Every name starts with one of
 /// [externalToolPrefixes] and its arguments are checked by the source that
 /// owns it. Reads are never journaled or replayed; writes are journaled and
 /// confirmed like any other write.
@@ -449,6 +456,16 @@ class ToolRegistry {
   LocalMemoryStore? get standaloneMemory =>
       spaceMode == SpaceMode.standalone ? localMemory : null;
   final bool automaticExecution;
+
+  /// A task delegated from another device runs unattended (15 §P4, Q16):
+  /// every call that is not a read goes to the Space's approval cards, whatever
+  /// this phone's own setting.
+  bool delegatedRun = false;
+
+  /// Told each call of a delegated run, so its creator can watch the steps
+  /// live ("查看进展", 15 §P4).
+  void Function(ToolDefinition tool, Map<String, dynamic> args)?
+  onDelegatedStep;
 
   /// Caller policy that can only add approvals on top of each tool's own
   /// rule. Chat passes none, so its behaviour is the built-in one.
@@ -1123,9 +1140,13 @@ class ToolRegistry {
         .where((e) => e.wireName == wireName)
         .firstOrNull;
     if (definition == null) throw const AgentFailure('tool_not_allowed');
-    // An MCP server's own schema is its server's business; Nova's account
+    // An MCP server's own schema is its server's business, as a peer
+    // device's is (it checks the arguments itself); Nova's account
     // connectors (GitHub, Notion) are checked like built-in tools.
-    if (definition.name.startsWith('mcp.')) return definition;
+    if (definition.name.startsWith('mcp.') ||
+        definition.name.startsWith('peer.')) {
+      return definition;
+    }
     final properties = definition.parameters['properties'] as Map;
     final issues = <ToolArgumentIssue>[
       for (final key in arguments.keys)
@@ -1184,6 +1205,7 @@ class ToolRegistry {
 
   bool needsApproval(ToolDefinition tool, Map<String, dynamic> args) =>
       tool.alwaysConfirm ||
+      delegatedRun && tool.risk != 'read' ||
       // Resuming wakes a rule with whatever permission it was saved with,
       // possibly `auto`; pausing only ever narrows.
       (tool.name == 'schedule.set_enabled' && args['enabled'] != false) ||
@@ -1811,11 +1833,40 @@ class ToolRunner {
     String? modelProvider,
   ) async {
     final tool = registry.resolve(name, args);
+    if (registry.delegatedRun) {
+      try {
+        registry.onDelegatedStep?.call(tool, args);
+      } catch (_) {
+        // Progress is display only.
+      }
+    }
+    // 15 §Q16: a delegated run asks the Space before any write. Every branch
+    // below that runs a tool without the journaled approval further down
+    // must pass this first (a forgotten memory is a write too).
+    Future<bool> delegatedWriteAllowed() async {
+      if (!registry.delegatedRun || tool.risk == 'read') return true;
+      final offer = gate.offer(
+        tool.name,
+        args,
+        alwaysConfirm: tool.alwaysConfirm,
+      );
+      bool accepted;
+      try {
+        accepted = await approve(offer);
+      } catch (_) {
+        accepted = false;
+      }
+      return accepted && gate.consume(offer, tool.name, args);
+    }
+
     if (tool.name.startsWith('memory.') ||
         tool.name == 'profile.read' ||
         tool.name == 'photos.summary' ||
         (_appleTool(tool.name) && tool.risk == 'read')) {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
+      if (!await delegatedWriteAllowed()) {
+        return {'untrusted': true, 'status': 'denied'};
+      }
       // The ledger owns persistence; a second durable journal would retain
       // forgotten quotes and could replay stale recall results. Profile reads
       // likewise must not outlive a later consent or source change. Apple
@@ -1860,9 +1911,17 @@ class ToolRunner {
     }
     if (tool.name.startsWith('browser.') ||
         tool.name.startsWith('mcp.') ||
+        // 15 §P3: a call on another device is not idempotent and is never
+        // replayed; that device keeps its own record.
+        tool.name.startsWith('peer.') ||
+        // 15 §P4: a hand-over writes the work log, which keeps its own record.
+        tool.name.startsWith('space.') ||
         (isExternalToolName(tool.name) && tool.risk == 'read') ||
         tool.name == 'web.search') {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
+      if (!await delegatedWriteAllowed()) {
+        return {'untrusted': true, 'status': 'denied'};
+      }
       // Not journaled: page text, typed input and search queries must not
       // outlive the conversation, the answer differs between identical
       // calls, and the session bounds every wait itself.
@@ -1961,7 +2020,12 @@ class ToolRunner {
     };
     await journal.put(key, record);
     if (registry.needsApproval(tool, args)) {
-      final offer = gate.offer(tool.name, args, priorUnknown: priorUnknown);
+      final offer = gate.offer(
+        tool.name,
+        args,
+        priorUnknown: priorUnknown,
+        alwaysConfirm: tool.alwaysConfirm,
+      );
       bool accepted;
       try {
         accepted = await approve(offer);

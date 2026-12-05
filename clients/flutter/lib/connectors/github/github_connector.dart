@@ -204,6 +204,27 @@ class GitHubConnector extends AccountConnector {
     }
   }
 
+  /// 17 §2: the token the Space syncs, once [open]ed; null when signed out.
+  String? get syncedToken => _token;
+
+  /// 17 §3.1: a token from another device. GitHub names its login; then it
+  /// is kept as if signed in here. A token GitHub refuses is not kept.
+  Future<void> adopt(String token) async {
+    await open();
+    if (token == _token) return;
+    final attempt = ++_attempt;
+    final user = await _request('GET', const ['user'], token: token);
+    final login = user is Map ? user['login'] : null;
+    if (login is! String || login.isEmpty) {
+      throw const ConnectorFailure('invalid_response');
+    }
+    if (attempt != _attempt) return;
+    await persistence.write(jsonEncode({'token': token, 'login': login}));
+    _token = token;
+    _login = login;
+    _set(AccountState.on);
+  }
+
   /// Abandons a sign-in that is waiting on the user.
   void cancel() {
     _attempt++;

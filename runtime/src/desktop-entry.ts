@@ -6,8 +6,9 @@ import {installDesktopControl, handleFeishuSettings, handlePersonalSettings, PER
 import {runDesktopEntryWithStopSources, type DesktopStopParentSource} from './desktop/desktop-session.js'
 import {describeStartupError} from './desktop/startup-error.js'
 import {announceReadiness} from './desktop.js'
-import {handleSpace, SPACE_METHOD, type SpaceControl} from './desktop/space-control.js'
+import {handleSpace, handleSpaceApproval, handleSpaceTask, SPACE_APPROVAL_METHOD, SPACE_METHOD, SPACE_TASK_METHOD, type SpaceControl} from './desktop/space-control.js'
 import {thisDesktop} from './personal-agent/space-logs.js'
+import {CREDENTIALS_CLAIM_METHOD, CREDENTIALS_KEY_ENV, CREDENTIALS_LOCAL_METHOD, DesktopCredentialBridge, credentialsKeyFromEnvironment, installDesktopCredentials} from './desktop/space-credentials.js'
 import {buildProductionComposition} from './composition/production-composition.js'
 import {renamedEnvironmentWarnings} from './config/config.js'
 import type {CodingBackendId} from './config/coding-backends.js'
@@ -33,6 +34,12 @@ let phoneHandle: ((method:string,params:unknown)=>Promise<unknown>) | undefined
 let spaceControl: SpaceControl | undefined
 let clearConversation: (() => Promise<void>) | undefined
 let updateCodingBackend: ((backend: CodingBackendId) => void) | undefined
+let claimCredentialRefresh: ((credential: string) => Promise<'refresh' | 'updated'>) | undefined
+// 17 §5: the key the credentials engine file is sealed with; nothing this runtime starts inherits it.
+const credentialsKey = credentialsKeyFromEnvironment(process.env)
+delete process.env[CREDENTIALS_KEY_ENV]
+const credentialBridge = credentialsKey && parentPort ? new DesktopCredentialBridge(credentialsKey, message => parentPort.postMessage(message)) : undefined
+if (credentialBridge) installDesktopCredentials(credentialBridge)
 const control = installDesktopControl({...(parentPort === undefined ? {} : {parentPort}), signal: stop.signal,
   updateCodingBackend: backend => {
     if (updateCodingBackend === undefined) throw new Error('coding_unavailable')
@@ -41,6 +48,14 @@ const control = installDesktopControl({...(parentPort === undefined ? {} : {pare
   status: () => capabilityView(), handle: async (method, params) => {
     if(method==='usage.snapshot')return usageSnapshot?.()
     if (method === SPACE_METHOD) return handleSpace(spaceControl, params)
+    if (method === SPACE_APPROVAL_METHOD) return handleSpaceApproval(spaceControl, params)
+    if (method === CREDENTIALS_LOCAL_METHOD) return credentialBridge?.receive(params) ?? {error: 'unavailable'}
+    if (method === CREDENTIALS_CLAIM_METHOD) {
+      const credential = (params as {credential?: unknown} | null)?.credential
+      if (typeof credential !== 'string' || claimCredentialRefresh === undefined) return {decision: 'refresh'}
+      try { return {decision: await claimCredentialRefresh(credential)} } catch { return {error: 'credential_refresh_unavailable'} }
+    }
+    if (method === SPACE_TASK_METHOD) return handleSpaceTask(spaceControl, params)
     if (['phone.start','phone.stop','phone.status'].includes(method)) return phoneHandle?.(method,params)
     if (method.startsWith('feishu.') || method.startsWith('notifications.')) return feishuHandle?.(method, params)
     if (PERSONAL_SETTINGS_METHODS.includes(method)) return personalSettingsHandle?.(method, params)
@@ -88,7 +103,8 @@ const exitCode = await runDesktopEntryWithStopSources({
     phoneHandle = composition.phoneControl
     capabilityView = () => ({...composition.realtime.capabilityStatus, modules: {...composition.realtime.capabilityStatus.modules, memory: composition.memoryStatus}, state: 'running'})
     clearConversation = () => composition.realtime.clearConversation()
-    spaceControl = {space: input => composition.realtime.space(input), deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop()}
+    claimCredentialRefresh = credential => composition.realtime.claimCredentialRefresh(credential)
+    spaceControl = {space: input => composition.realtime.space(input), deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop(), answerApproval: input => composition.realtime.answerSpaceApproval(input), task: input => composition.realtime.spaceTask(input)}
     feishuHandle = (method, params) => handleFeishuSettings(input => composition.realtime.personalAgent.command(input), method, params)
     personalSettingsHandle = (method, params) => handlePersonalSettings(composition.realtime.personalAgent.command.bind(composition.realtime.personalAgent), method, params)
     control.publish()

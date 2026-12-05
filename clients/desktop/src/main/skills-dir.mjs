@@ -16,7 +16,7 @@ description: 真实截图与鼠标键盘操作，在 Build 会话中按需开启
 export function ensureBuiltInSkills(root=skillsRoot()){
  const file=join(root,'computer-use','SKILL.md')
  if(existsSync(file))return
- try{mkdirSync(join(root,'computer-use'),{recursive:true});writeFileSync(file,COMPUTER_USE,{flag:'wx'})}catch{}
+ try{mkdirSync(join(root,'computer-use'),{recursive:true,mode:0o700});writeFileSync(file,COMPUTER_USE,{flag:'wx'})}catch{}
 }
 
 function frontmatter(text){

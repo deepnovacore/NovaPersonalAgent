@@ -47,6 +47,8 @@ export interface SyncIdentity {
   sign(entry: Omit<HubEntry, 'sig'>): string
   signSnapshot(snapshot: Omit<HubSnapshot, 'sig'>): string
   verify(entry: HubEntry): boolean
+  /** Whether the chain holds the device's signing key (a current or removed member): a bad signature from it is permanently bad, not early. */
+  knows(device: string): boolean
   verifySnapshot(snapshot: HubSnapshot): boolean
 }
 

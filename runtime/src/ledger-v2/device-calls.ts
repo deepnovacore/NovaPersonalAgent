@@ -1,4 +1,6 @@
 import {randomBytes} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {writeFileAtomic} from './space-ledger.js'
 import type {LiveAck, LiveFrame} from './live-channel.js'
 import {openRecord, sealRecord, signDetached, verifyDetached, type JsonRecord, type JsonValue} from './sync-crypto.js'
 
@@ -20,7 +22,7 @@ const SEEN_LIMIT = 4096
 const SERVING_LIMIT = 8
 const SIG_TYPE = 'nova-call'
 
-/** A call that did not produce a value: `offline`, `busy`, `timeout`, `too_large`, or the callee's own code. */
+/** A call that did not produce a value: `offline`, `busy`, `timeout`, `disconnected`, `too_large`, or the callee's own code. */
 export class DeviceCallError extends Error {
   constructor(readonly code: string) {
     super(code)
@@ -53,14 +55,50 @@ export const callAd = (space: string, from: string, to: string, epoch: number, i
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/**
+ * 12 §7.1: whether the callee runs a call stamped `at` (the caller's clock), read at `now` (its own): outside the skew
+ * it is dropped unanswered. A replay inside the skew is caught by the seen ids, which outlive a restart; comparing the
+ * stamp with this device's start instead would mix two clocks.
+ */
+export function callAcceptance(now: number, at: number): 'run' | 'drop' {
+  return Number.isFinite(at) && Math.abs(now - at) <= SKEW_MS ? 'run' : 'drop'
+}
+
 export class DeviceCalls {
   private readonly pending = new Map<string, Pending>()
   /** `from|id` → until when; insertion order is expiry order, so pruning stops at the first live one. */
   private readonly seen = new Map<string, number>()
   private serving = 0
 
+  /**
+   * `seenFile` keeps the seen ids across restarts (written before a call runs), so a frame the hub delivers again
+   * after a restart is not run twice. Without it they live in memory only (tests).
+   */
   constructor(private readonly transport: CallTransport, private readonly keys: () => CallKeys | null,
-    private readonly handler: CallHandler, private readonly now: () => number = Date.now) {}
+    private readonly handler: CallHandler, private readonly now: () => number = Date.now, private readonly seenFile?: string) {
+    if (seenFile === undefined) return
+    try {
+      const saved = JSON.parse(readFileSync(seenFile, 'utf8')) as unknown
+      if (Array.isArray(saved)) {
+        for (const entry of saved.slice(-SEEN_LIMIT)) {
+          if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number') this.seen.set(entry[0], entry[1])
+        }
+      }
+    } catch {
+      // None yet, or unreadable: nothing remembered.
+    }
+  }
+
+  /** False when the seen ids could not be written: the call must not run. */
+  private remember(): boolean {
+    if (this.seenFile === undefined) return true
+    try {
+      writeFileAtomic(this.seenFile, JSON.stringify([...this.seen]))
+      return true
+    } catch {
+      return false
+    }
+  }
 
   /** Calls `method` on device `to`; rejects with a DeviceCallError. Never retried: calls are not idempotent. */
   async call(to: string, method: string, params: JsonValue, timeoutMs = 30_000): Promise<JsonValue> {
@@ -113,16 +151,20 @@ export class DeviceCalls {
     else if (message.kind === 'result') this.answered(frame, message)
   }
 
-  /** The channel dropped: every waiting call ends as `offline`. */
+  /**
+   * The channel dropped: every waiting call ends as `disconnected`. Unlike `offline` (the hub refused it, nothing was
+   * delivered), the call may already have reached the callee and run.
+   */
   disconnected(): void {
-    for (const id of [...this.pending.keys()]) this.settle(id, new DeviceCallError('offline'))
+    for (const id of [...this.pending.keys()]) this.settle(id, new DeviceCallError('disconnected'))
   }
 
   private serve(frame: LiveFrame, message: Record<string, unknown>): void {
     const {method, at} = message
     if (!CALL_ID.test(frame.id) || typeof method !== 'string' || !METHOD.test(method) || !('params' in message)) return
     const now = this.now()
-    if (typeof at !== 'number' || !Number.isFinite(at) || Math.abs(now - at) > SKEW_MS) return
+    if (typeof at !== 'number') return
+    if (callAcceptance(now, at) === 'drop') return
     for (const [seen, until] of this.seen) {
       if (until > now) break
       this.seen.delete(seen)
@@ -144,6 +186,8 @@ export class DeviceCalls {
     if (this.seen.size >= SEEN_LIMIT) return
     // Remembered before refusing, so a `busy` call can never run later.
     this.seen.set(seenKey, now + SEEN_MS)
+    // Written before it runs: otherwise a restart forgets it and a redelivered frame runs it again.
+    if (!this.remember()) return
     if (this.serving >= SERVING_LIMIT) {
       send(reply({ok: false, error: 'busy'}))
       return

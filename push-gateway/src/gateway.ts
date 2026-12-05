@@ -12,8 +12,8 @@ export interface GatewayOptions {
  statePath:string;providers:Partial<Record<ProviderName,PushProvider>>;
  /** Hub signing keys whose registration grants are accepted (12-hub-spec §2.7); deployment configuration. */
  hubKeys:readonly KeyObject[];
- /** Daily wake attempts per handle, per device token and in total. */
- limits?:{perHandle?:number;perDevice?:number;global?:number};
+ /** Daily wake attempts per handle, per device token and in total; `perHandleNotice` counts visible notices apart (12-hub-spec §2.7.1). */
+ limits?:{perHandle?:number;perDevice?:number;global?:number;perHandleNotice?:number};
  /** Live handles one device token may hold (one per synced Space); the oldest is evicted beyond it. */
  handlesPerDevice?:number;registrationLimit?:number;leaseMs?:number;now?:()=>number;
 }
@@ -24,17 +24,29 @@ const opaque=()=>randomBytes(32).toString('base64url');
 const equal=(a:string,b:string)=>timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));
 function exact(obj:object,keys:string[]) {if(Object.keys(obj).some(k=>!keys.includes(k)))throw new GatewayError(400,'invalid_fields');}
 const HANDLE=/^[A-Za-z0-9_-]{43}$/;
+const TAG=/^[A-Za-z0-9_-]{1,64}$/;
+/** An encrypted notice rides on a wake (12-hub-spec §2.7.1): compact JWE dir/A256GCM the phone alone can open. */
+export interface Notice {ciphertext:string;tag?:string}
+export function validJwe(value:unknown):value is string {
+ if(typeof value!=='string'||value.length>3000||!/^[\w-]+\.\.[\w-]{16}\.[\w-]{2,}\.[\w-]{22}$/.test(value))return false;
+ try {const h=JSON.parse(Buffer.from(value.split('.')[0]!,'base64url').toString()) as Record<string,unknown>;return Object.keys(h).length===2&&h.alg==='dir'&&h.enc==='A256GCM';}catch{return false;}
+}
+function notice(value:Record<string,unknown>):Notice|undefined {
+ if(value.ciphertext===undefined&&value.tag===undefined)return undefined;
+ if(!validJwe(value.ciphertext)||(value.tag!==undefined&&(typeof value.tag!=='string'||!TAG.test(value.tag))))throw new GatewayError(400,'invalid_notice');
+ return {ciphertext:value.ciphertext,...(value.tag!==undefined?{tag:value.tag as string}:{})};
+}
 
 /**
- * "New data" wake gateway (12-hub-spec §2.7). A device holding a grant from a trusted hub registers its push token and
+ * "New data" wake gateway (12-hub-spec §2.7), optionally carrying an encrypted notice (§2.7.1). A device holding a grant from a trusted hub registers its push token and
  * gets an opaque handle plus a credential; whoever holds both (the device's hub) may wake it. The gateway never learns Spaces or device ids, and the
  * hub never learns the token.
  */
 export class Gateway {
  private readonly store:GatewayStore;private closed=false;private readonly owner:DatabaseSync;private cleanupAt=0;
- private readonly leaseMs:number;private readonly limits:{perHandle:number;perDevice:number;global:number};
+ private readonly leaseMs:number;private readonly limits:{perHandle:number;perDevice:number;global:number;perHandleNotice:number};
  constructor(private readonly options:GatewayOptions) {
-  this.limits={perHandle:options.limits?.perHandle??100,perDevice:options.limits?.perDevice??200,global:options.limits?.global??100_000};
+  this.limits={perHandle:options.limits?.perHandle??100,perDevice:options.limits?.perDevice??200,global:options.limits?.global??100_000,perHandleNotice:options.limits?.perHandleNotice??50};
   this.leaseMs=options.leaseMs??MAX_LEASE_MS;
   for(const value of [...Object.values(this.limits),options.handlesPerDevice??16,options.registrationLimit??100_000,this.leaseMs])if(!Number.isSafeInteger(value)||value<1)throw new Error('invalid_limits');
   if(this.leaseMs>MAX_LEASE_MS)throw new Error('invalid_limits');
@@ -82,10 +94,13 @@ export class Gateway {
   return {handle,expiresAt};
  }
  unregister(handle:string,credential:string){this.authenticate(handle,credential);this.store.removeRegistration(handle)}
- async wake(handle:string,credential:string):Promise<{status:PushStatus}> {
+ /** A content-free wake, or with [notice] a visible notification the phone decrypts (12-hub-spec §2.7.1). */
+ async wake(handle:string,credential:string,notice?:Notice):Promise<{status:PushStatus}> {
+  if(notice&&(!validJwe(notice.ciphertext)||(notice.tag!==undefined&&!TAG.test(notice.tag))))throw new GatewayError(400,'invalid_notice');
   const now=this.now(),registration=this.authenticate(handle,credential,now);
   const day=new Date(now).toISOString().slice(0,10);
-  const scopes:[string,number][]=[['global',this.limits.global],['h:'+handle,this.limits.perHandle],['d:'+registration.device,this.limits.perDevice]];
+  // A visible notice is easier to abuse than a silent wake: it has its own per-handle allowance besides the shared ones.
+  const scopes:[string,number][]=[['global',this.limits.global],['h:'+handle,this.limits.perHandle],['d:'+registration.device,this.limits.perDevice],...(notice?[['n:'+handle,this.limits.perHandleNotice] as [string,number]]:[])];
   // Quota is spent before provider I/O: an ambiguous send still counts.
   const reserved=this.store.transaction(()=>{
    if(scopes.some(([scope,limit])=>this.store.quota(day,scope)>=limit))return false;
@@ -93,7 +108,7 @@ export class Gateway {
   });
   if(!reserved)return {status:'quota_exceeded'};
   let status:PushStatus='unknown';
-  try{status=(await this.options.providers[registration.provider]!.send({token:registration.token,handle,...(registration.environment?{environment:registration.environment}:{})})).status}catch{}
+  try{status=(await this.options.providers[registration.provider]!.send({token:registration.token,handle,...(registration.environment?{environment:registration.environment}:{}),...(notice?{notice}:{})})).status}catch{}
   // Every Space's handle on that token is dead; a concurrent renew to a new token keeps its handle.
   if(status==='invalid_token')this.store.transaction(()=>{if(this.store.registration(handle)?.device===registration.device)this.store.removeDevice(registration.device)});
   return {status};
@@ -111,7 +126,7 @@ export function createGatewayServer(gateway:Gateway,options:GatewayHttpOptions={
    guard.check(req,res);
    const auth=/^Bearer ([^ ]+)$/.exec(req.headers.authorization??'')?.[1]??'';
    if(req.method==='POST'&&req.url==='/v1/registrations'){reply(201,gateway.register(await body(req) as unknown as RegistrationInput));return}
-   if(req.method==='POST'&&req.url==='/v1/wake'){const value=await body(req);exact(value,['handle']);reply(200,await gateway.wake(String(value.handle??''),auth));return}
+   if(req.method==='POST'&&req.url==='/v1/wake'){const value=await body(req);exact(value,['handle','ciphertext','tag']);reply(200,await gateway.wake(String(value.handle??''),auth,notice(value)));return}
    const handle=/^\/v1\/registrations\/([\w-]{43})$/.exec(req.url??'')?.[1];
    if(req.method==='PUT'&&handle){reply(200,gateway.renew(handle,auth,await body(req) as unknown as RegistrationInput));return}
    if(req.method==='DELETE'&&handle){gateway.unregister(handle,auth);reply(200,{status:'unregistered'});return}

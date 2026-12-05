@@ -278,8 +278,8 @@ class ProviderSetupCopy {
   );
   String deleteTitle(String name) => t('删除「$name」？', 'Delete “$name”?');
   String get deleteBody => t(
-    '这家的 API Key 会从这台手机删掉；所有空间中使用同一把 Key 的对话、语音等功能都会失效。',
-    'This provider’s API key is removed from this phone; conversations, voice and other features using this key in any Space stop working too.',
+    '这家的 API Key 会从这个空间删掉；这个空间里用它的对话、语音等功能都会失效。',
+    'This provider’s API key is removed from this Space; conversations, voice and other features using it here stop working.',
   );
   String get deleteConfirm => t('删除', 'Delete');
   String get actionFailed =>

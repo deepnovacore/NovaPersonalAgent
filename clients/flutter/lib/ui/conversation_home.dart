@@ -9,6 +9,8 @@ import '../conversation/local_conversation_store.dart';
 import 'artifacts_page.dart';
 import 'components.dart';
 import 'local_schedules_page.dart';
+import '../permissions/system_permissions.dart' show PermissionCoordinator;
+import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import 'theme.dart';
 
 /// The Tasks tab's sections; the phone-only ones are schedules and artifacts.
@@ -49,6 +51,9 @@ class ConversationHome extends StatefulWidget {
     this.language = 'zh',
     this.activeConversationId,
     this.schedules,
+    this.scheduleSpace,
+    this.scheduleSpaceChanges,
+    this.permissions,
     this.workspace,
     this.onCreateArtifact,
     this.segment,
@@ -68,6 +73,9 @@ class ConversationHome extends StatefulWidget {
   /// The app-owned phone scheduler, shared with Settings → Phone schedules.
   /// It stays null until the agent core (and its scheduler) has opened.
   final ScheduledAgentRunner? schedules;
+  final ScheduleSpaceView Function()? scheduleSpace;
+  final Listenable? scheduleSpaceChanges;
+  final PermissionCoordinator? permissions;
 
   /// The phone agent's files; null until its tools have opened.
   final AgentWorkspace? workspace;
@@ -232,6 +240,9 @@ class _ConversationHomeState extends State<ConversationHome> {
         embedded: true,
         onAsk: widget.onCreateArtifact,
         language: widget.language,
+        space: widget.scheduleSpace,
+        spaceChanges: widget.scheduleSpaceChanges,
+        permissions: widget.permissions,
       ),
     );
   }

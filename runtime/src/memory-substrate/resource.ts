@@ -254,7 +254,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(!deferBackground){this.startBackgroundWork();await this.#maintenanceRun;await this.#refresh()}
   }
   /** The desktop's Space (13 §6): create, invite and admit, join, recover, sync, leave, status. */
-  async space(input:Readonly<Record<string,unknown>>):Promise<Record<string,unknown>>{const result=await this.options.client.space(input);if(this.#opened)await this.#refresh().catch(()=>undefined);return result}
+  async space(input:Readonly<Record<string,unknown>>):Promise<Record<string,unknown>>{const result=await this.options.client.space(input);if(this.#opened&&input.action!=='call')await this.#refresh().catch(()=>undefined);return result}
   startBackgroundWork():void{
     if(!this.#opened||this.#backgroundStarted)return
     this.#backgroundStarted=true

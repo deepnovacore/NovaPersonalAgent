@@ -146,6 +146,9 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:setup:status',
     'nova:setup:test-key',
     'nova:space:action',
+    'nova:space:approval',
+    'nova:space:local-auth',
+    'nova:space:task',
     'nova:visor:configure',
     'nova:visor:get',
     'nova:visor:refresh',
@@ -494,7 +497,9 @@ test('every settings write goes through one queue so overlapping patches merge',
 
 test('a stored secret that would poison the child environment blocks spawn', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
-  const decrypt = source.slice(source.indexOf('function decryptSecretsForSpawn('))
+  // The check sits in decryptSavedSecrets, which decryptSecretsForSpawn calls (also used by credential sync, 17).
+  assert.match(source, /function decryptSecretsForSpawn\([^)]*\) \{\n  const decrypted = decryptSavedSecrets\(/)
+  const decrypt = source.slice(source.indexOf('function decryptSavedSecrets('))
   const body = decrypt.slice(0, decrypt.indexOf('\n}\n'))
 
   // A NUL in an env value makes Node refuse the spawn, which would quit the app

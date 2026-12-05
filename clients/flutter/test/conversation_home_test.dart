@@ -342,7 +342,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
-    expect(find.text('手机定时任务'), findsOneWidget);
+    expect(find.text('定时任务'), findsOneWidget);
     expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

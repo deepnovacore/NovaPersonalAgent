@@ -574,6 +574,67 @@ void main() {
     },
   );
 
+  test('a malformed snapshot is refused before anything is restored', () async {
+    final hub = FakeHub('space-3');
+    final keys = Keyring();
+    final a = await _Device('a', hub, keys).open(owner: true, snapshotEvery: 1);
+    for (final text in ['one', 'two']) {
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'user',
+        'content': text,
+      });
+      await a.round();
+    }
+    final good = hub.snapshot!;
+    final seq = good['snapshotSeq'] as int;
+    final forger = FakeIdentity('a', keys);
+    Map<String, dynamic> forged(String text) {
+      final head = {
+        'v': 1,
+        'space': hub.space,
+        'snapshotSeq': seq,
+        'from': 'a',
+        'epoch': keys.epoch,
+      };
+      final ad = '${hub.space}|a|${keys.epoch}|snapshot-$seq|1';
+      final unsigned = {
+        ...head,
+        'parts': [forger.seal(keys.epoch, ad, text)],
+      };
+      return {...unsigned, 'sig': forger.signSnapshot(unsigned)};
+    }
+
+    final state = a.log.model.snapshot();
+    for (final text in [
+      '{not json',
+      jsonEncode({
+        'v': 1,
+        'log': 'conversations',
+        'seq': seq,
+        'applied': ['a'],
+        'state': state,
+      }),
+      jsonEncode({
+        'v': 1,
+        'log': 'conversations',
+        'seq': seq,
+        'applied': {'a': 'two'},
+        'state': state,
+      }),
+    ]) {
+      hub.snapshot = forged(text);
+      final c = await _Device('c', hub, keys).open();
+      await expectLater(
+        c.log.sync(hub.as('c')),
+        throwsA(
+          isA<OpLogStop>().having((e) => e.reason, 'reason', 'bad_snapshot'),
+        ),
+      );
+      expect(c.texts(), isEmpty);
+      expect(c.log.cursor, 0);
+    }
+  });
+
   test('cursor_expired answered with a snapshot not past the cursor is a '
       'reset, not a loop or a rollback', () async {
     final hub = FakeHub('space-2');
@@ -674,6 +735,24 @@ void main() {
     expect(persona.persona.name, 'Mo');
   });
 
+  test('a persona this phone cannot hold does not cost the name beside it',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final names = UserNameStore();
+    await names.load();
+    final persona = PersonaStore();
+    await persona.load();
+    await persona.apply(name: '芽芽', style: 'warm', preset: 'sprig');
+    final binding = PhoneSettingsBinding(names, persona);
+    await binding.write({
+      'assistant_name': 'Mo',
+      'persona': {'style': 'x' * (personaStyleMax + 1)},
+    });
+    expect(persona.persona.name, 'Mo');
+    expect(persona.persona.style, 'warm');
+    expect(persona.persona.preset, 'sprig');
+  });
+
   test('a record from a sender the chain does not know yet stops the pull '
       'and is read once it is known', () async {
     final (hub, a, _) = await _pair();
@@ -716,12 +795,36 @@ void main() {
     await log.sync(hub.as('b'));
     expect(texts(), ['from a', 'from c']);
   });
+
+  test('a known sender\'s record with a bad or missing signature is passed '
+      'over for good', () async {
+    final (hub, a, b) = await _pair();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'forged',
+    });
+    await a.round();
+    hub.entries.last.entry['sig'] = 'a:forged';
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'no sig',
+    });
+    await a.round();
+    hub.entries.last.entry['sig'] = 42;
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'user',
+      'content': 'good',
+    });
+    await a.round();
+    await b.round();
+    expect(b.texts(), ['user:good']);
+    expect(b.log.cursor, hub.lastSeq);
+  });
 }
 
 class _Gated extends FakeIdentity {
   _Gated(super.device, super.keys);
   final known = {'a', 'b'};
   @override
-  bool verify(Map<String, dynamic> entry) =>
-      known.contains(entry['from']) && super.verify(entry);
+  bool knows(String device) => known.contains(device);
 }

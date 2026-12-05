@@ -14,6 +14,12 @@ import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
 import '../space/space_storage.dart';
+import '../space/notice_prefs.dart';
+import 'notification_settings_page.dart';
+import '../sync/space_schedules.dart';
+import '../sync/schedule_reminders.dart';
+import '../sync/schedule_view.dart' show ScheduleSpaceView;
+import '../sync/work_log.dart' show WorkModel, scheduleKey;
 import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
@@ -167,7 +173,14 @@ import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
 import '../sync/settings_sync.dart';
+import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
+import '../sync/peer_tools.dart';
+import '../sync/space_approvals.dart';
+import 'space_task_cards.dart';
+import '../sync/space_task_runner.dart';
+import '../sync/space_tasks.dart';
+import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
@@ -653,6 +666,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    _reminders?.refresh(force: true);
     unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
@@ -660,6 +674,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Until that run has checked the index, readers get nothing: the
     // selection may have shrunk while Nova was away.
     if (_photos case final photos?) photos.recheck();
+    // 15 §P4: tasks handed to the phone run only in the foreground.
+    _tasks.poke();
   });
   bool _takingShared = false;
 
@@ -1307,7 +1323,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     // changes the owner's name.
                     setUserName: _experience ? null : _saveUserName,
                     automaticExecution: true,
-                    external: [_mcp, ..._accounts],
+                    external: [_mcp, ..._accounts, _delegateTool],
                     browser: browser == null
                         ? null
                         : (tool, args, utterance, turnId) => browser!.run(
@@ -1736,6 +1752,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       scheduler.repository.onCreated = () =>
           unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
+      _bindSpaceSchedules();
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
       // scheduler or protected storage cannot be opened.
@@ -1762,6 +1779,70 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 14: the conversation and settings logs ride on the Space's hub link
   /// once both the link and the conversation store are here.
   SpaceLogs? _spaceLogs;
+
+  /// 15 §P5: approval cards from the Space's work log, on every device.
+  late final _approvals = SpaceApprovals(
+    members: () => _spaceLogs?.sync.chain.members.keys.toSet(),
+  );
+
+  /// 15 §P4: tasks handed between the Space's devices. A task handed to the
+  /// phone runs in the foreground with the chat's agent; results of the
+  /// phone's own tasks go back into their conversation.
+  late final _taskExecutor = PhoneTaskExecutor(
+    host: () => agentCore,
+    foreground: () =>
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+    language: savedAppLanguage,
+  );
+  final _taskDelivered = FileDeliveredTasks();
+  final _taskParked = FileParkedTasks();
+  late final _tasks = SpaceTasks(
+    executor: _taskExecutor,
+    approvals: _approvals,
+    canRun: () => _taskExecutor.canRun,
+    deliver: (message) {
+      final store = agentCore?.store;
+      // Not open yet: tried again on a later pass.
+      if (store == null) throw StateError('conversations_unavailable');
+      return deliverTaskResult(store, message);
+    },
+    delivered: _taskDelivered,
+    parked: _taskParked,
+    name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
+  );
+  late final _delegateTool = SpaceDelegateSource(
+    tasks: _tasks,
+    targets: _delegateTargets,
+    conversation: () =>
+        agentCore?.activeConversationId ?? ConversationStore.mainId,
+  );
+  bool? _agentBusy;
+
+  /// Other member devices that can take a task (phones publish tools with
+  /// their kind, 15 §P3).
+  List<DelegateTarget> _delegateTargets() {
+    final logs = _spaceLogs, settings = logs?.settings;
+    if (logs == null || settings == null) return const [];
+    final members = logs.sync.chain.members.keys.toSet();
+    return [
+      for (final MapEntry(key: device, value: info)
+          in settings.deviceNames.entries)
+        if (device != logs.sync.device && members.contains(device))
+          (
+            device: device,
+            name: info.name.isEmpty ? device : info.name,
+            kind:
+                settings.deviceTools[device]?.kind ??
+                (RegExp(
+                      'iphone|ipad|android|phone',
+                      caseSensitive: false,
+                    ).hasMatch(info.model)
+                    ? 'phone'
+                    : 'desktop'),
+          ),
+    ];
+  }
+
   void _attachSpaceLogs() {
     final sync = lifeHost.sync, store = agentCore?.store;
     final current = _spaceLogs;
@@ -1772,17 +1853,145 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     current?.detach();
     _spaceLogs = null;
-    if (sync == null || store == null) return;
+    _approvals.bind(null);
+    _tasks.bind(null);
+    _taskDelivered.open(null);
+    _taskParked.open(null);
+    if (sync == null || store == null) {
+      _bindSpaceSchedules();
+      return;
+    }
     _spaceLogs = SpaceLogs.attach(
       sync,
       store: store,
       directory: sync.directory,
-      settings: PhoneSettingsBinding(UserNameStore.shared, PersonaStore.shared),
+      settings: PhoneSettingsBinding(
+        UserNameStore.shared,
+        PersonaStore.shared,
+        NoticePrefsStore.shared,
+      ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
+        NoticePrefsStore.shared,
       ]),
       self: SpaceLogs.thisDevice(),
+      tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
+    );
+    // 15 §P3: the other devices' calls run through the chat registry, under
+    // its approval rules.
+    sync.toolHandler = (from, tool, args) => runPhonePeerTool(
+      agentCore?.tools?.registry,
+      tool,
+      args,
+      'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    _approvals.bind(_spaceLogs?.work);
+    // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
+    unawaited(
+      _spaceLogs!.attachCredentials(
+        PhoneCredentialBinding(github: _github),
+        changes: phoneCredentialChanges(_github),
+      ),
+    );
+    _taskDelivered.open(
+      File('${sync.directory.path}/space-tasks-delivered.json'),
+    );
+    _taskParked.open(File('${sync.directory.path}/space-tasks-parked.json'));
+    _tasks.bind(_spaceLogs?.work);
+    _bindSpaceSchedules();
+  }
+
+  /// 15 §3 (P6): scheduled tasks shared through the Space's work log, once
+  /// both the logs and the scheduler are here.
+  void Function()? _spaceSchedules;
+  (SpaceLogs, ScheduledAgentRunner)? _spaceSchedulesFor;
+  void _bindSpaceSchedules() {
+    _bindReminders();
+    final logs = _spaceLogs, runner = localSchedules;
+    final current = _spaceSchedulesFor;
+    if (current != null &&
+        identical(current.$1, logs) &&
+        identical(current.$2, runner)) {
+      return;
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
+    _spaceSchedulesFor = null;
+    if (logs == null || runner == null) return;
+    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedulesFor = (logs, runner);
+  }
+
+  /// 15 §3.5: "time's up" reminders for the scheduler's tasks, booked again
+  /// on each open and whenever the tasks, the Space or its results change.
+  ScheduleReminders? _reminders;
+  (WorkModel, void Function())? _remindersWork;
+  bool _remindersPrefs = false;
+  // Content and quiet hours are applied natively when booking (board B ⑤).
+  void _noticePrefsChanged() => _reminders?.refresh(force: true);
+  void _bindReminders() {
+    if (!_remindersPrefs) {
+      _remindersPrefs = true;
+      NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
+    }
+    final repository = localSchedules?.repository;
+    if (!identical(_reminders?.repository, repository)) {
+      _reminders?.dispose();
+      // Another Space, or none that runs tasks here: its reminders go too.
+      if (_reminders != null && repository == null) {
+        unawaited(ScheduleWake.remind(const []));
+      }
+      _reminders = repository == null
+          ? null
+          : ScheduleReminders(repository: repository, space: _reminderSpace);
+    }
+    final work = repository == null ? null : _spaceLogs?.work;
+    if (!identical(_remindersWork?.$1, work)) {
+      _remindersWork?.$2();
+      _remindersWork = work == null
+          ? null
+          : (
+              work,
+              work.subscribe(() {
+                _reminders?.refresh();
+                _scheduleSpaceTick.value++;
+              }),
+            );
+    }
+    _reminders?.refresh();
+    _scheduleSpaceTick.value++;
+  }
+
+  /// Board B ④: who else is in the Space, for the schedule pages.
+  final _scheduleSpaceTick = ValueNotifier<int>(0);
+
+  /// Members, names and the owner come from the Space link, results from the
+  /// work log.
+  Listenable get _scheduleSpaceChanges =>
+      Listenable.merge([_scheduleSpaceTick, lifeHost, ?lifeHost.sync]);
+  ScheduleSpaceView _scheduleSpace() {
+    final logs = _spaceLogs, sync = logs?.sync;
+    if (logs == null || sync == null) return ScheduleSpaceView.alone;
+    return ScheduleSpaceView(
+      self: sync.device,
+      members: sync.chain.members.keys.toSet(),
+      names: sync.deviceNames,
+      owner: sync.schedulePresence?.owner,
+      work: logs.work,
+    );
+  }
+
+  ReminderSpace _reminderSpace() {
+    final logs = _spaceLogs, sync = logs?.sync, work = logs?.work;
+    final device = sync?.device ?? localSchedules?.repository.deviceId ?? '';
+    return (
+      shared: sync?.chain.members.keys.any((m) => m != device) ?? false,
+      device: device,
+      finished: work == null
+          ? null
+          : (schedule, slot) =>
+                work.item(scheduleKey(schedule, slot))?['state'] == 'finished',
     );
   }
 
@@ -3164,8 +3373,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _tasks.interrupt();
+    _tasks.dispose();
+    _reminders?.dispose();
+    _remindersWork?.$2();
+    _scheduleSpaceTick.dispose();
+    if (_remindersPrefs) {
+      NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
+    }
+    _spaceSchedules?.call();
+    _spaceSchedules = null;
     _spaceLogs?.detach();
     _spaceLogs = null;
+    _approvals.dispose();
     _homeWidgets.dispose();
     if (_homeWidgetAvatarWatched) {
       _petAvatarStore?.removeListener(_publishHomeWidgets);
@@ -3261,6 +3481,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final _agentActivity = ValueNotifier<AgentActivity?>(null);
 
   void _agentChanged() {
+    // 15 §P4: a task handed to the phone waits while the chat is busy.
+    if (agentCore?.busy != _agentBusy) {
+      _agentBusy = agentCore?.busy;
+      _tasks.poke();
+    }
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
       unawaited(_takeShared());
@@ -3892,6 +4117,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                               ),
                             ),
                           if (compactCall && !callInHeader) _compactCallPanel(),
+                          SpaceApprovalCards(
+                            approvals: _approvals,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            language: language,
+                          ),
+                          SpaceTaskCards(
+                            tasks: _tasks,
+                            names: () => _spaceLogs?.sync.deviceNames ?? {},
+                            conversation: () => chatId,
+                            targets: _delegateTargets,
+                            language: language,
+                          ),
                           Expanded(
                             child: NovaFadeIndexedStack(
                               trigger: _tab,
@@ -3911,6 +4148,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     activeConversationId: taskChatId,
                                     language: language,
                                     schedules: localSchedules,
+                                    scheduleSpace: _scheduleSpace,
+                                    scheduleSpaceChanges: _scheduleSpaceChanges,
+                                    permissions: _permissions,
                                     workspace: host.tools?.registry.workspace,
                                     onNew: _newChat,
                                     onCreateArtifact: (draft) =>

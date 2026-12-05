@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 
 import 'provider_credentials.dart';
 
@@ -9,8 +10,9 @@ import 'provider_credentials.dart';
 /// by `tool/dev_keys.mjs`) are saved for their providers on first launch, so a
 /// fresh install can be tried without pasting keys. A key the user entered is
 /// kept; one an earlier dev build saved is replaced when the compiled key
-/// changes. Release archives refuse these defines.
-const devKeysEnabled = bool.fromEnvironment('NOVA_DEV_KEYS');
+/// changes. Release archives refuse these defines, and a release build
+/// ignores them anyway.
+const devKeysEnabled = bool.fromEnvironment('NOVA_DEV_KEYS') && !kReleaseMode;
 
 /// `String.fromEnvironment` needs constant names, hence the literal list.
 const _devKeys = <(String, String)>[

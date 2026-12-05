@@ -16,9 +16,17 @@ import 'theme.dart';
 /// S2 board B ①: every device in the Space; adding and removing happen here.
 /// Sync state shows only when something needs attention (board B ③a).
 class DevicesPage extends StatefulWidget {
-  const DevicesPage({super.key, required this.host, this.language = 'zh'});
+  const DevicesPage({
+    super.key,
+    required this.host,
+    this.language = 'zh',
+    this.onReplaceKeys,
+  });
   final LifeHost host;
   final String language;
+
+  /// Board B ①「去更换密钥」: opens the model services (keys and accounts).
+  final VoidCallback? onReplaceKeys;
   @override
   State<DevicesPage> createState() => _DevicesPageState();
 }
@@ -148,13 +156,33 @@ class _DevicesPageState extends State<DevicesPage> {
                 style: NovaText.body.copyWith(color: Nova.secondary),
               ),
               const SizedBox(height: 20),
-              SizedBox(
-                height: 52,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(sheet),
-                  child: Text(t('知道了', 'OK')),
+              if (widget.onReplaceKeys case final replace?) ...[
+                SizedBox(
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: () {
+                      Navigator.pop(sheet);
+                      replace();
+                    },
+                    child: Text(t('去更换密钥', 'Replace keys')),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 52,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(sheet),
+                    child: Text(t('知道了', 'OK')),
+                  ),
+                ),
+              ] else
+                SizedBox(
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(sheet),
+                    child: Text(t('知道了', 'OK')),
+                  ),
+                ),
             ],
           ),
         ),

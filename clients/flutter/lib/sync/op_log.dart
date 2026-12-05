@@ -39,6 +39,12 @@ abstract interface class LogModel {
   bool valid(Json op);
 }
 
+/// A model told of own ops a restored snapshot already holds: confirmed, but
+/// never read back one by one.
+abstract interface class SettlesOwnOps {
+  void settled(List<Json> ops);
+}
+
 class OpLogOptions {
   const OpLogOptions({
     required this.identity,
@@ -161,6 +167,18 @@ class OpLog {
 
   void _save() => options.save(file);
 
+  /// Saves the file with the model's state, for a model that queues ops of
+  /// its own between rounds. It waits for a running round: mid-round the
+  /// model may hold ops already handed over but not yet in the file, or
+  /// applied ops whose cursor is not yet committed.
+  Future<void> persist() => _exclusive(() async {
+    if (!closed) _save();
+  });
+
+  /// Set when another log took over this file: saves already queued by
+  /// [persist] are dropped.
+  bool closed = false;
+
   Future<T> _exclusive<T>(Future<T> Function() run) {
     final result = _tail.then((_) => run());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -168,6 +186,10 @@ class OpLog {
   }
 
   /// One round (14 §5).
+  /// A round of this log completed in this process: the model holds what
+  /// the hub had then, not just the engine file.
+  bool caughtUp = false;
+
   Future<void> sync(Hub hub) => _exclusive(() async {
     final status = await hub.status();
     if (status.lastSeq < cursor) throw const OpLogStop('hub_reset');
@@ -177,6 +199,7 @@ class OpLog {
     await _collect();
     await _send(hub);
     await _pull(hub);
+    caughtUp = true;
     await _maybeSnapshot(hub);
   });
 
@@ -251,13 +274,15 @@ class OpLog {
         from is! String ||
         id is! String ||
         epoch is! int ||
-        entry['body'] is! String) {
+        entry['body'] is! String ||
+        entry['sig'] is! String) {
       return const [];
     }
-    // A sender this device's chain does not know yet (it just joined) or a
-    // signature that fails: stop here and read it again once the chain is
-    // refreshed, rather than skipping it for good.
-    if (!_identity.verify(entry)) throw const OpLogStop('unverified');
+    // A sender this device's chain does not know yet (it just joined): stop
+    // here and read it again once the chain is refreshed. A known sender's
+    // bad signature never gets better, so it is passed over.
+    if (!_identity.knows(from)) throw const OpLogStop('unverified');
+    if (!_identity.verify(entry)) return const [];
     final own = from == _identity.device;
     if (own) {
       final t = int.tryParse(_recordId.firstMatch(id)?.group(1) ?? '');
@@ -489,15 +514,19 @@ class OpLog {
             snapshot['snapshotSeq'] as int <= past)) {
       throw const OpLogStop('hub_reset');
     }
+    final parts = snapshot['parts'];
+    final epoch = snapshot['epoch'];
+    if (parts is! List || epoch is! int || parts.any((p) => p is! String)) {
+      throw const OpLogStop('bad_snapshot');
+    }
     final text = StringBuffer();
-    final parts = (snapshot['parts'] as List).cast<String>();
     for (var k = 0; k < parts.length; k++) {
       final String? plain;
       try {
         plain = _identity.open(
-          snapshot['epoch'] as int,
+          epoch,
           _snapshotAd(snapshot, k + 1),
-          parts[k],
+          parts[k] as String,
         );
       } on MissingKey {
         throw const OpLogStop('missing_key');
@@ -505,19 +534,39 @@ class OpLog {
       if (plain == null) throw const OpLogStop('bad_snapshot');
       text.write(plain);
     }
-    final value = jsonDecode(text.toString());
+    Object? value;
+    try {
+      value = jsonDecode(text.toString());
+    } on FormatException {
+      throw const OpLogStop('bad_snapshot');
+    }
     if (value is! Map ||
         value['v'] is! int ||
+        value['seq'] is! int ||
         value['seq'] != snapshot['snapshotSeq'] ||
         value['state'] is! Map) {
       throw const OpLogStop('bad_snapshot');
     }
     if ((value['v'] as int) > options.version) throw const OpLogStop('newer');
-    if (value['log'] != name) throw const OpLogStop('bad_snapshot');
+    final rawApplied = value['applied'];
+    if (value['log'] != name ||
+        rawApplied is! Map ||
+        rawApplied.values.any((n) => n is! int)) {
+      throw const OpLogStop('bad_snapshot');
+    }
+    final applied = Map<String, dynamic>.from(rawApplied);
     await model.restore(Map<String, dynamic>.from(value['state'] as Map));
-    final applied = Map<String, dynamic>.from(value['applied'] as Map);
     // Own ops the snapshot already holds are confirmed.
     final mine = (applied[_identity.device] as int?) ?? 0;
+    if (model case final SettlesOwnOps m) {
+      m.settled([
+        for (final op in [
+          ..._pending,
+          for (final r in _outbox) ...((r as Map)['ops'] as List),
+        ])
+          if (((op as Map)['n'] as int) <= mine) Map<String, dynamic>.from(op),
+      ]);
+    }
     _pending.removeWhere((op) => ((op as Map)['n'] as int) <= mine);
     _outbox.removeWhere(
       (r) => ((r as Map)['ops'] as List).every(

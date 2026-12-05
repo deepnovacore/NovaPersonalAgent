@@ -1,3 +1,4 @@
+import '../agent_core/schedule_wake.dart';
 import '../dev/demo_seed.dart';
 import '../ui/dev_test_cases.dart' show devToolsEnabled;
 import 'space_language.dart';
@@ -16,6 +17,7 @@ import 'dart:async';
 import 'dart:io' show Directory;
 import '../ui/join_space_page.dart' as join_page;
 import '../sync/space_sync.dart' show SpaceSync, KeychainBindingStore;
+import 'push_client.dart' show SpacePush;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -87,6 +89,7 @@ class _SpaceRootState extends State<SpaceRoot> {
       }),
     );
     catalog.addListener(_changed);
+    _booked = catalog.selectedId;
     unawaited(
       catalog.open().catchError((Object e) {
         if (mounted) setState(() => error = '$e');
@@ -103,8 +106,22 @@ class _SpaceRootState extends State<SpaceRoot> {
     );
   }
 
+  /// The Space whose shell may have booked reminders (15 §3.5).
+  String? _booked;
+  Future<void> _scopeTail = Future.value();
   void _changed() {
-    nativeScope = SpaceNativeScope.activate(catalog.selected);
+    final selected = catalog.selected;
+    // Another Space, or the chooser: the last one's task reminders go. Sent
+    // now, so the platform (which takes calls in order and books one set at a
+    // time) has it before anything the next Space's shell books.
+    if (_booked != null && _booked != catalog.selectedId) {
+      unawaited(ScheduleWake.remind(const []));
+    }
+    // Transitions run in selection order, so a slow one never lands last.
+    final next = _scopeTail.then((_) => SpaceNativeScope.activate(selected));
+    _scopeTail = next.catchError((Object _) {});
+    nativeScope = next;
+    _booked = catalog.selectedId;
     if (catalog.spaces.isNotEmpty) unawaited(markGetStartedDone());
     if (catalog.selectedId != null ||
         !catalog.visibleSpaces.any((v) => v.id == _previousId)) {
@@ -633,6 +650,9 @@ class _SpaceChooserState extends State<_SpaceChooser> {
     if (confirmed != true || !mounted) return;
     try {
       await catalog.removeSpace(space.id);
+      // Its data stays for recovery, but its notices stop: the gateway
+      // handle and notification key go (a recovered Space registers anew).
+      unawaited(SpacePush.forget(space.id, const KeychainBindingStore()));
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(

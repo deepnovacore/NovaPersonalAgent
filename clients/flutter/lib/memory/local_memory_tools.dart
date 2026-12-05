@@ -24,7 +24,7 @@ const localMemoryToolDefinitions = [
     'required': ['kind', 'text', 'quote'],
     'additionalProperties': false,
   }),
-  ToolDefinition('memory.recall', 'low', false, {
+  ToolDefinition('memory.recall', 'read', false, {
     'type': 'object',
     'properties': {
       'query': {'type': 'string'},

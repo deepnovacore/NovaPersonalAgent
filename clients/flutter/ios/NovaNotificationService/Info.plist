@@ -9,5 +9,6 @@
 <key>CFBundleShortVersionString</key><string>$(FLUTTER_BUILD_NAME)</string>
 <key>CFBundleVersion</key><string>$(FLUTTER_BUILD_NUMBER)</string>
 <key>NovaPushKeychainGroup</key><string>$(AppIdentifierPrefix)$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
+<key>NovaAppGroup</key><string>group.$(NOVA_PUSH_SHARED_IDENTIFIER)</string>
 <key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.service</string><key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).NotificationService</string></dict>
 </dict></plist>

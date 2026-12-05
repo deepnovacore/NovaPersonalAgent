@@ -3,7 +3,7 @@ import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {canonicalJson} from '../text/canonical-json.js'
 import type {Json, JsonObject} from '../ledger-v2/primitives.js'
-import type {LedgerState} from '../ledger-v2/replay.js'
+import {importableDiary, importableMemory, type LedgerState} from '../ledger-v2/replay.js'
 import type {LedgerOpSpec, SpaceLedger} from '../ledger-v2/space-ledger.js'
 import {diaryText} from './diary.js'
 import {queueMemoryFiles} from './file-authority.js'
@@ -337,35 +337,46 @@ export function importIntoLedger(db: LedgerDatabase): number {
   }
   const memory: JsonObject[] = []
   const entries: JsonObject[] = []
+  const closed: Record<string, true> = {}
   const imported: EntryRevision[] = []
   for (const row of rows) {
     const id = row.entry_id.slice(config.prefix.length)
     if (row.kind === 'diary' && id.startsWith('diary:')) {
-      if (row.op === 'tombstone' || typeof row.content.text !== 'string') continue
       const day = id.slice('diary:'.length)
+      // A day the person deleted stays deleted in the Space (a later write for it is refused there too).
+      if (row.op === 'tombstone') {
+        if (/^\d{4}-\d{2}-\d{2}$/u.test(day)) {closed[day] = true;imported.push(row)}
+        continue
+      }
+      if (typeof row.content.text !== 'string') continue
       const sources = Array.isArray(row.content.sources) ? row.content.sources.filter((item): item is string => typeof item === 'string' && item !== '') : []
-      entries.push({id: `diary:${day}`, day, text: diaryText(row.content.text), sources, generated_at: iso(row.content.generated_at ?? row.recorded_at)})
+      const entry: JsonObject = {id: `diary:${day}`, day, text: diaryText(row.content.text), sources, generated_at: iso(row.content.generated_at ?? row.recorded_at)}
+      // One entry the ledger would refuse must not take the whole import with it.
+      if (!importableDiary(entry)) continue
+      entries.push(entry)
       imported.push(row)
       continue
     }
     if (!SPACE_KINDS.has(row.kind) || row.op === 'tombstone') continue
     const evidence = evidenceOf(db, row.evidence_refs)
     const hashes = [...new Set(evidence.flatMap(item => typeof item.hash === 'string' ? [item.hash] : []))].sort()
-    memory.push({
+    const entry: JsonObject = {
       id, kind: row.kind, origin: row.origin, written_by: row.written_by === 'user_correction' ? 'user' : 'model', deleted: null,
       content: ledgerJson(row.content) as JsonObject, evidence, hashes, valid_until: row.valid_until === null ? null : iso(row.valid_until),
       created_at: created.get(row.entry_id) ?? iso(row.recorded_at), updated_at: iso(row.recorded_at),
-    })
+    }
+    if (!importableMemory(entry)) continue
+    memory.push(entry)
     imported.push(row)
   }
   const body: JsonObject = {}
   if (memory.length > 0) body.memory = memory
-  if (entries.length > 0) body.diary = {entries, closed: {}}
+  if (entries.length > 0 || Object.keys(closed).length > 0) body.diary = {entries, closed}
   if (Object.keys(body).length > 0) {
     const result = ledger.append({type: 'import', by: 'system', body})
-    if (result.outcome === 'applied') {
-      for (const row of imported) remember(db, row.entry_id, row.revision, result.id)
-    }
+    // Not applied (the ledger took other ops meanwhile, or refused it): the next pass decides again.
+    if (result.outcome !== 'applied') return 0
+    for (const row of imported) remember(db, row.entry_id, row.revision, row.op === 'tombstone' ? `closed:${row.entry_id.slice(config.prefix.length + 'diary:'.length)}` : result.id)
   }
   ledger.setLocal('desktop_import', true)
   return imported.length
