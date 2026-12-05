@@ -623,7 +623,7 @@ body.nova-window-settings footer {
   letter-spacing: 0;
   box-shadow: none;
   cursor: pointer;
-  transition: background-color var(--dur-press) var(--ease-standard), border-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard), opacity var(--dur-press) var(--ease-standard);
+  transition: background-color var(--dur-press) var(--ease-standard), border-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard), opacity var(--dur-press) var(--ease-standard), scale var(--dur-base) var(--ease-out);
 }
 .nova-window-settings .rt-Button:hover:not(:disabled) {
   border-color: var(--line-strong);

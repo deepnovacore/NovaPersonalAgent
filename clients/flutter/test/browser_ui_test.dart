@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/browser/browser_overlay.dart';
 import 'package:nova_mobile/browser/browser_takeover_page.dart';
 import 'package:nova_mobile/browser/browser_view_state.dart';
 import 'support/fake_browser_port.dart';
@@ -290,6 +291,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.calls, ['finish', 'finish', 'stop']);
   });
+
+  testWidgets(
+    'finishing a takeover the overlay closes leaves the page beneath',
+    (tester) async {
+      final state = BrowserViewState();
+      // As BrowserSession does when nobody waits: the phase changes at once.
+      state.onFinishTakeover = () => state.update(phase: BrowserPhase.working);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    body: Stack(
+                      children: [
+                        const Center(child: Text('beneath')),
+                        Positioned.fill(
+                          child: BrowserOverlay(
+                            state: state,
+                            language: 'en',
+                            webView: (_) =>
+                                const ColoredBox(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      state.update(phase: BrowserPhase.takenOver, host: 'example.com');
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserTakeoverPage), findsOneWidget);
+      await tester.tap(find.text('Done, continue'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserTakeoverPage), findsNothing);
+      expect(find.text('beneath'), findsOneWidget);
+    },
+  );
 
   testWidgets('logins page lists, signs out one and clears all', (
     tester,
