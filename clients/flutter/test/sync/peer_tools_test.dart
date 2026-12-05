@@ -191,6 +191,13 @@ void main() {
       false,
     );
     expect((await callPeerTool(fails('stale'), entry, {}))['verified'], false);
+    // Outside the call protocol: never "certainly not run".
+    final thrown = await callPeerTool(
+      (_, _, _, _) => Future.error(StateError('gone')),
+      entry,
+      {},
+    );
+    expect([thrown['code'], thrown['verified']], ['disconnected', false]);
     expect(
       (await callPeerTool(fails('timeout'), entry, {}))['verified'],
       false,

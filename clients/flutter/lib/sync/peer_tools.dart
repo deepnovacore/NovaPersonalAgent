@@ -140,7 +140,9 @@ Future<Map<String, dynamic>> callPeerTool(
   } on DeviceCallError catch (e) {
     error = e.code;
   } catch (_) {
-    error = 'offline';
+    // A failure outside the call protocol: the frame may already be out, so
+    // never "certainly not run".
+    error = 'disconnected';
   }
   return {
     'status': 'failed',

@@ -81,7 +81,8 @@ export async function callPeerTool(call: DeviceCaller, entry: PeerToolEntry, arg
   try {
     outcome = await call(entry.device, `tool.${entry.tool}`, args, PEER_TOOL_TIMEOUT_MS)
   } catch {
-    outcome = {error: 'offline'}
+    // A failure outside the call protocol (the worker lost mid-call): the frame may already be out, so not 'offline'.
+    outcome = {error: 'disconnected'}
   }
   if (outcome.error === undefined) return {status: 'completed', device: entry.label, result: outcome.value ?? null}
   const code = outcome.error === 'offline' ? 'device_offline' : outcome.error

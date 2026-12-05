@@ -90,5 +90,7 @@ test('a call reports offline at once and maps the callee codes', async () => {
   assert.equal((await callPeerTool(reply({error: 'stale'}), entry!, {}, 'zh-CN') as Record<string, unknown>).verified, false)
   const dropped = await callPeerTool(reply({error: 'disconnected'}), entry!, {}, 'zh-CN') as Record<string, unknown>
   assert.deepEqual([dropped.code, dropped.verified], ['disconnected', false])
-  assert.equal((await callPeerTool(async () => { throw Error('gone') }, entry!, {}, 'zh-CN') as Record<string, unknown>).code, 'device_offline')
+  const thrown = await callPeerTool(async () => { throw Error('gone') }, entry!, {}, 'zh-CN') as Record<string, unknown>
+  assert.equal(thrown.code, 'disconnected')
+  assert.equal(thrown.verified, false)
 })
