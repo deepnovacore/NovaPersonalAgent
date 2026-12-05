@@ -3639,13 +3639,24 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   ),
                           ),
                           if (voiceInput)
-                            DictationToggle(
-                              dictation: dictation!,
-                              mode: _mode,
-                              language: widget.language,
-                              focus: _inputFocus,
-                              enabled: !widget.voiceBusy,
-                              onChoose: _choose,
+                            // Typed text owns the row: the voice key steps
+                            // aside so only send remains.
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: input,
+                              builder: (context, value, _) => DictationCollapse(
+                                collapsed:
+                                    value.text.trim().isNotEmpty &&
+                                    !_mode.pad &&
+                                    !dictation!.busy,
+                                child: DictationToggle(
+                                  dictation: dictation!,
+                                  mode: _mode,
+                                  language: widget.language,
+                                  focus: _inputFocus,
+                                  enabled: !widget.voiceBusy,
+                                  onChoose: _choose,
+                                ),
+                              ),
                             ),
                           DictationCollapse(
                             collapsed: _mode.holding,

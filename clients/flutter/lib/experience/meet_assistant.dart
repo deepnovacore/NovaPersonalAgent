@@ -264,41 +264,17 @@ class _MeetAssistantState extends State<MeetAssistant>
     Color tone(Color c) => Nova.dark ? Color.lerp(c, Nova.page, .45)! : c;
     return SizedBox(
       width: 196,
-      height: 206,
+      height: 192,
       child: AnimatedBuilder(
         animation: bob,
         builder: (context, child) {
           final lift = Curves.easeInOut.transform(bob.value);
-          return Stack(
-            alignment: Alignment.topCenter,
-            children: [
-              // The shadow shrinks as the assistant rises.
-              Positioned(
-                bottom: 0,
-                child: Transform.scale(
-                  scaleX: 1 - .14 * lift,
-                  child: Container(
-                    width: 120,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(99),
-                      color: Colors.black.withValues(
-                        alpha: (Nova.dark ? .32 : .09) * (1 - .3 * lift),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: Nova.dark ? .2 : .06,
-                          ),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Transform.translate(offset: Offset(0, -7 * lift), child: child),
-            ],
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Transform.translate(
+              offset: Offset(0, -7 * lift),
+              child: child,
+            ),
           );
         },
         child: AnimatedSwitcher(
@@ -490,18 +466,51 @@ class _MeetAssistantState extends State<MeetAssistant>
     final look = _look(selected.id);
     final content = Column(
       children: [
-        SizedBox(height: widget.firstRun ? 28 : 8),
-        if (widget.firstRun)
-          Text(
-            t('先认识一下', 'Let’s meet'),
-            style: TextStyle(
-              fontSize: 13,
-              color: Nova.secondary,
-              letterSpacing: .3,
+        // The group sits a little above centre, not against the top.
+        const Spacer(flex: 2),
+        Stack(
+          alignment: Alignment.bottomCenter,
+          clipBehavior: Clip.none,
+          children: [
+            // The halo takes the chosen assistant's colour, centred on it
+            // wherever the layout puts it.
+            Positioned(
+              bottom: 92 - 322,
+              width: 644,
+              height: 644,
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 500),
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      // Fades out inside its box, so no edge shows.
+                      radius: .5,
+                      colors: [
+                        look.halo.withValues(alpha: Nova.dark ? .22 : .7),
+                        look.halo.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
-        const SizedBox(height: 10),
-        _hero(look),
+            Column(
+              children: [
+                if (widget.firstRun)
+                  Text(
+                    t('先认识一下', 'Let’s meet'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Nova.secondary,
+                      letterSpacing: .3,
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                _hero(look),
+              ],
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
         _title(),
         const SizedBox(height: 6),
@@ -520,8 +529,8 @@ class _MeetAssistantState extends State<MeetAssistant>
             for (final p in publicPersonaPresets) Flexible(child: _avatar(p)),
           ],
         ),
-        const Spacer(),
         const SizedBox(height: 24),
+        const Spacer(flex: 3),
         if ((widget.sharedNote != null && _changed
                 ? widget.sharedNote
                 : widget.footnote)
@@ -581,39 +590,14 @@ class _MeetAssistantState extends State<MeetAssistant>
         ),
       ],
     );
-    return Stack(
-      children: [
-        // The halo takes the chosen assistant's colour.
-        Positioned(
-          top: -120,
-          left: 0,
-          right: 0,
-          height: 520,
-          child: IgnorePointer(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 500),
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  radius: .62,
-                  colors: [
-                    look.halo.withValues(alpha: Nova.dark ? .22 : .7),
-                    look.halo.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight - 16),
+          child: IntrinsicHeight(child: content),
         ),
-        LayoutBuilder(
-          builder: (context, box) => SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: box.maxHeight - 16),
-              child: IntrinsicHeight(child: content),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

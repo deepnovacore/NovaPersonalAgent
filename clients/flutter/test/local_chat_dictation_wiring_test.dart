@@ -17,7 +17,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'support/fake_audio.dart';
 import 'package:nova_mobile/ui/nova_notice.dart';
-import 'package:nova_mobile/ui/voice_waves_icon.dart';
 
 class _ComposerFixture {
   final audio = FakeAudio();
@@ -105,7 +104,7 @@ void main() {
     await fixture.open();
     await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
-    expect(find.byType(VoiceWavesIcon), findsOneWidget);
+    expect(find.byKey(const ValueKey('composer.voiceWaves')), findsOneWidget);
     expect(fixture.microphoneRequests, 0);
     expect(fixture.audio.startCount, 0);
     expect(fixture.key.currentState!.dictation!.busy, false);
@@ -145,6 +144,24 @@ void main() {
     await fixture.close(tester);
   });
 
+  testWidgets('typed text folds the voice key away until it is cleared', (
+    tester,
+  ) async {
+    final fixture = _ComposerFixture();
+    await fixture.open();
+    await tester.pumpWidget(fixture.panel(fixture.first));
+    await tester.pumpAndSettle();
+    final voice = find.byTooltip('语音输入');
+    expect(tester.getSize(voice).width, greaterThan(0));
+    fixture.key.currentState!.input.text = 'hello';
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('语音输入').hitTestable(), findsNothing);
+    fixture.key.currentState!.input.text = '';
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('语音输入').hitTestable(), findsOneWidget);
+    await fixture.close(tester);
+  });
+
   testWidgets('recording disables sending an existing draft without autosend', (
     tester,
   ) async {
@@ -152,8 +169,8 @@ void main() {
     await fixture.open();
     await tester.pumpWidget(fixture.panel(fixture.first));
     await tester.pumpAndSettle();
+    // The draft lands as the voice key is tapped, before the key folds away.
     fixture.key.currentState!.input.text = 'Keep my existing draft';
-    await tester.pump();
     final gesture = await fixture.record(tester);
     final send = find.widgetWithIcon(IconButton, LucideIcons.arrowUp);
     expect(tester.widget<IconButton>(send).onPressed, isNull);

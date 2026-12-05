@@ -423,7 +423,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final Future<bool> Function() requestMicrophone;
   final emptyStore = PersonalStore(send: (_) => false);
   String language = 'en';
-  bool showProcess = true;
+  bool showProcess = false;
   String? startupError;
   Preferences? preferences;
   late final LifeHost lifeHost;
