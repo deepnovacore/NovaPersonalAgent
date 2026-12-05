@@ -13,6 +13,7 @@ class SettingsSection {
     this.rows, {
     this.subtitles = const {},
     this.details = const {},
+    this.attention = const {},
     this.disabled = const {},
     this.hue,
   });
@@ -23,6 +24,7 @@ class SettingsSection {
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
   final Map<String, String> details;
+  final Set<String> attention;
   final Set<String> disabled;
 }
 
@@ -119,6 +121,7 @@ class _SettingsPageState extends State<SettingsPage> {
               rows: section.rows,
               subtitles: section.subtitles,
               details: section.details,
+              attention: section.attention,
               disabled: section.disabled,
               hue: section.hue,
               raised: true,

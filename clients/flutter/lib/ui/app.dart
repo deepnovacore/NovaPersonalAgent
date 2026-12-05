@@ -1773,7 +1773,33 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   void _lifeChanged() {
     _attachSpaceLogs();
+    _showRemovedNotice();
     if (mounted) setState(() {});
+  }
+
+  /// Board space-removed-1205 A: one line on the home screen, once, after
+  /// another device removed this phone from the Space.
+  void _showRemovedNotice() {
+    final notice = lifeHost.removedNotice;
+    if (!mounted ||
+        notice == null ||
+        notice.seenHome ||
+        notice.seenDevices ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    lifeHost.markRemovedSeen(home: true);
+    NovaFloatingNotice.show(
+      context,
+      title: _t(
+        '这台手机已被移出“${notice.space}”',
+        'This phone was removed from “${notice.space}”',
+      ),
+      detail: _t('内容都还在本机', 'Everything is still on this phone'),
+      tone: NovaNoticeTone.warning,
+      actionLabel: _t('查看', 'View'),
+      onAction: () => unawaited(_devices()),
+    );
   }
 
   /// 14: the conversation and settings logs ride on the Space's hub link
