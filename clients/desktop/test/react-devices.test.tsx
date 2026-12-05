@@ -342,6 +342,12 @@ test('a damaged local ledger is named, not offered as a fresh computer to add de
  assert.equal(v.queryByRole('button',{name:'添加设备'}),null)
 })
 
+test('a synced computer whose ledger did not open warns, and keeps the page for leaving or removing',async()=>{
+ const v=mount(space({status:synced({available:false,unavailable:'ledger_damaged'})}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步。')))
+ ok(v.container.querySelector('#devices-owner'))
+})
+
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
  const v=mount(space({status:synced({memoryLearning:false})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))

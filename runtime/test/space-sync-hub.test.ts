@@ -72,6 +72,30 @@ test('a cached owner decision dated in the future has expired: the clock went ba
   }
 })
 
+test('a round over a ledger that did not open fails instead of reporting a sync', async () => {
+  // A joined desktop whose ledger.json was cut short: runSync skips it, so the round must not say it synced.
+  const dir = mkdtempSync(join(tmpdir(), 'nova-damaged-ledger-'))
+  try {
+    writeFileSync(join(dir, 'ledger.json'), '{"v":')
+    const ledger = new SpaceLedger(join(dir, 'ledger.json'), 'a')
+    ledger.open()
+    assert.equal(ledger.available, false)
+    // The round's own steps around the ledger, without a hub.
+    const sync = Object.assign(Object.create(SpaceSync.prototype) as object, {
+      health: 'synced', lastError: null, lastSynced: null, notify: () => {}, refreshChain: async () => {},
+      session: {log: () => ({})}, applyPendingMerge: () => {}, decideOwners: async () => {},
+    })
+    Object.defineProperty(sync, 'removed', {value: false})
+    await (sync as unknown as {runRound(ledger: SpaceLedger): Promise<void>}).runRound(ledger)
+    const after = sync as unknown as SpaceSync
+    assert.equal(after.health, 'failed')
+    assert.equal(after.lastError, 'ledger_damaged')
+    assert.equal(after.lastSynced, null)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
 test('a hub session keeps its token past the stated expiry and logs in again only on 401', async () => {
   const calls: string[] = []
   let refuse = false

@@ -555,7 +555,7 @@ export class RealtimeAssembly {
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
     // Every action that answers with a status says it, or the page's notice would vanish after the next change.
-    if (typeof result.mode === 'string' && result.error === undefined && !(memory instanceof SubstrateMemoryResource)) return {...result, memoryLearning: false}
+    if (typeof result.mode === 'string' && result.error === undefined && !learnsMemory(memory)) return {...result, memoryLearning: false}
     return result
   }
 
@@ -718,7 +718,7 @@ export class RealtimeAssembly {
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
         const credentials = desktopCredentials()
         // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
-        const learns = this.#personalMemory instanceof SubstrateMemoryResource
+        const learns = learnsMemory(this.#personalMemory)
         this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
         // 15 §P3: the other devices' published tools for the conversation loop.
@@ -1696,6 +1696,11 @@ export function filterDisabledCoding<T extends AssemblyOptions & Pick<RealtimeAs
 
 /** Local extraction and Profile share one explicitly configured model transport. */
 export const createLocalMemoryGateway=(options:OpenAIGatewayOptions)=>new OpenAIModelGateway({...options,...(options.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?{thinkingControl:'qwen' as const}:{})})
+
+/** Whether this computer's memory learns (extracts) at all: the devices page notice and the Space device entry say the
+ * same. An isolated Space without memory models runs the full resource with extraction off. */
+export const learnsMemory = (memory: PersonalMemoryResource | undefined): boolean =>
+  memory instanceof SubstrateMemoryResource && memory.options.personalMemoryEnabled !== false
 
 /** Resolve the same Space override before tool compilation and resource composition. */
 export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition' | 'spaceLedger'>) {

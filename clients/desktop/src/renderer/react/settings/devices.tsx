@@ -96,6 +96,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
    {status.memoryLearning===false&&<p className="hint" role="status">{t('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')}</p>}
+   {status.available===false&&<p className="devices-warning" role="status">{t('这台电脑的本地数据没能打开（{0}），暂时不能同步。',status.unavailable??'ledger_unavailable')}</p>}
    {offlineHours>=1&&<p className="devices-warning" role="status">{t('连不上同步服务器（已 {0} 小时）。这台电脑照常可用，联网后自动补上。',offlineHours)}</p>}
    <ul className="devices-card devices-list" aria-label={t('这个 Space 的设备')}>
     {[self,...others].map(device=><li key={device} className="device-row" data-device={device}>

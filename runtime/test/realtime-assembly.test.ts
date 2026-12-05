@@ -3765,6 +3765,14 @@ test('a desktop without memory models still runs its Space logs and ledger', asy
     const {nonProductMemory}=await import('../src/memory/personal-memory.js')
     assert.equal(memory.spaceOnly,true)
     assert.equal(nonProductMemory(memory),false)
+    // The device entry and the devices page notice share one answer; an isolated Space's full resource with extraction
+    // off learns nothing either.
+    const {learnsMemory}=await import('../src/composition/realtime-assembly.js')
+    const {SubstrateMemoryResource}=await import('../src/memory-substrate/resource.js')
+    assert.equal(learnsMemory(memory),false)
+    const full=(enabled:boolean)=>Object.assign(Object.create(SubstrateMemoryResource.prototype),{options:{personalMemoryEnabled:enabled}})
+    assert.equal(learnsMemory(full(false)),false)
+    assert.equal(learnsMemory(full(true)),true)
     const {spaceOnly:_spaceOnly,...otherBackend}=memory
     assert.equal(nonProductMemory(otherBackend),true,'any other backend without productSurfaces stays non_product')
     // Every answer that carries a status keeps saying it, or the notice vanishes after a change on the page.

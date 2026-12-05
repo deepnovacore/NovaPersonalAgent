@@ -400,6 +400,8 @@ export class SpaceSync implements LedgerSyncSetup {
       await this.refreshChain()
       if (this.removed) throw new ChainFailure('device_removed')
       const hub = this.session.log('ledger')
+      // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
+      if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
       this.applyPendingMerge(ledger)
       await this.decideOwners()

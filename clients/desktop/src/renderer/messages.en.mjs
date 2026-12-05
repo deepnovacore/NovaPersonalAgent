@@ -2614,6 +2614,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "体验空间只在这台电脑上，不能连接其他设备。回到「我的空间」后再来这里添加设备。": "Experience Spaces stay on this computer and can’t connect other devices. Switch back to My Space to add devices here.",
   "诺诺启动后才能管理设备。": "Devices can be managed once Nova has started.",
   "这台电脑的本地数据没能打开（{0}），暂时不能同步和管理设备。": "This computer's local data could not be opened ({0}), so it cannot sync or manage devices for now.",
+  "这台电脑的本地数据没能打开（{0}），暂时不能同步。": "This computer's local data could not be opened ({0}), so it cannot sync for now.",
   "这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。": "Memory learning is off on this computer: memories still sync, but new ones are not learned here.",
   "诺诺现在只在这台电脑上": "Nova is only on this computer",
   "加上手机或另一台电脑后，记忆、对话和设置会在它们之间同步。任何一台关机，其他设备照常用。": "Add a phone or another computer and memories, chats and settings sync between them. If one is off, the others keep working.",
