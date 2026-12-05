@@ -31,9 +31,12 @@ class _BrowserTakeoverPageState extends State<BrowserTakeoverPage> {
   void _leave(VoidCallback? action) {
     if (_leaving) return;
     setState(() => _leaving = true);
+    // The action can end the takeover at once, and the overlay then closes
+    // this page itself; popping again would take the page beneath with it.
+    final route = ModalRoute.of(context);
     action?.call();
-    final navigator = Navigator.maybeOf(context);
-    if (navigator != null && navigator.canPop()) navigator.pop();
+    if (!mounted || route == null || !route.isCurrent) return;
+    Navigator.of(context).pop();
   }
 
   @override

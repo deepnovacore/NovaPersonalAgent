@@ -89,6 +89,7 @@ class NovaAppear extends StatefulWidget {
 class _NovaAppearState extends State<NovaAppear>
     with SingleTickerProviderStateMixin {
   AnimationController? _fade;
+  CurvedAnimation? _curve;
   Animation<double> _opacity = const AlwaysStoppedAnimation(1);
   bool _decided = false;
 
@@ -106,11 +107,12 @@ class _NovaAppearState extends State<NovaAppear>
       vsync: this,
       duration: NovaAppear.duration,
     )..forward();
-    _opacity = CurvedAnimation(parent: fade, curve: NovaMotion.enter);
+    _opacity = _curve = CurvedAnimation(parent: fade, curve: NovaMotion.enter);
   }
 
   @override
   void dispose() {
+    _curve?.dispose();
     _fade?.dispose();
     super.dispose();
   }
