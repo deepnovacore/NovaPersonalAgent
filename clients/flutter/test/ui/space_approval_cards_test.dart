@@ -26,6 +26,23 @@ Future<(WorkModel, SpaceApprovals)> _phone(
 ) async {
   final model = WorkModel('phone');
   var n = 0;
+  // The task the requests belong to, running on the Mac: a card of a task
+  // that ended would close.
+  await model.apply([
+    (
+      op: {
+        'type': 'task.create',
+        'task': 't1',
+        'executor': 'mac',
+        'spec': {'goal': 'g'},
+        'expires': '2099-01-01T00:00:00.000Z',
+        'n': 1,
+      },
+      from: 'phone',
+      own: true,
+    ),
+    (op: {'type': 'task.claim', 'task': 't1', 'n': 1}, from: 'mac', own: false),
+  ]);
   await model.apply([
     for (final r in requests)
       (
