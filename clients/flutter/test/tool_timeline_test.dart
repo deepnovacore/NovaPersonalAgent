@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/tool_step.dart';
 import 'package:nova_mobile/ui/tool_timeline.dart';
@@ -468,7 +469,7 @@ void main() {
       await _pumpGroup(tester, _shells(3));
       expect(
         tester.widget<AnimatedSize>(size).duration,
-        const Duration(milliseconds: 200),
+        NovaMotion.quick,
       );
       await tester.tap(find.textContaining('3 次工具调用'));
       await tester.pump();

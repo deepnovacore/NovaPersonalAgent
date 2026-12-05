@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -157,7 +158,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                   builder: (context, _) => AnimatedSwitcher(
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 180),
+                        : NovaMotion.quick,
                     layoutBuilder: (current, previous) => Stack(
                       alignment: Alignment.topCenter,
                       children: [...previous, ?current],
@@ -433,7 +434,7 @@ class _PresenceState extends State<_Presence> {
                 AnimatedContainer(
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 220),
+                      : NovaMotion.base,
                   // The ring sits around the pet, not inside its size.
                   width: size + 10,
                   height: size + 10,

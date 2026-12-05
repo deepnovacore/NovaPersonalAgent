@@ -3,6 +3,7 @@
 // reimplemented in Flutter on the nova/phone/frames JPEG stream (AgentPip.kt:
 // 96/220 widths, drag-and-snap to corners, state shown by border glow only,
 // auto-expand on takeover, reduced motion); no Mika code or assets are copied.
+import 'motion.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -329,10 +330,8 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: instant
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
+                duration: instant ? Duration.zero : NovaMotion.base,
+                curve: NovaMotion.enter,
                 left: topLeft.dx,
                 top: topLeft.dy,
                 width: size.width,

@@ -3,6 +3,7 @@
 // wangzan101: 96/220 widths, drag-and-snap to corners, state shown by border
 // glow only, auto-expand when the user is needed, reduced motion. No Mika code
 // or assets are copied.
+import 'motion.dart';
 import 'dart:math' as math;
 import '../persona/persona.dart' show named;
 import 'package:flutter/material.dart';
@@ -379,10 +380,8 @@ class _BrowserPipState extends State<BrowserPip>
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: instant
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
+                duration: instant ? Duration.zero : NovaMotion.base,
+                curve: NovaMotion.enter,
                 left: topLeft.dx,
                 top: topLeft.dy,
                 width: size.width,

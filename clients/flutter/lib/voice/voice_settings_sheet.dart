@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -472,20 +473,24 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       child: OutlinedButton.icon(
         key: const ValueKey('TTS.preview'),
         onPressed: _saving ? null : _preview,
-        icon: _previewPhase == SpeechPhase.loading
-            ? const RepaintBoundary(
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+        icon: NovaSwitcher.icon(
+          child: _previewPhase == SpeechPhase.loading
+              ? const RepaintBoundary(
+                  key: ValueKey(#loading),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : Icon(
+                  _previewPhase == SpeechPhase.idle
+                      ? LucideIcons.play
+                      : LucideIcons.square,
+                  key: ValueKey(_previewPhase == SpeechPhase.idle),
+                  size: 16,
                 ),
-              )
-            : Icon(
-                _previewPhase == SpeechPhase.idle
-                    ? LucideIcons.play
-                    : LucideIcons.square,
-                size: 16,
-              ),
+        ),
         label: Text(
           _previewPhase == SpeechPhase.idle
               ? t('试听', 'Preview')
@@ -773,7 +778,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           behavior: HitTestBehavior.opaque,
           onTap: _saving || selected ? null : () => _selectMode(value),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
+            duration: NovaMotion.quick,
             constraints: const BoxConstraints(minHeight: 40),
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -1616,9 +1621,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final manager = widget.localModels;
     if (!(_llmFits || _draft.localFastLlm)) return _forebrainFields();
     final local = _draft.localFastLlm;
-    Widget check(bool on) => on
-        ? Icon(LucideIcons.check, size: 18, color: Nova.accent)
-        : const SizedBox(width: 18);
+    Widget check(bool on) => NovaCheck(
+      on: on,
+      icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
+    );
     return [
       _section(_thinkTitle),
       NovaSection(
@@ -1817,9 +1823,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   : t('先下载离线语音', 'Download the offline voice first')
             : t('Gemini、火山、StepFun…', 'Gemini, Volcengine, StepFun…'),
       ),
-      trailing: selected
-          ? Icon(LucideIcons.check, color: Nova.accent, size: 20)
-          : null,
+      trailing: NovaCheck(
+        on: selected,
+        size: 20,
+        icon: Icon(LucideIcons.check, color: Nova.accent, size: 20),
+      ),
       selected: selected,
       onTap: _saving || selected
           ? null

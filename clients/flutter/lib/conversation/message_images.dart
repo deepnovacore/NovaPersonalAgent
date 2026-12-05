@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -113,20 +114,32 @@ class MessageImages extends StatelessWidget {
                     load: load,
                     language: language,
                   ),
+                  transitionDuration: NovaMotion.page,
+                  reverseTransitionDuration: NovaMotion.base,
                   transitionsBuilder: (_, animation, _, child) =>
-                      FadeTransition(opacity: animation, child: child),
+                      FadeTransition(
+                        opacity: animation.drive(
+                          CurveTween(curve: NovaMotion.standard),
+                        ),
+                        child: child,
+                      ),
                 ),
               ),
-              child: Hero(
-                tag: 'message-image:$path',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: SizedBox.square(
-                    dimension: side,
-                    child: WorkspaceImage(
-                      path: path,
-                      load: load,
-                      cacheWidth: pixels,
+              // The picture flies from the bubble to the viewer and back;
+              // under Reduce Motion the viewer only fades.
+              child: HeroMode(
+                enabled: !NovaMotion.of(context).reduced,
+                child: Hero(
+                  tag: 'message-image:$path',
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox.square(
+                      dimension: side,
+                      child: WorkspaceImage(
+                        path: path,
+                        load: load,
+                        cacheWidth: pixels,
+                      ),
                     ),
                   ),
                 ),

@@ -35,7 +35,7 @@ button.welcome-primary:hover{background:var(--nova-accent-hover)}
 .identity-editor{display:grid;gap:16px}
 .identity-top{display:flex;gap:20px;align-items:center}
 .portrait-wrap{position:relative;flex:none}
-.identity-editor .assistant-portrait{position:relative;display:block;width:88px;height:88px;min-height:0;padding:0;border:0;border-radius:26px;background:var(--nova-plate);overflow:visible;transition:filter .15s}
+.identity-editor .assistant-portrait{position:relative;display:block;width:88px;height:88px;min-height:0;padding:0;border:0;border-radius:26px;background:var(--nova-plate);overflow:visible;transition:filter var(--dur-press)}
 .identity-editor .assistant-portrait:hover:not(:disabled){filter:brightness(.95);background:var(--nova-plate)}
 .assistant-portrait img{display:block;width:100%;height:100%;border-radius:inherit;object-fit:cover}
 .portrait-badge{position:absolute;right:-5px;bottom:-5px;display:grid;place-items:center;width:28px;height:28px;border:2px solid var(--surface-raised,var(--nova-surface));border-radius:50%;background:var(--nova-accent);color:var(--nova-on-accent);pointer-events:none}
@@ -106,7 +106,7 @@ button.welcome-primary{border-radius:999px;padding:13px 22px}
 /* Startup Star Beast: the default avatar loops its idle clip in place of the progress ring, then lights its star while the screen fades into the next step. */
 .welcome-portrait[data-clip] .welcome-spinner{display:none}
 .welcome-portrait[data-clip] img{box-sizing:border-box;padding:4px 7px 9px;object-fit:contain}
-.welcome-screen[data-phase=arriving][data-next=chat]{opacity:0;transition:opacity .4s ease 1.4s}
-.welcome-screen[data-phase=arriving][data-next=permissions] .welcome-loading{opacity:0;transition:opacity .4s ease 1.4s}
+.welcome-screen[data-phase=arriving][data-next=chat]{opacity:0;transition:opacity .4s var(--ease-standard) 1.4s}
+.welcome-screen[data-phase=arriving][data-next=permissions] .welcome-loading{opacity:0;transition:opacity .4s var(--ease-standard) 1.4s}
 /* Keep the status line's space while the clip plays so 「准备好了」 does not shift the portrait. */
 .welcome-portrait[data-clip]~[data-welcome-status][hidden]{display:block!important;visibility:hidden;min-height:1.8em}

@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -420,8 +421,8 @@ class _DiaryDayState extends State<_DiaryDay> {
       );
     }
     return AnimatedContainer(
-      duration: animate ? const Duration(milliseconds: 260) : Duration.zero,
-      curve: Curves.easeOut,
+      duration: animate ? NovaMotion.base : Duration.zero,
+      curve: NovaMotion.enter,
       decoration: novaSurface(
         context,
         level: widget.writing

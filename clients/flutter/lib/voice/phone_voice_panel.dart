@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:math' as math;
 import 'dart:async';
 import 'dart:io' show Platform;
@@ -383,7 +384,12 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                   ? () => unawaited(_action(session.toggleMute))
                   : null,
               color: session.muted ? Nova.red : Nova.text,
-              icon: Icon(session.muted ? LucideIcons.micOff : LucideIcons.mic),
+              icon: NovaSwitcher.icon(
+                child: Icon(
+                  session.muted ? LucideIcons.micOff : LucideIcons.mic,
+                  key: ValueKey(session.muted),
+                ),
+              ),
             ),
             IconButton.filled(
               tooltip: t('挂断', 'End'),
@@ -455,7 +461,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
               duration: _reduced
                   ? Duration.zero
                   : const Duration(milliseconds: 700),
-              curve: Curves.easeOut,
+              curve: NovaMotion.enter,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
@@ -712,9 +718,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                           : 112,
                       width: double.infinity,
                       child: AnimatedSwitcher(
-                        duration: _reduced
-                            ? Duration.zero
-                            : const Duration(milliseconds: 280),
+                        duration: _reduced ? Duration.zero : NovaMotion.base,
                         transitionBuilder: (child, animation) => FadeTransition(
                           opacity: animation,
                           child: SlideTransition(
@@ -924,7 +928,9 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
             disabledBackgroundColor: _palette.soft(.06),
             disabledForegroundColor: _palette.soft(.35),
           ),
-          icon: Icon(icon, size: 26),
+          icon: NovaSwitcher.icon(
+            child: Icon(icon, key: ValueKey(icon), size: 26),
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -1146,7 +1152,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
       child: AnimatedScale(
         scale: widget.status == 'connecting' ? .88 : 1,
         duration: _reduced ? Duration.zero : const Duration(milliseconds: 600),
-        curve: Curves.easeOutBack,
+        curve: NovaMotion.enter,
         // The portrait or clip is built once per avatar change; the pulse
         // only repaints the aura around it, and the boundary keeps that
         // repaint off the rest of the call screen.
@@ -1183,7 +1189,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
         ? clips.listening
         : null;
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
+      duration: NovaMotion.quick,
       child: clip == null
           ? KeyedSubtree(key: const ValueKey('voice-clip-idle'), child: avatar)
           : ClipOval(

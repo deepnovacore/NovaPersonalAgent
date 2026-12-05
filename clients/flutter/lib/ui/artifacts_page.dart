@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 import 'dart:convert';
@@ -308,7 +309,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         excludeSemantics: true,
         onTap: () => setState(() => _type = selected ? null : type),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: NovaMotion.quick,
           decoration: BoxDecoration(
             color: selected ? color.withValues(alpha: 0.14) : Nova.cell,
             borderRadius: BorderRadius.circular(NovaRadius.panel),

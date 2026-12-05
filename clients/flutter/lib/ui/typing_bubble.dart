@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -96,7 +97,7 @@ class _TypingBubbleState extends State<TypingBubble>
               ),
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 200),
+              duration: NovaMotion.quick,
               child: note == null
                   ? const SizedBox(width: double.infinity)
                   : Padding(

@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart'
     show
         CupertinoButton,
@@ -814,9 +815,11 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                 subtitle: Text(
                   _permission(_permissionHints, key, widget.language),
                 ),
-                trailing: permission == key
-                    ? Icon(LucideIcons.check, size: 20, color: Nova.accent)
-                    : null,
+                trailing: NovaCheck(
+                  on: permission == key,
+                  size: 20,
+                  icon: Icon(LucideIcons.check, size: 20, color: Nova.accent),
+                ),
                 onTap: () => setState(() => permission = key),
               ),
           ],

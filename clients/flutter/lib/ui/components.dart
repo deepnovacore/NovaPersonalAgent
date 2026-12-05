@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 
 import 'dart:math' as math;
@@ -241,13 +242,20 @@ class RoundCheck extends StatelessWidget {
     enabled: onChanged != null,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onChanged == null ? null : () => onChanged!(!value),
+      onTap: onChanged == null
+          ? null
+          : () {
+              // Completing gets a tick under the finger; undoing stays quiet.
+              if (!value) unawaited(HapticFeedback.selectionClick());
+              onChanged!(!value);
+            },
       child: SizedBox(
         width: 26,
         height: 26,
         child: Center(
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
+            duration: NovaMotion.quick,
+            curve: NovaMotion.standard,
             width: 22,
             height: 22,
             decoration: BoxDecoration(
@@ -262,9 +270,17 @@ class RoundCheck extends StatelessWidget {
                 width: 1.6,
               ),
             ),
-            child: value
-                ? Icon(LucideIcons.check, size: 15, color: Nova.onAccent)
-                : null,
+            // Completing is a milestone: the mark settles in.
+            child: NovaSwitcher.icon(
+              child: value
+                  ? Icon(
+                      LucideIcons.check,
+                      key: const ValueKey(true),
+                      size: 15,
+                      color: Nova.onAccent,
+                    )
+                  : const SizedBox.shrink(key: ValueKey(false)),
+            ),
           ),
         ),
       ),
@@ -1142,14 +1158,10 @@ class ComposerSendKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 150);
     // Only fades: the key is tappable from the frame it appears.
-    return AnimatedSwitcher(
-      duration: duration,
-      transitionBuilder: (child, animation) =>
-          FadeTransition(opacity: animation, child: child),
+    return NovaSwitcher(
+      duration: NovaMotion.quick,
+      style: NovaSwitch.fade,
       child: visible
           ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
           : const SizedBox.shrink(key: ValueKey('send.hidden')),
