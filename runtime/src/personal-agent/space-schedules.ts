@@ -6,7 +6,7 @@ import {cachedPresence, cachedShared} from '../ledger-v2/background-owner.js'
 import {CATCHUP_MS, planSlot} from '../ledger-v2/schedule-plan.js'
 import type {Notice} from '../ledger-v2/push-notice.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
-import {scheduleKey, type WorkModel} from '../ledger-v2/work-log.js'
+import {definitionKey, scheduleKey, type WorkModel} from '../ledger-v2/work-log.js'
 import {canonicalJson} from '../text/canonical-json.js'
 import {scheduleInputSchema, type Schedule, type ScheduleCreateAuthority, type ScheduleRun, type ScheduleService} from './scheduled-tasks.js'
 
@@ -159,11 +159,15 @@ export class SpaceSchedules {
     const members = [...logs.members]
     // A sole member keeps working offline, as before the Space.
     if (members.length <= 1) return 'run'
+    // Paused or removed in the Space but not yet adopted here (the round read it, the local store has not caught up).
+    const shared = work.item(definitionKey(run.schedule_id))
+    if (shared?.state === 'removed' || (shared?.def as {enabled?: unknown} | undefined)?.enabled === false) return 'skip'
     const key = scheduleKey(run.schedule_id, slot), {winner, standing} = work.claim(key)
-    if (standing === 'won') return 'run'
     if (standing === 'lost' || (winner !== null && winner !== logs.device)) return 'skip'
-    // A claim still unconfirmed past the window (hub out of reach) does not hold up the next slots.
+    // Past the catch-up window a slot is missed, won or not: a claim confirmed late, or a run that could not start in
+    // time, does not run hours after its slot (the phone decides alike).
     if (late) return 'missed'
+    if (standing === 'won') return 'run'
     if (standing === 'pending') return 'wait'
     // Without a fresh word from the hub this desktop takes nothing over (D13).
     const presence = cachedPresence(this.options.directory, this.#now())

@@ -177,3 +177,21 @@ test('before the logs are read, a synced Space waits and a plain local one runs'
     await rm(dir, {recursive: true, force: true})
   }
 })
+
+test('a won slot that could not start within the window is missed; a Space pause not yet adopted here skips', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  f.setNow(SLOT + MIN)
+  const [run] = await f.schedules.claimDue()
+  await f.presence('mac', {mac: SLOT, iphone: SLOT})
+  assert.equal(f.space.gate(run!), 'wait')
+  await f.readBack()
+  f.setNow(SLOT + 2 * 60 * MIN + 1)
+  assert.equal(f.space.gate(run!), 'missed')
+  f.setNow(SLOT + MIN)
+  assert.equal(f.space.gate(run!), 'run')
+  const def = f.work.item(definitionKey(created.id))!.def as Record<string, unknown>
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: {...def, enabled: false}})
+  assert.equal(f.space.gate(run!), 'skip')
+}))
