@@ -56,7 +56,7 @@ export function createVisor({file,partition,preload,readAI,onOrb,onError = conso
     if (!timer) timer=setInterval(()=>void tick(),2000)
   }
   const persist = next => {
-    mkdirSync(dirname(file),{recursive:true})
+    mkdirSync(dirname(file),{recursive:true,mode:0o700})
     const temporary = `${file}.tmp`
     writeFileSync(temporary,JSON.stringify(next,null,2)+'\n',{mode:0o600})
     renameSync(temporary,file)

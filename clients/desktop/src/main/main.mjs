@@ -1609,8 +1609,9 @@ async function launchBackend(smokeChannel, onExit) {
       }
     }
     // 17 §5: sealed by the keychain here, handed to the runtime only; without a keychain credentials do not sync.
+    // Under accessCredentials, so a keychain prompt shows the credentials stage instead of looking stuck on configuration.
     delete spec.env.NOVA_SPACE_CREDENTIALS_KEY
-    const credentialsKey = acceptance ? null : await spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec).catch(() => null)
+    const credentialsKey = acceptance ? null : await accessCredentials(() => spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec), {startupAttempt: true}).catch(() => null)
     if (credentialsKey) spec.env.NOVA_SPACE_CREDENTIALS_KEY = credentialsKey
     spaceCredentialsEnabled = credentialsKey !== null
     let credentialsAnnounced = false

@@ -1,4 +1,24 @@
+import {constants} from 'node:fs'
+import {open} from 'node:fs/promises'
 import {DATA_ROOT_NAME, LEGACY_DATA_ROOT_NAME} from './data-root.mjs'
+
+/**
+ * An existing product root created group/world-readable (an older build's mkdir without a mode) is made 0700, or the
+ * runtime refuses it as the state root (`state_permissions`). Only a directory this user owns, never through a link.
+ */
+export async function tightenPrivateDirectory(directory) {
+  let handle
+  try {
+    handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return
+    throw error
+  }
+  try {
+    const info = await handle.stat()
+    if (info.isDirectory() && info.uid === process.getuid?.() && (info.mode & 0o077) !== 0) await handle.chmod(info.mode & 0o700)
+  } finally { await handle.close() }
+}
 
 function statusOf(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
@@ -62,6 +82,7 @@ export async function ensurePrivateProjectDirectories({
   pathApi,
   openDirectory,
   mkdir,
+  tightenDirectory = tightenPrivateDirectory,
 }) {
   // Either root may be active: the legacy one stays in use until its one-time migration has run.
   const rootName = pathApi.basename(config.root)
@@ -77,6 +98,8 @@ export async function ensurePrivateProjectDirectories({
     ])) {
       await mkdir(directory, {recursive: true, mode: 0o700})
     }
+    // mkdir leaves an existing directory's mode alone; a user-chosen custom root is the user's to set.
+    if (config.root === productRoot) await tightenDirectory(config.root)
     return config
   }
   if (!nativeHost || config.root !== productRoot) {

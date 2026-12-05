@@ -102,7 +102,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     {others.length>0&&<label className="devices-row" htmlFor="devices-owner">
      <span className="device-copy"><span>{t('后台整理')}</span><small>{t('整理记忆、写日记、跑定时任务的设备')}</small></span>
      <select id="devices-owner" value={preference} disabled={busy} onChange={event=>void act({action:'owner',preference:event.target.value})}>
-      <option value="auto">{ownerNow?t('自动 · {0}',nameOf(status,ownerNow)):t('自动')}</option>
+      <option value="auto">{preference==='auto'&&ownerNow?t('自动 · {0}',nameOf(status,ownerNow)):t('自动')}</option>
       {[self,...others].map(device=><option key={device} value={device}>{nameOf(status,device)}</option>)}
      </select>
     </label>}
