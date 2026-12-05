@@ -21,6 +21,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       ),
       changes: Listenable.merge([
         _chatOnDevice,
+        lifeHost,
         ?agentCore,
         ?callController,
         SkillStore.shared,
@@ -83,23 +84,35 @@ extension _SettingsRoutes on _WorkbenchShellState {
         appearanceSettingsRows(language, browser: browser != null),
         hue: NovaHue.appearance,
       ),
-      SettingsSection(_t('手机与设备', 'Phone and devices'), [
-        ...phoneControlSettingsRows(language, available: phoneChannel != null),
-        if (browser != null)
-          (
-            'browser_logins',
-            _t('网站登录', 'Website sign-ins'),
-            LucideIcons.keyRound,
+      SettingsSection(
+        _t('手机与设备', 'Phone and devices'),
+        [
+          ...phoneControlSettingsRows(
+            language,
+            available: phoneChannel != null,
           ),
-        if (defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.android)
-          (
-            'quick_entry',
-            _t('分享到 NearSide', 'Share to NearSide'),
-            LucideIcons.share,
-          ),
-        ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
-      ], hue: NovaHue.devices),
+          if (browser != null)
+            (
+              'browser_logins',
+              _t('网站登录', 'Website sign-ins'),
+              LucideIcons.keyRound,
+            ),
+          if (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.android)
+            (
+              'quick_entry',
+              _t('分享到 NearSide', 'Share to NearSide'),
+              LucideIcons.share,
+            ),
+          ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+        ],
+        subtitles: {
+          if (lifeHost.removedNotice?.seenDevices == false)
+            'devices': _t('已移出空间', 'Removed from Space'),
+        },
+        attention: {'devices'},
+        hue: NovaHue.devices,
+      ),
       SettingsSection(_t('数据', 'Data'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
       ], hue: NovaHue.data),

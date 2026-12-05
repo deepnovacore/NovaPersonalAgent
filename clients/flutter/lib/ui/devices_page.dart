@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/life_host.dart';
 import '../sync/background_owner.dart';
+import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
 import 'join_space_page.dart';
@@ -41,6 +42,7 @@ class _DevicesPageState extends State<DevicesPage> {
   void initState() {
     super.initState();
     host.addListener(_changed);
+    host.markRemovedSeen(devices: true);
     unawaited(host.openLedger().then((_) => _changed()).catchError((_) {}));
     unawaited(host.sync?.refreshChain().catchError((_) {}));
   }
@@ -192,12 +194,6 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   String? _problem(SpaceSync link) {
-    if (link.removed) {
-      return t(
-        '这台设备已被移出这个空间，之后的改动只留在本机。',
-        'This device was removed from the Space; changes now stay here.',
-      );
-    }
     final last = link.lastSynced;
     if (link.health == SyncHealth.offline &&
         last != null &&
@@ -217,8 +213,61 @@ class _DevicesPageState extends State<DevicesPage> {
     builder: (context, _) => _build(context),
   );
 
+  /// Board space-removed-1205 C: who removed this phone, that its content
+  /// stayed, and the one way back.
+  Widget _removedCard(RemovedNotice notice) {
+    final by = notice.by ?? t('另一台设备', 'Another device');
+    return NovaCard(
+      key: const ValueKey('devices.removed'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  t(
+                    '$by 把这台手机移出了“${notice.space}”',
+                    '$by removed this phone from “${notice.space}”',
+                  ),
+                  style: NovaText.body.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              GestureDetector(
+                key: const ValueKey('devices.removed.dismiss'),
+                behavior: HitTestBehavior.opaque,
+                onTap: host.dismissRemovedNotice,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Icon(LucideIcons.x, size: 18, color: Nova.secondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            t(
+              '内容都还在这台手机上，之后只留在本机。想继续同步，可以重新加入。',
+              'Everything is still on this phone and stays here from now on. To sync again, join again.',
+            ),
+            style: NovaText.body.copyWith(color: Nova.secondary),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            key: const ValueKey('devices.removed.rejoin'),
+            onPressed: () => unawaited(_joinOther()),
+            child: Text(t('重新加入', 'Join again')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _build(BuildContext context) {
-    final link = host.sync;
+    // Removed and still leaving: already shown as the local Space it becomes.
+    final link = host.sync?.removed == true ? null : host.sync;
+    final notice = host.removedNotice;
     final problem = link == null ? null : _problem(link);
     final others = link == null
         ? const <String>[]
@@ -231,6 +280,7 @@ class _DevicesPageState extends State<DevicesPage> {
       body: SafeArea(
         child: ListView(
           children: [
+            if (notice != null) _removedCard(notice),
             NovaSection(
               children: [
                 NovaTile(

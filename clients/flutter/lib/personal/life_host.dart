@@ -13,6 +13,7 @@ import '../services/preferences.dart';
 import '../agent/life_tool_bridge.dart';
 import 'local_life.dart';
 import '../sync/background_owner.dart';
+import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'local_news.dart';
 import 'personal_store.dart';
@@ -47,6 +48,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The Space's hub link (11, 12); null while it is local only.
   SpaceSync? sync;
+
+  /// Set after another device removed this one (board
+  /// space-removed-1205); cleared once dismissed or joined again.
+  RemovedNotice? removedNotice;
+  Directory? _directory;
   bool Function(BackgroundWork)? _gate;
 
   /// Life failed to open on an unavailable ledger: reopen once it opens.
@@ -111,6 +117,12 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     await ledger.open();
     _checkActive();
     final link = sync;
+    if (link != null && link.removed && !backgroundReader) {
+      // Removed while away (or a leave cut short): leave before anything
+      // syncs or joins again.
+      await _leaveRemoved(link);
+      return ledger;
+    }
     if (link != null && ledger.available && !backgroundReader) {
       // A binding saved by the join flow before this Space's ledger was
       // open: the join finishes here, merging what this device had.
@@ -133,6 +145,8 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     // Null means "injected repository" to callers, which then fall back to
     // the private per-file stores; a disposed host must not look like that.
     _checkActive();
+    _directory = directory;
+    if (!backgroundReader) removedNotice = RemovedNotice.load(directory);
     // S7: in a synced Space only the owner does background work; the
     // headless engine goes by the last decision the app wrote.
     BackgroundGate.allows = _gate = backgroundReader
@@ -148,6 +162,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
           store: const KeychainBindingStore(),
           directory: directory,
         );
+        sync?.addListener(_syncChanged);
       } catch (_) {
         // Keys unreadable now (locked device): a synced file stays closed
         // until the next open, never treated as damage.
@@ -299,8 +314,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       directory: directory,
     );
     await ledger.startSync(setup: link);
-    sync = link..attach(ledger);
-    _notify();
+    _adopt(link, ledger);
     return code;
   }
 
@@ -312,7 +326,89 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       throw StateError('ledger_unavailable');
     }
     await ledger.startSync(setup: link, join: true);
-    sync = link..attach(ledger);
+    _adopt(link, ledger);
+  }
+
+  void _adopt(SpaceSync link, Ledger ledger) {
+    sync?.removeListener(_syncChanged);
+    sync = link
+      ..attach(ledger)
+      ..addListener(_syncChanged);
+    final directory = _directory;
+    if (removedNotice != null && directory != null) {
+      removedNotice = null;
+      unawaited(RemovedNotice.clear(directory).catchError((Object _) {}));
+    }
+    _notify();
+  }
+
+  void _syncChanged() {
+    final link = sync;
+    if (link != null && link.removed && !_disposed) {
+      unawaited(_leaveRemoved(link).catchError((Object _) {}));
+    }
+  }
+
+  Future<void>? _leaving;
+
+  /// This device was removed: its content stays and becomes local again,
+  /// the binding goes, and the user is told once. A leave that fails (the
+  /// ledger unavailable now) is tried again on the next open, since the
+  /// binding is dropped only after the ledger left.
+  Future<void> _leaveRemoved(SpaceSync link) => _leaving ??= () async {
+    try {
+      final directory = link.directory;
+      var notice = removedNotice;
+      if (notice == null) {
+        final by = link.chain.removedBy[link.device];
+        notice = RemovedNotice(
+          space: _spaceScope?.name ?? '',
+          by: by == null ? null : link.deviceNames[by],
+        );
+        await notice.save(directory);
+        removedNotice = notice;
+      }
+      link.detach();
+      final ledger = this.ledger;
+      if (ledger == null) return;
+      await ledger.open();
+      if (!ledger.available) return;
+      await ledger.leaveSync();
+      await SpaceSync.unbind(
+        link.localSpace,
+        const KeychainBindingStore(),
+        directory: directory,
+      );
+      link.removeListener(_syncChanged);
+      if (identical(sync, link)) sync = null;
+      link.dispose();
+      _notify();
+    } finally {
+      _leaving = null;
+    }
+  }();
+
+  /// The home line was shown, or Settings › Devices was opened.
+  void markRemovedSeen({bool home = false, bool devices = false}) {
+    final notice = removedNotice, directory = _directory;
+    if (notice == null) return;
+    if ((!home || notice.seenHome) && (!devices || notice.seenDevices)) return;
+    notice
+      ..seenHome = notice.seenHome || home
+      ..seenDevices = notice.seenDevices || devices;
+    if (directory != null) {
+      unawaited(notice.save(directory).catchError((Object _) {}));
+    }
+    _notify();
+  }
+
+  void dismissRemovedNotice() {
+    final directory = _directory;
+    if (removedNotice == null) return;
+    removedNotice = null;
+    if (directory != null) {
+      unawaited(RemovedNotice.clear(directory).catchError((Object _) {}));
+    }
     _notify();
   }
 
@@ -359,6 +455,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     publication.removeListener(_notify);
     publication.dispose();
     repo?.dispose();
+    sync?.removeListener(_syncChanged);
     sync?.dispose();
     if (identical(BackgroundGate.allows, _gate)) BackgroundGate.reset();
     // After the views on it.

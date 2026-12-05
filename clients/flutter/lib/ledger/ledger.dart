@@ -616,6 +616,16 @@ class Ledger extends ChangeNotifier {
     }
   }
 
+  /// Bumped when the ledger leaves sync: a round still in flight on the old
+  /// engine must not write its file over the local one.
+  int _syncEpoch = 0;
+  void Function(Json) _saver() {
+    final epoch = _syncEpoch;
+    return (file) {
+      if (epoch == _syncEpoch) _saveSynced(file);
+    };
+  }
+
   /// Saves the engine's file. Synchronous for a file: the engine sends only
   /// what is on disk (11 §4).
   void _saveSynced(Json file) {
@@ -636,7 +646,7 @@ class Ledger extends ChangeNotifier {
       final data = jsonDecode(raw);
       if (data is! Map<String, dynamic> || data['space'] != setup.hubSpace)
         return false;
-      final sync = SyncLedger.open(data, setup.options(_saveSynced));
+      final sync = SyncLedger.open(data, setup.options(_saver()));
       _adoptEngine(sync);
       return true;
     } catch (_) {
@@ -688,10 +698,7 @@ class Ledger extends ChangeNotifier {
         final SyncLedger sync;
         if (join) {
           final merge = mergeBodyOf(checkpoint['state'] as Json);
-          sync = SyncLedger.join(
-            setupNow.hubSpace,
-            setupNow.options(_saveSynced),
-          );
+          sync = SyncLedger.join(setupNow.hubSpace, setupNow.options(_saver()));
           final local = {..._local, if (merge != null) 'pending_merge': merge};
           for (final e in local.entries) {
             sync.setLocal(e.key, e.value);
@@ -701,13 +708,37 @@ class Ledger extends ChangeNotifier {
             setupNow.hubSpace,
             checkpoint,
             _local,
-            setupNow.options(_saveSynced),
+            setupNow.options(_saver()),
           );
         }
         await _syncWrites;
         _adoptEngine(sync);
         _notify();
       });
+
+  /// Turns a synced ledger back into a local one (this device was removed
+  /// from its Space): what it shows now, its own pending writes included,
+  /// becomes the checkpoint of a version 2 file, and later writes stay here.
+  /// The device id is kept: the checkpoint's seen ids keep its next op ids
+  /// from colliding with those it already wrote.
+  Future<void> leaveSync() => _serial(() async {
+    _requireWritable();
+    final sync = _sync;
+    if (sync == null) return;
+    await _syncWrites;
+    // A synced state names the hub's Space; a local file names this one.
+    final checkpoint = jsonEncode({
+      'state': {..._replayer.state, 'space': space},
+      'seen': _replayer.seen,
+    });
+    final encoded = _encode(_device!, 0, checkpoint, const [], _local);
+    _syncEpoch++;
+    await persistence.write(encoded);
+    _sync = null;
+    syncSetup = null;
+    if (!_load(encoded)) throw const LedgerFailure('ledger_unavailable');
+    _notify();
+  });
 
   /// Runs one engine task (a sync round or a pull) in the write queue, then
   /// shows its result.
@@ -722,7 +753,8 @@ class Ledger extends ChangeNotifier {
       await task(sync);
     } finally {
       await _syncWrites;
-      if (!_closed) {
+      // Left sync while the round ran: the local file is what counts now.
+      if (!_closed && identical(_sync, sync)) {
         _replayer = LedgerReplayer.resume(sync.head());
         _local = Map<String, dynamic>.from(sync.local);
         _notify();

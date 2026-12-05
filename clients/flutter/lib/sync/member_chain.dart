@@ -52,6 +52,9 @@ class MemberChain {
   String creator = '';
   final members = <String, ChainMember>{};
   final removed = <String>{};
+
+  /// Who removed each removed device (the `remove` record's signer).
+  final removedBy = <String, String>{};
   late Json recoverySigning, recoveryEncryption;
 
   int get length => records.length;
@@ -165,6 +168,7 @@ class MemberChain {
           if (members.length == 1) throw const ChainFailure('last_member');
           members.remove(device);
           removed.add(device);
+          removedBy[device] = signer as String;
         case 'rekey':
           break;
         default:
