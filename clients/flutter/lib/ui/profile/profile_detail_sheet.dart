@@ -1,3 +1,4 @@
+import '../motion.dart';
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
@@ -241,11 +242,18 @@ class _SourceRowState extends State<_SourceRow> {
             style: TextStyle(color: Nova.tertiary, fontSize: 12),
           ),
           const SizedBox(height: 3),
-          Text(
-            widget.row.text,
-            maxLines: _open ? null : 2,
-            overflow: _open ? null : TextOverflow.ellipsis,
-            style: TextStyle(color: Nova.text, fontSize: 14, height: 1.5),
+          AnimatedSize(
+            duration: NovaMotion.of(context).reduced
+                ? Duration.zero
+                : NovaMotion.base,
+            curve: NovaMotion.enter,
+            alignment: Alignment.topLeft,
+            child: Text(
+              widget.row.text,
+              maxLines: _open ? null : 2,
+              overflow: _open ? null : TextOverflow.ellipsis,
+              style: TextStyle(color: Nova.text, fontSize: 14, height: 1.5),
+            ),
           ),
         ],
       ),

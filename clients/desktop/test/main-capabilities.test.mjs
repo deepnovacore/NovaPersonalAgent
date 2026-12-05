@@ -40,7 +40,7 @@ test('actual main prelaunch registry failures stop the supervisor without schedu
 async function launchEnvironment({codingBackend, desktopConfig = {}, codexStatus = {status: 'ready'}, settings, quitDrain = null}) {
   const specs = []
   const context = vm.createContext({refreshSpaceModels: async () => {}, githubAuth: {refresh: async () => {}}, acceptance: null, readCapabilityDocument: () => ({version: 1}), classifyBackendFailure,
-    accessCredentials: fn => fn(), refreshCapabilityEditor() {}, preferredLanguage: () => 'en', acceptanceBackendSettings: value => value,
+    accessCredentials: async fn => fn(), refreshCapabilityEditor() {}, preferredLanguage: () => 'en', acceptanceBackendSettings: value => value,
     quitDrain, currentSettings: settings ?? (codingBackend === undefined ? {} : {codingBackend}), process: {env: {}, cwd: () => '/tmp'}, desktopConfig, codexStatus, codingBlockedByCodex,
     randomBytes: () => Buffer.alloc(16), createReadinessListener: () => ({endpoint: Promise.resolve('ep'), close() {}}), createBackendDiagnosticCollector: () => ({}),
     decryptSecretsForSpawn: () => ({}), secretCodec: {}, settingsGeneration: 0, launchGeneration: 0, mainWindow: null, app: {isPackaged: false, getAppPath: () => '/app', getPreferredSystemLanguages: () => ['en']},

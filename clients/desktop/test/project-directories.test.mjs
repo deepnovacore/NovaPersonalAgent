@@ -172,3 +172,22 @@ test('Windows keeps protecting the legacy root until it is migrated, and refuses
   assert.deepEqual(value.creates[0], ['bootstrap', 1, '.nova-audio-agent'])
   await assert.rejects(ensurePrivateProjectDirectories({config: {...config, root: 'C:\\Users\\nova\\.other'}, ...options}), /project_directory_authority_unavailable/)
 })
+
+test('POSIX tightens an existing product root that an older build created group-readable', {skip: process.platform === 'win32'}, async () => {
+  const {mkdtemp, mkdir, stat, rm, realpath} = await import('node:fs/promises')
+  const {tmpdir} = await import('node:os')
+  const home = await mkdtemp(path.join(await realpath(tmpdir()), 'nova-home-'))
+  try {
+    const root = path.join(home, '.nova-personal-agent')
+    await mkdir(path.join(root, 'skills'), {recursive: true, mode: 0o755})
+    const config = {root, stateRoot: root, managedRoot: path.join(root, 'workspaces'), workspace: path.join(root, 'workspaces', 'default')}
+    await ensurePrivateProjectDirectories({config, home, platform: process.platform, pathApi: path, mkdir})
+    assert.equal((await stat(root)).mode & 0o777, 0o700)
+    assert.equal((await stat(config.workspace)).mode & 0o777, 0o700)
+    // A root the user chose stays as the user set it.
+    const custom = path.join(home, 'chosen')
+    await mkdir(custom, {mode: 0o755})
+    await ensurePrivateProjectDirectories({config: {...config, root: custom, stateRoot: path.join(custom, 'state')}, home, platform: process.platform, pathApi: path, mkdir})
+    assert.equal((await stat(custom)).mode & 0o777, 0o755)
+  } finally { await rm(home, {recursive: true, force: true}) }
+})

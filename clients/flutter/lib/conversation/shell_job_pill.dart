@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -157,11 +158,14 @@ class _ShellJobPillState extends State<ShellJobPill> {
     _report();
     return AnimatedSize(
       onEnd: _report,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
+      duration: NovaMotion.of(context).reduced
+          ? Duration.zero
+          : NovaMotion.base,
+      curve: NovaMotion.enter,
       alignment: Alignment.bottomCenter,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 180),
+      child: NovaSwitcher(
+        duration: NovaMotion.quick,
+        alignment: Alignment.bottomCenter,
         child: child,
       ),
     );

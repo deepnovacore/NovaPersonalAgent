@@ -2309,7 +2309,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "模型还没有配置好": "the model is not set up yet",
   "{0} 正在回复…": "{0} is replying…",
   "回复中断了": "The reply was interrupted",
-  "没有收到回复：{0}": "No reply: {0}",
+  "没有收到回复（{0}）": "No reply ({0})",
   "没有收到回复": "No reply",
   "检查模型设置": "Check model settings",
   "重新发送": "Resend",

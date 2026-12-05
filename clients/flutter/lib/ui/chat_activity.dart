@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Tooltip;
@@ -257,7 +258,7 @@ class _ChatActivityState extends State<ChatActivity>
               // reduced motion drops the animation instead of shortening it.
               if (animate)
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 200),
+                  duration: NovaMotion.quick,
                   alignment: Alignment.topLeft,
                   child: details,
                 )

@@ -1,3 +1,4 @@
+import 'motion.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
@@ -349,7 +350,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.of(context).disableAnimations;
-    final duration = still ? Duration.zero : const Duration(milliseconds: 200);
+    final duration = still ? Duration.zero : NovaMotion.quick;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -371,7 +372,7 @@ class _ExpandableRowState extends State<_ExpandableRow> {
         ),
         AnimatedSize(
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: NovaMotion.enter,
           alignment: Alignment.topCenter,
           child: AnimatedOpacity(
             opacity: _open ? 1 : 0,

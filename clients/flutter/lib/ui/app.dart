@@ -102,6 +102,7 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'motion.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -3854,10 +3855,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             .firstOrNull;
         if (row == null) return const SizedBox.shrink();
         final hasMessage = (row['messages'] as List? ?? []).isNotEmpty;
-        return AnimatedSwitcher(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 200),
+        return NovaSwitcher(
+          style: NovaSwitch.fade,
           child: !hasMessage && row['title'] is! String
               ? const SizedBox.shrink()
               : Text(
@@ -4061,7 +4060,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             language: language,
                           ),
                           Expanded(
-                            child: IndexedStack(
+                            child: NovaFadeIndexedStack(
+                              trigger: _tab,
                               index: switch (_tab) {
                                 HomeTab.chat => host == null ? 0 : 1,
                                 HomeTab.tasks =>

@@ -212,7 +212,7 @@ input[type="checkbox"][role="switch"] {
   border-radius: 999px;
   background: #c4c9d0;
   cursor: pointer;
-  transition: background-color 160ms ease;
+  transition: background-color var(--dur-quick) var(--ease-standard);
 }
 input[role="switch"]::after {
   content: "";
@@ -224,7 +224,7 @@ input[role="switch"]::after {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(24, 31, 41, .2);
-  transition: transform 160ms ease;
+  transition: transform var(--dur-quick) var(--ease-standard);
 }
 input[role="switch"]:checked { background: var(--accent); border-color: var(--accent); }
 input[role="switch"]:checked::after { transform: translateX(16px); }
@@ -308,7 +308,7 @@ legend {
   border-radius: 8px;
   color: var(--ink-dim);
   cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  transition: color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard), border-color var(--dur-press) var(--ease-standard);
 }
 
 .segmented label.choice:hover {
@@ -408,7 +408,7 @@ textarea {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard);
 }
 
 input[type="text"]:hover,
@@ -481,7 +481,7 @@ button {
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard);
 }
 
 button:hover:not(:disabled):not(.rt-Button) {
@@ -514,7 +514,7 @@ button:disabled { cursor: default; opacity: .45; }
   list-style: none;
   cursor: pointer;
   user-select: none;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-press) var(--ease-standard);
 }
 
 .secret-disclosure summary::-webkit-details-marker { display: none; }
@@ -549,7 +549,7 @@ button:disabled { cursor: default; opacity: .45; }
   border-right: 1.5px solid var(--ink-dim);
   border-bottom: 1.5px solid var(--ink-dim);
   transform: rotate(45deg) translateY(-2px);
-  transition: transform 140ms ease;
+  transition: transform var(--dur-press) var(--ease-standard);
 }
 
 .secret-disclosure[open] .summary-chevron {
@@ -1152,7 +1152,7 @@ header h1 { font-size: 20px; font-weight: 650; letter-spacing: 0; }
   font-size: 14px;
   line-height: 22px;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard);
 }
 
 /* The rail stays text-only in the static markup: settings.mjs prepends one
@@ -1537,7 +1537,7 @@ label.toggle-row:last-child,
   border-bottom: 1.5px solid var(--ink-dim);
   content: "";
   transform: rotate(45deg) translateY(-2px);
-  transition: transform 140ms ease;
+  transition: transform var(--dur-press) var(--ease-standard);
 }
 #diary-section .brief-advanced[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
 #diary-section .brief-quiet { gap: 8px; padding: 10px 0 4px; }
@@ -1618,7 +1618,7 @@ label.toggle-row:last-child,
   background: var(--surface);
   color: var(--ink-dim);
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard);
 }
 .nova-window-settings #desktop-permissions-section .permission-settings:hover:not(:disabled) {
   border-color: var(--line-strong);
@@ -1655,7 +1655,7 @@ label.toggle-row:last-child,
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--dur-press) var(--ease-standard), background-color var(--dur-press) var(--ease-standard);
 }
 .nova-window-settings #desktop-permissions-section .permission-refresh:hover:not(:disabled) {
   border-color: var(--line-strong);
@@ -1686,7 +1686,7 @@ label.toggle-row:last-child,
   list-style: none;
   cursor: pointer;
   user-select: none;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-press) var(--ease-standard);
 }
 .nova-window-settings #desktop-permissions-section .computer-configuration > summary::-webkit-details-marker { display: none; }
 .nova-window-settings #desktop-permissions-section .computer-configuration > summary:hover { background: var(--surface-active); }
@@ -1698,7 +1698,7 @@ label.toggle-row:last-child,
   border-bottom: 1.5px solid var(--ink-dim);
   content: "";
   transform: rotate(45deg) translateY(-2px);
-  transition: transform 140ms ease;
+  transition: transform var(--dur-press) var(--ease-standard);
 }
 .nova-window-settings #desktop-permissions-section .computer-configuration[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
 .nova-window-settings #desktop-permissions-section .computer-configuration > p {

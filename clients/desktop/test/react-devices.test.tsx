@@ -44,6 +44,8 @@ test('① synced: members with this computer first, last-online times, backgroun
  fireEvent.change(owner,{target:{value:'phone1'}})
  await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',preference:'phone1'}))
  await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ // A chosen device: "自动" no longer names who works now, that is the chosen one.
+ assert.equal((v.container.querySelector('#devices-owner option[value="auto"]') as HTMLOptionElement).textContent,'自动')
 })
 
 test('the background row stays away while this computer is the only member',async()=>{

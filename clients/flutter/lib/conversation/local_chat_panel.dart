@@ -1,3 +1,4 @@
+import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
@@ -344,7 +345,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       tween: Tween(begin: 0, end: 1),
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 240),
+          : NovaMotion.base,
       builder: (context, value, child) => Opacity(opacity: value, child: child),
       child: Container(
         width: 26,
@@ -891,6 +892,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     if (oldWidget.conversationId != widget.conversationId) {
       // Another conversation: what was being read is not this one's.
+      _enterFrom = null;
+      _arrived.clear();
       _stopAutoRead();
       _syncRunning();
       unawaited(dictation?.cancel());
@@ -1660,8 +1663,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   String _error(String code) => switch (code) {
     'experience_enrollment_required' => t(
-      '还没有可用的模型哦！',
-      'No model to chat with yet!',
+      '还没有可用的模型，去设置里添加一个。',
+      'No model to chat with yet. Add one in Settings.',
     ),
     'experience_enrollment_inactive' || 'experience_invalid_token' => t(
       '体验资格已失效，可以重新兑换或配置自己的模型。',
@@ -1705,7 +1708,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       '自配模型缺少有效密钥，请检查模型设置。',
       'Your model needs a valid key. Check the model settings.',
     ),
-    'model_settings_required' => t('还没有可用的模型哦！', 'No model to chat with yet!'),
+    'model_settings_required' => t(
+      '还没有可用的模型，去设置里添加一个。',
+      'No model to chat with yet. Add one in Settings.',
+    ),
     'background_expired' => t(
       '系统已结束后台执行，已保存进度。回到这里可继续。',
       'iOS ended background execution. Progress was saved; continue here.',
@@ -1715,8 +1721,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'Last time I was interrupted. Progress is back, and nothing already done will be repeated.',
     ),
     'tool_execution_incomplete' => t(
-      '操作未完成，请查看操作结果。',
-      'The operation did not complete. See its result.',
+      '这一步没有完成，展开下方步骤查看原因。',
+      'This step didn’t finish. Open the steps below to see why.',
     ),
     'cancelled' => t('已停止生成', 'Response stopped'),
     'empty_response' => t(
@@ -1790,8 +1796,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       'I’m not sure this step went through, so I didn’t retry it. Have a look at the steps below.',
     ),
     'tool_failed' => t(
-      '这一步没有完成，原因在下面的步骤里。',
-      'This step did not complete. The reason is in the steps below.',
+      '这一步没有完成，展开下方步骤查看原因。',
+      'This step didn’t finish. Open the steps below to see why.',
     ),
     'invalid_tool_arguments' => t(
       '任务参数不符合工具要求，这次调用没有执行。可以再说一次。',
@@ -2491,7 +2497,25 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   /// [steps] is the run that led to this reply; it goes on top of the reply
   /// card.
-  Widget _message(Map message, {Widget? steps}) {
+  /// The reply that arrived in the turn now running or just finished: it
+  /// rises in once instead of replacing the typing bubble in a cut.
+  int? _enterFrom;
+  bool _wasRunning = false;
+  Map? _entering;
+  int? _enteringAt;
+  // Positions of replies that have risen in already. Store writes copy the
+  // messages, so identity cannot tell; the position in this conversation
+  // can. A row scrolled away and back asks again and is told no.
+  final _arrived = <int>{};
+
+  Widget _message(Map message, {Widget? steps}) => NovaEnter(
+    claim: identical(message, _entering)
+        ? () => _arrived.add(_enteringAt!)
+        : null,
+    child: _messageView(message, steps: steps),
+  );
+
+  Widget _messageView(Map message, {Widget? steps}) {
     final reasoning =
         widget.showProcess &&
             message['role'] == 'assistant' &&
@@ -2839,6 +2863,22 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           _onLocalModel == true && !host.store.localHintSeen;
       if (messages.isEmpty && canSendSharedIdea) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openChat());
+      }
+      // A turn starting marks where its reply will land. Without process
+      // view the reply replaces the typing bubble, so it is the one that
+      // rises in; with it, the streamed draft already showed it arriving.
+      if (runningHere && !_wasRunning) _enterFrom = messages.length;
+      _wasRunning = runningHere;
+      _entering = null;
+      if (!widget.showProcess && _enterFrom != null) {
+        for (var i = messages.length - 1; i >= _enterFrom!; i--) {
+          final m = messages[i];
+          if (m is Map && m['role'] == 'assistant') {
+            _entering = m;
+            _enteringAt = i;
+            break;
+          }
+        }
       }
       _actions = _turnActions(messages, runningHere);
       final messageWidgets = <Widget>[];
@@ -3192,15 +3232,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   child: _floatOver(
                     widget.floating,
                     messages.isEmpty && !host.busy
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(30),
-                              child: Text(
-                                t('从这里开始。', 'Start here.'),
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  color: Nova.tertiary,
-                                  fontWeight: FontWeight.w400,
+                        // The empty state settles in; the list needs no
+                        // fade, since the first message rises into it.
+                        ? NovaEnter(
+                            animate: true,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(30),
+                                child: Text(
+                                  t('从这里开始。', 'Start here.'),
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    color: Nova.tertiary,
+                                    fontWeight: FontWeight.w400,
+                                  ),
                                 ),
                               ),
                             ),
@@ -3223,10 +3268,15 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                               if (host.pendingUserText.isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
-                                _message({
-                                  'role': 'user',
-                                  'content': host.pendingUserText,
-                                }),
+                                // Rises in as it is sent; the stored copy
+                                // takes its place without replaying it.
+                                NovaEnter(
+                                  animate: true,
+                                  child: _messageView({
+                                    'role': 'user',
+                                    'content': host.pendingUserText,
+                                  }),
+                                ),
                               if (widget.onUserName != null &&
                                   (UserNameStore.shared.receiptConversation ==
                                           null ||
@@ -3241,10 +3291,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                   host.draft.isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
-                                _message({
-                                  'role': 'assistant',
-                                  'content': host.draft,
-                                }),
+                                NovaEnter(
+                                  animate: true,
+                                  child: _messageView({
+                                    'role': 'assistant',
+                                    'content': host.draft,
+                                  }),
+                                ),
                               if (host.busy &&
                                   host.activeConversationId ==
                                       widget.conversationId &&
@@ -3489,12 +3542,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     ),
                   ),
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
+                  duration: NovaMotion.of(context).reduced
+                      ? Duration.zero
+                      : NovaMotion.base,
+                  curve: NovaMotion.enter,
                   alignment: Alignment.bottomCenter,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    child: localHint ? _localHint() : const SizedBox.shrink(),
+                  child: NovaSwitcher(
+                    duration: NovaMotion.quick,
+                    alignment: Alignment.bottomCenter,
+                    child: localHint
+                        ? KeyedSubtree(
+                            key: const ValueKey(true),
+                            child: _localHint(),
+                          )
+                        : const SizedBox.shrink(key: ValueKey(false)),
                   ),
                 ),
                 if (widget.shellJobs != null)
@@ -3638,11 +3699,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                                   (!runningHere && empty)
                                             ? null
                                             : _send,
-                                        icon: Icon(
-                                          stop
-                                              ? LucideIcons.square
-                                              : LucideIcons.arrowUp,
-                                          size: 22,
+                                        icon: NovaSwitcher.icon(
+                                          child: Icon(
+                                            stop
+                                                ? LucideIcons.square
+                                                : LucideIcons.arrowUp,
+                                            key: ValueKey(stop),
+                                            size: 22,
+                                          ),
                                         ),
                                       ),
                                     );

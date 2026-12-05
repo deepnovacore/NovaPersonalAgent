@@ -139,7 +139,7 @@ export function readCapabilityEditor(settings, environment = {}, knownSecrets = 
   }
 }
 async function replaceBytes(path, bytes) {
-  await mkdir(dirname(path), {recursive: true})
+  await mkdir(dirname(path), {recursive: true, mode: 0o700})
   const temp = `${path}.${randomUUID()}.tmp`
   try {
     await writeFile(temp, bytes, {mode: 0o600})
