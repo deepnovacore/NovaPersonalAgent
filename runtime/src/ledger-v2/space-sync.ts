@@ -204,6 +204,8 @@ export class SpaceSync implements LedgerSyncSetup {
 
   /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
   ownerPreference = 'auto'
+  /** Members whose `device.<id>` setting says they learn no memories: never the extraction owner. */
+  extractionOff: ReadonlySet<string> = new Set()
   private readonly owners = new Map<BackgroundWork, string | null>()
   /** When the last online decision was made, on the monotonic clock: a wall clock set back would extend it. */
   private decidedAt: number | null = null
@@ -256,7 +258,7 @@ export class SpaceSync implements LedgerSyncSetup {
     const skew = Date.now() - now
     this.lastSeen = new Map([...devices].map(([d, v]) => [d, {at: v.at + skew, kind: v.kind}]))
     for (const work of BACKGROUND_WORKS) {
-      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work}))
+      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work, extractionOff: this.extractionOff}))
     }
     this.decidedAt = performance.now()
     this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))
@@ -398,6 +400,8 @@ export class SpaceSync implements LedgerSyncSetup {
       await this.refreshChain()
       if (this.removed) throw new ChainFailure('device_removed')
       const hub = this.session.log('ledger')
+      // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
+      if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
       this.applyPendingMerge(ledger)
       await this.decideOwners()

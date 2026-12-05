@@ -390,6 +390,10 @@ export function spaceMirrorOperation(db: LedgerDatabase, input: unknown): unknow
   ]).parse(input)
   if (value.action === 'configure') {
     db.prepare('INSERT INTO space_mirror_config VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET payload_json=excluded.payload_json').run(canonicalJson({prefix: value.prefix, grant: value.grant}))
+    // The grant changes with the models (one set up after the Space synced, another chat model): entries already
+    // mirrored are not written again, so refresh the Space source's grant (once it has one) here. Only a change rewrites it, and then the
+    // grant trigger queues that source's evidence for indexing again.
+    if (value.grant !== null) db.prepare('UPDATE source_grants SET payload_json=? WHERE source_id=? AND payload_json<>?').run(canonicalJson(value.grant), `${value.prefix}space:ledger`, canonicalJson(value.grant))
     return {imported: importIntoLedger(db)}
   }
   return {purge: mirrorInbound(db)}

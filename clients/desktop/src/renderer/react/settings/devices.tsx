@@ -7,7 +7,7 @@ import {message,shown,t} from '../../locale.mjs'
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
 
 type Space={action(input:Record<string,unknown>):Promise<any>}
-type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string}
+type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
@@ -65,7 +65,12 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   // An experience persona's Space stays on this computer (体验码); the Space here is the user's own.
   if(experienceActive===null)return notice(t('正在读取…'))
   if(experienceActive)return notice(t('体验空间只在这台电脑上，不能连接其他设备。回到「我的空间」后再来这里添加设备。'))
-  if(!space||status?.error)return notice(t('诺诺启动后才能管理设备。'))
+  // No answer at all: the backend is not running. An answer with an error: it runs, but its ledger could not open.
+  if(!space||status?.error===UNAVAILABLE.error)return notice(t('诺诺启动后才能管理设备。'))
+  if(status?.error)return notice(t('这台电脑的本地数据没能打开（{0}），暂时不能同步和管理设备。',status.error))
+  // A ledger that runs but could not open (a damaged ledger.json answers {mode:'local',available:false}): adding or
+  // joining a device would fail, so say why instead of offering it.
+  if(status?.mode==='local'&&status.available===false)return notice(t('这台电脑的本地数据没能打开（{0}），暂时不能同步和管理设备。',status.unavailable??'ledger_unavailable'))
   if(status===null)return notice(t('正在读取…'))
   if(status.mode!=='synced')return <section className="setting-section devices-section" id="devices-section">
    <h2>{t('设备')}</h2>
@@ -90,6 +95,8 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   const lastSynced=status.lastSynced?Date.parse(status.lastSynced):NaN,offlineHours=status.health==='offline'&&Number.isFinite(lastSynced)?Math.floor((Date.now()-lastSynced)/3_600_000):0
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
+   {status.memoryLearning===false&&<p className="hint" role="status">{t('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')}</p>}
+   {status.available===false&&<p className="devices-warning" role="status">{t('这台电脑的本地数据没能打开（{0}），暂时不能同步。',status.unavailable??'ledger_unavailable')}</p>}
    {offlineHours>=1&&<p className="devices-warning" role="status">{t('连不上同步服务器（已 {0} 小时）。这台电脑照常可用，联网后自动补上。',offlineHours)}</p>}
    <ul className="devices-card devices-list" aria-label={t('这个 Space 的设备')}>
     {[self,...others].map(device=><li key={device} className="device-row" data-device={device}>

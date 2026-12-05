@@ -11,10 +11,22 @@ export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona'
 export const BACKGROUND_OWNER_KEY = 'background.owner'
 /** Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only by that device (14 §3.1). */
 export const DEVICE_KEY_PREFIX = 'device.'
-export interface DeviceInfo {name: string, model: string, joinedAt?: string}
+/** `extraction: false`: this device learns no memories (no memory models), so it never owns extraction (S7). */
+export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false}
 const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
-  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') ? o as unknown as DeviceInfo : null
+  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false) ? o as unknown as DeviceInfo : null
+}
+/** The members that said they learn no memories, from a settings log model's saved state (`settings-sync.json`). */
+export function extractionOff(state: unknown): Set<string> {
+  const settings = (state as {settings?: unknown} | null | undefined)?.settings
+  const out = new Set<string>()
+  if (settings === null || typeof settings !== 'object') return out
+  for (const [key, value] of Object.entries(settings)) {
+    const entry = deviceKey(key)
+    if (entry !== null && !entry.tools && deviceInfo(value)?.extraction === false) out.add(entry.device)
+  }
+  return out
 }
 /** `device.<id>.tools`: the tools other devices may call here (15 §P3), written only by that device. */
 export const DEVICE_TOOLS_SUFFIX = '.tools'

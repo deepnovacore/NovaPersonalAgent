@@ -33,6 +33,17 @@ test('a preferred member owns while seen within the window; nobody fresh means n
   assert.equal(backgroundOwner({members: ['p1'], seen: seen({p1: [minutes(31), 'phone']}), preference: 'auto', now, work: 'extraction'}), null)
 })
 
+test('a desktop that learns no memories never owns extraction, even when chosen; the rest of the work stays its', () => {
+  // A desktop without memory models stays online to sync: it must not take extraction from the phone that has them.
+  const s = seen({p1: [0, 'phone'], d1: [minutes(1), 'desktop']})
+  const off = new Set(['d1'])
+  assert.equal(backgroundOwner({members: ['p1', 'd1'], seen: s, preference: 'auto', now, work: 'extraction', extractionOff: off}), 'p1')
+  assert.equal(backgroundOwner({members: ['p1', 'd1'], seen: s, preference: 'd1', now, work: 'extraction', extractionOff: off}), 'p1')
+  assert.equal(backgroundOwner({members: ['p1', 'd1'], seen: s, preference: 'auto', now, work: 'all', extractionOff: off}), 'd1')
+  // Alone, nobody can extract.
+  assert.equal(backgroundOwner({members: ['d1'], seen: s, preference: 'auto', now, work: 'extraction', extractionOff: off}), null)
+})
+
 test('the cached decision expires with the takeover window and allows everything when never synced', t => {
   const dir = mkdtempSync(join(tmpdir(), 'nova-owner-'))
   t.after(() => rmSync(dir, {recursive: true, force: true}))

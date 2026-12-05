@@ -209,6 +209,8 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
         ...(spaceConfigPath?{spaceHostConfigPath:spaceConfigPath}:{}),
         // Space model routes read the same environment the operator passed, not the process default.
         spaceHostEnvironment: operatorEnvironment,
+        // The desktop's ledger carries its Space whatever models are set up (F3).
+        spaceLedger: true,
         speechEnvironment: environment,
         textOnly:!remote,
         nextPlaybackGeneration,

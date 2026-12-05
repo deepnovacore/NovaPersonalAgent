@@ -325,3 +325,34 @@ test('an experience persona has no devices to manage',async()=>{
  await new Promise(resolve=>setTimeout(resolve,20))
  assert.equal(s.calls.length,0,'asks the worker nothing')
 })
+
+test('a running Nova whose ledger is unavailable says so instead of asking to start Nova',async()=>{
+ const v=mount(space({status:{error:'memory_unavailable'}}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（memory_unavailable），暂时不能同步和管理设备。')))
+ assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
+ cleanup()
+ const down=mount({action:async()=>{throw Error('backend down')}})
+ await waitFor(()=>ok(down.getByText('诺诺启动后才能管理设备。')))
+})
+
+test('a damaged local ledger is named, not offered as a fresh computer to add devices to',async()=>{
+ // The real answer of a desktop whose ledger.json could not be read: no error, but not available.
+ const v=mount(space({status:{mode:'local',available:false,unavailable:'ledger_damaged',joining:false}}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步和管理设备。')))
+ assert.equal(v.queryByRole('button',{name:'添加设备'}),null)
+})
+
+test('a synced computer whose ledger did not open warns, and keeps the page for leaving or removing',async()=>{
+ const v=mount(space({status:synced({available:false,unavailable:'ledger_damaged'})}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步。')))
+ ok(v.container.querySelector('#devices-owner'))
+})
+
+test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
+ const v=mount(space({status:synced({memoryLearning:false})}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
+ cleanup()
+ const learning=mount(space({status:synced()}).api)
+ await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
+ assert.equal(learning.queryByText(/没有启用本地记忆学习/),null)
+})

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {OpLog, type OpLogFile} from '../src/ledger-v2/op-log.js'
-import {SettingsSyncModel, deviceKey, type DeviceTools, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
+import {SettingsSyncModel, deviceKey, extractionOff, type DeviceTools, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
 import {callPeerTool, peerToolEntries, peerToolName, type DeviceCaller} from '../src/personal-agent/peer-tools.js'
 import type {JsonValue} from '../src/core/events.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
@@ -42,6 +42,25 @@ test('each device publishes its own tools; another device cannot write them', as
   assert.deepEqual(a.model.deviceTools.b, phoneTools)
   // The tools entry never shows up as a device name.
   assert.deepEqual(Object.keys(b.model.deviceNames).sort(), ['a', 'b'])
+})
+
+test('a device that learns no memories says so in its entry, and the others read it from the saved state', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  const desktop = member(hub, keys, 'd')
+  desktop.model.self = {name: 'd device', model: 'x', extraction: false}
+  const phone = member(hub, keys, 'p')
+  await desktop.round()
+  await phone.round()
+  assert.equal(phone.model.deviceNames.d?.extraction, false)
+  // The desktop's worker reads the same set from the log's saved model (settings-sync.json).
+  assert.deepEqual([...extractionOff(phone.model.state)], ['d'])
+  // Models set up: the entry drops the flag and the device is a candidate again.
+  desktop.model.self = {name: 'd device', model: 'x'}
+  await desktop.round()
+  await phone.round()
+  assert.deepEqual([...extractionOff(phone.model.state)], [])
+  const model = new SettingsSyncModel(new MemorySettings())
+  assert.equal(model.valid({type: 'setting.set', key: 'device.d', value: {name: 'x', model: 'y', extraction: true}} as never), false)
 })
 
 test('tool entries are validated', () => {

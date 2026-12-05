@@ -24,9 +24,15 @@ String? backgroundOwner({
   required String preference,
   required DateTime now,
   required BackgroundWork work,
+  Set<String> extractionOff = const {},
 }) {
   final limit = takeoverAfter(work).inMilliseconds;
-  final list = members.toList();
+  // A device without memory models cannot extract: it never owns
+  // extraction, even when chosen (its `device.<id>` says so).
+  final list = [
+    for (final d in members)
+      if (work != BackgroundWork.extraction || !extractionOff.contains(d)) d,
+  ];
   bool fresh(String d) =>
       seen[d] != null && now.millisecondsSinceEpoch - seen[d]!.at <= limit;
   if (list.contains(preference) && fresh(preference)) return preference;

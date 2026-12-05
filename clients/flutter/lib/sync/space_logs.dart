@@ -119,6 +119,7 @@ class SpaceLogs {
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
       sync.ownerPreference = model.backgroundOwner;
+      sync.extractionOff = model.extractionOff;
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,
       };

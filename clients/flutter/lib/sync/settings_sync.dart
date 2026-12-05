@@ -32,25 +32,37 @@ const backgroundOwnerKey = 'background.owner';
 const deviceKeyPrefix = 'device.';
 
 class DeviceInfo {
-  const DeviceInfo({required this.name, required this.model, this.joinedAt});
+  const DeviceInfo({
+    required this.name,
+    required this.model,
+    this.joinedAt,
+    this.extraction = true,
+  });
   final String name, model;
   final String? joinedAt;
+
+  /// False (`extraction: false`) on a device that learns no memories, such
+  /// as a desktop without memory models: it never owns extraction (S7).
+  final bool extraction;
 
   Json toJson() => {
     'name': name,
     'model': model,
     if (joinedAt != null) 'joinedAt': joinedAt,
+    if (!extraction) 'extraction': false,
   };
 
   static DeviceInfo? fromJson(Object? v) =>
       v is Map &&
           v['name'] is String &&
           v['model'] is String &&
-          (v['joinedAt'] == null || v['joinedAt'] is String)
+          (v['joinedAt'] == null || v['joinedAt'] is String) &&
+          (v['extraction'] == null || v['extraction'] == false)
       ? DeviceInfo(
           name: v['name'] as String,
           model: v['model'] as String,
           joinedAt: v['joinedAt'] as String?,
+          extraction: v['extraction'] != false,
         )
       : null;
 }
@@ -254,6 +266,12 @@ class SettingsSyncModel implements LogModel {
     for (final e in _formal.entries)
       if (deviceKey(e.key as String) case (:final device, tools: false))
         device: ?DeviceInfo.fromJson(e.value),
+  };
+
+  /// The members that learn no memories: never the extraction owner (S7).
+  Set<String> get extractionOff => {
+    for (final e in deviceNames.entries)
+      if (!e.value.extraction) e.key,
   };
 
   /// What each member lets the others call, by device id (15 §P3).

@@ -83,7 +83,7 @@ import {personalFeedIdForAffordance,type ContextView} from '../core/context-view
 import { createHash, randomUUID } from 'node:crypto';
 import {AudioOwnerArbiter} from './audio-owner.js';
 import { z } from 'zod';
-import type { PersonalMemoryResource } from '../memory/personal-memory.js';
+import { nonProductMemory, type PersonalMemoryResource } from '../memory/personal-memory.js';
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
@@ -573,7 +573,7 @@ export class PersonalAgentHost {
             if(!text?.trim())throw Error('scheduled_result_empty')
             const refs=[...new Set(context.flatMap(item=>item.refs))]
             if(refs.length>128)throw Error('context_capacity')
-            run=await this.schedules.markFinished(runId,{...(this.options.memory()&&!this.#productMemory()?{memory_origin:'non_product' as const}:{}),outcome:'completed',text:text.slice(0,16000),evidence_refs:refs,consumer,published:false})
+            run=await this.schedules.markFinished(runId,{...(nonProductMemory(this.options.memory())?{memory_origin:'non_product' as const}:{}),outcome:'completed',text:text.slice(0,16000),evidence_refs:refs,consumer,published:false})
         }
         // Existing summaries retain production provenance; never infer it from the retry's backend.
         const summary=run.terminal_summary!
@@ -2655,7 +2655,7 @@ export class PersonalAgentHost {
         const now = this.#now().toISOString();
         item = { id: randomUUID(), kind: 'task_result', title: '', why_now: '任务已有结果', evidence_refs: [], memory_refs: [], source: { type: 'task', ref: workId }, task_ref: { work_id: workId }, suggestion_id: null, subject_key: 'task:' + workId, priority: 40, created_at: now, updated_at: now, expires_at: null, user_state: 'new', snooze_until: null, lifecycle: 'resolved', delivery: { presented_at: null, notified_at: null, spoken_at: null } };
         next.feed.push(item);
-    } item.task_ref={work_id:workId};if(verifiedTask)item.task_id=verifiedTask.id;if(this.options.memory()&&!this.#productMemory())item.memory_origin='non_product';if(verifiedTask){const evidence=this.tasks.evidence(verifiedTask.id).filter(e=>e.goal_revision===verifiedTask.goal_revision&&e.kind!=='input').at(-1);let content:unknown;try{content=evidence?.kind==='delivery'?{text:evidence.content}:evidence?JSON.parse(evidence.content):undefined}catch{content=undefined}const text=notificationResultText(content,title);item.prepared={trust:'untrusted_external',text:text.slice(0,12000),evidence_refs:[]}}else delete item.prepared;item.title = title.slice(0, 120); item.kind = 'task_result'; item.lifecycle = 'resolved'; item.updated_at = this.#now().toISOString(); if (item.suggestion_id)
+    } item.task_ref={work_id:workId};if(verifiedTask)item.task_id=verifiedTask.id;if(nonProductMemory(this.options.memory()))item.memory_origin='non_product';if(verifiedTask){const evidence=this.tasks.evidence(verifiedTask.id).filter(e=>e.goal_revision===verifiedTask.goal_revision&&e.kind!=='input').at(-1);let content:unknown;try{content=evidence?.kind==='delivery'?{text:evidence.content}:evidence?JSON.parse(evidence.content):undefined}catch{content=undefined}const text=notificationResultText(content,title);item.prepared={trust:'untrusted_external',text:text.slice(0,12000),evidence_refs:[]}}else delete item.prepared;item.title = title.slice(0, 120); item.kind = 'task_result'; item.lifecycle = 'resolved'; item.updated_at = this.#now().toISOString(); if (item.suggestion_id)
         this.options.pool.withdraw(item.suggestion_id); await this.#commit(next);}); await this.flushNotifications(); }
     async spoken(suggestionId: string): Promise<void> { await this.#serial(async () => { const next = structuredClone(this.#state); const feedId=this.options.pool.get(suggestionId)?.content.personal_feed_id; const item = next.feed.find(f => f.id===feedId || f.suggestion_id === suggestionId); if (!item)
         return; item.delivery.spoken_at ??= this.#now().toISOString(); await this.#commit(next); }); }
