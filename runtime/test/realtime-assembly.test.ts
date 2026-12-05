@@ -4,7 +4,7 @@ import {fixture as projectFixture} from './fixtures/codex/project-adapter-fixtur
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import {FULL_MEMORY_TOOLS} from '../src/memory/tool-capabilities.js'
 import assert from 'node:assert/strict'
-import {mkdtemp, realpath, rm, writeFile, readFile, stat} from 'node:fs/promises'
+import {mkdir, mkdtemp, realpath, rm, writeFile, readFile, stat} from 'node:fs/promises'
 import {once} from 'node:events'
 import {setTimeout as delay, setImmediate as yieldImmediate} from 'node:timers/promises'
 import {type BlackboardSessionOptions} from '../src/memory/blackboard-session.js'
@@ -3693,6 +3693,31 @@ test('knowledge-only composition opens canonical originals without enabling pers
     assert.equal((await realtime.retrieval.evidence(saved.evidence_id,{consumer})).evidence,null)
     assert.equal((await realtime.retrieval.evidence(second.evidence_id,{consumer})).evidence,null)
     assert.deepEqual((await memory.recall('demo')).hits,[])
+  } finally {await realtime.stop();await knowledge.close();await rm(directory,{recursive:true,force:true})}
+})
+test('composeRealtime hands the Space directory and the S7 background decision to start()', async () => {
+  // F2: buildRealtimeAssembly once dropped these, so the desktop never synced conversations, settings or work.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-space-composed-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:true}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',embedding_api_key:'embedding-key',knowledge_path:join(directory,'knowledge.sqlite'),workspace_graph_path:join(directory,'memory.sqlite'),memory_connection:'disabled'})
+  const spaceDirectory=join(directory,'memory.sqlite.space')
+  // Another member owns background work: this desktop must hold back (S7).
+  await mkdir(spaceDirectory,{recursive:true})
+  await writeFile(join(spaceDirectory,'sync-owner.json'),JSON.stringify({extraction:false,all:false,sole:false,at:Date.now()}))
+  const knowledge=await prepareKnowledge(settings,capabilities)
+  assert.ok(knowledge)
+  const core=buildAssembly({settings,capabilities,knowledge,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryReadMode:'text',idFactory:()=> 'space-composed-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    const host=realtime.personalAgent
+    assert.ok(host.spaceSchedules,'SpaceSchedules is installed for the Space directory')
+    assert.ok(host.peerTools,'SpaceLogs started and peer tools are wired')
+    assert.ok(host.spaceDelegate,'SpaceTasks is wired')
+    assert.equal(host.options.backgroundAllowed?.('all'),false,'the S7 owner decision reaches the host')
+    assert.equal(host.options.backgroundAllowed?.('extraction'),false)
+    await writeFile(join(spaceDirectory,'sync-owner.json'),JSON.stringify({extraction:true,all:true,sole:true,at:Date.now()}))
+    assert.equal(host.options.backgroundAllowed?.('all'),true,'the decision is read again each time')
   } finally {await realtime.stop();await knowledge.close();await rm(directory,{recursive:true,force:true})}
 })
 for(const [recipient,scenario] of [['provider-a','immediate'],['provider-b','immediate'],['provider-a','valid'],['provider-a','revoked'],['provider-a','receiver'],['provider-a','reconnect'],['provider-a','shutdown']] as const)test(`primary nonpooled personal delivery authorizes actual receiving provider (${recipient}, ${scenario})`,async t=>{

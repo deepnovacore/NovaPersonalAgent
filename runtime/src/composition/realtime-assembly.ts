@@ -218,6 +218,10 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostConfigPath?:string
   /** Environment the Space owner credential projection must read; defaults to the Host process environment. */
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
+  /** The personal memory's Space directory (`<ledger>.space`); without it the desktop runs no Space logs, schedules or tasks. */
+  readonly spaceDirectory?: string
+  /** S7: whether this device may start background work now; read again on every check. */
+  readonly backgroundAllowed?: (work: BackgroundWork) => boolean
   /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
   readonly speechEnvironment?:NodeJS.ProcessEnv
   readonly usageContext?: UsageContext
@@ -1444,6 +1448,9 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       }
     },
     ...(options.spaceHostConfigPath?{spaceHostConfigPath:options.spaceHostConfigPath}:{}),
+    ...(options.spaceHostEnvironment===undefined?{}:{spaceHostEnvironment:options.spaceHostEnvironment}),
+    ...(options.spaceDirectory===undefined?{}:{spaceDirectory:options.spaceDirectory}),
+    ...(options.backgroundAllowed===undefined?{}:{backgroundAllowed:options.backgroundAllowed}),
     toolCount: count,
     core,
     provider,
