@@ -334,193 +334,206 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       days.putIfAbsent(_itemDay(entry), () => []).add(entry);
     }
     final today = _today;
-    final scheme = Theme.of(context).colorScheme;
+    // No rail on the side: a phone has no width to spare, so each day opens
+    // with a heading and its cards run edge to edge. Today's heading names
+    // only the day; the page header above already carries its date.
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Positioned(
-            left: 5,
-            top: 10,
-            bottom: 0,
-            child: Container(
-              key: const ValueKey('brief-timeline-line'),
-              width: 1,
-              color: scheme.outlineVariant,
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final day in days.entries)
-                _day(context, day.key, day.value, day.key == today),
-            ],
-          ),
+          for (final (i, day) in days.entries.indexed)
+            _day(context, day.key, day.value, day.key == today, first: i == 0),
         ],
       ),
     );
+  }
+
+  static const _weekdaysZh = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  static const _weekdaysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const _monthsEn = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  String _dayDate(DateTime day) {
+    final year = day.year == _today.year;
+    return t(
+      '${year ? '' : '${day.year}年'}${day.month}月${day.day}日',
+      '${_monthsEn[day.month - 1]} ${day.day}${year ? '' : ', ${day.year}'}',
+    );
+  }
+
+  /// Weekday, then how far the day is from today.
+  String _dayDetail(DateTime day) {
+    final weekday = t(
+      _weekdaysZh[day.weekday - 1],
+      _weekdaysEn[day.weekday - 1],
+    );
+    final days = timelineDaysBetween(_today, day);
+    final distance = switch (days) {
+      0 => null,
+      1 => t('明天', 'tomorrow'),
+      -1 => t('昨天', 'yesterday'),
+      > 1 => t('$days 天后', 'in $days days'),
+      _ => t('${-days} 天前', '${-days} days ago'),
+    };
+    return distance == null ? weekday : '$weekday · $distance';
   }
 
   Widget _day(
     BuildContext context,
     DateTime? day,
     List<Map> cards,
-    bool today,
-  ) {
+    bool today, {
+    bool first = false,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final id = day?.toIso8601String() ?? 'unclear';
-    return Stack(
+    return Padding(
       // Keyed by its day, so a day inserted ahead takes no other day's state.
       key: ValueKey('brief-timeline-day-$id'),
-      children: [
-        Positioned(
-          left: 5,
-          top: 10,
-          child: Container(width: 21, height: 1, color: scheme.outlineVariant),
-        ),
-        Positioned(
-          left: 1,
-          top: 6,
-          child: Container(
-            key: ValueKey('brief-timeline-marker-$id'),
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: today ? scheme.primary : scheme.surface,
-              border: Border.all(
-                color: today ? scheme.primary : scheme.outlineVariant,
-                width: 2,
-              ),
-              // The current day carries a halo, as on the desktop.
-              boxShadow: today
-                  ? [BoxShadow(color: Nova.wash, spreadRadius: 4)]
-                  : null,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 26, bottom: 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: today
-                                ? scheme.primary.withValues(alpha: .4)
-                                : scheme.outlineVariant,
-                          ),
-                        ),
-                        child: Text(
-                          day == null
-                              ? t('时间待明确', 'Date unclear')
-                              : '${today ? t('今天 · ', 'Today · ') : ''}'
-                                    '${t('${day.year}年${day.month}月${day.day}日', '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}')}',
-                          key: ValueKey('brief-timeline-date-$id'),
-                          style: TextStyle(
-                            color: today ? scheme.primary : scheme.onSurface,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            height: 1.35,
-                          ),
+      padding: EdgeInsets.only(top: first ? 0 : 10, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (today)
+                  Container(
+                    key: ValueKey('brief-timeline-marker-$id'),
+                    width: 7,
+                    height: 7,
+                    margin: const EdgeInsets.only(left: 2, right: 9),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: scheme.primary,
+                      // The current day carries a halo, as on the desktop.
+                      boxShadow: [BoxShadow(color: Nova.wash, spreadRadius: 3)],
+                    ),
+                  ),
+                Text(
+                  day == null
+                      ? t('时间待明确', 'Date unclear')
+                      : today
+                      ? t('今天', 'Today')
+                      : _dayDate(day),
+                  key: ValueKey('brief-timeline-date-$id'),
+                  style: TextStyle(
+                    color: today ? scheme.primary : scheme.onSurfaceVariant,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+                if (day != null && !today)
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        today
+                            ? '${_dayDate(day)} · ${_dayDetail(day)}'
+                            : _dayDetail(day),
+                        key: ValueKey('brief-timeline-detail-$id'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12.5,
+                          height: 1.35,
                         ),
                       ),
                     ),
-                  ],
+                  ),
+              ],
+            ),
+          ),
+          if (day == null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                t('以下事项尚无可用于排序的日期。', 'These items have no date to sort by.'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.5,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-              if (day == null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    t(
-                      '以下事项尚无可用于排序的日期。',
-                      'These items have no date to sort by.',
-                    ),
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              for (final entry in cards)
-                Padding(
-                  // Keyed by identity: fade state follows the item, not its
-                  // place in the list.
-                  key: ValueKey('brief-item:${_appearId(entry)}'),
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: NovaAppear(
-                    id: _appearId(entry),
-                    child: entry[_todo] is Map<String, dynamic>
-                        ? TimelineTodos.maybeOf(
-                            context,
-                          )!.card(context, entry[_todo] as Map<String, dynamic>)
-                        : TimelineCardFace(
-                            key: ValueKey('timeline-card-${entry['key']}'),
-                            level: timelineCardLevel(
-                              entry,
-                              historical: widget.historicalKeys.contains(
-                                entry['key'],
-                              ),
-                            ),
-                            tint: entry['brief'] is Map
-                                ? timelineKindColors(
-                                    context,
-                                    timelineKind(
-                                      (entry['brief'] as Map)['kind'],
-                                    ),
-                                  ).accent
-                                : null,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (entry['brief'] is Map)
-                                    _briefCard(context, entry)
-                                  else
-                                    TimelineSourceEntry(
-                                      entry: entry,
-                                      language: language,
-                                      sourceAvailable: _sourceAvailable(entry),
-                                      onOpenSources: onOpenSources == null
-                                          ? null
-                                          : () => onOpenSources!(entry),
-                                    ),
-                                  for (final row
-                                      in _folded['${entry['key']}'] ??
-                                          const <Map<String, dynamic>>[])
-                                    TimelineTodos.maybeOf(
-                                      context,
-                                    )!.folded(context, row),
-                                  if (_folded.containsKey('${entry['key']}'))
-                                    const SizedBox(height: 8),
-                                ],
-                              ),
-                            ),
+            ),
+          for (final entry in cards)
+            Padding(
+              // Keyed by identity: fade state follows the item, not its
+              // place in the list.
+              key: ValueKey('brief-item:${_appearId(entry)}'),
+              padding: const EdgeInsets.only(bottom: 16),
+              child: NovaAppear(
+                id: _appearId(entry),
+                child: entry[_todo] is Map<String, dynamic>
+                    ? TimelineTodos.maybeOf(
+                        context,
+                      )!.card(context, entry[_todo] as Map<String, dynamic>)
+                    : TimelineCardFace(
+                        key: ValueKey('timeline-card-${entry['key']}'),
+                        level: timelineCardLevel(
+                          entry,
+                          historical: widget.historicalKeys.contains(
+                            entry['key'],
                           ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
+                        ),
+                        tint: entry['brief'] is Map
+                            ? timelineKindColors(
+                                context,
+                                timelineKind((entry['brief'] as Map)['kind']),
+                              ).accent
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (entry['brief'] is Map)
+                                _briefCard(context, entry)
+                              else
+                                TimelineSourceEntry(
+                                  entry: entry,
+                                  language: language,
+                                  sourceAvailable: _sourceAvailable(entry),
+                                  onOpenSources: onOpenSources == null
+                                      ? null
+                                      : () => onOpenSources!(entry),
+                                ),
+                              for (final row
+                                  in _folded['${entry['key']}'] ??
+                                      const <Map<String, dynamic>>[])
+                                TimelineTodos.maybeOf(
+                                  context,
+                                )!.folded(context, row),
+                              if (_folded.containsKey('${entry['key']}'))
+                                const SizedBox(height: 8),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 

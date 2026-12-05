@@ -338,28 +338,33 @@ void main() {
         expect(find.text('兼容旧客户端的完整正文'), findsNothing);
         expect(find.text('此前保留的项目讨论'), findsOneWidget);
         expect(find.textContaining('更新依据 ·'), findsNWidgets(2));
-        final line = find.byKey(const ValueKey('brief-timeline-line'));
         final date = find.byKey(
           const ValueKey('brief-timeline-date-2026-10-19T00:00:00.000'),
         );
-        final marker = find.byKey(
-          const ValueKey('brief-timeline-marker-2026-10-19T00:00:00.000'),
-        );
         expect(date, findsOneWidget);
-        expect(find.text('2026年10月19日'), findsOneWidget);
-        expect(find.text('2026年10月18日'), findsOneWidget);
-        expect(tester.getSize(line).width, 1);
-        expect(tester.getSize(line).height, greaterThan(150));
+        expect(tester.widget<Text>(date).data, '10月19日');
         expect(
-          tester.getTopLeft(marker).dx,
-          lessThan(tester.getTopLeft(date).dx),
+          tester
+              .widget<Text>(
+                find.byKey(
+                  const ValueKey('brief-timeline-date-2026-10-18T00:00:00.000'),
+                ),
+              )
+              .data,
+          '10月18日',
         );
+        // No rail: the cards run edge to edge, each day under its heading.
+        expect(find.byKey(const ValueKey('brief-timeline-line')), findsNothing);
         final first = find.byKey(const ValueKey('timeline-card-brief'));
         final sameDay = find.byKey(const ValueKey('timeline-card-same-day'));
         final older = find.byKey(const ValueKey('timeline-card-legacy'));
         expect(
-          tester.getTopLeft(marker).dx,
-          lessThan(tester.getTopLeft(first).dx),
+          tester.getTopLeft(first).dx,
+          lessThan(tester.getTopLeft(date).dx),
+        );
+        expect(
+          tester.getTopLeft(date).dy,
+          lessThan(tester.getTopLeft(first).dy),
         );
         expect(
           tester.getTopLeft(first).dy,
@@ -533,7 +538,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('环境结果决定能否安排验收。'), findsOneWidget);
       expect(find.text('来自对话'), findsOneWidget);
-      expect(find.text('10月19日'), findsOneWidget);
+      // The card's short date, and its day's heading above.
+      expect(find.text('10月19日'), findsNWidgets(2));
       expect(find.text('09:00'), findsOneWidget);
       expect(find.text('查看原文 ›'), findsOneWidget);
       expect(find.textContaining('更新依据'), findsNothing);
