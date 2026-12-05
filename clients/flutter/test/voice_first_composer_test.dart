@@ -256,7 +256,15 @@ void main() {
       final preferences = await SharedPreferences.getInstance();
       expect(preferences.getBool('composer_voice'), isNull);
 
+      // The voice key folds away under a draft; once it is gone the
+      // voice-first pad comes back without anything being saved.
       fixture.state.input.clear();
+      await _settle(tester);
+      expect(find.byType(DictationPad), findsOneWidget);
+      expect(preferences.getBool('composer_voice'), isNull);
+      await tester.tap(find.byTooltip('键盘输入'));
+      await _settle(tester);
+      expect(preferences.getBool('composer_voice'), isFalse);
       await tester.tap(find.byTooltip('语音输入'));
       await _settle(tester);
       expect(preferences.getBool('composer_voice'), isTrue);
