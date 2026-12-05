@@ -63,7 +63,7 @@ test('a failed last request explains why under its bubble and resends it without
   h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'old question',generation_status:'completed',created_at:'2026-11-23T08:00:00Z'},{id:'u2',conversation_id:'chat:main',role:'user',text:'try again',references:refs,generation_status:'failed',failure_reason:'authentication',created_at:'2026-11-23T08:01:00Z'}]
   await h.render()
   const status=document.querySelector('[data-message-id="u2"] .message-status') as HTMLElement
-  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/没有收到回复：模型密钥无效/)
+  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/没有收到回复（模型密钥无效）/)
   assert.equal(document.querySelectorAll('.message-status').length,1,'only the failed request carries a status row')
   const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['检查密钥','重新发送'])
   await h.click(buttons[0]);assert.deepEqual(opened,['secrets'])

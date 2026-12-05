@@ -32,8 +32,10 @@ function BuildSwitchDialog({runtime}:{runtime:WorkbenchRuntime}){
  return <dialog ref={dialog} className="build-switch-dialog" onCancel={event=>{event.preventDefault();runtime.confirm(false)}}><h2>{t('Build 正在执行')}</h2><p>{t('停止并保存进度后再切换，返回时点击“继续”。')}</p><div className="build-switch-actions"><Button variant="soft" onClick={()=>runtime.confirm(false)}>{t('继续执行')}</Button><Button onClick={()=>runtime.confirm(true)}>{t('停止并切换')}</Button></div></dialog>
 }
 function ScrollPanel({pageKey,children,...props}:{pageKey:string;children:React.ReactNode;[key:string]:any}){
- const panel=useRef<HTMLDivElement>(null),positions=useRef(new Map<string,number>())
+ const panel=useRef<HTMLDivElement>(null),positions=useRef(new Map<string,number>()),shown=useRef<string|null>(null),fade=useRef<Animation|null>(null)
  useLayoutEffect(()=>{const node=panel.current;if(!node)return;node.scrollTop=positions.current.get(pageKey)??0;return()=>{positions.current.set(pageKey,node.scrollTop)}},[pageKey])
+ // A new page fades in (opacity only: a transform here would shift menus positioned against the viewport); the old one is gone at once, so switching stays fast and a second switch simply restarts it.
+ useLayoutEffect(()=>{const node=panel.current,first=shown.current===null;shown.current=pageKey;if(first||!node?.animate)return;fade.current?.cancel();fade.current=node.animate([{opacity:.35},{opacity:1}],{duration:160,easing:'cubic-bezier(.2,0,0,1)'})},[pageKey])
  return <div ref={panel} className="workbench-page" {...props}>{children}</div>
 }
 type SharedIdea={id:string,text:string}
