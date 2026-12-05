@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widget colours: the Nova tokens of lib/ui/theme.dart. -->
+<resources>
+    <color name="nova_widget_page">#FFFFFF</color>
+    <color name="nova_widget_inset">#EEF1F5</color>
+    <color name="nova_widget_sep">#DDE2EA</color>
+    <color name="nova_widget_text">#1B2027</color>
+    <color name="nova_widget_sec">#4F5863</color>
+    <color name="nova_widget_ter">#656E79</color>
+    <color name="nova_widget_accent">#2F62DE</color>
+    <color name="nova_widget_on_accent">#FFFFFF</color>
+    <color name="nova_widget_star">#F29A1F</color>
+    <color name="nova_widget_amber">#884D07</color>
+    <color name="nova_widget_ok">#1E7A3A</color>
+    <color name="nova_widget_red">#B42318</color>
+    <color name="nova_widget_voice">#5A5FD6</color>
+    <color name="nova_widget_cool">#E8F0F9</color>
+    <color name="nova_widget_warm">#F7EFE5</color>
+    <color name="nova_widget_card">#FFFFFF</color>
+    <color name="nova_widget_wash_attention">#24B42318</color>
+    <color name="nova_widget_wash_deadline">#24884D07</color>
+    <color name="nova_widget_wash_progress">#241E7A3A</color>
+    <color name="nova_widget_wash_insight">#242F62DE</color>
+</resources>

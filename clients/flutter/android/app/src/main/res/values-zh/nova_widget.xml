@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nova_widget_today_name">今天</string>
+    <string name="nova_widget_today_description">今天要做的事和晨间简报。</string>
+    <string name="nova_widget_ask_name">问 Nova</string>
+    <string name="nova_widget_ask_description">一按就能开口。</string>
+</resources>

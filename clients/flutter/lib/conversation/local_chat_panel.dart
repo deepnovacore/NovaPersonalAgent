@@ -636,6 +636,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         (attachmentDrafts[conversationId]?.isNotEmpty ?? false);
   }
 
+  /// Puts the cursor in the text field, unless the user's voice pad is up.
+  void focusInput() {
+    if (!mounted || _mode.pad) return;
+    _inputFocus.requestFocus();
+  }
+
   void prefillIfEmpty(String text) {
     if (input.text.isEmpty) prefill(text);
   }

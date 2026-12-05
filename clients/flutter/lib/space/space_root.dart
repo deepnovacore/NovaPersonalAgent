@@ -3,6 +3,7 @@ import '../ui/dev_test_cases.dart' show devToolsEnabled;
 import 'space_language.dart';
 export 'space_language.dart' show spacePlatformLanguage;
 import '../persona/persona.dart';
+import '../ui/home_widgets.dart';
 import '../experience/persona.dart';
 import '../services/preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,6 +55,7 @@ class _SpaceRootState extends State<SpaceRoot> {
   late final catalog = widget.catalog ?? SpaceCatalog();
   String? error;
   bool experienceUnavailable = false;
+  bool _widgetsCleared = false;
   final _leave = SpaceLeave();
 
   /// Whether Get started was already shown (or a Space already existed); null
@@ -314,6 +316,12 @@ class _SpaceRootState extends State<SpaceRoot> {
         ? null
         : active;
     if (selected == null) {
+      // No Space is open (none chosen yet, or the open one was removed):
+      // what the widgets show of the last one goes too.
+      if (!_widgetsCleared) {
+        _widgetsCleared = true;
+        unawaited(HomeWidgets.clear());
+      }
       return _SpaceChooser(
         catalog: catalog,
         joinSpace: widget.joinSpace,
@@ -322,6 +330,13 @@ class _SpaceRootState extends State<SpaceRoot> {
             ? null
             : () => unawaited(catalog.select(_previousId, ignoreMissing: true)),
       );
+    }
+    if (selected.mode == SpaceMode.standalone) {
+      _widgetsCleared = false;
+    } else if (!_widgetsCleared) {
+      // A Space that only guides an upgrade shows nothing on the widgets.
+      _widgetsCleared = true;
+      unawaited(HomeWidgets.clear());
     }
     return Column(
       children: [
