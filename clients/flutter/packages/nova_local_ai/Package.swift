@@ -1,12 +1,12 @@
 // swift-tools-version: 5.9
 // macOS-only harness for the Flutter-free sources; the shipping manifest is ios/nova_local_ai/Package.swift.
-// With NOVA_MLX_TESTS set it also builds the MiniCPM-V model on MLX; run those tests with `xcodebuild test`,
+// With NOVA_MLX_TESTS set it also builds the MLX model loaders; run those tests with `xcodebuild test`,
 // which compiles the Metal library that `swift test` cannot.
 import Foundation
 import PackageDescription
 let sources = "ios/nova_local_ai/Sources"
 let mlx = ProcessInfo.processInfo.environment["NOVA_MLX_TESTS"] != nil
-let model = ["MiniCPMV/MiniCPMVModel.swift", "MiniCPMV/MiniCPMVProcessor.swift", "MiniCPMV/MiniCPMVLoader.swift", "LocalTokenizer.swift", "QwenLoader.swift"]
+let model = ["LocalTokenizer.swift", "QwenLoader.swift"]
 let products: [(String, String)] = [("MLX", "mlx-swift"), ("MLXFast", "mlx-swift"), ("MLXNN", "mlx-swift"),
     ("MLXLMCommon", "mlx-swift-lm"), ("MLXVLM", "mlx-swift-lm"), ("Tokenizers", "swift-transformers")]
 let package = Package(name: "NovaLocalAiCore", platforms: [.macOS(.v14)], dependencies: mlx ? [

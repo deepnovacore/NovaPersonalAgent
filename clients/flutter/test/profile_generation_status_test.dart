@@ -306,4 +306,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
+
+  testWidgets('a key refused round after round says so once retries stop', (
+    tester,
+  ) async {
+    var clock = DateTime(2026, 12, 4, 9);
+    final c = ProfileGenerationCoordinator(
+      persistence: MemoryLifePersistence(),
+      autoSchedule: false,
+      inspect: () async => const ProfileGenerationSnapshot(
+        scope: 's',
+        complete: false,
+        hasResult: false,
+        covered: 0,
+        total: 10,
+      ),
+      generate:
+          ({required savedObservationsOnly, required maxNewBatches}) async =>
+              throw 'model_http_401',
+      cancel: () {},
+      failureCode: (e) => '$e',
+      now: () => clock,
+    );
+    await c.start();
+    for (var i = 0; i < 3; i++) {
+      await c.poll();
+      clock = clock.add(const Duration(hours: 1));
+    }
+    expect(c.phase, ProfileGenerationPhase.blocked);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ProfileGenerationStatus(generation: c)),
+      ),
+    );
+    expect(find.text('模型的 Key 被拒绝了，去设置里检查一下。'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
+  });
 }

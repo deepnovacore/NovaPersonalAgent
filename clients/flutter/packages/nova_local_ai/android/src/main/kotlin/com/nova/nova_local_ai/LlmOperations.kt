@@ -8,10 +8,9 @@ data class LlmLoadRequest(
     val directory: String,
     val contextTokens: Int,
     val imageMaxTokens: Int? = null,
-    val visionGpu: Boolean = false,
 ) {
     fun sameWeights(other: LlmLoadRequest?) =
-        other != null && other.directory == directory && other.imageMaxTokens == imageMaxTokens && other.visionGpu == visionGpu
+        other != null && other.directory == directory && other.imageMaxTokens == imageMaxTokens
 }
 
 /**

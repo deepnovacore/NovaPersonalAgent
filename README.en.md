@@ -30,7 +30,7 @@ Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (
 
 | Capability | NearSide · iOS | NearSide · Android | NPA · PC | Phone AI apps | Cloud agents |
 |---|---|---|---|---|---|
-| **On-device LLM** | ✅ Native Apple MLX: Qwen3.5, MiniCPM-V (offline vision) | ✅ Native llama.cpp: Qwen3.5, MiniCPM-V, Gemma (offline vision) | ✅ Local stack on Mac (Docker) | ☁️ Mostly flagship cloud models (some local-only apps run on device) | ☁️ Flagship cloud models with higher reasoning ceiling |
+| **On-device LLM** | ✅ Native Apple MLX: Qwen3.5 (offline vision) | ✅ Native llama.cpp: Qwen3.5, Gemma (offline vision) | ✅ Local stack on Mac (Docker) | ☁️ Mostly flagship cloud models (some local-only apps run on device) | ☁️ Flagship cloud models with higher reasoning ceiling |
 | **Offline call** | ✅ 100% on-device ASR + LLM + TTS with native dual-brain: talks while it works; barge-in, airplane-mode ready | ✅ Same fully offline pipeline | ✅ Local Mac ASR + LLM + TTS | ☁️ Polished realtime voice, online only | ⚠️ Mostly text & async tasks; rarely voice calls |
 | **Local agent loop** | ✅ Full agent loop on device: embedded Alpine (iSH) + Python runs shell, builds pages & PDFs locally | ✅ Embedded PRoot Linux sandbox | ✅ Native shell & coding agents | ☁️ Some offer cloud code interpreters, no local Linux | ☁️ High-compute cloud containers / VMs (online) |
 | **Browser-use** | ✅ Persistent WKWebView: keeps your logins on device, live PiP, hands sensitive steps back to you | ✅ Native persistent WebView with human takeover | ✅ Native computer use | ☁️ Mostly web search & page summaries | ☁️ Cloud browser automation (isolated sessions, no local logins) |

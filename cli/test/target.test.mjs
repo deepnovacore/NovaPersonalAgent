@@ -18,12 +18,12 @@ import {
 } from '../src/target.mjs'
 
 test('public version and target matrix are stable', () => {
-  assert.equal(PRODUCT_VERSION, '1.1.0')
-  assert.equal(resolveTarget('darwin', 'arm64').artifact, 'nova-personal-agent-1.1.0-macos-arm64-app.zip')
-  assert.equal(resolveTarget('win32', 'x64').executable, 'Nova Personal Agent.exe')
+  assert.equal(PRODUCT_VERSION, '1.2.0')
+  assert.equal(resolveTarget('darwin', 'arm64').artifact, 'nova-personal-agent-1.2.0-macos-arm64-app.zip')
+  assert.equal(resolveTarget('win32', 'x64').executable, 'NearSide.exe')
   assert.throws(() => resolveTarget('darwin', 'x64'), /unsupported platform/u)
   assert.equal(resolveTarget('linux', 'x64').archive, 'file')
-  assert.equal(resolveTarget('linux', 'x64').artifact, 'nova-personal-agent-1.1.0-linux-x64.AppImage')
+  assert.equal(resolveTarget('linux', 'x64').artifact, 'nova-personal-agent-1.2.0-linux-x64.AppImage')
   assert.throws(() => resolveTarget('linux', 'arm64'), /unsupported platform/u)
 })
 
@@ -31,13 +31,13 @@ test('release and settings paths use the documented local roots', () => {
   const target = resolveTarget('win32', 'x64')
   assert.equal(
     releaseRoot({home: '/tmp/nova-no-such-home', target}),
-    join('/tmp/nova-no-such-home', '.nova-personal-agent', 'cli', 'releases', '1.1.0', 'win32-x64'),
+    join('/tmp/nova-no-such-home', '.nova-personal-agent', 'cli', 'releases', '1.2.0', 'win32-x64'),
   )
   assert.equal(
     desktopSettingsPath({platform: 'linux', home: '/tmp/nova-no-such-home', environment: {}}),
     join('/tmp/nova-no-such-home', '.config', 'Nova Personal Agent', 'ambient-orb-settings.json'),
   )
-  assert.equal(releaseBaseUrl(), 'https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.1.0')
+  assert.equal(releaseBaseUrl(), 'https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.2.0')
 })
 
 function temporaryHome(t) {
@@ -49,7 +49,7 @@ function temporaryHome(t) {
 test('the CLI installs into the new root, reads the legacy root before migration, and honours explicit paths', async t => {
   const target = resolveTarget('darwin', 'arm64')
   const home = temporaryHome(t)
-  const releases = join(home, '.nova-personal-agent', 'cli', 'releases', '1.1.0', 'darwin-arm64')
+  const releases = join(home, '.nova-personal-agent', 'cli', 'releases', '1.2.0', 'darwin-arm64')
   assert.equal(releaseRoot({home, target}), releases)
   mkdirSync(join(home, '.nova-audio-agent'))
   writeFileSync(join(home, '.nova-audio-agent', 'blackboard.sqlite.personal.json'), '{}')
@@ -155,6 +155,8 @@ test('v0.4 targets use the new brand while published v0.3 downloads retain their
   assert.equal(releaseBaseUrl('0.3.1'), 'https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v0.3.1')
   assert.equal(resolveTarget('darwin', 'arm64', '1.0.0').artifact, 'nova-personal-agent-1.0.0-macos-arm64-app.zip')
   assert.equal(resolveTarget('win32', 'x64', '1.0.0-preview.1').executable, 'Nova Personal Agent.exe')
+  assert.equal(resolveTarget('darwin', 'arm64', '1.1.0').executable, 'Nova Personal Agent.app/Contents/MacOS/Nova Personal Agent')
+  assert.equal(resolveTarget('darwin', 'arm64', '1.2.0').executable, 'NearSide.app/Contents/MacOS/NearSide')
   assert.equal(resolveTarget('win32', 'x64', '0.4.1').executable, 'Nova Personal Agent Desktop.exe')
   assert.equal(resolveTarget('darwin', 'arm64', '0.4.1').executable, 'Nova Personal Agent Desktop.app/Contents/MacOS/Nova Personal Agent Desktop')
   assert.equal(resolveTarget('linux', 'x64', '1.0.0').artifact, 'nova-personal-agent-1.0.0-linux-x64.AppImage')

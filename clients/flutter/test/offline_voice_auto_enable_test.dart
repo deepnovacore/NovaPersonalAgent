@@ -302,8 +302,7 @@ void main() {
       'deleting the on-device model puts the forebrain back to stock',
       () async {
         final voice = VoiceSettings(
-          localInstalled: (id) async =>
-              id != iosSmallLlmId && id != iosMiniCpmLlmId,
+          localInstalled: (id) async => id != iosSmallLlmId,
         );
         await voice.adoptLocalVoice();
         await voice.forgetLocalModels({iosLocalLlmId});
@@ -348,19 +347,19 @@ void main() {
       final voice = await localCalls(iosLocalLlmIds.toSet());
       await chatOn(iosSmallLlmId);
       expect(await callModel(voice), iosSmallLlmId);
-      await chatOn(iosMiniCpmLlmId);
-      expect(await callModel(voice), iosMiniCpmLlmId);
+      await chatOn(iosLocalLlmId);
+      expect(await callModel(voice), iosLocalLlmId);
     });
 
     test('with chat in the cloud, the first installed one answers', () async {
-      final voice = await localCalls({iosMiniCpmLlmId, iosSmallLlmId});
+      final voice = await localCalls({iosSmallLlmId});
       expect(await callModel(voice), iosSmallLlmId);
     });
 
     test('a chat model that is not installed is passed over', () async {
-      final voice = await localCalls({iosMiniCpmLlmId});
+      final voice = await localCalls({iosLocalLlmId});
       await chatOn(iosSmallLlmId);
-      expect(await callModel(voice), iosMiniCpmLlmId);
+      expect(await callModel(voice), iosLocalLlmId);
     });
 
     test('a local record behind a ChatGPT account does not count', () async {
@@ -409,7 +408,7 @@ void main() {
           onAdopted: adopted.add,
         );
         addTearDown(watcher.dispose);
-        manager.finish(iosMiniCpmLlmId);
+        manager.finish(iosSmallLlmId);
         await pumpEventQueue();
         await watcher.settled;
         expect(adopted.single.adopted?.localFastLlm, isTrue);

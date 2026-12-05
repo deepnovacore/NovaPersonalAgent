@@ -1,5 +1,4 @@
 export const NATIVE_VOICE_PROVIDERS = Object.freeze({
-  'minicpm-o': {endpoint:'minicpmRealtimeUrl', secret:'minicpmRealtimeApiKey', model:'minicpm-o', voice:'', defaultUrl:'ws://127.0.0.1:18580/v1/realtime'},
   personaplex: {endpoint:'personaplexRealtimeUrl', secret:'personaplexRealtimeApiKey', model:'personaplex', voice:'NATF2', defaultUrl:'ws://127.0.0.1:18581/v1/realtime'},
 })
 export function validNativeRealtimeUrl(value) {

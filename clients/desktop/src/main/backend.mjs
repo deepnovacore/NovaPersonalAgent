@@ -17,7 +17,6 @@ const NEWLINE = 0x0a
 // `.env` (or parent environment) keeps winning. Names match the Settings
 // aliases accepted by the Node runtime configuration contract exactly.
 export const SECRET_ENV_MAP = Object.freeze({
-  minicpmRealtimeApiKey: 'MINICPM_REALTIME_API_KEY',
   personaplexRealtimeApiKey: 'PERSONAPLEX_REALTIME_API_KEY',
   openaiCompatibleApiKey: 'OPENAI_COMPATIBLE_API_KEY',
   compatibleAsrApiKey: 'COMPATIBLE_ASR_API_KEY',
@@ -749,7 +748,7 @@ export function capabilityEnvironment(settings, decryptedSecrets, parentEnv = {}
     }
   }
   const native = pipelineMode === 'integrated' ? NATIVE_VOICE_PROVIDERS[settings?.integratedProvider] : undefined
-  delete env.MINICPM_REALTIME_API_KEY; delete env.PERSONAPLEX_REALTIME_API_KEY
+  delete env.PERSONAPLEX_REALTIME_API_KEY
   if(native) {
     const key=decryptedSecrets?.[native.secret]
     env.NATIVE_REALTIME_API_KEY=typeof key==='string' && !CONTROL_CHARACTERS.test(key) ? key.trim() : ''

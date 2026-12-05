@@ -141,6 +141,11 @@ void main() {
     await phase(tester, ProfileGenerationPhase.failed);
     expect(line(), '这次没整理完，下次打开接着来');
     expect(find.text('重试'), findsOneWidget);
+    generation.code = 'model_http_429';
+    await phase(tester, ProfileGenerationPhase.failed);
+    expect(line(), contains('额度'));
+    expect(find.text('错误码 model_http_429'), findsOneWidget);
+    generation.code = null;
     await phase(tester, ProfileGenerationPhase.blocked);
     expect(line(), isNull);
   });

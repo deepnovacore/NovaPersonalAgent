@@ -52,7 +52,6 @@ String? _note(LocalModel model, int ramBytes, bool zh) {
   final strength = switch (model.id) {
     iosLocalLlmId => zh ? '回答更好' : 'Better answers',
     iosSmallLlmId => zh ? '小而快' : 'Small and quick',
-    iosMiniCpmLlmId => zh ? '看图更强' : 'Better with photos',
     _ => null,
   };
   final fit = model.iosFit(ramBytes);

@@ -1,11 +1,11 @@
 import {t} from './locale.mjs'
 const LABELS = Object.freeze({
-  get booting() { return t("Nova Personal Agent 正在启动") },
+  get booting() { return t("NearSide 正在启动") },
   get inactive() { return t("语音未启用") },
   get idle() { return t("语音已启用，等待输入") },
   get candidate() { return t("检测到可能的语音") },
   get listening() { return t("正在聆听") },
-  get speaking() { return t("Nova Personal Agent 正在说话") },
+  get speaking() { return t("NearSide 正在说话") },
   get muted() { return t("已闭麦，暂停接收麦克风输入") },
   get 'permission-denied'() { return t("麦克风权限被拒绝") },
   get 'microphone-restricted'() { return t("麦克风被系统策略限制") },
@@ -13,12 +13,12 @@ const LABELS = Object.freeze({
   get 'microphone-busy'() { return t("麦克风正被其他应用占用") },
   get 'microphone-unavailable'() { return t("当前环境的麦克风采集不可用") },
   get 'audio-pipeline-error'() { return t("麦克风音频管线启动失败") },
-  get disconnected() { return t("Nova Personal Agent 已断开") },
-  get reconnecting() { return t("Nova Personal Agent 正在重新连接") },
-  get 'configuration-required'() { return t("Nova Personal Agent 需要补全配置") },
-  get 'authentication-failed'() { return t("Nova Personal Agent 鉴权失败") },
-  get 'backend-unavailable'() { return t("Nova Personal Agent 后台不可用") },
-  get error() { return t("Nova Personal Agent 发生错误") },
+  get disconnected() { return t("NearSide 已断开") },
+  get reconnecting() { return t("NearSide 正在重新连接") },
+  get 'configuration-required'() { return t("NearSide 需要补全配置") },
+  get 'authentication-failed'() { return t("NearSide 鉴权失败") },
+  get 'backend-unavailable'() { return t("NearSide 后台不可用") },
+  get error() { return t("NearSide 发生错误") },
 })
 
 // The compact line is the only status text the transparent orb still shows, so

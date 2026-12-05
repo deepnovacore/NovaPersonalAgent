@@ -1,6 +1,6 @@
-// Android runs offline voice (sherpa-onnx ASR/TTS) and two on-device chat models on llama.cpp
-// (Qwen3.5 0.8B, MiniCPM-V 4.7 1B), each with its own files and memory gate: the catalog, the
-// manager and the runtime must agree on that.
+// Android runs offline voice (sherpa-onnx ASR/TTS) and one on-device chat model on llama.cpp
+// (Qwen3.5 0.8B), each with its own files and memory gate: the catalog, the manager and the
+// runtime must agree on that.
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,15 +27,10 @@ Matcher _code(String code) => throwsA(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Android runs its two chat models and the speech models iOS runs', () {
+  test('Android runs its chat model and the speech models iOS runs', () {
     expect(
       _catalog.models.where((model) => model.runsOnAndroid).map((m) => m.id),
-      [
-        androidLocalLlmId,
-        androidMiniCpmLlmId,
-        iosDefaultAsrId,
-        iosDefaultTtsId,
-      ],
+      [androidLocalLlmId, iosDefaultAsrId, iosDefaultTtsId],
     );
     for (final id in iosLocalLlmIds) {
       expect(_catalog.find(id)!.runsOnAndroid, isFalse, reason: id);
@@ -52,11 +47,6 @@ void main() {
     expect(qwen.iosFiles.map((f) => f.role), ['model']);
     expect(qwen.androidImageMaxTokens, 256);
 
-    final minicpm = _catalog.find(androidMiniCpmLlmId)!;
-    expect(minicpm.androidFiles, minicpm.files);
-    expect(minicpm.androidDownloadBytes, minicpm.downloadBytes);
-    expect(minicpm.androidImageMaxTokens, isNull);
-
     // Speech entries download what iOS downloads.
     final asr = _catalog.find(iosDefaultAsrId)!;
     expect(asr.androidFiles, asr.iosFiles);
@@ -64,15 +54,11 @@ void main() {
 
   test('the Android memory gate reads marketed sizes from total memory', () {
     final qwen = _catalog.find(androidLocalLlmId)!;
-    final minicpm = _catalog.find(androidMiniCpmLlmId)!;
     // What phones report: about 0.5 GiB under the marketed size.
     int reported(int gb) => (gb - 0.6) * (1 << 30) ~/ 1;
     expect(qwen.androidFit(reported(3)), LocalModelFit.unsupported);
     expect(qwen.androidFit(reported(4)), LocalModelFit.supported);
     expect(qwen.androidFit(reported(6)), LocalModelFit.recommended);
-    expect(minicpm.androidFit(reported(4)), LocalModelFit.unsupported);
-    expect(minicpm.androidFit(reported(6)), LocalModelFit.supported);
-    expect(minicpm.androidFit(reported(8)), LocalModelFit.recommended);
     final asr = _catalog.find(iosDefaultAsrId)!;
     for (final gb in [3, 6, 12]) {
       expect(asr.androidFit(gb << 30), asr.iosFit(gb << 30));
@@ -170,7 +156,7 @@ void main() {
 
     test('never offers, downloads or loads a chat model', () async {
       final opened = (await runtime.manager())!;
-      for (final id in [androidLocalLlmId, androidMiniCpmLlmId]) {
+      for (final id in androidLocalLlmIds) {
         expect(await runtime.installed(id), isFalse, reason: id);
         await expectLater(opened.download(id), _code('unsupported_model'));
       }
@@ -240,16 +226,11 @@ void main() {
       root.deleteSync(recursive: true);
     });
 
-    test('lists both chat models and the voice pack', () async {
+    test('lists the chat model and the voice pack', () async {
       final opened = (await runtime.manager())!;
       expect(
         [for (final status in await opened.statuses()) status.id],
-        [
-          androidLocalLlmId,
-          androidMiniCpmLlmId,
-          iosDefaultAsrId,
-          iosDefaultTtsId,
-        ],
+        [androidLocalLlmId, iosDefaultAsrId, iosDefaultTtsId],
       );
       final qwen = await opened.status(androidLocalLlmId);
       expect(
@@ -264,21 +245,11 @@ void main() {
       }
     });
 
-    test(
-      'loads Qwen with its picture cap and MiniCPM-V with the GPU encoder',
-      () async {
-        await runtime.manager();
-        await runtime.ensureLlm(androidLocalLlmId);
-        await runtime.ensureLlm(androidMiniCpmLlmId);
-        expect(llm.loads, [
-          (manager.modelDirectory(androidLocalLlmId), 4096),
-          (manager.modelDirectory(androidMiniCpmLlmId), 4096),
-        ]);
-        expect(llm.loadOptions, [
-          (imageMaxTokens: 256, visionGpu: false),
-          (imageMaxTokens: null, visionGpu: true),
-        ]);
-      },
-    );
+    test('loads Qwen with its picture cap', () async {
+      await runtime.manager();
+      await runtime.ensureLlm(androidLocalLlmId);
+      expect(llm.loads, [(manager.modelDirectory(androidLocalLlmId), 4096)]);
+      expect(llm.loadOptions, [256]);
+    });
   });
 }

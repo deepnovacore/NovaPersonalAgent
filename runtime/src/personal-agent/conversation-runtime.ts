@@ -80,7 +80,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
  host:PersonalAgentHost; memory:()=>PersonalMemoryResource|undefined
 }):ConversationRuntimeFactory {
  const selectedVoice=options.settings.pipeline_mode==='cascaded'?'cascaded':options.settings.integrated_provider
- const voiceCapabilities=realtimeCapabilities[selectedVoice==='minicpm-o'?'sglang-minicpm-o':selectedVoice==='personaplex'?'sglang-personaplex':selectedVoice]
+ const voiceCapabilities=realtimeCapabilities[selectedVoice==='personaplex'?'sglang-personaplex':selectedVoice]
  options.host.setVoiceAnnouncementsEnabled(voiceCapabilities.protocol.conversationItems&&voiceCapabilities.protocol.clientResponses)
  options.host.setNativeFullDuplex(voiceCapabilities.model.nativeFullDuplex)
  // Capability preflight must not make an unconfigured desktop fail to initialize.

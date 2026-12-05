@@ -138,7 +138,7 @@ test('default selection prefers the largest recommended Chinese-first LLM and th
     {llm: 'qwen3.5-4b', asr: 'sensevoice-small-int8', tts: 'kokoro-zh-en-v1.1-int8'})
   assert.equal(defaultLocalSelection(catalog, {platform: 'macos', ramBytes: 8 * GIB, arch: 'arm64'}).llm, 'qwen3.5-2b')
   const failed = catalog.models.filter(model => model.capabilities?.taskExecution === 'unsupported').map(model => model.id)
-  assert.deepEqual(failed.sort(), ['minicpm-v4.7-1b', 'qwen3.5-0.8b'])
+  assert.deepEqual(failed.sort(), ['qwen3.5-0.8b'])
   // The largest tier that fits is skipped once it fails the task evaluation.
   const demoted = {...catalog, models: catalog.models.map(model => model.id === 'qwen3.5-4b' ? {...model, capabilities: {...model.capabilities, taskExecution: 'unsupported'}} : model)}
   const fallback = defaultLocalSelection(demoted, {platform: 'macos', ramBytes: 32 * GIB, arch: 'arm64'}).llm
@@ -687,7 +687,7 @@ test('a later start clears what a crashed app left, and only that', {skip: proce
   const orphan = owned(11, 'a', 101), live = owned(12, 'b', 102), reused = owned(13, 'c', 103), gone = owned(14, 'd', 104), keyOnly = owned(15, 'e', null), keyLive = owned(16, 'f', null)
   const unreadable = owned(17, '1', 107), mentions = owned(18, '2', 108), elsewhere = owned(19, '3', 109)
   writeFileSync(join(directory, 'notes.pid'), '105')
-  const server = (base, dir = directory) => `/Apps/Nova Personal Agent.app/native/llama.cpp/llama-server --model /m.gguf --api-key-file ${dir}/${base}.key --alias a`
+  const server = (base, dir = directory) => `/Apps/NearSide.app/native/llama.cpp/llama-server --model /m.gguf --api-key-file ${dir}/${base}.key --alias a`
   const processes = {101: {parent: 1, command: server(orphan)}, 102: {parent: 12, command: server(live)}, 103: {parent: 1, command: '/usr/bin/vim'}, 105: {parent: 1, command: 'notes.key'},
     108: {parent: 1, command: `/usr/bin/tail -f ${directory}/${mentions}.key`}, 109: {parent: 1, command: server(elsewhere, '/other')}}
   const killed = []

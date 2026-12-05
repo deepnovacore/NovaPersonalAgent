@@ -585,7 +585,7 @@ export function buildQwenRealtimeAssembly(
   validateCodingResource(options)
   const qwen = options.qwenConfig ?? requireQwenRealtime(options.settings)
   const integratedProvider = options.settings.integrated_provider
-  const nativeProvider = integratedProvider === 'minicpm-o' || integratedProvider === 'personaplex'
+  const nativeProvider = integratedProvider === 'personaplex'
   const supportConnection = nativeProvider ? null : resolveProviderModelConnection(options.settings, integratedProvider)
   const configuredMemory = options.createPersonalMemory || options.memoryComposition ? undefined : personalMemoryFactory(options.settings)
   const createPersonalMemory = options.createPersonalMemory ?? configuredMemory?.factory ?? (options.memoryComposition ? factoryForMemoryComposition(options.memoryComposition, options.settings) : undefined)
@@ -659,7 +659,6 @@ export type IntegratedProviderRegistry = Readonly<Partial<Record<
 >>>
 
 export const integratedProviderRegistry: Required<IntegratedProviderRegistry> = Object.freeze({
-  'minicpm-o': input => new SglangNativeDuplexAdapter({model:'minicpm-o', url:input.config.url, apiKey:input.config.apiKey, voice:input.config.voice, ...(input.connector ? {connector:input.connector} : {})}),
   personaplex: input => new SglangNativeDuplexAdapter({model:'personaplex', url:input.config.url, apiKey:input.config.apiKey, voice:input.config.voice, ...(input.connector ? {connector:input.connector} : {})}),
   qwen: input => buildQwenRealtimeAssembly(input),
   stepfun: input => buildIntegratedWireProvider(input, createStepFunWireProfile()),

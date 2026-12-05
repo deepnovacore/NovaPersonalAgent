@@ -2,27 +2,27 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {applySettingsUpdate, normalizeSettings, publicSettings, readSecret} from '../src/main/settings-store.mjs'
 import {backendLaunchSpec} from '../src/main/backend.mjs'
-const fields={minicpmRealtimeUrl:'ws://127.0.0.1:18580/v1/realtime',personaplexRealtimeUrl:'wss://voice.example/v1/realtime'}
+const fields={personaplexRealtimeUrl:'wss://voice.example/v1/realtime'}
 function launch(settings,secrets,parentEnv={}) { return backendLaunchSpec({nodeEntry:'/tmp/runtime.mjs',nodeResourcesPath:'/tmp',workspace:'/tmp',token:'a'.repeat(32),readyEndpoint:'127.0.0.1:12345',parentEnv:{MEMORY_CONNECTION:'disabled',...parentEnv},settings,decryptedSecrets:secrets}).env }
-for(const provider of ['minicpm-o','personaplex'])test(`${provider} settings survive projection and map only the selected endpoint credential`,()=>{
- const prefix=provider==='minicpm-o'?'minicpm':'personaplex'
- const settings=normalizeSettings({pipelineMode:'integrated',integratedProvider:provider,...fields})
- assert.equal(settings.integratedProvider,provider)
- assert.equal(publicSettings(settings)[prefix+'RealtimeUrl'],fields[prefix+'RealtimeUrl'])
- const env=launch(settings,{minicpmRealtimeApiKey:'mini-secret',personaplexRealtimeApiKey:'persona-secret'},{NATIVE_REALTIME_API_KEY:'stale'})
- assert.equal(env.NATIVE_REALTIME_URL,fields[prefix+'RealtimeUrl'])
- assert.equal(env.NATIVE_REALTIME_API_KEY,provider==='minicpm-o'?'mini-secret':'persona-secret')
- assert.equal(env.NATIVE_REALTIME_VOICE,provider==='minicpm-o'?'':'NATF2')
- assert.ok(!Object.values(env).includes(provider==='minicpm-o'?'persona-secret':'mini-secret'))
+test('personaplex settings survive projection and map only the endpoint credential',()=>{
+ const settings=normalizeSettings({pipelineMode:'integrated',integratedProvider:'personaplex',...fields})
+ assert.equal(settings.integratedProvider,'personaplex')
+ assert.equal(publicSettings(settings).personaplexRealtimeUrl,fields.personaplexRealtimeUrl)
+ const env=launch(settings,{personaplexRealtimeApiKey:'persona-secret',stepfunApiKey:'step-secret'},{NATIVE_REALTIME_API_KEY:'stale'})
+ assert.equal(env.NATIVE_REALTIME_URL,fields.personaplexRealtimeUrl)
+ assert.equal(env.NATIVE_REALTIME_API_KEY,'persona-secret')
+ assert.equal(env.NATIVE_REALTIME_VOICE,'NATF2')
  assert.equal(launch(settings,{}, {NATIVE_REALTIME_API_KEY:'stale'}).NATIVE_REALTIME_API_KEY,'')
 })
-test('native endpoint changes clear only the corresponding saved secret and reject unsafe addresses',()=>{
- const initial=applySettingsUpdate(normalizeSettings({...fields}),{secrets:{minicpmRealtimeApiKey:'mini-secret',personaplexRealtimeApiKey:'persona-secret'}})
+test('a stored provider that no longer exists falls back to the default integrated provider',()=>{
+ assert.notEqual(normalizeSettings({pipelineMode:'integrated',integratedProvider:'retired-native'}).integratedProvider,'retired-native')
+})
+test('native endpoint changes clear the saved secret and reject unsafe addresses',()=>{
+ const initial=applySettingsUpdate(normalizeSettings({...fields}),{secrets:{personaplexRealtimeApiKey:'persona-secret'}})
  const changed=applySettingsUpdate(initial,{personaplexRealtimeUrl:'wss://new.example/v1/realtime'})
  assert.equal(readSecret(changed,'personaplexRealtimeApiKey'),'')
- assert.equal(readSecret(changed,'minicpmRealtimeApiKey'),'mini-secret')
- assert.ok(!JSON.stringify(publicSettings(changed)).includes('mini-secret'))
- for(const url of ['ws://remote.example/v1/realtime','wss://user:secret@example.com/v1/realtime','wss://example.com/?token=secret','ws://127.1/v1/realtime'])assert.throws(()=>applySettingsUpdate(initial,{minicpmRealtimeUrl:url}),{code:'invalid_settings_commit'})
+ assert.ok(!JSON.stringify(publicSettings(initial)).includes('persona-secret'))
+ for(const url of ['ws://remote.example/v1/realtime','wss://user:secret@example.com/v1/realtime','wss://example.com/?token=secret','ws://127.1/v1/realtime'])assert.throws(()=>applySettingsUpdate(initial,{personaplexRealtimeUrl:url}),{code:'invalid_settings_commit'})
 })
 test('native capability probe uses the saved provider endpoint and never returns its credential',async()=>{
  const {probeNativeVoice}=await import('../src/main/native-voice-service.mjs')

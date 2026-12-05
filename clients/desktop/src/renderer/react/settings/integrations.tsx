@@ -198,7 +198,7 @@ function ConnectorPanel({ kind, api }: { kind: 'mail' | 'calendar'; api: any }) 
     return <div aria-busy={busy} className="connector-panel" data-panel={kind}>
         <p role="alert" hidden={!error}>{error}</p>
         <Card title={copy.title} description={copy.description}>
-            {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 Nova 后重试。')}</p>}
+            {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 NearSide 后重试。')}</p>}
             {snapshot && !snapshot.available && <p className="personal-hint">{t('Google 连接需要在设置 → API 密钥填写 Composio 密钥。')}</p>}
             {snapshot?.memory_available === false ? <p className="personal-hint">{t('请先在本机配置中启用本地记忆，再连接应用。')}</p> : snapshot && <>
                 {localAvailable && <>
@@ -238,7 +238,7 @@ export function GitHubPanel({ api, view, stage }: any) {
             <p className="personal-hint">{t(gh
                 ? 'gh 的登录令牌通常带写权限；Nova 只调用读接口，令牌只在内存中使用。想进一步收紧权限，请改用细粒度只读令牌。'
                 : '在设置 → API 密钥填写 GitHub 令牌。推荐细粒度令牌，只勾选 Issues 与 Pull requests 的只读权限。')}</p>
-            {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 Nova 后重试。')}</p>}
+            {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 NearSide 后重试。')}</p>}
             {snapshot?.memory_available === false ? <p className="personal-hint">{t('请先在本机配置中启用本地记忆，再连接应用。')}</p> : snapshot && <>
                 {!snapshot.github_available && <p className="personal-hint">{t('还没有读到 GitHub 凭据。完成上面的设置后保存并重启，再回到这里连接。')}</p>}
                 {snapshot.github_available && <Action disabled={busy} action={() => call('github_connect')}>{t('连接 GitHub')}</Action>}

@@ -9,7 +9,7 @@ export const COMPATIBLE_FIELDS = Object.freeze(['openaiCompatibleBaseUrl','opena
 export function validCompatibleUrl(value) { return value ? validSelfHostedUrl(value, 'llm') : null }
 /** Clearing one of these stores an explicit empty value, which also masks an inherited environment value. */
 export function isClearableSecret(key) { return key === 'composioApiKey' || key === 'githubToken' || isEndpointSecret(key) }
-export function isEndpointSecret(key) { return ['minicpmRealtimeApiKey','personaplexRealtimeApiKey'].includes(key) || key.startsWith('selfHosted') || COMPATIBLE_STAGES.some(stage => stage.secret === key) }
+export function isEndpointSecret(key) { return key === 'personaplexRealtimeApiKey' || key.startsWith('selfHosted') || COMPATIBLE_STAGES.some(stage => stage.secret === key) }
 
 // Presets fill documented endpoint parameters; model availability remains account-specific.
 // Sources: https://console.groq.com/docs/speech-to-text,

@@ -35,6 +35,5 @@ export const realtimeCapabilities = Object.freeze({
   openai: agent,
   gemini: {...agent, protocol: {...agent.protocol, mutableSession:false}},
   cascaded: agent,
-  'sglang-minicpm-o': {...native, protocol: {...native.protocol, responseBoundary:'turn'}},
   'sglang-personaplex': native,
 }) satisfies Readonly<Record<string, RealtimeCapabilities>>

@@ -33,7 +33,7 @@ The table below maps each claim to the code that implements it. Paths are under 
 
 | Piece | iOS | Android / shared |
 |---|---|---|
-| On-device LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift`, `MiniCPMV/` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
+| On-device LLM | `packages/nova_local_ai/ios/…/QwenLoader.swift` | `packages/nova_local_ai/android/…/LlmEngine.kt` |
 | Model catalog | `assets/local_models/catalog.json` (13 models, RAM floors per platform) | shared |
 | Offline call | `lib/voice/cascaded/cascaded_voice_provider.dart`, `vad_endpointing.dart` | `packages/nova_local_ai/lib/src/{speech,vad}.dart` |
 | Linux | `ios/Runner/NovaWorkspaceBridge.swift`, `ios/Vendor/OpenMinis/` | `android/…/LinuxWorkspaceHost.kt` (PRoot) |

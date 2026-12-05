@@ -3,15 +3,16 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { assertNoPendingDataRootMigration, dataRootPaths } from './data-root.mjs'
 
-export const PRODUCT_VERSION = '1.1.0'
+export const PRODUCT_VERSION = '1.2.0'
 export const RELEASE_REPOSITORY = 'deepnovacore/NovaPersonalAgent'
 
 export function resolveTarget(platform = process.platform, arch = process.arch, version = PRODUCT_VERSION) {
   // Published releases retain their original asset and executable names.
   const legacy = /^0\.[0-3]\./u.test(version)
   const prefix = legacy ? 'nova-audio-agent' : 'nova-personal-agent'
-  // 0.4 shipped as "Nova Personal Agent Desktop"; 1.0 renamed the bundle to the product name.
-  const desktop = legacy ? 'Nova Audio Agent Desktop' : /^0\./u.test(version) ? 'Nova Personal Agent Desktop' : 'Nova Personal Agent'
+  // 0.4 shipped as "Nova Personal Agent Desktop"; 1.0 renamed the bundle to the product name; 1.2 to NearSide.
+  const desktop = legacy ? 'Nova Audio Agent Desktop' : /^0\./u.test(version) ? 'Nova Personal Agent Desktop'
+    : /^1\.[01]\./u.test(version) ? 'Nova Personal Agent' : 'NearSide'
   const definitions = {
     'linux-x64': {artifact: `${prefix}-${version}-linux-x64.AppImage`, executable: `${prefix}.AppImage`, archive: 'file'},
     'darwin-arm64': {artifact: `${prefix}-${version}-macos-arm64-app.zip`, executable: `${desktop}.app/Contents/MacOS/${desktop}`, archive: 'zip'},
@@ -38,6 +39,7 @@ export function releaseRoot({
   return join(dataRootPaths(home).root, 'cli', 'releases', version, target.id)
 }
 
+// The desktop profile keeps its pre-NearSide directory name (desktop-identity.mjs PROFILE_STORAGE_NAME).
 export const DESKTOP_STORAGE_NAME = 'Nova Personal Agent'
 // Compatibility: the profile written by builds before the identity change; existing installs keep using it in place.
 export const LEGACY_DESKTOP_STORAGE_NAME = 'Nova Audio Agent Ambient Orb'

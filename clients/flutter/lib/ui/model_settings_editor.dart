@@ -570,7 +570,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         leading: NovaIconTile(LucideIcons.cpu),
         title: model.name,
         subtitle: Text(
-          localChatModelSummary(manager, model, language: widget.language),
+          localChatModelSummary(manager, model),
         ),
         trailing: NovaCheck(
           on: active,
