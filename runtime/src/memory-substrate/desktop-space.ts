@@ -132,7 +132,7 @@ export class DesktopSpace {
       return key === undefined ? null : {space: sync.hubSpace, device: sync.device, epoch, key, seed: sync.keys.seed,
         signer: (device: string) => sync.identity.chain.members.get(device)?.signingPublic.x ?? null}
     }
-    const calls = new DeviceCalls(live, newest, (from, method, params) => this.served(from, method, params))
+    const calls = new DeviceCalls(live, newest, (from, method, params) => this.served(from, method, params), Date.now, join(this.directory, 'calls-seen.json'))
     this.live = live
     this.calls = calls
     live.start()

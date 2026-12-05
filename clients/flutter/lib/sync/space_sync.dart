@@ -277,6 +277,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'work-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
+      'calls-seen.json',
     ]) {
       final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
@@ -697,7 +698,12 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         }
       },
     );
-    calls = DeviceCalls(live, _newestKeys, _served);
+    calls = DeviceCalls(
+      live,
+      _newestKeys,
+      _served,
+      seenFile: File('${directory.path}/calls-seen.json'),
+    );
     _live = live;
     _calls = calls;
     if (_foreground && !removed) _live!.start();

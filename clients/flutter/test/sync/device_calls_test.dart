@@ -70,17 +70,13 @@ class _Net {
   final calls = <String, DeviceCalls>{};
   var now = DateTime.fromMillisecondsSinceEpoch(1000000);
 
-  /// Started a moment before the calls it serves (12 §7.1: older calls are
-  /// answered `stale`).
   DeviceCalls add(String device, CallHandler handler) {
-    now = now.subtract(const Duration(milliseconds: 1));
     final calls = DeviceCalls(
       _Hub(device, this),
       () => _keysOf(device),
       handler,
       now: () => now,
     );
-    now = now.add(const Duration(milliseconds: 1));
     return this.calls[device] = calls;
   }
 }
@@ -339,47 +335,50 @@ void main() {
     }
   });
 
-  test('a call from before this start is answered stale and not run', () async {
+  test('a call seen before a restart is not run again when redelivered', () async {
     final net = _Net();
     var runs = 0;
-    Map<String, dynamic> call(int at, String id) => {
-      'id': id,
-      'body': _frameBody('a', 'b', id, {
-        'v': 1,
-        'kind': 'call',
-        'method': 'count',
-        'params': null,
-        'at': at,
-      }),
-    };
-    // Written and run just before the callee restarted; the hub delivers it
-    // again to the new instance.
-    const old = 'cKKKKKKKKKKKKKKKKKKKKKK', fresh = 'cLLLLLLLLLLLLLLLLLLLLLL';
-    final before = call(net.now.millisecondsSinceEpoch - 1000, old);
-    final b = DeviceCalls(
+    final dir = Directory.systemTemp.createTempSync('nova-calls-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final seen = File('${dir.path}/calls-seen.json');
+    String call(int at, String id) => _frameBody('a', 'b', id, {
+      'v': 1,
+      'kind': 'call',
+      'method': 'count',
+      'params': null,
+      'at': at,
+    });
+    DeviceCalls start() => DeviceCalls(
       _Hub('b', net),
       () => _keysOf('b'),
       (_, _, _) async => ++runs,
       now: () => net.now,
+      seenFile: seen,
     );
-    b.receive((from: 'a', epoch: 3, id: old, body: before['body'] as String));
-    await Future<void>.delayed(Duration.zero);
-    expect(runs, 0);
-    final sent = net.sent.single;
-    final text = openRecord(
-      _key,
-      callAd('sp1', 'b', 'a', 3, '$old-r'),
-      sent.body,
+    // The caller's clock runs 4 minutes ahead: its stamp is later than the
+    // callee's restart.
+    const old = 'cKKKKKKKKKKKKKKKKKKKKKK', fresh = 'cLLLLLLLLLLLLLLLLLLLLLL';
+    final frame = call(
+      net.now.add(const Duration(minutes: 4)).millisecondsSinceEpoch,
+      old,
     );
-    final reply =
-        jsonDecode((jsonDecode(text!) as Map<String, dynamic>)['m'] as String)
-            as Map<String, dynamic>;
-    expect([reply['ok'], reply['error']], [false, 'stale']);
-    net.now = net.now.add(const Duration(milliseconds: 1));
-    final after = call(net.now.millisecondsSinceEpoch, fresh);
-    b.receive((from: 'a', epoch: 3, id: fresh, body: after['body'] as String));
+    start().receive((from: 'a', epoch: 3, id: old, body: frame));
     await Future<void>.delayed(Duration.zero);
-    expect(runs, 1);
+    net.now = net.now.add(const Duration(minutes: 1));
+    final restarted = start();
+    restarted.receive((from: 'a', epoch: 3, id: old, body: frame));
+    // A new call from a caller whose clock runs behind runs right away.
+    restarted.receive((
+      from: 'a',
+      epoch: 3,
+      id: fresh,
+      body: call(
+        net.now.subtract(const Duration(minutes: 4)).millisecondsSinceEpoch,
+        fresh,
+      ),
+    ));
+    await Future<void>.delayed(Duration.zero);
+    expect(runs, 2);
   });
 
   test('shared acceptance vectors decide alike on this side', () {
@@ -392,7 +391,7 @@ void main() {
             as Map<String, dynamic>;
     for (final c in (vectors['cases'] as List).cast<Map<String, dynamic>>()) {
       expect(
-        callAcceptance(c['started'] as int, c['now'] as int, c['at'] as num),
+        callAcceptance(c['now'] as int, c['at'] as num),
         c['outcome'],
         reason: c['name'] as String,
       );

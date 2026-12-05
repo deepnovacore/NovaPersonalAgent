@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'live_channel.dart';
@@ -72,28 +73,70 @@ class _Pending {
   final Timer timer;
 }
 
-/// 12 §7.1: what the callee does with a call stamped [at] (milliseconds),
-/// read at [now] (its own clock) by a [DeviceCalls] started at [started].
-/// Outside the skew it is dropped unanswered; from before this start it is
-/// answered `stale` and not run, since the calls seen before a restart are
-/// forgotten and the hub could deliver one again.
-String callAcceptance(int started, int now, num at) {
-  if (!at.isFinite || (now - at).abs() > _skew.inMilliseconds) return 'drop';
-  return at > started ? 'run' : 'stale';
-}
+/// 12 §7.1: whether the callee runs a call stamped [at] (the caller's clock,
+/// milliseconds), read at [now] (its own): outside the skew it is dropped
+/// unanswered. A replay inside the skew is caught by the seen ids, which
+/// outlive a restart; comparing the stamp with this device's start instead
+/// would mix two clocks.
+String callAcceptance(int now, num at) =>
+    at.isFinite && (now - at).abs() <= _skew.inMilliseconds ? 'run' : 'drop';
 
 class DeviceCalls {
+  /// [seenFile] keeps the seen ids across restarts (written before a call
+  /// runs), so a frame the hub delivers again after a restart is not run
+  /// twice. Without it they live in memory only (tests).
   DeviceCalls(
     this._transport,
     this._keys,
     this._handler, {
     DateTime Function()? now,
+    File? seenFile,
   }) : _now = now ?? DateTime.now,
-       _started = (now ?? DateTime.now)().millisecondsSinceEpoch;
+       _seenFile = seenFile {
+    final file = seenFile;
+    if (file == null) return;
+    try {
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is List) {
+        for (final entry in saved.skip(
+          saved.length > _seenLimit ? saved.length - _seenLimit : 0,
+        )) {
+          if (entry is List && entry.length == 2 && entry[0] is String) {
+            final until = entry[1];
+            if (until is int) {
+              _seen[entry[0] as String] = DateTime.fromMillisecondsSinceEpoch(
+                until,
+              );
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // None yet, or unreadable: nothing remembered.
+    }
+  }
 
-  /// When this instance started: a call stamped at or before it may have run
-  /// in an earlier one, so it is `stale`.
-  final int _started;
+  final File? _seenFile;
+
+  /// False when the seen ids could not be written: the call must not run.
+  bool _remember() {
+    final file = _seenFile;
+    if (file == null) return true;
+    try {
+      final partial = File('${file.path}.partial');
+      partial.writeAsStringSync(
+        jsonEncode([
+          for (final MapEntry(:key, :value) in _seen.entries)
+            [key, value.millisecondsSinceEpoch],
+        ]),
+        flush: true,
+      );
+      partial.renameSync(file.path);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   final CallTransport _transport;
   final CallKeys? Function() _keys;
@@ -218,8 +261,7 @@ class DeviceCalls {
       return;
     }
     final now = _now();
-    final acceptance = callAcceptance(_started, now.millisecondsSinceEpoch, at);
-    if (acceptance == 'drop') return;
+    if (callAcceptance(now.millisecondsSinceEpoch, at) == 'drop') return;
     while (_seen.isNotEmpty && !_seen.values.first.isAfter(now)) {
       _seen.remove(_seen.keys.first);
     }
@@ -249,10 +291,9 @@ class DeviceCalls {
     if (_seen.length >= _seenLimit) return;
     // Remembered before refusing, so a `busy` call can never run later.
     _seen[seenKey] = now.add(_seenFor);
-    if (acceptance == 'stale') {
-      send(reply({'ok': false, 'error': 'stale'}));
-      return;
-    }
+    // Written before it runs: otherwise a restart forgets it and a
+    // redelivered frame runs it again.
+    if (!_remember()) return;
     if (_serving >= _servingLimit) {
       send(reply({'ok': false, 'error': 'busy'}));
       return;
