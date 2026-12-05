@@ -14,10 +14,13 @@ class FailingDisplayStore extends InMemorySharedPreferencesStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'message display defaults to full process and restores the saved choice',
+    'message display defaults to replies only and restores the saved choice',
     () async {
       SharedPreferences.setMockInitialValues({});
       final storage = await SharedPreferences.getInstance();
+      expect(Preferences(storage).showProcess, isFalse);
+      await Preferences(storage).saveShowProcess(true);
+      await storage.reload();
       expect(Preferences(storage).showProcess, isTrue);
       await Preferences(storage).saveShowProcess(false);
       await storage.reload();

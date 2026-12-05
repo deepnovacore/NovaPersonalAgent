@@ -124,7 +124,8 @@ void main() {
       );
       final header = find.byKey(const ValueKey('timeline-today-header'));
       expect(header, findsOneWidget);
-      expect(find.text('今天'), findsOneWidget);
+      // The page header and today's day heading.
+      expect(find.text('今天'), findsNWidgets(2));
       expect(find.text('10月19日 · 星期一'), findsOneWidget);
       expect(find.byKey(const ValueKey('timeline-today-date')), findsOneWidget);
       expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
@@ -153,9 +154,14 @@ void main() {
       final marker = find.byKey(
         const ValueKey('brief-timeline-marker-2026-10-19T00:00:00.000'),
       );
-      final line = find.byKey(const ValueKey('brief-timeline-line'));
       expect(firstDate, findsOneWidget);
-      expect(find.text('今天 · 2026年10月19日'), findsOneWidget);
+      expect(find.text('今天'), findsNWidgets(2));
+      expect(
+        find.byKey(
+          const ValueKey('brief-timeline-detail-2026-10-19T00:00:00.000'),
+        ),
+        findsNothing,
+      );
       expect(find.text('2020年1月1日'), findsNothing);
       final cards = find.byType(TimelineCardFace);
       expect(cards, findsNWidgets(3));
@@ -170,13 +176,12 @@ void main() {
         tester.getTopLeft(marker).dx,
         lessThan(tester.getTopLeft(firstDate).dx),
       );
+      // No rail: the cards run edge to edge, under their day's heading.
+      expect(find.byKey(const ValueKey('brief-timeline-line')), findsNothing);
       expect(
-        tester.getTopLeft(marker).dx,
-        lessThan(tester.getTopLeft(cards.first).dx),
+        tester.getTopLeft(cards.first).dx,
+        lessThan(tester.getTopLeft(marker).dx),
       );
-      expect(tester.getSize(line).width, 1);
-      expect(tester.getSize(line).height, greaterThan(150));
-      // The cards must keep the marker/line gutter on 320px.
       expect(tester.getSize(cards.first).width, lessThanOrEqualTo(width));
       expect(tester.takeException(), isNull);
       if (previewPath != null && previewPath.isNotEmpty) {
@@ -342,10 +347,10 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Today'), findsOneWidget);
+    // The page header and today's day heading.
+    expect(find.text('Today'), findsNWidgets(2));
     expect(find.text('Oct 19 · Monday'), findsOneWidget);
     expect(find.text('Past due · Jan 1'), findsOneWidget);
-    expect(find.text('Today · 2026-10-19'), findsOneWidget);
     expect(find.text('2026年10月19日'), findsNothing);
     // The card carries the note summary, so the sheet makes it a second copy.
     expect(find.text('Recorded context'), findsOneWidget);
@@ -356,7 +361,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(prompt, 'Let’s discuss this plan: Plan');
     expect(find.text('Recorded context'), findsOneWidget);
-    expect(find.byKey(const ValueKey('brief-timeline-line')), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => '${w.key}'.contains('brief-timeline-date-'),
+      ),
+      findsWidgets,
+    );
   });
 
   testWidgets(
@@ -421,7 +431,7 @@ void main() {
       }
       expect(
         find.byKey(
-          const ValueKey('brief-timeline-marker-2019-01-01T00:00:00.000'),
+          const ValueKey('brief-timeline-date-2019-01-01T00:00:00.000'),
         ),
         findsOneWidget,
       );

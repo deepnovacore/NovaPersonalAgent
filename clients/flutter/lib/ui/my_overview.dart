@@ -285,7 +285,8 @@ class MyOverview extends StatelessWidget {
         key: const ValueKey('my-overview-profile'),
         onTap: () => onOpen(5),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+          // Same frame as the diary card below it.
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -300,26 +301,33 @@ class MyOverview extends StatelessWidget {
                       style: NovaText.heading,
                     ),
                   ),
+                  // A small key, so the title row keeps the heading's height.
                   if (onEditName != null)
-                    IconButton(
-                      key: const ValueKey('my-overview-name'),
-                      tooltip: t('改称呼', 'Change your name'),
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        LucideIcons.pencil,
-                        size: 16,
-                        color: Nova.secondary,
+                    Tooltip(
+                      message: t('改称呼', 'Change your name'),
+                      child: InkResponse(
+                        key: const ValueKey('my-overview-name'),
+                        onTap: onEditName,
+                        radius: 18,
+                        child: SizedBox.square(
+                          dimension: 24,
+                          child: Icon(
+                            LucideIcons.pencil,
+                            size: 15,
+                            color: Nova.secondary,
+                          ),
+                        ),
                       ),
-                      onPressed: onEditName,
                     ),
+                  const SizedBox(width: 2),
                   Icon(
                     LucideIcons.chevronRight,
-                    size: 18,
+                    size: 15,
                     color: Nova.tertiary,
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               profile ??
                   FittedBox(
                     fit: BoxFit.scaleDown,

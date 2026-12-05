@@ -204,7 +204,7 @@ void main() {
     expect(
       find.byKey(
         ValueKey(
-          'brief-timeline-marker-${DateTime(2026, 10, 15).toIso8601String()}',
+          'brief-timeline-date-${DateTime(2026, 10, 15).toIso8601String()}',
         ),
       ),
       findsOneWidget,

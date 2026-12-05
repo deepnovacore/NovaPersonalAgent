@@ -149,7 +149,7 @@ void main() {
   testWidgets(
     'failed settings save keeps full display and shows a safe error',
     (tester) async {
-      final prefs = await _openApp(tester);
+      final prefs = await _openApp(tester, saved: true);
       expect(_showProcess(tester), isTrue);
       final previous = SharedPreferencesStorePlatform.instance;
       SharedPreferencesStorePlatform.instance = FailingDisplayStore();

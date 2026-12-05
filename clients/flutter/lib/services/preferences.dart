@@ -33,7 +33,7 @@ final class Preferences {
     await storage.setString('call_answering', json);
   }
 
-  bool get showProcess => storage.getBool('show_process') ?? true;
+  bool get showProcess => storage.getBool('show_process') ?? false;
   Future<void> saveShowProcess(bool value) async {
     try {
       if (!await storage.setBool('show_process', value)) {

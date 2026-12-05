@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../ui/theme.dart';
-import '../ui/voice_waves_icon.dart';
 import 'phone_dictation.dart';
 
 enum DictationHint { none, hold, tooShort }
@@ -148,8 +147,10 @@ class DictationToggle extends StatelessWidget {
                 onChoose?.call(true);
               },
         icon: icon == null
-            ? VoiceWavesIcon(
+            ? Icon(
+                LucideIcons.audioLines,
                 key: const ValueKey('composer.voiceWaves'),
+                size: 22,
                 color: Nova.secondary,
               )
             : Icon(icon, size: 22, color: Nova.secondary),
