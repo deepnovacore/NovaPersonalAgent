@@ -1833,11 +1833,29 @@ class ToolRunner {
         // Progress is display only.
       }
     }
+    // 15 §Q16: a delegated run asks the Space before any write. Every branch
+    // below that runs a tool without the journaled approval further down
+    // must pass this first (a forgotten memory is a write too).
+    Future<bool> delegatedWriteAllowed() async {
+      if (!registry.delegatedRun || tool.risk == 'read') return true;
+      final offer = gate.offer(tool.name, args);
+      bool accepted;
+      try {
+        accepted = await approve(offer);
+      } catch (_) {
+        accepted = false;
+      }
+      return accepted && gate.consume(offer, tool.name, args);
+    }
+
     if (tool.name.startsWith('memory.') ||
         tool.name == 'profile.read' ||
         tool.name == 'photos.summary' ||
         (_appleTool(tool.name) && tool.risk == 'read')) {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
+      if (!await delegatedWriteAllowed()) {
+        return {'untrusted': true, 'status': 'denied'};
+      }
       // The ledger owns persistence; a second durable journal would retain
       // forgotten quotes and could replay stale recall results. Profile reads
       // likewise must not outlive a later consent or source change. Apple
@@ -1890,18 +1908,8 @@ class ToolRunner {
         (isExternalToolName(tool.name) && tool.risk == 'read') ||
         tool.name == 'web.search') {
       if (isCancelled()) return {'untrusted': true, 'status': 'cancelled'};
-      // A delegated run asks the Space before any write, these included.
-      if (registry.delegatedRun && tool.risk != 'read') {
-        final offer = gate.offer(tool.name, args);
-        bool accepted;
-        try {
-          accepted = await approve(offer);
-        } catch (_) {
-          accepted = false;
-        }
-        if (!accepted || !gate.consume(offer, tool.name, args)) {
-          return {'untrusted': true, 'status': 'denied'};
-        }
+      if (!await delegatedWriteAllowed()) {
+        return {'untrusted': true, 'status': 'denied'};
       }
       // Not journaled: page text, typed input and search queries must not
       // outlive the conversation, the answer differs between identical

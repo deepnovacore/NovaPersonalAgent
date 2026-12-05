@@ -49,7 +49,7 @@ const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
  return (detail?`${what}：${detail.replace(/\s+/gu,' ')}`:what).slice(0,200)
 }
 /** Q16 critical operations: deleting, force-pushing, privileged commands; never approved by the executing device itself. */
-const spaceCritical=(name:string,command?:string)=>name==='shell_execute'&&!!command&&/(^|[\s;&|(/\\])(rm|unlink|rmdir|rd|del|erase|sudo|shred|mkfs|dd|format|remove-item|ri|clear-content)\s|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b/iu.test(command)
+const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&!!command&&/(^|[\s;&|(/\\])(rm|unlink|rmdir|rd|del|erase|sudo|shred|mkfs|dd|format|remove-item|ri|clear-content)\s|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b/iu.test(command)
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench
@@ -142,7 +142,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
    call.approval_id=randomUUID();call.state='awaiting_approval';state.status='awaiting_approval';await save()
    try{
     if(signal.aborted)return false
-    const answer=remote({summary:spaceAskSummary(shown.name),detail},spaceCritical(shown.name,command))
+    const answer=remote({summary:spaceAskSummary(shown.name),detail},spaceCritical(shown.name,command,args))
     return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
    }finally{delete call.approval_id}
   }
@@ -390,6 +390,11 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          call.result={published:true,id:plan.id,version:plan.version,title:plan.title};call.state='completed';call.finished_at=new Date().toISOString()
         }
         await save()
+       }else if(spaceApproval()&&!toolBridge.readonlyNames.includes(call.name)&&!await ask(call,signal)){
+        // Q16: a delegated run asks the Space before any write, not only local and computer ones.
+        if(signal.aborted){call.result={status:'denied',message:'This call was not executed. Wait for new user instructions.'};state.reason='stopped'}
+        else{call.result=recordDenial(call,[],false);state.status='running'}
+        call.state='completed';await save()
        }else{
         call.state='running';call.started_at=new Date().toISOString();await save()
         try{call.result=await toolBridge.invoke(state.last_user,call,signal)}catch(error){call.result={status:signal.aborted?'outcome_unknown':'failed',code:error instanceof Error?error.message:'tool_failed'}}
