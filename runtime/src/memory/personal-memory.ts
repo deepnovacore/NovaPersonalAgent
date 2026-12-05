@@ -114,6 +114,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly supportsResponseStyle?: boolean
   /** In-memory ledger mutation fence; compare only within this resource instance. */
   readonly recallAuthorityRevision?: () => number
+  /** The Space actions of the local ledger (devices page, hub binding); present whenever that ledger runs, memory models or not. */
+  readonly space?: (input: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>
   /** Only the Nova ledger supplies memory to proactive/product surfaces. */
   readonly productSurfaces?: true
   readonly beginExplicitTurn?: (turn:ExplicitMemoryTurn)=>Promise<ExplicitMemoryTurn>

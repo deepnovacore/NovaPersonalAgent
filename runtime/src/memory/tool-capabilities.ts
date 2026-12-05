@@ -20,13 +20,17 @@ export function deriveMemoryToolCapabilities(resource: PersonalMemoryResource | 
     lookup: !!resource?.lookupExplicit && !!resource.get, remember: !!resource?.beginExplicitTurn && !!resource.writeExplicit, engine}
 }
 
-interface MemoryPlanInput {memoryComposition?: MemoryComposition; settings: Settings; createPersonalMemory?: unknown; knowledge: boolean; spaceConfig?: HostSpaceConfig}
+interface MemoryPlanInput {memoryComposition?: MemoryComposition; settings: Settings; createPersonalMemory?: unknown; knowledge: boolean; spaceConfig?: HostSpaceConfig; spaceLedger?: boolean}
 
 /** The same branch predicate owns both static tool planning and resource composition. */
-export function useLocalLedger(input: Pick<MemoryPlanInput, 'createPersonalMemory' | 'knowledge' | 'spaceConfig' | 'memoryComposition'>): boolean {
+export function useLocalLedger(input: Pick<MemoryPlanInput, 'createPersonalMemory' | 'knowledge' | 'spaceConfig' | 'memoryComposition' | 'spaceLedger'>): boolean {
   return (input.spaceConfig !== undefined && input.spaceConfig.data_mode !== 'existing')
     || input.memoryComposition?.kind === 'ledger'
     || (input.knowledge && input.createPersonalMemory === undefined && (!input.memoryComposition || input.memoryComposition.kind === 'disabled'))
+    // Local memory off (no embedding or extraction model): a host whose ledger carries the Space still runs it, because
+    // Space sync and the devices page ride on it. It learns nothing and serves no recall. Only the production host
+    // says so; other compositions (tests among them) never open a ledger they did not ask for.
+    || (input.spaceLedger === true && input.createPersonalMemory === undefined && input.memoryComposition?.kind === 'disabled')
 }
 
 export function planMemoryToolCapabilities(input: MemoryPlanInput): MemoryToolCapabilities {
@@ -34,7 +38,7 @@ export function planMemoryToolCapabilities(input: MemoryPlanInput): MemoryToolCa
     const isolated = input.spaceConfig !== undefined && input.spaceConfig.data_mode !== 'existing'
     const composition=input.memoryComposition
     const local=composition?.kind==='ledger'
-    return isolated || local ? {...FULL_MEMORY_TOOLS,engine:local?composition.engine:'ledger'} : {...NO_MEMORY_TOOLS, recall: true, evidence: true, engine: 'knowledge'}
+    return isolated || local ? {...FULL_MEMORY_TOOLS,engine:local?composition.engine:'ledger'} : input.knowledge ? {...NO_MEMORY_TOOLS, recall: true, evidence: true, engine: 'knowledge'} : {...NO_MEMORY_TOOLS, recall: true}
   }
   if (input.memoryComposition?.kind === 'remote') return {...NO_MEMORY_TOOLS, recall: true, engine: 'remote'}
   if (input.memoryComposition?.kind === 'standalone-mem0') return {...NO_MEMORY_TOOLS, recall: true, evidence: true, engine: 'mem0'}

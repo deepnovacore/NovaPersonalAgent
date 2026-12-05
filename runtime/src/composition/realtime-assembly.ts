@@ -221,6 +221,8 @@ export interface RealtimeAssemblyOptions {
   readonly spaceHostEnvironment?:NodeJS.ProcessEnv
   /** The personal memory's Space directory (`<ledger>.space`); without it the desktop runs no Space logs, schedules or tasks. */
   readonly spaceDirectory?: string
+  /** The host's ledger carries its Space: it runs even when local memory is off for want of memory models. */
+  readonly spaceLedger?: boolean
   /** S7: whether this device may start background work now; read again on every check. */
   readonly backgroundAllowed?: (work: BackgroundWork) => boolean
   /** Environment the voice-message TTS reads in integrated mode, operator and Space-owner credentials included; defaults to the process environment. */
@@ -547,10 +549,12 @@ export class RealtimeAssembly {
    */
   async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
     const memory = this.#personalMemory
-    if (!(memory instanceof SubstrateMemoryResource)) return {error: 'memory_unavailable'}
+    if (memory?.space === undefined) return {error: 'memory_unavailable'}
     const result = await memory.space(input)
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
+    // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
+    if (input.action === 'status' && result.error === undefined && !(memory instanceof SubstrateMemoryResource)) return {...result, memoryLearning: false}
     return result
   }
 
@@ -1691,11 +1695,11 @@ export function filterDisabledCoding<T extends AssemblyOptions & Pick<RealtimeAs
 export const createLocalMemoryGateway=(options:OpenAIGatewayOptions)=>new OpenAIModelGateway({...options,...(options.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?{thinkingControl:'qwen' as const}:{})})
 
 /** Resolve the same Space override before tool compilation and resource composition. */
-export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition'>) {
+export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition' | 'spaceLedger'>) {
   const spaceConfigPath = options.spaceHostConfigPath ?? process.env.NOVA_SPACE_HOST_CONFIG
   const spaceConfig = spaceConfigPath ? readHostSpaceConfig(memoryPath(spaceConfigPath)) : undefined
   return planMemoryToolCapabilities({settings: options.settings, knowledge: options.knowledge !== undefined,
-    createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {})})
+    createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {}), ...(options.spaceLedger ? {spaceLedger: true} : {})})
 }
 
 /** Shared production wiring; provider policy remains at each pipeline boundary. */
@@ -1720,7 +1724,7 @@ export function composeRealtime(
   const extraction=local?.extraction??(()=>{const connection=resolveMemoryExtractionConnection(options.settings);return {baseUrl:connection.baseUrl,apiKey:connection.apiKey}})()
   const memoryGateway=local?(extraction.apiKey.trim()?createLocalMemoryGateway({...(options.onUsage?{onUsage:options.onUsage}:{}),...extraction,clock:new RealClock()}):unconfiguredModelGateway):core.gateway
   const isolatedSpace=spaceConfig!==undefined&&spaceConfig.data_mode!=='existing'
-  const localLedger = useLocalLedger({knowledge: core.knowledge !== undefined, createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {})})
+  const localLedger = useLocalLedger({knowledge: core.knowledge !== undefined, createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {}), ...(options.spaceLedger ? {spaceLedger: true} : {})})
   const createPersonalMemory = localLedger ? () => {
     const memory = new SubstrateMemoryResource({
       ...(composition?.kind==='ledger'?{engine:{recall:composition.engine,styles:composition.extractors.includes('voicemem'),consumer:options.memoryConsumerFingerprint??configuredMemoryConsumer(options.settings,options.memoryReadMode??'voice')??'',config:{path:composition.local.path+'.engines',embedding:composition.local.embedding,extraction:composition.local.extraction,extractionModel:composition.local.extractionModel}}}:{}),
@@ -1738,11 +1742,16 @@ export function composeRealtime(
     if(local||isolatedSpace){
       return memory
     }
-    // Knowledge-only mode owns A originals, without enabling personal capture or B projections.
+    // Without memory models the ledger runs only for the Space (sync, devices page); knowledge-only mode also owns A
+    // originals. Neither enables personal capture or B projections.
     let opened=false
-    return {open:async()=>{await memory.open();opened=true},close:async()=>{opened=false;await memory.close()},
+    const ledgerOnly={open:async()=>{await memory.open();opened=true},close:async()=>{opened=false;await memory.close()},
       recall:(_query,queryOptions)=>opened?Promise.resolve({source:'personal',state:'empty',scope:queryOptions?.scope??'any',hits:[],degraded:false}):Promise.reject(Error('memory_unavailable')),
       requiresConversationConsumer:true,canReadConversationEvidence:(id,consumer)=>memory.canReadConversationEvidence(id,consumer),recallAuthorityRevision:()=>memory.recallAuthorityRevision(),
+      space:input=>memory.space(input),
+    } satisfies PersonalMemoryResource
+    if(!core.knowledge)return ledgerOnly
+    return {...ledgerOnly,
       processingStamp:ids=>memory.processingStamp(ids),canProcessEvidence:(...args)=>memory.canProcessEvidence(...args),processingGrant:(...args)=>memory.processingGrant(...args),setProcessingConsent:(...args)=>memory.setProcessingConsent(...args),feishuProcessingConsent:(...args)=>memory.feishuProcessingConsent(...args),recordEvidence:input=>memory.recordEvidence(input),recordEvidenceBatch:inputs=>memory.recordEvidenceBatch(inputs),readEvidence:id=>memory.readEvidence(id),forgetSource:id=>memory.forgetSource(id),...(memory.forgetSources?{forgetSources:(refs:readonly string[])=>memory.forgetSources(refs)}:{}),
     } satisfies PersonalMemoryResource
   } : options.createPersonalMemory ?? (composition ? factoryForMemoryComposition(composition, options.settings) : undefined)

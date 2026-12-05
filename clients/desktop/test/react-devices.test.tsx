@@ -325,3 +325,21 @@ test('an experience persona has no devices to manage',async()=>{
  await new Promise(resolve=>setTimeout(resolve,20))
  assert.equal(s.calls.length,0,'asks the worker nothing')
 })
+
+test('a running Nova whose ledger is unavailable says so instead of asking to start Nova',async()=>{
+ const v=mount(space({status:{error:'memory_unavailable'}}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（memory_unavailable），暂时不能同步和管理设备。')))
+ assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
+ cleanup()
+ const down=mount({action:async()=>{throw Error('backend down')}})
+ await waitFor(()=>ok(down.getByText('诺诺启动后才能管理设备。')))
+})
+
+test('a synced computer without memory models says memories sync but are not learned here',async()=>{
+ const v=mount(space({status:synced({memoryLearning:false})}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑没配记忆模型：记忆照常同步，但不会在这里整理新记忆。')))
+ cleanup()
+ const learning=mount(space({status:synced()}).api)
+ await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
+ assert.equal(learning.queryByText(/没配记忆模型/),null)
+})

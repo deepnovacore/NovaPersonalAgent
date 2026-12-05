@@ -3720,6 +3720,49 @@ test('composeRealtime hands the Space directory and the S7 background decision t
     assert.equal(host.options.backgroundAllowed?.('all'),true,'the decision is read again each time')
   } finally {await realtime.stop();await knowledge.close();await rm(directory,{recursive:true,force:true})}
 })
+test('a composition that does not carry a Space opens no ledger when memory is off', async () => {
+  // Only the production host opts in; anything else (tests on the default path among them) must not open one.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-no-space-ledger-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:false}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',workspace_graph_path:join(directory,'memory.sqlite')})
+  const {resolveMemoryComposition}=await import('../src/config/config.js')
+  const core=buildAssembly({settings,capabilities,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryComposition:resolveMemoryComposition(settings),memoryReadMode:'text',idFactory:()=> 'no-space-ledger-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    assert.equal(realtime.personalMemory,undefined)
+    assert.equal(realtime.personalAgent.peerTools,undefined)
+    await assert.rejects(stat(join(directory,'memory.sqlite')),{code:'ENOENT'})
+  } finally {await realtime.stop();await rm(directory,{recursive:true,force:true})}
+})
+test('a desktop without memory models still runs its Space logs and ledger', async () => {
+  // F3: no embedding or extraction model left local memory 'disabled', and composeRealtime then built neither the
+  // Space logs nor the ledger client, so a joined desktop silently stopped syncing.
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'nova-space-no-models-'))
+  const capabilities=parseCapabilityRegistry({version:1,modules:{search:{enabled:false},coding:{enabled:false},knowledge:{enabled:false}}},{})
+  const settings=settingsSchema.parse({executors:[],pipeline_mode:'cascaded',cascade_llm_provider:'deepseek',deepseek_api_key:'test-key',workspace_graph_path:join(directory,'memory.sqlite')})
+  const {resolveMemoryComposition}=await import('../src/config/config.js')
+  const memoryComposition=resolveMemoryComposition(settings)
+  assert.equal(memoryComposition.kind,'disabled','no embedding model: local memory is off')
+  const core=buildAssembly({settings,capabilities,frameSource:new RecordingFrameSource(),gateway:new NeverCalledGateway()})
+  const realtime=composeRealtime(core,new AbortAwareProvider(),{settings,memoryComposition,spaceLedger:true,memoryReadMode:'text',idFactory:()=> 'space-no-models-id'},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:2})
+  try {
+    await realtime.start()
+    const host=realtime.personalAgent
+    assert.ok(host.peerTools,'SpaceLogs started')
+    assert.ok(host.spaceSchedules,'SpaceSchedules is installed')
+    assert.equal(typeof host.options.backgroundAllowed,'function')
+    const status=await realtime.space({action:'status'})
+    assert.equal(status.error,undefined,'the devices page can manage the Space')
+    assert.equal(status.mode,'local')
+    assert.equal(status.memoryLearning,false,'the devices page can say this computer learns no memories')
+    // The ledger the Space syncs is open (its file is written when the store opens with the Space directory).
+    await stat(join(directory,'memory.sqlite.space','ledger.json'))
+    const memory=realtime.personalMemory
+    assert.ok(memory)
+    assert.equal(memory.remember,undefined,'no capture without a memory model')
+  } finally {await realtime.stop();await rm(directory,{recursive:true,force:true})}
+})
 for(const [recipient,scenario] of [['provider-a','immediate'],['provider-b','immediate'],['provider-a','valid'],['provider-a','revoked'],['provider-a','receiver'],['provider-a','reconnect'],['provider-a','shutdown']] as const)test(`primary nonpooled personal delivery authorizes actual receiving provider (${recipient}, ${scenario})`,async t=>{
  const directory=await realpath(await mkdtemp(join(tmpdir(),'nova-primary-recipient-'))),core=realCore(),provider=new RecordingProgressProvider()
  const memory={open:()=>Promise.resolve(),close:()=>Promise.resolve(),canReadConversationEvidence:(_ref:string,consumer:string)=>Promise.resolve(consumer==='provider-a')} as unknown as PersonalMemoryResource
