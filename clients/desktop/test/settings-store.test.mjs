@@ -254,7 +254,6 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
     wakeWordEnabled: false,
     autoHideSeconds: 60,
     pipelineMode: 'cascaded',
-    integratedProvider: 'not-qwen',
     integratedModel: '  qwen-realtime-custom  ',
     integratedVoice: '  longxiaochun  ',
     cascadedEndpointingProvider: 'manual',
@@ -1428,4 +1427,22 @@ test('companion form is renderer-owned, defaults to pet and only accepts orb or 
   assert.equal(publicSettings({companionForm: 'pet'}).companionForm, 'pet')
   assert.equal(orbSettings({companionForm: 'pet'}).companionForm, 'pet')
   assert.equal('companionForm' in backendSettings({companionForm: 'orb'}), false)
+})
+
+test('a removed voice provider takes its saved model and voice with it', () => {
+  const settings = normalizeSettings({
+    pipelineMode: 'integrated',
+    integratedProvider: 'minicpm-o',
+    integratedModel: 'minicpm-o',
+    integratedVoice: 'custom',
+  })
+  assert.equal(settings.integratedProvider, DEFAULT_SETTINGS.integratedProvider)
+  assert.equal(settings.integratedModel, DEFAULT_SETTINGS.integratedModel)
+  assert.equal(settings.integratedVoice, DEFAULT_SETTINGS.integratedVoice)
+})
+
+test('a kept provider keeps its saved model and voice', () => {
+  const settings = normalizeSettings({ integratedProvider: 'qwen', integratedModel: 'qwen-custom', integratedVoice: 'Cherry' })
+  assert.equal(settings.integratedModel, 'qwen-custom')
+  assert.equal(settings.integratedVoice, 'Cherry')
 })
