@@ -52,7 +52,7 @@ export async function main(argv, {
   }
   if (command === 'doctor') {
     const report = await doctor({online})
-    stdout.write(`Nova Personal Agent ${PRODUCT_VERSION}\n`)
+    stdout.write(`NearSide ${PRODUCT_VERSION}\n`)
     stdout.write(`Platform: ${report.platform} (${report.supported ? 'supported' : 'unsupported'})\n`)
     if (report.supported) {
       stdout.write(`Desktop cache: ${report.desktopReady ? 'ready' : 'missing'}\n`)
