@@ -80,6 +80,28 @@ ToolRegistry _registry({
 );
 
 void main() {
+  test('a desktop that learns no memories is read as not extracting', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    final desktop = _member(hub, keys, 'd', null);
+    desktop.model.self = const DeviceInfo(
+      name: 'd device',
+      model: 'x',
+      extraction: false,
+    );
+    final phone = _member(hub, keys, 'p', null);
+    await desktop.round();
+    await phone.round();
+    expect(phone.model.extractionOff, {'d'});
+    expect(
+      DeviceInfo.fromJson({'name': 'x', 'model': 'y', 'extraction': true}),
+      isNull,
+    );
+    expect(
+      DeviceInfo.fromJson({'name': 'x', 'model': 'y'})!.toJson(),
+      {'name': 'x', 'model': 'y'},
+    );
+  });
+
   test(
     'each device publishes its own tools; another cannot write them',
     () async {

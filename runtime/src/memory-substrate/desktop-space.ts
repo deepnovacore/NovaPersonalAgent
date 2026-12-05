@@ -11,6 +11,7 @@ import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
+import {extractionOff} from '../personal-agent/settings-sync.js'
 
 // 13-desktop-spec §6: the desktop's Space, owned by the memory worker next to the database (the single writer of the
 // ledger file). Network calls run here too; while a sync round is out, local revisions wait in the mirror (13 §3.1).
@@ -76,7 +77,7 @@ export class DesktopSpace {
 
   open(db: LedgerDatabase): void {
     this.sync = SpaceSync.load(LOCAL_SPACE, this.context)
-    if (this.sync !== null) this.sync.ownerPreference = this.ownerPreference()
+    if (this.sync !== null) {this.sync.ownerPreference = this.ownerPreference();this.sync.extractionOff = this.extractionOff()}
     this.ledger.syncSetup = this.sync
     this.ledger.open()
     // A binding next to a local (version 2) ledger: the app stopped between binding and `startSync`. The creator adopts
@@ -201,6 +202,7 @@ export class DesktopSpace {
     if (sync === null) return {health: 'local', syncError: null}
     // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
     sync.ownerPreference = this.ownerPreference()
+    sync.extractionOff = this.extractionOff()
     await sync.syncLedger(this.ledger)
     if (sync.removed) {
       this.ledger.stopSync()
@@ -233,7 +235,8 @@ export class DesktopSpace {
   /** `syncError` is the last round's failure, not this answer's: action failures alone come back as `{error}`. */
   status(): JsonRecord {
     const sync = this.sync
-    if (sync === null) return {mode: 'local', available: this.ledger.available, joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
+    // Why the ledger is not available (ledger_damaged, sync_setup_missing...): the devices page names it.
+    if (sync === null) return {mode: 'local', available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}), joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
     return {
       mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, syncError: sync.lastError, live: this.live?.connected === true,
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
@@ -370,8 +373,18 @@ export class DesktopSpace {
     }
   }
 
+  /** Who learns no memories, from the settings log the desktop's SpaceLogs keeps here (personal-agent/space-logs.ts). */
+  private extractionOff(): Set<string> {
+    try {
+      return extractionOff((JSON.parse(readFileSync(join(this.directory, 'settings-sync.json'), 'utf8')) as {model?: unknown}).model)
+    } catch {
+      return new Set()
+    }
+  }
+
   private bind(sync: SpaceSync, join: boolean): void {
     sync.ownerPreference = this.ownerPreference()
+    sync.extractionOff = this.extractionOff()
     this.sync = sync
     this.ledger.startSync(sync, join)
     this.schedule()

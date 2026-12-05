@@ -20,9 +20,10 @@ export const takeoverAfter = (work: BackgroundWork): number => work === 'extract
 export const OFFLINE_GRACE = EXTRACTION_TAKEOVER
 
 /** The owner of `work` among `members`, from when each was last seen by the hub; null when nobody qualifies. */
-export function backgroundOwner(input: {members: Iterable<string>, seen: ReadonlyMap<string, SeenDevice>, preference: string, now: number, work: BackgroundWork}): string | null {
+export function backgroundOwner(input: {members: Iterable<string>, seen: ReadonlyMap<string, SeenDevice>, preference: string, now: number, work: BackgroundWork, extractionOff?: ReadonlySet<string>}): string | null {
   const limit = takeoverAfter(input.work)
-  const list = [...input.members]
+  // A device without memory models cannot extract: it never owns extraction, even when chosen (`device.<id>` says so).
+  const list = [...input.members].filter(d => input.work !== 'extraction' || !input.extractionOff?.has(d))
   const fresh = (d: string): boolean => {
     const s = input.seen.get(d)
     return s !== undefined && input.now - s.at <= limit

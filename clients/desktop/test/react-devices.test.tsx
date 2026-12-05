@@ -335,11 +335,18 @@ test('a running Nova whose ledger is unavailable says so instead of asking to st
  await waitFor(()=>ok(down.getByText('诺诺启动后才能管理设备。')))
 })
 
-test('a synced computer without memory models says memories sync but are not learned here',async()=>{
+test('a damaged local ledger is named, not offered as a fresh computer to add devices to',async()=>{
+ // The real answer of a desktop whose ledger.json could not be read: no error, but not available.
+ const v=mount(space({status:{mode:'local',available:false,unavailable:'ledger_damaged',joining:false}}).api)
+ await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步和管理设备。')))
+ assert.equal(v.queryByRole('button',{name:'添加设备'}),null)
+})
+
+test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
  const v=mount(space({status:synced({memoryLearning:false})}).api)
- await waitFor(()=>ok(v.getByText('这台电脑没配记忆模型：记忆照常同步，但不会在这里整理新记忆。')))
+ await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
  cleanup()
  const learning=mount(space({status:synced()}).api)
  await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
- assert.equal(learning.queryByText(/没配记忆模型/),null)
+ assert.equal(learning.queryByText(/没有启用本地记忆学习/),null)
 })

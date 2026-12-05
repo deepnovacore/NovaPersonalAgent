@@ -1,4 +1,4 @@
-import {SpaceLogs} from '../personal-agent/space-logs.js'
+import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
@@ -717,7 +717,9 @@ export class RealtimeAssembly {
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
         const credentials = desktopCredentials()
-        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, ...(credentials ? {credentials} : {})})
+        // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
+        const learns = this.#personalMemory instanceof SubstrateMemoryResource
+        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
         // 15 §P3: the other devices' published tools for the conversation loop.
         this.personalAgent.peerTools = {
@@ -1746,7 +1748,9 @@ export function composeRealtime(
     // Without memory models the ledger runs only for the Space (sync, devices page); knowledge-only mode also owns A
     // originals. Neither enables personal capture or B projections.
     let opened=false
-    const ledgerOnly={open:async()=>{await memory.open();opened=true},close:async()=>{opened=false;await memory.close()},
+    // The host opens with deferBackground and starts background work once it is up: keep both, or a ledger with much
+    // synced data would refresh it inside the open deadline.
+    const ledgerOnly={open:async(openOptions)=>{await memory.open(openOptions);opened=true},startBackgroundWork:()=>memory.startBackgroundWork(),close:async()=>{opened=false;await memory.close()},
       recall:(_query,queryOptions)=>opened?Promise.resolve({source:'personal',state:'empty',scope:queryOptions?.scope??'any',hits:[],degraded:false}):Promise.reject(Error('memory_unavailable')),
       requiresConversationConsumer:true,canReadConversationEvidence:(id,consumer)=>memory.canReadConversationEvidence(id,consumer),recallAuthorityRevision:()=>memory.recallAuthorityRevision(),
       space:input=>memory.space(input),

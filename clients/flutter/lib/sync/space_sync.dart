@@ -537,6 +537,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// settings log (S6).
   String ownerPreference = 'auto';
 
+  /// Members whose `device.<id>` says they learn no memories: never the
+  /// extraction owner.
+  Set<String> extractionOff = const {};
+
   /// Members' own names for themselves, from the settings log (14 §3.1).
   Map<String, String> deviceNames = const {};
 
@@ -666,6 +670,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         preference: ownerPreference,
         now: now,
         work: work,
+        extractionOff: extractionOff,
       );
     }
     _decidedAt = Stopwatch()..start();
