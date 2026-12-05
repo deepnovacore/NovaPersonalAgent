@@ -156,39 +156,3 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     ),
   );
 }
-
-/// The user's bubble: rounded, with its tail at the bottom right.
-const novaUserBubbleRadius = BorderRadius.only(
-  topLeft: Radius.circular(NovaRadius.bubble),
-  topRight: Radius.circular(NovaRadius.bubble),
-  bottomLeft: Radius.circular(NovaRadius.bubble),
-  bottomRight: Radius.circular(6),
-);
-
-/// The tint of the user's glass bubble: a breath of the accent.
-Color get novaUserGlass => Nova.accent.withValues(alpha: Nova.dark ? .22 : .14);
-
-/// A message bubble. On iOS 26 it is real Liquid Glass with the bubble's
-/// tail corner, [tint] colouring it (the user's own words); elsewhere the
-/// flat [color] bubble.
-class NovaBubble extends StatelessWidget {
-  const NovaBubble({
-    super.key,
-    required this.color,
-    required this.borderRadius,
-    required this.child,
-    this.tint,
-  });
-  final Color color;
-  final BorderRadius borderRadius;
-  final Color? tint;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => NovaGlass(
-    fallback: BoxDecoration(color: color, borderRadius: borderRadius),
-    corners: borderRadius,
-    tint: tint,
-    child: child,
-  );
-}

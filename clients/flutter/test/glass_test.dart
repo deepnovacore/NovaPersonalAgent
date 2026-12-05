@@ -146,48 +146,21 @@ void main() {
     expect(opened, 1);
   });
 
-  testWidgets('bubbles are real glass with their tail corner on iOS 26', (
-    tester,
-  ) async {
+  testWidgets('per-corner radii reach the native glass', (tester) async {
     debugNovaGlass = true;
     await tester.pumpWidget(
       page(
-        NovaBubble(
-          color: Nova.wash,
-          tint: novaUserGlass,
-          borderRadius: novaUserBubbleRadius,
-          child: const Text('hello'),
+        const NovaGlass(
+          fallback: BoxDecoration(),
+          corners: BorderRadius.only(
+            topLeft: Radius.circular(24),
+            topRight: Radius.circular(24),
+          ),
+          child: Text('hello'),
         ),
       ),
     );
-    expect(find.byType(NovaGlassSurface), findsOneWidget);
-    expect(created.single['corners'], [
-      NovaRadius.bubble,
-      NovaRadius.bubble,
-      NovaRadius.bubble,
-      6.0,
-    ]);
-    expect(created.single['tint'], novaUserGlass.toARGB32());
+    expect(created.single['corners'], [24.0, 24.0, 0.0, 0.0]);
     expect(find.text('hello'), findsOneWidget);
-  });
-
-  testWidgets('elsewhere a bubble is the flat fill', (tester) async {
-    debugNovaGlass = false;
-    await tester.pumpWidget(
-      page(
-        NovaBubble(
-          color: Nova.wash,
-          borderRadius: novaUserBubbleRadius,
-          child: const Text('hello'),
-        ),
-      ),
-    );
-    expect(find.byType(NovaGlassSurface), findsNothing);
-    final box = tester.widget<DecoratedBox>(
-      find
-          .ancestor(of: find.text('hello'), matching: find.byType(DecoratedBox))
-          .first,
-    );
-    expect((box.decoration as BoxDecoration).color, Nova.wash);
   });
 }

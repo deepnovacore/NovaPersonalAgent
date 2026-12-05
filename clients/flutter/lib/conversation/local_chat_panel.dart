@@ -2695,20 +2695,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         ),
     ];
     if (user) {
-      final bubble = ConstrainedBox(
+      final bubble = Container(
         constraints: const BoxConstraints(maxWidth: 300),
-        child: NovaGlass(
-          fallback: novaUserBubble(context),
-          corners: novaUserBubbleRadius,
-          tint: novaUserGlass,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [?words, ...extras],
-            ),
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: novaUserBubble(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [?words, ...extras],
         ),
       );
       final tag = message['tag'];
