@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'local_task_request.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 import '../agent/local_agent.dart';
@@ -175,6 +176,11 @@ class _LocalTasksPageState extends State<LocalTasksPage>
       }
     }
   }
+
+  bool get _canDelegate =>
+      capabilities['model_configured'] == true &&
+      (capabilities['accessibility'] == true ||
+          capabilities['platform'] == 'ios');
 
   Future<void> _newTask() async {
     try {
@@ -371,15 +377,17 @@ class _LocalTasksPageState extends State<LocalTasksPage>
         const SizedBox(height: 80),
       ],
     ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed:
-          capabilities['model_configured'] == true &&
-              (capabilities['accessibility'] == true ||
-                  capabilities['platform'] == 'ios')
-          ? _newTask
-          : null,
-      label: Text(t('委托任务', 'New task')),
-      icon: const Icon(LucideIcons.plus),
+    floatingActionButton: NovaGlass(
+      fallback: const BoxDecoration(),
+      tint: _canDelegate ? Nova.accent : Nova.accent.withValues(alpha: .25),
+      child: FloatingActionButton.extended(
+        onPressed: _canDelegate ? _newTask : null,
+        // On glass the tint is the glass's own colour.
+        backgroundColor: novaGlassAvailable ? Colors.transparent : null,
+        shape: novaGlassAvailable ? const StadiumBorder() : null,
+        label: Text(t('委托任务', 'New task')),
+        icon: const Icon(LucideIcons.plus),
+      ),
     ),
   );
 }

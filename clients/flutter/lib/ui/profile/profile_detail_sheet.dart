@@ -23,8 +23,8 @@ Future<ProfileDetailAction?> showProfileDetail(
   List<ProfileSourceRow>? sources,
   bool canEdit = false,
   bool canForget = false,
-}) => showModalBottomSheet<ProfileDetailAction>(
-  context: context,
+}) => showNovaSheet<ProfileDetailAction>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   backgroundColor: Nova.sheet,

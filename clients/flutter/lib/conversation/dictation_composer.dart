@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../ui/glass.dart';
 import '../ui/theme.dart';
 import 'phone_dictation.dart';
 
@@ -214,6 +215,17 @@ class DictationPad extends StatefulWidget {
   final VoidCallback onBegin;
 
   static const height = 48.0;
+
+  /// The composer's glass colour while the pad is live: voice while it
+  /// records, red once releasing would discard; none otherwise. On glass the
+  /// pill itself takes the colour, so the pad draws no panel of its own.
+  static Color? glassTint(PhoneDictation dictation, DictationMode mode) {
+    if (!novaGlassAvailable) return null;
+    final live = dictation.recording || (mode.holding && dictation.starting);
+    if (!live) return null;
+    return mode.armed ? Nova.red : Nova.voice;
+  }
+
   static const _cancelDistance = 48.0;
   static const _shortest = Duration(milliseconds: 500);
 
@@ -369,7 +381,9 @@ class _DictationPadState extends State<DictationPad> {
           alignment: Alignment.center,
           padding: EdgeInsets.symmetric(horizontal: live ? 14 : 6),
           decoration: BoxDecoration(
-            color: live
+            color: live && novaGlassAvailable
+                ? Colors.transparent
+                : live
                 ? (mode.armed ? Nova.red : Nova.voice)
                 : dictation.transcribing
                 ? Nova.page.withValues(alpha: 0)

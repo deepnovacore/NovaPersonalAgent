@@ -14,6 +14,7 @@ import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
 import 'nova_notice.dart';
@@ -29,8 +30,8 @@ Future<void> showTaskSheet(
   Map<String, dynamic> task, {
   VoidCallback? onOpenConversation,
   String language = 'en',
-}) => showModalBottomSheet<void>(
-  context: context,
+}) => showNovaSheet<void>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   builder: (sheetContext) => TaskDetails(
@@ -238,8 +239,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Future<void> _editTodo(Map<String, dynamic> row) async {
-    final changes = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
+    final changes = await showNovaSheet<Map<String, dynamic>>(
+      context,
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
@@ -564,6 +565,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   /// step under it, each one tickable; the goal's own actions sit below.
   Future<void> _goalDetail(String id) => showNovaSheet<void>(
     context,
+    useSafeArea: false,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheet) => ListenableBuilder(
@@ -1510,8 +1512,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   /// Interest words, edited in a sheet so the page stays about reading.
-  Future<void> _editInterests() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _editInterests() => showNovaSheet<void>(
+    context,
+    useSafeArea: false,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (context) => Padding(
@@ -1550,8 +1553,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   /// Where the news comes from and how each source is doing, plus the
   /// interest words: everything that is set once and rarely looked at.
-  Future<void> _newsMenu() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _newsMenu() => showNovaSheet<void>(
+    context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) => ListenableBuilder(
@@ -1720,8 +1723,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Future<void> _openArticle(Map<String, dynamic> article) =>
-      showModalBottomSheet<void>(
-        context: context,
+      showNovaSheet<void>(
+        context,
         isScrollControlled: true,
         useSafeArea: true,
         builder: (context) => DraggableScrollableSheet(
@@ -1847,16 +1850,23 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         MediaQuery.viewPaddingOf(context).bottom,
                   ),
                 ),
-                child: FloatingActionButton(
-                  // The Goals tab stays mounted beside other tabs' buttons.
-                  heroTag: null,
-                  tooltip: t('New $_kind'),
-                  onPressed: store.available ? _create : null,
-                  backgroundColor: store.available
-                      ? Nova.accent
-                      : Nova.accent.withValues(alpha: .25),
-                  child: const Icon(LucideIcons.plus, size: 26),
-                ),
+                child: novaGlassAvailable
+                    ? GlassFab(
+                        tooltip: t('New $_kind'),
+                        onPressed: store.available ? _create : null,
+                        icon: LucideIcons.plus,
+                      )
+                    : FloatingActionButton(
+                        // The Goals tab stays mounted beside other tabs'
+                        // buttons.
+                        heroTag: null,
+                        tooltip: t('New $_kind'),
+                        onPressed: store.available ? _create : null,
+                        backgroundColor: store.available
+                            ? Nova.accent
+                            : Nova.accent.withValues(alpha: .25),
+                        child: const Icon(LucideIcons.plus, size: 26),
+                      ),
               )
             : null,
         body: NotificationListener<ScrollNotification>(

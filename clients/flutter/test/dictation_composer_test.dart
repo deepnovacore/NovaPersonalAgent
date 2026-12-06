@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/conversation/dictation_composer.dart';
 import 'package:nova_mobile/conversation/phone_dictation.dart';
+import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/audio_owner.dart';
 import 'package:nova_mobile/voice/cascaded/ports.dart';
@@ -341,6 +342,43 @@ void main() {
     expect(audio.stopCount, 1);
     expect(mode.pad, isTrue);
     expect(mode.armed, isFalse);
+  });
+
+  testWidgets('on glass the composer itself takes the recording colour', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    addTearDown(() => debugNovaGlass = null);
+    await open(tester);
+    expect(DictationPad.glassTint(dictation, mode), isNull);
+    final gesture = await hold(tester);
+    expect(DictationPad.glassTint(dictation, mode), Nova.voice);
+    // The pad draws no panel of its own over the tinted glass.
+    final box = tester.widget<AnimatedContainer>(
+      find.descendant(of: pad, matching: find.byType(AnimatedContainer)),
+    );
+    expect((box.decoration! as BoxDecoration).color, Colors.transparent);
+    await gesture.moveBy(const Offset(0, -120));
+    await tester.pump();
+    expect(DictationPad.glassTint(dictation, mode), Nova.red);
+    await gesture.up();
+    await settle(tester);
+    expect(DictationPad.glassTint(dictation, mode), isNull);
+  });
+
+  testWidgets('off glass the pad keeps its own colour', (tester) async {
+    debugNovaGlass = false;
+    addTearDown(() => debugNovaGlass = null);
+    await open(tester);
+    final gesture = await hold(tester);
+    expect(DictationPad.glassTint(dictation, mode), isNull);
+    final box = tester.widget<AnimatedContainer>(
+      find.descendant(of: pad, matching: find.byType(AnimatedContainer)),
+    );
+    expect((box.decoration! as BoxDecoration).color, Nova.voice);
+    await gesture.up();
+    await settle(tester);
+    await dictation.cancel();
   });
 
   testWidgets('sliding back down before release still transcribes', (

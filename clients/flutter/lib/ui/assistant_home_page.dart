@@ -7,7 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../memory/local_memory_store.dart';
 import '../memory/memory_page.dart';
 import 'components.dart';
-import 'home_header.dart' show assistantAvatarHeroTag;
+import 'home_header.dart' show HeaderKey, assistantAvatarHeroTag;
+import 'glass.dart';
 import 'motion.dart';
 import 'nova_notice.dart';
 import 'profile/pending_forget.dart';
@@ -202,18 +203,44 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 4, top: 2),
-                child: IconButton(
-                  key: const ValueKey('assistant-home.back'),
-                  tooltip: t('返回', 'Back'),
-                  icon: Icon(LucideIcons.chevronLeft, color: Nova.text),
-                  onPressed: () => Navigator.maybePop(context),
+            if (novaGlassAvailable)
+              // iOS 26: the bar every pushed page has, back and the one
+              // action as glass keys; the pencil leaves the portrait for it.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Row(
+                  children: [
+                    HeaderKey(
+                      key: const ValueKey('assistant-home.back'),
+                      icon: LucideIcons.chevronLeft,
+                      tooltip: t('返回', 'Back'),
+                      mirror: Directionality.of(context) == TextDirection.rtl,
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                    const Spacer(),
+                    if (widget.onEditPersona case final edit?)
+                      HeaderKey(
+                        key: const ValueKey('assistant-home.edit'),
+                        icon: LucideIcons.pencil,
+                        tooltip: t('编辑人设', 'Edit persona'),
+                        onPressed: edit,
+                      ),
+                  ],
+                ),
+              )
+            else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 4, top: 2),
+                  child: IconButton(
+                    key: const ValueKey('assistant-home.back'),
+                    tooltip: t('返回', 'Back'),
+                    icon: Icon(LucideIcons.chevronLeft, color: Nova.text),
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
                 ),
               ),
-            ),
             Center(child: _portrait()),
             const SizedBox(height: 8),
             Padding(
@@ -303,7 +330,7 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
             child: widget.avatar,
           ),
         ),
-        if (widget.onEditPersona case final edit?)
+        if (!novaGlassAvailable && widget.onEditPersona != null)
           PositionedDirectional(
             end: 0,
             bottom: 0,
@@ -312,7 +339,7 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
               excludeFromSemantics: true,
               child: NovaPressable(
                 key: const ValueKey('assistant-home.edit'),
-                onTap: edit,
+                onTap: widget.onEditPersona!,
                 semanticLabel: t('编辑人设', 'Edit persona'),
                 child: SizedBox.square(
                   dimension: 44,
@@ -352,9 +379,14 @@ class NovaPillSegments extends StatefulWidget {
     required this.onChanged,
     this.keyPrefix,
     this.names,
+    this.glass = false,
   });
   final int index;
   final List<String> labels;
+
+  /// Floating over scrolling content (a header's segments): the track is
+  /// Liquid Glass on iOS 26. In content it stays an opaque track.
+  final bool glass;
 
   /// Each segment gets the key `[keyPrefix].[names[i]]` (or its index).
   final String? keyPrefix;
@@ -432,66 +464,70 @@ class _NovaPillSegmentsState extends State<NovaPillSegments>
           child: SizedBox(
             height: 44,
             child: Center(
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
+              child: NovaGlass(
+                fallback: BoxDecoration(
                   color: Nova.cell,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Stack(
-                  children: [
-                    AnimatedBuilder(
-                      animation: _thumb,
-                      builder: (context, _) => PositionedDirectional(
-                        start: _thumb.value * width,
-                        top: 0,
-                        bottom: 0,
-                        width: width,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Nova.page,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: Nova.separator,
-                              width: .5,
+                radius: 10,
+                enabled: widget.glass,
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.all(2),
+                  child: Stack(
+                    children: [
+                      AnimatedBuilder(
+                        animation: _thumb,
+                        builder: (context, _) => PositionedDirectional(
+                          start: _thumb.value * width,
+                          top: 0,
+                          bottom: 0,
+                          width: width,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Nova.page,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: Nova.separator,
+                                width: .5,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    Row(
-                      children: [
-                        for (final (i, label) in widget.labels.indexed)
-                          Expanded(
-                            key: widget.keyPrefix == null
-                                ? null
-                                : ValueKey(
-                                    '${widget.keyPrefix}.${widget.names?[i] ?? i}',
-                                  ),
-                            child: Semantics(
-                              button: true,
-                              selected: i == widget.index,
-                              onTap: () => widget.onChanged(i),
-                              child: Center(
-                                child: Text(
-                                  label,
-                                  style: TextStyle(
-                                    color: i == widget.index
-                                        ? Nova.text
-                                        : Nova.secondary,
-                                    fontSize: 14,
-                                    fontWeight: i == widget.index
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
+                      Row(
+                        children: [
+                          for (final (i, label) in widget.labels.indexed)
+                            Expanded(
+                              key: widget.keyPrefix == null
+                                  ? null
+                                  : ValueKey(
+                                      '${widget.keyPrefix}.${widget.names?[i] ?? i}',
+                                    ),
+                              child: Semantics(
+                                button: true,
+                                selected: i == widget.index,
+                                onTap: () => widget.onChanged(i),
+                                child: Center(
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      color: i == widget.index
+                                          ? Nova.text
+                                          : Nova.secondary,
+                                      fontSize: 14,
+                                      fontWeight: i == widget.index
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

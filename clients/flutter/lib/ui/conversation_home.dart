@@ -30,6 +30,7 @@ Widget homeSegments({
     child: NovaPillSegments(
       index: segment.index,
       keyPrefix: 'tasks',
+      glass: true,
       names: [for (final value in HomeSegment.values) value.name],
       labels: [t('全部', 'All'), t('定时', 'Scheduled')],
       onChanged: (i) {
