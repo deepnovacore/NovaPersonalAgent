@@ -284,9 +284,11 @@ class WorksKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) => HeaderKey(
     key: const ValueKey('tasks.works'),
-    glyph: CustomPaint(
-      size: const Size.square(22),
-      painter: _WorksGlyph(onPressed == null ? Nova.tertiary : Nova.text),
+    glyph: Center(
+      child: CustomPaint(
+        size: const Size.square(22),
+        painter: _WorksGlyph(onPressed == null ? Nova.tertiary : Nova.text),
+      ),
     ),
     tooltip: language == 'zh' ? '作品' : 'Works',
     onPressed: onPressed,

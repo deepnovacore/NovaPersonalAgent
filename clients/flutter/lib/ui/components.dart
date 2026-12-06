@@ -1193,10 +1193,16 @@ class ComposerSendKey extends StatelessWidget {
       reverseDuration: NovaMotion.exit(NovaMotion.base),
       switchInCurve: NovaSpringCurve(NovaMotion.glass),
       switchOutCurve: NovaMotion.leave,
+      // On its way out the key is gone: no taps, focus or announcements.
       layoutBuilder: (current, previous) => Stack(
         alignment: Alignment.centerRight,
         clipBehavior: Clip.none,
-        children: [...previous, ?current],
+        // The same wrapper in and out, keyed like the key it holds, so
+        // leaving never remounts it (nor its native glass).
+        children: [
+          for (final old in previous) _leaving(old, true),
+          if (current != null) _leaving(current, false),
+        ],
       ),
       transitionBuilder: (child, animation) => FadeTransition(
         // The spring overshoots one; the fade only needs its first part.
@@ -1221,6 +1227,15 @@ class ComposerSendKey extends StatelessWidget {
     );
   }
 }
+
+Widget _leaving(Widget child, bool gone) => IgnorePointer(
+  key: child.key,
+  ignoring: gone,
+  child: ExcludeFocus(
+    excluding: gone,
+    child: ExcludeSemantics(excluding: gone, child: child),
+  ),
+);
 
 /// The send key's own material: on iOS 26 a drop of Nova-blue glass under a
 /// clear [IconButton]; elsewhere the button keeps its solid fill.

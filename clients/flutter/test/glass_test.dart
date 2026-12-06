@@ -8,6 +8,7 @@ import 'package:nova_mobile/ui/assistant_home_page.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_header.dart';
+import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
@@ -543,5 +544,75 @@ void main() {
     expect(tester.getSize(find.byType(GlassFab).first), const Size(56, 56));
     await tester.tap(find.byTooltip('New goal'));
     expect(made, 1);
+  });
+
+  testWidgets('in RTL the droplet goes under the mirrored slot', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            bottomNavigationBar: BottomAppBarTabs(
+              tab: HomeTab.timeline,
+              language: 'en',
+              onTap: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final bar = created.singleWhere((p) => p['count'] == 5);
+    expect(bar['selected'], HomeTab.values.length - 1);
+  });
+
+  testWidgets('a glass sheet grabber dismisses for VoiceOver', (tester) async {
+    debugNovaGlass = true;
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      page(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showNovaSheet<void>(
+              context,
+              showDragHandle: true,
+              builder: (_) => const SizedBox(height: 120),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaGlassSheet), findsOneWidget);
+    final label = MaterialLocalizations.of(
+      tester.element(find.byType(NovaGlassSheet)),
+    ).modalBarrierDismissLabel;
+    tester.semantics.tap(find.semantics.byLabel(label));
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaGlassSheet), findsNothing);
+    handle.dispose();
+  });
+
+  testWidgets('the works glyph keeps its 22 pt size', (tester) async {
+    for (final glass in [true, false]) {
+      debugNovaGlass = glass;
+      await tester.pumpWidget(page(WorksKey(onPressed: () {})));
+      expect(
+        tester.getSize(
+          find
+              .descendant(
+                of: find.byType(WorksKey),
+                matching: find.byType(CustomPaint),
+              )
+              .last,
+        ),
+        const Size(22, 22),
+      );
+    }
   });
 }

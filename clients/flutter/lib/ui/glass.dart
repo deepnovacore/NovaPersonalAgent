@@ -247,14 +247,18 @@ class NovaGlassSheet extends StatefulWidget {
 }
 
 class _NovaGlassSheetState extends State<NovaGlassSheet> {
-  final _frame = GlobalKey();
+  final _content = GlobalKey();
   bool _tall = false;
 
+  /// Measures the content, not the frame (whose inset changes with
+  /// [_tall]), and only flips past a band so a sheet resting near the line,
+  /// or a drag across it, settles instead of toggling back and forth.
   void _measure() {
     if (!mounted) return;
-    final height = _frame.currentContext?.size?.height;
+    final height = _content.currentContext?.size?.height;
     if (height == null) return;
-    final tall = height > MediaQuery.sizeOf(context).height * .6;
+    final screen = MediaQuery.sizeOf(context).height;
+    final tall = _tall ? height > screen * .55 : height > screen * .6;
     if (tall != _tall) setState(() => _tall = tall);
   }
 
@@ -275,18 +279,26 @@ class _NovaGlassSheetState extends State<NovaGlassSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.grabber)
-          Center(
-            child: Container(
-              width: 36,
-              height: 5,
-              margin: const EdgeInsets.only(top: 6, bottom: 6),
-              decoration: BoxDecoration(
-                color: Nova.tertiary.withValues(alpha: .45),
-                borderRadius: BorderRadius.circular(3),
+          // Flutter's own handle is a dismiss action for VoiceOver; this one
+          // keeps that.
+          Semantics(
+            button: true,
+            label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+            onTap: () => Navigator.maybePop(context),
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 5,
+                margin: const EdgeInsets.only(top: 6, bottom: 6),
+                decoration: BoxDecoration(
+                  color: Nova.tertiary.withValues(alpha: .45),
+                  borderRadius: BorderRadius.circular(3),
+                ),
               ),
             ),
           ),
         Flexible(
+          key: _content,
           // The frame already lifts the sheet clear of the bottom edge.
           child: MediaQuery(
             data: media.copyWith(
@@ -309,7 +321,6 @@ class _NovaGlassSheetState extends State<NovaGlassSheet> {
       },
       child: SizeChangedLayoutNotifier(
         child: AnimatedPadding(
-          key: _frame,
           duration: duration,
           curve: curve,
           padding: EdgeInsets.fromLTRB(inset, 0, inset, inset),

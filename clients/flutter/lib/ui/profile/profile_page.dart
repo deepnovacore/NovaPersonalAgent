@@ -589,6 +589,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _showForgotten() => showNovaSheet<void>(
     context,
+    useSafeArea: false,
     showDragHandle: true,
     builder: (sheet) {
       // One restore at a time: a second tap must not pop the page under it.
@@ -1049,6 +1050,7 @@ class _ProfilePageState extends State<ProfilePage> {
     _photoSheetPlace = place;
     await showNovaSheet<void>(
       context,
+      useSafeArea: false,
       showDragHandle: true,
       builder: (sheet) {
         _photoSheet = sheet;

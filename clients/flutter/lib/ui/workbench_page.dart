@@ -565,6 +565,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   /// step under it, each one tickable; the goal's own actions sit below.
   Future<void> _goalDetail(String id) => showNovaSheet<void>(
     context,
+    useSafeArea: false,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheet) => ListenableBuilder(
@@ -1513,6 +1514,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   /// Interest words, edited in a sheet so the page stays about reading.
   Future<void> _editInterests() => showNovaSheet<void>(
     context,
+    useSafeArea: false,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (context) => Padding(

@@ -143,12 +143,20 @@ class BottomAppBarTabs extends StatelessWidget {
 
   /// iOS 26: native Liquid Glass under the same Flutter keys, with the
   /// selection droplet. The glass casts its own shadow.
-  Widget _glass(BorderRadius shape, bool contrast, Widget keys) => NovaGlass(
-    key: const ValueKey('home-capsule'),
-    fallback: const BoxDecoration(),
-    keys: HomeTab.values.length,
-    selected: tab.index,
-    child: SizedBox.expand(child: keys),
+  /// The native view counts keys from its left edge; in RTL the row runs
+  /// the other way, so the droplet goes under the mirrored slot.
+  Widget _glass(BorderRadius shape, bool contrast, Widget keys) => Builder(
+    builder: (context) {
+      final count = HomeTab.values.length;
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      return NovaGlass(
+        key: const ValueKey('home-capsule'),
+        fallback: const BoxDecoration(),
+        keys: count,
+        selected: rtl ? count - 1 - tab.index : tab.index,
+        child: SizedBox.expand(child: keys),
+      );
+    },
   );
 
   /// Lifted a step above the page in the dark, where a shadow says little.

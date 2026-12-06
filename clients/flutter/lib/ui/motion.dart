@@ -851,7 +851,9 @@ Future<T?> showNovaSheet<T>(
     builder: glass
         ? (context) => NovaGlassSheet(
             fill: fill,
-            grabber: enableDrag,
+            // Where the sheet asked for one, as on dev; a sheet drawing its
+            // own (a draggable reader) is not given a second.
+            grabber: showDragHandle,
             child: builder(context),
           )
         : builder,

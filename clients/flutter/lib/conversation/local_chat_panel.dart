@@ -1105,6 +1105,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final fileRoom = _draftFiles.length < _maxFiles;
     final choice = await showNovaSheet<String>(
       context,
+      useSafeArea: false,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
@@ -2882,6 +2883,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             // And melt into the composer at the bottom rather than stop at a
             // hard line; the list's own bottom padding keeps the newest
             // message clear of it at rest.
+            // Only on glass, where the composer lets the list show through.
+            if (!novaGlassAvailable) {
+              return LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: const [
+                  Color(0x00000000),
+                  Color(0x00000000),
+                  Color(0xFF000000),
+                ],
+                stops: [0, from, to],
+              ).createShader(rect);
+            }
             final melt = (1 - _bottomMelt / height).clamp(to, 1.0);
             return LinearGradient(
               begin: Alignment.topCenter,
@@ -3342,7 +3356,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                       : 0),
                               24,
                               10 +
-                                  (_floatingHeader ? _bottomMelt : 0) +
+                                  (_floatingHeader && novaGlassAvailable
+                                      ? _bottomMelt
+                                      : 0) +
                                   (widget.bottomReserve?.value ?? 0),
                             ),
                             children: [
@@ -3655,18 +3671,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       tint: voiceInput
                           ? DictationPad.glassTint(dictation!, _mode)
                           : null,
-                      // Never a zero duration: AnimatedSize would finish
-                      // inside its own layout and re-dirty itself.
-                      child: AnimatedSize(
-                        duration: NovaMotion.of(context).reduced
-                            ? NovaMotion.press
-                            : springDuration(NovaMotion.release),
-                        curve: NovaMotion.of(context).reduced
-                            ? NovaMotion.standard
-                            : NovaSpringCurve(NovaMotion.release),
-                        alignment: Alignment.bottomCenter,
-                        // The send key buds a little past its slot.
-                        clipBehavior: Clip.none,
+                      child: _GlassGrow(
                         child: Padding(
                           padding: const EdgeInsets.all(6),
                           child: Row(
@@ -3888,3 +3893,24 @@ class _DraftImage extends StatelessWidget {
 
 /// Why the attach key cannot be used right now.
 enum _AttachBlock { trial, noWorkspace, inCall }
+
+/// The glass composer growing with its text on the release spring. Off
+/// glass, and under Reduce Motion, it simply changes size, as on dev (no
+/// AnimatedSize at all: a zero duration would re-dirty its own layout).
+class _GlassGrow extends StatelessWidget {
+  const _GlassGrow({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!novaGlassAvailable || NovaMotion.of(context).reduced) return child;
+    return AnimatedSize(
+      duration: springDuration(NovaMotion.release),
+      curve: NovaSpringCurve(NovaMotion.release),
+      alignment: Alignment.bottomCenter,
+      // The send key buds a little past its slot.
+      clipBehavior: Clip.none,
+      child: child,
+    );
+  }
+}

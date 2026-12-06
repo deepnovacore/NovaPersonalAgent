@@ -160,6 +160,7 @@ class _DevicesPageState extends State<DevicesPage> {
     if (!mounted) return true;
     await showNovaSheet<void>(
       context,
+      useSafeArea: false,
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),

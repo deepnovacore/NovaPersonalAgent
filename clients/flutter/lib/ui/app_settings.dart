@@ -392,6 +392,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
   Future<void> _languageSettings() async {
     final selected = await showNovaSheet<String>(
       context,
+      useSafeArea: false,
       builder: (context) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
