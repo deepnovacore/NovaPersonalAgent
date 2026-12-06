@@ -1,7 +1,7 @@
 import {createHash, timingSafeEqual} from 'node:crypto'
 import type {WebSocket} from 'ws'
 
-/** The headless host's Space actions (13 §6), for `novapersonal-server space`; the desktop app reaches them over IPC. */
+/** The headless host's Space actions (13 §6), for `npa-server space`; the desktop app reaches them over IPC. */
 export const SPACE_ADMIN_PATH = '/client/space-admin'
 /** What a host started from a terminal needs to make a Space and let a phone join it; never join/recover/erase. */
 const ACTIONS = new Set(['status', 'create', 'probe', 'recovery_saved', 'invite', 'requests', 'admit', 'remove', 'sync'])

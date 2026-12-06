@@ -153,7 +153,7 @@ jobs:
           npm install --global --prefix "$prefix" "nova-personal-agent@$RELEASE_VERSION" "nova-personal-agent-server@$RELEASE_VERSION"
           test "$("$prefix/bin/novapersonal" --version)" = "$RELEASE_VERSION"
           "$prefix/bin/novapersonal" --help
-          "$prefix/bin/novapersonal-server" --help
+          "$prefix/bin/npa-server" --help
       - uses: actions/upload-artifact@v4
         if: always()
         with:

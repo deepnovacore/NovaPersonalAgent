@@ -48,9 +48,9 @@ The desktop app does all of the above in **Settings › Devices**; its memory sy
 
 A headless host (`nova-personal-agent-server`) has no settings page. With the service running, in a second interactive terminal with the same environment:
 
-- `novapersonal-server space create [HUB_URL]` turns on sync (default `NOVA_HUB_URL`) and shows the recovery code once.
-- `novapersonal-server space invite` shows the QR and asks whether the phone shows the same six digits.
-- `novapersonal-server space status` and `space remove DEVICE`.
+- `npa-server space create [HUB_URL]` turns on sync (default `NOVA_HUB_URL`) and shows the recovery code once.
+- `npa-server space invite` shows the QR and asks whether the phone shows the same six digits.
+- `npa-server space status` and `space remove DEVICE`.
 
 A headless host only creates a Space and admits devices; it does not join another device's Space.
 
