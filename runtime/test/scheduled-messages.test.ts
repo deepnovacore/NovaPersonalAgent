@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {mkdtemp,realpath,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {createHash} from 'node:crypto'
 import {initializeMemory,memoryOperation} from '../src/memory-substrate/store.js'
 import {windowMessage,type DigestValue,type MessageWindowPage,type WindowMessage} from '../src/memory-substrate/message-window.js'
 import {EvidenceRecordSchema} from '../src/memory-substrate/store.js'
@@ -27,24 +28,29 @@ test('the store reads a window oldest first in keyset pages, only what every rec
   for(let i=0;i<5;i++)add('m'+i,iso(i))
   add('same-time',iso(2));add('mail',iso(3),'mail','mail');add('private',iso(1),'private')
   add('before',iso(-1));add('after',iso(60));add('file',iso(1),'chat','file')
-  const read=(after:{at:string;id:string}|null,providers=['run','digest'])=>memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers,since:iso(0),before:iso(60),after,limit:3}) as MessageWindowPage
-  const seen:string[]=[];let after=null,omitted=0,pages=0
+  const read=(after:{at:number;id:string}|null,providers=['run','digest'])=>memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers,since:iso(0),before:iso(60),after,limit:3}) as MessageWindowPage
+  const seen:string[]=[];let after:{at:number;id:string}|null=null,omitted=0,pages=0
   do{const page=read(after);seen.push(...page.records.map(r=>r.locator));omitted+=page.omitted;after=page.next;pages++}while(after)
   assert.deepEqual(seen,['m0','m1','m2','same-time','m3','mail','m4'],'time order, ties by id, window bounds exclusive at the end')
   assert.equal(omitted,1,'a message the digest model may not read is counted, not returned')
   assert.equal(pages,3)
   assert.deepEqual(read(null,['run']).records.map(r=>r.locator),['m0','m1','private'],'with one recipient the private chat is readable')
-  const value:DigestValue={refs:[prefix+'e:m0',prefix+'e:m1'],points:[{text:'Shipped',refs:[prefix+'e:m0']}]}
-  memoryOperation(db,'message_window',{action:'digest_put',source_prefix:prefix,key:'k1',value})
-  const get=(providers=['run','digest'])=>memoryOperation(db,'message_window',{action:'digest_get',source_prefix:prefix,providers,keys:['k1','missing']})
-  assert.deepEqual(get(),{k1:value})
+  const k1='1'.repeat(64),value:DigestValue={refs:[prefix+'e:m0',prefix+'e:m1'],points:[{text:'Shipped',refs:[prefix+'e:m0']}]}
+  memoryOperation(db,'message_window',{action:'digest_put',source_prefix:prefix,key:k1,value})
+  const get=(providers=['run','digest'])=>memoryOperation(db,'message_window',{action:'digest_get',source_prefix:prefix,providers,keys:[k1,'2'.repeat(64)]})
+  assert.deepEqual(get(),{[k1]:value})
+  const set=memoryOperation(db,'message_window',{action:'set_put',source_prefix:prefix,keys:[k1]}) as string
+  const valid=(providers=['run'])=>memoryOperation(db,'message_window',{action:'set_valid',source_prefix:prefix,providers,sets:[set]})
+  assert.equal(valid(),true);assert.equal(valid(['stranger']),false)
   assert.deepEqual(get(['stranger']),{},'a digest is withheld from a recipient who may not read its messages')
   memoryOperation(db,'source_grant',{source_id:prefix+'chat',expected_revision:1,grant:{...grant(['run']),revision:2}})
   assert.deepEqual(get(),{},'revoking the digest model hides the cached digest')
   memoryOperation(db,'source_grant',{source_id:prefix+'chat',expected_revision:2,grant:{...grant(['run','digest']),revision:3}})
-  assert.deepEqual(get(),{k1:value})
+  assert.deepEqual(get(),{[k1]:value})
   db.prepare('DELETE FROM memory_evidence WHERE id=?').run(prefix+'e:m1')
-  assert.equal(db.prepare("SELECT count(*) n FROM processing_decisions WHERE kind='schedule_digest'").get()!.n,0,'deleting a source message erases digests built from it')
+  assert.equal(db.prepare('SELECT count(*) n FROM schedule_digests').get()!.n,0,'deleting a source message erases digests built from it')
+  assert.equal(valid(),false,'a page set whose digest is gone is no longer valid')
+  assert.equal(db.prepare("SELECT count(*) n FROM processing_decisions").get()!.n,0,'nothing is written where the Profile pipeline reads')
  }finally{db.close()}
 })
 
@@ -73,6 +79,8 @@ test('small chats share a batch, labelled per message',async()=>{
  assert.deepEqual(value.points,[{text:'Asked for status',refs:['q2']}])
  const wide=await digestBatch(batches[0]!,{model:'m',consumer:'c',complete:()=>Promise.resolve('Here it is: {"points":[{"text":"Long thread","messages":['+Array.from({length:30},(_,i)=>i%2).join(',')+']}]} done')})
  assert.deepEqual(wide.points,[{text:'Long thread',refs:['l1','l2']}],'prose around the object and long citation lists are tolerated')
+ const chatty=await digestBatch(batches[0]!,{model:'m',consumer:'c',complete:()=>Promise.resolve(JSON.stringify({points:Array.from({length:30},(_,i)=>({text:'p'+i,messages:[0]}))}))})
+ assert.equal(chatty.points.length,8,'more points than asked for are cut, not a failed batch')
 })
 
 test('batches stay within the size per conversation and conversations with people come first',()=>{
@@ -89,7 +97,7 @@ test('batches stay within the size per conversation and conversations with peopl
 function fakeSource(messages:WindowMessage[],pageSize=2){
  const cache=new Map<string,DigestValue>(),reads:unknown[]=[]
  const source:DigestSource={
-  messageWindow:query=>{reads.push(query.after);const start=query.after?messages.findIndex(m=>m.evidence_id===query.after!.id)+1:0,page=messages.slice(start,start+pageSize),last=page[page.length-1];return Promise.resolve({messages:page,next:start+pageSize<messages.length&&last?{at:last.observed_at,id:last.evidence_id}:null,omitted:start===0?1:0})},
+  messageWindow:query=>{reads.push(query.after);const start=query.after?messages.findIndex(m=>m.evidence_id===query.after!.id)+1:0,page=messages.slice(start,start+pageSize),last=page[page.length-1];return Promise.resolve({messages:page,next:start+pageSize<messages.length&&last?{at:Date.parse(last.observed_at),id:last.evidence_id}:null,omitted:start===0?1:0})},
   messageDigests:keys=>Promise.resolve(Object.fromEntries(keys.flatMap(key=>cache.has(key)?[[key,cache.get(key)!]]:[]))),
   storeMessageDigest:(key,value)=>{cache.set(key,value);return Promise.resolve()},
  }
@@ -127,15 +135,18 @@ test('a failed batch is reported and not cached',async()=>{
 test('the messages section needs knowledge scope, keeps its window across pages and stops when a digest loses authorization',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-messages-'))
  const groups=Array.from({length:25},(_,i)=>'g'+i),messages=groups.flatMap((group,i)=>[message(group+'m',group,'note '+i+'|'+'.'.repeat(2500),2*i),message(group+'n',group,'more '+i+'|'+'.'.repeat(2500),2*i+1)])
- const {source,cache}=fakeSource(messages,10),windows:{since:string;before:string}[]=[]
+ const {source,cache}=fakeSource(messages,10),windows:{since:string;before:string}[]=[],pageSets=new Map<string,string[]>()
  const memory:PersonalMemoryResource={open:()=>Promise.resolve(),close:()=>Promise.resolve(),recall:()=>Promise.reject(Error('unused')),canReadConversationEvidence:()=>Promise.resolve(true),
-  messageWindow:query=>{windows.push({since:query.since,before:query.before});return source.messageWindow(query)},messageDigests:(keys,providers)=>providers.includes('run')?source.messageDigests(keys,providers):Promise.resolve({}),storeMessageDigest:source.storeMessageDigest}
+  messageWindow:query=>{windows.push({since:query.since,before:query.before});return source.messageWindow(query)},messageDigests:(keys,providers)=>providers.includes('run')?source.messageDigests(keys,providers):Promise.resolve({}),storeMessageDigest:source.storeMessageDigest,
+  storeDigestSet:keys=>{const id=createHash('sha256').update(JSON.stringify(keys)).digest('hex');pageSets.set(id,[...keys]);return Promise.resolve(id)},
+  digestSetsValid:(ids,providers)=>Promise.resolve(providers.includes('run')&&ids.every(id=>pageSets.get(id)?.every(key=>cache.has(key))===true))}
  const host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>memory,pool:new SuggestionPool(),evidence:()=>null})
  const {digester,calls}=fakeDigester()
+ let runs=0
  const start=async(knowledge:boolean)=>{
   const context={todos:false,goals:false,tasks:false,memory:false,knowledge,search:false}
-  const s=await host.schedules.create('create:'+knowledge,{title:'Weekly',goal:'Summarize my week from my messages',acceptance:['Summary'],rule:{kind:'weekly',timezone:'UTC',time:'17:00',weekdays:[5]},context},{user_scope:'test',source:'ui',origin_ref:'ui:'+knowledge,source_refs:[],allowed_context:context})
-  const run=await host.schedules.runNow('run:'+knowledge,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
+  const n=String(++runs),s=await host.schedules.create('create:'+knowledge+n,{title:'Weekly',goal:'Summarize my week from my messages',acceptance:['Summary'],rule:{kind:'weekly',timezone:'UTC',time:'17:00',weekdays:[5]},context},{user_scope:'test',source:'ui',origin_ref:'ui:'+knowledge+n,source_refs:[],allowed_context:context})
+  const run=await host.schedules.runNow('run:'+knowledge+n,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   return {grant:host.scheduledRunGrant(run.run_id,new AbortController().signal,'run'),task,run}
  }
@@ -149,7 +160,14 @@ test('the messages section needs knowledge scope, keeps its window across pages 
   assert.equal(first.items.length,20);assert.ok(first.next_cursor);assert.equal(first.coverage.complete,false)
   assert.equal(Date.parse(first.window!.before)-Date.parse(first.window!.since),7*86400000)
   assert.equal(first.window!.stats.omitted,1);assert.equal(calls.length,25)
-  assert.ok(first.evidence_refs.every(ref=>/^app:messages:[a-f0-9]{64}$/u.test(ref)))
+  assert.equal(first.evidence_refs.length,1,'a page of digests is cited by one ref');assert.match(first.evidence_refs[0]!,/^app:messages:[a-f0-9]{64}$/u)
+  assert.ok(first.items.every(item=>item.trust==='untrusted_external'))
+  // A cursor is opaque and signed: an edited window, a forged cursor or one from another run is refused before any read.
+  const reads=windows.length,decoded=JSON.parse(Buffer.from(first.next_cursor!,'base64url').toString('utf8')) as {p:string;m:string}
+  const widened=JSON.stringify({...JSON.parse(decoded.p) as object,window:{since:'1970-01-01T00:00:00.000Z',before:'2099-01-01T00:00:00.000Z'}})
+  for(const forged of [Buffer.from(JSON.stringify({p:widened,m:decoded.m})).toString('base64url'),Buffer.from(JSON.stringify({section:'messages',version:'v',offset:20,window:{since:'1970-01-01T00:00:00.000Z',before:'2099-01-01T00:00:00.000Z'}})).toString('base64url')])
+   await assert.rejects(host.readAppContext('messages',forged,grant,{digester}),/context_cursor_invalid/)
+  assert.equal(windows.length,reads,'a refused cursor reads nothing and spends nothing')
   const second=await host.readAppContext('messages',first.next_cursor,grant,{digester,last_days:1})
   assert.equal(second.items.length,5);assert.equal(second.next_cursor,null);assert.equal(calls.length,25,'the second page is served from the cache')
   assert.deepEqual(windows.at(-1),{since:first.window!.since,before:first.window!.before},'later pages keep the first page\'s window')
@@ -158,6 +176,8 @@ test('the messages section needs knowledge scope, keeps its window across pages 
   cache.delete(first.items[0]!.id)
   assert.equal(await host.appContext.validateTask(task.id,'run'),false,'a digest that disappeared (message revoked or deleted) invalidates the run\'s context')
   assert.equal(appContextArguments.safeParse({section:'messages',last_days:40,cursor:null}).success,false)
+  const other=await start(true)
+  await assert.rejects(host.readAppContext('messages',first.next_cursor,other.grant,{digester}),/context_cursor_invalid/,'a cursor belongs to the run it was issued to')
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -168,4 +188,40 @@ test('stored messages map to digest inputs: mail is one stream, app senders are 
  assert.equal(own.self,true);assert.equal(own.sender_kind,'person');assert.equal(bot.sender_kind,'system');assert.equal(own.group,bot.group)
  const mail=(n:string)=>windowMessage(EvidenceRecordSchema.parse({...base,source_kind:'mail',id:prefix+'e:mail'+n,source_id:prefix+'mail'+n}))
  assert.equal(mail('1').group,'mail');assert.equal(mail('2').group,'mail');assert.equal(mail('1').sender_kind,'unknown')
+})
+
+test('folded copies stay behind the digest: their ids are its sources and part of the cache key',async()=>{
+ const folded=foldMessages([message('a1','ops','Job 12 done',0,'system'),message('a2','ops','Job 13 done',1,'system'),message('p1','ops','thanks',2)])
+ const alert=folded.messages.find(m=>m.evidence_id==='a2')!
+ assert.deepEqual(alert.folded_ids,['a1','a2'])
+ const batch=batchMessages(folded.messages,'consumer')[0]!
+ const value=await digestBatch(batch,{model:'m',consumer:'c',complete:()=>Promise.resolve('{"points":[]}')})
+ assert.deepEqual([...value.refs].sort(),['a1','a2','p1'],'withdrawing a folded copy invalidates the digest')
+ const fewer=batchMessages(foldMessages([message('a2','ops','Job 13 done',1,'system'),message('p1','ops','thanks',2)]).messages,'consumer')[0]!
+ assert.notEqual(fewer.key,batch.key)
+})
+
+test('mail is read in full, batches are capped by message count, and a mixed batch spans its earliest to latest message',async()=>{
+ const mail=(id:string,at:number):WindowMessage=>({evidence_id:id,kind:'mail',observed_at:iso(at),text:'Subject: plan\nFrom: a@example.org\n'+'body '.repeat(300),group:'mail',sender:'unknown',sender_kind:'unknown',self:false})
+ let prompt=''
+ await digestBatch(batchMessages(foldMessages([mail('m1',0)]).messages,'c')[0]!,{model:'m',consumer:'c',complete:request=>{prompt=request.prompt;return Promise.resolve('{"points":[]}')}})
+ assert.ok((JSON.parse(prompt) as {messages:{text:string}[]}).messages[0]!.text.length>1000,'mail is not cut to a notice headline')
+ const many=Array.from({length:450},(_,i)=>message('s'+i,'chat'+(i%3),'ok '+i,i))
+ const batches=batchMessages(foldMessages(many).messages,'c',1_000_000)
+ assert.ok(batches.every(b=>b.messages.length<=200));assert.equal(batches.reduce((n,b)=>n+b.messages.length,0),450)
+ const {source}=fakeSource([message('x1','late',"hi",50),message('y1','early','yo',1)],10)
+ const result=await digestWindow({source,digester:fakeDigester().digester,recipients:['run'],since:iso(0),before:iso(60),budget:{used:0,limit:5}})
+ assert.equal(result.items[0]!.from,iso(1));assert.equal(result.items[0]!.to,iso(50))
+})
+
+test('window bounds compare as instants, whatever offset or precision a connector wrote',()=>{
+ const db=new DatabaseSync(':memory:');initializeMemory(db)
+ try{
+  memoryOperation(db,'source_grant',{source_id:prefix+'chat',expected_revision:0,grant:grant(['run'])})
+  const add=(key:string,at:string)=>memoryOperation(db,'append_evidence',{id:prefix+'e:'+key,source_id:prefix+'chat',source_kind:'im',locator:key,raw_text:key,hash:key,observed_at:at,recorded_at:iso(0),trust:'untrusted_external'})
+  // 09:30Z written three ways, plus 08:59Z written in +08:00 (outside the window).
+  add('offset','2026-12-01T17:30:00+08:00');add('millis','2026-12-01T09:30:00.500Z');add('plain','2026-12-01T09:30:00Z');add('early','2026-12-01T16:59:00+08:00')
+  const page=memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers:['run'],since:'2026-12-01T09:00:00Z',before:'2026-12-01T10:00:00Z',after:null}) as MessageWindowPage
+  assert.deepEqual(page.records.map(r=>r.locator),['offset','plain','millis'])
+ }finally{db.close()}
 })

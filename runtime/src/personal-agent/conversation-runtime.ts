@@ -371,11 +371,12 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
    },
   })
   graphRef=graph
-  // Batch digests of connected messages run on the support model; its consumer must also be allowed to read them.
+  // Batch digests of connected messages run on the support route (core.gateway with its routed model); its consumer must
+  // also be allowed to read them.
   const digestConsumer=execution?configuredTaskVerifierConsumer(options.settings):undefined
   const bindScheduledTools=()=>{if(execution&&scheduledScope)scheduledTools=new ScheduledToolRuntime({host:options.host,grant:execution,scope:scheduledScope,tools:core.tools,retrieval:graph.retrieval,session:()=>graph.service.session,
    readonlyOperation:(executor,op)=>core.runtime.executors.get(executor)?.manifest.ops.some(operation=>operation.name===op&&operation.readonly)===true,
-   ...(digestConsumer?{digester:{model:options.settings.support_model,consumer:digestConsumer,complete:async request=>(await core.gateway.complete({model:options.settings.support_model,system:request.system,prompt:request.prompt,jsonSchema:request.jsonSchema,reasoning:'disabled',maxTokens:4000,timeoutSeconds:120,...(request.signal?{signal:request.signal}:{})})).text}}:{}),
+   ...(digestConsumer?{digester:{model:core.settings.support_model,consumer:digestConsumer,complete:async request=>(await core.gateway.complete({model:core.settings.support_model,system:request.system,prompt:request.prompt,jsonSchema:request.jsonSchema,reasoning:'disabled',maxTokens:4000,timeoutSeconds:120,...(request.signal?{signal:request.signal}:{})})).text}}:{}),
    dispatch:(binding,args)=>{const grant=options.host.tasks.continuationContext(execution!.fence);return core.runtime.dispatchTaskExternal({executor:binding.executor!,op:binding.op!,request:args,origin_ref:grant.origin_ref},{kind:'realtime_tool',priority:100,routing_class:'user_awaited',origin:null,selected_suggestion:null},grant)},
   })}
   bindScheduledTools()

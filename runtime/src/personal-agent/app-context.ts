@@ -1,5 +1,5 @@
 import type {UnifiedRetrievalResult,RetrievedEvidenceResult} from '../memory/retrieval.js'
-import {randomUUID} from 'node:crypto'
+import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto'
 import {z} from 'zod'
 import type {JsonValue} from '../core/events.js'
 import type {PersonalAgentHost} from './host.js'
@@ -8,6 +8,9 @@ import {scheduleHash} from './scheduled-tasks.js'
 import {digestWindow,MAX_DIGEST_CALLS,type DigestBudget,type MessageDigester,type MessageDigestWindow} from './message-digest.js'
 const sectionSchema=z.enum(['todos','goals','tasks','profile','projects','messages'])
 const DAY_MS=86400000
+/** The longest message window a run may read. */
+const MAX_WINDOW_DAYS=31
+const SKIPPED_SHOWN=20
 const windowSchema=z.object({since:z.string(),before:z.string()}).strict()
 export type AppContextSection=z.infer<typeof sectionSchema>
 export interface AppContextPage{
@@ -20,37 +23,59 @@ export interface AppContextPage{
  evidence_refs:string[]
  observed_at:string
  /** Messages only: the fixed time window and what was folded, cached, called, skipped or not readable. */
- window?:{since:string;before:string;stats:MessageDigestWindow['stats'];skipped:MessageDigestWindow['skipped']}
+ window?:{since:string;before:string;stats:MessageDigestWindow['stats'];skipped_total:number;skipped:MessageDigestWindow['skipped']}
 }
 export interface AppContextReadOptions {last_days?:number;digester?:MessageDigester;signal?:AbortSignal}
 export class ScheduledAppContext{
  constructor(readonly host:PersonalAgentHost){}
  readonly #budgets=new Map<string,{budget:DigestBudget;queue:Promise<unknown>}>()
+ /** Cursors are model-visible; this process-local key makes sure only cursors this host issued come back. */
+ readonly #cursorKey=randomBytes(32)
+ #sign(runId:string,payload:string){return createHmac('sha256',this.#cursorKey).update(runId+'\u0000'+payload).digest('base64url')}
  async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options:AppContextReadOptions={}):Promise<AppContextPage>{
   section=sectionSchema.parse(section);this.host.scheduledAuthority.assert(grant,grant.fence)
   const context=this.host.schedules.getRun(grant.run_id).definition.context
   if(!context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section])throw Error('context_not_authorized')
   let offset=0,parsed:{section:AppContextSection;version:string;offset:number;window?:{since:string;before:string}|undefined}|undefined
   if(cursor){
-   try{z.string().max(1024).parse(cursor);parsed=z.object({section:sectionSchema,version:z.string(),offset:z.number().int().nonnegative(),window:windowSchema.optional()}).strict().parse(JSON.parse(Buffer.from(cursor,'base64url').toString('utf8')))}catch{throw Error('context_cursor_invalid: start with cursor null; otherwise copy next_cursor unchanged')}
-   if(parsed!.section!==section)throw Error('context_cursor_stale')
+   try{
+    z.string().max(1024).parse(cursor)
+    const envelope=z.object({p:z.string(),m:z.string()}).strict().parse(JSON.parse(Buffer.from(cursor,'base64url').toString('utf8')))
+    const expected=Buffer.from(this.#sign(grant.run_id,envelope.p)),actual=Buffer.from(envelope.m)
+    if(expected.length!==actual.length||!timingSafeEqual(expected,actual))throw Error('unsigned')
+    parsed=z.object({section:sectionSchema,version:z.string(),offset:z.number().int().nonnegative(),window:windowSchema.optional()}).strict().parse(JSON.parse(envelope.p))
+   }catch{throw Error('context_cursor_invalid: start with cursor null; otherwise copy next_cursor unchanged')}
+   if(parsed.section!==section)throw Error('context_cursor_stale')
   }
   let window:{since:string;before:string}|undefined,digest:MessageDigestWindow|undefined
   if(section==='messages'){
-   const before=Date.now(),days=z.number().int().min(1).max(31).parse(options.last_days??7)
-   window=parsed?.window??{since:new Date(before-days*DAY_MS).toISOString(),before:new Date(before).toISOString()}
+   const now=(this.host.options.now?.()??new Date()).getTime(),days=z.number().int().min(1).max(MAX_WINDOW_DAYS).parse(options.last_days??7)
+   window=parsed?.window??{since:new Date(now-days*DAY_MS).toISOString(),before:new Date(now).toISOString()}
+   // Even a cursor this host signed is checked: the window is bounded and never reaches past now.
+   const since=Date.parse(window.since),before=Date.parse(window.before)
+   if(!(since<before)||before-since>MAX_WINDOW_DAYS*DAY_MS||before>now+60000)throw Error('context_cursor_stale')
    digest=await this.#messages(grant,window,options)
   }
   const projection=digest?{items:digest.items,omitted:digest.stats.omitted,skipped:digest.skipped}:await this.#project(section as Exclude<AppContextSection,'messages'>,grant.consumer,grant.task_id),version=scheduleHash(projection)
   if(parsed){if(parsed.version!==version)throw Error('context_cursor_stale');offset=parsed.offset}
   if(offset>projection.items.length)throw Error('context_cursor_stale')
   const items=projection.items.slice(offset,offset+20),truncated=items.some(item=>item.truncated===true)
-  // A message digest is checked by its batch: the cache entry exists only while every message behind it is readable.
-  const refs=()=>digest?items.map(item=>'app:messages:'+item.id):['app:'+section+':'+version]
-  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:refs(),observed_at:new Date().toISOString(),...(digest&&window?{window:{...window,stats:digest.stats,skipped:digest.skipped}}:{})}
-  while(Buffer.byteLength(JSON.stringify(page))>30000&&items.length>1){items.pop();page.coverage.truncated=true;page.evidence_refs=refs()}
+  // A page of message digests is cited once: the set is valid only while every digest in it is, and a digest only while
+  // every message behind it (folded copies included) is readable.
+  const memory=this.host.options.memory()
+  const refs=async()=>{
+   if(!digest)return ['app:'+section+':'+version]
+   if(!items.length)return []
+   if(!memory?.storeDigestSet)throw Error('messages_unavailable')
+   return ['app:messages:'+await memory.storeDigestSet(items.map(item=>item.id))]
+  }
+  // Skipped batches are listed on the first page only, and at most a screenful; the count is always there.
+  const skipped=digest&&offset===0?digest.skipped.slice(0,SKIPPED_SHOWN):[]
+  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:[],observed_at:new Date().toISOString(),...(digest&&window?{window:{...window,stats:digest.stats,skipped_total:digest.skipped.length,skipped}}:{})}
+  while(Buffer.byteLength(JSON.stringify(page))>30000&&items.length>1){items.pop();page.coverage.truncated=true}
+  page.evidence_refs=await refs()
   const next=offset+items.length
-  if(next<projection.items.length)page.next_cursor=Buffer.from(JSON.stringify({section,version,offset:next,...(window?{window}:{})})).toString('base64url')
+  if(next<projection.items.length){const payload=JSON.stringify({section,version,offset:next,...(window?{window}:{})});page.next_cursor=Buffer.from(JSON.stringify({p:payload,m:this.#sign(grant.run_id,payload)})).toString('base64url')}
   page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
@@ -61,8 +86,10 @@ export class ScheduledAppContext{
  /** One digest pass at a time per run, so concurrent pages never spend the call budget twice. */
  async #messages(grant:ScheduledRunGrant,window:{since:string;before:string},options:AppContextReadOptions):Promise<MessageDigestWindow>{
   const memory=this.host.options.memory()
-  if(!grant.consumer||!options.digester||!memory?.messageWindow||!memory.messageDigests||!memory.storeMessageDigest)throw Error('messages_unavailable')
+  if(!grant.consumer||!options.digester||!memory?.messageWindow||!memory.messageDigests||!memory.storeMessageDigest||!memory.storeDigestSet||!memory.digestSetsValid)throw Error('messages_unavailable')
   const source={messageWindow:memory.messageWindow.bind(memory),messageDigests:memory.messageDigests.bind(memory),storeMessageDigest:memory.storeMessageDigest.bind(memory)}
+  // Budgets of finished runs are dropped here; a run that is still going keeps its count.
+  for(const runId of this.#budgets.keys()){let finished=true;try{finished=this.host.schedules.getRun(runId).stage==='terminal'}catch{/* unknown run */}if(finished&&runId!==grant.run_id)this.#budgets.delete(runId)}
   let entry=this.#budgets.get(grant.run_id)
   if(!entry){entry={budget:{used:0,limit:MAX_DIGEST_CALLS},queue:Promise.resolve()};this.#budgets.set(grant.run_id,entry)}
   const run=entry.queue.then(()=>digestWindow({source,digester:options.digester!,recipients:[grant.consumer!],...window,budget:entry.budget,...(options.signal?{signal:options.signal}:{})}))
@@ -94,13 +121,15 @@ export class ScheduledAppContext{
   return true
  }
  async validateRefs(refs:readonly string[],consumer:string|null,taskId:string):Promise<boolean>{
-  const memory=this.host.options.memory()
+  const memory=this.host.options.memory(),sets:string[]=[]
   for(const ref of refs){
-   const match=/^app:(todos|goals|tasks|profile|projects):([a-f0-9]{64})$/.exec(ref),batch=/^app:messages:([a-f0-9]{64})$/.exec(ref)
+   const match=/^app:(todos|goals|tasks|profile|projects):([a-f0-9]{64})$/.exec(ref),set=/^app:messages:([a-f0-9]{64})$/.exec(ref)
    if(match){if(scheduleHash(await this.#project(sectionSchema.exclude(['messages']).parse(match[1]),consumer,taskId))!==match[2])return false}
-   else if(batch){if(!consumer||!memory?.messageDigests||!(await memory.messageDigests([batch[1]!],[consumer]))[batch[1]!])return false}
+   else if(set)sets.push(set[1]!)
    else if(!consumer||!await memory?.canReadConversationEvidence?.(ref,consumer))return false
   }
+  // All message pages are checked in one ledger call.
+  for(let offset=0;offset<sets.length;offset+=128)if(!consumer||!memory?.digestSetsValid||!await memory.digestSetsValid(sets.slice(offset,offset+128),[consumer]))return false
   return true
  }
  async #project(section:Exclude<AppContextSection,'messages'>,consumer:string|null,taskId:string){

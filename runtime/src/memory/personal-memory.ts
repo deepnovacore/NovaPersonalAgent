@@ -148,6 +148,10 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Cached batch digests still readable by every recipient; stale ones are left out. */
   readonly messageDigests?: (keys:readonly string[],providers:readonly string[])=>Promise<Record<string,DigestValue>>
   readonly storeMessageDigest?: (key:string,value:DigestValue)=>Promise<void>
+  /** Records one page of digests under a single id, returned; a page is cited by that id. */
+  readonly storeDigestSet?: (keys:readonly string[])=>Promise<string>
+  /** Whether every listed page still has every digest, each readable by every recipient. */
+  readonly digestSetsValid?: (sets:readonly string[],providers:readonly string[])=>Promise<boolean>
   /** Of the given message evidence ids, those that no longer exist (not merely unauthorized or paused). */
   readonly timelineRetired?: (ids:readonly string[])=>Promise<string[]>
   readonly dailyBriefEvidence?: (input:{localDate:string;timezone:string;signal?:AbortSignal})=>Promise<{evidence_id:string;locator:string;text:string;source_kind:string;observed_at:string;trust:'untrusted_external'}[]>

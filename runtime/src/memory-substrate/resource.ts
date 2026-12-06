@@ -868,6 +868,8 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     return z.record(z.string(),digestValueSchema).parse(await this.options.client.memory('message_window',{action:'digest_get',source_prefix:this.prefix,providers:[...providers],keys:[...keys]}))
   }
   async storeMessageDigest(key:string,value:DigestValue):Promise<void>{this.#ready();await this.options.client.memory('message_window',{action:'digest_put',source_prefix:this.prefix,key,value})}
+  async storeDigestSet(keys:readonly string[]):Promise<string>{this.#ready();return z.string().parse(await this.options.client.memory('message_window',{action:'set_put',source_prefix:this.prefix,keys:[...keys]}))}
+  async digestSetsValid(sets:readonly string[],providers:readonly string[]):Promise<boolean>{this.#ready();return z.boolean().parse(await this.options.client.memory('message_window',{action:'set_valid',source_prefix:this.prefix,sets:[...sets],providers:[...providers]}))}
   async timelineEvidence(retainedIds:readonly string[]=[]){
     const records=z.array(EvidenceRecordSchema).parse(await this.options.client.memory('timeline_evidence',{source_prefix:this.prefix,provider:this.#extractionFingerprint(),limit:5000,retained_ids:[...retainedIds]}))
     const since=Date.now()-14*86400000
