@@ -106,7 +106,8 @@ final class NovaGlassSurface: UIView {
     droplet.layer.borderColor = UIColor.white.withAlphaComponent(dark ? 0.25 : 0.7).cgColor
     droplet.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
     // Before its first layout there is nowhere to travel: layout places it.
-    guard count > 0, !still, selected != oldSelected, bounds.width > 0 else {
+    guard count > 0, !still, selected != oldSelected, hasRoomForDroplet,
+          !droplet.frame.isEmpty else {
       setNeedsLayout()
       return
     }
@@ -125,7 +126,6 @@ final class NovaGlassSurface: UIView {
       height: end.height)
     droplet.layer.removeAllAnimations()
     droplet.frame = start
-    droplet.layer.cornerRadius = end.height / 2
     droplet.layer.cornerRadius = end.height / 2
     UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
       self.droplet.frame = reach
@@ -164,13 +164,17 @@ final class NovaGlassSurface: UIView {
   }
 
   private func layoutDroplet() {
-    guard count > 0, bounds.width > 0 else { return }
+    guard count > 0, hasRoomForDroplet else { return }
     // A droplet on its way keeps travelling; layout only places it at rest.
     if droplet.layer.animationKeys()?.isEmpty == false { return }
     let frame = dropletFrame(selected)
     droplet.frame = frame
     droplet.layer.cornerRadius = frame.height / 2
   }
+
+  /// The droplet sits 5 pt inside top and bottom: a bar shorter than that
+  /// (or not laid out yet) has no droplet to place or move.
+  private var hasRoomForDroplet: Bool { bounds.width > inset * 2 && bounds.height > 10 }
 
   private func dropletFrame(_ index: Int) -> CGRect {
     let key = (bounds.width - inset * 2) / CGFloat(max(count, 1))
