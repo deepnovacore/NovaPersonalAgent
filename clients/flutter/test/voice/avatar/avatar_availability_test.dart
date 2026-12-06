@@ -262,8 +262,8 @@ void main() {
       await call.provider.close();
       expect(voice.closes, 1);
       expect(requests, [
-        'POST /novacore/beta/avatar/lease?character=look-a token',
-        'POST /novacore/beta/avatar/${'a' * 32}/release token',
+        'POST /nearside/beta/avatar/lease?character=look-a token',
+        'POST /nearside/beta/avatar/${'a' * 32}/release token',
       ]);
       call.avatar!.controller.dispose();
     });
@@ -443,7 +443,7 @@ void main() {
       final list = await service.characters();
       expect(
         asked.toString(),
-        'https://gateway.example/novacore/beta/avatar/characters',
+        'https://gateway.example/nearside/beta/avatar/characters',
       );
       expect(list.single.id, 'look-a');
     });

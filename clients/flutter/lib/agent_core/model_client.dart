@@ -166,7 +166,7 @@ class ModelConfiguration {
       protocol == ModelProtocol.chatCompletions &&
       model == 'deepseek-flash' &&
       requestUri.toString() ==
-          'https://api.deepnovacore.com/novacore/beta/v1/chat/completions';
+          'https://api.deepnovacore.com/nearside/beta/v1/chat/completions';
   bool get supportsJsonObject =>
       isOfficialDeepSeekFlash ||
       protocol == ModelProtocol.chatCompletions &&

@@ -999,6 +999,7 @@ Future<String?> editTextSheet(
   String? hint,
   int limit = 200,
   int lines = 1,
+  Widget? footer,
 }) async {
   final controller = TextEditingController(text: value);
   final dirty = editedSince([controller]);
@@ -1029,20 +1030,26 @@ Future<String?> editTextSheet(
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                  child: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    maxLength: limit,
-                    minLines: lines,
-                    maxLines: math.max(lines, 6),
-                    style: const TextStyle(fontSize: 16, height: 1.4),
-                    decoration: InputDecoration(
-                      hintText: hint,
-                      counterStyle: TextStyle(
-                        color: Nova.tertiary,
-                        fontSize: 12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: controller,
+                        autofocus: true,
+                        maxLength: limit,
+                        minLines: lines,
+                        maxLines: math.max(lines, 6),
+                        style: const TextStyle(fontSize: 16, height: 1.4),
+                        decoration: InputDecoration(
+                          hintText: hint,
+                          counterStyle: TextStyle(
+                            color: Nova.tertiary,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
-                    ),
+                      ?footer,
+                    ],
                   ),
                 ),
               ),

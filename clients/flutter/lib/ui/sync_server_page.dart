@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../personal/life_host.dart';
 import '../sync/hub_client.dart';
@@ -13,6 +14,10 @@ import 'theme.dart';
 
 // Board official-hub-1205 A⑥: Devices › Advanced › Sync server. Before sync
 // is on, the encrypted server or one the user runs; after, read only.
+
+/// How to run a sync server of one's own (docs/zh-CN/deployment).
+const selfHostedHubGuide =
+    'https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/zh-CN/deployment/self-hosted-hub.md';
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
@@ -308,6 +313,20 @@ class _SyncServerPageState extends State<SyncServerPage> {
                   autocorrect: false,
                   decoration: const InputDecoration(hintText: 'https://'),
                   onSubmitted: (_) => focus.unfocus(),
+                ),
+                const SizedBox(height: 8),
+                GestureDetector(
+                  key: const ValueKey('server.help'),
+                  onTap: () => unawaited(
+                    launchUrl(
+                      Uri.parse(selfHostedHubGuide),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                  ),
+                  child: Text(
+                    t('如何搭建自己的同步服务器 ›', 'How to run your own ›'),
+                    style: NovaText.caption.copyWith(color: Nova.accent),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 ...switch (check) {
