@@ -45,14 +45,14 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
       description: 'Headless Nova Personal Agent service and terminal device pairing.',
       type: 'module', bin: {'novapersonal-server': 'bin/novapersonal-server.mjs', 'novaaudio-server': 'bin/novapersonal-server.mjs'},
       engines: {node: '>=22.14.0'}, os: ['linux'], cpu: ['x64'],
-      files: ['bin/', 'src/', 'runtime/dist/src/', 'runtime/dist/eval/', 'runtime/scripts/pair-device.mjs', 'resources/', 'README.md', 'LICENSE'],
+      files: ['bin/', 'src/', 'runtime/dist/src/', 'runtime/dist/eval/', 'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'resources/', 'README.md', 'LICENSE'],
       dependencies: runtime.dependencies, bundleDependencies: await bundleServerRelay({root, stage, dependencies: runtime.dependencies}), license: cli.license,
       repository: cli.repository, homepage: cli.homepage, publishConfig: cli.publishConfig,
     }
     await writeFile(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
     for (const path of ['bin', 'src', 'README.md']) await cp(join(root, 'server-cli', path), join(stage, path), {recursive: true})
     await cp(join(root, 'LICENSE'), join(stage, 'LICENSE'))
-    for (const path of ['dist/src', 'dist/eval', 'scripts/pair-device.mjs']) {
+    for (const path of ['dist/src', 'dist/eval', 'scripts/pair-device.mjs', 'scripts/space-device.mjs']) {
       await mkdir(resolve(stage, 'runtime', path, '..'), {recursive: true})
       await cp(join(root, 'runtime', path), join(stage, 'runtime', path), {recursive: true, filter: source => !source.endsWith('.map') && !source.endsWith('.d.ts')})
     }
@@ -74,7 +74,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
     if (result.status !== 0) throw new Error(result.stderr || 'server npm pack failed')
     const [{filename, files}] = JSON.parse(result.stdout)
     const allowed = new Set(['package.json', 'README.md', 'LICENSE', 'bin/novapersonal-server.mjs', 'src/command.mjs',
-      'runtime/scripts/pair-device.mjs', 'runtime/dist/src/news/sources.json', 'resources/native-resources-v1.json',
+      'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'runtime/dist/src/news/sources.json', 'resources/native-resources-v1.json',
       ...['LICENSE', 'NOTICE.md', 'PATCH-NOTICE.md'].map(name => `runtime/dist/src/memory/voicemem-sdk/${name}`),
       'node_modules/@nova-personal-agent/relay/package.json',
       'resources/native/project-native/nova_project_native.node', 'resources/native/codex-sandbox-probe',
