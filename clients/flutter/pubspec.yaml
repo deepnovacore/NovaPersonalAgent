@@ -106,6 +106,8 @@ flutter:
     - assets/connectors/feishu.png
     - assets/connectors/github.png
     - assets/connectors/notion.png
+    # Model and speech providers' own marks; see docs/ASSET_PUBLICATION.md.
+    - assets/providers/
     # Apple's own app icons for the Maps, Calendar and Photos rows. Apple-owned
     # artwork, pending owner publication review; see docs/ASSET_PUBLICATION.md.
     - assets/apple_icons/maps.png

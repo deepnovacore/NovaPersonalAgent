@@ -210,9 +210,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                     final notes = await _voiceNotes(localModels);
                     if (context.mounted) update(() => voiceNotes = notes);
                   };
-                  return Scaffold(
-                    backgroundColor: Nova.sheet,
-                    appBar: AppBar(title: Text(_t('模型服务', 'Model services'))),
+                  return NovaPage(
+                    title: _t('模型服务', 'Model services'),
                     body: ListView(
                       padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
                       children: [

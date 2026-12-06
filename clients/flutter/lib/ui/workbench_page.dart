@@ -831,8 +831,161 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ('Hobbies', 'Something you have wanted to try'),
   ];
 
+  /// The area a goal already speaks to, read from the emoji it shows.
+  static const _areaOfEmoji = {
+    '💪': 'Health',
+    '🏃': 'Health',
+    '😴': 'Health',
+    '⚖️': 'Health',
+    '🫶': 'Relationships',
+    '🏡': 'Relationships',
+    '💰': 'Money',
+    '📚': 'Work and study',
+    '📖': 'Work and study',
+    '💼': 'Work and study',
+    '🎤': 'Work and study',
+    '✍️': 'Work and study',
+    '🔭': 'Work and study',
+    '💻': 'Work and study',
+    '🎨': 'Hobbies',
+    '✈️': 'Hobbies',
+  };
+
+  /// With goals set, the starting directions stay within reach as a row of
+  /// small cards; areas an active goal already covers go quiet and last.
+  Widget _moreDirections(
+    List<Map<String, dynamic>> goals,
+    void Function(String) discuss,
+    VoidCallback? create,
+  ) {
+    final covered = {
+      for (final goal in goals)
+        if (goal['status'] == 'active')
+          ?_areaOfEmoji[goalEmoji('${goal['title'] ?? ''}')],
+    };
+    final areas = [
+      for (final area in _goalAreas)
+        if (!covered.contains(area.$1)) area,
+      for (final area in _goalAreas)
+        if (covered.contains(area.$1)) area,
+    ];
+    Widget card({
+      required Key key,
+      required String emoji,
+      required String title,
+      required String line,
+      required String label,
+      VoidCallback? onTap,
+      bool quiet = false,
+    }) => Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Semantics(
+        button: true,
+        label: label,
+        child: ExcludeSemantics(
+          child: Opacity(
+            opacity: quiet ? .5 : 1,
+            child: Material(
+              key: key,
+              color: Nova.sheetCell,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                child: SizedBox(
+                  width: 132,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(emoji, style: const TextStyle(fontSize: 22)),
+                        const SizedBox(height: 8),
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          line,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.tertiary,
+                            fontSize: 12,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      key: const ValueKey('goals.more'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
+          child: Text(
+            t('Add another direction'),
+            style: TextStyle(
+              color: Nova.secondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 0, 6, 12),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (area, line) in areas)
+                  card(
+                    key: ValueKey('goals.more.$area'),
+                    emoji: goalAreaEmoji[area]!,
+                    title: t(area),
+                    line: t(line),
+                    label: '${t('Add another direction')}$_colon${t(area)}',
+                    quiet: covered.contains(area),
+                    onTap: () => discuss(t('I want to set a goal for $area: ')),
+                  ),
+                card(
+                  key: const ValueKey('goals.more.own'),
+                  emoji: '✏️',
+                  title: t('Write one myself'),
+                  line: t('Say it in a sentence; I\'ll break it into steps'),
+                  label: t('Write one myself'),
+                  onTap: create,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Mirrors the desktop workbench suggestion cards for one life tab.
-  List<Widget> _suggestions(String tab, bool hasRows) {
+  List<Widget> _suggestions(
+    String tab,
+    bool hasRows, {
+    List<Map<String, dynamic>> goals = const [],
+  }) {
     final context = store.snapshot?.object('workbench_context') ?? {};
     final cards = _rows(
       context['cards'],
@@ -898,6 +1051,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       ];
     }
     return [
+      if (tab == 'goals' && hasRows && discuss != null)
+        _moreDirections(goals, discuss, create),
       if (!hasRows && !bare) EmptyNote(t(emptyHint)),
       if (!hasRows && bare)
         EmptyNote(
@@ -2001,7 +2156,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ],
                 if (widget.page == 4) ...[
                   ..._goals(rows, todos),
-                  ..._suggestions('goals', rows.isNotEmpty),
+                  ..._suggestions('goals', rows.isNotEmpty, goals: rows),
                 ],
               ],
             ),

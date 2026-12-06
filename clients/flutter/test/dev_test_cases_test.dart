@@ -47,6 +47,8 @@ void main() {
 
       final shell = find.byKey(const ValueKey('dev-case-shell-uname'));
       await tester.scrollUntilVisible(shell, 200);
+      await tester.ensureVisible(shell);
+      await tester.pumpAndSettle();
       await tester.tap(shell);
       expect(ran, devCases.firstWhere((c) => c.id == 'shell-uname').zh);
     },

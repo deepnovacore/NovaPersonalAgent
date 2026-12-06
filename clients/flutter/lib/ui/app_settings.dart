@@ -79,36 +79,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ], hue: NovaHue.conversation),
-      // Low and apart from what is used every day: it loses messages.
-      if (agentCore case final host?)
-        SettingsSection(
-          null,
-          [
-            (
-              'clear_main',
-              _t('清空主对话', 'Clear main conversation'),
-              LucideIcons.trash2,
-            ),
-          ],
-          destructive: {'clear_main'},
-          disabled: {
-            if (_mainClearBlocked(host) ||
-                emptyIdeaOpening(
-                  host.store.conversation(ConversationStore.mainId)['messages']
-                      as List,
-                ))
-              'clear_main',
-          },
-          footer: _mainClearBlocked(host)
-              ? _t(
-                  '有任务在进行，结束后再清空。',
-                  'A task is running. Clear it once it ends.',
-                )
-              : _t(
-                  named('只清空和 Nova 的主对话；记忆和任务都不受影响。', _assistantName),
-                  'Only your main conversation with $_assistantName; memories and tasks stay.',
-                ),
-        ),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
@@ -153,10 +123,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
         attention: {'devices'},
         hue: NovaHue.devices,
       ),
-      SettingsSection(_t('数据与高级', 'Data and advanced'), [
-        ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-        ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-      ], hue: NovaHue.data),
       // Experience Spaces leave out most of the tools these cases check.
       if (devToolsEnabled && agentCore != null && !_experience)
         SettingsSection(
@@ -170,6 +136,36 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ],
           disabled: {if (busy) 'dev_tests'},
           hue: NovaHue.data,
+        ),
+      // Last and apart from what is used every day: it loses messages.
+      if (agentCore case final host?)
+        SettingsSection(
+          null,
+          [
+            (
+              'clear_main',
+              _t('清空主对话', 'Clear main conversation'),
+              LucideIcons.trash2,
+            ),
+          ],
+          destructive: {'clear_main'},
+          disabled: {
+            if (_mainClearBlocked(host) ||
+                emptyIdeaOpening(
+                  host.store.conversation(ConversationStore.mainId)['messages']
+                      as List,
+                ))
+              'clear_main',
+          },
+          footer: _mainClearBlocked(host)
+              ? _t(
+                  '有任务在进行，结束后再清空。',
+                  'A task is running. Clear it once it ends.',
+                )
+              : _t(
+                  named('只清空和 Nova 的主对话；记忆和任务都不受影响。', _assistantName),
+                  'Only your main conversation with $_assistantName; memories and tasks stay.',
+                ),
         ),
     ];
   }
@@ -256,27 +252,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);
-      case 'tasks':
-        if (!mounted) return;
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) =>
-                LocalTasksPage(life: lifeHost.repo, language: language),
-          ),
-        );
-        if (mounted) _update(() => _modelRevision++);
-      case 'sync':
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => Scaffold(
-              backgroundColor: Nova.sheet,
-              appBar: AppBar(title: Text(_t('本机事项', 'Local data'))),
-              body: SingleChildScrollView(
-                child: LifeControls(host: lifeHost, language: language),
-              ),
-            ),
-          ),
-        );
       default:
         await openAppearanceSetting(
           context,

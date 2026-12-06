@@ -599,6 +599,85 @@ void main() {
     },
   );
 
+  testWidgets('with goals set, the directions stay a swipe away', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => true);
+    addTearDown(store.dispose);
+    store.setConnected(true);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'todos': [],
+        'goals': [
+          {
+            'kind': 'goal',
+            'id': 'g',
+            'title': 'Run three times a week',
+            'status': 'active',
+            'version': 1,
+          },
+        ],
+      },
+    });
+    final delegated = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(
+          store: store,
+          page: 4,
+          onSettings: () {},
+          onDelegate: delegated.add,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('goals.starters')), findsNothing);
+    expect(find.text('Add another direction'), findsOneWidget);
+    final keys = [
+      for (final w in tester.widgetList(
+        find.descendant(
+          of: find.byKey(const ValueKey('goals.more')),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Material &&
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('goals.more.'),
+          ),
+        ),
+      ))
+        (w.key! as ValueKey<String>).value,
+    ];
+    // The running goal covers Health: it goes quiet and last.
+    expect(keys, [
+      'goals.more.Relationships',
+      'goals.more.Money',
+      'goals.more.Work and study',
+      'goals.more.Hobbies',
+      'goals.more.Health',
+      'goals.more.own',
+    ]);
+    expect(
+      tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('goals.more.Health')),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity,
+      .5,
+    );
+    await tester.tap(find.byKey(const ValueKey('goals.more.Relationships')));
+    expect(delegated.single, 'I want to set a goal for Relationships: ');
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
+
   testWidgets('Todo details save retains the version and closes cleanly', (
     tester,
   ) async {

@@ -784,30 +784,22 @@ class _CallsPageState extends State<CallsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.sheet,
-    appBar: AppBar(
-      backgroundColor: Nova.sheet,
-      centerTitle: true,
-      title: Text(
-        _t('AI 接打电话', 'AI phone calls'),
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-      ),
-      actions: [
-        IconButton(
-          key: const ValueKey('calls.readiness'),
-          tooltip: _t('准备情况', 'Setup'),
-          icon: Badge(
-            isLabelVisible: _readiness != null && !_ready,
-            smallSize: 8,
-            backgroundColor: Nova.star,
-            child: const Icon(LucideIcons.settings2, size: 22),
-          ),
-          onPressed: _openReadiness,
+  Widget build(BuildContext context) => NovaPage(
+    title: _t('AI 接打电话', 'AI phone calls'),
+    actions: [
+      IconButton(
+        key: const ValueKey('calls.readiness'),
+        tooltip: _t('准备情况', 'Setup'),
+        icon: Badge(
+          isLabelVisible: _readiness != null && !_ready,
+          smallSize: 8,
+          backgroundColor: Nova.star,
+          child: const Icon(LucideIcons.settings2, size: 22),
         ),
-        const SizedBox(width: 6),
-      ],
-    ),
+        onPressed: _openReadiness,
+      ),
+      const SizedBox(width: 6),
+    ],
     body: Column(
       children: [
         Padding(
@@ -995,17 +987,10 @@ class _NumbersPageState extends State<_NumbersPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.sheet,
-    appBar: AppBar(
-      backgroundColor: Nova.sheet,
-      centerTitle: true,
-      title: Text(
-        widget.always
-            ? _t('指定号码', 'Chosen numbers')
-            : _t('始终由本人接听', 'Always answer myself'),
-      ),
-    ),
+  Widget build(BuildContext context) => NovaPage(
+    title: widget.always
+        ? _t('指定号码', 'Chosen numbers')
+        : _t('始终由本人接听', 'Always answer myself'),
     body: ListenableBuilder(
       listenable: widget.calls,
       builder: (context, _) => ListView(
@@ -1166,61 +1151,54 @@ class _RecordPage extends StatelessWidget {
     String two(int n) => n.toString().padLeft(2, '0');
     final when =
         '${r.startedAt.month}/${r.startedAt.day} ${two(r.startedAt.hour)}:${two(r.startedAt.minute)}';
-    return Scaffold(
-      backgroundColor: Nova.sheet,
-      appBar: AppBar(
-        backgroundColor: Nova.sheet,
-        centerTitle: true,
-        title: Text(
-          r.incoming ? _t('来电', 'Incoming call') : _t('去电', 'Outgoing call'),
-        ),
-        actions: [
-          if (onDelete != null)
-            IconButton(
-              tooltip: _t('删除这条记录', 'Delete this record'),
-              icon: Icon(LucideIcons.trash2, size: 21, color: Nova.red),
-              onPressed: () async {
-                final sure = await showLocalDialog<bool>(
-                  context: context,
-                  builder: (dialog) => AlertDialog(
-                    title: Text(_t('删除这条记录？', 'Delete this record?')),
-                    content: Text(
-                      _t(
-                        '这通电话的文字记录会从这台手机删除，无法恢复。',
-                        'This call\'s record is deleted from this phone. This can not be undone.',
+    return NovaPage(
+      title: r.incoming ? _t('来电', 'Incoming call') : _t('去电', 'Outgoing call'),
+      actions: [
+        if (onDelete != null)
+          IconButton(
+            tooltip: _t('删除这条记录', 'Delete this record'),
+            icon: Icon(LucideIcons.trash2, size: 21, color: Nova.red),
+            onPressed: () async {
+              final sure = await showLocalDialog<bool>(
+                context: context,
+                builder: (dialog) => AlertDialog(
+                  title: Text(_t('删除这条记录？', 'Delete this record?')),
+                  content: Text(
+                    _t(
+                      '这通电话的文字记录会从这台手机删除，无法恢复。',
+                      'This call\'s record is deleted from this phone. This can not be undone.',
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: Text(_t('取消', 'Cancel')),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: Text(
+                        _t('删除', 'Delete'),
+                        style: TextStyle(color: Nova.red),
                       ),
                     ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialog, false),
-                        child: Text(_t('取消', 'Cancel')),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialog, true),
-                        child: Text(
-                          _t('删除', 'Delete'),
-                          style: TextStyle(color: Nova.red),
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
+                ),
+              );
+              if (sure != true || !context.mounted) return;
+              final deleted = await onDelete!();
+              if (!context.mounted) return;
+              if (deleted) {
+                Navigator.pop(context);
+              } else {
+                NovaFloatingNotice.show(
+                  context,
+                  title: _t('没能删除，请重试。', 'Could not delete. Please retry.'),
+                  tone: NovaNoticeTone.error,
                 );
-                if (sure != true || !context.mounted) return;
-                final deleted = await onDelete!();
-                if (!context.mounted) return;
-                if (deleted) {
-                  Navigator.pop(context);
-                } else {
-                  NovaFloatingNotice.show(
-                    context,
-                    title: _t('没能删除，请重试。', 'Could not delete. Please retry.'),
-                    tone: NovaNoticeTone.error,
-                  );
-                }
-              },
-            ),
-        ],
-      ),
+              }
+            },
+          ),
+      ],
       body: SelectionArea(
         child: ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 28),
@@ -1374,13 +1352,8 @@ class _ReadinessPageState extends State<_ReadinessPage> {
   @override
   Widget build(BuildContext context) {
     final r = _readiness;
-    return Scaffold(
-      backgroundColor: Nova.sheet,
-      appBar: AppBar(
-        backgroundColor: Nova.sheet,
-        centerTitle: true,
-        title: Text(_t('准备情况', 'Setup')),
-      ),
+    return NovaPage(
+      title: _t('准备情况', 'Setup'),
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 28),
         children: [

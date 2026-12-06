@@ -96,7 +96,6 @@ import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
-import 'local_tasks.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
@@ -127,7 +126,6 @@ import 'artifacts_page.dart';
 import 'pet_avatar.dart';
 import 'provider_credentials_sheet.dart';
 import 'theme.dart';
-import 'local_workspace.dart';
 import '../agent/local_agent.dart';
 import 'native_abilities.dart';
 import '../personal/life_host.dart';
@@ -2687,6 +2685,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               language: language,
               assistantName: _assistantName,
               avatar: _progressAvatar,
+            ),
+      diaryCount: diary?.entries.length,
+      // The same profile the bottom bar's tab shows, kept current there.
+      profile: _experience
+          ? null
+          : (context, child) => ListenableBuilder(
+              listenable: Listenable.merge([lifeHost, _profileChanges]),
+              builder: (context, _) {
+                final connector = feishu;
+                if (connector == null) return child(_localProfileView(null));
+                return LocalProfileScope(
+                  host: connector,
+                  publication: lifeHost.publication,
+                  repository: profileAgent?.repository,
+                  revision: _profileRevision,
+                  changes: profileGeneration,
+                  builder: (context, _, value, _, _, _) =>
+                      child(_localProfileView(value)),
+                );
+              },
+            ),
+      onEditUserName: _experience
+          ? null
+          : () => unawaited(
+              editUserName(
+                context,
+                store: UserNameStore.shared,
+                language: language,
+              ),
             ),
       onEditPersona: () => unawaited(_openNova()),
     );

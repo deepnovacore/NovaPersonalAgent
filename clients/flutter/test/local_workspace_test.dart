@@ -107,7 +107,7 @@ void main() {
       expect(identical(host.store, store), isTrue);
       await tester.tapAt(const Offset(20, 20));
       await settle(tester);
-      await openSettingsItem(tester, 'Local data');
+      await openSettingsItem(tester, 'Devices');
       await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -142,7 +142,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('goals.ideas')));
     await settle(tester);
     expect(find.text('Learn pottery'), findsOneWidget);
-    await tester.tap(find.text('Make it a goal'));
+    await tester.tap(find.byTooltip('Make it a goal'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     final goals = repo.life['goals'] as List;
@@ -176,7 +176,7 @@ void main() {
           of: find
               .ancestor(of: find.text(title), matching: find.byType(Row))
               .first,
-          matching: find.text('Make it a goal'),
+          matching: find.byTooltip('Make it a goal'),
         ),
       );
       await tester.pump();
@@ -184,7 +184,7 @@ void main() {
       // Close the sheet; the notice stays on the root overlay.
       await tester.tapAt(const Offset(20, 20));
       await settle(tester);
-      expect(find.text('Make it a goal'), findsNothing);
+      expect(find.byTooltip('Make it a goal'), findsNothing);
     }
 
     await makeGoal('Learn pottery');
