@@ -104,7 +104,7 @@ const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
 const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
-import {ScheduledAppContext,type AppContextSection} from './app-context.js';
+import {ScheduledAppContext,type AppContextSection,type AppContextReadOptions} from './app-context.js';
 import {canonicalJson} from '../text/canonical-json.js';
 import {goalProgressUpdateSchema,groundGoalCheckins,type GoalCheckinInput,type GoalCheckinWriter,type GoalProgressWriter} from '../model/goal-checkin-writer.js';
 import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './goal-checkin.js';
@@ -540,7 +540,7 @@ export class PersonalAgentHost {
             await this.#commit(next)
         })
     }
-    readAppContext(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant){return this.appContext.read(section,cursor,grant)}
+    readAppContext(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options?:AppContextReadOptions){return this.appContext.read(section,cursor,grant,options)}
     async recentScheduledSummaries(grant:ScheduledRunGrant){
         this.scheduledAuthority.assert(grant,grant.fence)
         const run=this.schedules.getRun(grant.run_id),summaries=[]

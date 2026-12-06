@@ -5,7 +5,10 @@ import type {JsonValue} from '../core/events.js'
 import type {PersonalAgentHost} from './host.js'
 import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import {scheduleHash} from './scheduled-tasks.js'
-const sectionSchema=z.enum(['todos','goals','tasks','profile','projects'])
+import {digestWindow,MAX_DIGEST_CALLS,type DigestBudget,type MessageDigester,type MessageDigestWindow} from './message-digest.js'
+const sectionSchema=z.enum(['todos','goals','tasks','profile','projects','messages'])
+const DAY_MS=86400000
+const windowSchema=z.object({since:z.string(),before:z.string()}).strict()
 export type AppContextSection=z.infer<typeof sectionSchema>
 export interface AppContextPage{
  section:AppContextSection
@@ -16,32 +19,58 @@ export interface AppContextPage{
  coverage:{complete:boolean;omitted:number;truncated:boolean;collection_version:string}
  evidence_refs:string[]
  observed_at:string
+ /** Messages only: the fixed time window and what was folded, cached, called, skipped or not readable. */
+ window?:{since:string;before:string;stats:MessageDigestWindow['stats'];skipped:MessageDigestWindow['skipped']}
 }
+export interface AppContextReadOptions {last_days?:number;digester?:MessageDigester;signal?:AbortSignal}
 export class ScheduledAppContext{
  constructor(readonly host:PersonalAgentHost){}
- async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant):Promise<AppContextPage>{
+ readonly #budgets=new Map<string,{budget:DigestBudget;queue:Promise<unknown>}>()
+ async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options:AppContextReadOptions={}):Promise<AppContextPage>{
   section=sectionSchema.parse(section);this.host.scheduledAuthority.assert(grant,grant.fence)
-  if(!this.host.schedules.getRun(grant.run_id).definition.context[section==='profile'||section==='projects'?'memory':section])throw Error('context_not_authorized')
-  const projection=await this.#project(section,grant.consumer,grant.task_id),version=scheduleHash(projection)
-  let offset=0
+  const context=this.host.schedules.getRun(grant.run_id).definition.context
+  if(!context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section])throw Error('context_not_authorized')
+  let offset=0,parsed:{section:AppContextSection;version:string;offset:number;window?:{since:string;before:string}|undefined}|undefined
   if(cursor){
-   let parsed:{section:AppContextSection;version:string;offset:number}
-   try{z.string().max(1024).parse(cursor);parsed=z.object({section:sectionSchema,version:z.string(),offset:z.number().int().nonnegative()}).strict().parse(JSON.parse(Buffer.from(cursor,'base64url').toString('utf8')))}catch{throw Error('context_cursor_invalid: start with cursor null; otherwise copy next_cursor unchanged')}
-   if(parsed.section!==section||parsed.version!==version)throw Error('context_cursor_stale');offset=parsed.offset
+   try{z.string().max(1024).parse(cursor);parsed=z.object({section:sectionSchema,version:z.string(),offset:z.number().int().nonnegative(),window:windowSchema.optional()}).strict().parse(JSON.parse(Buffer.from(cursor,'base64url').toString('utf8')))}catch{throw Error('context_cursor_invalid: start with cursor null; otherwise copy next_cursor unchanged')}
+   if(parsed!.section!==section)throw Error('context_cursor_stale')
   }
+  let window:{since:string;before:string}|undefined,digest:MessageDigestWindow|undefined
+  if(section==='messages'){
+   const before=Date.now(),days=z.number().int().min(1).max(31).parse(options.last_days??7)
+   window=parsed?.window??{since:new Date(before-days*DAY_MS).toISOString(),before:new Date(before).toISOString()}
+   digest=await this.#messages(grant,window,options)
+  }
+  const projection=digest?{items:digest.items,omitted:digest.stats.omitted,skipped:digest.skipped}:await this.#project(section as Exclude<AppContextSection,'messages'>,grant.consumer,grant.task_id),version=scheduleHash(projection)
+  if(parsed){if(parsed.version!==version)throw Error('context_cursor_stale');offset=parsed.offset}
   if(offset>projection.items.length)throw Error('context_cursor_stale')
   const items=projection.items.slice(offset,offset+20),truncated=items.some(item=>item.truncated===true)
-  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:['app:'+section+':'+version],observed_at:new Date().toISOString()}
-  while(Buffer.byteLength(JSON.stringify(page))>30000&&items.length>1){items.pop();page.coverage.truncated=true}
+  // A message digest is checked by its batch: the cache entry exists only while every message behind it is readable.
+  const refs=()=>digest?items.map(item=>'app:messages:'+item.id):['app:'+section+':'+version]
+  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:refs(),observed_at:new Date().toISOString(),...(digest&&window?{window:{...window,stats:digest.stats,skipped:digest.skipped}}:{})}
+  while(Buffer.byteLength(JSON.stringify(page))>30000&&items.length>1){items.pop();page.coverage.truncated=true;page.evidence_refs=refs()}
   const next=offset+items.length
-  if(next<projection.items.length)page.next_cursor=Buffer.from(JSON.stringify({section,version,offset:next})).toString('base64url')
-  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated
+  if(next<projection.items.length)page.next_cursor=Buffer.from(JSON.stringify({section,version,offset:next,...(window?{window}:{})})).toString('base64url')
+  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
   if(Buffer.byteLength(JSON.stringify(page))>32768)throw Error('context_capacity')
   await this.host.tasks.recordContextEvidence(grant.fence,randomUUID(),JSON.stringify(page),page.evidence_refs)
   return page
  }
+ /** One digest pass at a time per run, so concurrent pages never spend the call budget twice. */
+ async #messages(grant:ScheduledRunGrant,window:{since:string;before:string},options:AppContextReadOptions):Promise<MessageDigestWindow>{
+  const memory=this.host.options.memory()
+  if(!grant.consumer||!options.digester||!memory?.messageWindow||!memory.messageDigests||!memory.storeMessageDigest)throw Error('messages_unavailable')
+  const source={messageWindow:memory.messageWindow.bind(memory),messageDigests:memory.messageDigests.bind(memory),storeMessageDigest:memory.storeMessageDigest.bind(memory)}
+  let entry=this.#budgets.get(grant.run_id)
+  if(!entry){entry={budget:{used:0,limit:MAX_DIGEST_CALLS},queue:Promise.resolve()};this.#budgets.set(grant.run_id,entry)}
+  const run=entry.queue.then(()=>digestWindow({source,digester:options.digester!,recipients:[grant.consumer!],...window,budget:entry.budget,...(options.signal?{signal:options.signal}:{})}))
+  entry.queue=run.catch(()=>undefined)
+  return await run
+ }
+ /** Digest calls spent by a run so far; for diagnostics and tests. */
+ digestCalls(runId:string):number{return this.#budgets.get(runId)?.budget.used??0}
  async validateTask(taskId:string,consumer:string|null,recipient=consumer):Promise<boolean>{
   for(const evidence of this.host.tasks.evidence(taskId).filter(item=>item.kind==='context')){
    let page:AppContextPage & {projection?:UnifiedRetrievalResult|RetrievedEvidenceResult}
@@ -65,14 +94,16 @@ export class ScheduledAppContext{
   return true
  }
  async validateRefs(refs:readonly string[],consumer:string|null,taskId:string):Promise<boolean>{
+  const memory=this.host.options.memory()
   for(const ref of refs){
-   const match=/^app:(todos|goals|tasks|profile|projects):([a-f0-9]{64})$/.exec(ref)
-   if(match){if(scheduleHash(await this.#project(sectionSchema.parse(match[1]),consumer,taskId))!==match[2])return false}
-   else if(!consumer||!await this.host.options.memory()?.canReadConversationEvidence?.(ref,consumer))return false
+   const match=/^app:(todos|goals|tasks|profile|projects):([a-f0-9]{64})$/.exec(ref),batch=/^app:messages:([a-f0-9]{64})$/.exec(ref)
+   if(match){if(scheduleHash(await this.#project(sectionSchema.exclude(['messages']).parse(match[1]),consumer,taskId))!==match[2])return false}
+   else if(batch){if(!consumer||!memory?.messageDigests||!(await memory.messageDigests([batch[1]!],[consumer]))[batch[1]!])return false}
+   else if(!consumer||!await memory?.canReadConversationEvidence?.(ref,consumer))return false
   }
   return true
  }
- async #project(section:AppContextSection,consumer:string|null,taskId:string){
+ async #project(section:Exclude<AppContextSection,'messages'>,consumer:string|null,taskId:string){
   await this.host.life.refresh()
   const items:AppContextPage['items']=[];let omitted=0
   if(section==='tasks'){

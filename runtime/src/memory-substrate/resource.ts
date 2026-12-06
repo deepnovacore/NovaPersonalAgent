@@ -10,6 +10,7 @@ import {withModelPurpose} from '../model/model-purpose.js'
 import {SOURCE_PROCESSING_GOAL,SOURCE_PROCESSING_INSTRUCTIONS} from '../core/source-processing-instructions.js'
 import {explicitMemoryTurn,preferredNameTextSchema,type ExplicitMemoryTurn,type ExplicitMemoryArguments,type ExplicitMemoryLookup,type ExplicitMemoryReceipt,type ExplicitMemoryPage} from '../memory/explicit-memory.js'
 import {profileSourceInput} from './profile-source-input.js'
+import {digestValueSchema,windowMessage,type DigestValue,type MessageWindowPage,type WindowQuery,type WindowResult} from './message-window.js'
 import {GatewayPersonalWriter} from '../model/personal-writer.js'
 import {type ProfileDraft,type ProfileObservation,type ProfileInput} from '../personal-agent/profile-warmup.js'
 import {processingRequestSchema,SOURCE_PROCESSING_VERSION,type ProcessingRequest} from './source-processing.js'
@@ -857,6 +858,16 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     if(!ids.length)return []
     return z.array(z.string()).parse(await this.options.client.memory('timeline_retired',{ids:[...ids]}))
   }
+  async messageWindow(query:WindowQuery):Promise<WindowResult>{
+    this.#ready()
+    const page=await this.options.client.memory('message_window',{action:'read',source_prefix:this.prefix,providers:[...query.providers],since:query.since,before:query.before,after:query.after}) as MessageWindowPage
+    return {next:page.next,omitted:page.omitted,messages:z.array(EvidenceRecordSchema).parse(page.records).map(windowMessage)}
+  }
+  async messageDigests(keys:readonly string[],providers:readonly string[]):Promise<Record<string,DigestValue>>{
+    this.#ready();if(!keys.length)return {}
+    return z.record(z.string(),digestValueSchema).parse(await this.options.client.memory('message_window',{action:'digest_get',source_prefix:this.prefix,providers:[...providers],keys:[...keys]}))
+  }
+  async storeMessageDigest(key:string,value:DigestValue):Promise<void>{this.#ready();await this.options.client.memory('message_window',{action:'digest_put',source_prefix:this.prefix,key,value})}
   async timelineEvidence(retainedIds:readonly string[]=[]){
     const records=z.array(EvidenceRecordSchema).parse(await this.options.client.memory('timeline_evidence',{source_prefix:this.prefix,provider:this.#extractionFingerprint(),limit:5000,retained_ids:[...retainedIds]}))
     const since=Date.now()-14*86400000
