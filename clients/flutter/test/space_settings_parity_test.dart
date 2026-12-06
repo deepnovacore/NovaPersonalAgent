@@ -53,16 +53,7 @@ void main() {
         await tester.tap(find.text('Me'));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
-        await tester.tap(find.byKey(const ValueKey('home.menu')));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        for (final label in ['Connectors', 'Phone schedules']) {
-          expect(find.text(label), findsOneWidget, reason: 'persona: $persona');
-        }
-        await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+        await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         entries.add(

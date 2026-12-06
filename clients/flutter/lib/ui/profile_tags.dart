@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../context/display_contract.dart'
     show legacyInterestParts, profileEntryKey;
 import 'theme.dart';
+import 'motion.dart';
 
 List<String>? _refs(Object? value) {
   if (value is! List) return null;
@@ -325,10 +326,18 @@ class _ProfileTagsState extends State<ProfileTags> {
             scheme.onPrimaryContainer,
             _isNew(item),
             trailing: detail
-                ? Icon(
-                    open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                    size: 15,
-                    color: scheme.onPrimaryContainer,
+                ? AnimatedRotation(
+                    // The one arrow turns rather than swapping for another.
+                    turns: open ? .5 : 0,
+                    duration: NovaMotion.of(context).reduced
+                        ? Duration.zero
+                        : NovaMotion.quick,
+                    curve: NovaMotion.standard,
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 15,
+                      color: scheme.onPrimaryContainer,
+                    ),
                   )
                 : null,
           ),

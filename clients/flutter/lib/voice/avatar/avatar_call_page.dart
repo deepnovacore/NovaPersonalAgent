@@ -561,7 +561,7 @@ class _WaveformState extends State<_Waveform>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: NovaMotion.loopBusy,
   );
   bool _reduce = false;
 
@@ -569,11 +569,7 @@ class _WaveformState extends State<_Waveform>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduce = MediaQuery.disableAnimationsOf(context);
-    if (_reduce) {
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat();
-    }
+    _c.loop(context);
   }
 
   @override
@@ -629,7 +625,8 @@ class _BlinkingCaretState extends State<_BlinkingCaret>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 600),
+    // Each blink is half of a busy cycle: on, then off.
+    duration: NovaMotion.loopBusy ~/ 2,
   );
 
   @override
@@ -714,8 +711,8 @@ class _Captions extends StatelessWidget {
 
   void _openHistory(BuildContext context) {
     final zh = _Lang.of(context);
-    showModalBottomSheet<void>(
-      context: context,
+    showNovaSheet<void>(
+      context,
       backgroundColor: const Color(0xFF0F151D),
       isScrollControlled: true,
       constraints: BoxConstraints(

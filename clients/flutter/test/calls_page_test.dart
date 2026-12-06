@@ -54,6 +54,20 @@ void main() {
 
   Finder row(String id) => find.byKey(ValueKey('calls.$id'));
 
+  test('the Settings row says whether AI calling is off, unready or on', () {
+    calls.answering = const CallAnsweringConfig();
+    expect(callsStandingLabel(calls, 'zh'), '未开启');
+    calls.answering = const CallAnsweringConfig(enabled: true);
+    calls.standingBy = false;
+    expect(callsStandingLabel(calls, 'zh'), '还差准备');
+    expect(callsStandingLabel(calls, 'en'), 'Setup unfinished');
+    calls.standingBy = true;
+    expect(callsStandingLabel(calls, 'zh'), '待命中');
+    // Not checked yet reads as standing by, as the drawer did.
+    calls.standingBy = null;
+    expect(callsStandingLabel(calls, 'en'), 'Standing by');
+  });
+
   testWidgets('answering rules show only what applies', (tester) async {
     answeringOn = false;
     await open(tester);

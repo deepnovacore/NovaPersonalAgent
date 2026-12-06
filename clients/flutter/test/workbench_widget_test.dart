@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
+import 'package:nova_mobile/ui/goal_card.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/task_details.dart';
@@ -311,16 +314,10 @@ void main() {
     },
   );
 
-  testWidgets('Ideas and Goals keep the create action scoped to each page', (
+  testWidgets('Ideas keep their + key; the Goals page has none', (
     tester,
   ) async {
-    final sent = <Map<String, dynamic>>[];
-    final store = PersonalStore(
-      send: (value) {
-        sent.add(value);
-        return true;
-      },
-    );
+    final store = PersonalStore(send: (_) => true);
     addTearDown(store.dispose);
     store.setConnected(true);
     await tester.pumpWidget(
@@ -340,27 +337,268 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.byTooltip('New goal'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Ship the update');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(sent.last['params'], {
-      'op': 'create',
-      'kind': 'goal',
-      'title': 'Ship the update',
-    });
-    store.receive({
-      'type': 'personal.result',
-      'request_id': sent.last['request_id'],
-      'ok': true,
-      'data': {'id': 'goal'},
-    });
-    await tester.pump();
+    expect(find.byTooltip('New goal'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
     await tester.pumpWidget(const SizedBox());
     store.setConnected(false);
     await tester.pump();
   });
+
+  testWidgets('a goal card shows its next step; the circle ticks it off', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final store = PersonalStore(
+      send: (v) {
+        sent.add(v);
+        return true;
+      },
+    );
+    addTearDown(store.dispose);
+    store.setConnected(true, instance: 'one');
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'todos': [
+          {
+            'kind': 'todo',
+            'id': 'later',
+            'title': 'Book a race',
+            'goal_id': 'g',
+            'status': 'open',
+            'version': 1,
+            'created_at': '2026-11-02T08:00:00Z',
+          },
+          {
+            'kind': 'todo',
+            'id': 'first',
+            'title': 'Run 5 km',
+            'goal_id': 'g',
+            'status': 'open',
+            'version': 4,
+            'created_at': '2026-11-01T08:00:00Z',
+          },
+        ],
+        'ideas': [],
+        'goals': [
+          {
+            'kind': 'goal',
+            'id': 'g',
+            'title': 'Run a half marathon',
+            'status': 'active',
+            'version': 2,
+          },
+          {
+            'kind': 'goal',
+            'id': 'p',
+            'title': 'Learn piano',
+            'status': 'paused',
+            'version': 1,
+          },
+        ],
+        'profile': {'about': '', 'version': 0},
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkbenchPage(store: store, page: 4, onSettings: () {}),
+        ),
+      ),
+    );
+    final active = find.byKey(const ValueKey('goal.g'));
+    expect(
+      find.descendant(of: active, matching: find.text('Next: Run 5 km')),
+      findsOneWidget,
+    );
+    // A paused goal says how to pick it up, and has nothing to tick.
+    final paused = find.byKey(const ValueKey('goal.p'));
+    expect(
+      find.descendant(
+        of: paused,
+        matching: find.text('Paused. Tap to pick it up again'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<GoalCard>(paused).onCheck, isNull);
+    // Ticking the circle marks that step done, at its own version.
+    final before = sent.length;
+    tester.widget<GoalCard>(active).onCheck!();
+    // A second tap while the first is on its way sends nothing more.
+    tester.widget<GoalCard>(active).onCheck!();
+    await tester.pump();
+    expect(sent.length, before + 1);
+    expect(tester.widget<GoalCard>(active).checkBusy, isTrue);
+    expect(sent.last['method'], 'life.mutate');
+    expect(sent.last['params'], containsPair('id', 'first'));
+    expect(sent.last['params'], containsPair('expected_version', 4));
+    expect(jsonEncode(sent.last['params']), contains('"done"'));
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
+
+  testWidgets('a goal card opens the whole goal: criteria, progress, every '
+      'step, and its actions', (tester) async {
+    final sent = <Map<String, dynamic>>[];
+    final store = PersonalStore(
+      send: (v) {
+        sent.add(v);
+        return true;
+      },
+    );
+    addTearDown(store.dispose);
+    store.setConnected(true, instance: 'one');
+    Map<String, dynamic> todo(String id, String title, String status) => {
+      'kind': 'todo',
+      'id': id,
+      'title': title,
+      'goal_id': 'g',
+      'status': status,
+      'version': 1,
+      'created_at': '2026-11-0${id.length}T08:00:00Z',
+    };
+    void state(int revision, List<Map<String, dynamic>> todos) => store.receive(
+      {
+        'type': 'personal.state',
+        'revision': revision,
+        'life': {
+          'todos': todos,
+          'ideas': [],
+          'goals': [
+            {
+              'kind': 'goal',
+              'id': 'g',
+              'title': 'Run a half marathon',
+              'status': 'active',
+              'success_criteria': 'Finish under 2 hours',
+              'progress': {
+                'done': todos.where((t) => t['status'] == 'done').length,
+                'total': todos.where((t) => t['status'] != 'cancelled').length,
+              },
+              'version': 2,
+            },
+          ],
+          'profile': {'about': '', 'version': 0},
+        },
+      },
+    );
+    state(1, [
+      todo('a', 'Buy shoes', 'done'),
+      todo('bb', 'Run 5 km', 'open'),
+      todo('ccc', 'Book a race', 'open'),
+      todo('dddd', 'Skipped', 'cancelled'),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkbenchPage(store: store, page: 4, onSettings: () {}),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Run a half marathon'));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('goal.detail.g'));
+    expect(sheet, findsOneWidget);
+    expect(
+      find.descendant(of: sheet, matching: find.text('Finish under 2 hours')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text('1/3 steps')),
+      findsOneWidget,
+    );
+    // Open steps first, done ones after; cancelled ones stay out.
+    final titles = [
+      for (final tile in tester.widgetList<NovaTile>(
+        find.descendant(of: sheet, matching: find.byType(NovaTile)),
+      ))
+        tile.title,
+    ];
+    expect(titles, ['Run 5 km', 'Book a race', 'Buy shoes']);
+    // Any step can be ticked from here, not just the next one.
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Book a race'),
+          matching: find.byType(NovaTile),
+        ),
+        matching: find.byType(RoundCheck),
+      ),
+    );
+    await tester.pump();
+    expect(sent.last['params'], containsPair('id', 'ccc'));
+    expect(jsonEncode(sent.last['params']), contains('"done"'));
+    // The sheet follows the store.
+    state(2, [
+      todo('a', 'Buy shoes', 'done'),
+      todo('bb', 'Run 5 km', 'open'),
+      todo('ccc', 'Book a race', 'done'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: sheet, matching: find.text('2/3 steps')),
+      findsOneWidget,
+    );
+    // The goal's own actions come from the same menu as before.
+    await tester.tap(find.byKey(const ValueKey('goal.detail.more')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.text('Complete'), findsOneWidget);
+    expect(find.text('Archive'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
+
+  testWidgets(
+    'an empty Goals page offers five directions and one of your own',
+    (tester) async {
+      final store = PersonalStore(send: (_) => true);
+      addTearDown(store.dispose);
+      store.setConnected(true);
+      final delegated = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkbenchPage(
+            store: store,
+            page: 4,
+            onSettings: () {},
+            onDelegate: delegated.add,
+          ),
+        ),
+      );
+      await tester.pump();
+      for (final area in [
+        'Health',
+        'Relationships',
+        'Money',
+        'Work and study',
+        'Hobbies',
+      ]) {
+        final card = find.byKey(ValueKey('goals.starter.$area'));
+        expect(card, findsOneWidget, reason: area);
+        expect(tester.widget(card), isA<GoalCard>());
+      }
+      expect(find.byKey(const ValueKey('goals.starter.own')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is GoalCard &&
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('goals.starter.'),
+        ),
+        findsNWidgets(6),
+      );
+      await tester.tap(find.byKey(const ValueKey('goals.starter.Money')));
+      expect(delegated.single, 'I want to set a goal for Money: ');
+      await tester.pumpWidget(const SizedBox());
+      store.setConnected(false);
+      await tester.pump();
+    },
+  );
+
   testWidgets('Todo details save retains the version and closes cleanly', (
     tester,
   ) async {
@@ -624,7 +862,13 @@ void main() {
       ),
     );
     expect(find.text('Daily assistant'), findsOneWidget);
-    await tester.tap(find.text('Set as goal'));
+    // Drawn as the goal it would become; its plus sets it.
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('goals.suggestion.g1')),
+        matching: find.byType(GoalCardPlus),
+      ),
+    );
     await tester.pump();
     expect(sent.last['method'], 'context.adopt');
     expect(sent.last['params'], {'id': 'g1'});

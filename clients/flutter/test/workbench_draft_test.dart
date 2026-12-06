@@ -130,13 +130,19 @@ void main() {
     final (:life, :store) = await _local();
     final delegated = <String>[];
     await _pump(tester, store, 4, delegated);
+    // The Goals page has no + key; writing one's own goal is the last card.
+    expect(find.byTooltip('New goal'), findsNothing);
+    await tester.ensureVisible(find.text('Write one myself'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Write one myself'));
-    await tester.tap(find.byTooltip('New goal'));
+    await tester.tap(find.text('Write one myself'));
     await tester.pump();
     expect(find.byType(TextField), findsNothing);
     expect(delegated, hasLength(2));
     expect(delegated, everyElement(startsWith('Help me set a goal: ')));
     expect(delegated[0], isNot(delegated[1]));
+    await tester.ensureVisible(find.text('Health'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Health'));
     expect(delegated.last, 'I want to set a goal for Health: ');
 
@@ -166,13 +172,18 @@ void main() {
     await life.mutate({'op': 'create', 'kind': 'idea', 'title': '手冲'});
     final delegated = <String>[];
     await _pump(tester, store, 4, delegated);
+    // A goal opens its details; its actions are under More.
     await tester.tap(find.text('Run'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('goal.detail.more')));
     await tester.pumpAndSettle();
     expect(find.text('Edit title'), findsNothing);
     expect(find.text('Edit notes'), findsNothing);
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(delegated.single, 'Change the goal “Run” to: ');
+    // The details close so they do not cover the chat.
+    expect(find.byKey(const ValueKey('goal.detail.more')), findsNothing);
 
     await _pump(tester, store, 3, delegated, language: 'zh');
     await tester.tap(find.text('手冲'));

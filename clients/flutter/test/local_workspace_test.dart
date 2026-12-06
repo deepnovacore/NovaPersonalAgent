@@ -30,6 +30,12 @@ Future<void> mount(WidgetTester tester, LocalLife repo) async {
   await tester.pump(const Duration(milliseconds: 100));
 }
 
+/// The shell keeps a progress animation running; pump past a transition.
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+}
+
 void main() {
   testWidgets('profile reads phone data without a computer', (tester) async {
     final repo = LocalLife(MemoryLifePersistence());
@@ -42,7 +48,7 @@ void main() {
     await mount(tester, repo);
     await tester.tap(find.text('Me'));
     await tester.pump();
-    await tester.tap(find.text('About you'));
+    await tester.tap(find.byKey(const ValueKey('knowledge-card')));
     await tester.pumpAndSettle();
     expect(find.text('A phone-owned profile'), findsOneWidget);
     expect(find.textContaining('Reconnect to make changes'), findsNothing);
@@ -62,12 +68,14 @@ void main() {
         'title': 'Read locally',
       });
       await mount(tester, repo);
-      await openLibrary(tester, 'Todos');
+      await tester.tap(homeTab('Days'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Read locally').hitTestable(), findsOneWidget);
       expect(find.byTooltip('本机空间'), findsNothing);
       expect(find.textContaining('1 项待同步'), findsNothing);
       await openLibrary(tester, 'Goals');
-      expect(find.byTooltip('New goal'), findsOneWidget);
+      expect(find.text('No goals yet'), findsOneWidget);
     },
   );
   testWidgets(
@@ -85,15 +93,20 @@ void main() {
       await mount(tester, repo);
       final host = tester.widget<NovaApp>(find.byType(NovaApp)).lifeHost!;
       final store = host.store;
-      for (final entry in {
-        'Todos': 'todo',
-        'Ideas': 'idea',
-        'Goals': 'goal',
-      }.entries) {
-        await openLibrary(tester, entry.key);
-        expect(find.text('Local ${entry.value}').hitTestable(), findsOneWidget);
-        expect(identical(host.store, store), isTrue);
-      }
+      await tester.tap(homeTab('Days'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Local todo').hitTestable(), findsOneWidget);
+      expect(identical(host.store, store), isTrue);
+      await openLibrary(tester, 'Goals');
+      expect(find.text('Local goal').hitTestable(), findsOneWidget);
+      expect(identical(host.store, store), isTrue);
+      await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+      await settle(tester);
+      expect(find.text('Local idea').hitTestable(), findsOneWidget);
+      expect(identical(host.store, store), isTrue);
+      await tester.tapAt(const Offset(20, 20));
+      await settle(tester);
       await openSettingsItem(tester, 'Local data');
       await tester.pageBack();
       await tester.pump();
@@ -107,4 +120,107 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('the ideas pill shows only with ideas; one tap makes a goal', (
+    tester,
+  ) async {
+    final repo = LocalLife(MemoryLifePersistence());
+    await repo.open();
+    await mount(tester, repo);
+    await openLibrary(tester, 'Goals');
+    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
+
+    await repo.mutate({
+      'op': 'create',
+      'kind': 'idea',
+      'title': 'Learn pottery',
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('goals.ideas')), findsOneWidget);
+    expect(find.bySemanticsLabel('1 ideas'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+    await settle(tester);
+    expect(find.text('Learn pottery'), findsOneWidget);
+    await tester.tap(find.text('Make it a goal'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final goals = repo.life['goals'] as List;
+    expect(goals, hasLength(1));
+    final idea = (repo.life['ideas'] as List).single as Map;
+    expect((goals.single as Map)['idea_id'], idea['id']);
+    expect((goals.single as Map)['title'], 'Learn pottery');
+    expect(find.textContaining('Now a goal'), findsOneWidget);
+    // Nothing left to decide: the sheet says so and the pill goes.
+    expect(find.text('No ideas left'), findsOneWidget);
+    await tester.tapAt(const Offset(20, 20));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('undo from the ideas sheet still works after it closes, and '
+      'says so when the goal changed elsewhere', (tester) async {
+    final repo = LocalLife(MemoryLifePersistence());
+    await repo.open();
+    for (final title in ['Learn pottery', 'Run a 10k']) {
+      await repo.mutate({'op': 'create', 'kind': 'idea', 'title': title});
+    }
+    await mount(tester, repo);
+    await openLibrary(tester, 'Goals');
+    Future<void> makeGoal(String title) async {
+      await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+      await settle(tester);
+      await tester.tap(
+        find.descendant(
+          of: find
+              .ancestor(of: find.text(title), matching: find.byType(Row))
+              .first,
+          matching: find.text('Make it a goal'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Close the sheet; the notice stays on the root overlay.
+      await tester.tapAt(const Offset(20, 20));
+      await settle(tester);
+      expect(find.text('Make it a goal'), findsNothing);
+    }
+
+    await makeGoal('Learn pottery');
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      (repo.life['goals'] as List).where(
+        (g) => (g as Map)['status'] != 'deleted' && g['deleted'] != true,
+      ),
+      isEmpty,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 7));
+
+    await makeGoal('Run a 10k');
+    final goal = (repo.life['goals'] as List).cast<Map>().firstWhere(
+      (g) => g['title'] == 'Run a 10k',
+    );
+    await repo.mutate({
+      'op': 'update',
+      'kind': 'goal',
+      'id': goal['id'],
+      'expected_version': goal['version'],
+      'title': 'Run a half marathon',
+    });
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text("It changed elsewhere; couldn't undo"), findsOneWidget);
+    expect(
+      (repo.life['goals'] as List).cast<Map>().any(
+        (g) => g['title'] == 'Run a half marathon',
+      ),
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 }

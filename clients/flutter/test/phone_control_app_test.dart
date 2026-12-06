@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
 import 'support/fake_phone_channel.dart';
+import 'support/mobile_navigation.dart';
 
 Future<void> _pumpApp(WidgetTester tester, {PhoneChannel? phone}) async {
   SharedPreferences.setMockInitialValues({'language': 'en'});
@@ -48,10 +49,9 @@ void main() {
     await _pumpApp(tester, phone: channel);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, 'Phone control');
     expect(find.text('Phone control'), findsOneWidget);
     await tester.tap(find.text('Phone control'));
     await tester.pumpAndSettle();
@@ -63,11 +63,11 @@ void main() {
     await _pumpApp(tester);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Model services'), findsOneWidget);
+    // Its section is built, without the row.
+    await scrollSettingsTo(tester, 'Devices');
     expect(find.text('Phone control'), findsNothing);
   });
 
@@ -142,10 +142,9 @@ void main() {
     expect(channel.previews, [true]);
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
-    await tester.pumpAndSettle();
+    await scrollSettingsTo(tester, 'Phone control');
     await tester.tap(find.text('Phone control'));
     await tester.pumpAndSettle();
     expect(channel.previews, [true, false]);

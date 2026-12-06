@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoActionSheet;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -27,6 +28,7 @@ import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
 import 'device_lane_test.dart' show args;
 import 'support/turn_time.dart';
+import 'support/mobile_navigation.dart';
 
 class _Model extends ModelClient {
   final requests = <List<Map<String, dynamic>>>[];
@@ -731,11 +733,8 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 10));
       }
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.clear')));
-      await tester.pumpAndSettle();
-      expect(find.text('Clear this conversation?'), findsOneWidget);
+      await openClearMain(tester);
+      expect(find.byType(CupertinoActionSheet), findsOneWidget);
       expect(
         find.textContaining('Diary entries that cite it'),
         cited ? findsOneWidget : findsNothing,
@@ -802,21 +801,19 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(host.busy, isTrue);
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    await openSettings(tester);
+    await scrollSettingsTo(tester, 'Clear main conversation');
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('drawer.clear')),
-        matching: find.text('A task is running'),
-      ),
+      find.text('A task is running. Clear it once it ends.'),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
+    await tester.tap(find.text('Clear main conversation'));
     await tester.pump();
-    expect(find.text('Clear this conversation?'), findsNothing);
-    tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
     await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
     expect(await host.clearConversation(main), isFalse);
     model.gate!.complete();
     await running;
@@ -824,20 +821,27 @@ void main() {
     model.gate = null;
     model.requests.clear();
 
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
-    await tester.pumpAndSettle();
-    expect(find.text('Clear this conversation?'), findsOneWidget);
+    await openClearMain(tester);
+    expect(find.byType(CupertinoActionSheet), findsOneWidget);
     await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(store.conversation(main)['messages'], isNotEmpty);
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('old reply'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await openClearMain(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CupertinoActionSheet),
+        matching: find.text('Clear main conversation'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Main conversation cleared'), findsOneWidget);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.clear')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear'));
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
     expect(find.text('old reply'), findsNothing);
@@ -862,3 +866,11 @@ void main() {
 }
 
 const _attach = '\n\n$localAttachmentHeader';
+
+/// Settings › Clear main conversation, up to its action sheet.
+Future<void> openClearMain(WidgetTester tester) async {
+  await openSettings(tester);
+  await scrollSettingsTo(tester, 'Clear main conversation');
+  await tester.tap(find.text('Clear main conversation'));
+  await tester.pumpAndSettle();
+}

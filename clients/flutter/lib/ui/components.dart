@@ -126,8 +126,12 @@ class NovaTile extends StatelessWidget {
     this.titleDetail,
     this.titleTag,
     this.muted = false,
+    this.destructive = false,
   });
   final String title;
+
+  /// Red title, for an action that loses something (清空主对话).
+  final bool destructive;
 
   /// Short state after the title on the same line, in the secondary ink
   /// (「技能 · 2 个已启用」).
@@ -184,7 +188,11 @@ class NovaTile extends StatelessWidget {
       maxLines: titleLines,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: muted ? Nova.tertiary : Nova.text,
+        color: muted
+            ? Nova.tertiary
+            : destructive
+            ? Nova.red
+            : Nova.text,
         fontSize: 16,
         height: 1.3,
       ),
@@ -964,7 +972,7 @@ Future<String?> showNovaActions(
     child: CupertinoActionSheet(
       title: title == null
           ? null
-          : Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          : Text(title, maxLines: 4, overflow: TextOverflow.ellipsis),
       actions: [
         for (final action in actions)
           CupertinoActionSheetAction(
@@ -994,8 +1002,8 @@ Future<String?> editTextSheet(
 }) async {
   final controller = TextEditingController(text: value);
   final dirty = editedSince([controller]);
-  final result = await showModalBottomSheet<String>(
-    context: context,
+  final result = await showNovaSheet<String>(
+    context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,

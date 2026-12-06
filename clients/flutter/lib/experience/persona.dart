@@ -11,6 +11,7 @@ import '../space/space_storage.dart';
 import '../ui/timeline_page.dart';
 import '../ui/timeline_briefs.dart';
 import 'persona_sources.dart';
+import '../ui/motion.dart';
 
 /// Tools a persona Space's agent may use: the persona's own sources, local
 /// memory and life, its fictional profile/timeline snapshot, workspace files,
@@ -547,8 +548,8 @@ Future<void> _showSources(
   ExperiencePersonaSources sources,
   Iterable refs,
   String language,
-) => showModalBottomSheet<void>(
-  context: context,
+) => showNovaSheet<void>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   builder: (context) {

@@ -6,6 +6,7 @@ import '../agent_core/provider_credentials.dart';
 import 'components.dart';
 import 'local_dialog.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// One way to show whether a provider has a key, used by every key screen.
 enum CredentialState { configured, missing, optional, repair }
@@ -166,8 +167,8 @@ Future<T?> showCredentialKeySheet<T>(
   final model = TextEditingController();
   final edited = editedSince([key, model]);
   var busy = false;
-  final result = await showModalBottomSheet<T>(
-    context: context,
+  final result = await showNovaSheet<T>(
+    context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,

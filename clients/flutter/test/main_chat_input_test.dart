@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/experience/experience_session.dart';
 import 'package:nova_mobile/experience/persona.dart';
 import 'package:nova_mobile/space/native_scope.dart';
 import 'package:nova_mobile/space/space_root.dart';
@@ -192,9 +193,7 @@ void main() {
         expect(panel.dictation, isNotNull);
         expect(panel.widget.host.experienceModel, isNotNull);
         expect(panel.widget.host.experiencePersona, mode == 'persona');
-        await tester.tap(find.byKey(const ValueKey('home.menu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+        await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);
         expect(find.text('Configure keys'), findsOneWidget);
@@ -250,6 +249,53 @@ void main() {
         );
         expect(panel.input.text, 'Task draft');
         await typeThroughKeyboard('Task draft continued');
+        await hideKeyboard();
+        if (mode == 'ordinary') {
+          // A code redeemed anywhere else updates Me, which already read
+          // "not enrolled".
+          await tester.tap(find.text('Me'));
+          await tester.pumpAndSettle(
+            const Duration(milliseconds: 100),
+            EnginePhase.sendSemanticsUpdate,
+            const Duration(seconds: 3),
+          );
+          final card = find.byKey(const ValueKey('my-overview.experience'));
+          await tester.scrollUntilVisible(
+            card,
+            300,
+            scrollable: find
+                .ancestor(
+                  of: find.text('What I know about you'),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          expect(card, findsOneWidget);
+          expect(
+            find.descendant(of: card, matching: find.text('Active')),
+            findsNothing,
+          );
+          final elsewhere = ExperienceSession(
+            request: (url, body, bearer) async => Uint8List.fromList(
+              utf8.encode(
+                jsonEncode({
+                  'tester_id': 'test_install',
+                  'expires_at': DateTime.now()
+                      .add(const Duration(minutes: 4))
+                      .millisecondsSinceEpoch,
+                }),
+              ),
+            ),
+          );
+          await tester.runAsync(() => elsewhere.redeem('valid'));
+          elsewhere.dispose();
+          await settleUntil(
+            () => find
+                .descendant(of: card, matching: find.text('Active'))
+                .evaluate()
+                .isNotEmpty,
+          );
+        }
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 30)),
