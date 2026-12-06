@@ -234,16 +234,8 @@ class SkillsSettingsPage extends StatelessWidget {
             onTap: () => _openDetail(context, skill.id),
           ),
       ];
-      return Scaffold(
-        backgroundColor: Nova.sheet,
-        appBar: AppBar(
-          backgroundColor: Nova.sheet,
-          centerTitle: true,
-          title: Text(
-            _t('技能', 'Skills'),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
-        ),
+      return NovaPage(
+        title: _t('技能', 'Skills'),
         body: ListView(
           key: const ValueKey('skills.list'),
           padding: EdgeInsets.fromLTRB(
@@ -360,36 +352,33 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
         final builtIn = custom == null ? _builtIn(id, zh) : null;
         final name = custom?.name ?? builtIn!.name;
         final on = store.isEnabled(id);
-        return Scaffold(
-          backgroundColor: Nova.sheet,
-          appBar: AppBar(
-            backgroundColor: Nova.sheet,
-            actions: [
-              if (custom != null)
-                TextButton(
-                  key: const ValueKey('skill.edit'),
-                  onPressed: () async {
-                    final saved = await Navigator.of(context).push<Skill>(
-                      CupertinoPageRoute(
-                        fullscreenDialog: true,
-                        builder: (_) => SkillEditorPage(
-                          store: store,
-                          language: language,
-                          name: custom.name,
-                          description: custom.description,
-                          body: custom.body,
-                          replacing: custom.id,
-                        ),
+        return NovaPage(
+          title: '',
+          actions: [
+            if (custom != null)
+              TextButton(
+                key: const ValueKey('skill.edit'),
+                onPressed: () async {
+                  final saved = await Navigator.of(context).push<Skill>(
+                    CupertinoPageRoute(
+                      fullscreenDialog: true,
+                      builder: (_) => SkillEditorPage(
+                        store: store,
+                        language: language,
+                        name: custom.name,
+                        description: custom.description,
+                        body: custom.body,
+                        replacing: custom.id,
                       ),
-                    );
-                    if (saved != null && mounted) {
-                      setState(() => id = saved.id);
-                    }
-                  },
-                  child: Text(t('编辑', 'Edit')),
-                ),
-            ],
-          ),
+                    ),
+                  );
+                  if (saved != null && mounted) {
+                    setState(() => id = saved.id);
+                  }
+                },
+                child: Text(t('编辑', 'Edit')),
+              ),
+          ],
           body: ListView(
             padding: EdgeInsets.fromLTRB(
               4,

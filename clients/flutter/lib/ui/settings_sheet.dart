@@ -79,7 +79,7 @@ class SettingsGroup extends StatelessWidget {
     this.disabled = const {},
     this.destructive = const {},
     this.hue,
-    this.raised = false,
+    this.raised,
     this.footer,
   });
 
@@ -94,7 +94,7 @@ class SettingsGroup extends StatelessWidget {
   final Color? hue;
 
   /// See [NovaSection.raised].
-  final bool raised;
+  final bool? raised;
   final List<(String, String, IconData)> rows;
   final Map<String, String> subtitles;
 
