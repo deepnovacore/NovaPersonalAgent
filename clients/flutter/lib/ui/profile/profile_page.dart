@@ -366,7 +366,6 @@ class _ProfilePageState extends State<ProfilePage> {
             ...view.coreTags,
             ...view.workItems,
             ...view.interests,
-            ...view.memory.take(ProfileView.shownMemory),
           ])
             item.key,
         ],
@@ -503,7 +502,6 @@ class _ProfilePageState extends State<ProfilePage> {
   );
 
   Widget _content(ProfileView view) {
-    final memory = view.memory.take(ProfileView.shownMemory).toList();
     return ListView(
       padding: EdgeInsets.fromLTRB(
         0,
@@ -579,7 +577,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ?widget.photoProgress,
           _photos(photos),
         ],
-        if (memory.isNotEmpty) _memory(view, memory),
         ?_forgottenEntry(),
       ],
     );
@@ -1135,112 +1132,6 @@ class _ProfilePageState extends State<ProfilePage> {
       '${months[date.month - 1]} ${date.day}',
     );
   }
-
-  Widget _memory(ProfileView view, List<ProfileItem> shown) {
-    final groups = [
-      for (final (kind, zh, en) in profileMemoryKinds) (kind, t(zh, en)),
-    ];
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      decoration: BoxDecoration(
-        color: Nova.cell,
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: _heading(
-              LucideIcons.bookmark,
-              Nova.amber,
-              t(
-                '${widget.assistantName} 记得的事',
-                'What ${widget.assistantName} remembers',
-              ),
-            ),
-          ),
-          for (final (kind, label) in groups)
-            if (shown.any((item) => profileMemoryGroup(item.kind) == kind)) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: Nova.secondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              for (final (index, item)
-                  in shown
-                      .where((item) => profileMemoryGroup(item.kind) == kind)
-                      .indexed) ...[
-                if (index > 0)
-                  Divider(
-                    height: .6,
-                    thickness: .6,
-                    indent: 16,
-                    color: Nova.separator,
-                  ),
-                _row(item),
-              ],
-            ],
-          if (view.memory.length > ProfileView.shownMemory) ...[
-            Divider(height: .6, thickness: .6, color: Nova.separator),
-            InkWell(
-              key: const ValueKey('profile-memory-all'),
-              onTap: () => _showAll(
-                t(
-                  '${widget.assistantName} 记得的事',
-                  'What ${widget.assistantName} remembers',
-                ),
-                () => _view.memory,
-              ),
-              child: SizedBox(
-                height: 48,
-                child: Center(
-                  child: Text(
-                    t('全部', 'All'),
-                    style: TextStyle(color: Nova.accent, fontSize: 14),
-                  ),
-                ),
-              ),
-            ),
-          ] else
-            const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-
-  Widget _row(ProfileItem item) => Semantics(
-    button: true,
-    child: InkWell(
-      onTap: () => _open(item),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  item.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Nova.text, fontSize: 15, height: 1.5),
-                ),
-              ),
-              Icon(LucideIcons.chevronRight, size: 16, color: Nova.tertiary),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _heading(
     IconData icon,
