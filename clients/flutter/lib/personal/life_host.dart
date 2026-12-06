@@ -131,38 +131,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (link != null && ledger.available && !backgroundReader) {
       // A binding saved by the join flow before this Space's ledger was
-      // open: the join finishes here, merging what this device had as the
-      // user decided (11 §10.1).
+      // open: the join finishes here (11 §10.1).
       if (ledger.syncLedger == null) {
-        // The creator stopped between saving the binding and adopting its
-        // data as the genesis: it adopts now, nothing else could have.
-        final creating =
-            link.chain.length == 1 && link.chain.creator == link.device;
-        if (creating) {
-          await ledger.startSync(setup: link);
-        } else {
-          final decided = loadJoinPlan(link.directory);
-          if (decided == null && hasJoinContent(ledger.state)) {
-            // The join was never decided: like a cancel, this Space stays
-            // local and a later join starts clean.
-            await SpaceSync.unbind(
-              link.localSpace,
-              const KeychainBindingStore(),
-              directory: link.directory,
-            );
-            link.removeListener(_syncChanged);
-            if (identical(sync, link)) sync = null;
-            if (identical(ledger.syncSetup, link)) ledger.syncSetup = null;
-            link.dispose();
-            _notify();
-            return ledger;
-          }
-          await ledger.startSync(
-            setup: link,
-            join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
-          );
-          await clearJoinPlan(link.directory);
-        }
+        if (!await _startSaved(link, ledger)) return ledger;
         _checkActive();
       }
       link.attach(ledger);
@@ -432,12 +403,45 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    if (ledger.syncLedger == null) {
-      final creating =
-          link.chain.length == 1 && link.chain.creator == link.device;
-      await ledger.startSync(setup: link, join: !creating);
+    if (ledger.syncLedger == null && !await _startSaved(link, ledger)) {
+      return false;
     }
     _adopt(link, ledger);
+    return true;
+  }
+
+  /// Starts sync on a binding saved before [ledger] took it. The creator
+  /// stopped between saving the binding and adopting its data as the
+  /// genesis: it adopts now, nothing else could have. A joining device joins
+  /// as the user decided (the join plan, 11 §10.1); a join never decided
+  /// while this device has data of its own is dropped like a cancel, so this
+  /// Space stays local and a later join starts clean. False when dropped.
+  Future<bool> _startSaved(SpaceSync link, Ledger ledger) async {
+    final creating =
+        link.chain.length == 1 && link.chain.creator == link.device;
+    if (creating) {
+      await ledger.startSync(setup: link);
+      return true;
+    }
+    final decided = loadJoinPlan(link.directory);
+    if (decided == null && hasJoinContent(ledger.state)) {
+      await SpaceSync.unbind(
+        link.localSpace,
+        const KeychainBindingStore(),
+        directory: link.directory,
+      );
+      link.removeListener(_syncChanged);
+      if (identical(sync, link)) sync = null;
+      if (identical(ledger.syncSetup, link)) ledger.syncSetup = null;
+      link.dispose();
+      _notify();
+      return false;
+    }
+    await ledger.startSync(
+      setup: link,
+      join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
+    );
+    await clearJoinPlan(link.directory);
     return true;
   }
 
