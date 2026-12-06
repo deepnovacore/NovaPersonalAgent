@@ -75,3 +75,10 @@ test('refusal codes and parameter errors are covered by the curated table',()=>{
  for(const code of ['build_finished','conversation_busy','voice_active','source_todo_conflict','stale_reference','reference_not_authorized','outcome_unknown','invalid_params','workspaces_unavailable','unknown_workspace','workspace_name_conflict','workspace_project_conflict','plan_delegation_unknown','plan_version_conflict','generation_conflict','conversation_limit','invalid_project_directory','brief_in_quiet_hours'])
   assert.ok(Object.hasOwn(HOST_REFUSALS,code),`missing curated refusal: ${code}`)
 })
+
+// The React views are not in the scan above yet (many older strings lack English); the devices page is held to it.
+test('the devices page has English for every string it shows', async () => {
+ const source=(await readFile(new URL('react/settings/devices.tsx',RENDERER),'utf8')).replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,'')
+ const missing=[...source.matchAll(CALL)].map(match=>unescape(match[1]??match[2]??'')).filter(message=>HAN.test(message)&&!Object.hasOwn(ENGLISH_MESSAGES,message))
+ assert.deepEqual([...new Set(missing)],[])
+})

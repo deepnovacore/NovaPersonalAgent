@@ -51,9 +51,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.pumpAndSettle();
       expect(find.text('Background model'), findsNothing);
       expect(find.text('Voice settings'), findsNothing);
@@ -146,9 +144,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
@@ -214,9 +210,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();

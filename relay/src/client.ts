@@ -22,7 +22,8 @@ export class RelayClient {
     if (this.base.username || this.base.password || this.base.search || this.base.hash ||
       (this.base.protocol !== 'https:' && !(this.base.protocol === 'http:' &&
        ['127.0.0.1','localhost','[::1]','::1'].includes(this.base.hostname)))) throw new RelayClientError('tls_required',0);
-    if (this.base.pathname !== '/' && this.base.pathname !== '') throw new RelayClientError('origin_url_required',0);
+    // A path prefix (a hub behind a shared reverse proxy) counts as a directory the routes resolve under.
+    this.base.pathname = `${this.base.pathname.replace(/\/+$/u,'')}/`;
     for (const name of ['requestTimeoutMs'] as const) {
       if (options[name] !== undefined && (!Number.isSafeInteger(options[name]) || options[name]! <= 0)) throw new RelayClientError('invalid_options',0);
     }
@@ -50,7 +51,7 @@ export class RelayClient {
     const headers: Record<string,string> = {'accept':'application/json'};
     if (body !== undefined) headers['content-type']='application/json';
     if (auth) headers.authorization=`Bearer ${await this.authorized()}`;
-    const response = await fetch(new URL(path,this.base),{method,headers,
+    const response = await fetch(new URL(path.replace(/^\/+/u,''),this.base),{method,headers,
       ...(body === undefined ? {} : {body:JSON.stringify(body)}),signal:AbortSignal.timeout(this.options.requestTimeoutMs ?? 10000),redirect:'error'});
     const value: unknown = await response.json();
     if (!response.ok) {
@@ -93,7 +94,7 @@ export class RelayClient {
   chainRequests(): Promise<PairingRequest[]> {return this.request('GET','/v1/chain/requests');}
   /** Member chain (12-hub-spec §1). Signed records are their own authority, so these calls carry no session. */
   async createChainSpace(record: string,bootstrapToken: string): Promise<{space:string;length:number;head:string;epoch:number}> {
-    const response = await fetch(new URL('/v1/chain/spaces',this.base),{method:'POST',headers:{'content-type':'application/json',
+    const response = await fetch(new URL('v1/chain/spaces',this.base),{method:'POST',headers:{'content-type':'application/json',
       'x-relay-bootstrap-token':bootstrapToken},body:JSON.stringify({record}),redirect:'error',signal:AbortSignal.timeout(this.options.requestTimeoutMs ?? 10000)});
     const value: unknown = await response.json();
     if (!response.ok) throw new RelayClientError(value && typeof value==='object' && 'error' in value ? String(value.error) : 'relay_error',response.status);

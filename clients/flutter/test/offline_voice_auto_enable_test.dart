@@ -656,9 +656,7 @@ void main() {
 
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Model services'));
     await settle(tester);

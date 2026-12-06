@@ -8,6 +8,9 @@ import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './memb
 import type {JsonObject} from './primitives.js'
 import {isValidOp} from './replay.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
+
+/** Every log the hub keeps for a Space (12 §2.1). */
+export const HUB_LOGS = ['ledger', 'conversations', 'settings', 'work', 'credentials'] as const
 import {b64u, KeyPairs, newRecoveryCode, parseRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
 import type {CounterStore, SyncFile, SyncOptions} from './sync.js'
 
@@ -350,6 +353,25 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** Removes a device and rekeys (12 §1.1). */
+  /**
+   * Deletes what the hub keeps of this Space: every log with its snapshots, and this device's push registration. Only
+   * the sole member may (12 §2.6); otherwise `not_sole`. The member chain stays: public keys and wrapped keys only.
+   */
+  async eraseHub(): Promise<void> {
+    if (this.chain.members.size !== 1) throw new HubFailure('not_sole', 409)
+    for (const name of HUB_LOGS) {
+      const log = this.session.log(name)
+      for (let attempt = 0; ; attempt++) {
+        const status = await log.deleteSpace((await log.status()).lastSeq)
+        if (status === 'ok') break
+        if (status === 'not_sole') throw new HubFailure('not_sole', 409)
+        // A round appended between reading and deleting: read again.
+        if (attempt === 4) throw new HubFailure(status, 409)
+      }
+    }
+    await this.session.call('DELETE', '/v1/push').catch(() => {/* Nothing registered, or no push on this hub. */})
+  }
+
   remove(member: string): Promise<void> {
     return this.chainWrite(() => this.chain.remove({signer: this.device, signerKeys: this.keys, device: member, newKey: randomKey()}))
   }

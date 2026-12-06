@@ -384,22 +384,28 @@ void main() {
       host.dispose();
     });
 
-    testWidgets('a text-only model explains instead of opening photos', (
+    testWidgets('a text-only model greys photos in the menu, with why', (
       tester,
     ) async {
       final (host, _) = await pumpPanel(tester, 'deepseek-chat');
       await tester.tap(find.byKey(const ValueKey('attach-menu')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('attach-photos')));
-      await tester.runAsync(
-        () => Future<void>.delayed(Duration(milliseconds: 50)),
+      expect(find.text('当前模型看不懂图片'), findsNWidgets(2));
+      final photos = tester.widget<ListTile>(
+        find.byKey(const ValueKey('attach-photos')),
       );
+      expect(photos.enabled, isFalse);
+      expect(
+        tester
+            .widget<ListTile>(find.byKey(const ValueKey('attach-file')))
+            .enabled,
+        isTrue,
+      );
+      await tester.tap(find.byKey(const ValueKey('attach-photos')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('vision-unsupported')), findsOneWidget);
-      expect(find.textContaining('deepseek-chat'), findsOneWidget);
-      expect(find.text('换模型'), findsOneWidget);
-      await tester.tap(find.text('知道了'));
-      await tester.pumpAndSettle();
+      // Nothing happens: the sheet stays and no dialog opens.
+      expect(find.byKey(const ValueKey('vision-unsupported')), findsNothing);
+      expect(find.text('文件'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
     });

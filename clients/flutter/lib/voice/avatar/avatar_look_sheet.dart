@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../ui/pet_avatar.dart';
 import '../../ui/theme.dart';
 import 'avatar_service.dart';
+import '../../ui/motion.dart';
 
 /// The chosen look: `id` null means voice. A dismissed sheet returns null.
 typedef AvatarLookChoice = ({String? id});
@@ -17,8 +18,8 @@ Future<AvatarLookChoice?> showAvatarLookSheet(
   required PetAvatarStore petAvatar,
   required String language,
   required Future<ImageProvider?> Function(AvatarCharacter) portrait,
-}) => showModalBottomSheet<AvatarLookChoice>(
-  context: context,
+}) => showNovaSheet<AvatarLookChoice>(
+  context,
   showDragHandle: true,
   builder: (context) => AvatarLookSheet(
     characters: characters,

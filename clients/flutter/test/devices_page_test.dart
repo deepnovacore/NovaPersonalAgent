@@ -1,15 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
-import 'package:nova_mobile/sync/space_sync.dart';
 import 'package:nova_mobile/sync/sync_crypto.dart';
 import 'package:nova_mobile/ui/devices_page.dart';
+import 'package:nova_mobile/ui/my_overview.dart';
 import 'package:nova_mobile/ui/sync_pages.dart';
+import 'package:nova_mobile/ui/sync_server_page.dart';
+import 'package:nova_mobile/sync/space_sync.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
@@ -32,90 +32,133 @@ void main() {
       );
       expect(find.byKey(const ValueKey('devices.add')), findsOneWidget);
       expect(find.byKey(const ValueKey('devices.join')), findsOneWidget);
-      // Nothing about the sync server but the quiet 高级 entry (board B ③).
-      expect(find.byKey(const ValueKey('devices.ownHub')), findsOneWidget);
+      // No sync state while all is well (board B ③); the server stays under
+      // Advanced, chosen before sync is on (board official-hub-1205 A①).
+      expect(find.textContaining('连不上'), findsNothing);
+      expect(find.byKey(const ValueKey('devices.server')), findsOneWidget);
     });
   }
 
-  testWidgets('with an official hub built in, a Space can still start on the '
-      'user\'s own sync server, which its binding keeps', (tester) async {
-    // The test binding answers every request 400; this one talks to a relay.
-    final overrides = HttpOverrides.current;
-    HttpOverrides.global = null;
-    addTearDown(() => HttpOverrides.global = overrides);
-    final relay = await tester.runAsync(_FakeRelay.start);
-    addTearDown(() => tester.runAsync(relay!.close));
-    final host = _CreatingHost();
-    addTearDown(host.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: DevicesPage(
-          host: host,
-          language: 'zh',
-          officialHub: 'https://official.example',
-        ),
-      ),
-    );
-    await tester.pump();
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('devices.ownHub')),
-      100,
-    );
-    await tester.tap(find.byKey(const ValueKey('devices.ownHub')));
-    await tester.pumpAndSettle();
-    expect(find.text('同步服务器地址'), findsOneWidget);
-    expect(find.byKey(const ValueKey('devices.hub.help')), findsOneWidget);
-    await tester.enterText(find.byType(TextField), relay!.url);
-    await tester.tap(find.text('保存'));
-    // Real sockets on one side, the fake clock on the other: turn both.
-    for (var i = 0; i < 200 && !host.created.isCompleted; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
-
-    expect(host.hubs, [relay.url]);
-    expect(relay.creates, 1);
-    final binding =
-        jsonDecode(host.bindings.values['nova.sync.binding.local']!) as Map;
-    expect(binding['hub'], relay.url);
-    expect(find.text('保存恢复码'), findsOneWidget);
-  });
-
-  testWidgets('「添加设备」still uses the official hub without asking', (
+  testWidgets('an address is kept only once it answers like a hub', (
     tester,
   ) async {
-    final host = _CreatingHost(record: true);
+    final prefs = MemoryBindingStore();
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: prefs,
+    );
     addTearDown(host.dispose);
+    final answers = <String, bool>{
+      'https://example.org': false,
+      'https://sync.example.org/space': true,
+    };
     await tester.pumpWidget(
       MaterialApp(
         theme: novaTheme(),
-        home: DevicesPage(
+        home: SyncServerPage(
           host: host,
-          language: 'zh',
-          officialHub: 'https://official.example',
+          probe: (url) async => answers[url]!,
         ),
       ),
     );
+    await tester.tap(find.byKey(const ValueKey('server.own')));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('devices.add')));
+    final field = find.byKey(const ValueKey('server.url'));
+    await tester.enterText(field, 'https://example.org/');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    expect(find.text('同步服务器地址'), findsNothing);
-    expect(host.hubs, ['https://official.example']);
+    expect(find.text('连不上，或者这不是诺诺的同步服务器'), findsOneWidget);
+    expect(host.hubChoice, isNull);
+    await tester.enterText(field, 'https://sync.example.org/space');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.text('✓ 可以连接'), findsOneWidget);
+    expect(host.hubChoice, 'https://sync.example.org/space');
+    expect(
+      await prefs.read('nova.sync.hub.${host.syncSpaceId}'),
+      'https://sync.example.org/space',
+    );
   });
 
-  testWidgets('skipping the recovery code asks once more', (tester) async {
+  testWidgets('a check still out when the default is picked keeps the default',
+      (tester) async {
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: MemoryBindingStore(),
+    );
+    addTearDown(host.dispose);
+    final answer = Completer<bool>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: SyncServerPage(host: host, probe: (_) => answer.future),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('server.own')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('server.url')),
+      'https://sync.example.org',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('server.default')));
+    await tester.pump();
+    answer.complete(true);
+    await tester.pump();
+    expect(host.hubChoice, isNull);
+  }, skip: configuredHub.isEmpty);
+
+  testWidgets('emptying the address forgets the one kept before', (
+    tester,
+  ) async {
+    final prefs = MemoryBindingStore();
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: prefs,
+    );
+    addTearDown(host.dispose);
+    await host.chooseHub('https://sync.example.org');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: SyncServerPage(host: host, probe: (_) async => true),
+      ),
+    );
+    await tester.enterText(find.byKey(const ValueKey('server.url')), '');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(host.hubChoice, isNull);
+  });
+
+  test('a recovery code waits until saved', () async {
+    final prefs = MemoryBindingStore();
+    await prefs.write('nova.sync.recovery.local', 'CODE');
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: prefs,
+    );
+    addTearDown(host.dispose);
+    await host.readSyncPrefs();
+    expect(host.pendingRecovery, 'CODE');
+    await host.recoverySaved();
+    expect(host.pendingRecovery, isNull);
+    expect(await prefs.read('nova.sync.recovery.local'), isNull);
+  });
+
+  testWidgets('the recovery code page answers saved, and back keeps it', (
+    tester,
+  ) async {
     final code = newRecoveryCode();
+    final answers = <bool>[];
     await tester.pumpWidget(
       MaterialApp(
         theme: novaTheme(),
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () =>
-                showRecoveryCode(context, code: code, language: 'zh'),
+            onPressed: () async => answers.add(
+              await showRecoveryCode(context, code: code, language: 'zh'),
+            ),
             child: const Text('open'),
           ),
         ),
@@ -123,22 +166,17 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('保存恢复码'), findsOneWidget);
     expect(
       find.text('${code.substring(0, 4)}  ${code.substring(4, 8)}'),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const ValueKey('recovery.skip')));
+    await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('跳过后不能再查看'), findsOneWidget);
-    await tester.tap(find.text('回去保存'));
+    await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('保存恢复码'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('recovery.skip')));
+    await tester.tap(find.byKey(const ValueKey('recovery.saved')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('recovery.skip.confirm')));
-    await tester.pumpAndSettle();
-    expect(find.text('保存恢复码'), findsNothing);
+    expect(answers, [false, true]);
   });
 
   test('recovery codes avoid look-alike letters', () {
@@ -151,64 +189,68 @@ void main() {
     // Codes issued before L was dropped still work.
     expect(parseRecoveryCode('LLLL-AAAA-BBBB-CCCC-DDDD-EEEE'), isNotNull);
   });
+
+  group('the Me device card', () {
+    final now = DateTime(2026, 12, 5, 12);
+    MyDeviceStatus? status(
+      List<String> others,
+      Map<String, ({DateTime at, String? kind})> seen,
+    ) => myDeviceStatusOf(
+      others: others,
+      seen: seen,
+      label: (d) => 'name of $d',
+      now: now,
+    );
+
+    test('no other member: no computer yet', () {
+      final s = status(const [], const {});
+      expect(s, isNotNull);
+      expect(s!.name, isNull);
+    });
+
+    test('kinds not read yet: no card, not an offline computer', () {
+      expect(status(const ['phone2'], const {}), isNull);
+    });
+
+    test('only phones: no computer yet', () {
+      final s = status(const ['phone2'], {'phone2': (at: now, kind: 'phone')});
+      expect(s!.name, isNull);
+    });
+
+    test('a member of unknown kind is not a computer', () {
+      final s = status(const ['old'], {'old': (at: now, kind: null)});
+      expect(s!.name, isNull);
+    });
+
+    test('the most recently seen desktop, online within five minutes', () {
+      final s = status(
+        const ['mac', 'imac', 'phone2'],
+        {
+          'mac': (
+            at: now.subtract(const Duration(minutes: 2)),
+            kind: 'desktop',
+          ),
+          'imac': (at: now.subtract(const Duration(hours: 1)), kind: 'desktop'),
+          'phone2': (at: now, kind: 'phone'),
+        },
+      );
+      expect(s!.name, 'name of mac');
+      expect(s.online, isTrue);
+      final later = status(
+        const ['imac'],
+        {'imac': (at: now.subtract(const Duration(hours: 1)), kind: 'desktop')},
+      );
+      expect(later!.online, isFalse);
+      expect(later.lastSeen, now.subtract(const Duration(hours: 1)));
+    });
+  });
 }
 
-class _MemoryBindings implements BindingStore {
+class MemoryBindingStore implements BindingStore {
   final values = <String, String>{};
   @override
   Future<String?> read(String key) async => values[key];
   @override
   Future<void> write(String key, String? value) async =>
       value == null ? values.remove(key) : values[key] = value;
-}
-
-/// Creates the Space the way the host does, minus the ledger: a binding in
-/// memory, on whatever hub the page chose.
-class _CreatingHost extends LifeHost {
-  _CreatingHost({this.record = false})
-    : super(repository: LocalLife(MemoryLifePersistence()));
-  final bool record;
-  final hubs = <String>[];
-  final bindings = _MemoryBindings();
-  final created = Completer<void>();
-
-  @override
-  Future<String> createSyncedSpace(String hubUrl) async {
-    hubs.add(hubUrl);
-    if (record) throw StateError('recorded only');
-    try {
-      final (_, code) = await SpaceSync.create(
-        localSpace: syncSpaceId,
-        hubUrl: hubUrl,
-        store: bindings,
-        directory: Directory.systemTemp.createTempSync('nova-devices-'),
-      );
-      return code;
-    } finally {
-      created.complete();
-    }
-  }
-}
-
-/// Accepts a new chain Space, like the relay does.
-class _FakeRelay {
-  _FakeRelay(this._server) {
-    _server.listen((request) async {
-      await request.drain<void>();
-      if (request.method == 'POST' && request.uri.path == '/v1/chain/spaces') {
-        creates++;
-      }
-      request.response
-        ..persistentConnection = false
-        ..headers.contentType = ContentType.json
-        ..write('{}');
-      await request.response.close();
-    });
-  }
-  static Future<_FakeRelay> start() async =>
-      _FakeRelay(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
-  final HttpServer _server;
-  int creates = 0;
-  String get url => 'http://127.0.0.1:${_server.port}';
-  Future<void> close() => _server.close(force: true);
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../ledger/sync.dart';
+import 'endpoint.dart';
 import 'sync_crypto.dart';
 
 // 12 §4: the relay's member-chain and log routes. One [HubClient] per hub
@@ -36,7 +37,7 @@ class HubClient {
     final List<int> bytes;
     try {
       final req = await http
-          .openUrl(method, base.resolve(path))
+          .openUrl(method, underBase(base, path))
           .timeout(const Duration(seconds: 15));
       req.followRedirects = false;
       if (token != null) req.headers.set('authorization', 'Bearer $token');

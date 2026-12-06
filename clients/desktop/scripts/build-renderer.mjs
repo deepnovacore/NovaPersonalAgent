@@ -30,7 +30,7 @@ export async function buildRenderer({outputRoot=process.env.NOVA_DESKTOP_RENDERE
   outdir:out,entryNames:'react/[name]',chunkNames:'chunks/[name]-[hash]',assetNames:'assets/[name]-[hash]',
   bundle:true,splitting:true,format:'esm',platform:'browser',target:'chrome140',jsx:'automatic',
   outExtension:{'.js':'.mjs'},loader:{'.mp4':'file','.png':'file','.woff2':'file'},
-  define:{'process.env.NODE_ENV':'"production"'},sourcemap,metafile:true,logLevel:'warning',
+  define:{'process.env.NODE_ENV':'"production"',__NOVA_HUB_URL__:JSON.stringify((process.env.NOVA_HUB_URL??'').trim().replace(/\/+$/u,''))},sourcemap,metafile:true,logLevel:'warning',
  })
  // AudioWorklet has its own global scope and URL; bundle it separately without React/shared chunks.
  const worklet=await build({entryPoints:[resolve(sourceRoot,'capture-worklet.mjs')],outfile:resolve(out,'capture-worklet.mjs'),bundle:true,format:'esm',platform:'browser',target:'chrome140',metafile:true,logLevel:'warning'})

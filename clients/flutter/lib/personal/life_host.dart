@@ -24,9 +24,15 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     LocalLife? repository,
     LocalNews? newsRepository,
     this.backgroundReader = false,
-  }) : _provided = repository,
+    BindingStore? syncPrefs,
+  }) : _syncPrefs = syncPrefs ?? const KeychainBindingStore(),
+       _provided = repository,
        _providedNews = newsRepository;
   final bool backgroundReader;
+
+  /// Where the chosen hub and an unsaved recovery code wait (board
+  /// official-hub-1205): the keychain, this device only.
+  final BindingStore _syncPrefs;
   final LocalLife? _provided;
   final LocalNews? _providedNews;
   LocalNews? news;
@@ -298,9 +304,54 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   Future<Directory> syncDirectory() =>
       SpaceStorage.directory(space: _spaceScope);
 
+  /// The hub picked under Devices › Advanced before sync is on; null keeps
+  /// the build's encrypted server ([configuredHub]).
+  String? hubChoice;
+
+  /// The recovery code of a Space this device created, kept until the user
+  /// saved it (board official-hub-1205 A④).
+  String? pendingRecovery;
+  bool syncPrefsRead = false;
+
+  String get _hubKey => 'nova.sync.hub.$syncSpaceId';
+  String get _recoveryKey => 'nova.sync.recovery.$syncSpaceId';
+
+  /// The hub a new Space goes to; empty when this build has none and the
+  /// user picked none.
+  String get chosenHub => hubChoice ?? configuredHub;
+
+  Future<void>? _prefsReading;
+
+  /// Reads them once; later calls wait for the same read.
+  Future<void> readSyncPrefs() => _prefsReading ??= _readSyncPrefs();
+
+  Future<void> _readSyncPrefs() async {
+    try {
+      hubChoice = await _syncPrefs.read(_hubKey);
+      pendingRecovery = await _syncPrefs.read(_recoveryKey);
+    } catch (_) {
+      // Keychain locked for a moment: the defaults stand until next time.
+    }
+    syncPrefsRead = true;
+    _notify();
+  }
+
+  Future<void> chooseHub(String? url) async {
+    hubChoice = url;
+    await _syncPrefs.write(_hubKey, url);
+    _notify();
+  }
+
+  /// The user saved the recovery code: this device keeps no copy.
+  Future<void> recoverySaved() async {
+    pendingRecovery = null;
+    await _syncPrefs.write(_recoveryKey, null);
+    _notify();
+  }
+
   /// Turns sync on for this Space on [hubUrl] (S2 board A): this device's
-  /// data becomes the new Space's genesis. Returns the recovery code, shown
-  /// once.
+  /// data becomes the new Space's genesis. The recovery code waits in the
+  /// keychain until the user saved it.
   Future<String> createSyncedSpace(String hubUrl) async {
     final ledger = await openLedger();
     if (ledger == null || !ledger.available) {
@@ -313,6 +364,8 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       store: const KeychainBindingStore(),
       directory: directory,
     );
+    pendingRecovery = code;
+    await _syncPrefs.write(_recoveryKey, code);
     await ledger.startSync(setup: link);
     _adopt(link, ledger);
     return code;
@@ -351,6 +404,36 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void>? _leaving;
 
+  /// Board official-hub-1205: deletes this Space's data from the server and
+  /// turns sync off here; the content stays on this device. Only when this
+  /// device is the Space's last member. Erased again after the link stops,
+  /// in case a round in flight wrote once more.
+  Future<void> eraseSyncedSpace() async {
+    final link = sync;
+    if (link == null) return;
+    // The ledger must be able to go local again before anything is deleted.
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    await link.eraseHub();
+    final directory = link.directory;
+    link.detach();
+    await link.eraseHub().catchError((Object _) {});
+    await ledger.leaveSync();
+    await SpaceSync.unbind(
+      link.localSpace,
+      const KeychainBindingStore(),
+      directory: directory,
+    );
+    link.removeListener(_syncChanged);
+    if (identical(sync, link)) sync = null;
+    link.dispose();
+    pendingRecovery = null;
+    await _syncPrefs.write(_recoveryKey, null).catchError((_) {});
+    _notify();
+  }
+
   /// This device was removed: its content stays and becomes local again,
   /// the binding goes, and the user is told once. A leave that fails (the
   /// ledger unavailable now) is tried again on the next open, since the
@@ -382,6 +465,9 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       link.removeListener(_syncChanged);
       if (identical(sync, link)) sync = null;
       link.dispose();
+      // A code for a Space this device left recovers nothing it wants.
+      pendingRecovery = null;
+      await _syncPrefs.write(_recoveryKey, null).catchError((_) {});
       _notify();
     } finally {
       _leaving = null;

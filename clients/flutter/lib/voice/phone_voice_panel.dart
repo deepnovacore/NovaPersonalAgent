@@ -1058,14 +1058,14 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   /// Two iris rings closing in on the pet while the call connects.
   late final _rings = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    duration: NovaMotion.loopCalm,
   );
 
   /// Sound waves leaving the pet while you speak; how far they travel
   /// follows the microphone level.
   late final _waves = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1600),
+    duration: NovaMotion.loopCalm,
   );
   bool _reduced = false;
 
@@ -1080,14 +1080,12 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   bool get _talking => widget.status == 'speaking' || widget.isPlaying;
   bool get _hearing =>
       widget.status == 'listening' && widget.isUserSpeaking && !_talking;
-  Duration get _period => Duration(
-    milliseconds: switch (widget.status) {
-      'connecting' || 'thinking' => 2400,
-      'speaking' => 1200,
-      'listening' => 1700,
-      _ => 5200,
-    },
-  );
+  Duration get _period => switch (widget.status) {
+    'connecting' || 'thinking' => const Duration(milliseconds: 2400),
+    'speaking' => NovaMotion.loopBusy,
+    'listening' => NovaMotion.loopCalm,
+    _ => const Duration(milliseconds: 5200),
+  };
   Color get _color => switch (widget.status) {
     'error' => Nova.red,
     'muted' => Nova.tertiary,

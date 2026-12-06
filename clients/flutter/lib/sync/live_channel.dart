@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'device_calls.dart';
+import 'endpoint.dart';
 import 'hub_client.dart';
 
 // 12-hub-spec §7: the hub's live channel, mirroring
@@ -130,7 +131,7 @@ class LiveChannel implements CallTransport {
         client.close(force: true);
         return;
       }
-      final base = session.client.base.resolve('/v1/live');
+      final base = underBase(session.client.base, 'v1/live');
       final url = base.replace(scheme: base.scheme == 'https' ? 'wss' : 'ws');
       final pending = _connect(url, {
         'authorization': 'Bearer $token',

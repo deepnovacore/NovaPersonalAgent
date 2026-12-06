@@ -21,6 +21,8 @@ FROM node:24-alpine
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=node:node /source/node_modules ./node_modules
+# Workspace-only versions (relay's jose) are installed beside the package, not hoisted.
+COPY --from=build --chown=node:node /source/relay/node_modules ./relay/node_modules
 COPY --from=build --chown=node:node /build/relay/src ./relay
 COPY --chown=node:node relay/package.json ./package.json
 RUN mkdir -p /data && chown node:node /data

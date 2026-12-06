@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr/qr.dart';
 
 import '../sync/hub_client.dart';
@@ -10,6 +12,7 @@ import '../sync/space_sync.dart';
 import '../sync/sync_crypto.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 // S2 boards A ② ③ and B ①: the recovery code, adding a device and the
 // shared pieces of the join flow.
@@ -90,155 +93,133 @@ Widget _primary(String label, VoidCallback? onPressed, {Key? key}) => SizedBox(
   ),
 );
 
-/// Board A ②: shown once, right after a Space starts syncing. Resolves when
-/// the user saved or skipped it; the code is not kept anywhere.
-Future<void> showRecoveryCode(
+/// Board official-hub-1205 A⑤: opened from the recovery card on the devices
+/// page. Resolves true once the user says it is saved; going back keeps the
+/// card.
+Future<bool> showRecoveryCode(
   BuildContext context, {
   required String code,
   required String language,
-}) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
-    fullscreenDialog: true,
-    builder: (_) => _RecoveryCodePage(code: code, language: language),
-  ),
-);
+}) async =>
+    await Navigator.of(context).push<bool>(
+      novaRoute((_) => _RecoveryCodePage(code: code, language: language)),
+    ) ==
+    true;
 
 class _RecoveryCodePage extends StatelessWidget {
   const _RecoveryCodePage({required this.code, required this.language});
   final String code, language;
   String t(String zh, String en) => _t(language, zh, en);
 
-  Future<void> _skip(BuildContext context) async {
-    final skip = await showModalBottomSheet<bool>(
-      context: context,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                t('跳过后不能再查看', 'You can’t view it again'),
-                style: NovaText.heading,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                t(
-                  '以后只要还有一台设备在，就不受影响；所有设备都丢了，就找不回了。',
-                  'Fine while any device remains; if every device is lost, the Space can’t be recovered.',
-                ),
-                style: NovaText.body.copyWith(color: Nova.secondary),
-              ),
-              const SizedBox(height: 20),
-              _primary(
-                t('回去保存', 'Go back and save'),
-                () => Navigator.pop(sheet, false),
-              ),
-              TextButton(
-                key: const ValueKey('recovery.skip.confirm'),
-                onPressed: () => Navigator.pop(sheet, true),
-                child: Text(
-                  t('仍然跳过', 'Skip anyway'),
-                  style: TextStyle(color: Nova.red),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (skip == true && context.mounted) Navigator.pop(context);
-  }
-
   @override
   Widget build(BuildContext context) {
     final groups = formatRecoveryCode(code).split('-');
-    return PopScope(
-      canPop: false,
-      child: NovaPage(
-        title: '',
-        leading: const SizedBox.shrink(),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-            children: [
-              Text(
-                t('保存恢复码', 'Save your recovery code'),
-                style: NovaText.title,
+    return NovaPage(
+      title: t('恢复码', 'Recovery code'),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+          children: [
+            Text(
+              t(
+                '所有设备都丢了时，用它找回这个空间里的一切。存进密码管理器，或写在纸上；保存后这台设备不再留底。',
+                'If every device is lost, this brings back everything in this Space. Keep it in a password manager or on paper; once saved, this device keeps no copy.',
               ),
-              const SizedBox(height: 8),
-              Text(
-                t(
-                  '所有设备都丢了时，用它找回这个空间里的一切。只显示这一次，这台设备不会留底。',
-                  'If every device is lost, this brings back everything in this Space. It is shown only once and not kept on this device.',
-                ),
-                style: NovaText.body.copyWith(color: Nova.secondary),
+              style: NovaText.body.copyWith(color: Nova.secondary),
+            ),
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              decoration: BoxDecoration(
+                color: Nova.sheetCell,
+                borderRadius: BorderRadius.circular(NovaRadius.panel),
               ),
-              const SizedBox(height: 4),
-              Text(
-                t(
-                  '可以存进密码管理器，或写在纸上。',
-                  'Keep it in a password manager or on paper.',
-                ),
-                style: NovaText.caption,
-              ),
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                decoration: BoxDecoration(
-                  color: Nova.sheetCell,
-                  borderRadius: BorderRadius.circular(NovaRadius.panel),
-                ),
-                child: Column(
-                  children: [
-                    for (var i = 0; i < groups.length; i += 2)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: SelectableText(
-                          groups.skip(i).take(2).join('  '),
-                          key: i == 0 ? const ValueKey('recovery.code') : null,
-                          style: TextStyle(
-                            color: Nova.text,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 3,
-                            fontFamily: 'Menlo',
-                            fontFamilyFallback: const ['Courier', 'monospace'],
-                          ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < groups.length; i += 2)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: SelectableText(
+                        groups.skip(i).take(2).join('  '),
+                        key: i == 0 ? const ValueKey('recovery.code') : null,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 3,
+                          fontFamily: 'Menlo',
+                          fontFamilyFallback: const ['Courier', 'monospace'],
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-              Align(
-                child: TextButton(
-                  onPressed: () =>
-                      Clipboard.setData(ClipboardData(text: groups.join(' '))),
-                  child: Text(t('复制', 'Copy')),
-                ),
+            ),
+            Align(
+              child: TextButton(
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: groups.join(' '))),
+                child: Text(t('复制', 'Copy')),
               ),
-              const SizedBox(height: 24),
-              _primary(
-                t('我已保存', 'I saved it'),
-                () => Navigator.pop(context),
-                key: const ValueKey('recovery.saved'),
-              ),
-              TextButton(
-                key: const ValueKey('recovery.skip'),
-                onPressed: () => _skip(context),
-                child: Text(
-                  t('跳过', 'Skip'),
-                  style: TextStyle(color: Nova.secondary),
-                ),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 24),
+            _primary(
+              t('已保存', 'Saved'),
+              () => Navigator.pop(context, true),
+              key: const ValueKey('recovery.saved'),
+            ),
+          ],
         ),
       ),
     );
   }
 }
+
+/// Board official-hub-1205 A④: at the top of the devices page until the
+/// recovery code is saved. Nothing dismisses it but saving.
+class RecoveryCard extends StatelessWidget {
+  const RecoveryCard({super.key, required this.language, required this.onOpen});
+  final String language;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context) => NovaSection(
+    children: [
+      NovaTile(
+        key: const ValueKey('devices.recovery'),
+        leading: const NovaIconTile(LucideIcons.keyRound),
+        title: _t(language, '保存恢复码', 'Save your recovery code'),
+        subtitle: Text(
+          _t(
+            language,
+            '所有设备都丢了时，用它找回这个空间。',
+            'If every device is lost, this brings the Space back.',
+          ),
+        ),
+        trailing: const CupertinoListTileChevron(),
+        onTap: onOpen,
+      ),
+    ],
+  );
+}
+
+/// The one line under every invitation (board official-hub-1205 A②).
+Widget encryptedFootnote(String language) => Row(
+  mainAxisAlignment: MainAxisAlignment.center,
+  children: [
+    Icon(LucideIcons.lock, size: 13, color: Nova.tertiary),
+    const SizedBox(width: 6),
+    Flexible(
+      child: Text(
+        _t(
+          language,
+          '内容在设备上加密，服务器读不到',
+          'Encrypted on your devices. The server can’t read it.',
+        ),
+        style: NovaText.caption,
+      ),
+    ),
+  ],
+);
 
 /// Board A ③a and ③c on a device already in the Space: show the QR, then
 /// compare digits with the device that scanned it and admit it.
@@ -356,8 +337,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
     }
   }
 
-  Future<bool?> _confirm(String code) => showModalBottomSheet<bool>(
-    context: context,
+  Future<bool?> _confirm(String code) => showNovaSheet<bool>(
+    context,
     isDismissible: false,
     enableDrag: false,
     builder: (sheet) => SafeArea(
@@ -406,8 +387,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
           children: [
             Text(
               t(
-                '在新设备上打开诺诺，点「扫码加入」扫这个码。',
-                'Open Nova on the new device, tap “Scan to join” and scan this code.',
+                '用另一台设备上的诺诺扫码',
+                'Scan with Nova on the other device',
               ),
               style: NovaText.body.copyWith(color: Nova.secondary),
               textAlign: TextAlign.center,
@@ -440,6 +421,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
                     Clipboard.setData(ClipboardData(text: current.encode())),
                 child: Text(t('复制邀请链接', 'Copy invitation link')),
               ),
+              const SizedBox(height: 16),
+              encryptedFootnote(widget.language),
             ],
             if (error != null)
               Padding(
