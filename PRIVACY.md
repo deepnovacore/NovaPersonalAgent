@@ -1,6 +1,6 @@
 # Privacy Policy · 隐私政策
 
-NearSide（Nova Personal Agent 的手机端）· 生效日期 / Effective: 2026-12-06
+NearSide（Nova Personal Agent 的手机和电脑客户端）· 生效日期 / Effective: 2026-12-06
 
 [中文](#中文) · [English](#english)
 
@@ -10,7 +10,7 @@ NearSide（Nova Personal Agent 的手机端）· 生效日期 / Effective: 2026-
 
 NearSide 的设计原则是**数据留在你的设备上**：只用一台设备时，你的内容只在这台设备上；在多台设备之间同步时，内容在设备上加密后才离开，我们的服务器只保存读不了的密文。我们没有用户账号系统，App 里没有广告，也没有分析、统计或崩溃上报 SDK。
 
-### 存在你手机上的内容
+### 存在你设备上的内容
 
 以下内容保存在本机。没有添加其他设备时，它们不会离开这台设备；添加之后，按下一节「在你的设备之间同步」加密传递：
 
@@ -20,19 +20,19 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 - 照片的标签（由 Apple Vision 在本机生成，照片像素不会离开手机）；
 - 你填写的 API Key 和账号登录凭据（保存在系统钥匙串）。
 
-下面这些始终只在本机，不参与同步：本机 Linux 工作区、内置浏览器的登录状态和 Cookie、照片和照片标签，以及系统权限本身（相册、日历、定位等授权）。
+下面这些始终只在本机，不参与同步：你和 Agent 生成的文件、本机 Linux 工作区、内置浏览器的登录状态和 Cookie、照片和照片标签，以及系统权限本身（相册、日历、定位等授权）。
 
 日历、提醒事项、照片、麦克风、位置等权限都由 iOS 系统授权，只在你允许后读取，用于在本机完成你要求的任务。
 
 ### 在你的设备之间同步
 
-在「设置 › 设备」里添加另一台手机或电脑后，这些设备组成一个 Space，经同步服务器保持一致。默认使用我们运营的诺诺服务器（`api.deepnovacore.com`），也可以在「高级」里换成你自己部署的服务器。
+在「设置 › 设备」里添加另一台手机或电脑后，这些设备组成一个 Space，经同步服务器保持一致。默认使用我们运营的加密服务器（`api.deepnovacore.com`），也可以在「高级」里换成你自己部署的服务器。
 
 - **同步什么**：对话、长期记忆和画像、日记、时间线、待办、定时任务和执行记录、同步类设置，以及模型 API Key、ChatGPT 账号令牌和连接器令牌。
 - **怎么保护**：内容密钥在你的设备上生成，只交给这个 Space 里的设备，服务器拿不到。每条内容先在设备上加密（AES-256-GCM）、用这台设备的密钥签名，再上传。服务器只做验签、排序和存储，读不到内容，也不能冒充你的设备写入。
 - **服务器保存什么**：上面这些内容的密文和快照（让新加入的设备、以及用恢复码找回的设备能取回内容），以及每台设备的公钥和成员记录。
-- **服务器能看到什么**：一个 Space 有几台设备、它们何时加入或被移除；每条记录的大小和上传时间；连接时的 IP 地址（访问日志保留 14 天）。它看不到对话、记忆、密钥或任何内容。
-- **通知**：开启同步的 iPhone 会经我们的推送网关接收"有新数据"的唤醒和加密通知。网关只拿到 Apple 推送令牌和密文，通知内容在手机上解密。
+- **服务器能看到什么**：一个 Space 有几台设备、它们何时加入或被移除，每台是手机还是电脑、最后一次在线的时间、此刻是否在线；每条记录属于哪一类（账本、对话、设置、任务、凭据）、大小和上传时间；连接时的 IP 地址（访问日志约两周后删除）。它看不到对话、记忆、密钥或任何内容。
+- **通知**：开启同步的手机会经我们的推送网关接收"有新数据"的唤醒和加密通知。网关拿到的是推送令牌（Apple 或 Google）、推送环境、一次性的注册凭证、通知密文和一个用来替换同一件事旧通知的标签，以及连接时的 IP 地址；它不知道你是谁、属于哪个 Space，通知内容在手机上解密。
 - **移除设备**：被移除的设备收不到之后的新内容，但它之前已经拿到的内容和密钥仍在它那里，所以移除后建议更换模型密钥和连接器授权。
 
 ### 什么时候数据会离开手机
@@ -55,7 +55,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 
 ### 删除数据
 
-在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响；诺诺服务器上的密文需要删除时，请按下面的方式联系我们，并提供 Space 标识。已经发送给第三方服务的内容，需要按对方的规则删除。
+在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响；加密服务器上的密文需要删除时，请按下面的方式联系我们，并提供 Space 标识。已经发送给第三方服务的内容，需要按对方的规则删除。
 
 ### 儿童
 
@@ -73,7 +73,7 @@ NearSide 以 GPLv3 开源，上面描述的行为都可以在源码中核实：<
 
 NearSide is built so that **your data stays on your devices**: with one device, your content stays on it; when you sync several devices, content is encrypted on the device before it leaves, and our server keeps only ciphertext it cannot read. There are no user accounts, no ads, and no analytics, tracking or crash-reporting SDKs.
 
-### What stays on your phone
+### What stays on your devices
 
 These are stored on the device. Until you add another device they never leave it; after that they are encrypted and passed on as described in "Syncing between your devices" below:
 
@@ -83,19 +83,19 @@ These are stored on the device. Until you add another device they never leave it
 - photo labels (made on the device by Apple Vision; photo pixels never leave the phone);
 - API keys and account sign-ins you enter (kept in the system Keychain).
 
-These always stay on the device and are never synced: the on-device Linux workspace, in-app browser logins and cookies, photos and photo labels, and system permissions themselves (Photos, Calendar, location and so on).
+These always stay on the device and are never synced: files you and the agent create, the on-device Linux workspace, in-app browser logins and cookies, photos and photo labels, and system permissions themselves (Photos, Calendar, location and so on).
 
 Calendar, Reminders, Photos, microphone and location are granted through iOS permissions and read only after you allow them, to carry out what you asked on the device.
 
 ### Syncing between your devices
 
-When you add another phone or computer in Settings › Devices, your devices form a Space and stay in step through a sync server. By default this is the Nova server we run (`api.deepnovacore.com`); under Advanced you can use a server you host yourself.
+When you add another phone or computer in Settings › Devices, your devices form a Space and stay in step through a sync server. By default this is the encrypted server we run (`api.deepnovacore.com`); under Advanced you can use a server you host yourself.
 
 - **What syncs**: chats, long-term memory and profile, diary, timeline, to-dos, schedules and activity, synced settings, and model API keys, ChatGPT account tokens and connector tokens.
 - **How it is protected**: content keys are created on your devices and shared only with devices in the Space; the server never gets them. Each item is encrypted on the device (AES-256-GCM) and signed with that device's key before upload. The server checks signatures, orders and stores items; it cannot read them or write as one of your devices.
 - **What the server keeps**: the ciphertext of the items above and snapshots of it (so a newly added device, or one restored with the recovery code, can catch up), plus each device's public key and membership records.
-- **What the server can see**: how many devices a Space has and when they joined or were removed; the size and upload time of each item; the IP address you connect from (access logs are kept for 14 days). It cannot see chats, memories, keys or any content.
-- **Notifications**: an iPhone that syncs receives "new data" wake-ups and encrypted notifications through our push gateway. The gateway gets only the Apple push token and ciphertext; the notification is decrypted on the phone.
+- **What the server can see**: how many devices a Space has, when they joined or were removed, whether each is a phone or a computer, when each was last online and whether it is online now; which kind of log each item belongs to (ledger, chats, settings, tasks, credentials), its size and upload time; the IP address you connect from (access logs are deleted after about two weeks). It cannot see chats, memories, keys or any content.
+- **Notifications**: a phone that syncs receives "new data" wake-ups and encrypted notifications through our push gateway. The gateway gets the push token (Apple or Google), the push environment, a short-lived registration grant, the notification ciphertext, a tag that lets a newer notice replace an older one about the same thing, and the IP address it connects from. It does not know who you are or which Space you are in; the notification is decrypted on the phone.
 - **Removing a device**: a removed device gets nothing new, but it keeps what it already had, including keys, so change your model keys and connector authorizations afterwards.
 
 ### When data leaves your phone
@@ -118,7 +118,7 @@ How third parties (model providers, Apple, websites) handle data is governed by 
 
 ### Deleting data
 
-Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected; to have the ciphertext on the Nova server deleted, contact us as below with the Space identifier. Content already sent to a third party must be deleted under that party's rules.
+Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected; to have the ciphertext on our encrypted server deleted, contact us as below with the Space identifier. Content already sent to a third party must be deleted under that party's rules.
 
 ### Children
 
