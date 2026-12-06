@@ -55,7 +55,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 
 ### 删除数据
 
-在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响；加密服务器上的密文需要删除时，请按下面的方式联系我们，并提供 Space 标识。已经发送给第三方服务的内容，需要按对方的规则删除。
+在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响。要删除加密服务器上的密文，先在「设置 › 设备」里移除其他设备，再在「高级 › 同步服务器」里点「删除服务器上的数据」：服务器上这个 Space 的全部内容和快照会立即删除，同步随之关闭，本机内容保留。服务器只保留成员记录（设备公钥和包好的密钥，不含任何内容），恢复码因此仍能找回成员资格，但找不回内容。已经发送给第三方服务的内容，需要按对方的规则删除。
 
 ### 儿童
 
@@ -118,7 +118,7 @@ How third parties (model providers, Apple, websites) handle data is governed by 
 
 ### Deleting data
 
-Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected; to have the ciphertext on our encrypted server deleted, contact us as below with the Space identifier. Content already sent to a third party must be deleted under that party's rules.
+Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected. To delete the ciphertext on our encrypted server, remove your other devices in Settings › Devices, then tap "Delete data on the server" under Advanced › Sync server: all of the Space's content and snapshots on the server are deleted at once, sync turns off, and the content on your device stays. The server keeps only the membership records (device public keys and wrapped keys, no content), so the recovery code can still restore membership but no content. Content already sent to a third party must be deleted under that party's rules.
 
 ### Children
 
