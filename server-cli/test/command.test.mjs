@@ -5,25 +5,25 @@ import {fileURLToPath} from 'node:url'
 import {main} from '../src/command.mjs'
 
 test('help and malformed arguments never load the runtime', async () => {
-  for (const [args, code] of [[['--help'], 0], [['bad'], 2], [['start', 'extra'], 2], [['pair'], 2], [['--env-file'], 2]]) {
+  for (const [args, code] of [[['--help'], 0], [['bad'], 2], [['start', 'extra'], 2], [['pair', 'wss://x'], 2], [['space'], 2], [['space', 'remove'], 2], [['space', 'constructor'], 2], [['--env-file'], 2]]) {
     const lines = []
     assert.equal(await main(args, {write: text => lines.push(text), load: () => assert.fail('runtime loaded')}), code)
     assert.match(lines.join(''), /Usage:/)
   }
 })
 
-test('server commands reuse runtime entry, credentials and terminal pairing', async () => {
+test('server commands reuse runtime entry, credentials and the Space terminal', async () => {
   const calls = []
   const modules = {
     entry: {runServerEntry: async () => {calls.push('start'); return 0}},
     config: {initializeServerToken: path => calls.push(['token', path]), loadServerConfig: () => ({port: 19876, token: 'private'})},
-    pair: {terminalPair: async config => calls.push(['pair', config])},
+    space: {terminalSpace: async (config, args) => {calls.push(['space', config, args]); return 0}},
   }
   const options = {environment: {SERVER_TOKEN_FILE: '/tmp/private-token'}, write: () => {}, load: async name => modules[name]}
   assert.equal(await main(['start'], options), 0)
   assert.equal(await main(['token-init'], options), 0)
-  assert.equal(await main(['pair', 'wss://example.test'], options), 0)
-  assert.deepEqual(calls, ['start', ['token', '/tmp/private-token'], ['pair', {port: 19876, token: 'private', server: 'wss://example.test'}]])
+  assert.equal(await main(['space', 'create', 'https://hub.example'], options), 0)
+  assert.deepEqual(calls, ['start', ['token', '/tmp/private-token'], ['space', {port: 19876, token: 'private'}, ['create', 'https://hub.example']]])
 })
 
 test('env file is loaded before runtime composition', async () => {

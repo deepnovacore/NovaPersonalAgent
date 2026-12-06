@@ -1,9 +1,14 @@
 import {fileURLToPath} from 'node:url'
-const HELP = `Usage: novapersonal-server [--env-file PATH] [start|token-init|pair WSS_URL|--help]
+const HELP = `Usage: novapersonal-server [--env-file PATH] [start|token-init|space ...|--help]
 
-  start          Run the headless service in the foreground
-  token-init     Create the configured private host credential file
-  pair WSS_URL   Show a one-use pairing QR in an interactive terminal
+  start                    Run the headless service in the foreground
+  token-init               Create the configured private host credential file
+  space status             Show this host's Space and its devices
+  space create [HUB_URL]   Turn on sync on a hub (default NOVA_HUB_URL); shows the recovery code once
+  space invite             Show a join QR for a phone and admit it after the six digits match
+  space remove DEVICE      Remove a device from the Space
+
+The space commands talk to the running service.
 
 Requires SERVER_PORT and SERVER_TOKEN_FILE.
 Configure model credentials and workspace in the environment or --env-file.
@@ -11,7 +16,7 @@ Configure model credentials and workspace in the environment or --env-file.
 const modules = {
   entry: '../runtime/dist/src/server-entry.js',
   config: '../runtime/dist/src/server/server-config.js',
-  pair: '../runtime/scripts/pair-device.mjs',
+  space: '../runtime/scripts/space-device.mjs',
 }
 
 export async function main(argv, {
@@ -29,8 +34,11 @@ export async function main(argv, {
   }
   const command = args.shift() ?? 'start'
   if (command === '--help' && args.length === 0) { write(HELP); return 0 }
-  if (!['start', 'token-init', 'pair'].includes(command)
-    || args.length !== (command === 'pair' ? 1 : 0)) { write(HELP); return 2 }
+  const arity = {status: [0], create: [0, 1], invite: [0], remove: [1]}
+  const valid = command === 'space'
+    ? Object.hasOwn(arity, args[0] ?? '') && arity[args[0]].includes(args.length - 1)
+    : ['start', 'token-init'].includes(command) && args.length === 0
+  if (!valid) { write(HELP); return 2 }
   if (envFile) loadEnvFile(envFile)
   if (command === 'start') {
     environment.CODEX_RESOURCES_PATH ??= fileURLToPath(new URL('../resources', import.meta.url))
@@ -40,9 +48,8 @@ export async function main(argv, {
   if (command === 'token-init') {
     config.initializeServerToken(environment.SERVER_TOKEN_FILE ?? '')
     write('[server-token] initialized local credential file\n')
-  } else {
-    const {terminalPair} = await load('pair')
-    await terminalPair({...config.loadServerConfig(environment), server: args[0]})
+    return 0
   }
-  return 0
+  const {terminalSpace} = await load('space')
+  return await terminalSpace(config.loadServerConfig(environment), args, {environment})
 }
