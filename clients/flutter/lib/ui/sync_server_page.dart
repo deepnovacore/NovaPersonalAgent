@@ -21,7 +21,7 @@ String hubName(String url, String language) => url == configuredHub
     : url;
 
 /// Whether [url] answers like a relay: a Space nobody created is refused
-/// with 404 `space_unknown` (12 §4). Any other answer, a page or silence is
+/// with the JSON error `space_unknown` (12 §4). Any other answer, a page or silence is
 /// something else, such as an address missing its path prefix. Plain http is
 /// for a hub on this device or the home network, as on the desktop.
 Future<bool> probeHub(String url) async {
@@ -43,7 +43,7 @@ Future<bool> probeHub(String url) async {
     await HubClient(base, http: http).request('GET', 'v1/chain?space=probe');
     return false;
   } on HubFailure catch (failure) {
-    return failure.status == 404 && failure.code == 'space_unknown';
+    return failure.code == 'space_unknown';
   } finally {
     http.close(force: true);
   }
@@ -70,6 +70,8 @@ class _SyncServerPageState extends State<SyncServerPage> {
   late final field = TextEditingController(text: widget.host.hubChoice ?? '');
   final focus = FocusNode();
   _Check check = _Check.idle;
+  bool erasing = false;
+  String? eraseError;
 
   /// Bumped by every check and every switch back to the default: a check
   /// that answers after either changes nothing.
@@ -184,7 +186,95 @@ class _SyncServerPageState extends State<SyncServerPage> {
         'The server keeps only encrypted content and device public keys; it can’t read your memories or chats. A Space that already syncs can’t switch servers.',
       ),
     ),
+    // The last member deletes the server's copy; with others still in the
+    // Space, they go first.
+    const SizedBox(height: 20),
+    NovaSection(
+      children: [
+        NovaTile(
+          key: const ValueKey('server.erase'),
+          title: erasing
+              ? t('正在删除…', 'Deleting…')
+              : t('删除服务器上的数据', 'Delete data on the server'),
+          muted: link.chain.members.length != 1,
+          subtitle: link.chain.members.length == 1
+              ? null
+              : Text(
+                  t(
+                    '先在设备页移除其他设备',
+                    'Remove the other devices on the Devices page first',
+                  ),
+                ),
+          onTap: link.chain.members.length == 1 && !erasing
+              ? () => unawaited(_erase())
+              : null,
+        ),
+      ],
+    ),
+    if (eraseError != null) NovaNotice(eraseError!),
   ];
+
+  Future<void> _erase() async {
+    final sure = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t('删除服务器上的数据？', 'Delete the data on the server?'),
+                style: NovaText.heading,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  '服务器上这个空间的加密内容会被删掉，不能撤销。这台设备上的内容不受影响，同步随之关闭。',
+                  'This Space’s encrypted content on the server is deleted; this can’t be undone. Content on this device stays, and sync turns off.',
+                ),
+                style: NovaText.body.copyWith(color: Nova.secondary),
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                key: const ValueKey('server.erase.confirm'),
+                onPressed: () => Navigator.pop(sheet, true),
+                child: Text(
+                  t('删除', 'Delete'),
+                  style: TextStyle(color: Nova.red),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(sheet, false),
+                child: Text(t('取消', 'Cancel')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() {
+      erasing = true;
+      eraseError = null;
+    });
+    try {
+      await widget.host.eraseSyncedSpace();
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => eraseError = t(
+            '没能删除，联网后再试',
+            'Couldn’t delete. Try again when online.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => erasing = false);
+    }
+  }
 
   List<Widget> _choose() => [
     _option(

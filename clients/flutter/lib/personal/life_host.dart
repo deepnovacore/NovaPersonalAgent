@@ -404,6 +404,36 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void>? _leaving;
 
+  /// Board official-hub-1205: deletes this Space's data from the server and
+  /// turns sync off here; the content stays on this device. Only when this
+  /// device is the Space's last member. Erased again after the link stops,
+  /// in case a round in flight wrote once more.
+  Future<void> eraseSyncedSpace() async {
+    final link = sync;
+    if (link == null) return;
+    // The ledger must be able to go local again before anything is deleted.
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    await link.eraseHub();
+    final directory = link.directory;
+    link.detach();
+    await link.eraseHub().catchError((Object _) {});
+    await ledger.leaveSync();
+    await SpaceSync.unbind(
+      link.localSpace,
+      const KeychainBindingStore(),
+      directory: directory,
+    );
+    link.removeListener(_syncChanged);
+    if (identical(sync, link)) sync = null;
+    link.dispose();
+    pendingRecovery = null;
+    await _syncPrefs.write(_recoveryKey, null).catchError((_) {});
+    _notify();
+  }
+
   /// This device was removed: its content stays and becomes local again,
   /// the binding goes, and the user is told once. A leave that fails (the
   /// ledger unavailable now) is tried again on the next open, since the

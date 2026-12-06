@@ -11,7 +11,7 @@ function actions() {
 
 test('the Devices page actions pass with exactly their own fields, trimmed', async () => {
   const {sent, run} = actions()
-  for (const action of ['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave', 'recovery_saved']) await run({action})
+  for (const action of ['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave', 'erase', 'recovery_saved']) await run({action})
   await run({action: 'admit', device: ' phone1 '})
   await run({action: 'remove', device: 'phone1'})
   await run({action: 'join', invitation: '  nova-invite  '})
@@ -21,7 +21,7 @@ test('the Devices page actions pass with exactly their own fields, trimmed', asy
   // A hub behind a shared reverse proxy keeps its path prefix.
   await run({action: 'create', hubUrl: 'https://example.org/space/hub/'})
   await run({action: 'probe', hubUrl: ' https://sync.example.org/ '})
-  assert.deepEqual(sent.slice(8), [
+  assert.deepEqual(sent.slice(9), [
     {action: 'admit', device: 'phone1'}, {action: 'remove', device: 'phone1'}, {action: 'join', invitation: 'nova-invite'},
     {action: 'owner', preference: 'auto'}, {action: 'create', hubUrl: 'https://hub.example'}, {action: 'create', hubUrl: 'http://192.168.1.20:8787'},
     {action: 'create', hubUrl: 'https://example.org/space/hub'}, {action: 'probe', hubUrl: 'https://sync.example.org'},

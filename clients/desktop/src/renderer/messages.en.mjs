@@ -1,4 +1,8 @@
 export const ENGLISH_MESSAGES = Object.freeze({
+  "要删除服务器上的数据，先移除其他设备。": "To delete the data on the server, remove the other devices first.",
+  "删除服务器上的数据": "Delete data on the server",
+  "删除服务器上的数据？": "Delete the data on the server?",
+  "服务器上这个 Space 的加密内容会被删掉，不能撤销。这台电脑上的内容不受影响，同步随之关闭。": "This Space’s encrypted content on the server is deleted; this can’t be undone. Content on this computer stays, and sync turns off.",
   "加密服务器": "Encrypted server",
   "服务器只存加密后的内容和设备公钥，读不到你的记忆和对话。要换服务器，先离开这个 Space，再用新服务器重新添加设备。": "The server keeps only encrypted content and device public keys; it can’t read your memories or chats. To switch servers, leave this Space, then add your devices again on the new server.",
   "所有设备都丢了时，用它找回这个 Space。": "If every device is lost, this brings the Space back.",

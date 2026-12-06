@@ -30,6 +30,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
+  // Board official-hub-1205: delete the Space from the server, then leave; only as its last member.
+  z.object({action: z.literal('erase')}).strict(),
   z.object({action: z.literal('recovery_saved')}).strict(),
   // Board official-hub-1205 A⑥: does an address answer like a hub, before the user keeps it.
   z.object({action: z.literal('probe'), hubUrl: z.url()}).strict(),
@@ -279,13 +281,13 @@ export class DesktopSpace {
         return this.status()
       }
       case 'probe':
-        // A relay answers a Space nobody created with 404 space_unknown (12 §4); any other answer, page or silence is
-        // something else, such as an address missing its path prefix.
+        // A relay refuses a Space nobody created with the JSON error space_unknown (12 §4); any other answer, page or
+        // silence is something else, such as an address missing its path prefix.
         try {
           await new HubClient(value.hubUrl, this.context.fetch).request('GET', 'v1/chain?space=probe')
           return {reachable: false}
         } catch (error) {
-          return {reachable: error instanceof HubFailure && error.status === 404 && error.code === 'space_unknown'}
+          return {reachable: error instanceof HubFailure && error.code === 'space_unknown'}
         }
       case 'recovery_saved':
         this.recoveryCode = null
@@ -363,15 +365,29 @@ export class DesktopSpace {
         // A round elects the owners under the new preference now, not on the minute timer.
         if (this.sync !== null) await this.round()
         return this.status()
+      case 'erase': {
+        const sync = this.requireSync()
+        if (!this.ledger.available) return {error: 'ledger_unavailable'}
+        await sync.eraseHub()
+        this.leave()
+        // Erased again once nothing here syncs: a round in flight may have written once more.
+        await sync.eraseHub().catch(() => {/* Gone already, or offline: the first pass did the work. */})
+        return this.status()
+      }
       case 'leave':
         if (this.sync === null) return this.status()
-        this.ledger.stopSync()
-        SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
-        this.sync = null
-        this.recoveryCode = null
-        this.schedule()
+        this.leave()
         return this.status()
     }
+  }
+
+  /** Sync off here: the ledger goes local, the binding and the unsaved recovery code go. */
+  private leave(): void {
+    this.ledger.stopSync()
+    SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
+    this.sync = null
+    this.recoveryCode = null
+    this.schedule()
   }
 
   private requireSync(): SpaceSync {

@@ -459,6 +459,38 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   /// Removes a device and rekeys (12 §1.1). Removing this device leaves the
   /// Space on this phone local-only.
+  /// Every log the hub keeps for a Space (12 §2.1).
+  static const hubLogs = [
+    'ledger',
+    'conversations',
+    'settings',
+    'work',
+    'credentials',
+  ];
+
+  /// Deletes what the hub keeps of this Space: every log with its snapshots,
+  /// and this device's push registration. Only the sole member may (12 §2.6);
+  /// otherwise this fails with `not_sole`. The member chain stays: it holds
+  /// public keys and wrapped keys, no content.
+  Future<void> eraseHub() async {
+    if (chain.members.length != 1) throw const HubFailure('not_sole', 409);
+    for (final name in hubLogs) {
+      final log = session.log(name);
+      for (var attempt = 0; ; attempt++) {
+        final status = await log.deleteSpace((await log.status()).lastSeq);
+        if (status == 'ok') break;
+        if (status == 'not_sole') throw const HubFailure('not_sole', 409);
+        // A round appended between reading and deleting: read again.
+        if (attempt == 4) throw HubFailure(status, 409);
+      }
+    }
+    try {
+      await session.call('DELETE', '/v1/push');
+    } catch (_) {
+      // Nothing registered, or no push on this hub.
+    }
+  }
+
   Future<void> remove(String member) => _chainWrite(
     () => chain.remove(
       signer: device,

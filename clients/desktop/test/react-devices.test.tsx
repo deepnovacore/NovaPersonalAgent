@@ -67,11 +67,25 @@ test('removing asks once, warns there is no undo, then calls remove',async()=>{
  await waitFor(()=>assert.equal(v.container.querySelector('[data-device="phone1"]'),null))
 })
 
+test('the last member deletes the server copy after confirming; with others it only leaves',async()=>{
+ const s=space({status:synced({members:['mac1'],seen:{}}),erase:SOLO});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
+ fireEvent.click(v.container.querySelector('#devices-server')!)
+ ok(v.container.querySelector('#devices-leave')===null,'no plain leave for the last member')
+ fireEvent.click(v.container.querySelector('#devices-erase')!)
+ await waitFor(()=>ok(screen.getByText('删除服务器上的数据？')))
+ fireEvent.click(document.querySelector('#devices-erase-confirm')!)
+ await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
+ assert.deepEqual(s.calls.at(-1),{action:'erase'})
+})
+
 test('the sync server page names the encrypted server and leaves the Space after confirming',async()=>{
  const s=space({status:synced(),leave:SOLO});const v=mount(s.api)
  await waitFor(()=>ok(v.container.querySelector('#devices-server')))
  fireEvent.click(v.container.querySelector('#devices-server')!)
  assert.equal(v.container.querySelector('#devices-hub')?.textContent,'加密服务器')
+ ok(v.container.querySelector('#devices-erase')===null,'others still in the Space: no delete')
+ ok(v.getByText('要删除服务器上的数据，先移除其他设备。'))
  fireEvent.click(v.container.querySelector('#devices-leave')!)
  await waitFor(()=>ok(screen.getByText('离开这个 Space？')))
  fireEvent.click(document.querySelector('#devices-leave-confirm')!)

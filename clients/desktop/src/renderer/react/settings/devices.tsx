@@ -97,7 +97,10 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
    <h2>{t('同步服务器')}</h2>
    <div className="devices-card devices-rows"><div className="devices-row"><span className="device-copy"><span id="devices-hub">{hubName(status.hub??'')}</span>{status.lastSynced&&<small>{t('上次同步 {0}',lastOnline(status.lastSynced))}</small>}</span></div></div>
    <p className="hint">{t('服务器只存加密后的内容和设备公钥，读不到你的记忆和对话。要换服务器，先离开这个 Space，再用新服务器重新添加设备。')}</p>
-   <LeaveSpace onLeave={async()=>{if(await act({action:'leave'}))setPage('main')}} busy={busy}/>
+   {/* The last member deletes the server's copy as it goes; with others still in the Space it can only leave. */}
+   {(status.members?.length??0)<=1
+    ?<LeaveSpace erase onLeave={async()=>{if(await act({action:'erase'}))setPage('main')}} busy={busy}/>
+    :<><LeaveSpace onLeave={async()=>{if(await act({action:'leave'}))setPage('main')}} busy={busy}/><p className="hint">{t('要删除服务器上的数据，先移除其他设备。')}</p></>}
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
   </section>
   const ownerNow=status.owner?.all,preference=status.owner?.preference??'auto'
@@ -192,15 +195,16 @@ function RecoveryDialog({space,code,onClose}:{space:Space,code:string,onClose:()
  </Dialog.Root>
 }
 
-function LeaveSpace({onLeave,busy}:{onLeave:()=>Promise<void>,busy:boolean}){
+/** Leaving, or, as the Space's last member, deleting its data from the server and leaving (board official-hub-1205). */
+function LeaveSpace({onLeave,busy,erase=false}:{onLeave:()=>Promise<void>,busy:boolean,erase?:boolean}){
  const [open,setOpen]=useState(false)
  return <>
-  <div className="devices-actions"><Button id="devices-leave" size="2" variant="outline" color="red" className="destructive" disabled={busy} onClick={()=>setOpen(true)}>{t('离开这个 Space')}</Button></div>
+  <div className="devices-actions"><Button id={erase?'devices-erase':'devices-leave'} size="2" variant="outline" color="red" className="destructive" disabled={busy} onClick={()=>setOpen(true)}>{erase?t('删除服务器上的数据'):t('离开这个 Space')}</Button></div>
   <Dialog.Root open={open} onOpenChange={setOpen}>
    <Dialog.Content maxWidth="420px" className="devices-dialog">
-    <Dialog.Title>{t('离开这个 Space？')}</Dialog.Title>
-    <Dialog.Description size="2">{t('这台电脑不再和其他设备同步，已有的内容留在本机。要再加入，需要另一台设备重新邀请。')}</Dialog.Description>
-    <div className="devices-dialog-actions"><Dialog.Close><Button variant="soft" color="gray">{t('取消')}</Button></Dialog.Close><Button id="devices-leave-confirm" color="red" className="destructive" onClick={async()=>{setOpen(false);await onLeave()}}>{t('离开')}</Button></div>
+    <Dialog.Title>{erase?t('删除服务器上的数据？'):t('离开这个 Space？')}</Dialog.Title>
+    <Dialog.Description size="2">{erase?t('服务器上这个 Space 的加密内容会被删掉，不能撤销。这台电脑上的内容不受影响，同步随之关闭。'):t('这台电脑不再和其他设备同步，已有的内容留在本机。要再加入，需要另一台设备重新邀请。')}</Dialog.Description>
+    <div className="devices-dialog-actions"><Dialog.Close><Button variant="soft" color="gray">{t('取消')}</Button></Dialog.Close><Button id={erase?'devices-erase-confirm':'devices-leave-confirm'} color="red" className="destructive" onClick={async()=>{setOpen(false);await onLeave()}}>{erase?t('删除'):t('离开')}</Button></div>
    </Dialog.Content>
   </Dialog.Root>
  </>
