@@ -125,14 +125,6 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
   }
 
   /// A swipe toward the next half switches to it.
-  void _swiped(DragEndDetails details) {
-    final v = details.primaryVelocity ?? 0;
-    if (v.abs() < 300) return;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final forward = rtl ? v > 0 : v < 0;
-    _select(forward ? AssistantHomeSegment.diary : AssistantHomeSegment.memory);
-  }
-
   Widget _memory() {
     final store = widget.memory;
     if (store == null) {
@@ -283,15 +275,11 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
             ),
             const SizedBox(height: 6),
             Expanded(
-              child: GestureDetector(
+              child: NovaFadeIndexedStack(
                 key: const ValueKey('assistant-home.content'),
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragEnd: _swiped,
-                child: NovaFadeIndexedStack(
-                  index: _segment.index,
-                  trigger: _segment,
-                  children: [_memory(), _diary()],
-                ),
+                index: _segment.index,
+                trigger: _segment,
+                children: [_memory(), _diary()],
               ),
             ),
           ],
@@ -418,15 +406,20 @@ class _NovaPillSegmentsState extends State<NovaPillSegments>
       builder: (context, constraints) {
         // Inside the track's 2 pt padding.
         final width = (constraints.maxWidth - 4) / n;
+        // Measured from the leading edge, as the thumb is placed.
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        double lead(Offset p) => rtl ? constraints.maxWidth - p.dx : p.dx;
         int at(double dx) => ((dx - 2) / width).floor().clamp(0, n - 1);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => widget.onChanged(at(d.localPosition.dx)),
+          onTapUp: (d) => widget.onChanged(at(lead(d.localPosition))),
           // Held and dragged, the thumb follows; let go, it springs to the
           // segment under it.
           onHorizontalDragUpdate: (d) =>
-              _thumb.value = ((d.localPosition.dx - 2 - width / 2) / width)
+              _thumb.value = ((lead(d.localPosition) - 2 - width / 2) / width)
                   .clamp(0.0, n - 1.0),
+          // Taken by the system mid-drag: back to the selected segment.
+          onHorizontalDragCancel: () => _settle(widget.index),
           onHorizontalDragEnd: (_) {
             final target = _thumb.value.round();
             if (target == widget.index) {

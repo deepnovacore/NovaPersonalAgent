@@ -91,104 +91,100 @@ class MyOverview extends StatelessWidget {
       for (final item in connectors)
         if (item.connectable) item,
     ];
-    return ColoredBox(
-      color: Nova.page,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          6,
-          16,
-          28 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          if (device case final device?) ...[
-            _header(
-              t('我的设备', 'My devices'),
-              key: const ValueKey('my-overview.devices'),
-              action: onDevices == null ? null : t('全部', 'All'),
-              onAction: onDevices,
-            ),
-            MyDeviceCard(
-              status: device,
-              language: language,
-              assistantName: assistantName,
-              onTap: onDevices,
-              onConnect: onConnectComputer ?? onDevices,
-            ),
-            const SizedBox(height: 18),
-          ],
-          knowledge ??
-              KnowledgeCard(language: language, onOpen: () => onOpen(5)),
-          if (connected.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _header(
-              t('已连接', 'Connected'),
-              key: const ValueKey('my-overview.connected'),
-              action: onConnectors == null ? null : t('管理', 'Manage'),
-              onAction: onConnectors,
-            ),
-            _section([
-              for (final item in connected)
-                ConnectorRow(
-                  id: item.id,
-                  icon: item.icon,
-                  title: item.title,
-                  language: language,
-                  subtitle: item.detail ?? item.glance ?? item.purpose,
-                  chevron: true,
-                  onTap: item.onTap ?? onConnectors,
-                ),
-            ]),
-          ],
-          if (available.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _header(
-              t('可连接', 'Available'),
-              key: const ValueKey('my-overview.available'),
-              caption: t('连上后我能更懂你', 'Helps me know you'),
-            ),
-            _section([
-              for (final item in available)
-                ConnectorRow(
-                  id: item.id,
-                  icon: item.icon,
-                  title: item.title,
-                  language: language,
-                  subtitle: item.detail ?? item.purpose,
-                  end: item.end,
-                ),
-            ]),
-          ],
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        6,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        if (device case final device?) ...[
+          _header(
+            t('我的设备', 'My devices'),
+            key: const ValueKey('my-overview.devices'),
+            action: onDevices == null ? null : t('全部', 'All'),
+            onAction: onDevices,
+          ),
+          MyDeviceCard(
+            status: device,
+            language: language,
+            assistantName: assistantName,
+            onTap: onDevices,
+            onConnect: onConnectComputer ?? onDevices,
+          ),
           const SizedBox(height: 18),
+        ],
+        knowledge ?? KnowledgeCard(language: language, onOpen: () => onOpen(5)),
+        if (connected.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _header(
+            t('已连接', 'Connected'),
+            key: const ValueKey('my-overview.connected'),
+            action: onConnectors == null ? null : t('管理', 'Manage'),
+            onAction: onConnectors,
+          ),
           _section([
-            NovaTile(
-              key: const ValueKey('my-overview.news'),
-              leading: const NovaIconTile(LucideIcons.newspaper),
-              title: t('资讯', 'News'),
-              trailing: const CupertinoListTileChevron(),
-              onTap: () => onOpen(1),
-            ),
-            if (onExperienceCode != null)
-              NovaTile(
-                key: const ValueKey('my-overview.experience'),
-                leading: const NovaIconTile(LucideIcons.ticket),
-                title: t('体验码', 'Experience code'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (experienceActive)
-                      Text(switch (experienceDaysLeft) {
-                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
-                        null => t('已开通', 'Active'),
-                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
-                    const CupertinoListTileChevron(),
-                  ],
-                ),
-                onTap: onExperienceCode,
+            for (final item in connected)
+              ConnectorRow(
+                id: item.id,
+                icon: item.icon,
+                title: item.title,
+                language: language,
+                subtitle: item.detail ?? item.glance ?? item.purpose,
+                chevron: true,
+                onTap: item.onTap ?? onConnectors,
               ),
           ]),
         ],
-      ),
+        if (available.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _header(
+            t('可连接', 'Available'),
+            key: const ValueKey('my-overview.available'),
+            caption: t('连上后我能更懂你', 'Helps me know you'),
+          ),
+          _section([
+            for (final item in available)
+              ConnectorRow(
+                id: item.id,
+                icon: item.icon,
+                title: item.title,
+                language: language,
+                subtitle: item.detail ?? item.purpose,
+                end: item.end,
+              ),
+          ]),
+        ],
+        const SizedBox(height: 18),
+        _section([
+          NovaTile(
+            key: const ValueKey('my-overview.news'),
+            leading: const NovaIconTile(LucideIcons.newspaper),
+            title: t('资讯', 'News'),
+            trailing: const CupertinoListTileChevron(),
+            onTap: () => onOpen(1),
+          ),
+          if (onExperienceCode != null)
+            NovaTile(
+              key: const ValueKey('my-overview.experience'),
+              leading: const NovaIconTile(LucideIcons.ticket),
+              title: t('体验码', 'Experience code'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (experienceActive)
+                    Text(switch (experienceDaysLeft) {
+                      final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                      null => t('已开通', 'Active'),
+                    }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                  const CupertinoListTileChevron(),
+                ],
+              ),
+              onTap: onExperienceCode,
+            ),
+        ]),
+      ],
     );
   }
 

@@ -150,6 +150,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       _scheduled = false;
   PersonalStore get store => widget.store;
   String t(String text) => tr(widget.language, text);
+  String get _colon => widget.language == 'zh' ? '：' : ': ';
   List<Map<String, dynamic>> _rows(Object? value) => (value as List? ?? [])
       .whereType<Map>()
       .map((v) => Map<String, dynamic>.from(v))
@@ -380,7 +381,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             for (final target in ['todos', 'goals'])
               for (final r in _rows(life[target]))
                 if (r['idea_id'] == row['id'])
-                  '${t(target == 'todos' ? 'Now a todo' : 'Now a goal')}：${r['title']}',
+                  '${t(target == 'todos' ? 'Now a todo' : 'Now a goal')}$_colon${r['title']}',
           ]
         : const <String>[];
     final goalTitle = kind == 'todo' && !nested
@@ -499,7 +500,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       'paused' => t('Paused. Tap to pick it up again'),
       'completed' => t('Completed'),
       _ when next != null => [
-        '${t('Next')}：${next['title']}',
+        '${t('Next')}$_colon${next['title']}',
         ?due?.text,
       ].join(' · '),
       _ when total > 0 && progress?['done'] == total => t(
@@ -534,7 +535,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         line: line,
         quiet: status != 'active',
         onTap: () => unawaited(_goalDetail('${goal['id']}')),
-        checkLabel: next == null ? null : '${t('Done')}：${next['title']}',
+        checkLabel: next == null ? null : '${t('Done')}$_colon${next['title']}',
         checkBusy: next != null && _stepsInFlight.contains(next['id']),
         onCheck: next != null && store.available
             ? () => unawaited(_checkStep(next))
@@ -726,19 +727,22 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             ),
           ),
         ),
-        AnimatedSize(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : NovaMotion.base,
-          curve: NovaMotion.standard,
-          alignment: Alignment.topCenter,
-          child: Column(
-            children: [
-              if (_completedOpen)
-                for (final goal in completed) _goalCard(goal, todos),
-            ],
+        // Under Reduce Motion the list just appears: no AnimatedSize.
+        if (MediaQuery.disableAnimationsOf(context)) ...[
+          if (_completedOpen)
+            for (final goal in completed) _goalCard(goal, todos),
+        ] else
+          AnimatedSize(
+            duration: NovaMotion.base,
+            curve: NovaMotion.standard,
+            alignment: Alignment.topCenter,
+            child: Column(
+              children: [
+                if (_completedOpen)
+                  for (final goal in completed) _goalCard(goal, todos),
+              ],
+            ),
           ),
-        ),
       ],
     ];
   }
@@ -1014,7 +1018,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           if (next != null && next.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              '${t(tab == 'goals' ? 'Start with' : 'Next')}：$next',
+              '${t(tab == 'goals' ? 'Start with' : 'Next')}$_colon$next',
               style: const TextStyle(fontSize: 14, height: 1.45),
             ),
           ],
@@ -1080,7 +1084,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       key: ValueKey('goals.suggestion.$id'),
       emoji: goalEmoji(title),
       title: title,
-      line: next != null && next.isNotEmpty ? '${t('Start with')}：$next' : body,
+      line: next != null && next.isNotEmpty
+          ? '${t('Start with')}$_colon$next'
+          : body,
       trailing: Semantics(
         button: true,
         label: t('Set as goal'),

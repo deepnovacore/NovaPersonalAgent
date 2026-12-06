@@ -153,9 +153,10 @@ class NovaSwitcher extends StatelessWidget {
       },
       child: child,
     );
-    if (sized) {
+    // Under Reduce Motion the size simply snaps: no AnimatedSize at all.
+    if (sized && !motion.reduced) {
       switcher = AnimatedSize(
-        duration: motion.reduced ? Duration.zero : d,
+        duration: d,
         curve: NovaMotion.enter,
         alignment: alignment,
         child: switcher,

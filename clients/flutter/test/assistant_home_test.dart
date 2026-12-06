@@ -95,17 +95,18 @@ void main() {
       ),
     );
 
-    // Swiping back toward the first half.
+    // A sideways swipe on the content is left to rows and the system's
+    // back edge; the segments switch halves.
     await tester.fling(
       find.byKey(const ValueKey('assistant-home.content')),
       const Offset(300, 0),
       1000,
     );
     await tester.pumpAndSettle();
-    expect(find.text('喜欢晨跑'), findsOneWidget);
-    await tester.fling(find.text('今天'), const Offset(-300, 0), 1000);
-    await tester.pumpAndSettle();
     expect(find.text('硬盘报警那晚他有点慌。'), findsOneWidget);
+    await tester.tap(find.text('记忆'));
+    await tester.pumpAndSettle();
+    expect(find.text('喜欢晨跑'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await store.close();
   });
@@ -270,5 +271,39 @@ void main() {
       recencyGroupOf(DateTime(2026, 11, 28), now: now),
       RecencyGroup.earlier,
     );
+  });
+
+  testWidgets('segments read taps from the leading edge in RTL', (
+    tester,
+  ) async {
+    var picked = -1;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Center(
+            child: SizedBox(
+              width: 220,
+              child: NovaPillSegments(
+                index: 1,
+                labels: const ['A', 'B'],
+                onChanged: (i) => picked = i,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // In RTL the first segment sits on the right.
+    await tester.tap(find.text('A'));
+    expect(picked, 0);
+    await tester.tapAt(
+      tester.getCenter(find.byType(NovaPillSegments)) + const Offset(80, 0),
+    );
+    expect(picked, 0);
+    await tester.tapAt(
+      tester.getCenter(find.byType(NovaPillSegments)) - const Offset(80, 0),
+    );
+    expect(picked, 1);
   });
 }

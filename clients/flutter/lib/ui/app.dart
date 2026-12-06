@@ -40,7 +40,6 @@ import '../context/secure_persistence.dart';
 import 'feishu_direct_page.dart';
 import 'local_profile_results.dart';
 import 'nova_progress_line.dart';
-import 'local_schedules_page.dart';
 import '../agent_core/schedule_tools.dart' show runScheduleTool;
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
@@ -4401,17 +4400,20 @@ class _UnderHeaderFade extends StatelessWidget {
   final bool enabled;
   final Widget child;
 
+  // Always a ShaderMask, so turning the fade off never remounts the pages
+  // (and every tab's scroll and state with them); off, the mask is opaque.
   @override
-  Widget build(BuildContext context) => !enabled
-      ? child
-      : ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: const [Color(0x00000000), Color(0xFF000000)],
-            stops: [0, (14 / bounds.height).clamp(0, 1)],
-          ).createShader(bounds),
-          child: child,
-        );
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        enabled ? const Color(0x00000000) : const Color(0xFF000000),
+        const Color(0xFF000000),
+      ],
+      stops: [0, (14 / bounds.height).clamp(0, 1)],
+    ).createShader(bounds),
+    child: child,
+  );
 }

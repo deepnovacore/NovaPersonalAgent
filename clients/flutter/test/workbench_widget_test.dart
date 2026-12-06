@@ -409,7 +409,7 @@ void main() {
     );
     final active = find.byKey(const ValueKey('goal.g'));
     expect(
-      find.descendant(of: active, matching: find.text('Next：Run 5 km')),
+      find.descendant(of: active, matching: find.text('Next: Run 5 km')),
       findsOneWidget,
     );
     // A paused goal says how to pick it up, and has nothing to tick.

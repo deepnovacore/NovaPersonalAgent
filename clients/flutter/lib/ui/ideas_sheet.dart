@@ -31,9 +31,8 @@ Future<void> showIdeasSheet(
   BuildContext context, {
   required PersonalStore store,
   required String language,
-}) => showModalBottomSheet<void>(
-  context: context,
-  useSafeArea: true,
+}) => showNovaSheet<void>(
+  context,
   isScrollControlled: true,
   showDragHandle: true,
   backgroundColor: Nova.sheetCell,
@@ -88,11 +87,11 @@ class _IdeasSheetState extends State<_IdeasSheet> {
           }),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (root != null && root.mounted) {
         NovaFloatingNotice.showIn(
           root,
-          title: error.toString(),
+          title: tr(language, "Couldn't make it a goal. Try again."),
           tone: NovaNoticeTone.error,
         );
       }
@@ -124,7 +123,15 @@ class _IdeasSheetState extends State<_IdeasSheet> {
           ),
         ),
       );
-    } catch (_) {}
+    } catch (_) {
+      if (root != null && root.mounted) {
+        NovaFloatingNotice.showIn(
+          root,
+          title: tr(language, "Couldn't archive it. Try again."),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
   }
 
   @override

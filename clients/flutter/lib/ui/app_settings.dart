@@ -178,38 +178,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
   Future<void> _openSetting(String choice) async {
     if (!mounted) return;
     switch (choice) {
-      case 'local_schedules':
-        final runner = localSchedules;
-        if (runner == null) {
-          NovaFloatingNotice.show(
-            context,
-            title: _t(
-              '定时任务还没准备好，稍等一下再来。',
-              'Schedules aren’t ready yet. Try again in a moment.',
-            ),
-            tone: NovaNoticeTone.warning,
-          );
-        } else {
-          final navigator = Navigator.of(context);
-          final home = ModalRoute.of(context);
-          await navigator.push<void>(
-            MaterialPageRoute(
-              builder: (_) => LocalSchedulesPage(
-                runner: runner,
-                language: language,
-                space: _scheduleSpace,
-                spaceChanges: _scheduleSpaceChanges,
-                permissions: _permissions,
-                // Back to the home, with the example waiting in a new chat's
-                // composer; the same hand-off as the Tasks tab.
-                onAsk: (text) {
-                  navigator.popUntil((route) => route == home);
-                  unawaited(_newChat(draft: text));
-                },
-              ),
-            ),
-          );
-        }
       case 'connectors':
         await _openConnectors();
       case 'skills':

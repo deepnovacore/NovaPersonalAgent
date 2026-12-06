@@ -92,7 +92,7 @@ class KnowledgeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final at = updatedAt;
-    return NovaPressable(
+    final card = NovaPressable(
       key: const ValueKey('knowledge-card'),
       onTap: onOpen,
       child: Container(
@@ -114,23 +114,8 @@ class KnowledgeCard extends StatelessWidget {
                     style: NovaText.heading,
                   ),
                 ),
-                if (onEditName != null)
-                  Tooltip(
-                    message: t('改称呼', 'Change your name'),
-                    child: InkResponse(
-                      key: const ValueKey('knowledge-card.name'),
-                      onTap: onEditName,
-                      radius: 18,
-                      child: SizedBox.square(
-                        dimension: 24,
-                        child: Icon(
-                          LucideIcons.pencil,
-                          size: 15,
-                          color: Nova.secondary,
-                        ),
-                      ),
-                    ),
-                  ),
+                // Room for the rename button, laid over the card below.
+                if (onEditName != null) const SizedBox.square(dimension: 24),
               ],
             ),
             if (at != null) ...[
@@ -151,6 +136,35 @@ class KnowledgeCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+    final rename = onEditName;
+    if (rename == null) return card;
+    // Over the card rather than in it, so pressing it doesn't press the
+    // card too; 44 pt to tap around the 24 pt slot in the title row.
+    return Stack(
+      children: [
+        card,
+        PositionedDirectional(
+          top: 4,
+          end: 6,
+          child: Tooltip(
+            message: t('改称呼', 'Change your name'),
+            child: InkResponse(
+              key: const ValueKey('knowledge-card.name'),
+              onTap: rename,
+              radius: 18,
+              child: SizedBox.square(
+                dimension: 44,
+                child: Icon(
+                  LucideIcons.pencil,
+                  size: 15,
+                  color: Nova.secondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

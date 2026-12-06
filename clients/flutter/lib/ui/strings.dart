@@ -422,6 +422,8 @@ const _zh = <String, String>{
   'Feeds': '资讯',
   'All': '全部',
   'Retry': '重试',
+  "Couldn't make it a goal. Try again.": '没能转成目标，再试一次',
+  "Couldn't archive it. Try again.": '没能归档，再试一次',
   'Sources are unreachable right now. Showing saved news.': '来源暂时都打不开，先看已缓存的',
   'Nothing new under this topic yet': '这个关注词下暂时没有新内容',
   'Sources are unreachable right now. Try again in a moment.':
