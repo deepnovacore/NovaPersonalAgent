@@ -69,7 +69,7 @@ class NovaSection extends StatelessWidget {
     final footerWidget = footer == null
         ? null
         : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13));
-    final list = CupertinoListSection.insetGrouped(
+    Widget list() => CupertinoListSection.insetGrouped(
       backgroundColor: Colors.transparent,
       decoration: BoxDecoration(
         color: rows,
@@ -81,7 +81,7 @@ class NovaSection extends StatelessWidget {
       footer: raised ? null : footerWidget,
       children: children,
     );
-    if (!raised) return list;
+    if (!raised) return list();
     final contrast = MediaQuery.highContrastOf(context);
     return Padding(
       padding: margin,
@@ -94,18 +94,20 @@ class NovaSection extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 4, 6),
               child: headerWidget,
             ),
-          DecoratedBox(
-            decoration: novaSurface(
-              context,
-              level: NovaLevel.resting,
-              radius: BorderRadius.circular(NovaRadius.panel),
+          // Nothing to list yet: the header and footer alone, no empty card.
+          if (children.isNotEmpty)
+            DecoratedBox(
+              decoration: novaSurface(
+                context,
+                level: NovaLevel.resting,
+                radius: BorderRadius.circular(NovaRadius.panel),
+              ),
+              // Inside the hairline, so the rows don't paint over it.
+              child: Padding(
+                padding: EdgeInsets.all(contrast ? 1 : .6),
+                child: list(),
+              ),
             ),
-            // Inside the hairline, so the rows don't paint over it.
-            child: Padding(
-              padding: EdgeInsets.all(contrast ? 1 : .6),
-              child: list,
-            ),
-          ),
           if (footerWidget != null)
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(4, 6, 4, 0),
