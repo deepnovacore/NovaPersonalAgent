@@ -6,7 +6,8 @@ import 'theme.dart';
 import 'tight_bubble.dart';
 import 'nova_notice.dart';
 
-/// The Swift client strips heading markers and renders each line separately.
+/// The Swift client strips heading markers and renders each line separately;
+/// reply cards measure each line's width the same way (see [tightReply]).
 class AssistantText extends StatelessWidget {
   const AssistantText(
     this.text, {
@@ -95,58 +96,63 @@ class AssistantText extends StatelessWidget {
       );
     }
 
+    Widget markdown(String data) => MarkdownBody(
+      data: data,
+      // Code stands out from the reply card around it.
+      styleSheet: MarkdownStyleSheet(
+        p: words,
+        listBullet: words,
+        code: TextStyle(
+          backgroundColor: Nova.inset,
+          color: Nova.text,
+          fontFamily: 'Menlo',
+          fontSize: 14,
+        ),
+        codeblockDecoration: BoxDecoration(
+          color: Nova.inset,
+          borderRadius: BorderRadius.circular(NovaRadius.control),
+        ),
+      ),
+      // Code wraps inside the card: no sideways scroll bar in a bubble.
+      builders: {'pre': _WrappedCode()},
+      // Holding the message copies it whole (see MessageHold); word
+      // selection would take that gesture.
+      selectable: false,
+      imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
+      onTapLink: (_, href, _) async {
+        final uri = Uri.tryParse(href ?? '');
+        if (uri?.scheme == 'nova-artifact' &&
+            uri!.host.isNotEmpty &&
+            onArtifactLink != null) {
+          await onArtifactLink!(uri.host);
+          return;
+        }
+        if (uri != null &&
+            (uri.scheme == 'nova-file' ||
+                (uri.scheme.isEmpty && uri.path.startsWith('/workspace/'))) &&
+            onArtifactLink != null) {
+          await onArtifactLink!(href!);
+          return;
+        }
+        if (uri != null && ['https', 'http', 'mailto'].contains(uri.scheme)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        }
+      },
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final line in text.split('\n'))
-          if (line.trim().isEmpty)
+        for (final block in replyBlocks(text))
+          if (block == null)
             // A blank line is a paragraph break.
             const SizedBox(height: 6)
+          else if (block.fenced)
+            markdown(block.text)
           else
-            sized(
-              MarkdownBody(
-                data: line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
-                // Code stands out from the reply card around it.
-                styleSheet: MarkdownStyleSheet(
-                  p: words,
-                  listBullet: words,
-                  code: TextStyle(
-                    backgroundColor: Nova.inset,
-                    color: Nova.text,
-                    fontFamily: 'Menlo',
-                    fontSize: 14,
-                  ),
-                  codeblockDecoration: BoxDecoration(
-                    color: Nova.inset,
-                    borderRadius: BorderRadius.circular(NovaRadius.control),
-                  ),
-                ),
-                // Holding the message copies it whole (see MessageHold); word
-                // selection would take that gesture.
-                selectable: false,
-                imageBuilder: (_, title, alt) => Text(alt ?? title ?? ''),
-                onTapLink: (_, href, _) async {
-                  final uri = Uri.tryParse(href ?? '');
-                  if (uri?.scheme == 'nova-artifact' &&
-                      uri!.host.isNotEmpty &&
-                      onArtifactLink != null) {
-                    await onArtifactLink!(uri.host);
-                    return;
-                  }
-                  if (uri != null &&
-                      (uri.scheme == 'nova-file' ||
-                          (uri.scheme.isEmpty &&
-                              uri.path.startsWith('/workspace/'))) &&
-                      onArtifactLink != null) {
-                    await onArtifactLink!(href!);
-                    return;
-                  }
-                  if (uri != null &&
-                      ['https', 'http', 'mailto'].contains(uri.scheme)) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-              ),
+            Padding(
+              padding: EdgeInsets.only(left: 18.0 * block.level),
+              child: sized(markdown(block.text)),
             ),
         for (final uri in mapLinks)
           Padding(
@@ -196,5 +202,80 @@ Future<void> _openMap(BuildContext context, Uri uri) async {
         ? '没能打开高德地图。装好高德后再点一次。'
         : 'Couldn’t open Amap. Install it and tap again.',
     tone: NovaNoticeTone.error,
+  );
+}
+
+/// One piece of a reply as [AssistantText] renders it.
+typedef ReplyBlock = ({String text, int level, bool fenced});
+
+/// The reply's lines as rendered pieces: null for a blank line, a whole
+/// fenced code block as one piece, and every other line on its own with its
+/// heading mark and indentation dropped. Rendered alone, an indented line
+/// would read as a code block; its indentation becomes a nesting [level]
+/// instead.
+List<ReplyBlock?> replyBlocks(String text) {
+  final blocks = <ReplyBlock?>[];
+  final lines = text.split('\n');
+  // Indents of the open list items, outermost first.
+  final indents = <int>[];
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final fence = RegExp(r'^ {0,3}(`{3,}|~{3,})').firstMatch(line);
+    if (fence != null) {
+      // An unclosed fence (mid-stream, say) runs to the end of the reply.
+      var end = i + 1;
+      while (end < lines.length &&
+          !RegExp(
+            '^ {0,3}${RegExp.escape(fence[1]![0])}{${fence[1]!.length},}\\s*\$',
+          ).hasMatch(lines[end])) {
+        end++;
+      }
+      final last = end < lines.length ? end : lines.length - 1;
+      blocks.add((
+        text: lines.sublist(i, last + 1).join('\n'),
+        level: 0,
+        fenced: true,
+      ));
+      i = last;
+      continue;
+    }
+    if (line.trim().isEmpty) {
+      blocks.add(null);
+      continue;
+    }
+    final indent = line
+        .substring(0, line.length - line.trimLeft().length)
+        .replaceAll('\t', '    ')
+        .length;
+    final body = line.trimLeft();
+    while (indents.isNotEmpty && indents.last > indent) {
+      indents.removeLast();
+    }
+    if (RegExp(r'^([-*+]|\d+[.)])\s').hasMatch(body)) {
+      if (indents.isEmpty || indents.last < indent) indents.add(indent);
+    } else if (indent == 0) {
+      indents.clear();
+    }
+    blocks.add((
+      text: body.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+      level: indent == 0 || indents.isEmpty ? 0 : indents.length - 1,
+      fenced: false,
+    ));
+  }
+  return blocks;
+}
+
+/// Code that wraps in the reply card instead of scrolling sideways.
+class _WrappedCode extends MarkdownElementBuilder {
+  @override
+  // Typed wider than markdown's own Text node: that package is not a direct
+  // dependency here.
+  Widget? visitText(Object text, TextStyle? preferredStyle) => Padding(
+    padding: const EdgeInsets.all(8),
+    child: Text(
+      ((text as dynamic).text as String).replaceFirst(RegExp(r'\n$'), ''),
+      style: preferredStyle,
+      softWrap: true,
+    ),
   );
 }

@@ -296,7 +296,7 @@ class _IdeaRow extends StatelessWidget {
   }
 }
 
-/// A tinted pill with a flag: the one thing to do with an idea here.
+/// A tinted round flag button: the one thing to do with an idea here.
 class _MakeGoalButton extends StatelessWidget {
   const _MakeGoalButton({
     required this.language,
@@ -313,37 +313,29 @@ class _MakeGoalButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
-      // 44 pt to tap around the 36 pt pill.
+      // 44 pt to tap around the 36 pt circle.
       child: NovaHitArea(
         onTap: busy ? null : onPressed,
-        child: Material(
-          color: Nova.wash,
-          shape: const StadiumBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: busy ? null : onPressed,
-            child: ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                child: SizedBox(
-                  height: 36,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (busy)
-                        NovaSpinner(size: 14, color: Nova.accentInk)
-                      else
-                        Icon(LucideIcons.flag, size: 15, color: Nova.accentInk),
-                      const SizedBox(width: 6),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: Nova.accentInk,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Material(
+            color: Nova.wash,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: busy ? null : onPressed,
+              child: ExcludeSemantics(
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: Center(
+                    child: busy
+                        ? NovaSpinner(size: 14, color: Nova.accentInk)
+                        : Icon(
+                            LucideIcons.flag,
+                            size: 16,
+                            color: Nova.accentInk,
+                          ),
                   ),
                 ),
               ),

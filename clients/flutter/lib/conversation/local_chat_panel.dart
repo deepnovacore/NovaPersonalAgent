@@ -289,7 +289,8 @@ class LocalChatPanel extends StatefulWidget {
   State<LocalChatPanel> createState() => LocalChatPanelState();
 }
 
-class LocalChatPanelState extends State<LocalChatPanel> {
+class LocalChatPanelState extends State<LocalChatPanel>
+    with WidgetsBindingObserver {
   /// Opens an outside page (Apple Weather's attribution); swapped in tests.
   @visibleForTesting
   static Future<bool> Function(Uri) openExternal = (url) =>
@@ -421,6 +422,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     input.addListener(_draftChanged);
     input.addListener(_draftEmptied);
     _inputFocus.addListener(_settleComposer);
+    _inputFocus.addListener(_focusChanged);
+    _hadText = input.text.isNotEmpty;
+    input.addListener(_typed);
+    WidgetsBinding.instance.addObserver(this);
     widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
@@ -471,6 +476,46 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _modelSub?.cancel();
     _modelSub = widget.host.settings.changes.listen((_) => _readModel());
     _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
+  }
+
+  /// The keyboard sliding up shrinks the list without scrolling it: a chat
+  /// that was showing its latest message keeps showing it, every frame of
+  /// the slide.
+  @override
+  void didChangeMetrics() {
+    if (widget.active) _changed();
+  }
+
+  /// Tapping into the field brings the latest message along when the chat
+  /// was already there.
+  void _focusChanged() {
+    if (_inputFocus.hasFocus && atBottom) _followInput();
+  }
+
+  bool _hadText = false;
+
+  /// Starting to type answers the latest message, wherever the list was.
+  void _typed() {
+    final has = input.text.isNotEmpty;
+    final started = has && !_hadText;
+    _hadText = has;
+    if (started && _inputFocus.hasFocus && !atBottom) {
+      atBottom = true;
+      _followInput();
+    }
+  }
+
+  void _followInput() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      unawaited(
+        scroll.animateTo(
+          scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        ),
+      );
+    });
   }
 
   /// Voice comes back once the text is gone (cleared or sent).
@@ -945,7 +990,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     _inputFocus.removeListener(_settleComposer);
+    _inputFocus.removeListener(_focusChanged);
+    input.removeListener(_typed);
     input.removeListener(_draftEmptied);
     _inputFocus.dispose();
     input.dispose();
