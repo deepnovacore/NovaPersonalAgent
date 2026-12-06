@@ -1103,8 +1103,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         : null;
     final imageRoom = !unreadable && _draftImages.length < _maxImages;
     final fileRoom = _draftFiles.length < _maxFiles;
-    final choice = await showModalBottomSheet<String>(
-      context: context,
+    final choice = await showNovaSheet<String>(
+      context,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(

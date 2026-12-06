@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'glass.dart';
 import 'theme.dart';
 
 /// The app's one motion language. Every state change picks the band that
@@ -821,6 +822,11 @@ Route<T> novaRoute<T>(
 /// [NovaMotion.enter] and leaving faster ([NovaMotion.exit]) on
 /// [NovaMotion.leave]. Parameters mirror [showModalBottomSheet], so a call
 /// moves over unchanged.
+///
+/// On iOS 26 a sheet on the app's sheet surface floats as Liquid Glass inset
+/// from the screen's edges with a grabber, and turns opaque edge to edge once
+/// its content stands tall ([NovaGlassSheet]). A sheet with a colour of its
+/// own (a call's dark sheet) keeps it.
 Future<T?> showNovaSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -836,34 +842,49 @@ Future<T?> showNovaSheet<T>(
   Clip? clipBehavior,
   BoxConstraints? constraints,
   RouteSettings? routeSettings,
-}) => showModalBottomSheet<T>(
-  context: context,
-  builder: builder,
-  isScrollControlled: isScrollControlled,
-  useSafeArea: useSafeArea,
-  enableDrag: enableDrag,
-  showDragHandle: showDragHandle,
-  isDismissible: isDismissible,
-  useRootNavigator: useRootNavigator,
-  backgroundColor: backgroundColor ?? Nova.sheet,
-  barrierColor: barrierColor,
-  shape:
-      shape ??
-      const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(NovaRadius.sheet),
-        ),
-      ),
-  clipBehavior: clipBehavior,
-  constraints: constraints,
-  routeSettings: routeSettings,
-  sheetAnimationStyle: AnimationStyle(
-    duration: NovaMotion.page,
-    reverseDuration: NovaMotion.exit(NovaMotion.page),
-    curve: NovaMotion.enter,
-    reverseCurve: NovaMotion.leave,
-  ),
-);
+}) {
+  final fill = backgroundColor ?? Nova.sheet;
+  final glass =
+      novaGlassAvailable && (fill == Nova.sheet || fill == Nova.sheetCell);
+  return showModalBottomSheet<T>(
+    context: context,
+    builder: glass
+        ? (context) => NovaGlassSheet(
+            fill: fill,
+            grabber: enableDrag,
+            child: builder(context),
+          )
+        : builder,
+    isScrollControlled: isScrollControlled,
+    useSafeArea: useSafeArea,
+    enableDrag: enableDrag,
+    showDragHandle: !glass && showDragHandle,
+    isDismissible: isDismissible,
+    useRootNavigator: useRootNavigator,
+    backgroundColor: glass ? Colors.transparent : fill,
+    elevation: glass ? 0 : null,
+    // Lighter over the page: a floating sheet leaves more of it in view.
+    barrierColor:
+        barrierColor ?? (glass ? Colors.black.withValues(alpha: .12) : null),
+    shape: glass
+        ? const RoundedRectangleBorder()
+        : shape ??
+              const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(NovaRadius.sheet),
+                ),
+              ),
+    clipBehavior: glass ? Clip.none : clipBehavior,
+    constraints: constraints,
+    routeSettings: routeSettings,
+    sheetAnimationStyle: AnimationStyle(
+      duration: NovaMotion.page,
+      reverseDuration: NovaMotion.exit(NovaMotion.page),
+      curve: NovaMotion.enter,
+      reverseCurve: NovaMotion.leave,
+    ),
+  );
+}
 
 /// [spring] from rest to rest as a [Curve] over [springDuration], for the
 /// implicit animations (AnimatedSize, AnimatedScale) that take a curve and a

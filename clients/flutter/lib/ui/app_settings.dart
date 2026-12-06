@@ -338,8 +338,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
   );
 
   Future<void> _messageDisplaySettings() async {
-    final selected = await showModalBottomSheet<bool>(
-      context: context,
+    final selected = await showNovaSheet<bool>(
+      context,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (context) => SingleChildScrollView(
@@ -390,8 +390,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
   }
 
   Future<void> _languageSettings() async {
-    final selected = await showModalBottomSheet<String>(
-      context: context,
+    final selected = await showNovaSheet<String>(
+      context,
       builder: (context) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

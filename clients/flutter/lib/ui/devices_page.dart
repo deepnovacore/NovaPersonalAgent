@@ -158,8 +158,8 @@ class _DevicesPageState extends State<DevicesPage> {
       return false;
     }
     if (!mounted) return true;
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),

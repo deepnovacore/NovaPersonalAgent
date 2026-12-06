@@ -167,3 +167,190 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     ),
   );
 }
+
+/// A screen's primary action floating over its content on iOS 26: a 56 pt
+/// circle of Nova-blue glass that swells under the finger, the one tinted
+/// glass on its screen. Faint while [onPressed] is null.
+class GlassFab extends StatelessWidget {
+  const GlassFab({
+    super.key,
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+  });
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: tooltip,
+        child: NovaPressScale(
+          enabled: enabled,
+          highlight: const CircleBorder(),
+          child: NovaGlass(
+            fallback: const BoxDecoration(),
+            tint: enabled ? Nova.accent : Nova.accent.withValues(alpha: .25),
+            child: Material(
+              type: MaterialType.transparency,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onPressed,
+                splashFactory: NoSplash.splashFactory,
+                highlightColor: Colors.transparent,
+                child: SizedBox.square(
+                  dimension: 56,
+                  child: ExcludeSemantics(
+                    child: Icon(icon, size: 26, color: Nova.onAccent),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A bottom sheet's frame on iOS 26. Short, it floats: Liquid Glass inset
+/// 8 pt from the screen's edges, corners following the screen's, a grabber
+/// on top, the page showing through. Once its content stands taller than
+/// about three fifths of the screen it is read rather than glanced at, so it
+/// settles to the screen's edges as the opaque [fill] on the release spring
+/// (under Reduce Motion it just changes). Rows inside stay opaque either way:
+/// content on glass is never glass itself.
+class NovaGlassSheet extends StatefulWidget {
+  const NovaGlassSheet({
+    super.key,
+    required this.child,
+    required this.fill,
+    this.grabber = true,
+  });
+  final Widget child;
+  final Color fill;
+  final bool grabber;
+
+  /// The screen's corner less the inset, so the sheet's corner runs parallel.
+  static const radius = 38.0;
+  static const inset = 8.0;
+
+  @override
+  State<NovaGlassSheet> createState() => _NovaGlassSheetState();
+}
+
+class _NovaGlassSheetState extends State<NovaGlassSheet> {
+  final _frame = GlobalKey();
+  bool _tall = false;
+
+  void _measure() {
+    if (!mounted) return;
+    final height = _frame.currentContext?.size?.height;
+    if (height == null) return;
+    final tall = height > MediaQuery.sizeOf(context).height * .6;
+    if (tall != _tall) setState(() => _tall = tall);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final reduced = NovaMotion.of(context).reduced;
+    final duration = reduced
+        ? NovaMotion.press
+        : springDuration(NovaMotion.release);
+    final curve = reduced
+        ? NovaMotion.standard
+        : NovaSpringCurve(NovaMotion.release);
+    final inset = _tall ? 0.0 : NovaGlassSheet.inset;
+    final media = MediaQuery.of(context);
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.grabber)
+          Center(
+            child: Container(
+              width: 36,
+              height: 5,
+              margin: const EdgeInsets.only(top: 6, bottom: 6),
+              decoration: BoxDecoration(
+                color: Nova.tertiary.withValues(alpha: .45),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
+        Flexible(
+          // The frame already lifts the sheet clear of the bottom edge.
+          child: MediaQuery(
+            data: media.copyWith(
+              padding: media.padding.copyWith(
+                bottom: (media.padding.bottom - inset).clamp(
+                  0,
+                  double.infinity,
+                ),
+              ),
+            ),
+            child: widget.child,
+          ),
+        ),
+      ],
+    );
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: AnimatedPadding(
+          key: _frame,
+          duration: duration,
+          curve: curve,
+          padding: EdgeInsets.fromLTRB(inset, 0, inset, inset),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: NovaGlass(
+                  fallback: const BoxDecoration(),
+                  radius: NovaGlassSheet.radius,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+              // Opaque once tall: drawn over the glass, so the switch is a
+              // fade rather than a jump.
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  opacity: _tall ? 1 : 0,
+                  duration: duration,
+                  curve: NovaMotion.standard,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.fill,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(NovaRadius.sheet),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              ClipRRect(
+                borderRadius: _tall
+                    ? const BorderRadius.vertical(
+                        top: Radius.circular(NovaRadius.sheet),
+                      )
+                    : BorderRadius.circular(NovaGlassSheet.radius),
+                child: body,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

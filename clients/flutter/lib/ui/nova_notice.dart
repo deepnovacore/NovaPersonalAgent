@@ -1,8 +1,9 @@
-import 'motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'glass.dart';
+import 'motion.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -222,9 +223,12 @@ class _NoticeCardState extends State<_NoticeCard>
     final reduce = _reduce = media.disableAnimations;
     final (icon, fg, wash) = _look;
     final detail = widget.detail;
-    final card = Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-      decoration: BoxDecoration(
+    // iOS 26: regular glass, the one material of floating chrome; the action
+    // stays monochrome, leaving tinted glass to a screen's primary action.
+    final glass = novaGlassAvailable;
+    final card = NovaGlass(
+      radius: 20,
+      fallback: BoxDecoration(
         color: Nova.dark ? Nova.cell : Nova.page,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Nova.separator, width: 0.6),
@@ -236,70 +240,76 @@ class _NoticeCardState extends State<_NoticeCard>
           ),
         ],
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: Nova.dark && widget.tone == NovaNoticeTone.info
-                  ? Nova.inset
-                  : wash,
-              shape: BoxShape.circle,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+        child: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: Nova.dark && widget.tone == NovaNoticeTone.info
+                    ? Nova.inset
+                    : wash,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 16, color: fg),
             ),
-            child: Icon(icon, size: 16, color: fg),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.title,
-                  maxLines: detail == null || detail.isEmpty ? 2 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Nova.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.3,
-                  ),
-                ),
-                if (detail != null && detail.isNotEmpty)
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    detail,
-                    maxLines: 1,
+                    widget.title,
+                    maxLines: detail == null || detail.isEmpty ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: Nova.tertiary,
-                      fontSize: 12,
+                      color: Nova.text,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
                       height: 1.3,
                     ),
                   ),
-              ],
+                  if (detail != null && detail.isNotEmpty)
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.tertiary,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          if (widget.actionLabel != null) ...[
-            const SizedBox(width: 8),
-            GestureDetector(
-              key: widget.actionButtonKey,
-              behavior: HitTestBehavior.opaque,
-              onTap: _act,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                child: Text(
-                  widget.actionLabel!,
-                  style: TextStyle(
-                    color: Nova.accent,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
+            if (widget.actionLabel != null) ...[
+              const SizedBox(width: 8),
+              GestureDetector(
+                key: widget.actionButtonKey,
+                behavior: HitTestBehavior.opaque,
+                onTap: _act,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    widget.actionLabel!,
+                    style: TextStyle(
+                      color: glass ? Nova.text : Nova.accent,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
     return Positioned(

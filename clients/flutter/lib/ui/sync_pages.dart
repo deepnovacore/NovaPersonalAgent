@@ -386,10 +386,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
           children: [
             Text(
-              t(
-                '用另一台设备上的诺诺扫码',
-                'Scan with Nova on the other device',
-              ),
+              t('用另一台设备上的诺诺扫码', 'Scan with Nova on the other device'),
               style: NovaText.body.copyWith(color: Nova.secondary),
               textAlign: TextAlign.center,
             ),

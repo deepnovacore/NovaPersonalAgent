@@ -9,6 +9,8 @@ import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/ui/motion.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
+import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
 enum _Section { one, two }
@@ -349,5 +351,197 @@ void main() {
       springDuration(NovaMotion.release).inMilliseconds,
       inInclusiveRange(300, 450),
     );
+  });
+
+  testWidgets('folded, the pet sits in a glass pill', (tester) async {
+    debugNovaGlass = true;
+    final avatar = PetAvatarStore();
+    addTearDown(avatar.dispose);
+    final folded = ValueNotifier(true);
+    addTearDown(folded.dispose);
+    var tapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          appBar: NovaHomeHeader(
+            avatar: avatar,
+            collapsed: folded,
+            onAvatar: () => tapped++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pill = find.byKey(const ValueKey('home.pill'));
+    expect(
+      find.descendant(of: pill, matching: find.byType(NovaGlassSurface)),
+      findsOneWidget,
+    );
+    await tester.tap(pill);
+    expect(tapped, 1);
+  });
+
+  testWidgets('a notice floats on glass with a monochrome action', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    var acted = 0;
+    await tester.pumpWidget(
+      page(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => NovaFloatingNotice.show(
+              context,
+              title: 'Forgot it',
+              actionLabel: 'Undo',
+              onAction: () => acted++,
+            ),
+            child: const Text('go'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(NovaFloatingNotice.key),
+        matching: find.byType(NovaGlassSurface),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<Text>(find.text('Undo')).style!.color, Nova.text);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(acted, 1);
+  });
+
+  testWidgets('a short sheet floats on glass; a tall one turns opaque', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> open(double height) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        page(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showNovaSheet<void>(
+                context,
+                isScrollControlled: true,
+                builder: (_) => SizedBox(height: height),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    double opacity() => tester
+        .widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byType(NovaGlassSheet),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        )
+        .opacity;
+
+    await open(200);
+    expect(find.byType(NovaGlassSheet), findsOneWidget);
+    expect(opacity(), 0);
+    // Inset from the screen's edges, like the system's floating sheets.
+    expect(tester.getTopLeft(find.byType(NovaGlassSurface)).dx, 8);
+
+    await open(700);
+    expect(opacity(), 1);
+    expect(tester.getTopLeft(find.byType(NovaGlassSurface)).dx, 0);
+  });
+
+  testWidgets('a sheet with a colour of its own keeps it', (tester) async {
+    debugNovaGlass = true;
+    await tester.pumpWidget(
+      page(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showNovaSheet<void>(
+              context,
+              backgroundColor: const Color(0xFF0F151D),
+              builder: (_) => const SizedBox(height: 120),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NovaGlassSheet), findsNothing);
+  });
+
+  testWidgets('a pushed page bar is glass keys and a bare title', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    var searched = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          appBar: NovaNavBar(
+            title: 'Works',
+            trailing: HeaderKey(
+              icon: LucideIcons.search,
+              tooltip: 'Search',
+              onPressed: () => searched++,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(NovaGlassSurface), findsNWidgets(2));
+    expect(
+      find.ancestor(of: find.text('Works'), matching: find.byType(NovaGlass)),
+      findsNothing,
+    );
+    await tester.tap(find.byTooltip('Search'));
+    expect(searched, 1);
+  });
+
+  testWidgets('the FAB is the one tinted glass and is faint when unusable', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    var made = 0;
+    await tester.pumpWidget(
+      page(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassFab(
+              tooltip: 'New goal',
+              icon: LucideIcons.plus,
+              onPressed: () => made++,
+            ),
+            const GlassFab(
+              tooltip: 'Not yet',
+              icon: LucideIcons.plus,
+              onPressed: null,
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(created[0]['tint'], Nova.accent.toARGB32());
+    expect(created[1]['tint'], Nova.accent.withValues(alpha: .25).toARGB32());
+    expect(tester.getSize(find.byType(GlassFab).first), const Size(56, 56));
+    await tester.tap(find.byTooltip('New goal'));
+    expect(made, 1);
   });
 }

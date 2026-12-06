@@ -195,6 +195,27 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                                 : NovaMotion.quick,
                             switchInCurve: NovaMotion.standard,
                             switchOutCurve: NovaMotion.standard,
+                            // On glass the pill buds from the middle on the
+                            // glass spring as the pet fades out.
+                            transitionBuilder: (child, animation) {
+                              final fade = FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              );
+                              if (!novaGlassAvailable ||
+                                  child.key != const ValueKey('home.pill')) {
+                                return fade;
+                              }
+                              return ScaleTransition(
+                                scale: Tween(begin: .6, end: 1.0).animate(
+                                  CurvedAnimation(
+                                    parent: animation,
+                                    curve: _budCurve,
+                                  ),
+                                ),
+                                child: fade,
+                              );
+                            },
                             layoutBuilder: (current, previous) => Stack(
                               alignment: Alignment.topCenter,
                               children: [...previous, ?current],
@@ -510,6 +531,9 @@ class OnDeviceDot extends StatelessWidget {
   );
 }
 
+/// The glass spring as a curve, for the pill budding out.
+final _budCurve = NovaSpringCurve(NovaMotion.glass);
+
 /// The folded presence: the pet and its name in a pill the height of the
 /// keys either side.
 class _Pill extends StatelessWidget {
@@ -537,17 +561,11 @@ class _Pill extends StatelessWidget {
       constraints: BoxConstraints(
         maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
       ),
-      child: Material(
-        color: Nova.cell,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: calling ? Nova.voice : Nova.separator,
-            width: calling ? 1.5 : .6,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
+      child: _material(
+        InkWell(
           onTap: onTap,
+          splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
+          highlightColor: novaGlassAvailable ? Colors.transparent : null,
           onLongPress: onDevice
               ? () => showOnDeviceNote(context, language)
               : null,
@@ -593,6 +611,41 @@ class _Pill extends StatelessWidget {
       ),
     ),
   );
+
+  /// iOS 26: a capsule of glass that swells under the finger, ringed in
+  /// the voice colour during a call; elsewhere the opaque pill.
+  Widget _material(Widget ink) {
+    final ring = BorderSide(
+      color: calling ? Nova.voice : Nova.separator,
+      width: calling ? 1.5 : .6,
+    );
+    if (!novaGlassAvailable) {
+      return Material(
+        color: Nova.cell,
+        shape: StadiumBorder(side: ring),
+        clipBehavior: Clip.antiAlias,
+        child: ink,
+      );
+    }
+    return NovaPressScale(
+      highlight: const StadiumBorder(),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: StadiumBorder(side: calling ? ring : BorderSide.none),
+        ),
+        child: NovaGlass(
+          fallback: const BoxDecoration(),
+          child: Material(
+            type: MaterialType.transparency,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: ink,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The pet with its name pill tucked under its chin.
@@ -811,4 +864,84 @@ class HeaderKey extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A pushed page's bar in iOS 26's grammar: no background, a round back key
+/// and the page's own keys as glass (HeaderKey), the title straight on the
+/// page between them. Content stops beneath it under a soft [NovaTopFade].
+class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
+  const NovaNavBar({
+    super.key,
+    this.title,
+    this.trailing,
+    this.backKey,
+    this.language = 'zh',
+  });
+  final String? title;
+  final Widget? trailing;
+  final Key? backKey;
+  final String language;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(56);
+
+  @override
+  Widget build(BuildContext context) {
+    final title = this.title;
+    return SafeArea(
+      bottom: false,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: SizedBox(
+          height: preferredSize.height,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: NavigationToolbar(
+              leading: HeaderKey(
+                key: backKey,
+                icon: LucideIcons.chevronLeft,
+                tooltip: language == 'zh' ? '返回' : 'Back',
+                mirror: Directionality.of(context) == TextDirection.rtl,
+                onPressed: () => Navigator.maybePop(context),
+              ),
+              middle: title == null
+                  ? null
+                  : Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+              trailing: trailing,
+              middleSpacing: 10,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The scroll edge under a bar without a background: content fades out over
+/// its top [height] points instead of stopping at a hard line.
+class NovaTopFade extends StatelessWidget {
+  const NovaTopFade({super.key, required this.child, this.height = 14});
+  final Widget child;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [Color(0x00000000), Color(0xFF000000)],
+      stops: [0, (height / bounds.height).clamp(0, 1)],
+    ).createShader(bounds),
+    child: child,
+  );
 }

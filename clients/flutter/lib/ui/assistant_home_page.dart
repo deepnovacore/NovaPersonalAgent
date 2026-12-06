@@ -7,7 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../memory/local_memory_store.dart';
 import '../memory/memory_page.dart';
 import 'components.dart';
-import 'home_header.dart' show assistantAvatarHeroTag;
+import 'home_header.dart' show HeaderKey, assistantAvatarHeroTag;
 import 'glass.dart';
 import 'motion.dart';
 import 'nova_notice.dart';
@@ -203,18 +203,44 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 4, top: 2),
-                child: IconButton(
-                  key: const ValueKey('assistant-home.back'),
-                  tooltip: t('返回', 'Back'),
-                  icon: Icon(LucideIcons.chevronLeft, color: Nova.text),
-                  onPressed: () => Navigator.maybePop(context),
+            if (novaGlassAvailable)
+              // iOS 26: the bar every pushed page has, back and the one
+              // action as glass keys; the pencil leaves the portrait for it.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Row(
+                  children: [
+                    HeaderKey(
+                      key: const ValueKey('assistant-home.back'),
+                      icon: LucideIcons.chevronLeft,
+                      tooltip: t('返回', 'Back'),
+                      mirror: Directionality.of(context) == TextDirection.rtl,
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                    const Spacer(),
+                    if (widget.onEditPersona case final edit?)
+                      HeaderKey(
+                        key: const ValueKey('assistant-home.edit'),
+                        icon: LucideIcons.pencil,
+                        tooltip: t('编辑人设', 'Edit persona'),
+                        onPressed: edit,
+                      ),
+                  ],
+                ),
+              )
+            else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 4, top: 2),
+                  child: IconButton(
+                    key: const ValueKey('assistant-home.back'),
+                    tooltip: t('返回', 'Back'),
+                    icon: Icon(LucideIcons.chevronLeft, color: Nova.text),
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
                 ),
               ),
-            ),
             Center(child: _portrait()),
             const SizedBox(height: 8),
             Padding(
@@ -304,7 +330,7 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
             child: widget.avatar,
           ),
         ),
-        if (widget.onEditPersona case final edit?)
+        if (!novaGlassAvailable && widget.onEditPersona != null)
           PositionedDirectional(
             end: 0,
             bottom: 0,
@@ -313,7 +339,7 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
               excludeFromSemantics: true,
               child: NovaPressable(
                 key: const ValueKey('assistant-home.edit'),
-                onTap: edit,
+                onTap: widget.onEditPersona!,
                 semanticLabel: t('编辑人设', 'Edit persona'),
                 child: SizedBox.square(
                   dimension: 44,
