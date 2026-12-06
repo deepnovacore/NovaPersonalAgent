@@ -114,7 +114,9 @@ class SpaceLogs {
     // "Use this device's settings", chosen before the logs were attached
     // (the join flow): the marker stays until a round has sent the values.
     final marker = File('${directory.path}/$_pushMarker');
-    if (model != null && marker.existsSync()) model.pushLocal();
+    if (model != null) {
+      if (_pushedKeys(directory) case final keys?) model.pushLocal(keys);
+    }
     void adopt() {
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
@@ -158,13 +160,28 @@ class SpaceLogs {
 
   static const _pushMarker = 'settings-push';
 
-  /// 14 §3.3, for the join flow: the next settings round writes all of this
-  /// device's settings to the Space instead of taking the Space's. Call it
-  /// before the Space's logs are attached (or on [SpaceLogs.pushSettings]
-  /// once they are).
-  static void useThisDeviceSettings(Directory directory) {
+  /// 14 §3.3, for the join flow: the next settings round writes this
+  /// device's values of [keys] (the ones the user chose to keep from here) to
+  /// the Space instead of taking the Space's. Call it before the Space's logs
+  /// are attached (or use [SpaceLogs.pushSettings] once they are). The marker
+  /// stays until a round has sent them.
+  static void useThisDeviceSettings(Directory directory, List<String> keys) {
     directory.createSync(recursive: true);
-    File('${directory.path}/$_pushMarker').writeAsStringSync('1', flush: true);
+    File(
+      '${directory.path}/$_pushMarker',
+    ).writeAsStringSync(jsonEncode(keys), flush: true);
+  }
+
+  /// The keys the push marker names; null without a readable marker.
+  static List<String>? _pushedKeys(Directory directory) {
+    try {
+      final keys = jsonDecode(
+        File('${directory.path}/$_pushMarker').readAsStringSync(),
+      );
+      return keys is List ? [...keys.whereType<String>()] : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// The Space's synced settings, read without touching this device (the
@@ -181,9 +198,10 @@ class SpaceLogs {
     return model.values;
   }
 
-  /// The same, for logs already attached; a round follows.
-  void pushSettings() {
-    settings?.pushLocal();
+  /// The same, for logs already attached ([keys]: all pushed keys when
+  /// omitted); a round follows.
+  void pushSettings([List<String>? keys]) {
+    settings?.pushLocal(keys);
     sync.nudge();
   }
 

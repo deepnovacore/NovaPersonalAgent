@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -132,6 +133,12 @@ class _DevicesPageState extends State<DevicesPage> {
       localSpace: host.syncSpaceId,
       directory: directory,
       hasContent: true,
+      // 11 §10.1: what this phone has, compared with the Space once read.
+      localState: () async {
+        final ledger = await host.openLedger();
+        if (ledger == null || !ledger.available) return null;
+        return jsonDecode(jsonEncode(ledger.state)) as Map<String, dynamic>;
+      },
     );
     if (link == null) return;
     try {

@@ -281,6 +281,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'space-tasks-delivered.json',
       'space-tasks-parked.json',
       'calls-seen.json',
+      joinPlanFile,
     ]) {
       final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
@@ -1035,29 +1036,67 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     notifyListeners();
   }
 
-  /// 11 §10: once the Space joined has been read, this device's own data is
-  /// merged into it as one `merge` op.
+  /// 11 §10.1: once the Space joined has been read, this device's own data
+  /// goes in as one `merge` op, as the user decided; then the deletions the
+  /// user chose, as the user's own forget and delete ops.
   Future<void> _applyPendingMerge(Ledger ledger) async {
     final engine = ledger.syncLedger;
-    final body = engine?.local['pending_merge'];
-    if (engine == null || body == null || !engine.reachedGenesis) return;
-    final probe = {
-      'id': 'x:1',
-      'device': 'x',
-      'n': 1,
-      'at': '2026-01-01T00:00:00.000Z',
-      'by': 'system',
-      'type': 'merge',
-      'body': body,
-    };
-    if (isValidOp(probe)) {
+    final pending = engine?.local['pending_merge'];
+    if (engine == null || pending is! Map || !engine.reachedGenesis) return;
+    final plan = JoinPlan.fromJson(Map<String, dynamic>.from(pending));
+    final body = plan.merge;
+    if (body != null) {
+      final probe = {
+        'id': 'x:1',
+        'device': 'x',
+        'n': 1,
+        'at': '2026-01-01T00:00:00.000Z',
+        'by': 'system',
+        'type': 'merge',
+        'body': body,
+      };
+      if (isValidOp(probe)) {
+        await ledger.append(type: 'merge', by: 'system', body: body);
+      }
+    }
+    for (final entry in plan.forget) {
       await ledger.append(
-        type: 'merge',
-        by: 'system',
-        body: Map<String, dynamic>.from(body as Map),
+        type: 'entry.forget',
+        by: 'user',
+        body: {'entry': entry},
       );
     }
+    for (final day in plan.days) {
+      await ledger.append(type: 'diary.delete', by: 'user', body: {'day': day});
+    }
     await ledger.setLocal('pending_merge', null);
+  }
+
+  /// 11 §10.1: the Space's ledger read once, read only, before this device's
+  /// ledger joins it: the engine file to start from (so it is not downloaded
+  /// again) and the state to compare with. Throws when the hub cannot be read
+  /// to the end. A Space with no genesis (only after its content was deleted
+  /// from the server: an invitation waits for the genesis) reads as empty.
+  Future<({Json file, Json state})> peekLedger() async {
+    Json? file;
+    final base = options((next) => file = next);
+    // Never the snapshot writer: a peek only reads.
+    final peek = SyncOptions(
+      identity: base.identity,
+      counters: base.counters,
+      save: base.save,
+      maxEntryBytes: base.maxEntryBytes,
+      owner: false,
+      ownerNow: () => false,
+      foldAt: base.foldAt,
+      snapshotEvery: base.snapshotEvery,
+      snapshotBytes: base.snapshotBytes,
+      capacity: base.capacity,
+      pageSize: base.pageSize,
+    );
+    final engine = SyncLedger.join(hubSpace, peek);
+    await engine.sync(session.log('ledger'));
+    return (file: file ?? engine.snapshotFile(), state: engine.state());
   }
 }
 

@@ -238,11 +238,12 @@ function isImportBody(value: Json): value is JsonObject {
 
 /** 11-sync-spec §10: the joining device's own data, merged into an existing Space. */
 function isMergeBody(value: Json): value is JsonObject {
-  if (!isObject(value) || !keysWithin(value, [], ['memory', 'forgotten', 'life', 'diary']) || Object.keys(value).length === 0) return false
+  if (!isObject(value) || !keysWithin(value, [], ['memory', 'forgotten', 'life', 'diary', 'replace'])) return false
+  if (!['memory', 'forgotten', 'life', 'diary'].some(key => has(value, key))) return false
   if (has(value, 'memory') && !(Array.isArray(value.memory) && value.memory.every(entry => isMemoryEntry(entry) && entry.deleted === null))) return false
   if (has(value, 'forgotten') && !(Array.isArray(value.forgotten) && value.forgotten.every(isHash))) return false
+  const life = has(value, 'life') ? value.life : {}
   if (has(value, 'life')) {
-    const life = value.life
     if (!isObject(life) || !keysWithin(life, [], ['todos', 'ideas', 'goals', 'about'])) return false
     for (const key of ['todos', 'ideas', 'goals']) if (has(life, key) && !isLifeRows(life[key])) return false
     if (has(life, 'about')) {
@@ -251,13 +252,34 @@ function isMergeBody(value: Json): value is JsonObject {
       if (typeof about.about !== 'string' || typeof about.version !== 'number' || about.version < 1) return false
     }
   }
+  const diary = has(value, 'diary') ? value.diary : {}
   if (has(value, 'diary')) {
-    const diary = value.diary
     if (!isObject(diary) || !keysWithin(diary, [], ['entries', 'closed'])) return false
     if (has(diary, 'entries') && !(Array.isArray(diary.entries) && diary.entries.every(isDiaryEntry))) return false
     if (has(diary, 'closed') && !(isObject(diary.closed) && Object.entries(diary.closed).every(([day, flag]) => isDay(day) && flag === true))) return false
   }
+  if (has(value, 'replace')) {
+    // §10.2: every replacement names an item the body brings, with the base it was decided against.
+    const replace = value.replace
+    if (!isObject(replace) || !keysWithin(replace, [], ['memory', 'todos', 'ideas', 'goals', 'about', 'diary']) || Object.keys(replace).length === 0) return false
+    const ids = (list: Json | undefined, key: string): Set<string> =>
+      new Set(Array.isArray(list) ? list.map(item => (item as JsonObject)[key] as string) : [])
+    const names = (map: Json | undefined, brought: Set<string>, base: (v: Json) => boolean): boolean =>
+      isObject(map) && Object.keys(map).length > 0 && Object.entries(map).every(([key, v]) => brought.has(key) && base(v))
+    const lifeObject = life as JsonObject, diaryObject = diary as JsonObject
+    if (has(replace, 'memory') && !names(replace.memory, ids(value.memory, 'id'), nonEmpty)) return false
+    for (const key of ['todos', 'ideas', 'goals']) {
+      if (has(replace, key) && !names(replace[key], ids(lifeObject[key], 'id'), v => typeof v === 'number' && v >= 1)) return false
+    }
+    if (has(replace, 'about') && !(has(lifeObject, 'about') && typeof replace.about === 'number' && replace.about >= 1)) return false
+    if (has(replace, 'diary') && !names(replace.diary, ids(diaryObject.entries, 'day'), nonEmpty)) return false
+  }
   return true
+}
+
+/** §10.3: two memories that say the same thing (no conflict). */
+function sameMemory(a: JsonObject, b: JsonObject): boolean {
+  return a.deleted === null && a.kind === b.kind && a.origin === b.origin && equalJson(a.content!, b.content!) && equalJson(a.valid_until ?? null, b.valid_until ?? null)
 }
 
 // ---- §5 rules ----
@@ -464,43 +486,84 @@ const RULES: Record<string, Rule> = {
       }
     },
   },
-  // 11-sync-spec §10. The Space joined wins every collision; items are skipped one by one, never the whole op.
+  // 11-sync-spec §10.4. No side wins by default: the joining device's body says what replaces what (against a
+  // base), identical items are skipped, and every other collision keeps both sides.
   merge: {
     by: ['system'],
     body: isMergeBody,
     apply(state, op) {
       const body = op.body as JsonObject
+      const replace = (body.replace ?? {}) as Record<string, Json>
+      const replaces = (key: string, id: string): Json | undefined => {
+        const map = replace[key] as Record<string, Json> | undefined
+        return map !== undefined && has(map, id) ? map[id] : undefined
+      }
+      const forked = (id: string): string => `${id}~${op.id}`
       for (const hash of (body.forgotten ?? []) as string[]) put(state.forgotten, hash, true)
+      const seen = new Set<string>()
       for (const entry of (body.memory ?? []) as JsonObject[]) {
         const id = entry.id as string
-        if (has(state.entries, id) || (entry.hashes as string[]).some(hash => has(state.forgotten, hash))) continue
-        put(state.entries, id, {...entry, op: op.id})
+        if (seen.has(id)) continue
+        seen.add(id)
+        if ((entry.hashes as string[]).some(hash => has(state.forgotten, hash))) continue
+        const cur = has(state.entries, id) ? state.entries[id]! : null
+        if (cur === null) put(state.entries, id, {...entry, op: op.id})
+        else if (sameMemory(cur, entry)) continue
+        else if (replaces('memory', id) === cur.op) put(state.entries, id, {...entry, op: op.id})
+        else if (!has(state.entries, forked(id))) put(state.entries, forked(id), {...entry, id: forked(id), op: op.id})
       }
       const life = (body.life ?? {}) as JsonObject
       for (const key of ['todos', 'ideas', 'goals'] as const) {
         const rows = state.life[key]
-        const ids = new Set(rows.map(row => row.id as string))
+        const taken = new Set<string>()
         for (const row of (life[key] ?? []) as JsonObject[]) {
-          if (ids.has(row.id as string)) continue
-          ids.add(row.id as string)
-          rows.push(row)
+          const id = row.id as string
+          if (taken.has(id)) continue
+          taken.add(id)
+          const at = rows.findIndex(item => item.id === id)
+          if (at < 0) { rows.push(row); continue }
+          const cur = rows[at]!
+          if (equalJson(cur, row)) continue
+          if (replaces(key, id) === cur.version) rows[at] = {...row, version: Math.max(cur.version as number, row.version as number) + 1}
+          else if (!rows.some(item => item.id === forked(id))) rows.push({...row, id: forked(id)})
         }
       }
       const about = life.about as {about: string, version: number} | undefined
-      if (about !== undefined && state.life.profile.version === 0) state.life.profile = {about: about.about, version: about.version}
+      const profile = state.life.profile as {about: string, version: number}
+      if (about !== undefined && about.about !== profile.about) {
+        if (profile.version === 0) state.life.profile = {about: about.about, version: about.version}
+        else {
+          const version = Math.max(profile.version, about.version) + 1
+          const text = replace.about === profile.version ? about.about : `${profile.about}\n\n${about.about}`
+          state.life.profile = {about: text, version}
+        }
+      }
       const diary = (body.diary ?? {}) as {entries?: JsonObject[], closed?: Record<string, true>}
-      for (const day of Object.keys(diary.closed ?? {})) put(state.diary.closed, day, true)
+      const days = state.diary.entries, closed = state.diary.closed
+      for (const day of Object.keys(diary.closed ?? {})) if (!has(days, day)) put(closed, day, true)
+      const written = new Set<string>()
       for (const entry of diary.entries ?? []) {
         const day = entry.day as string
-        if (has(state.diary.entries, day) || has(state.diary.closed, day)) continue
-        put(state.diary.entries, day, {...entry, op: op.id})
+        if (written.has(day)) continue
+        written.add(day)
+        const cur = has(days, day) ? days[day]! : null
+        if (cur !== null && cur.text === entry.text) continue
+        const base = replaces('diary', day)
+        if (cur === null || base === cur.op) {
+          put(days, day, {...entry, op: op.id})
+        } else {
+          const sources = [...(cur.sources as Json[])]
+          for (const source of entry.sources as Json[]) if (!sources.some(item => equalJson(item, source))) sources.push(source)
+          put(days, day, {...cur, text: `${cur.text as string}\n\n${entry.text as string}`, sources, op: op.id})
+        }
+        delete closed[day]
       }
     },
   },
 }
 
-/** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`. */
-export const LEDGER_VERSION = 2
+/** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`, decided item by item (§10). */
+export const LEDGER_VERSION = 3
 
 // ---- §7.1 checkpoints ----
 
@@ -729,12 +792,20 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
     } else if (op.type === 'import' || op.type === 'merge') {
       const memory = body.memory as JsonObject[] | undefined
       const diary = body.diary as {entries?: JsonObject[], closed?: JsonObject} | undefined
-      const touchesMemory = memory?.some(entry => forgotten.has(entry.id as string)) ?? false
+      // §10.4: a merged memory may live under its forked id.
+      // 11 §10.4: a merged memory that replaced (or, the base having moved, forked from) X may live at X or X~<op>.
+      const replaced = op.type === 'merge' ? ((body.replace as JsonObject | undefined)?.memory ?? {}) as JsonObject : {}
+      const gone = (entry: JsonObject): boolean => {
+        const id = entry.id as string
+        if (op.type !== 'merge') return forgotten.has(id)
+        return forgotten.has(`${id}~${op.id}`) || (forgotten.has(id) && !has(replaced, id))
+      }
+      const touchesMemory = memory?.some(gone) ?? false
       const blank = (day: Json | undefined): boolean => closed.has(day as string) || named(op, day)
       const touchesDiary = diary?.entries?.some(entry => blank(entry.day)) ?? false
       if (!touchesMemory && !touchesDiary) continue
       const next: JsonObject = {...body}
-      if (memory !== undefined) next.memory = memory.map(entry => forgotten.has(entry.id as string) ? redactPut(entry) : entry)
+      if (memory !== undefined) next.memory = memory.map(entry => gone(entry) ? redactPut(entry) : entry)
       if (diary?.entries !== undefined) {
         next.diary = {...diary, entries: diary.entries.map(entry => blank(entry.day) ? {...entry, text: ''} : entry)}
       }

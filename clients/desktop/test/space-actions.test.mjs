@@ -11,7 +11,7 @@ function actions() {
 
 test('the Devices page actions pass with exactly their own fields, trimmed', async () => {
   const {sent, run} = actions()
-  for (const action of ['status', 'invite', 'requests', 'join_poll', 'join_cancel', 'sync', 'leave', 'erase', 'recovery_saved']) await run({action})
+  for (const action of ['status', 'invite', 'requests', 'join_poll', 'join_peek', 'join_cancel', 'sync', 'leave', 'erase', 'recovery_saved']) await run({action})
   await run({action: 'admit', device: ' phone1 '})
   await run({action: 'remove', device: 'phone1'})
   await run({action: 'join', invitation: '  nova-invite  '})
@@ -21,10 +21,12 @@ test('the Devices page actions pass with exactly their own fields, trimmed', asy
   // A hub behind a shared reverse proxy keeps its path prefix.
   await run({action: 'create', hubUrl: 'https://example.org/space/hub/'})
   await run({action: 'probe', hubUrl: ' https://sync.example.org/ '})
-  assert.deepEqual(sent.slice(9), [
+  await run({action: 'join_resolve', choices: {'diary:2026-12-01': 'mine', 'setting:user_name': 'space'}})
+  assert.deepEqual(sent.slice(10), [
     {action: 'admit', device: 'phone1'}, {action: 'remove', device: 'phone1'}, {action: 'join', invitation: 'nova-invite'},
     {action: 'owner', preference: 'auto'}, {action: 'create', hubUrl: 'https://hub.example'}, {action: 'create', hubUrl: 'http://192.168.1.20:8787'},
     {action: 'create', hubUrl: 'https://example.org/space/hub'}, {action: 'probe', hubUrl: 'https://sync.example.org'},
+    {action: 'join_resolve', choices: {'diary:2026-12-01': 'mine', 'setting:user_name': 'space'}},
   ])
 })
 
@@ -32,6 +34,7 @@ test('anything else is refused before it reaches the runtime', async () => {
   const {sent, run} = actions()
   const refused = [
     null, [], 'status', {}, {action: 'recover', hubUrl: 'https://h', hubSpace: 's', code: 'c'}, {action: 'status', extra: 1},
+    {action: 'join_resolve'}, {action: 'join_resolve', choices: {a: 'theirs'}}, {action: 'join_resolve', choices: []}, {action: 'join_resolve', choices: {'': 'mine'}},
     {action: 'admit'}, {action: 'admit', device: ''}, {action: 'admit', device: 'x'.repeat(201)}, {action: 'join', invitation: 7},
     {action: 'create'}, {action: 'create', hubUrl: 'file:///etc/passwd'}, {action: 'create', hubUrl: 'https://user:pw@hub.example'},
     {action: 'create', hubUrl: 'https://hub.example/?token=t'}, {action: 'create', hubUrl: 'https://hub.example/#t'},

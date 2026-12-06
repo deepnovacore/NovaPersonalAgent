@@ -346,38 +346,6 @@ function inSeen(checkpoint: Checkpoint, device: string, n: number): boolean {
   return checkpoint.seen[device]!.some(([a, b]) => n >= a && n <= b)
 }
 
-/**
- * 11 §10, D18: what a joining device brings into the Space it joins: the user's own memories and forgets, life rows,
- * the profile and the diary. The joined Space wins every collision (replay `merge`). null when nothing.
- */
-export function mergeBodyOf(state: LedgerState): JsonObject | null {
-  const strip = (value: JsonObject): JsonObject => {
-    const {op: _op, ...rest} = clone(value)
-    return rest
-  }
-  const memory = Object.values(state.entries).filter(e => e.written_by === 'user' && e.deleted === null).map(strip)
-  const forgotten = Object.keys(state.forgotten)
-  const life: JsonObject = {}
-  for (const key of ['todos', 'ideas', 'goals'] as const) {
-    if (state.life[key].length > 0) life[key] = clone(state.life[key])
-  }
-  const profile = state.life.profile
-  if (typeof profile.version === 'number' && profile.version > 0) life.about = {about: profile.about ?? '', version: profile.version}
-  const days = Object.values(state.diary.entries).map(strip)
-  const closed = state.diary.closed
-  const body: JsonObject = {}
-  if (memory.length > 0) body.memory = memory
-  if (forgotten.length > 0) body.forgotten = forgotten
-  if (Object.keys(life).length > 0) body.life = life
-  if (days.length > 0 || Object.keys(closed).length > 0) {
-    const diary: JsonObject = {}
-    if (days.length > 0) diary.entries = days
-    if (Object.keys(closed).length > 0) diary.closed = clone(closed)
-    body.diary = diary
-  }
-  return Object.keys(body).length === 0 ? null : body
-}
-
 // ---- the ledger ----
 
 export class SyncLedger {

@@ -6,12 +6,14 @@ import 'package:flutter/foundation.dart';
 
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
+import 'join_merge.dart';
 import 'legacy_import.dart';
 import 'replay.dart';
 import 'sync.dart';
 
 export 'legacy_import.dart'
     show LedgerLegacy, LegacySource, FileLegacySource, formatTimestamp;
+export 'join_merge.dart';
 export 'replay.dart' show LedgerOutcome;
 
 // §7 on-disk ledger: one file, one writer. §8 one-time import of the legacy
@@ -75,6 +77,15 @@ abstract interface class LedgerSyncSetup {
   String get hubSpace;
   String get device;
   SyncOptions options(void Function(Json file) save);
+}
+
+/// A join of an existing Space (11 §10.1): the user's decisions ([plan], null
+/// when this device has nothing of its own to merge) and the Space's engine
+/// file read by the join flow ([peeked]; null starts from the hub).
+class JoinStart {
+  const JoinStart({this.plan, this.peeked});
+  final JoinPlan? plan;
+  final Json? peeked;
 }
 
 /// Which legacy file a ledger's own persistence may still hold (see
@@ -684,24 +695,39 @@ class Ledger extends ChangeNotifier {
 
   /// Turns this local ledger into a synced one (11 §2): the whole state goes
   /// into the engine's checkpoint and is sent as the genesis on the first
-  /// connection. [join]: start from the hub instead and merge this device's
-  /// own decisions and diary into the Space joined once it has been read
-  /// (11 §10, D18).
-  Future<void> startSync({LedgerSyncSetup? setup, bool join = false}) =>
+  /// connection. [join]: start from the Space read by the join flow
+  /// ([JoinStart.peeked], its engine file) and write this device's data as the
+  /// user decided ([JoinStart.plan], 11 §10) once read. A join with something
+  /// of this device's to merge and no plan is refused: nothing is merged
+  /// without the user's choices.
+  Future<void> startSync({LedgerSyncSetup? setup, JoinStart? join}) =>
       _serial(() async {
         _requireWritable();
         if (_sync != null) return;
+        final checkpoint = jsonDecode(_encodeCheckpoint()) as Json;
+        if (join != null &&
+            join.plan == null &&
+            hasJoinContent(checkpoint['state'] as Json)) {
+          throw const LedgerFailure('join_unresolved');
+        }
         if (setup != null) syncSetup = setup;
         final setupNow =
             syncSetup ?? (throw const LedgerFailure('ledger_unavailable'));
-        final checkpoint = jsonDecode(_encodeCheckpoint()) as Json;
         final SyncLedger sync;
-        if (join) {
-          final merge = mergeBodyOf(checkpoint['state'] as Json);
-          sync = SyncLedger.join(setupNow.hubSpace, setupNow.options(_saver()));
-          final local = {..._local, if (merge != null) 'pending_merge': merge};
-          for (final e in local.entries) {
+        if (join != null) {
+          final options = setupNow.options(_saver());
+          final peeked = join.peeked;
+          sync = peeked == null
+              ? SyncLedger.join(setupNow.hubSpace, options)
+              : SyncLedger.open(peeked, options);
+          for (final e in _local.entries) {
             sync.setLocal(e.key, e.value);
+          }
+          final plan = join.plan;
+          if (plan != null && !plan.isEmpty) {
+            sync.setLocal('pending_merge', plan.toJson());
+          } else {
+            _saveSynced(sync.snapshotFile());
           }
         } else {
           sync = SyncLedger.adopt(

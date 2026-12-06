@@ -171,7 +171,12 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.equal(requests[0]!.code, joining.code)
   await a.store.space({action: 'admit', device: requests[0]!.device})
   const joined = await b.store.space({action: 'join_poll'})
-  assert.equal(joined.admitted, true, JSON.stringify(joined))
+  assert.deepEqual(joined, {admitted: true, reading: true})
+  // 11 §10.1: nothing of the Space is taken over before the user decides; here nothing differs.
+  const peeked = await b.store.space({action: 'join_peek'})
+  assert.deepEqual(peeked, {admitted: true, conflicts: []})
+  const resolved = await b.store.space({action: 'join_resolve', choices: {}})
+  assert.equal(resolved.mode, 'synced', JSON.stringify(resolved))
   // B read A's memory and merged its own; A hears of B's on its next round.
   const textsOf = (db: DatabaseSync) => db.prepare(`SELECT payload_json FROM memory_revisions WHERE entry_id>=? AND entry_id<?`).all(prefix, prefix + '\u{10ffff}')
     .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
@@ -266,7 +271,9 @@ test('the last member deletes the Space from the server; the recovery code then 
     .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
   assert.deepEqual([...new Set(textsOf(a.db()))], ['Allergic to peanuts'], 'the content stays here')
   // The member chain stays (public keys only), so the code still recovers membership, but no content comes back.
-  const recovered = await c.store.space({action: 'recover', hubUrl, hubSpace, code})
+  assert.deepEqual(await c.store.space({action: 'recover', hubUrl, hubSpace, code}), {admitted: true, reading: true})
+  assert.deepEqual(await c.store.space({action: 'join_peek'}), {admitted: true, conflicts: []})
+  const recovered = await c.store.space({action: 'join_resolve', choices: {}})
   assert.equal(recovered.mode, 'synced', JSON.stringify(recovered))
   assert.deepEqual(textsOf(c.db()), [])
 })

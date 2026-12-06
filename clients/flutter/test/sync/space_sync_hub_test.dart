@@ -84,6 +84,7 @@ void main() {
       'work-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
+      'join-plan.json',
     ];
     for (final f in [...files, 'keep.json']) {
       File('${dir.path}/$f').writeAsStringSync('{}');
@@ -164,7 +165,15 @@ void main() {
       ))!;
       b.sync = syncB;
       await b.reopen();
-      await b.ledger!.startSync(join: true);
+      // 11 §10.1: B reads the Space once and decides (no conflicts here).
+      final peek = await syncB.peekLedger();
+      expect(joinConflicts(peek.state, b.ledger!.state), isEmpty);
+      await b.ledger!.startSync(
+        join: JoinStart(
+          plan: joinPlan(peek.state, b.ledger!.state, const {}),
+          peeked: peek.file,
+        ),
+      );
       await syncB.syncLedger(b.ledger!);
       expect(syncB.lastError, isNull);
       expect(b.texts(), ['coffee', 'tea']);
@@ -242,7 +251,7 @@ void main() {
         directory: c.dir,
       );
       await c.open();
-      await c.ledger!.startSync(join: true);
+      await c.ledger!.startSync(join: const JoinStart());
       await c.sync!.syncLedger(c.ledger!);
       expect(c.sync!.lastError, isNull);
       expect(c.texts(), ['after rekey', 'coffee', 'tea']);

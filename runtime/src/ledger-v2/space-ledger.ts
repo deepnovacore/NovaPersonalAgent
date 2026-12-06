@@ -3,7 +3,8 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSyn
 import {dirname} from 'node:path'
 import {canonical, type Json, type JsonObject} from './primitives.js'
 import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
-import {mergeBodyOf, SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
+import {SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
+import {hasJoinContent, type JoinPlan} from './join-merge.js'
 
 // The single writer of one Space's ledger file on the desktop (09 §7, 11 §2), mirroring the Dart `Ledger`:
 // a local Space keeps the version 2 file (checkpoint + ops + local); a synced Space's file is the engine's version 3.
@@ -283,22 +284,26 @@ export class SpaceLedger {
 
   /**
    * Turns this local ledger into a synced one: the whole state goes into the engine's checkpoint and becomes the
-   * genesis on the first connection. `join`: start from the hub instead and merge this device's data once read.
+   * genesis on the first connection. `join`: start from the Space read by the join flow (`peeked`, its engine file)
+   * and write this device's data as the user decided (`plan`, 11 §10) once read. A join with something of this
+   * device's to merge and no plan is refused: nothing is merged without the user's choices.
    */
-  startSync(setup: LedgerSyncSetup, join = false): void {
+  startSync(setup: LedgerSyncSetup, join: {plan: JoinPlan | null, peeked: SyncFile | null} | null = null): void {
     this.requireOpen()
     if (this.sync !== null) return
-    this.syncSetup = setup
     const file = this.file!
     const checkpoint = replayFrom(file.checkpoint, file.ops)
+    if (join !== null && join.plan === null && hasJoinContent(checkpoint.state)) throw new Error('join_unresolved')
+    this.syncSetup = setup
     const options = setup.options(next => this.saveSynced(next))
     let sync: SyncLedger
-    if (join) {
-      sync = SyncLedger.join(setup.hubSpace, options)
-      const merge = mergeBodyOf(checkpoint.state)
+    if (join !== null) {
+      sync = join.peeked === null ? SyncLedger.join(setup.hubSpace, options) : SyncLedger.open(join.peeked, options)
       for (const [key, value] of Object.entries(file.local)) sync.setLocal(key, value)
-      if (merge !== null) sync.setLocal('pending_merge', merge)
-      if (merge === null && Object.keys(file.local).length === 0) writeFileAtomic(this.path, JSON.stringify(sync.snapshotFile()))
+      const plan = join.plan
+      const pending = plan !== null && (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0)
+      if (pending) sync.setLocal('pending_merge', plan as unknown as JsonObject)
+      else writeFileAtomic(this.path, JSON.stringify(sync.snapshotFile()))
     } else {
       sync = SyncLedger.adopt(setup.hubSpace, checkpoint, file.local, options)
     }

@@ -1,3 +1,4 @@
+import {joinConflicts, joinPlan} from '../src/ledger-v2/join-merge.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
@@ -170,7 +171,10 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     const syncB = (await pending.poll({localSpace: 'b', ...b.context}))!
     b.sync = syncB
     b.open()
-    b.ledger.startSync(syncB, true)
+    // 11 §10.1: B reads the Space first; nothing differs (B's memory is its own), so no choice is needed.
+    const peeked = await syncB.peekLedger()
+    assert.deepEqual(joinConflicts(peeked.state, b.ledger.state()), [])
+    b.ledger.startSync(syncB, {plan: joinPlan(peeked.state, b.ledger.state(), {}), peeked: peeked.file})
     await syncB.syncLedger(b.ledger)
     assert.equal(syncB.lastError, null)
     assert.deepEqual(b.texts(), ['coffee', 'tea'])
@@ -222,7 +226,7 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     devices.push(c)
     c.sync = await SpaceSync.recover({localSpace: 'c', hubUrl: hub.url, hubSpace: syncA.hubSpace, code, ...c.context})
     c.open()
-    c.ledger.startSync(c.sync, true)
+    c.ledger.startSync(c.sync, {plan: null, peeked: null})
     await c.sync.syncLedger(c.ledger)
     assert.equal(c.sync.lastError, null)
     assert.deepEqual(c.texts(), ['after rekey', 'coffee', 'tea'])

@@ -5,14 +5,14 @@ import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE
 import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
-import type {JsonObject} from './primitives.js'
-import {isValidOp} from './replay.js'
+import {isValidOp, type LedgerState} from './replay.js'
+import {JOIN_FILES, type JoinPlan} from './join-merge.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
 
 /** Every log the hub keeps for a Space (12 §2.1). */
 export const HUB_LOGS = ['ledger', 'conversations', 'settings', 'work', 'credentials'] as const
 import {b64u, KeyPairs, newRecoveryCode, parseRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
-import type {CounterStore, SyncFile, SyncOptions} from './sync.js'
+import {SyncLedger, type CounterStore, type SyncFile, type SyncOptions} from './sync.js'
 
 // One Space's link to its hub (11, 12) on the desktop, mirroring clients/flutter/lib/sync/space_sync.dart: the device's
 // keys, the member chain, the content keys, and the sync rounds of its logs. Holds no ledger state of its own.
@@ -186,7 +186,7 @@ export class SpaceSync implements LedgerSyncSetup {
     // is plain local again and a later join starts clean.
     if (directory === undefined) return
     for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json',
-      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json']) {
+      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json', ...JOIN_FILES]) {
       rmSync(join(directory, file), {force: true})
     }
   }
@@ -445,14 +445,36 @@ export class SpaceSync implements LedgerSyncSetup {
     this.notify()
   }
 
-  /** 11 §10: once the Space joined has been read, this device's own data is merged into it as one `merge` op. */
+  /**
+   * 11 §10.1: once the Space joined has been read, this device's own data goes in as one `merge` op, as the user
+   * decided; then the deletions the user chose, as the user's own forget and delete ops.
+   */
   private applyPendingMerge(ledger: SpaceLedger): void {
     const engine = ledger.syncLedger
-    const body = engine?.local.pending_merge
-    if (engine === null || engine === undefined || body === undefined || !engine.reachedGenesis) return
-    const probe = {id: 'x:1', device: 'x', n: 1, at: '2026-01-01T00:00:00.000Z', by: 'system', type: 'merge', body}
-    if (isValidOp(probe)) ledger.append({type: 'merge', by: 'system', body: body as JsonObject})
+    const pending = engine?.local.pending_merge as unknown as JoinPlan | undefined
+    if (engine === null || engine === undefined || pending === undefined || !engine.reachedGenesis) return
+    const body = pending.merge
+    if (body !== null) {
+      const probe = {id: 'x:1', device: 'x', n: 1, at: '2026-01-01T00:00:00.000Z', by: 'system', type: 'merge', body}
+      if (isValidOp(probe)) ledger.append({type: 'merge', by: 'system', body})
+    }
+    for (const entry of pending.forget) ledger.append({type: 'entry.forget', by: 'user', body: {entry}})
+    for (const day of pending.days) ledger.append({type: 'diary.delete', by: 'user', body: {day}})
     ledger.setLocal('pending_merge', null)
+  }
+
+  /**
+   * 11 §10.1: the Space's ledger read once, read only, before this device's ledger joins it: the engine file to start
+   * from (so it is not downloaded again) and the state to compare with. Throws when the hub cannot be read to the end.
+   * A Space with no genesis (only after its content was deleted from the server: an invitation waits for the genesis)
+   * reads as empty.
+   */
+  async peekLedger(): Promise<{file: SyncFile, state: LedgerState}> {
+    let file: SyncFile | null = null
+    const options = {...this.options(next => { file = next }), owner: false, ownerNow: () => false}
+    const engine = SyncLedger.join(this.hubSpace, options)
+    await engine.sync(this.session.log('ledger'))
+    return {file: file ?? engine.snapshotFile(), state: engine.state()}
   }
 }
 

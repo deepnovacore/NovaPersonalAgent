@@ -131,13 +131,38 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (link != null && ledger.available && !backgroundReader) {
       // A binding saved by the join flow before this Space's ledger was
-      // open: the join finishes here, merging what this device had.
+      // open: the join finishes here, merging what this device had as the
+      // user decided (11 §10.1).
       if (ledger.syncLedger == null) {
         // The creator stopped between saving the binding and adopting its
         // data as the genesis: it adopts now, nothing else could have.
         final creating =
             link.chain.length == 1 && link.chain.creator == link.device;
-        await ledger.startSync(setup: link, join: !creating);
+        if (creating) {
+          await ledger.startSync(setup: link);
+        } else {
+          final decided = loadJoinPlan(link.directory);
+          if (decided == null && hasJoinContent(ledger.state)) {
+            // The join was never decided: like a cancel, this Space stays
+            // local and a later join starts clean.
+            await SpaceSync.unbind(
+              link.localSpace,
+              const KeychainBindingStore(),
+              directory: link.directory,
+            );
+            link.removeListener(_syncChanged);
+            if (identical(sync, link)) sync = null;
+            if (identical(ledger.syncSetup, link)) ledger.syncSetup = null;
+            link.dispose();
+            _notify();
+            return ledger;
+          }
+          await ledger.startSync(
+            setup: link,
+            join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
+          );
+          await clearJoinPlan(link.directory);
+        }
         _checkActive();
       }
       link.attach(ledger);
@@ -371,14 +396,23 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     return code;
   }
 
-  /// Finishes a join or a recovery (S2 board A): the Space joined is read
-  /// from the hub and this device's own data is merged into it.
+  /// Finishes a join or a recovery (S2 board A): the ledger starts from the
+  /// Space read by the join flow and this device's own data goes into it as
+  /// the user decided ([saveJoinPlan] in [syncDirectory], 11 §10.1). Throws
+  /// `LedgerFailure('join_unresolved')` when this device has something to
+  /// merge and no decision was saved.
   Future<void> joinSyncedSpace(SpaceSync link) async {
     final ledger = await openLedger();
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    await ledger.startSync(setup: link, join: true);
+    // The decision the join page saved beside the binding (11 §10.1).
+    final decided = loadJoinPlan(link.directory);
+    await ledger.startSync(
+      setup: link,
+      join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
+    );
+    await clearJoinPlan(link.directory);
     _adopt(link, ledger);
   }
 

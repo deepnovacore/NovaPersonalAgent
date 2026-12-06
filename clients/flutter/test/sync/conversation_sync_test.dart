@@ -574,6 +574,31 @@ void main() {
     },
   );
 
+  test(
+    'keeping some settings from this device pushes only those keys',
+    () async {
+      final (hub, a, _) = await _pair();
+      a.settings.values['user_name'] = 'Yu';
+      a.settings.values['persona'] = {'style': 'calm'};
+      await a.round();
+      final c = _Device('c', hub, a.keys);
+      c.settings.values['user_name'] = 'Mine';
+      c.settings.values['persona'] = {'style': 'bold'};
+      await c.open();
+      final model = c.settingsLog.model as SettingsSyncModel;
+      model.pushLocal(['user_name']);
+      expect(model.pushPending, isTrue);
+      await c.round();
+      expect(model.pushPending, isFalse);
+      await a.round();
+      // The key kept from here wins; the other takes the Space's value.
+      expect(a.settings.values['user_name'], 'Mine');
+      expect(c.settings.values['user_name'], 'Mine');
+      expect(a.settings.values['persona'], {'style': 'calm'});
+      expect(c.settings.values['persona'], {'style': 'calm'});
+    },
+  );
+
   test('a malformed snapshot is refused before anything is restored', () async {
     final hub = FakeHub('space-3');
     final keys = Keyring();

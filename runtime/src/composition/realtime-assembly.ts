@@ -97,6 +97,9 @@ import type {PersonalMemoryResource} from '../memory/personal-memory.js'
 export type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
 import type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
 
+/** 11 §10.1: conflict keys of the synced settings in the join's conflict list. */
+const SETTING_PREFIX = 'setting:'
+
 /** Production compositions derive intake from settings only when an executor carries `coding`; an explicit `intake` without one still fails assembly. */
 export function defaultIntake(
   core: Assembly,
@@ -550,8 +553,26 @@ export class RealtimeAssembly {
   async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
     const memory = this.#personalMemory
     if (memory?.space === undefined) return {error: 'memory_unavailable'}
-    const result = await memory.space(input)
-    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
+    // 11 §10.1: the join's conflict list holds the ledger's (from the worker) and the settings' (read here); the
+    // settings the user keeps from this desktop are pushed by the settings log, the rest is the worker's merge.
+    if (input.action === 'join_resolve') {
+      const choices = Object.entries((input.choices ?? {}) as Record<string, unknown>)
+      this.#spaceLogs?.keepThisDeviceSettings(choices.filter(([key, side]) => key.startsWith(SETTING_PREFIX) && side === 'mine').map(([key]) => key.slice(SETTING_PREFIX.length)))
+      input = {...input, choices: Object.fromEntries(choices.filter(([key]) => !key.startsWith(SETTING_PREFIX)))}
+    }
+    let result = await memory.space(input)
+    if (input.action === 'join_peek' && result.admitted === true && Array.isArray(result.conflicts)) {
+      let settings: {key: string, space: unknown, mine: unknown}[] = []
+      try {
+        settings = this.#spaceLogs ? await this.#spaceLogs.joinSettings() : []
+      } catch {
+        return {admitted: true, unread: true}
+      }
+      const conflicts = [...result.conflicts as unknown[], ...settings.map(c => ({key: SETTING_PREFIX + c.key, kind: 'setting', id: c.key, space: c.space, mine: c.mine, options: ['space', 'mine']}))]
+      if (conflicts.length > 0) return {admitted: true, conflicts}
+      result = await memory.space({action: 'join_resolve', choices: {}})
+    }
+    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner', 'join_resolve'].includes(String(input.action)) || (result.admitted === true && result.conflicts === undefined && result.unread === undefined && result.reading === undefined)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
     // Every action that answers with a status says it, or the page's notice would vanish after the next change.

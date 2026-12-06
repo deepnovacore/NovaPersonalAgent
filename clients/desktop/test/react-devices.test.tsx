@@ -206,7 +206,7 @@ test('an unreachable hub names the problem instead of creating anything',async()
 
 test('Join an existing Space: paste the invitation, show the six digits and wait until admitted',async()=>{
  let admitted=false
- const s=space({status:()=>admitted?synced():SOLO,join:{code:'654321'},join_poll:()=>admitted?{admitted:true,...synced()}:{admitted:false,code:'654321'}})
+ const s=space({status:()=>admitted?synced():SOLO,join:{code:'654321'},join_poll:()=>admitted?{admitted:true,reading:true}:{admitted:false,code:'654321'},join_peek:()=>({admitted:true,...synced()})})
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
  fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
@@ -217,6 +217,67 @@ test('Join an existing Space: paste the invitation, show the six digits and wait
  ok(screen.getByText('等待中…'))
  await act(async()=>{admitted=true})
  await waitFor(()=>ok(v.container.querySelector('[data-device="phone1"]')))
+})
+
+const CONFLICTS=[
+ {key:'diary:2026-12-03',kind:'diary',id:'2026-12-03',space:{day:'2026-12-03',text:'上午去看了展'},mine:{day:'2026-12-03',text:'上午去看了展，蓝色的画很好'},options:['space','mine','both']},
+ {key:'memory:e1',kind:'memory',id:'e1',space:null,mine:{id:'e1',content:{text:'对花生过敏'}},options:['space','mine']},
+ {key:'setting:user_name',kind:'setting',id:'user_name',space:'阿杰',mine:'杰哥',options:['space','mine']},
+]
+async function admittedWith(peek:any,extra:Record<string,any>={}){
+ const s=space({status:SOLO,join:{code:'654321'},join_poll:{admitted:true,reading:true},join_peek:peek,join_cancel:SOLO,...extra});const v=mount(s.api)
+ await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
+ fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
+ fireEvent.change(await waitFor(()=>document.querySelector('#devices-invitation')!),{target:{value:'nova-invite-3'}})
+ fireEvent.click(document.querySelector('#devices-join-submit')!)
+ return {s,v}
+}
+
+test('11 §10.1: after approval every difference is asked; nothing is preselected and Merge waits for all',async()=>{
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>({admitted:true,...synced()})})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ const merge=()=>document.querySelector('#join-merge') as HTMLButtonElement
+ assert.equal(merge().disabled,true);assert.equal(merge().textContent,'还差 3 处')
+ assert.equal(document.querySelectorAll('.join-choice.on').length,0,'no default side')
+ ok(document.querySelector('#join-diary\\:2026-12-03-both'),'a diary day can keep both');assert.equal(document.querySelector('#join-memory\\:e1-both'),null,'a deletion cannot')
+ ok(screen.getByText('这条删掉了'))
+ assert.equal(document.querySelector('#join-diary\\:2026-12-03-mine mark')?.textContent,'，蓝色的画很好','the part that differs is marked')
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-both')!)
+ fireEvent.click(document.querySelector('#join-memory\\:e1-mine')!)
+ assert.equal(merge().textContent,'还差 1 处')
+ fireEvent.click(document.querySelector('#join-setting\\:user_name-space')!)
+ assert.equal(merge().disabled,false)
+ fireEvent.click(merge())
+ await waitFor(()=>assert.deepEqual(s.calls.find(c=>c.action==='join_resolve'),{action:'join_resolve',choices:{'diary:2026-12-03':'both','memory:e1':'mine','setting:user_name':'space'}}))
+ await waitFor(()=>assert.equal(document.querySelector('.join-dialog'),null))
+ assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
+})
+
+test('a failed read of the Space merges nothing: retry reads again, cancel leaves',async()=>{
+ let reads=0
+ const {s}=await admittedWith(()=>++reads===1?{admitted:true,unread:true}:{admitted:true,conflicts:CONFLICTS})
+ await waitFor(()=>ok(screen.getByText('没能读到那边的内容')))
+ fireEvent.click(document.querySelector('#devices-join-retry')!)
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ fireEvent.click(document.querySelector('#join-cancel')!)
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+ assert.equal(s.calls.some(c=>c.action==='join_resolve'),false)
+})
+
+test('leaving after choosing asks first; a click outside never leaves',async()=>{
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-mine')!)
+ fireEvent.pointerDown(document.body)
+ fireEvent.keyDown(document.querySelector('#join-dialog')!,{key:'Escape'})
+ await waitFor(()=>ok(screen.getByText('放弃加入？')))
+ ok(document.querySelector('#join-dialog'),'still open')
+ fireEvent.click(document.querySelector('#join-keep')!)
+ await waitFor(()=>assert.equal(screen.queryByText('放弃加入？'),null))
+ ok(document.querySelector('#join-diary\\:2026-12-03-mine.on'),'the choice is kept')
+ fireEvent.click(document.querySelector('#join-cancel')!)
+ fireEvent.click(await waitFor(()=>document.querySelector('#join-leave')!))
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
 })
 
 test('a bad invitation is named and nothing waits',async()=>{

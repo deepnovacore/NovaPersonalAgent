@@ -1,9 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/join_settings.dart';
-import 'package:nova_mobile/ui/theme.dart';
 
-// Board C ③: the settings choice when the phone joins a Space.
+// 14 §3.3, 11 §10.1: the settings that differ when the phone joins a Space.
 
 void main() {
   test('only settings both sides have, and that differ, are rows', () {
@@ -41,9 +39,13 @@ void main() {
       },
       'zh',
     );
-    expect(rows.map((r) => (r.label, r.space, r.phone)), [
-      ('你的称呼', '阿林', '小林'),
-      ('助手形象', '诺诺', '芽芽'),
+    expect(rows.map((r) => (r.key, r.label, r.space, r.phone)), [
+      ('setting:user_name', '你的称呼', '阿林', '小林'),
+      ('setting:assistant', '助手形象', '诺诺', '芽芽'),
+    ]);
+    expect(rows.map((r) => r.keys), [
+      ['user_name'],
+      ['assistant_name', 'persona'],
     ]);
     // Same name, another template: the template tells them apart.
     final same = joinSettingDifferences(
@@ -69,102 +71,5 @@ void main() {
       'zh',
     );
     expect(zh.single.phone, '诺诺');
-  });
-
-  const rows = <JoinSettingRow>[
-    (label: '你的称呼', space: '阿林', phone: '小林'),
-    (label: '助手形象', space: '诺诺', phone: '芽芽'),
-  ];
-
-  Future<bool?> ask(
-    WidgetTester tester,
-    List<JoinSettingRow> rows, {
-    String language = 'zh',
-  }) async {
-    bool? result;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => result = await chooseJoinSettings(
-              context,
-              language: language,
-              rows: rows,
-            ),
-            child: const Text('join'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('join'));
-    await tester.pumpAndSettle();
-    return result;
-  }
-
-  testWidgets('nothing differs: no sheet', (tester) async {
-    final result = await ask(tester, const []);
-    expect(find.text('这两处设置不一样'), findsNothing);
-    expect(result, isFalse);
-  });
-
-  testWidgets('the Space\'s values are the default', (tester) async {
-    late Future<bool> choice;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => choice = chooseJoinSettings(
-              context,
-              language: 'zh',
-              rows: rows,
-            ),
-            child: const Text('join'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('join'));
-    await tester.pumpAndSettle();
-    expect(find.text('这两处设置不一样'), findsOneWidget);
-    for (final text in ['Space 里', '这部手机', '阿林', '小林', '诺诺', '芽芽']) {
-      expect(find.text(text), findsOneWidget);
-    }
-    // Not dismissed by tapping outside: the choice is made with Continue.
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
-    expect(find.text('这两处设置不一样'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('join.settings.continue')));
-    await tester.pumpAndSettle();
-    expect(find.text('这两处设置不一样'), findsNothing);
-    expect(await choice, isFalse);
-  });
-
-  testWidgets('picking this phone\'s values returns them', (tester) async {
-    late Future<bool> choice;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => choice = chooseJoinSettings(
-              context,
-              language: 'en',
-              rows: rows,
-            ),
-            child: const Text('join'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('join'));
-    await tester.pumpAndSettle();
-    expect(find.text('These settings differ'), findsOneWidget);
-    await tester.tap(find.text('Use this phone’s'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('join.settings.continue')));
-    await tester.pumpAndSettle();
-    expect(await choice, isTrue);
   });
 }

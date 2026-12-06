@@ -13,6 +13,8 @@ import '../sync/settings_sync.dart';
 import '../sync/space_logs.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
+import '../ledger/join_merge.dart';
+import 'join_conflicts.dart';
 import 'join_settings.dart';
 import 'sync_pages.dart';
 import 'theme.dart';
@@ -23,12 +25,18 @@ import 'motion.dart';
 /// the keychain under [localSpace]; the Space's ledger finishes the join the
 /// next time it opens (or through `LifeHost.joinSyncedSpace`). Null when the
 /// user cancelled.
+///
+/// [hasContent]: this phone has data of its own. Then, once admitted, the
+/// Space is read and every difference asked (11 §10.1); [localState] gives
+/// this phone's ledger state to compare (a private copy). The decision is
+/// saved as the join plan the ledger joins with.
 Future<SpaceSync?> openJoinSpace(
   BuildContext context, {
   required String language,
   required String localSpace,
   required Directory directory,
   bool hasContent = false,
+  Future<Map<String, dynamic>?> Function()? localState,
 }) => Navigator.of(context).push<SpaceSync>(
   novaRoute(
     (_) => _JoinSpacePage(
@@ -36,9 +44,13 @@ Future<SpaceSync?> openJoinSpace(
       localSpace: localSpace,
       directory: directory,
       hasContent: hasContent,
+      localState: localState,
     ),
   ),
 );
+
+/// After the approval: the Space is being read, or could not be.
+enum _Stage { reading, unread }
 
 class _JoinSpacePage extends StatefulWidget {
   const _JoinSpacePage({
@@ -46,10 +58,12 @@ class _JoinSpacePage extends StatefulWidget {
     required this.localSpace,
     required this.directory,
     required this.hasContent,
+    this.localState,
   });
   final String language, localSpace;
   final Directory directory;
   final bool hasContent;
+  final Future<Map<String, dynamic>?> Function()? localState;
   @override
   State<_JoinSpacePage> createState() => _JoinSpacePageState();
 }
@@ -59,6 +73,11 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
   String? error;
   PendingJoin? pending;
   Timer? _poll;
+
+  /// Admitted, not merged yet (11 §10.1): the binding is saved; cancelling
+  /// now leaves the Space again.
+  SpaceSync? admitted;
+  _Stage? stage;
   DateTime? _since;
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -142,19 +161,13 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       }
       if (sync != null) {
         _poll?.cancel();
-        // A fresh Space has no settings of its own: the stores on hand are
-        // another Space's, so there is nothing to compare.
-        if (widget.hasContent) await _settleSettings(sync, current);
-        if (!mounted || pending != current) {
-          // Cancelled while the settings were read.
-          await SpaceSync.unbind(
-            localSpace,
-            const KeychainBindingStore(),
-            directory: directory,
-          );
+        // A fresh Space has nothing of its own to merge: nothing to compare.
+        if (!widget.hasContent) {
+          Navigator.pop(context, sync);
           return;
         }
-        Navigator.pop(context, sync);
+        admitted = sync;
+        await _settle(sync, current);
       } else if (DateTime.now().difference(_since!) >
           const Duration(minutes: 10)) {
         _poll?.cancel();
@@ -170,33 +183,77 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     }
   }
 
-  /// Board C ③: before the logs are attached (nothing is overwritten yet),
-  /// ask which side's settings to keep when they differ.
-  Future<void> _settleSettings(SpaceSync sync, PendingJoin current) async {
-    Map<String, Object?> space;
+  /// 11 §10.1: before the ledger and the logs join (nothing is overwritten
+  /// yet), read the Space once and ask about every difference. A failed read
+  /// merges nothing: the page waits for a retry or a cancel.
+  Future<void> _settle(SpaceSync sync, PendingJoin current) async {
+    setState(() => stage = _Stage.reading);
+    final ({Map<String, dynamic> file, Map<String, dynamic> state}) peeked;
+    final Map<String, Object?> space;
+    final Map<String, dynamic>? mine;
     try {
+      mine = await widget.localState?.call();
+      peeked = await sync.peekLedger().timeout(const Duration(seconds: 30));
       space = await SpaceLogs.peekSettings(
         sync,
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 15));
     } catch (_) {
-      return; // Unreadable for now: the Space's values win as usual.
+      if (mounted && pending == current) setState(() => stage = _Stage.unread);
+      return;
     }
+    if (!mounted || pending != current) return;
     final phone = PhoneSettingsBinding(
       UserNameStore.shared,
       PersonaStore.shared,
       NoticePrefsStore.shared,
     ).read();
-    // Cancel pops the page, which stays mounted through its exit animation:
-    // no sheet over a page that is going away.
-    if (!mounted || pending != current) return;
-    final usePhone = await chooseJoinSettings(
-      context,
-      language: widget.language,
-      rows: joinSettingDifferences(space, phone, widget.language),
-    );
-    if (usePhone && pending == current) {
-      SpaceLogs.useThisDeviceSettings(sync.directory);
+    final conflicts = mine == null
+        ? const <JoinConflict>[]
+        : joinConflicts(peeked.state, mine);
+    final settings = joinSettingDifferences(space, phone, widget.language);
+    final items = joinItems(conflicts, settings, widget.language);
+    var choices = const <String, JoinSide>{};
+    if (items.isNotEmpty) {
+      final chosen = await chooseJoinConflicts(
+        context,
+        language: widget.language,
+        items: items,
+      );
+      if (!mounted || pending != current) return;
+      if (chosen == null) return _leave();
+      choices = chosen;
     }
+    if (mine != null) {
+      final plan = joinPlan(peeked.state, mine, {
+        for (final e in choices.entries)
+          if (!e.key.startsWith('setting:')) e.key: e.value,
+      });
+      await saveJoinPlan(sync.directory, plan, peeked.file);
+    }
+    final keys = [
+      for (final row in settings)
+        if (choices[row.key] == JoinSide.mine) ...row.keys,
+    ];
+    if (keys.isNotEmpty) SpaceLogs.useThisDeviceSettings(sync.directory, keys);
+    if (!mounted || pending != current) return;
+    admitted = null;
+    Navigator.pop(context, sync);
+  }
+
+  /// Cancelled after the approval: the binding goes, the Space is not joined.
+  Future<void> _leave() async {
+    _poll?.cancel();
+    final sync = admitted;
+    admitted = null;
+    pending = null;
+    if (sync != null) {
+      await SpaceSync.unbind(
+        widget.localSpace,
+        const KeychainBindingStore(),
+        directory: widget.directory,
+      );
+    }
+    if (mounted) Navigator.pop(context);
   }
 
   Future<bool> _confirmMerge() async =>
@@ -216,8 +273,8 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
                 const SizedBox(height: 8),
                 Text(
                   t(
-                    '加入后，你的对话、日记、待办和明确让我记住的事都会带过去；我自己推断的记忆会在那边重新整理一遍。',
-                    'Your chats, diary, to-dos and what you asked me to remember come along; memories I inferred are rebuilt there.',
+                    '加入后，你的对话、日记、待办和明确让我记住的事都会带过去，两边不一样的地方会逐处问你留哪边；我自己推断的记忆会在那边重新整理一遍。',
+                    'Your chats, diary, to-dos and what you asked me to remember come along, and wherever the two sides differ you choose which to keep; memories I inferred are rebuilt there.',
                   ),
                   style: NovaText.body.copyWith(color: Nova.secondary),
                 ),
@@ -257,13 +314,126 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
           if (didPop && result == null) {
             _poll?.cancel();
             pending = null;
+            // Admitted but not merged: leaving drops the binding.
+            final sync = admitted;
+            admitted = null;
+            if (sync != null) {
+              unawaited(
+                SpaceSync.unbind(
+                  widget.localSpace,
+                  const KeychainBindingStore(),
+                  directory: widget.directory,
+                ),
+              );
+            }
           }
         },
-        child: _waiting(current),
+        child: switch (stage) {
+          _Stage.reading => _reading(),
+          _Stage.unread => _unread(current),
+          null => _waiting(current),
+        },
       );
     }
     return _scan();
   }
+
+  Widget _center(List<Widget> children) => NovaPage(
+    title: '',
+    body: SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: children),
+        ),
+      ),
+    ),
+  );
+
+  Widget _orb({required bool spinning, required Color color}) => SizedBox(
+    width: 84,
+    height: 84,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        if (spinning)
+          SizedBox(
+            width: 84,
+            height: 84,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Nova.accent,
+              backgroundColor: Nova.accent.withValues(alpha: 0.14),
+            ),
+          ),
+        Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.13),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Icon(Icons.cloud_outlined, size: 30, color: color),
+        ),
+      ],
+    ),
+  );
+
+  Widget _reading() => _center([
+    _orb(spinning: true, color: Nova.accent),
+    const SizedBox(height: 18),
+    Text(
+      t('正在对比两边的内容', 'Comparing both sides'),
+      key: const ValueKey('join.reading'),
+      style: NovaText.heading,
+      textAlign: TextAlign.center,
+    ),
+    const SizedBox(height: 6),
+    Text(
+      t('这部手机上的东西还没动', 'Nothing on this phone has changed yet'),
+      style: NovaText.body.copyWith(color: Nova.secondary),
+      textAlign: TextAlign.center,
+    ),
+  ]);
+
+  Widget _unread(PendingJoin current) => _center([
+    _orb(spinning: false, color: Nova.amber),
+    const SizedBox(height: 18),
+    Text(
+      t('没能读到那边的内容', 'Couldn’t read the other side'),
+      key: const ValueKey('join.unread'),
+      style: NovaText.heading,
+      textAlign: TextAlign.center,
+    ),
+    const SizedBox(height: 6),
+    Text(
+      t(
+        '已经加入，但还没合并。联网后再试，这部手机上的东西都还在。',
+        'Joined, but nothing is merged yet. Try again when online; everything on this phone is still here.',
+      ),
+      style: NovaText.body.copyWith(color: Nova.secondary),
+      textAlign: TextAlign.center,
+    ),
+    const SizedBox(height: 28),
+    SizedBox(
+      width: double.infinity,
+      height: 52,
+      child: FilledButton(
+        key: const ValueKey('join.retry'),
+        onPressed: () {
+          final sync = admitted;
+          if (sync != null) unawaited(_settle(sync, current));
+        },
+        child: Text(t('重试', 'Try again')),
+      ),
+    ),
+    const SizedBox(height: 4),
+    TextButton(
+      key: const ValueKey('join.leave'),
+      onPressed: () => unawaited(_leave()),
+      child: Text(t('取消加入', 'Cancel joining')),
+    ),
+  ]);
 
   Widget _waiting(PendingJoin current) {
     return NovaPage(

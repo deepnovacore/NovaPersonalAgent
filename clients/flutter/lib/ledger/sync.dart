@@ -243,45 +243,6 @@ Json preErase(Json checkpoint, Json op) {
   return next;
 }
 
-/// 11 §10, D18: what a joining device brings into the Space it joins: the
-/// user's own memories and forgets, life rows, the profile and the diary. The
-/// joined Space wins every collision (replay `merge`). null when nothing.
-Json? mergeBodyOf(Json state) {
-  Json strip(Object? value) =>
-      {...(value as Map).cast<String, dynamic>()}..remove('op');
-  final memory = [
-    for (final e in (state['entries'] as Map).values)
-      if ((e as Map)['written_by'] == 'user' && e['deleted'] == null) strip(e),
-  ];
-  final forgotten = [...(state['forgotten'] as Map).keys.cast<String>()];
-  final life = state['life'] as Json;
-  final lifeBody = <String, dynamic>{
-    for (final key in const ['todos', 'ideas', 'goals'])
-      if ((life[key] as List).isNotEmpty) key: _clone(life[key]),
-  };
-  final profile = life['profile'] as Json;
-  if ((profile['version'] as int) > 0) {
-    lifeBody['about'] = {
-      'about': profile['about'],
-      'version': profile['version'],
-    };
-  }
-  final diary = state['diary'] as Json;
-  final days = [for (final e in (diary['entries'] as Map).values) strip(e)];
-  final closed = (diary['closed'] as Map).cast<String, dynamic>();
-  final body = <String, dynamic>{
-    if (memory.isNotEmpty) 'memory': memory,
-    if (forgotten.isNotEmpty) 'forgotten': forgotten,
-    if (lifeBody.isNotEmpty) 'life': lifeBody,
-    if (days.isNotEmpty || closed.isNotEmpty)
-      'diary': {
-        if (days.isNotEmpty) 'entries': days,
-        if (closed.isNotEmpty) 'closed': _clone(closed),
-      },
-  };
-  return body.isEmpty ? null : body;
-}
-
 // ---- record plaintext (11 §1) ----
 
 class _Plain {

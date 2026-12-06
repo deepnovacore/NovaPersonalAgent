@@ -1,7 +1,8 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Button,Dialog,TextField} from '@radix-ui/themes'
-import {ChevronLeft,ChevronRight,Monitor,Smartphone,Tablet} from 'lucide-react'
+import {ChevronLeft,ChevronRight,Cloud,Monitor,Smartphone,Tablet} from 'lucide-react'
 import {message,shown,t} from '../../locale.mjs'
+import {JoinConflicts,type JoinConflict,type JoinSide} from './join-conflicts'
 
 // Settings › Devices (board C: Solo, Main, AddDevice). Every device keeps the whole Space; the memory worker owns it and
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
@@ -307,12 +308,22 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
 function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
  const close=useRef(onClose);close.current=onClose
  const [text,setText]=useState(''),[code,setCode]=useState<string|null>(null),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
+ // 11 §10.1: after the approval the Space is read once ('reading'), then every difference is asked ('conflicts');
+ // a failed read waits for a retry ('unread'). Nothing is merged until the user has chosen.
+ const [stage,setStage]=useState<{kind:'reading'|'unread'}|{kind:'conflicts',conflicts:JoinConflict[]}|null>(null)
  // While a request is out: closing the dialog, or giving up, withdraws it, so a later approval binds nothing.
  const waiting=useRef(false),alive=useAlive()
  const withdraw=useCallback(()=>{if(!waiting.current)return;waiting.current=false;void space.action({action:'join_cancel'}).catch(()=>undefined)},[space])
  useEffect(()=>withdraw,[withdraw])
+ const settle=useCallback((r:any)=>{
+  if(!alive.current)return
+  if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts});return}
+  if(r?.unread===true||typeof r?.error==='string'){setStage({kind:'unread'});return}
+  waiting.current=false;close.current()
+ },[alive])
+ const peek=useCallback(async()=>{setStage({kind:'reading'});settle(await space.action({action:'join_peek'}).catch(()=>UNAVAILABLE))},[space,settle])
  useEffect(()=>{
-  if(code===null)return
+  if(code===null||stage!==null)return
   let asking=false,live=true
   const since=Date.now()
   const poll=setInterval(async()=>{
@@ -320,13 +331,22 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    try{
     const r=await space.action({action:'join_poll'})
     if(!live)return
-    if(r?.admitted===true){waiting.current=false;clearInterval(poll);close.current()}
+    if(r?.admitted===true){clearInterval(poll);void peek()}
     else if(Date.now()-since>DEVICE_TIMING.invite){clearInterval(poll);withdraw();setCode(null);setError(message('对方没有批准'))}
    }
    catch{/* Offline for a moment: the next tick asks again. */}finally{asking=false}
   },DEVICE_TIMING.poll)
   return()=>{live=false;clearInterval(poll)}
- },[code,space,withdraw])
+ },[code,stage,space,withdraw,peek])
+ const resolve=async(choices:Record<string,JoinSide>)=>{
+  setBusy(true)
+  try{
+   const r=await space.action({action:'join_resolve',choices}).catch(()=>UNAVAILABLE)
+   if(!alive.current)return
+   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   waiting.current=false;close.current()
+  }finally{if(alive.current)setBusy(false)}
+ }
  const join=async()=>{
   if(!text.trim()||busy)return;setBusy(true);setError(null)
   try{
@@ -338,13 +358,23 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    setCode(r.code)
   }finally{if(alive.current)setBusy(false)}
  }
+ if(stage?.kind==='conflicts')return <JoinConflicts conflicts={stage.conflicts} busy={busy} onResolve={choices=>void resolve(choices)} onCancel={onClose}/>
  return <Dialog.Root open onOpenChange={open=>{if(!open)onClose()}}>
   <Dialog.Content maxWidth="420px" className="devices-dialog" aria-describedby={undefined}>
-   {code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
+   {stage?.kind==='reading'?<div className="devices-center" role="status">
+    <div className="devices-orb reading"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('正在对比两边的内容')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西还没动')}</p>
+   </div>:stage?.kind==='unread'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('没能读到那边的内容')}</Dialog.Title>
+    <p className="devices-lead">{t('已经加入，但还没合并。联网后再试，这台电脑上的东西都还在。')}</p>
+    <div className="devices-dialog-actions devices-even devices-stack"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
+   </div>:code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
     <Dialog.Title>{t('加入已有的 Space')}</Dialog.Title>
     <p className="devices-lead">{t('在已有诺诺的设备上打开 设置 › 设备 › 添加设备，复制邀请链接粘贴到这里。')}</p>
     <TextField.Root id="devices-invitation" size="3" placeholder={t('粘贴邀请链接')} value={text} autoFocus onChange={event=>setText(event.target.value)} disabled={busy}/>
-    <p className="devices-lead">{t('加入后，你的对话、日记、待办和明确让我记住的事都会带过去；我自己推断的记忆会在那边重新整理一遍。')}</p>
+    <p className="devices-lead">{t('加入后，两边不一样的地方会逐处问你留哪边；我自己推断的记忆会在那边重新整理一遍。')}</p>
     <div className="devices-dialog-actions"><Dialog.Close><Button type="button" variant="soft" color="gray">{t('取消')}</Button></Dialog.Close><Button id="devices-join-submit" type="submit" variant="soft" className="soft" disabled={busy||!text.trim()}>{t('加入')}</Button></div>
    </form>:<div className="devices-center">
     <Dialog.Title>{t('在另一台设备上确认')}</Dialog.Title>

@@ -114,7 +114,7 @@ test('the join flow can choose this desktop\'s settings before the logs first ru
     await a.host.syncSettings().write({user_name: 'Space'})
     await a.logs.round()
     await b.host.syncSettings().write({user_name: 'Mine'})
-    useThisDeviceSettings(b.directory)
+    useThisDeviceSettings(b.directory, ['user_name'])
     await b.logs.round()
     assert.equal(b.logs.lastError, null)
     assert.equal(b.host.syncSettings().read().user_name, 'Mine')

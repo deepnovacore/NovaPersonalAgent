@@ -274,7 +274,7 @@ test('a record in a newer ledger format stops reading until the app is updated',
   const {hub, keys, a, b} = await twoDevices()
   const rogue = new FakeIdentity('A', keys)
   const entry = {v: 1 as const, space: SPACE, id: 'r-999', from: 'A', epoch: 1, body: ''}
-  entry.body = rogue.seal(1, `${SPACE}|A|1|r-999`, JSON.stringify({v: 1, ledger: 3, kind: 'ops', ops: []}))
+  entry.body = rogue.seal(1, `${SPACE}|A|1|r-999`, JSON.stringify({v: 1, ledger: 4, kind: 'ops', ops: []}))
   const cursor = b.saved!.cursor
   await hub.as('A').append({...entry, sig: rogue.sign(entry)})
   a.ledger.write(todo('r1', 'later'))
