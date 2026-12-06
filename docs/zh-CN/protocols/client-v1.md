@@ -84,6 +84,7 @@ direct 模式和 provider 控制消息刻意未开放：把 provider 原始事�
 - 二维码载荷：`{type:"nova.pair",version:1,server:"wss://host/client/v1",code:<32 位小写十六进制>}`。仅允许 WSS，拒绝带 userinfo/query/fragment 或路径无关的地址。客户端在交换前先展示目标地址。新邀请不再带 `expires_at`；更新过的客户端扫描旧服务端邀请时仍要校验它。
 - `/client/pair`：发送一个文本帧 `{type:"pair.redeem",code,device_name}`。成功返回 `{type:"pair.ready",token,device_id}`；失败返回 `{type:"pair.error",message}`。一个 socket 处理一次响应后关闭。这里不接受麦克风、不分配模型，也不放行宿主控制。
 - `/client/pair-admin`：一个文本请求，用主 `token` 鉴权。`pair.create` 接收 `server`，返回二维码载荷；`pair.list` 返回 `{type:"pair.devices",devices:[{id,name,created_at}],pairing_active}`。可选的 `code` 用于检查某个邀请是否仍有效。`pair.revoke` 接收 `device_id`；`pair.cancel` 接收 `code`；两者都返回当前设备列表。设备 token 不能调用这些操作。
+- `/client/space-admin`：一个文本请求 `{type:"space.action",token,params}`，用主 `token` 鉴权，供 `npa-server space` 使用。`params` 是 [电脑端规格](../../design/unified-space/13-desktop-spec.md) 第 6 节的 Space 操作，仅限 `status`、`create`、`probe`、`recovery_saved`、`invite`、`requests`、`admit`、`remove`、`sync`；应答为该操作的结果或 `{error}`。设备 token 不能调用。
 - 每个进程同时只有一个活跃的 128 位随机邀请，没有基于时间的过期，设备持久化注册完成后同步消费。新邀请会替换旧邀请。并发配对/管理 socket 上限 8 个，请求上限 4096 字节，socket 生命周期 5 秒，每宿主每分钟 60 次兑换尝试，已注册设备上限 32 台。
 - 每次成功交换签发一个独立的 128 位设备 token。私有存储只保存 token 哈希，并绑定到主 token。relay 和两种 AOQ 模式都在各自的正常 `hello` 中接受这些 token。撤销设备时先持久化删除，再以 4003 关闭该设备的活动 socket。
 - 配对请求和凭据不得写日志、不得放进 URL 参数、不得自动重试。如果投递或本地 Keychain 持久化失败，就重新生成邀请并删除那个孤立设备条目。网络可达性和 TLS 仍是前提条件。

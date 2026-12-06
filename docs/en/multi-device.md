@@ -44,7 +44,15 @@ Memory upkeep, the diary, scheduled tasks, news and profile upkeep run on one de
 
 ## Desktop
 
-The desktop can join a Space too; its memory syncs with phones through the ledger. The desktop Devices settings page is still being designed. For now, creating, inviting and joining on the desktop go through the runtime interface (see section 6 of the [desktop spec](../design/unified-space/13-desktop-spec.md)).
+The desktop app does all of the above in **Settings › Devices**; its memory syncs with phones through the ledger.
+
+A headless host (`nova-personal-agent-server`) has no settings page. With the service running, in a second interactive terminal with the same environment:
+
+- `npa-server space create [HUB_URL]` turns on sync (default `NOVA_HUB_URL`) and shows the recovery code once.
+- `npa-server space invite` shows the QR and asks whether the phone shows the same six digits.
+- `npa-server space status` and `space remove DEVICE`.
+
+A headless host only creates a Space and admits devices; it does not join another device's Space.
 
 ## Isolated data space (optional)
 

@@ -17,6 +17,7 @@ import 'profile_export.dart';
 import 'profile_view.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
 import '../../persona/user_name.dart' show aboutUserTitle;
+import '../motion.dart';
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -586,8 +587,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
   bool _allWork = false;
 
-  Future<void> _showForgotten() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _showForgotten() => showNovaSheet<void>(
+    context,
+    useSafeArea: false,
     showDragHandle: true,
     builder: (sheet) {
       // One restore at a time: a second tap must not pop the page under it.
@@ -1046,8 +1048,9 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _photoDays(PhotoCount count, {bool place = false}) async {
     _photoSheetCount = count;
     _photoSheetPlace = place;
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
+      useSafeArea: false,
       showDragHandle: true,
       builder: (sheet) {
         _photoSheet = sheet;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'glass.dart';
 import 'theme.dart';
 
 /// The app's one motion language. Every state change picks the band that
@@ -59,6 +60,14 @@ abstract final class NovaMotion {
     mass: 1,
     stiffness: 380,
     ratio: 0.86,
+  );
+
+  /// Glass moving into place (the tab bar's droplet, a key budding out of the
+  /// composer): springier than [release], a visible settle.
+  static final glass = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 300,
+    ratio: 0.72,
   );
 
   static NovaMotionScope of(BuildContext context) => NovaMotionScope(
@@ -813,6 +822,11 @@ Route<T> novaRoute<T>(
 /// [NovaMotion.enter] and leaving faster ([NovaMotion.exit]) on
 /// [NovaMotion.leave]. Parameters mirror [showModalBottomSheet], so a call
 /// moves over unchanged.
+///
+/// On iOS 26 a sheet on the app's sheet surface floats as Liquid Glass inset
+/// from the screen's edges with a grabber, and turns opaque edge to edge once
+/// its content stands tall ([NovaGlassSheet]). A sheet with a colour of its
+/// own (a call's dark sheet) keeps it.
 Future<T?> showNovaSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -828,31 +842,156 @@ Future<T?> showNovaSheet<T>(
   Clip? clipBehavior,
   BoxConstraints? constraints,
   RouteSettings? routeSettings,
-}) => showModalBottomSheet<T>(
-  context: context,
-  builder: builder,
-  isScrollControlled: isScrollControlled,
-  useSafeArea: useSafeArea,
-  enableDrag: enableDrag,
-  showDragHandle: showDragHandle,
-  isDismissible: isDismissible,
-  useRootNavigator: useRootNavigator,
-  backgroundColor: backgroundColor ?? Nova.sheet,
-  barrierColor: barrierColor,
-  shape:
-      shape ??
-      const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(NovaRadius.sheet),
-        ),
-      ),
-  clipBehavior: clipBehavior,
-  constraints: constraints,
-  routeSettings: routeSettings,
-  sheetAnimationStyle: AnimationStyle(
-    duration: NovaMotion.page,
-    reverseDuration: NovaMotion.exit(NovaMotion.page),
-    curve: NovaMotion.enter,
-    reverseCurve: NovaMotion.leave,
-  ),
-);
+}) {
+  final fill = backgroundColor ?? Nova.sheet;
+  final glass =
+      novaGlassAvailable && (fill == Nova.sheet || fill == Nova.sheetCell);
+  return showModalBottomSheet<T>(
+    context: context,
+    builder: glass
+        ? (context) => NovaGlassSheet(
+            fill: fill,
+            // Where the sheet asked for one, as on dev; a sheet drawing its
+            // own (a draggable reader) is not given a second.
+            grabber: showDragHandle,
+            child: builder(context),
+          )
+        : builder,
+    isScrollControlled: isScrollControlled,
+    useSafeArea: useSafeArea,
+    enableDrag: enableDrag,
+    showDragHandle: !glass && showDragHandle,
+    isDismissible: isDismissible,
+    useRootNavigator: useRootNavigator,
+    backgroundColor: glass ? Colors.transparent : fill,
+    elevation: glass ? 0 : null,
+    // Lighter over the page: a floating sheet leaves more of it in view.
+    barrierColor:
+        barrierColor ?? (glass ? Colors.black.withValues(alpha: .12) : null),
+    shape: glass
+        ? const RoundedRectangleBorder()
+        : shape ??
+              const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(NovaRadius.sheet),
+                ),
+              ),
+    clipBehavior: glass ? Clip.none : clipBehavior,
+    constraints: constraints,
+    routeSettings: routeSettings,
+    sheetAnimationStyle: AnimationStyle(
+      duration: NovaMotion.page,
+      reverseDuration: NovaMotion.exit(NovaMotion.page),
+      curve: NovaMotion.enter,
+      reverseCurve: NovaMotion.leave,
+    ),
+  );
+}
+
+/// [spring] from rest to rest as a [Curve] over [springDuration], for the
+/// implicit animations (AnimatedSize, AnimatedScale) that take a curve and a
+/// duration rather than a simulation.
+class NovaSpringCurve extends Curve {
+  NovaSpringCurve(SpringDescription spring)
+    : _sim = SpringSimulation(spring, 0, 1, 0),
+      _length = springDuration(spring).inMicroseconds / 1e6;
+  final SpringSimulation _sim;
+  final double _length;
+
+  @override
+  double transformInternal(double t) => _sim.x(t * _length);
+}
+
+/// How long [spring] takes to come within 0.2% of rest from a standstill.
+Duration springDuration(SpringDescription spring) {
+  final omega = math.sqrt(spring.stiffness / spring.mass);
+  final zeta = spring.damping / (2 * math.sqrt(spring.stiffness * spring.mass));
+  final seconds = math.log(500) / (zeta.clamp(.05, 1.0) * omega);
+  return Duration(microseconds: (seconds * 1e6).round());
+}
+
+/// [spring] the way UIKit names one: the perceptual duration (the period
+/// undamped, `response`) and the bounce (1 less the damping ratio), so the
+/// native glass moves on the same spring as Flutter.
+({double response, double bounce}) springForUIKit(SpringDescription spring) {
+  final omega = math.sqrt(spring.stiffness / spring.mass);
+  final zeta = spring.damping / (2 * math.sqrt(spring.stiffness * spring.mass));
+  return (response: 2 * math.pi / omega, bounce: (1 - zeta).clamp(0.0, 1.0));
+}
+
+/// A glass key's answer to a finger: it swells a little as it is pressed
+/// and springs back on [NovaMotion.release] when let go, the way system glass
+/// controls do. It only watches the pointer; [child] still takes the tap.
+/// Reduce Motion keeps it still.
+class NovaPressScale extends StatefulWidget {
+  const NovaPressScale({
+    super.key,
+    required this.child,
+    this.scale = 1.1,
+    this.enabled = true,
+    this.highlight,
+  });
+  final Widget child;
+  final double scale;
+  final bool enabled;
+
+  /// The key's outline: pressed, it also brightens inside it, as glass
+  /// catching the light.
+  final ShapeBorder? highlight;
+
+  @override
+  State<NovaPressScale> createState() => _NovaPressScaleState();
+}
+
+class _NovaPressScaleState extends State<NovaPressScale>
+    with SingleTickerProviderStateMixin {
+  late final _press = AnimationController.unbounded(vsync: this);
+
+  void _down(PointerDownEvent _) {
+    if (!widget.enabled || NovaMotion.of(context).reduced) return;
+    _press.animateTo(1, duration: NovaMotion.press, curve: NovaMotion.standard);
+  }
+
+  void _up([PointerEvent? _]) {
+    if (_press.value == 0 && !_press.isAnimating) return;
+    _press.animateWith(
+      SpringSimulation(NovaMotion.release, _press.value, 0, _press.velocity),
+    );
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _down,
+    onPointerUp: _up,
+    onPointerCancel: _up,
+    child: AnimatedBuilder(
+      animation: _press,
+      builder: (context, child) {
+        final t = _press.value.clamp(0.0, 1.5);
+        final shape = widget.highlight;
+        return Transform.scale(
+          scale: 1 + (widget.scale - 1) * _press.value,
+          // The same tree at rest and pressed, so the key under the finger
+          // keeps its gesture.
+          child: shape == null
+              ? child
+              : DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: ShapeDecoration(
+                    shape: shape,
+                    color: Colors.white.withValues(alpha: .22 * t),
+                  ),
+                  child: child,
+                ),
+        );
+      },
+      child: widget.child,
+    ),
+  );
+}

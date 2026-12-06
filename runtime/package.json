@@ -45,7 +45,7 @@
     "postbuild": "node scripts/prepare-voicemem-sdk.mjs",
     "server": "node dist/src/server-entry.js",
     "server:pair": "node scripts/pair-device.mjs",
-    "test:pair": "node --test scripts/pair-device.test.mjs",
+    "test:pair": "node --test scripts/pair-device.test.mjs scripts/space-device.test.mjs",
     "server:token-init": "node dist/src/server-entry.js token-init",
     "clean": "node scripts/clean-dist.mjs",
     "demo": "npm run build && node dist/src/cli.js demo",

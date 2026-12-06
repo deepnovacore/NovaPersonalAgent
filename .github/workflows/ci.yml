@@ -309,12 +309,12 @@ jobs:
           path: ${{ runner.temp }}/workbench-agent-${{ github.run_id }}-${{ github.run_attempt }}/*
           if-no-files-found: warn
       - name: Verify installed headless npm package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         run: |
           umask 077
           tarball="$(node scripts/pack-server.mjs server-candidate)"
           npm install --prefix server-smoke "$tarball"
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/npa-server
 
   # Recorded only when every job above really ran and passed; plan and the release candidate look it up.
   evidence:

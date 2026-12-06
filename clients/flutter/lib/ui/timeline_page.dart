@@ -6,6 +6,7 @@ import 'home_tab_icons.dart';
 import 'theme.dart';
 import 'timeline_briefs.dart';
 import 'timeline_palette.dart';
+import 'motion.dart';
 
 /// Optional summary surface for the Today header.
 ///
@@ -525,8 +526,8 @@ class TimelinePage extends StatelessWidget {
   }
 
   Future<void> _openTodo(BuildContext context, Map<String, dynamic> row) =>
-      showModalBottomSheet<void>(
-        context: context,
+      showNovaSheet<void>(
+        context,
         useSafeArea: true,
         isScrollControlled: true,
         builder: (sheet) => ConstrainedBox(

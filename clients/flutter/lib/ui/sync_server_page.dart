@@ -22,9 +22,8 @@ const selfHostedHubGuide =
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
 /// How a hub address shows: the build's server by name, any other as typed.
-String hubName(String url, String language) => url == configuredHub
-    ? _t(language, '加密服务器', 'Encrypted server')
-    : url;
+String hubName(String url, String language) =>
+    url == configuredHub ? _t(language, '加密服务器', 'Encrypted server') : url;
 
 /// Whether [url] answers like a relay: a Space nobody created is refused
 /// with the JSON error `space_unknown` (12 §4). Any other answer, a page or silence is
@@ -162,9 +161,7 @@ class _SyncServerPageState extends State<SyncServerPage> {
     return NovaPage(
       title: t('同步服务器', 'Sync server'),
       body: SafeArea(
-        child: ListView(
-          children: synced ? _synced(link) : _choose(),
-        ),
+        child: ListView(children: synced ? _synced(link) : _choose()),
       ),
     );
   }

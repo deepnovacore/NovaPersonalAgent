@@ -44,7 +44,15 @@
 
 ## 电脑端
 
-电脑端同样可以加入空间，记忆会经账本与手机同步。电脑上的「设备」设置页还在设计中，现阶段电脑端的创建、邀请和加入通过运行时接口完成（见 [电脑端规格](../design/unified-space/13-desktop-spec.md) 第 6 节）。
+桌面应用在 **设置 › 设备** 里完成以上操作，记忆经账本与手机同步。
+
+无界面主机（`nova-personal-agent-server`）没有设置页。服务运行时，在另一个交互终端用同一份环境：
+
+- `npa-server space create [HUB_URL]` 开启同步（缺省用 `NOVA_HUB_URL`），恢复码只显示一次。
+- `npa-server space invite` 显示二维码，并询问手机上的六位数字是否一致。
+- `npa-server space status`、`space remove DEVICE`。
+
+无界面主机只负责新建空间和让设备加入，不加入其他设备的空间。
 
 ## 隔离数据空间（可选）
 

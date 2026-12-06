@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import {buildMacosHelpers} from './build-macos-helpers.mjs'
 
 import { checkJavaScriptFiles, generateWireFrameTypes } from './build-contract.mjs'
 import { buildProjectNativeAddon } from './build-project-native.mjs'
@@ -68,15 +69,7 @@ await stageEndpointingProbeAssets({
   repositoryRoot: resolve(root, '../..'),
   outputRoot: resolve(root, 'build'),
 })
-if (process.platform === 'darwin') {
-  await mkdir(resolve(root, 'build/native'), {recursive:true})
-  const gui = spawnSync('/usr/bin/swiftc', ['-parse-as-library', resolve(root,'native/macos_gui.swift'), resolve(root,'native/macos_gui_window.swift'), '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx14.0`, '-module-cache-path', resolve(root,'build/swift-cache'), '-o', resolve(root,'build/native/macos_gui')], {encoding:'utf8'})
-  assert.equal(gui.status,0,gui.stderr)
-  const calendar = spawnSync('/usr/bin/swiftc', ['-parse-as-library', resolve(root,'native/macos_calendar.swift'), '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx12.0`, '-framework', 'EventKit', '-module-cache-path', resolve(root,'build/swift-cache'), '-o', resolve(root,'build/native/macos_calendar')], {encoding:'utf8'})
-  assert.equal(calendar.status,0,calendar.stderr)
-  const mail = spawnSync('/usr/bin/swiftc', ['-parse-as-library', resolve(root,'native/macos_mail.swift'), '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx12.0`, '-framework', 'ScriptingBridge', '-framework', 'Carbon', '-module-cache-path', resolve(root,'build/swift-cache'), '-o', resolve(root,'build/native/macos_mail')], {encoding:'utf8'})
-  assert.equal(mail.status,0,mail.stderr)
-}
+if (process.platform === 'darwin') await buildMacosHelpers({packageRoot: root, outputRoot: resolve(root, 'build')})
 const sourceManifest = await generateSourceHostResourceManifest({
   resourcesRoot: resolve(root, 'build'),
   targetId,

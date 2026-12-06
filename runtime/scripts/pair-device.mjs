@@ -35,7 +35,7 @@ function request(config, frame) {
 
 export async function terminalQr(payload) {
   // Byte mode keeps preflight dimensions identical for every random pairing code.
-  const data = [{data: JSON.stringify(payload), mode: 'byte'}]
+  const data = [{data: typeof payload === 'string' ? payload : JSON.stringify(payload), mode: 'byte'}]
   const options = {type: 'terminal', small: true, errorCorrectionLevel: 'M'}
   const width = QRCode.create(data, options).modules.size + 8
   const white = '\x1b[47m', reset = '\x1b[0m'

@@ -86,6 +86,7 @@ import '../personal/commands.dart';
 import 'my_overview.dart';
 import 'profile/profile_page.dart';
 import 'profile/profile_view.dart';
+import 'glass.dart';
 import 'home_tab_bar.dart';
 import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
@@ -2612,8 +2613,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _diarySettings() async {
     final diary = _diary;
     if (diary == null) return;
-    final selected = await showModalBottomSheet<bool>(
-      context: context,
+    final selected = await showNovaSheet<bool>(
+      context,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (context) => SingleChildScrollView(
@@ -3750,45 +3751,64 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       CupertinoPageRoute(
         builder: (context) => Scaffold(
           backgroundColor: Nova.page,
-          appBar: AppBar(
-            title: Text(_t('作品', 'Works')),
-            actions: [
-              ValueListenableBuilder(
-                valueListenable: search,
-                builder: (context, open, _) => IconButton(
-                  key: const ValueKey('artifact-search-open'),
-                  tooltip: open
-                      ? _t('收起搜索', 'Close search')
-                      : _t('搜索作品', 'Search works'),
-                  icon: NovaSwitcher.icon(
-                    child: Icon(
-                      open ? LucideIcons.x : LucideIcons.search,
-                      key: ValueKey(open),
+          appBar: novaGlassAvailable
+              ? NovaNavBar(
+                  title: _t('作品', 'Works'),
+                  language: language,
+                  trailing: ValueListenableBuilder(
+                    valueListenable: search,
+                    builder: (context, open, _) => HeaderKey(
+                      key: const ValueKey('artifact-search-open'),
+                      icon: open ? LucideIcons.x : LucideIcons.search,
+                      tooltip: open
+                          ? _t('收起搜索', 'Close search')
+                          : _t('搜索作品', 'Search works'),
+                      onPressed: () => search.value = !open,
                     ),
                   ),
-                  onPressed: () => search.value = !open,
+                )
+              : AppBar(
+                  title: Text(_t('作品', 'Works')),
+                  actions: [
+                    ValueListenableBuilder(
+                      valueListenable: search,
+                      builder: (context, open, _) => IconButton(
+                        key: const ValueKey('artifact-search-open'),
+                        tooltip: open
+                            ? _t('收起搜索', 'Close search')
+                            : _t('搜索作品', 'Search works'),
+                        icon: NovaSwitcher.icon(
+                          child: Icon(
+                            open ? LucideIcons.x : LucideIcons.search,
+                            key: ValueKey(open),
+                          ),
+                        ),
+                        onPressed: () => search.value = !open,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 6),
-            ],
-          ),
-          body: ArtifactsPage(
-            workspace: workspace,
-            host: host,
-            language: language,
-            search: search,
-            onOpenTask: (id) {
-              Navigator.of(context).pop();
-              setState(() {
-                taskChatId = id;
-                _taskOpen = true;
-                _tab = HomeTab.tasks;
-              });
-            },
-            onCreate: (draft) {
-              Navigator.of(context).pop();
-              unawaited(_newChat(draft: draft));
-            },
+          body: NovaTopFade(
+            height: novaGlassAvailable ? 14 : 0,
+            child: ArtifactsPage(
+              workspace: workspace,
+              host: host,
+              language: language,
+              search: search,
+              onOpenTask: (id) {
+                Navigator.of(context).pop();
+                setState(() {
+                  taskChatId = id;
+                  _taskOpen = true;
+                  _tab = HomeTab.tasks;
+                });
+              },
+              onCreate: (draft) {
+                Navigator.of(context).pop();
+                unawaited(_newChat(draft: draft));
+              },
+            ),
           ),
         ),
       ),
@@ -4300,6 +4320,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           ),
                         ],
                       ),
+                      // iOS 26: pages scroll on under the glass tab bar, so
+                      // they soften into the ground where they meet it. The
+                      // chat (and an open task chat) end at their composer.
+                      if (novaGlassAvailable &&
+                          _tab != HomeTab.chat &&
+                          !(_tab == HomeTab.tasks && _taskOpen))
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height:
+                              homeTabBarExtent(
+                                MediaQuery.paddingOf(context).bottom,
+                              ) +
+                              28,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              key: const ValueKey('home.edge'),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Nova.groundWarm.withValues(alpha: 0),
+                                    Nova.groundWarm.withValues(alpha: .7),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (phoneRun != null && !chatShown)
                         Positioned.fill(
                           child: VirtualScreenPip(
