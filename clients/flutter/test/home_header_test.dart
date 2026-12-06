@@ -11,7 +11,7 @@ void main() {
     bool calling = false,
     bool callAvailable = true,
     bool callVisible = true,
-    VoidCallback? onMenu,
+    VoidCallback? onSettings,
     VoidCallback? onCall,
   }) => tester.pumpWidget(
     MaterialApp(
@@ -19,7 +19,7 @@ void main() {
       home: Scaffold(
         appBar: NovaHomeHeader(
           avatar: avatar,
-          onMenu: onMenu ?? () {},
+          leading: SettingsKey(onPressed: onSettings ?? () {}),
           onCall: onCall ?? () {},
           calling: calling,
           callAvailable: callAvailable,
@@ -30,7 +30,7 @@ void main() {
   );
 
   for (final width in [320.0, 430.0]) {
-    testWidgets('menu left, pet centred, call right at $width pt', (
+    testWidgets('settings left, pet centred, call right at $width pt', (
       tester,
     ) async {
       tester.view.physicalSize = Size(width, 700);
@@ -40,18 +40,23 @@ void main() {
       addTearDown(tester.platformDispatcher.clearAllTestValues);
       final avatar = PetAvatarStore();
       addTearDown(avatar.dispose);
-      var menu = 0, call = 0;
-      await pump(tester, avatar, onMenu: () => menu++, onCall: () => call++);
+      var settings = 0, call = 0;
+      await pump(
+        tester,
+        avatar,
+        onSettings: () => settings++,
+        onCall: () => call++,
+      );
       final pet = tester.getRect(find.byKey(const ValueKey('home-pet')));
-      final left = tester.getRect(find.byKey(const ValueKey('home.menu')));
+      final left = tester.getRect(find.byKey(const ValueKey('home.settings')));
       final right = tester.getRect(find.byKey(const ValueKey('home.call')));
       expect(pet.center.dx, closeTo(width / 2, .5));
       expect(left.right, lessThan(pet.left));
       expect(right.left, greaterThan(pet.right));
       expect(left.size, const Size(44, 44));
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
+      await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.tap(find.byKey(const ValueKey('home.call')));
-      expect((menu, call), (1, 1));
+      expect((settings, call), (1, 1));
       expect(find.text('诺诺'), findsOneWidget);
       expect(find.textContaining('独立运行'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -135,7 +140,6 @@ void main() {
         home: Scaffold(
           appBar: NovaHomeHeader(
             avatar: avatar,
-            onMenu: () {},
             onCall: () {},
             onDevice: onDevice,
           ),

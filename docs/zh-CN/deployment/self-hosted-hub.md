@@ -1,0 +1,176 @@
+# 自建同步服务器（hub）：用 Tailscale 上手
+
+这份指南带你在自己的机器上跑一个同步服务器（hub），再用 [Tailscale](https://tailscale.com) 把手机和电脑连上去。不需要公网 IP，不需要自己申请证书，也不需要开放路由器端口。
+
+hub 是盲中继：只保存密文、成员链和各设备的公钥，读不到你的内容，也不运行模型。多设备同步怎么工作，见 [多设备](../multi-device.md)；hub 的完整配置项见 [hub 部署说明](../../../relay/README.md)。
+
+## 你需要
+
+- 一台常开的机器做 hub：NAS、旧电脑、VPS 都可以。需要 Docker，或者 Node.js 22.13 以上。
+- 一个 Tailscale 账号（个人免费版就够）。
+- 想同步的手机和电脑。
+
+## 1. 在 hub 机器上装 Tailscale
+
+按 [Tailscale 官方安装说明](https://tailscale.com/download) 安装并登录：
+
+```bash
+tailscale up
+```
+
+然后在 Tailscale 管理后台的 **DNS** 页确认 **MagicDNS** 和 **HTTPS Certificates** 都已开启。第 3 步的 HTTPS 地址和证书靠这两项。
+
+## 2. 跑 relay（hub 本体）
+
+先准备目录和一个随机的 bootstrap 令牌（至少 24 个字符）。开启 `openSpaceCreation` 后，日常使用不需要这个令牌，但启动时必须有：
+
+```bash
+mkdir -p ~/nova-hub/data ~/nova-hub/config ~/nova-hub/secrets
+openssl rand -base64 32 > ~/nova-hub/secrets/relay-bootstrap
+```
+
+下面两种方式选一种。两种方式 relay 都只在本机的 `127.0.0.1:8080` 上接受连接，外部只能经第 3 步的 Tailscale Serve 访问。
+
+### 方式 A：Docker（推荐）
+
+镜像要从源码构建，构建上下文是仓库根目录：
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
+docker build -f relay/Dockerfile -t nova-relay .
+```
+
+写配置文件 `~/nova-hub/config/config.json`。把 `publicUrl` 里的 `<机器名>.<tailnet>` 换成你这台机器在 Tailscale 里的名字（`tailscale status` 或管理后台里能看到，第 3 步也会打印出来）：
+
+```json
+{
+  "dataDirectory": "/data",
+  "bootstrapTokenFile": "/run/secrets/relay-bootstrap",
+  "bind": "0.0.0.0",
+  "port": 8080,
+  "externalTls": true,
+  "publicUrl": "https://<机器名>.<tailnet>.ts.net",
+  "openSpaceCreation": true
+}
+```
+
+容器里必须监听 `0.0.0.0`，否则宿主机连不进去；relay 规定非本机监听时必须声明由外部负责 TLS，所以要带上 `externalTls` 和 HTTPS 的 `publicUrl`。真正对外的只有下面 `-p 127.0.0.1:8080:8080` 这个本机端口。
+
+容器以 `node` 用户（uid 1000）运行。在 Linux 上先把数据目录交给它，并让它能读令牌：
+
+```bash
+sudo chown -R 1000:1000 ~/nova-hub/data ~/nova-hub/secrets
+```
+
+启动：
+
+```bash
+docker run -d --name nova-relay --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v ~/nova-hub/data:/data \
+  -v ~/nova-hub/config:/etc/nova-relay:ro \
+  -v ~/nova-hub/secrets:/run/secrets:ro \
+  nova-relay
+```
+
+`docker logs nova-relay` 里看到 `Relay listening at http://0.0.0.0:8080` 就是启动成功。
+
+### 方式 B：直接用 Node
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
+npm ci --ignore-scripts --workspace @nova-personal-agent/relay --include-workspace-root
+npm run build --workspace @nova-personal-agent/relay
+```
+
+写配置文件 `~/nova-hub/config/hub.json`，路径要写绝对路径：
+
+```json
+{
+  "dataDirectory": "/home/<你的用户名>/nova-hub/data",
+  "bootstrapTokenFile": "/home/<你的用户名>/nova-hub/secrets/relay-bootstrap",
+  "bind": "127.0.0.1",
+  "port": 8080,
+  "openSpaceCreation": true,
+  "trustedProxyAddresses": ["127.0.0.1", "::1"]
+}
+```
+
+`trustedProxyAddresses` 让 relay 认 Tailscale Serve 转发过来的来源地址，限流按设备分别计算，而不是所有设备挤一个额度。
+
+在仓库目录里启动：
+
+```bash
+node relay/dist/src/cli.js --config ~/nova-hub/config/hub.json
+```
+
+看到 `Relay listening at http://127.0.0.1:8080` 就是启动成功。同时出现的 `ExperimentalWarning: SQLite is an experimental feature` 可以忽略。要长期运行，用 systemd、launchd 或 NAS 自带的任务管理把这条命令设成开机自启。
+
+## 3. 用 Tailscale Serve 发布 HTTPS 地址
+
+```bash
+tailscale serve --bg 8080
+```
+
+它会打印出类似 `https://<机器名>.<tailnet>.ts.net` 的地址，把这个地址的请求转给本机 8080 端口。证书由 Tailscale 自动申请和续期，你不用管。这个地址只有登录同一个 tailnet 的设备能访问，公网上打不开。
+
+如果命令提示要先开启 HTTPS，按提示的链接去管理后台开启即可。随时可以用 `tailscale serve status` 查看当前配置。
+
+## 4. 手机和电脑装 Tailscale
+
+在每台要同步的手机和电脑上安装 Tailscale，登录**同一个** tailnet，保持连接开启。
+
+可以先在手机浏览器里打开 `https://<机器名>.<tailnet>.ts.net/v1/chain`，看到 `{"error":"invalid_id"}` 就说明链路通了（这是 hub 在说请求缺参数，是正常的）。
+
+## 5. 在 App 里填同步服务器地址
+
+在第一台设备（已经在用的那台）上打开 **设置 › 设备 › 添加设备**，选 **使用自己的同步服务器**，填第 3 步的地址：
+
+```text
+https://<机器名>.<tailnet>.ts.net
+```
+
+只填到域名为止，不要带端口和路径。确认后同步开启，会显示一次 **恢复码**，请存好（见 [多设备 › 恢复码](../multi-device.md#恢复码)）。
+
+## 6. 加第二台设备，确认能同步
+
+1. 第一台设备上会出现二维码（10 分钟内有效）。
+2. 第二台设备（也已连上 Tailscale）扫码加入，两台设备核对同一个 6 位数字后，在第一台上点 **一样，加入**。
+3. 在一台设备上新建一条待办或记一件事，打开另一台设备，稍等片刻应能看到。
+
+更多细节见 [多设备 › 添加第二台设备](../multi-device.md#添加第二台设备)。
+
+## 限制
+
+- **没有官方推送。** 自建 hub 收不到官方推送服务的唤醒，别的设备写入新数据后，这台手机不会在后台被叫醒，要等你打开 App 时才同步。
+- **每个空间 256 MiB。** 所有记录和快照合计不超过 256 MiB（超出后另有 1 MiB 宽限），用部署配置文件改不了。
+- **不按时间清理旧数据。** hub 不会自动删除旧记录；空间占用只会在设备上传快照、压缩旧记录时变小。不要靠删数据库文件来"清空间"，那会让所有设备的同步出错。
+- **设备要连着 Tailscale。** Tailscale 断开时 App 照常离线使用，连上后自动补同步。
+
+## 备份
+
+hub 的全部状态都在数据目录里（`~/nova-hub/data`，里面是两个 SQLite 文件）。备份时先停掉 relay 再复制整个目录，复制完再启动：
+
+```bash
+docker stop nova-relay
+cp -a ~/nova-hub/data ~/nova-hub-backup-$(date +%F)
+docker start nova-relay
+```
+
+用 Node 方式时，停掉 node 进程再复制。bootstrap 令牌和配置文件也一起备份。
+
+即使 hub 数据全丢了，每台设备也都保存着完整的空间数据，可以继续离线使用；但重新连到一个空 hub 需要重新建立同步。
+
+## 排错
+
+连不上时按这个顺序查：
+
+1. **tailnet**：`tailscale status`，确认 hub 机器和当前设备都在线、在同一个 tailnet；手机上确认 Tailscale 的开关是开的。
+2. **serve**：在 hub 机器上 `tailscale serve status`，确认 `https://<机器名>.<tailnet>.ts.net` 指向 `http://127.0.0.1:8080`。
+3. **relay 本身**：在 hub 机器上 `curl http://127.0.0.1:8080/v1/chain`，应返回 `{"error":"invalid_id"}`。没有响应就看 relay 日志（`docker logs nova-relay`）。常见启动错误：
+   - `bootstrap token must contain at least 24 characters`：令牌文件太短或为空。
+   - `tls_required`：Docker 配置里漏了 `externalTls` 或 `publicUrl`，或 `publicUrl` 不是 `https://`。
+   - 数据目录权限错误：Linux 上没做第 2 步的 `chown`。
+4. **地址**：App 里填的必须是 `https://` 开头的 ts.net 地址，不带端口。

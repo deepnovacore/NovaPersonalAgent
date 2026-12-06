@@ -1,5 +1,4 @@
 import 'motion.dart';
-import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -23,24 +22,32 @@ bool novaHomeHeaderCompact(Size size) => size.height < 560;
 /// keys and a small pill with the pet and its name.
 const novaHomeHeaderCollapsedHeight = 56.0;
 
-/// Height of [NovaPageBar] below the status bar.
-const novaPageBarHeight = 52.0;
+/// Height of a root tab's [NovaHomeHeader] (not the chat's) below the status
+/// bar: the pet held still, at a size between the chat's two.
+const novaTabHeaderHeight = 104.0;
 
-/// The Nova chat's header: the drawer on the left, the pet and its name in
-/// the middle, and a call to Nova on the right. Where this Space runs is
-/// said in the drawer, not here.
+/// Hero tag shared by the header's pet and the assistant's own page.
+const assistantAvatarHeroTag = 'assistant-avatar';
+
+/// Extra height a [NovaHomeHeader.bottom] row takes, e.g. a page's sections.
+const novaHomeHeaderBottomHeight = 46.0;
+
+/// The header of every root tab: the assistant in the middle, always, as a
+/// large pet with its name; one key either side at most. The chat passes
+/// [collapsed] so it floats over the messages and folds into a pill once
+/// they scroll; every other tab keeps the pet still.
 ///
-/// With [collapsed] it floats over the chat: no background of its own (the
-/// chat fades its messages out underneath; iOS keeps stale samples behind a
-/// BackdropFilter, so nothing is blurred), and once the chat has scrolled
-/// the pet folds into a small pill beside the keys. Without it, it is an
-/// opaque bar.
+/// [leading] is the settings key on the chat and 我的 tabs and nothing on
+/// the others; [trailing] holds the page's one action. [onCall] adds the
+/// call key on the right instead.
 class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   const NovaHomeHeader({
     super.key,
     required this.avatar,
-    required this.onMenu,
-    required this.onCall,
+    this.onCall,
+    this.leading,
+    this.trailing,
+    this.bottom,
     this.name = 'Nova',
     this.persona,
     this.onAvatar,
@@ -61,19 +68,28 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// Floats over the chat; true while its messages have scrolled up.
   final ValueListenable<bool>? collapsed;
-  final VoidCallback onMenu;
+
+  /// Top left, e.g. [SettingsKey]; null leaves the corner empty.
+  final Widget? leading;
+
+  /// Top right, the page's own action (ignored while [onCall] shows).
+  final Widget? trailing;
+
+  /// A row under the pet, centred, e.g. the Tasks tab's sections.
+  final Widget? bottom;
 
   /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
   final bool compact;
 
-  /// Starts a voice call with Nova, or returns to the one that is running.
-  final VoidCallback onCall;
+  /// Starts a voice call with Nova, or returns to the one that is running;
+  /// null shows no call key.
+  final VoidCallback? onCall;
   final String name;
 
   /// The standalone persona; its name replaces [name].
   final PersonaStore? persona;
 
-  /// Opens 「定制你的伙伴」, the same page as the card in 我的.
+  /// Opens the assistant's own page (memories and diary).
   final VoidCallback? onAvatar;
 
   /// A voice call is running: the pet wears the voice ring and the call key
@@ -92,111 +108,317 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   String _shown(PersonaStore? persona, String name) =>
       assistantNameIn(persona?.persona.name ?? name, language);
 
+  double get _pet => compact ? 54 : (collapsed == null ? 60 : 78);
+
   @override
   Size get preferredSize => Size.fromHeight(
-    compact ? novaHomeHeaderCompactHeight : novaHomeHeaderHeight,
+    (compact
+            ? novaHomeHeaderCompactHeight
+            : collapsed == null
+            ? novaTabHeaderHeight
+            : novaHomeHeaderHeight) +
+        (bottom == null ? 0 : novaHomeHeaderBottomHeight),
   );
 
   @override
   Widget build(BuildContext context) {
     final collapsed = this.collapsed;
-    if (collapsed == null) {
-      return Material(color: Nova.page, child: _bar(context, folded: false));
-    }
-    // No Material here: an ink layer would take the taps meant for the
-    // messages scrolling underneath.
+    // No Material here: an ink layer would take the taps meant for what
+    // scrolls underneath, and the ground runs on unbroken behind the pet.
+    if (collapsed == null) return _bar(context, folded: false);
     return ValueListenableBuilder<bool>(
       valueListenable: collapsed,
       builder: (context, folded, _) => _bar(context, folded: folded),
     );
   }
 
-  Widget _bar(BuildContext context, {required bool folded}) => SafeArea(
-    bottom: false,
-    child: MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.3,
-      child: SizedBox(
-        height: preferredSize.height,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-          child: Stack(
-            children: [
-              Align(
-                alignment: Alignment.topLeft,
-                child: HeaderKey(
-                  key: const ValueKey('home.menu'),
-                  icon: LucideIcons.menu,
-                  tooltip: _t('菜单', 'Menu'),
-                  onPressed: onMenu,
-                ),
-              ),
-              if (callVisible || calling)
-                Align(
-                  alignment: Alignment.topRight,
-                  child: HeaderKey(
-                    key: const ValueKey('home.call'),
-                    icon: calling ? LucideIcons.audioLines : LucideIcons.phone,
-                    tooltip: calling
-                        ? _t('回到通话', 'Back to the call')
-                        : callAvailable
-                        ? _t(
-                            named('给 Nova 打电话', _shown(persona, name)),
-                            'Call ${_shown(persona, name)}',
-                          )
-                        : callUnavailableReason ??
-                              _t('暂时不能通话', 'Calls are unavailable'),
-                    color: Nova.voice,
-                    // The handset faces the other way; audio lines stay.
-                    mirror: !calling,
-                    filled: calling,
-                    onPressed: calling || callAvailable ? onCall : null,
-                  ),
-                ),
-              Align(
-                alignment: Alignment.topCenter,
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([persona ?? avatar, onDevice]),
-                  builder: (context, _) => AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : NovaMotion.quick,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.topCenter,
-                      children: [...previous, ?current],
-                    ),
-                    child: folded
-                        ? _Pill(
-                            key: const ValueKey('home.pill'),
-                            avatar: avatar,
-                            name: _shown(persona, name),
-                            onTap: onAvatar,
-                            calling: calling,
-                            language: language,
-                            onDevice: onDevice?.value == true,
-                          )
-                        : _Presence(
-                            avatar: avatar,
-                            name: _shown(persona, name),
-                            onTap: onAvatar,
-                            calling: calling,
-                            language: language,
-                            size: compact ? 54 : 78,
-                            onDevice: onDevice?.value == true,
+  Widget? _right() {
+    if (onCall != null && (callVisible || calling)) {
+      return HeaderKey(
+        key: const ValueKey('home.call'),
+        icon: calling ? LucideIcons.audioLines : LucideIcons.phone,
+        tooltip: calling
+            ? _t('回到通话', 'Back to the call')
+            : callAvailable
+            ? _t(
+                named('给 Nova 打电话', _shown(persona, name)),
+                'Call ${_shown(persona, name)}',
+              )
+            : callUnavailableReason ?? _t('暂时不能通话', 'Calls are unavailable'),
+        color: Nova.voice,
+        // The handset faces the other way; audio lines stay.
+        mirror: !calling,
+        filled: calling,
+        onPressed: calling || callAvailable ? onCall : null,
+      );
+    }
+    return trailing;
+  }
+
+  Widget _bar(BuildContext context, {required bool folded}) {
+    final right = _right();
+    return SafeArea(
+      bottom: false,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: SizedBox(
+          height: preferredSize.height,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+            child: Column(
+              children: [
+                Expanded(
+                  child: Stack(
+                    children: [
+                      if (leading case final leading?)
+                        Align(alignment: Alignment.topLeft, child: leading),
+                      if (right != null)
+                        Align(
+                          alignment: Alignment.topRight,
+                          // A pill may be shorter than the keys; centre it
+                          // on their line.
+                          child: SizedBox(
+                            height: 44,
+                            child: Center(widthFactor: 1, child: right),
                           ),
+                        ),
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: ListenableBuilder(
+                          listenable: Listenable.merge([
+                            persona ?? avatar,
+                            onDevice,
+                          ]),
+                          builder: (context, _) => AnimatedSwitcher(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : NovaMotion.quick,
+                            switchInCurve: NovaMotion.standard,
+                            switchOutCurve: NovaMotion.standard,
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.topCenter,
+                              children: [...previous, ?current],
+                            ),
+                            child: folded
+                                ? _Pill(
+                                    key: const ValueKey('home.pill'),
+                                    avatar: avatar,
+                                    name: _shown(persona, name),
+                                    onTap: onAvatar,
+                                    calling: calling,
+                                    language: language,
+                                    onDevice: onDevice?.value == true,
+                                  )
+                                : _Presence(
+                                    avatar: avatar,
+                                    name: _shown(persona, name),
+                                    onTap: onAvatar,
+                                    calling: calling,
+                                    language: language,
+                                    size: _pet,
+                                    onDevice: onDevice?.value == true,
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+                if (bottom case final bottom?)
+                  SizedBox(
+                    height: novaHomeHeaderBottomHeight,
+                    child: Center(child: bottom),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
+    );
+  }
+}
+
+/// The settings key, top left on the chat and 我的 tabs.
+class SettingsKey extends StatelessWidget {
+  const SettingsKey({super.key, required this.onPressed, this.language = 'zh'});
+  final VoidCallback? onPressed;
+  final String language;
+
+  @override
+  Widget build(BuildContext context) => HeaderKey(
+    key: const ValueKey('home.settings'),
+    icon: LucideIcons.settings,
+    tooltip: language == 'zh' ? '设置' : 'Settings',
+    onPressed: onPressed,
   );
+}
+
+/// The Tasks tab's way to what its tasks made: two stacked cards with a
+/// small star, drawn rather than borrowed, so it reads as "works".
+class WorksKey extends StatelessWidget {
+  const WorksKey({super.key, required this.onPressed, this.language = 'zh'});
+  final VoidCallback? onPressed;
+  final String language;
+
+  @override
+  Widget build(BuildContext context) => HeaderKey(
+    key: const ValueKey('tasks.works'),
+    glyph: CustomPaint(
+      size: const Size.square(22),
+      painter: _WorksGlyph(onPressed == null ? Nova.tertiary : Nova.text),
+    ),
+    tooltip: language == 'zh' ? '作品' : 'Works',
+    onPressed: onPressed,
+  );
+}
+
+class _WorksGlyph extends CustomPainter {
+  _WorksGlyph(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 24;
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * k
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    // The front card.
+    canvas.drawRRect(
+      RRect.fromLTRBR(3.5 * k, 7 * k, 16 * k, 20.5 * k, Radius.circular(3 * k)),
+      line,
+    );
+    // The one behind it, peeking out at the top right.
+    canvas.drawPath(
+      Path()
+        ..moveTo(8 * k, 4.5 * k)
+        ..lineTo(16.5 * k, 4.5 * k)
+        ..arcToPoint(Offset(19.5 * k, 7.5 * k), radius: Radius.circular(3 * k))
+        ..lineTo(19.5 * k, 16 * k),
+      line,
+    );
+    // A small four-point star on the front card.
+    final c = Offset(9.75 * k, 13.75 * k), r = 3.2 * k, w = 1.1 * k;
+    canvas.drawPath(
+      Path()
+        ..moveTo(c.dx, c.dy - r)
+        ..quadraticBezierTo(c.dx + w * .4, c.dy - w * .4, c.dx + r, c.dy)
+        ..quadraticBezierTo(c.dx + w * .4, c.dy + w * .4, c.dx, c.dy + r)
+        ..quadraticBezierTo(c.dx - w * .4, c.dy + w * .4, c.dx - r, c.dy)
+        ..quadraticBezierTo(c.dx - w * .4, c.dy - w * .4, c.dx, c.dy - r)
+        ..close(),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WorksGlyph old) => old.color != color;
+}
+
+/// The Goals tab's ideas: a small pill with a bulb and how many there are.
+/// It is not there at all while there are none.
+class IdeasPill extends StatelessWidget {
+  const IdeasPill({
+    super.key,
+    required this.count,
+    required this.onPressed,
+    this.language = 'zh',
+  });
+  final int count;
+  final VoidCallback onPressed;
+  final String language;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = language == 'zh' ? '$count 个想法' : '$count ideas';
+    return Semantics(
+      button: true,
+      label: label,
+      // 44 pt to tap around the 36 pt pill.
+      child: NovaHitArea(
+        onTap: onPressed,
+        child: _glass(
+          InkWell(
+            key: const ValueKey('goals.ideas'),
+            onTap: onPressed,
+            splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
+            highlightColor: novaGlassAvailable ? Colors.transparent : null,
+            child: ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 13, 0),
+                child: SizedBox(
+                  height: 36,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.lightbulb, size: 17, color: Nova.amber),
+                      const SizedBox(width: 5),
+                      AnimatedSwitcher(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : NovaMotion.quick,
+                        transitionBuilder: (child, animation) => FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween(
+                              begin: const Offset(0, .4),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        ),
+                        child: Text(
+                          '$count',
+                          key: ValueKey(count),
+                          style: TextStyle(
+                            color: Nova.amber,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A capsule of glass on iOS 26 that swells under the finger; elsewhere the
+  /// opaque pill.
+  static Widget _glass(Widget ink) => novaGlassAvailable
+      ? NovaPressScale(
+          highlight: const StadiumBorder(),
+          child: NovaGlass(
+            fallback: const BoxDecoration(),
+            child: Material(
+              type: MaterialType.transparency,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: ink,
+            ),
+          ),
+        )
+      : Material(
+          color: Nova.cell,
+          shape: StadiumBorder(
+            side: BorderSide(color: Nova.separator, width: .6),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ink,
+        );
 }
 
 String _presenceLabel(String name, String language, bool onDevice) {
   final zh = language == 'zh';
-  final base = zh ? '定制你的伙伴' : 'Make $name yours';
+  final base = zh ? '打开$name的主页' : 'Open $name\'s page';
   if (!onDevice) return base;
   return zh ? '$base，正在用这台手机上的模型' : '$base, using this phone’s own model';
 }
@@ -337,6 +559,8 @@ class _Pill extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // No Hero: the pill and the pet can both be on screen
+                    // while one fades into the other.
                     PetAvatar(
                       key: const ValueKey('home-pet'),
                       store: avatar,
@@ -402,11 +626,14 @@ class _PresenceState extends State<_Presence> {
   double get size => widget.size;
 
   // The default portrait loops by itself; reduced motion holds it still.
-  Widget _pet(BuildContext context) => PetAvatar(
-    key: const ValueKey('home-pet'),
-    store: avatar,
-    size: size,
-    borderRadius: BorderRadius.circular(size),
+  Widget _pet(BuildContext context) => Hero(
+    tag: assistantAvatarHeroTag,
+    child: PetAvatar(
+      key: const ValueKey('home-pet'),
+      store: avatar,
+      size: size,
+      borderRadius: BorderRadius.circular(size),
+    ),
   );
 
   @override
@@ -496,80 +723,22 @@ class _PresenceState extends State<_Presence> {
   );
 }
 
-/// The slim bar of every other root page: only the drawer key, since the
-/// bottom bar already names the page. [trailing] holds a page's own actions
-/// and [center] its sections, so a page needs no second header row.
-class NovaPageBar extends StatelessWidget implements PreferredSizeWidget {
-  const NovaPageBar({
-    super.key,
-    this.onMenu,
-    this.leading,
-    this.center,
-    this.trailing = const [],
-    this.language = 'zh',
-  });
-  final VoidCallback? onMenu;
-
-  /// Centred on the bar, e.g. a page's [NovaSegments].
-  final Widget? center;
-
-  /// Replaces the drawer key, e.g. with a way back.
-  final Widget? leading;
-  final List<Widget> trailing;
-  final String language;
-
-  @override
-  Size get preferredSize => const Size.fromHeight(novaPageBarHeight);
-
-  @override
-  Widget build(BuildContext context) {
-    return _bar(context);
-  }
-
-  // Clear, so the ground runs unbroken from the bar into the page.
-  Widget _bar(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: SafeArea(
-      bottom: false,
-      child: SizedBox(
-        height: novaPageBarHeight,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
-          child: NavigationToolbar(
-            middleSpacing: 8,
-            leading:
-                leading ??
-                (onMenu == null
-                    ? null
-                    : HeaderKey(
-                        key: const ValueKey('home.menu'),
-                        icon: LucideIcons.menu,
-                        tooltip: language == 'zh' ? '菜单' : 'Menu',
-                        onPressed: onMenu,
-                      )),
-            middle: center,
-            trailing: trailing.isEmpty
-                ? null
-                : Row(mainAxisSize: MainAxisSize.min, children: trailing),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 /// A 44 pt round key of the header.
 class HeaderKey extends StatelessWidget {
   const HeaderKey({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.tooltip,
     required this.onPressed,
     this.color,
     this.filled = false,
     this.mirror = false,
-  });
-  final IconData icon;
+  }) : assert((icon == null) != (glyph == null));
+  final IconData? icon;
+
+  /// A drawn glyph in place of [icon], 22 pt.
+  final Widget? glyph;
   final String tooltip;
   final VoidCallback? onPressed;
   final Color? color;
@@ -593,15 +762,17 @@ class HeaderKey extends StatelessWidget {
         child: ExcludeSemantics(
           child: Transform.flip(
             flipX: mirror,
-            child: Icon(
-              icon,
-              size: 21,
-              color: filled
-                  ? Nova.onAccent
-                  : enabled
-                  ? tint
-                  : Nova.tertiary,
-            ),
+            child:
+                glyph ??
+                Icon(
+                  icon,
+                  size: 21,
+                  color: filled
+                      ? Nova.onAccent
+                      : enabled
+                      ? tint
+                      : Nova.tertiary,
+                ),
           ),
         ),
       ),
@@ -640,69 +811,4 @@ class HeaderKey extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A page's sections as one segmented control, the same on every page that
-/// has them (Tasks, Goals). Each segment gets the key `[keyPrefix].[name]`.
-class NovaSegments<T extends Enum> extends StatelessWidget {
-  const NovaSegments({
-    super.key,
-    required this.values,
-    required this.selected,
-    required this.label,
-    required this.onSelect,
-    this.keyPrefix,
-  });
-  final List<T> values;
-  final T selected;
-  final String Function(T value) label;
-  final ValueChanged<T> onSelect;
-  final String? keyPrefix;
-
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 240),
-    child: _track(
-      CupertinoSlidingSegmentedControl<T>(
-        groupValue: selected,
-        // On glass the track is the glass itself.
-        backgroundColor: novaGlassAvailable ? Colors.transparent : Nova.cell,
-        // Dark sheetCell equals cell, which would hide the selection.
-        thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
-        padding: const EdgeInsets.all(3),
-        children: {
-          for (final value in values)
-            value: Padding(
-              key: keyPrefix == null
-                  ? null
-                  : ValueKey('$keyPrefix.${value.name}'),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: Text(
-                label(value),
-                maxLines: 1,
-                overflow: TextOverflow.fade,
-                softWrap: false,
-                style: TextStyle(
-                  color: Nova.text,
-                  fontSize: 13,
-                  fontWeight: value == selected
-                      ? FontWeight.w600
-                      : FontWeight.normal,
-                ),
-              ),
-            ),
-        },
-        onValueChanged: (value) {
-          if (value == null || value == selected) return;
-          FocusManager.instance.primaryFocus?.unfocus();
-          onSelect(value);
-        },
-      ),
-    ),
-  );
-
-  /// iOS 26: the track is Liquid Glass; elsewhere the control draws its own.
-  static Widget _track(Widget control) => novaGlassAvailable
-      ? NovaGlass(fallback: const BoxDecoration(), radius: 9, child: control)
-      : control;
 }

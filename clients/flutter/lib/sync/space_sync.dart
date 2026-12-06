@@ -25,7 +25,9 @@ import 'sync_crypto.dart';
 
 /// The hub a new Space uses unless the user enters another: deployment
 /// configuration, empty in public source.
-const configuredHub = String.fromEnvironment('NOVA_HUB_URL');
+final configuredHub = const String.fromEnvironment(
+  'NOVA_HUB_URL',
+).trim().replaceFirst(RegExp(r'/+$'), '');
 
 /// Where a binding is kept: the device keychain, this device only.
 abstract interface class BindingStore {
@@ -457,6 +459,38 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   /// Removes a device and rekeys (12 §1.1). Removing this device leaves the
   /// Space on this phone local-only.
+  /// Every log the hub keeps for a Space (12 §2.1).
+  static const hubLogs = [
+    'ledger',
+    'conversations',
+    'settings',
+    'work',
+    'credentials',
+  ];
+
+  /// Deletes what the hub keeps of this Space: every log with its snapshots,
+  /// and this device's push registration. Only the sole member may (12 §2.6);
+  /// otherwise this fails with `not_sole`. The member chain stays: it holds
+  /// public keys and wrapped keys, no content.
+  Future<void> eraseHub() async {
+    if (chain.members.length != 1) throw const HubFailure('not_sole', 409);
+    for (final name in hubLogs) {
+      final log = session.log(name);
+      for (var attempt = 0; ; attempt++) {
+        final status = await log.deleteSpace((await log.status()).lastSeq);
+        if (status == 'ok') break;
+        if (status == 'not_sole') throw const HubFailure('not_sole', 409);
+        // A round appended between reading and deleting: read again.
+        if (attempt == 4) throw HubFailure(status, 409);
+      }
+    }
+    try {
+      await session.call('DELETE', '/v1/push');
+    } catch (_) {
+      // Nothing registered, or no push on this hub.
+    }
+  }
+
   Future<void> remove(String member) => _chainWrite(
     () => chain.remove(
       signer: device,
@@ -608,6 +642,21 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// When the hub last saw each member, converted to this phone's clock.
   Map<String, int> _seenLocal = const {};
 
+  /// What kind of device each member told the hub it is (`desktop`,
+  /// `phone`), from the same read as [_seenLocal].
+  Map<String, String?> _seenKinds = const {};
+
+  /// When the hub last heard from each member (any request or an open live
+  /// channel), on this phone's clock, and its kind: the 我的 tab's device
+  /// card. As fresh as the last round; empty before one.
+  Map<String, ({DateTime at, String? kind})> get seenDevices => {
+    for (final e in _seenLocal.entries)
+      e.key: (
+        at: DateTime.fromMillisecondsSinceEpoch(e.value),
+        kind: _seenKinds[e.key],
+      ),
+  };
+
   /// The last decision written for [directory], for the headless engine,
   /// which opens no hub link. Null when the Space has never synced.
   static bool? cachedOwns(Directory directory, BackgroundWork work) {
@@ -663,6 +712,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     _seenLocal = {
       for (final e in seen.entries) e.key: local - (hubNow - e.value.at),
     };
+    _seenKinds = {for (final e in seen.entries) e.key: e.value.kind};
     for (final work in BackgroundWork.values) {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,

@@ -9,6 +9,7 @@ import 'components.dart';
 import 'reason_copy.dart';
 import 'scheduled_tasks_page.dart' show scheduleRuleText;
 import 'theme.dart';
+import 'motion.dart';
 
 // Board B ④ 改后 · 详情: time, what it does each time, permission, which
 // device (only with more than one), and the latest runs.
@@ -184,8 +185,8 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     ScheduleSpaceView space,
   ) async {
     final current = (item['space'] as Map?)?['executor'] as String? ?? 'auto';
-    final picked = await showModalBottomSheet<String>(
-      context: context,
+    final picked = await showNovaSheet<String>(
+      context,
       useSafeArea: true,
       backgroundColor: Nova.sheet,
       builder: (sheet) => Padding(

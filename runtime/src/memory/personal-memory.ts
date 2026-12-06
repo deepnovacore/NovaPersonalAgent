@@ -1,3 +1,4 @@
+import type {DigestValue,WindowQuery,WindowResult} from '../memory-substrate/message-window.js'
 import type {DiaryEntry,DiaryStatus} from '../memory-substrate/diary.js'
 import type {TimelineInput} from '../personal-agent/timeline-brief.js'
 import type {ExplicitMemoryTurn,ExplicitMemoryArguments,ExplicitMemoryLookup,ExplicitMemoryReceipt,ExplicitMemoryPage} from './explicit-memory.js'
@@ -142,6 +143,15 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly resolveLifeCandidate?: (row:EvaluatedCandidate,signal:AbortSignal,guard:()=>void)=>Promise<ResolvedLifeCandidate>
   readonly lifeBackend?: () => LifeBackend
   readonly timelineEvidence?: (retainedIds?:readonly string[])=>Promise<TimelineInput[]>
+  /** Connected messages in a time window that every listed recipient may read, oldest first. */
+  readonly messageWindow?: (query:WindowQuery)=>Promise<WindowResult>
+  /** Cached batch digests still readable by every recipient; stale ones are left out. */
+  readonly messageDigests?: (keys:readonly string[],providers:readonly string[])=>Promise<Record<string,DigestValue>>
+  readonly storeMessageDigest?: (key:string,value:DigestValue)=>Promise<void>
+  /** Records one page of digests under a single id, returned; a page is cited by that id. */
+  readonly storeDigestSet?: (keys:readonly string[])=>Promise<string>
+  /** Whether every listed page still has every digest, each readable by every recipient. */
+  readonly digestSetsValid?: (sets:readonly string[],providers:readonly string[])=>Promise<boolean>
   /** Of the given message evidence ids, those that no longer exist (not merely unauthorized or paused). */
   readonly timelineRetired?: (ids:readonly string[])=>Promise<string[]>
   readonly dailyBriefEvidence?: (input:{localDate:string;timezone:string;signal?:AbortSignal})=>Promise<{evidence_id:string;locator:string;text:string;source_kind:string;observed_at:string;trust:'untrusted_external'}[]>

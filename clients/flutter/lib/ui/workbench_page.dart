@@ -18,6 +18,8 @@ import 'glass.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
 import 'nova_notice.dart';
+import 'goal_card.dart';
+import 'motion.dart';
 
 const activePhases = ['running', 'waiting', 'verifying'];
 
@@ -149,6 +151,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       _scheduled = false;
   PersonalStore get store => widget.store;
   String t(String text) => tr(widget.language, text);
+  String get _colon => widget.language == 'zh' ? '：' : ': ';
   List<Map<String, dynamic>> _rows(Object? value) => (value as List? ?? [])
       .whereType<Map>()
       .map((v) => Map<String, dynamic>.from(v))
@@ -193,13 +196,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       () => store.mutate({'op': 'create', 'kind': kind, 'title': title}),
     );
     if (!mounted || result is! Map || kind != 'todo') return;
+    final held = store, language = widget.language;
+    final root = Overlay.maybeOf(context, rootOverlay: true);
     NovaFloatingNotice.show(
       context,
       title: t('Todo created'),
       tone: NovaNoticeTone.success,
       actionLabel: t('Undo'),
-      onAction: () => _run(
-        () => store.mutate({
+      onAction: () => undoOrSay(
+        root,
+        language,
+        () => held.mutate({
           'op': 'undo_create',
           'id': result['id'],
           'expected_version': 1,
@@ -209,6 +216,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Future<void> _status(Map<String, dynamic> row, String status) async {
+    // The undo notice outlives this page; it keeps the store and the root
+    // overlay, not this State.
+    final store = this.store, language = widget.language;
+    final root = Overlay.maybeOf(context, rootOverlay: true);
     final result = await _run(() => store.updateItem(row, {'status': status}));
     if (!mounted || result is! Map) return;
     NovaFloatingNotice.show(
@@ -216,7 +227,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       title: '${row['title']} · ${t(status)}',
       tone: NovaNoticeTone.info,
       actionLabel: t('Undo'),
-      onAction: () => _run(
+      onAction: () => undoOrSay(
+        root,
+        language,
         () => store.updateItem(
           {...row, 'version': result['version']},
           {'status': row['status']},
@@ -259,6 +272,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   /// Turns [row], an idea, into a to-do or goal. Only a row this action made
   /// can be undone; a repeat returns the earlier row, which stays.
   Future<void> _convert(Map<String, dynamic> row, String target) async {
+    final store = this.store, language = widget.language;
+    final root = Overlay.maybeOf(context, rootOverlay: true);
     final result = await _run(
       () => store.mutate({
         'op': 'convert',
@@ -274,7 +289,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           '${row['title']} · ${t(target == 'todo' ? 'Now a todo' : 'Now a goal')}',
       tone: NovaNoticeTone.success,
       actionLabel: t('Undo'),
-      onAction: () => _run(
+      onAction: () => undoOrSay(
+        root,
+        language,
         () => store.mutate({
           'op': 'undo_create',
           'kind': target,
@@ -285,7 +302,12 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
-  Future<void> _rowActions(Map<String, dynamic> row) async {
+  /// [leaving] runs before an edit is handed to the chat, so a sheet this
+  /// was opened from does not cover it.
+  Future<void> _rowActions(
+    Map<String, dynamic> row, {
+    VoidCallback? leaving,
+  }) async {
     final kind = row['kind'] as String, delegate = widget.onDelegate;
     final action = await showNovaActions(
       context,
@@ -315,6 +337,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
     if (!mounted || action == null) return;
     if (action == 'edit') {
+      leaving?.call();
       delegate?.call(
         DraftExamples.edit(kind, '${row['title']}', widget.language),
       );
@@ -359,7 +382,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             for (final target in ['todos', 'goals'])
               for (final r in _rows(life[target]))
                 if (r['idea_id'] == row['id'])
-                  '${t(target == 'todos' ? 'Now a todo' : 'Now a goal')}：${r['title']}',
+                  '${t(target == 'todos' ? 'Now a todo' : 'Now a goal')}$_colon${r['title']}',
           ]
         : const <String>[];
     final goalTitle = kind == 'todo' && !nested
@@ -435,6 +458,296 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
+  /// The next open step of [goal]: soonest due first, then oldest.
+  Map<String, dynamic>? _nextStep(
+    Map<String, dynamic> goal,
+    List<Map<String, dynamic>> todos,
+  ) {
+    final open =
+        todos
+            .where(
+              (t) =>
+                  t['goal_id'] == goal['id'] &&
+                  !['done', 'cancelled'].contains(t['status']),
+            )
+            .toList()
+          ..sort((a, b) {
+            final ad = a['due'] as String?, bd = b['due'] as String?;
+            if (ad != bd) {
+              if (ad == null) return 1;
+              if (bd == null) return -1;
+              return ad.compareTo(bd);
+            }
+            return '${a['created_at'] ?? ''}'.compareTo(
+              '${b['created_at'] ?? ''}',
+            );
+          });
+    return open.firstOrNull;
+  }
+
+  /// One goal as a [GoalCard]: the line says the next step (and when), or
+  /// why there is none; the circle ticks that step off.
+  Widget _goalCard(
+    Map<String, dynamic> goal,
+    List<Map<String, dynamic>> todos,
+  ) {
+    final item = {...goal, 'kind': 'goal'};
+    final status = goal['status'] as String? ?? 'active';
+    final next = status == 'active' ? _nextStep(goal, todos) : null;
+    final due = next == null ? null : dueLabel(next['due'], widget.language);
+    final progress = goal['progress'] as Map?;
+    final total = progress?['total'] as num? ?? 0;
+    final line = switch (status) {
+      'paused' => t('Paused. Tap to pick it up again'),
+      'completed' => t('Completed'),
+      _ when next != null => [
+        '${t('Next')}$_colon${next['title']}',
+        ?due?.text,
+      ].join(' · '),
+      _ when total > 0 && progress?['done'] == total => t(
+        'Every step is done. Tap to finish it',
+      ),
+      _ =>
+        _firstLine(goal['success_criteria']).isNotEmpty
+            ? _firstLine(goal['success_criteria'])
+            : t('No next step yet. Tap to plan one'),
+    };
+    final title = '${goal['title']}';
+    return Dismissible(
+      key: ValueKey('life:${goal['id']}'),
+      confirmDismiss: (_) async {
+        if (store.available) await _status(item, 'archived');
+        return false;
+      },
+      background: _swipe(
+        Alignment.centerLeft,
+        Nova.secondary,
+        LucideIcons.archive,
+      ),
+      secondaryBackground: _swipe(
+        Alignment.centerRight,
+        Nova.secondary,
+        LucideIcons.archive,
+      ),
+      child: GoalCard(
+        key: ValueKey('goal.${goal['id']}'),
+        emoji: goalEmoji(title),
+        title: title,
+        line: line,
+        quiet: status != 'active',
+        onTap: () => unawaited(_goalDetail('${goal['id']}')),
+        checkLabel: next == null ? null : '${t('Done')}$_colon${next['title']}',
+        checkBusy: next != null && _stepsInFlight.contains(next['id']),
+        onCheck: next != null && store.available
+            ? () => unawaited(_checkStep(next))
+            : null,
+      ),
+    );
+  }
+
+  /// Steps whose tick is on its way; a second tap meanwhile is ignored, so
+  /// two requests never race at one version.
+  final _stepsInFlight = <String>{};
+
+  Future<void> _checkStep(Map<String, dynamic> step) async {
+    final id = '${step['id']}';
+    if (!_stepsInFlight.add(id)) return;
+    setState(() {});
+    try {
+      await _status({...step, 'kind': 'todo'}, 'done');
+    } finally {
+      _stepsInFlight.remove(id);
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// One goal in full: what counts as done, how far along it is, and every
+  /// step under it, each one tickable; the goal's own actions sit below.
+  Future<void> _goalDetail(String id) => showNovaSheet<void>(
+    context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (sheet) => ListenableBuilder(
+      listenable: store,
+      builder: (sheet, _) {
+        final life = store.snapshot?.object('life') ?? {};
+        final goal = _rows(
+          life['goals'],
+        ).where((g) => g['id'] == id).firstOrNull;
+        if (goal == null) return const SizedBox(height: 120);
+        final title = '${goal['title']}';
+        final steps = _rows(life['todos'])
+            .where((t) => t['goal_id'] == id && t['status'] != 'cancelled')
+            .toList();
+        final open = <Map<String, dynamic>>[];
+        for (
+          var next = _nextStep(goal, steps);
+          next != null;
+          next = _nextStep(goal, steps)
+        ) {
+          open.add(next);
+          steps.remove(next);
+        }
+        final ordered = [...open, ...steps];
+        final progress = goal['progress'] as Map?;
+        final done =
+            progress?['done'] as num? ??
+            ordered.where((t) => t['status'] == 'done').length;
+        final total = progress?['total'] as num? ?? ordered.length;
+        final criteria = '${goal['success_criteria'] ?? ''}'.trim();
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * .8,
+          ),
+          child: Column(
+            key: ValueKey('goal.detail.$id'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 4),
+                child: Text(
+                  '${goalEmoji(title)} $title',
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (criteria.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
+                  child: Text(
+                    criteria,
+                    style: TextStyle(color: Nova.secondary, fontSize: 15),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 6, 22, 12),
+                child: Text(
+                  t(
+                    '{0}/{1} steps',
+                  ).replaceFirst('{0}', '$done').replaceFirst('{1}', '$total'),
+                  style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                ),
+              ),
+              if (ordered.isNotEmpty)
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: NovaSection(
+                      surface: Nova.sheetCell,
+                      children: [
+                        for (final todo in ordered)
+                          _item({...todo, 'kind': 'todo'}, nested: false),
+                      ],
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  4,
+                  12,
+                  8 + MediaQuery.paddingOf(sheet).bottom,
+                ),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    key: const ValueKey('goal.detail.more'),
+                    onPressed: store.available
+                        ? () => unawaited(
+                            _rowActions({
+                              ...goal,
+                              'kind': 'goal',
+                            }, leaving: Navigator.of(sheet).pop),
+                          )
+                        : null,
+                    icon: const Icon(LucideIcons.ellipsis, size: 18),
+                    label: Text(t('More')),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+
+  /// The Goals tab: active goals, then paused ones; completed ones fold away.
+  List<Widget> _goals(
+    List<Map<String, dynamic>> rows,
+    List<Map<String, dynamic>> todos,
+  ) {
+    int rank(Map<String, dynamic> g) => switch (g['status']) {
+      'active' => 0,
+      'paused' => 1,
+      _ => 2,
+    };
+    final shown = rows.where((g) => g['status'] != 'completed').toList()
+      ..sort((a, b) => rank(a).compareTo(rank(b)));
+    final completed = rows.where((g) => g['status'] == 'completed').toList();
+    return [
+      const SizedBox(height: 4),
+      for (final goal in shown) _goalCard(goal, todos),
+      if (completed.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+          child: GestureDetector(
+            key: const ValueKey('goals.completed'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _completedOpen = !_completedOpen),
+            child: SizedBox(
+              height: 44,
+              child: Row(
+                children: [
+                  Text(
+                    '${t('Completed')} (${completed.length})',
+                    style: TextStyle(
+                      color: Nova.secondary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: _completedOpen ? .5 : 0,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : NovaMotion.quick,
+                    curve: NovaMotion.standard,
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 16,
+                      color: Nova.secondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // Under Reduce Motion the list just appears: no AnimatedSize.
+        if (MediaQuery.disableAnimationsOf(context)) ...[
+          if (_completedOpen)
+            for (final goal in completed) _goalCard(goal, todos),
+        ] else
+          AnimatedSize(
+            duration: NovaMotion.base,
+            curve: NovaMotion.standard,
+            alignment: Alignment.topCenter,
+            child: Column(
+              children: [
+                if (_completedOpen)
+                  for (final goal in completed) _goalCard(goal, todos),
+              ],
+            ),
+          ),
+      ],
+    ];
+  }
+
   Widget _swipe(Alignment alignment, Color color, IconData icon) => ColoredBox(
     color: color,
     child: Align(
@@ -507,13 +820,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ];
   }
 
-  /// Where a first goal might come from, each with its icon.
+  /// Where a first goal might come from, each with a line on what it might
+  /// be; their emoji are [goalAreaEmoji].
   static const _goalAreas = [
-    ('Health', LucideIcons.heart),
-    ('Relationships', LucideIcons.users),
-    ('Money', LucideIcons.circleDollarSign),
-    ('Work and study', LucideIcons.briefcase),
-    ('Hobbies', LucideIcons.palette),
+    ('Health', 'Sleep, exercise, a weight to reach'),
+    ('Relationships', 'Family, friends, the people who matter'),
+    ('Money', 'Saving, investing, a budget that holds'),
+    ('Work and study', 'A skill, an exam, the next step at work'),
+    ('Hobbies', 'Something you have wanted to try'),
   ];
 
   /// Mirrors the desktop workbench suggestion cards for one life tab.
@@ -558,29 +872,24 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           glyph: widget.emptyGlyph,
           icon: LucideIcons.flag,
         ),
-        NovaSection(
+        Column(
           key: const ValueKey('goals.starters'),
           children: [
-            for (final (area, icon) in _goalAreas)
-              NovaTile(
+            for (final (area, line) in _goalAreas)
+              GoalCard(
                 key: ValueKey('goals.starter.$area'),
-                leading: Icon(icon, size: 22, color: Nova.secondary),
+                emoji: goalAreaEmoji[area]!,
                 title: t(area),
-                trailing: Icon(
-                  LucideIcons.plus,
-                  size: 18,
-                  color: Nova.tertiary,
-                ),
+                line: t(line),
+                trailing: const GoalCardPlus(),
                 onTap: () => discuss(t('I want to set a goal for $area: ')),
               ),
-            NovaTile(
+            GoalCard(
               key: const ValueKey('goals.starter.own'),
-              leading: Icon(
-                LucideIcons.pencil,
-                size: 22,
-                color: Nova.secondary,
-              ),
+              emoji: '✏️',
               title: t('Write one myself'),
+              line: t('Say it in a sentence; I\'ll break it into steps'),
+              trailing: const GoalCardPlus(),
               onTap: create,
             ),
           ],
@@ -675,6 +984,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Widget _suggestion(String tab, Map<String, dynamic> card) {
+    if (tab == 'goals') return _goalSuggestion(card);
     final id = card['id'] as String?;
     final body = tab == 'todos'
         ? (card['why'] as String?) ?? (card['body'] as String?)
@@ -709,7 +1019,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           if (next != null && next.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              '${t(tab == 'goals' ? 'Start with' : 'Next')}：$next',
+              '${t(tab == 'goals' ? 'Start with' : 'Next')}$_colon$next',
               style: const TextStyle(fontSize: 14, height: 1.45),
             ),
           ],
@@ -758,6 +1068,65 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// A direction Nova suggests, drawn like the goals it would become: the
+  /// plus sets it; the rest is one tap away.
+  Widget _goalSuggestion(Map<String, dynamic> card) {
+    final id = card['id'] as String?;
+    final title = '${card['title'] ?? ''}';
+    final next = card['next'] as String?;
+    final body = card['body'] as String?;
+    final ready = store.connected && id != null;
+    Future<void> adopt() =>
+        _run(() => store.command('context.adopt', {'id': id}));
+    return GoalCard(
+      key: ValueKey('goals.suggestion.$id'),
+      emoji: goalEmoji(title),
+      title: title,
+      line: next != null && next.isNotEmpty
+          ? '${t('Start with')}$_colon$next'
+          : body,
+      trailing: Semantics(
+        button: true,
+        label: t('Set as goal'),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: ready ? adopt : null,
+          child: const GoalCardPlus(),
+        ),
+      ),
+      onTap: !ready
+          ? null
+          : () async {
+              final action = await showNovaActions(
+                context,
+                language: widget.language,
+                title: title,
+                actions: [
+                  (value: 'adopt', label: t('Set as goal'), destructive: false),
+                  if (widget.onDelegate != null)
+                    (
+                      value: 'talk',
+                      label: t('Talk about this'),
+                      destructive: false,
+                    ),
+                  (value: 'hide', label: t('Hide'), destructive: true),
+                ],
+              );
+              if (!mounted) return;
+              switch (action) {
+                case 'adopt':
+                  await adopt();
+                case 'talk':
+                  widget.onDelegate?.call('$title：${body ?? ''}');
+                case 'hide':
+                  await _run(
+                    () => store.command('context.dismiss', {'id': id}),
+                  );
+              }
+            },
     );
   }
 
@@ -1468,7 +1837,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       _checkPresented();
       return Scaffold(
         backgroundColor: Colors.transparent,
-        floatingActionButton: widget.page >= 2 && widget.page <= 4
+        floatingActionButton: widget.page >= 2 && widget.page <= 3
             ? Padding(
                 // Clear of a bar the page extends beneath; Scaffold already
                 // keeps the button above the system inset.
@@ -1631,20 +2000,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     ),
                 ],
                 if (widget.page == 4) ...[
-                  if (rows.isNotEmpty)
-                    NovaSection(
-                      children: [
-                        for (final row in rows) ...[
-                          _item({...row, 'kind': 'goal'}),
-                          for (final todo in todos.where(
-                            (t) =>
-                                t['goal_id'] == row['id'] &&
-                                t['status'] != 'cancelled',
-                          ))
-                            _item({...todo, 'kind': 'todo'}, nested: true),
-                        ],
-                      ],
-                    ),
+                  ..._goals(rows, todos),
                   ..._suggestions('goals', rows.isNotEmpty),
                 ],
               ],

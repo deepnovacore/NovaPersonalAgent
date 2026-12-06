@@ -135,8 +135,8 @@ Future<bool> openAppearanceSetting(
       );
       return true;
     case 'appearance_accent':
-      final tint = await showModalBottomSheet<NovaTint>(
-        context: context,
+      final tint = await showNovaSheet<NovaTint>(
+        context,
         useSafeArea: true,
         isScrollControlled: true,
         builder: (_) => AccentPicker(
@@ -207,8 +207,8 @@ Future<String?> _pick(
   String selected, {
   Map<String, String> subtitles = const {},
   String? footer,
-}) => showModalBottomSheet<String>(
-  context: context,
+}) => showNovaSheet<String>(
+  context,
   useSafeArea: true,
   isScrollControlled: true,
   builder: (context) => SingleChildScrollView(

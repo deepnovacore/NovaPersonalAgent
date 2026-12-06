@@ -21,7 +21,7 @@ void main() {
       });
       final client = IosModelClient();
       final config = ModelConfiguration(
-        endpoint: 'https://api.deepnovacore.com/novacore/beta/v1',
+        endpoint: 'https://api.deepnovacore.com/nearside/beta/v1',
         model: 'deepseek-flash',
         key: 'temporary-token',
       );

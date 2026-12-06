@@ -16,6 +16,7 @@ import 'components.dart';
 import 'join_settings.dart';
 import 'sync_pages.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// S2 board A ③ on the new device: scan another device's QR (or paste the
 /// link), compare six digits, wait for approval. The binding is persisted in
@@ -29,8 +30,8 @@ Future<SpaceSync?> openJoinSpace(
   required Directory directory,
   bool hasContent = false,
 }) => Navigator.of(context).push<SpaceSync>(
-  MaterialPageRoute(
-    builder: (_) => _JoinSpacePage(
+  novaRoute(
+    (_) => _JoinSpacePage(
       language: language,
       localSpace: localSpace,
       directory: directory,
@@ -199,8 +200,8 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
   }
 
   Future<bool> _confirmMerge() async =>
-      await showModalBottomSheet<bool>(
-        context: context,
+      await showNovaSheet<bool>(
+        context,
         builder: (sheet) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),

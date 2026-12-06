@@ -1,9 +1,9 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
 import '../space/notice_prefs.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 // 设置 › 通知 (board B ⑤, docs/design/unified-space-p3-board-b.svg): whether a
 // notice shows its content (T3), and quiet hours. Notices are decrypted on
@@ -90,8 +90,8 @@ class NotificationSettingsPage extends StatelessWidget {
     ),
   );
 
-  Future<void> _editQuietHours(BuildContext context) => showModalBottomSheet(
-    context: context,
+  Future<void> _editQuietHours(BuildContext context) => showNovaSheet(
+    context,
     useSafeArea: true,
     backgroundColor: Nova.sheet,
     builder: (_) => _QuietHoursSheet(store: store, language: language),

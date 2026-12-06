@@ -10,7 +10,7 @@
 
 ## 准备同步服务器
 
-公开版本不内置同步服务器。请按 [hub 部署说明](../../relay/README.md)自己部署一个，并在部署配置里加上 `"openSpaceCreation": true`，让手机可以直接新建空间。设备连接的地址必须是 HTTPS（本机调试可用 loopback HTTP）。
+公开版本不内置同步服务器。请按 [hub 部署说明](../../relay/README.md)自己部署一个，并在部署配置里加上 `"openSpaceCreation": true`，让手机可以直接新建空间。设备连接的地址必须是 HTTPS（本机调试可用 loopback HTTP）。想在自己的 NAS、旧电脑或 VPS 上用 Tailscale 搭一个，按 [自建同步服务器指南](deployment/self-hosted-hub.md) 一步步来。
 
 ## 添加第二台设备
 

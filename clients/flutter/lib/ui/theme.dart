@@ -553,6 +553,18 @@ ThemeData _build(bool dark) {
     dividerColor: Nova.separator,
     textTheme: base.apply(bodyColor: Nova.text, displayColor: Nova.text),
     iconTheme: IconThemeData(color: Nova.secondary),
+    // One page transition everywhere: Cupertino's slide with an edge swipe
+    // back that follows the finger, on Android as on iOS.
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
+      },
+    ),
     cupertinoOverrideTheme: CupertinoThemeData(
       brightness: brightness,
       primaryColor: Nova.accent,

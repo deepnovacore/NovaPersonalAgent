@@ -1,39 +1,43 @@
 import 'package:flutter/cupertino.dart';
-import 'home_header.dart' show NovaSegments;
+import 'assistant_home_page.dart' show NovaPillSegments;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart';
-import 'artifacts_page.dart';
 import 'components.dart';
 import 'local_schedules_page.dart';
 import '../permissions/system_permissions.dart' show PermissionCoordinator;
 import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import 'theme.dart';
 
-/// The Tasks tab's sections; the phone-only ones are schedules and artifacts.
-enum HomeSegment { all, schedules, artifacts }
+/// The Tasks tab's sections; schedules are phone-only. What tasks made has
+/// its own page, opened from the header's works key.
+enum HomeSegment { all, schedules }
 
-/// The Tasks tab's sections for the page bar's centre; keys `tasks.<name>`.
+/// The Tasks tab's sections, centred under the pet in the header; keys
+/// `tasks.<name>`. The same sliding control as the assistant's own page.
 Widget homeSegments({
   required HomeSegment segment,
   required ValueChanged<HomeSegment> onSegment,
   String language = 'zh',
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
-  return NovaSegments<HomeSegment>(
+  return SizedBox(
     key: const ValueKey('tasks.segments'),
-    keyPrefix: 'tasks',
-    values: HomeSegment.values,
-    selected: segment,
-    onSelect: onSegment,
-    label: (value) => switch (value) {
-      HomeSegment.all => t('全部', 'All'),
-      HomeSegment.schedules => t('定时', 'Scheduled'),
-      HomeSegment.artifacts => t('作品', 'Artifacts'),
-    },
+    width: 200,
+    child: NovaPillSegments(
+      index: segment.index,
+      keyPrefix: 'tasks',
+      glass: true,
+      names: [for (final value in HomeSegment.values) value.name],
+      labels: [t('全部', 'All'), t('定时', 'Scheduled')],
+      onChanged: (i) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        onSegment(HomeSegment.values[i]);
+      },
+    ),
   );
 }
 
@@ -57,7 +61,6 @@ class ConversationHome extends StatefulWidget {
     this.workspace,
     this.onCreateArtifact,
     this.segment,
-    this.artifactSearch,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
@@ -80,16 +83,14 @@ class ConversationHome extends StatefulWidget {
   /// The phone agent's files; null until its tools have opened.
   final AgentWorkspace? workspace;
 
-  /// Starts a task with a draft the user still has to send: a piece of work
-  /// from Artifacts, or a schedule said in words from Schedules.
+  /// Starts a task with a draft the user still has to send: a schedule said
+  /// in words from Schedules.
   final ValueChanged<String>? onCreateArtifact;
 
   /// The section, when the shell shows [homeSegments] on its page bar;
   /// otherwise the page shows its own control.
   final HomeSegment? segment;
 
-  /// Whether the artifact search field is open; its key sits on the bar.
-  final ValueNotifier<bool>? artifactSearch;
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
 }
@@ -202,7 +203,6 @@ class _ConversationHomeState extends State<ConversationHome> {
                   for (final (value, label) in [
                     (HomeSegment.all, t('全部', 'All')),
                     (HomeSegment.schedules, t('定时', 'Scheduled')),
-                    (HomeSegment.artifacts, t('作品', 'Artifacts')),
                   ])
                     value: Text(
                       label,
@@ -217,7 +217,6 @@ class _ConversationHomeState extends State<ConversationHome> {
             child: switch (_segment) {
               HomeSegment.all => _tasksBody(rows, visible),
               HomeSegment.schedules => _schedulesBody(),
-              HomeSegment.artifacts => _artifactsBody(),
             },
           ),
         ],
@@ -244,24 +243,6 @@ class _ConversationHomeState extends State<ConversationHome> {
         spaceChanges: widget.scheduleSpaceChanges,
         permissions: widget.permissions,
       ),
-    );
-  }
-
-  Widget _artifactsBody() {
-    final workspace = widget.workspace;
-    if (workspace == null) {
-      return _notReady(
-        LucideIcons.layoutGrid,
-        t('作品尚未就绪', 'Artifacts are not ready yet'),
-      );
-    }
-    return ArtifactsPage(
-      workspace: workspace,
-      host: widget.host,
-      language: widget.language,
-      onOpenTask: widget.onOpen,
-      onCreate: widget.onCreateArtifact,
-      search: widget.artifactSearch,
     );
   }
 

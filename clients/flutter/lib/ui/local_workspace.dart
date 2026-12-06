@@ -1,9 +1,9 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/life_host.dart';
 import 'components.dart';
 import 'local_tasks.dart';
+import 'motion.dart';
 
 /// Independent Space actions; Client connection controls belong to Space setup.
 class LifeControls extends StatelessWidget {
@@ -30,9 +30,8 @@ class LifeControls extends StatelessWidget {
               ? null
               : () => Navigator.push<void>(
                   context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        LocalTasksPage(life: host.repo, language: language),
+                  novaRoute(
+                    (_) => LocalTasksPage(life: host.repo, language: language),
                   ),
                 ),
         ),

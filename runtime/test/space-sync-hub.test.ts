@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {cachedOwns, OFFLINE_GRACE, OWNER_FILE} from '../src/ledger-v2/background-owner.js'
-import {HubClient, HubFailure, HubSession} from '../src/ledger-v2/hub-client.js'
+import {HubClient, HubFailure, HubSession, underBase} from '../src/ledger-v2/hub-client.js'
 import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type SpaceSyncContext} from '../src/ledger-v2/space-sync.js'
 import {KeyPairs, type Jwk} from '../src/ledger-v2/sync-crypto.js'
@@ -116,6 +116,23 @@ test('a hub session keeps its token past the stated expiry and logs in again onl
   refuse = true
   assert.deepEqual(await session.call('GET', '/x'), {ok: 't7'})
   assert.equal(calls.filter(p => p === '/v1/auth/session').length, 2)
+})
+
+test('a hub address with a path prefix keeps it on every route', async () => {
+  for (const base of ['https://hub.test/space/hub', 'https://hub.test/space/hub/', 'https://hub.test/space/hub//']) {
+    assert.equal(underBase(base, '/v1/chain?space=s&after=0').href, 'https://hub.test/space/hub/v1/chain?space=s&after=0')
+    assert.equal(underBase(new URL(base), 'v1/live').href, 'https://hub.test/space/hub/v1/live')
+  }
+  assert.equal(underBase('https://hub.test', '/v1/live').href, 'https://hub.test/v1/live')
+  const urls: string[] = []
+  const client = new HubClient('https://hub.test/space/hub', async url => {
+    urls.push(String(url))
+    return Response.json({records: [], length: 0})
+  })
+  await client.request('GET', '/v1/chain?space=s&after=0')
+  assert.deepEqual(urls, ['https://hub.test/space/hub/v1/chain?space=s&after=0'])
+  // The address the device stores and shares in invitations stays as entered.
+  assert.equal(client.base.href, 'https://hub.test/space/hub')
 })
 
 const hubAvailable = Boolean(process.env.NOVA_TEST_HUB ?? process.env.NOVA_TEST_RELAY_SERVER)

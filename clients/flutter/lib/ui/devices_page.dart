@@ -11,7 +11,10 @@ import '../sync/space_sync.dart';
 import 'components.dart';
 import 'join_space_page.dart';
 import 'local_tasks.dart';
+import 'motion.dart';
+import 'my_overview.dart' show MyDeviceStatus;
 import 'sync_pages.dart';
+import 'sync_server_page.dart';
 import 'theme.dart';
 
 /// S2 board B ①: every device in the Space; adding and removing happen here.
@@ -44,6 +47,7 @@ class _DevicesPageState extends State<DevicesPage> {
     host.addListener(_changed);
     host.markRemovedSeen(devices: true);
     unawaited(host.openLedger().then((_) => _changed()).catchError((_) {}));
+    if (!host.syncPrefsRead) unawaited(host.readSyncPrefs());
     unawaited(host.sync?.refreshChain().catchError((_) {}));
   }
 
@@ -57,20 +61,29 @@ class _DevicesPageState extends State<DevicesPage> {
     if (mounted) setState(() {});
   }
 
-  /// The first device added turns sync on: the recovery code shows once.
+  /// The first device added turns sync on, quietly: the QR comes up once
+  /// the Space exists, and the recovery code waits on a card until saved
+  /// (board official-hub-1205 A②④).
   Future<void> _add() async {
     var link = host.sync;
+    // Removed by another device: the notice above offers the way back.
+    if (link?.removed == true) return;
     if (link == null) {
-      final hub = configuredHub.isNotEmpty ? configuredHub : await _askHub();
-      if (hub == null || hub.isEmpty || !mounted) return;
+      setState(() => busy = true);
+      await host.readSyncPrefs();
+      if (!mounted) return;
+      setState(() => busy = false);
+      // A build with no server of its own: pick one first, then go on.
+      if (host.chosenHub.isEmpty) {
+        await _server();
+        if (host.chosenHub.isEmpty || !mounted) return;
+      }
       setState(() {
         busy = true;
         error = null;
       });
       try {
-        final code = await host.createSyncedSpace(hub);
-        if (!mounted) return;
-        await showRecoveryCode(context, code: code, language: widget.language);
+        await host.createSyncedSpace(host.chosenHub);
       } catch (failure) {
         if (mounted) {
           setState(
@@ -95,12 +108,18 @@ class _DevicesPageState extends State<DevicesPage> {
     _changed();
   }
 
-  Future<String?> _askHub() => editTextSheet(
-    context,
-    language: widget.language,
-    title: t('同步服务器地址', 'Sync server address'),
-    hint: 'https://',
+  Future<void> _server() => Navigator.of(context).push<void>(
+    novaRoute((_) => SyncServerPage(host: host, language: widget.language)),
   );
+
+  Future<void> _recovery(String code) async {
+    final saved = await showRecoveryCode(
+      context,
+      code: code,
+      language: widget.language,
+    );
+    if (saved) await host.recoverySaved();
+  }
 
   /// This device joins a Space that already exists elsewhere; what it has is
   /// merged in.
@@ -269,6 +288,7 @@ class _DevicesPageState extends State<DevicesPage> {
     final link = host.sync?.removed == true ? null : host.sync;
     final notice = host.removedNotice;
     final problem = link == null ? null : _problem(link);
+    final recovery = host.pendingRecovery;
     final others = link == null
         ? const <String>[]
         : [
@@ -281,6 +301,11 @@ class _DevicesPageState extends State<DevicesPage> {
         child: ListView(
           children: [
             if (notice != null) _removedCard(notice),
+            if (link != null && recovery != null)
+              RecoveryCard(
+                language: widget.language,
+                onOpen: () => unawaited(_recovery(recovery)),
+              ),
             NovaSection(
               children: [
                 NovaTile(
@@ -382,20 +407,79 @@ class _DevicesPageState extends State<DevicesPage> {
                 ),
               ],
             ),
-            if (link != null)
-              NovaSection(
-                header: t('高级', 'ADVANCED'),
-                children: [
-                  NovaTile(
-                    leading: const NovaIconTile(LucideIcons.server),
-                    title: t('同步服务器', 'Sync server'),
-                    subtitle: Text(link.hubUrl),
-                  ),
-                ],
-              ),
+            NovaSection(
+              header: t('高级', 'ADVANCED'),
+              children: [
+                NovaTile(
+                  key: const ValueKey('devices.server'),
+                  leading: const NovaIconTile(LucideIcons.server),
+                  title: t('同步服务器', 'Sync server'),
+                  titleDetail: switch (link?.hubUrl ?? host.chosenHub) {
+                    '' => null,
+                    final url => hubName(url, widget.language),
+                  },
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: () => unawaited(_server().then((_) => _changed())),
+                ),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
+}
+
+/// The 我的 tab's device card for [link]: the most recently seen desktop of
+/// the Space, online when the hub heard from it within [onlineWithin]. This
+/// phone never shows. Null while it is not yet known which devices are
+/// computers (before the first round): the card waits rather than show a
+/// phone as an offline computer.
+MyDeviceStatus? myDeviceStatus(
+  SpaceSync? link, {
+  required String language,
+  DateTime? now,
+  Duration onlineWithin = const Duration(minutes: 5),
+}) {
+  if (link == null || link.removed) return const MyDeviceStatus.none();
+  return myDeviceStatusOf(
+    others: [
+      for (final d in link.chain.members.keys)
+        if (d != link.device) d,
+    ],
+    seen: link.seenDevices,
+    label: (d) => deviceLabel(link, d, language),
+    now: now,
+    onlineWithin: onlineWithin,
+  );
+}
+
+/// [myDeviceStatus] over plain data: [others] are the Space's other
+/// members, [seen] when the hub last heard from each and what kind it is
+/// (empty before the first round). Only a member whose kind is `desktop`
+/// counts as a computer.
+MyDeviceStatus? myDeviceStatusOf({
+  required List<String> others,
+  required Map<String, ({DateTime at, String? kind})> seen,
+  required String Function(String device) label,
+  DateTime? now,
+  Duration onlineWithin = const Duration(minutes: 5),
+}) {
+  if (others.isEmpty) return const MyDeviceStatus.none();
+  // Kinds come with the first round; until then nobody is known to be a
+  // computer, nor known not to be.
+  if (seen.isEmpty) return null;
+  String? newest;
+  for (final d in others) {
+    final s = seen[d];
+    if (s == null || s.kind != 'desktop') continue;
+    if (newest == null || s.at.isAfter(seen[newest]!.at)) newest = d;
+  }
+  if (newest == null) return const MyDeviceStatus.none();
+  final at = seen[newest]!.at;
+  return MyDeviceStatus(
+    name: label(newest),
+    online: (now ?? DateTime.now()).difference(at) <= onlineWithin,
+    lastSeen: at,
+  );
 }

@@ -14,7 +14,7 @@ enum HomeTab { timeline, tasks, chat, goals, me }
 
 extension HomeTabLabel on HomeTab {
   String label(String language) => switch (this) {
-    HomeTab.timeline => language == 'zh' ? '时间线' : 'Timeline',
+    HomeTab.timeline => language == 'zh' ? '朝暮' : 'Days',
     HomeTab.tasks => language == 'zh' ? '任务' : 'Tasks',
     HomeTab.chat => assistantNameIn(activeAssistantName, language),
     HomeTab.goals => language == 'zh' ? '目标' : 'Goals',

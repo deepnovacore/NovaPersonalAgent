@@ -42,8 +42,13 @@ class NovaGlass extends StatelessWidget {
     this.tint,
     this.keys = 0,
     this.selected = 0,
+    this.enabled = true,
   });
   final Widget child;
+
+  /// False keeps [fallback] even on iOS 26, for a widget that is glass only
+  /// where it floats.
+  final bool enabled;
   final Decoration fallback;
   final double? radius;
   final Color? tint;
@@ -51,7 +56,7 @@ class NovaGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!novaGlassAvailable) {
+    if (!enabled || !novaGlassAvailable) {
       return DecoratedBox(decoration: fallback, child: child);
     }
     final OutlinedBorder shape = radius == null
@@ -121,10 +126,15 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     'selected': widget.selected,
     'dark': widget.dark,
     'accent': widget.accent.toARGB32(),
-    'spring': [_spring.response, _spring.bounce],
+    'spring': _spring,
   };
 
-  static final _spring = springForUIKit(NovaMotion.glass);
+  /// One list for every call, so [mapEquals] sees an unchanged spring as
+  /// equal (it compares nested lists by identity).
+  static final List<double> _spring = () {
+    final spring = springForUIKit(NovaMotion.glass);
+    return List<double>.unmodifiable([spring.response, spring.bounce]);
+  }();
 
   @override
   void didUpdateWidget(NovaGlassSurface old) {

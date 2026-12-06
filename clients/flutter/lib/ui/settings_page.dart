@@ -15,9 +15,17 @@ class SettingsSection {
     this.details = const {},
     this.attention = const {},
     this.disabled = const {},
+    this.destructive = const {},
     this.hue,
+    this.footer,
   });
   final String? title;
+
+  /// See [SettingsGroup.destructive].
+  final Set<String> destructive;
+
+  /// A line under the group, e.g. what a destructive row leaves alone.
+  final String? footer;
 
   /// The group's [NovaHue] for its row icons.
   final Color? hue;
@@ -123,6 +131,8 @@ class _SettingsPageState extends State<SettingsPage> {
               details: section.details,
               attention: section.attention,
               disabled: section.disabled,
+              destructive: section.destructive,
+              footer: section.footer,
               hue: section.hue,
               raised: true,
               onSelected: (id) => _open(id),

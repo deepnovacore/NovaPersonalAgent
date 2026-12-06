@@ -12,6 +12,10 @@ development and device builds install beside the TestFlight app instead of repla
 All app, extension, App Group and keychain identifiers derive from `NOVA_BUNDLE_ID_BASE`.
 TestFlight builds come only from `tool/ios/archive_testflight.sh`, which switches back to
 `com.nova.novaMobile` / NovaCore; see the script header for its environment.
+Release builds point at the deployment's Space hub and push gateway through
+`--dart-define=NOVA_HUB_URL=…` and `NOVA_PUSH_GATEWAY_URL=…`; `tool/release_endpoints.sh`
+reads them from the environment (CI secrets) or an env file outside the repository and
+prints the flags, e.g. `flutter build apk --release $(tool/release_endpoints.sh --require)`.
 
 Run `flutter pub get`, `flutter test`, and `flutter analyze` from this directory. `flutter test` skips
 the `live` and `golden` suites (see `dart_test.yaml`); opt in with `flutter test --run-skipped --tags live <file>`.

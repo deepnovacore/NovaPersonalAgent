@@ -6,7 +6,7 @@ import 'experience_test.dart' show fixture;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
-import 'package:nova_mobile/ui/profile/profile_page.dart';
+import 'package:nova_mobile/ui/profile/knowledge_card.dart';
 import 'package:nova_mobile/ui/profile/profile_view.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
 import 'package:nova_mobile/ui/timeline_page.dart';
@@ -95,11 +95,12 @@ void main() {
           home: Scaffold(
             body: MyOverview(
               language: 'en',
-              profile: ProfileSummary(
-                view: ProfileView.space(const {
+              knowledge: KnowledgeCard.fromView(
+                ProfileView.space(const {
                   'about': 'Sample profile',
                   'source': 'empty',
                 }),
+                language: 'en',
               ),
               onOpen: (_) {},
             ),
@@ -108,7 +109,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expectReadable(tester, 'Sample profile');
-      expectReadable(tester, 'About you');
+      expectReadable(tester, 'What I know about you');
       expect(tester.takeException(), isNull);
     });
     testWidgets('Timeline cards and nested step contrast in $brightness', (

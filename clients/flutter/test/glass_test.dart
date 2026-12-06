@@ -4,12 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_mobile/ui/assistant_home_page.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/ui/motion.dart';
-import 'package:nova_mobile/ui/nova_drawer.dart';
-import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
 enum _Section { one, two }
@@ -69,11 +68,15 @@ void main() {
                 filled: true,
                 onPressed: () {},
               ),
-              NovaSegments<_Section>(
-                values: _Section.values,
-                selected: section,
-                label: (value) => value.name,
-                onSelect: (value) => setState(() => section = value),
+              SizedBox(
+                width: 200,
+                child: NovaPillSegments(
+                  index: section.index,
+                  labels: [for (final value in _Section.values) value.name],
+                  glass: true,
+                  onChanged: (i) =>
+                      setState(() => section = _Section.values[i]),
+                ),
               ),
             ],
           ),
@@ -81,8 +84,8 @@ void main() {
       ),
     );
     expect(find.byType(NovaGlassSurface), findsNWidgets(3));
-    // A capsule for the keys, the call key tinted, a 9 pt track.
-    expect(created.map((p) => p['radius']), [-1.0, -1.0, 9.0]);
+    // A capsule for the keys, the call key tinted, a 10 pt track.
+    expect(created.map((p) => p['radius']), [-1.0, -1.0, 10.0]);
     expect(created[0]['tint'], isNull);
     expect(created[1]['tint'], Nova.voice.toARGB32());
 
@@ -91,6 +94,46 @@ void main() {
     await tester.tap(find.text('two'));
     await tester.pumpAndSettle();
     expect(section, _Section.two);
+  });
+
+  testWidgets('segments in content keep their opaque track', (tester) async {
+    debugNovaGlass = true;
+    await tester.pumpWidget(
+      page(
+        SizedBox(
+          width: 200,
+          child: NovaPillSegments(
+            index: 0,
+            labels: const ['a', 'b'],
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(NovaGlassSurface), findsNothing);
+  });
+
+  testWidgets('works key and ideas pill float on glass and still answer', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    var works = 0, ideas = 0;
+    await tester.pumpWidget(
+      page(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            WorksKey(onPressed: () => works++),
+            IdeasPill(count: 2, onPressed: () => ideas++),
+          ],
+        ),
+      ),
+    );
+    expect(find.byType(NovaGlassSurface), findsNWidgets(2));
+    expect(created.map((p) => p['radius']), [-1.0, -1.0]);
+    await tester.tap(find.byKey(const ValueKey('tasks.works')));
+    await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+    expect((works, ideas), (1, 1));
   });
 
   testWidgets('elsewhere the header key keeps its opaque circle', (
@@ -104,50 +147,6 @@ void main() {
     );
     expect(find.byType(NovaGlassSurface), findsNothing);
     expect(created, isEmpty);
-  });
-
-  testWidgets('the drawer floats on glass and its rows still answer', (
-    tester,
-  ) async {
-    debugNovaGlass = true;
-    tester.view.physicalSize = const Size(393, 852);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final avatar = PetAvatarStore();
-    addTearDown(avatar.dispose);
-    final scaffold = GlobalKey<ScaffoldState>();
-    var opened = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: Scaffold(
-          key: scaffold,
-          drawer: NovaDrawer(
-            avatar: avatar,
-            title: 'NovaCore',
-            items: [
-              NovaDrawerItem(
-                id: 'new_task',
-                icon: LucideIcons.squarePen,
-                label: '新任务',
-                onTap: () => opened++,
-              ),
-            ],
-            onSettings: () {},
-          ),
-          body: const SizedBox.expand(),
-        ),
-      ),
-    );
-    scaffold.currentState!.openDrawer();
-    await tester.pumpAndSettle();
-    expect(find.byType(NovaGlassSurface), findsOneWidget);
-    expect(created.single['radius'], 32.0);
-    // Inset from the screen's edge, like the system's floating sidebars.
-    expect(tester.getTopLeft(find.byType(NovaGlassSurface)).dx, greaterThan(0));
-    await tester.tap(find.text('新任务'));
-    await tester.pumpAndSettle();
-    expect(opened, 1);
   });
 
   testWidgets(

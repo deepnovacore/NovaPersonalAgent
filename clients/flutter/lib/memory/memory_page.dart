@@ -10,6 +10,7 @@ import '../agent_core/agent_workspace.dart' show AgentWorkspace;
 import '../ui/components.dart';
 import '../ui/nova_notice.dart';
 import '../ui/profile/pending_forget.dart';
+import '../ui/profile/recency_group.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
 
@@ -73,10 +74,6 @@ class _MemoryPageState extends State<MemoryPage> {
   @override
   void initState() {
     super.initState();
-    _pending.onError = (_) => _notice(
-      t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?'),
-      tone: NovaNoticeTone.error,
-    );
     _pending.addListener(_changed);
   }
 
@@ -94,35 +91,18 @@ class _MemoryPageState extends State<MemoryPage> {
     super.dispose();
   }
 
-  List<LocalMemoryEntry> get _entries => [
-    for (final entry in widget.store.active.reversed)
-      if (!_pending.hidden.contains(entry.id)) entry,
-  ];
+  List<LocalMemoryEntry> get _entries =>
+      visibleMemories(widget.store, _pending);
 
-  void _notice(
-    String text, {
-    NovaNoticeTone tone = NovaNoticeTone.info,
-    String? actionLabel,
-    VoidCallback? onAction,
-  }) {
+  void _notice(String text) {
     if (!mounted) return;
     NovaFloatingNotice.show(
       context,
       title: text,
-      tone: tone,
-      actionLabel: actionLabel,
-      onAction: onAction,
+      tone: NovaNoticeTone.error,
       duration: _pending.window,
     );
   }
-
-  String _failure(Object error) => switch (error) {
-    LocalMemoryFailure(code: 'memory_full') => t(
-      '记忆已经满了，先忘掉几条再加。',
-      'Memory is full. Forget a few first.',
-    ),
-    _ => t('没能保存，再试一次？', 'Couldn’t save that. Try again?'),
-  };
 
   Future<void> _add() async {
     final text = await editTextSheet(
@@ -139,41 +119,9 @@ class _MemoryPageState extends State<MemoryPage> {
       await _pending.flush();
       await widget.store.addManual(text);
     } catch (error) {
-      _notice(_failure(error), tone: NovaNoticeTone.error);
+      _notice(memoryFailureText(error, widget.language));
     }
     _changed();
-  }
-
-  Future<void> _edit(LocalMemoryEntry entry) async {
-    final text = await editTextSheet(
-      context,
-      language: widget.language,
-      title: t('编辑记忆', 'Edit memory'),
-      value: entry.text,
-      lines: 3,
-    );
-    if (!mounted || text == null) return;
-    // Clearing the words is forgetting it, with the same undo.
-    if (text.trim().isEmpty) return _forget(entry);
-    try {
-      await _pending.flush();
-      await widget.store.update(entry.id, text);
-    } catch (error) {
-      _notice(_failure(error), tone: NovaNoticeTone.error);
-    }
-    _changed();
-  }
-
-  void _forget(LocalMemoryEntry entry) {
-    _pending.forget(entry.id, () => widget.store.forget(entry.id));
-    final short = entry.text.runes.length > 18
-        ? '${String.fromCharCodes(entry.text.runes.take(18))}…'
-        : entry.text;
-    _notice(
-      t('已忘掉「$short」', 'Forgot “$short”'),
-      actionLabel: t('撤销', 'Undo'),
-      onAction: () => _pending.undo(entry.id),
-    );
   }
 
   Future<void> _export() async {
@@ -191,10 +139,7 @@ class _MemoryPageState extends State<MemoryPage> {
         ),
       });
     } catch (_) {
-      _notice(
-        t('没能导出，再试一次？', 'Couldn’t export. Try again?'),
-        tone: NovaNoticeTone.error,
-      );
+      _notice(t('没能导出，再试一次？', 'Couldn’t export. Try again?'));
     }
   }
 
@@ -227,44 +172,212 @@ class _MemoryPageState extends State<MemoryPage> {
           ),
         ],
       ),
-      body: !available
-          ? EmptyNote(
-              t('记忆暂时打不开。', 'Memory can’t be opened right now.'),
-              icon: LucideIcons.brain,
-            )
-          : entries.isEmpty
-          ? EmptyNote(
-              t(
-                '还没记住什么。聊天时说「记住……」，或者点右上角的 + 自己加一条。',
-                'Nothing yet. Say “remember…” in a chat, or tap + to add one.',
-              ),
-              icon: LucideIcons.brain,
-            )
-          : ListView(
-              padding: EdgeInsets.only(
-                top: 4,
-                bottom: 24 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                  child: Text(
-                    t(
-                      '${widget.assistantName} 记得的 ${entries.length} 件事，聊天时会参考。',
-                      '${entries.length == 1 ? '1 thing' : '${entries.length} things'} ${widget.assistantName} remembers and uses in chats.',
-                    ),
-                    style: TextStyle(color: Nova.secondary, fontSize: 14),
-                  ),
-                ),
-                NovaSection(
-                  footer: t(
-                    '点一条可以改，左滑忘掉。',
-                    'Tap to edit. Swipe left to forget.',
-                  ),
-                  children: [for (final entry in entries) _row(entry)],
-                ),
-              ],
+      body: MemoryList(
+        store: widget.store,
+        pending: _pending,
+        language: widget.language,
+        assistantName: widget.assistantName,
+        onChanged: _changed,
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          child: Text(
+            t(
+              '${widget.assistantName} 记得的 ${entries.length} 件事，聊天时会参考。',
+              '${entries.length == 1 ? '1 thing' : '${entries.length} things'} ${widget.assistantName} remembers and uses in chats.',
             ),
+            style: TextStyle(color: Nova.secondary, fontSize: 14),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What [store] remembers, newest first, less what waits out its undo
+/// window in [pending].
+List<LocalMemoryEntry> visibleMemories(
+  LocalMemoryStore store,
+  PendingForget pending,
+) => [
+  for (final entry in store.active.reversed)
+    if (!pending.hidden.contains(entry.id)) entry,
+];
+
+/// Why a memory could not be written, in a few words.
+String memoryFailureText(Object error, String language) {
+  final zh = language == 'zh';
+  return switch (error) {
+    LocalMemoryFailure(code: 'memory_full') =>
+      zh ? '记忆已经满了，先忘掉几条再加。' : 'Memory is full. Forget a few first.',
+    _ => zh ? '没能保存，再试一次？' : 'Couldn’t save that. Try again?',
+  };
+}
+
+/// The memories themselves, without a page around them: grouped into
+/// 今天 / 近 7 天 / 更早 cards, tap one to reword it, swipe it away to
+/// forget it with undo. Shared by [MemoryPage] and the assistant's own page.
+///
+/// [pending] belongs to whoever shows the list, which writes and disposes it.
+class MemoryList extends StatefulWidget {
+  const MemoryList({
+    super.key,
+    required this.store,
+    required this.pending,
+    required this.language,
+    this.assistantName = 'Nova',
+    this.header,
+    this.emptyText,
+    this.onChanged,
+    this.padding,
+  });
+  final LocalMemoryStore store;
+  final PendingForget pending;
+  final String language, assistantName;
+
+  /// Above the first group, while there is something to show.
+  final Widget? header;
+
+  /// What an empty list says; by default how to add one with +.
+  final String? emptyText;
+
+  /// After an edit, so whoever counts the memories counts again.
+  final VoidCallback? onChanged;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  State<MemoryList> createState() => _MemoryListState();
+}
+
+class _MemoryListState extends State<MemoryList> {
+  PendingForget get _pending => widget.pending;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _attach(widget.pending);
+  }
+
+  @override
+  void didUpdateWidget(MemoryList old) {
+    super.didUpdateWidget(old);
+    if (old.pending != widget.pending) {
+      old.pending.removeListener(_changed);
+      _attach(widget.pending);
+    }
+  }
+
+  void _attach(PendingForget pending) {
+    pending.onError = (_) => _notice(
+      t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?'),
+      tone: NovaNoticeTone.error,
+    );
+    pending.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _pending.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _notice(
+    String text, {
+    NovaNoticeTone tone = NovaNoticeTone.info,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    if (!mounted) return;
+    NovaFloatingNotice.show(
+      context,
+      title: text,
+      tone: tone,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: _pending.window,
+    );
+  }
+
+  Future<void> _edit(LocalMemoryEntry entry) async {
+    final text = await editTextSheet(
+      context,
+      language: widget.language,
+      title: t('编辑记忆', 'Edit memory'),
+      value: entry.text,
+      lines: 3,
+    );
+    if (!mounted || text == null) return;
+    // Clearing the words is forgetting it, with the same undo.
+    if (text.trim().isEmpty) return _forget(entry);
+    try {
+      await _pending.flush();
+      await widget.store.update(entry.id, text);
+    } catch (error) {
+      _notice(
+        memoryFailureText(error, widget.language),
+        tone: NovaNoticeTone.error,
+      );
+    }
+    _changed();
+    widget.onChanged?.call();
+  }
+
+  void _forget(LocalMemoryEntry entry) {
+    _pending.forget(entry.id, () => widget.store.forget(entry.id));
+    final short = entry.text.runes.length > 18
+        ? '${String.fromCharCodes(entry.text.runes.take(18))}…'
+        : entry.text;
+    _notice(
+      t('已忘掉「$short」', 'Forgot “$short”'),
+      actionLabel: t('撤销', 'Undo'),
+      onAction: () => _pending.undo(entry.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.store.available) {
+      return EmptyNote(
+        t('记忆暂时打不开。', 'Memory can’t be opened right now.'),
+        icon: LucideIcons.brain,
+      );
+    }
+    final entries = visibleMemories(widget.store, _pending);
+    if (entries.isEmpty) {
+      return EmptyNote(
+        widget.emptyText ??
+            t(
+              '还没记住什么。聊天时说「记住……」，或者点右上角的 + 自己加一条。',
+              'Nothing yet. Say “remember…” in a chat, or tap + to add one.',
+            ),
+        icon: LucideIcons.brain,
+      );
+    }
+    final groups = groupByRecency(entries, (e) => e.createdAt);
+    return ListView(
+      padding:
+          widget.padding ??
+          EdgeInsets.only(
+            top: 4,
+            bottom: 24 + MediaQuery.paddingOf(context).bottom,
+          ),
+      children: [
+        ?widget.header,
+        for (final (index, (group, rows)) in groups.indexed)
+          NovaSection(
+            key: ValueKey('memory.group.${group.name}'),
+            header: recencyGroupLabel(group, widget.language),
+            footer: index == groups.length - 1
+                ? t('点一条可以改，左滑忘掉。', 'Tap to edit. Swipe left to forget.')
+                : null,
+            children: [for (final entry in rows) _row(entry)],
+          ),
+      ],
     );
   }
 

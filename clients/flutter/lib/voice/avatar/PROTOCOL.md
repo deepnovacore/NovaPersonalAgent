@@ -6,13 +6,13 @@ provider.
 
 ## Session
 
-1. `GET  /novacore/beta/avatar/characters` (experience token, scope `avatar`)
+1. `GET  /nearside/beta/avatar/characters` (experience token, scope `avatar`)
    returns `{"characters":[{"id","display_name":{"zh","en"},"portrait_url"}]}`.
-2. `POST /novacore/beta/avatar/lease?character=<id>` returns
+2. `POST /nearside/beta/avatar/lease?character=<id>` returns
    `{"id":"<32 hex>","expires_at":<ms>}`; errors carry `{"error":{"code"}}`
    (`avatar_busy`, `avatar_capacity`, `avatar_quota_exceeded`, ...).
-3. WebSocket `/novacore/beta/avatar/<lease>/stream`, `Authorization: Bearer`.
-4. `POST /novacore/beta/avatar/<lease>/release` when the call ends (204).
+3. WebSocket `/nearside/beta/avatar/<lease>/stream`, `Authorization: Bearer`.
+4. `POST /nearside/beta/avatar/<lease>/release` when the call ends (204).
 
 ## Framing
 

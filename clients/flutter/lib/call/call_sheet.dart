@@ -9,6 +9,7 @@ import 'call_controller.dart';
 import 'call_platform.dart';
 import 'call_session.dart';
 import 'call_task.dart';
+import '../ui/motion.dart';
 
 /// The call surface: confirm the number and purpose, listen in, read the result.
 /// It follows [calls] and closes itself once the controller is idle.
@@ -16,8 +17,8 @@ Future<void> showCallSheet(
   BuildContext context,
   CallController calls, {
   required String language,
-}) => showModalBottomSheet<void>(
-  context: context,
+}) => showNovaSheet<void>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   // The number must be confirmed or declined, never dropped by a stray swipe

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../sync/endpoint.dart';
 import '../sync/push_notice.dart' show newNoticeKey;
 import '../sync/space_sync.dart' show BindingStore;
 
@@ -264,7 +265,7 @@ class SpacePush {
         try {
           await request(
             'PUT',
-            base.resolve('/v1/registrations/${saved['handle']}'),
+            underBase(base, 'v1/registrations/${saved['handle']}'),
             token: saved['credential'] as String,
             body: body,
           );
@@ -277,7 +278,7 @@ class SpacePush {
       if (saved == null) {
         final created = await request(
           'POST',
-          base.resolve('/v1/registrations'),
+          underBase(base, 'v1/registrations'),
           body: body,
         );
         saved = {
@@ -346,9 +347,10 @@ class SpacePush {
           .catchError((Object _) {});
       await (request ?? gatewayRequest)(
         'DELETE',
-        Uri.parse(
-          saved['gateway'] as String,
-        ).resolve('/v1/registrations/${saved['handle']}'),
+        underBase(
+          Uri.parse(saved['gateway'] as String),
+          'v1/registrations/${saved['handle']}',
+        ),
         token: saved['credential'] as String,
       ).timeout(const Duration(seconds: 10));
     } catch (_) {

@@ -25,6 +25,20 @@ final class ExperienceFailure implements Exception {
   String toString() => 'ExperienceFailure($code)';
 }
 
+/// How joining the waitlist ended. [joined] and [alreadyJoined] are both a
+/// success: the address is on the list either way.
+enum WaitlistResult {
+  joined,
+  alreadyJoined,
+  invalidEmail,
+  rateLimited,
+  unavailable,
+}
+
+/// A plain shape check before anything is sent: something@something.tld.
+final _email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+bool isWaitlistEmail(String email) => _email.hasMatch(email.trim());
+
 final class ExperienceSession {
   ExperienceSession({FlutterSecureStorage? storage, ExperienceRequest? request})
     : _storage = storage ?? _defaultStorage,
@@ -41,6 +55,9 @@ final class ExperienceSession {
   static final _tester = RegExp(r'^[A-Za-z0-9_-]{8,64}$');
   static const profileRequestTimeout = Duration(seconds: 245);
   static final origin = Uri.parse('https://api.deepnovacore.com');
+
+  /// Where the experience-code page signs up for the waitlist, on [origin].
+  static const waitlistPath = '/nearside/beta/waitlist';
 
   final FlutterSecureStorage _storage;
   final ExperienceRequest? _request;
@@ -101,7 +118,7 @@ final class ExperienceSession {
     try {
       return Wire.json(
         await _send(
-          origin.replace(path: '/novacore/beta/$path', queryParameters: query),
+          origin.replace(path: '/nearside/beta/$path', queryParameters: query),
           body,
           bearer,
         ),
@@ -150,6 +167,42 @@ final class ExperienceSession {
     _tokens.clear();
     _redeemed.add(null);
     return testerId;
+  }
+
+  /// Puts [email] on the waitlist for experience codes. Anonymous: no
+  /// installation secret and no bearer. An address that fails the shape
+  /// check is never sent.
+  Future<WaitlistResult> joinWaitlist(String email, {String? locale}) async {
+    final address = email.trim();
+    if (!isWaitlistEmail(address)) return WaitlistResult.invalidEmail;
+    String? platform;
+    try {
+      platform = Platform.operatingSystem;
+    } catch (_) {}
+    try {
+      final data = Wire.json(
+        await _send(origin.replace(path: waitlistPath), {
+          'email': address,
+          'locale': ?locale,
+          'platform': ?platform,
+          'source': 'experience_code',
+        }, null),
+        limit: 2048,
+      );
+      return switch (data['status']) {
+        'joined' => WaitlistResult.joined,
+        'already_joined' => WaitlistResult.alreadyJoined,
+        _ => WaitlistResult.unavailable,
+      };
+    } on ExperienceFailure catch (failure) {
+      return switch (failure.code) {
+        'invalid_request' || 'invalid_email' => WaitlistResult.invalidEmail,
+        'rate_limited' => WaitlistResult.rateLimited,
+        _ => WaitlistResult.unavailable,
+      };
+    } catch (_) {
+      return WaitlistResult.unavailable;
+    }
   }
 
   static bool _isLive(Map<String, dynamic> data) =>
@@ -241,7 +294,7 @@ final class ExperienceSession {
     const limit = 1024 * 1024;
     return Wire.json(
       await _send(
-        origin.replace(path: '/novacore/beta/persona-profile'),
+        origin.replace(path: '/nearside/beta/persona-profile'),
         {'persona_id': personaId, 'source_version': version},
         grant,
         timeout: profileRequestTimeout,
@@ -254,7 +307,7 @@ final class ExperienceSession {
   Future<ModelConfiguration> model() async {
     try {
       return ModelConfiguration(
-        endpoint: origin.replace(path: '/novacore/beta/v1').toString(),
+        endpoint: origin.replace(path: '/nearside/beta/v1').toString(),
         model: 'deepseek-flash',
         key: await token(await enrolledTester(), 'text'),
       );

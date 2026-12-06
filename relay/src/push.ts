@@ -49,7 +49,10 @@ export class PushWake {
   constructor(path: string, private readonly isMember: (space: string, device: string) => boolean, options: PushWakeOptions) {
     let gateway: URL;
     try {gateway = new URL(options.gatewayUrl);} catch {throw new RelayError('invalid_push_gateway');}
-    if (!(gateway.protocol === 'https:' || (gateway.protocol === 'http:' && loopback(gateway.hostname)))) throw new RelayError('invalid_push_gateway');
+    if (!(gateway.protocol === 'https:' || (gateway.protocol === 'http:' && loopback(gateway.hostname))) ||
+      gateway.username || gateway.password || gateway.search || gateway.hash) throw new RelayError('invalid_push_gateway');
+    // A path prefix (a gateway behind a shared reverse proxy) counts as a directory.
+    gateway.pathname = `${gateway.pathname.replace(/\/+$/u, '')}/`;
     this.gateway = gateway;
     this.intervalMs = options.intervalMs ?? 30_000;
     if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1) throw new RelayError('invalid_options');
@@ -125,7 +128,7 @@ export class PushWake {
     if (!this.isMember(p.space, body.device)) {this.forget(p.space, body.device, handle);return 'no_target';}
     let response: Response;
     try {
-      response = await this.request(new URL('/v1/wake', this.gateway), {
+      response = await this.request(new URL('v1/wake', this.gateway), {
         method: 'POST',
         headers: {'content-type': 'application/json', authorization: `Bearer ${String(row.credential)}`},
         body: JSON.stringify({handle, ciphertext: body.ciphertext, ...(body.tag !== undefined ? {tag: body.tag} : {})}),
@@ -198,7 +201,7 @@ export class PushWake {
     if (!this.isMember(space, device)) {this.forget(space, device, handle);return true;}
     let response: Response;
     try {
-      response = await this.request(new URL('/v1/wake', this.gateway), {
+      response = await this.request(new URL('v1/wake', this.gateway), {
       method: 'POST',
       headers: {'content-type': 'application/json', authorization: `Bearer ${String(row.credential)}`},
       body: JSON.stringify({handle}),

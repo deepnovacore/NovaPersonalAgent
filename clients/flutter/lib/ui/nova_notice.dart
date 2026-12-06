@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'strings.dart';
 import 'theme.dart';
 
 enum NovaNoticeTone { success, error, warning, info }
@@ -339,4 +340,27 @@ class _NoticeCardState extends State<_NoticeCard>
       ),
     );
   }
+}
+
+/// Runs an undo from a notice that may outlive its page. When the item
+/// changed elsewhere in the meantime, says so on [overlay] (the root overlay,
+/// captured when the action started) instead of failing silently.
+void undoOrSay(
+  OverlayState? overlay,
+  String language,
+  Future<Object?> Function() undo,
+) {
+  unawaited(
+    undo().then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (overlay == null || !overlay.mounted) return;
+        NovaFloatingNotice.showIn(
+          overlay,
+          title: tr(language, "It changed elsewhere; couldn't undo"),
+          tone: NovaNoticeTone.error,
+        );
+      },
+    ),
+  );
 }
