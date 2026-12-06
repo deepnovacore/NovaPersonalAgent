@@ -53,7 +53,7 @@ npa
 
 - **iOS · NovaCore** — [TestFlight](https://testflight.apple.com/join/eQrtvXYJ)
 - **Android · NovaCore** — [APK (arm64)](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.0.2/nova-personal-agent-1.0.2-android-arm64.apk)
-- **Headless Host** — [nova-personal-agent-server](https://www.npmjs.com/package/nova-personal-agent-server) for Ubuntu servers
+- **Headless Host** — [nova-personal-agent-server](https://www.npmjs.com/package/nova-personal-agent-server) for Ubuntu x64 and macOS (Apple silicon)
 
 ## Upgrade
 

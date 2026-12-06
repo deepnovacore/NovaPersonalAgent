@@ -36,12 +36,13 @@ try {
   try { assert.match(await relay.listen(), /^http:/u) } finally { await relay.close() }
   const {loadProjectNativeHostFromResources} = await import(pathToFileURL(join(packageRoot, 'runtime/dist/src/projects/project-native-resource.js')))
   const {loadCodexSandboxProbeFromResources} = await import(pathToFileURL(join(packageRoot, 'runtime/dist/src/executors/codex/production-host.js')))
-  const nativeOptions = {resourcesPath: join(packageRoot, 'resources'), platform: process.platform, arch: process.arch, electronAbi: process.versions.modules}
+  const target = {'linux-x64': 'linux-x64-gnu', 'darwin-arm64': 'darwin-arm64'}[`${process.platform}-${process.arch}`]
+  const nativeOptions = {resourcesPath: join(packageRoot, 'resources', target), platform: process.platform, arch: process.arch, electronAbi: process.versions.modules}
   assert.ok(loadCodexSandboxProbeFromResources(nativeOptions), 'installed sandbox probe missing')
   const nativeHost = loadProjectNativeHostFromResources(nativeOptions)
   assert.ok(nativeHost, 'installed Node-API project host missing')
   for (const name of ['MANIFEST.json', 'speech-16k-s16le.pcm', 'silence-16k-s16le.pcm']) {
-    assert.ok((await stat(join(packageRoot, 'resources/endpointing/volcengine-v1', name))).size > 0)
+    assert.ok((await stat(join(nativeOptions.resourcesPath, 'endpointing/volcengine-v1', name))).size > 0)
   }
   process.env.CODEX_RESOURCES_PATH = nativeOptions.resourcesPath
   const capability = await import(pathToFileURL(join(packageRoot, 'runtime/dist/src/realtime/volcengine/endpointing-capability.js')))
