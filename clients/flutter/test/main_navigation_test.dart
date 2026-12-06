@@ -5,7 +5,7 @@ import 'local_life_test.dart' show MemoryLifePersistence;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/ui/home_header.dart';
-import 'package:nova_mobile/ui/home_tab_bar.dart';
+import 'package:nova_mobile/ui/settings_page.dart';
 import 'phone_voice_app_test.dart' show openChat;
 import 'support/mobile_navigation.dart';
 
@@ -32,7 +32,7 @@ void main() {
         tester,
         lifeHost: LifeHost(repository: repo),
       );
-      await tab(tester, 'Timeline');
+      await tab(tester, 'Days');
       await tester.tap(find.byTooltip('Work on this'));
       await tester.pumpAndSettle();
       final task = tester
@@ -45,7 +45,7 @@ void main() {
         contains('Keep evidence'),
       );
       await tester.enterText(find.byType(TextField), 'My edited task draft');
-      await tab(tester, 'Timeline');
+      await tab(tester, 'Days');
       await tester.tap(find.text('Prepare review'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Work on this'));
@@ -58,7 +58,7 @@ void main() {
       );
       expect(find.text('My edited task draft'), findsOneWidget);
       expect(fixture.host.store.conversations, hasLength(2));
-      await tab(tester, 'Timeline');
+      await tab(tester, 'Days');
       await tester.tap(find.text('Prepare review'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Discuss in chat'));
@@ -81,67 +81,65 @@ void main() {
   );
 
   testWidgets(
-    'tab roots rely on the bottom bar instead of a duplicate page title',
+    'every tab root carries the assistant; each keeps only its own keys',
     (tester) async {
-      await openChat(tester);
+      final repo = LocalLife(MemoryLifePersistence());
+      await repo.open();
+      await openChat(tester, lifeHost: LifeHost(repository: repo));
+      Finder key(String id) => find.byKey(ValueKey(id));
+      void header({
+        required bool settings,
+        bool works = false,
+        bool call = false,
+      }) {
+        expect(find.byType(AppBar), findsNothing);
+        expect(find.byType(NovaHomeHeader), findsOneWidget);
+        expect(key('home.avatar'), findsOneWidget);
+        expect(key('home.settings'), settings ? findsOneWidget : findsNothing);
+        expect(key('home.call'), call ? findsOneWidget : findsNothing);
+        expect(key('tasks.works'), works ? findsOneWidget : findsNothing);
+        expect(key('tasks.all'), works ? findsOneWidget : findsNothing);
+        expect(key('tasks.schedules'), works ? findsOneWidget : findsNothing);
+      }
+
+      header(settings: true, call: true);
       await tab(tester, 'Tasks');
-      expect(find.text('Tasks'), findsOneWidget);
+      header(settings: false, works: true);
       expect(find.text('All'), findsOneWidget);
       expect(find.text('Scheduled'), findsOneWidget);
-      // The slim bar carries only the drawer key; the bottom bar names the page.
-      expect(find.byType(AppBar), findsNothing);
-      expect(find.byType(NovaPageBar), findsOneWidget);
-      expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
-      await tab(tester, 'Timeline');
-      expect(find.text('Timeline'), findsOneWidget);
-      expect(find.byType(NovaPageBar), findsOneWidget);
+      await tab(tester, 'Days');
+      header(settings: false);
+      await tab(tester, 'Goals');
+      header(settings: false);
+      // No sections any more: the Goals tab is its goals.
+      expect(find.text('To-dos'), findsNothing);
       await tab(tester, 'Me');
-      expect(find.text('Me'), findsOneWidget);
-      expect(find.byType(NovaPageBar), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsNothing);
+      header(settings: true);
       await tab(tester, 'Nova');
-      expect(find.byType(NovaHomeHeader), findsOneWidget);
+      header(settings: true, call: true);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets('back closes the drawer and keeps the page', (tester) async {
+  testWidgets('Settings › Connectors opens the connectors page', (
+    tester,
+  ) async {
     await openChat(tester);
-    await tab(tester, 'Timeline');
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tab(tester, 'Me');
+    await openSettings(tester);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('nova.drawer')), findsOneWidget);
-    await tester.binding.handlePopRoute();
+    await scrollSettingsTo(tester, 'Connectors');
+    await tester.tap(find.text('Connectors'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('nova.drawer')), findsNothing);
-    expect(
-      tester.widget<BottomAppBarTabs>(find.byType(BottomAppBarTabs)).tab,
-      HomeTab.timeline,
-    );
+    expect(find.text('Services'), findsOneWidget);
+    expect(find.text('Feishu / Lark'), findsOneWidget);
+    expect(find.text('Add an MCP server'), findsOneWidget);
+    // This test host manages no OS permissions, so no system rows show.
+    expect(find.text('Calendar'), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-
-  testWidgets(
-    'Abilities expands in place and its Connectors row opens the connectors page',
-    (tester) async {
-      await openChat(tester);
-      await tab(tester, 'Me');
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connectors'));
-      await tester.pumpAndSettle();
-      expect(find.text('Services'), findsOneWidget);
-      expect(find.text('Feishu / Lark'), findsOneWidget);
-      expect(find.text('Add an MCP server'), findsOneWidget);
-      // This test host manages no OS permissions, so no system rows show.
-      expect(find.text('Calendar'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
 
   testWidgets(
     'Nova is durable home; task drafts and Me destinations stay separate',
@@ -178,34 +176,30 @@ void main() {
       );
       expect(fixture.host.store.conversations, hasLength(2));
       await tab(tester, 'Me');
-      expect(find.text('About you'), findsOneWidget);
+      expect(find.byKey(const ValueKey('knowledge-card')), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('my-overview.news')),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('News'), findsOneWidget);
-      expect(find.byKey(const ValueKey('home.menu')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home.settings')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets('empty goals invite a chat; to-dos and ideas invite a note', (
+  testWidgets('empty goals offer directions that open the chat', (
     tester,
   ) async {
     final repo = LocalLife(MemoryLifePersistence());
     await repo.open();
     await openChat(tester, lifeHost: LifeHost(repository: repo));
     await tab(tester, 'Goals');
-    // Heading-sized labels, no segmented control.
-    expect(find.byKey(const ValueKey('goals.goals')), findsOneWidget);
     expect(find.text('No goals yet'), findsOneWidget);
     expect(find.text('Write one myself'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('goals.todos')));
-    await tester.pumpAndSettle();
-    expect(find.text('All clear'), findsOneWidget);
-    expect(find.text('Note a to-do'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('goals.ideas')));
-    await tester.pumpAndSettle();
-    expect(find.text('Note an idea'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('goals.goals')));
-    await tester.pumpAndSettle();
+    // No ideas yet, so no pill.
+    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
     await tester.tap(find.text('Health'));
     await tester.pumpAndSettle();
     // Prefilled in the Nova chat, not sent.
@@ -233,7 +227,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('new goals and ideas leave one example in the chat, unsent', (
+  testWidgets('a new goal leaves one example in the chat, unsent', (
     tester,
   ) async {
     final repo = LocalLife(MemoryLifePersistence());
@@ -259,7 +253,9 @@ void main() {
     final first = composer();
     expect(first, startsWith('$kept\n\nHelp me set a goal: '));
     await tab(tester, 'Goals');
-    await tester.tap(find.byTooltip('New goal'));
+    await tester.ensureVisible(find.text('Write one myself'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Write one myself'));
     await tester.pumpAndSettle();
     // An untouched example is swapped, never stacked or repeated.
     final second = composer();
@@ -275,11 +271,11 @@ void main() {
       'my own words',
     );
     await tab(tester, 'Goals');
-    await tester.tap(find.byKey(const ValueKey('goals.ideas')));
+    await tester.ensureVisible(find.text('Write one myself'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Note an idea'));
+    await tester.tap(find.text('Write one myself'));
     await tester.pumpAndSettle();
-    expect(composer(), startsWith('my own words\n\nNote down an idea: '));
+    expect(composer(), startsWith('my own words\n\nHelp me set a goal: '));
     final panel = tester.widget<LocalChatPanel>(find.byType(LocalChatPanel));
     expect(
       panel.host.store.conversation('chat:main')['messages'],
@@ -290,43 +286,19 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the drawer leads with time together; tools sit a step below', (
+  testWidgets('settings holds what the drawer did: clear chat and activity', (
     tester,
   ) async {
     await openChat(tester);
-    await openDrawer(tester);
-    for (final id in ['call', 'about_you', 'news', 'abilities', 'new_task']) {
-      expect(find.byKey(ValueKey('drawer.$id')), findsOneWidget, reason: id);
-    }
-    for (final id in ['connectors', 'local_schedules', 'tasks']) {
-      expect(find.byKey(ValueKey('drawer.$id')), findsNothing, reason: id);
-    }
-    await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+    await openSettings(tester);
     await tester.pumpAndSettle();
-    // Expanding unfolds the rows in place; the drawer stays open.
-    expect(find.byKey(const ValueKey('nova.drawer')), findsOneWidget);
-    for (final label in ['Phone schedules', 'Connectors', 'Activity']) {
-      expect(find.text(label), findsOneWidget, reason: label);
-    }
-    for (final id in ['connectors', 'local_schedules', 'tasks']) {
-      expect(find.byKey(ValueKey('drawer.$id')), findsOneWidget, reason: id);
-    }
-    // A second tap folds them away again.
-    await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
+    await scrollSettingsTo(tester, 'Clear main conversation');
+    expect(find.text('Clear main conversation'), findsOneWidget);
+    await scrollSettingsTo(tester, 'Activity');
+    await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
-    expect(find.text('Connectors'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('drawer.abilities')));
-    await tester.pumpAndSettle();
-    // A child closes the drawer and opens its destination.
-    await tester.tap(find.byKey(const ValueKey('drawer.connectors')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('nova.drawer')), findsNothing);
-    expect(find.text('Feishu / Lark'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    // Back from a tool returns to the chat; the drawer opens collapsed.
-    await openDrawer(tester);
-    expect(find.byKey(const ValueKey('drawer.connectors')), findsNothing);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 }

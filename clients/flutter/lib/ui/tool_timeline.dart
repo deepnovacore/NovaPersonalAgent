@@ -407,10 +407,18 @@ class _ToolTimelineState extends State<ToolTimeline> {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    Icon(
-                      open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                      size: 12,
-                      color: Nova.tertiary,
+                    AnimatedRotation(
+                      // The one arrow turns rather than swapping for another.
+                      turns: open ? .5 : 0,
+                      duration: NovaMotion.of(context).reduced
+                          ? Duration.zero
+                          : NovaMotion.quick,
+                      curve: NovaMotion.standard,
+                      child: Icon(
+                        LucideIcons.chevronDown,
+                        size: 12,
+                        color: Nova.tertiary,
+                      ),
                     ),
                   ],
                 ),

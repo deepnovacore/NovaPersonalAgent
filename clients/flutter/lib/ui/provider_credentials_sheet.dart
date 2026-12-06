@@ -14,6 +14,7 @@ import 'provider_setup_page.dart';
 import '../agent_core/provider_credentials.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 
 List<(String, String)> _orderedSpeechServices(String language) {
   final isZh = language.toLowerCase().startsWith('zh');
@@ -119,8 +120,8 @@ Future<void> _showSpeechCredentials(
   required String language,
   Future<void> Function(String credentialId)? onChanged,
 }) => Navigator.of(context).push<void>(
-  MaterialPageRoute(
-    builder: (_) => _SpeechCredentialsPage(
+  novaRoute(
+    (_) => _SpeechCredentialsPage(
       credentials: credentials,
       language: language,
       onChanged: onChanged,

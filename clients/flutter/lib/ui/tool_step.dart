@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 import 'tool_timeline.dart';
 import 'reason_copy.dart';
+import 'motion.dart';
 
 /// Tool payloads stay in storage; the conversation shows only safe metadata.
 ///
@@ -303,10 +304,13 @@ class _ToolStepChipState extends State<ToolStepChip> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            step.completed ? LucideIcons.circleCheck : LucideIcons.info,
-            size: 14,
-            color: Nova.tertiary,
+          NovaSwitcher.icon(
+            child: Icon(
+              step.completed ? LucideIcons.circleCheck : LucideIcons.info,
+              key: ValueKey(step.completed),
+              size: 14,
+              color: Nova.tertiary,
+            ),
           ),
           const SizedBox(width: 6),
           Flexible(
@@ -317,10 +321,18 @@ class _ToolStepChipState extends State<ToolStepChip> {
           ),
           if (more) ...[
             const SizedBox(width: 4),
-            Icon(
-              open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-              size: 12,
-              color: Nova.tertiary,
+            AnimatedRotation(
+              // The one arrow turns rather than swapping for another.
+              turns: open ? .5 : 0,
+              duration: NovaMotion.of(context).reduced
+                  ? Duration.zero
+                  : NovaMotion.quick,
+              curve: NovaMotion.standard,
+              child: Icon(
+                LucideIcons.chevronDown,
+                size: 12,
+                color: Nova.tertiary,
+              ),
             ),
           ],
         ],

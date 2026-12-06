@@ -8,6 +8,7 @@ import 'local_dialog.dart';
 import 'nova_progress_line.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
+import 'profile/recency_group.dart';
 
 export '../personal/local_diary.dart' show DiaryEntry;
 
@@ -94,6 +95,88 @@ class DiaryPage extends StatelessWidget {
   final String language;
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    // Its own ground, so the page beneath never shows through as it slides in.
+    decoration: novaBackground,
+    child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+      ),
+      body: DiaryList(
+        changes: changes,
+        entries: entries,
+        emptyText: emptyText,
+        onDelete: onDelete,
+        language: language,
+        assistantName: assistantName,
+        writing: writing,
+        avatar: avatar,
+      ),
+    ),
+  );
+}
+
+/// The diary days themselves, without a page around them: grouped under
+/// 今天 / 近 7 天 / 更早, the newest finished day open and the rest folded.
+/// Shared by [DiaryPage] and the assistant's own page.
+class DiaryList extends StatelessWidget {
+  const DiaryList({
+    super.key,
+    required this.changes,
+    required this.entries,
+    required this.emptyText,
+    this.onDelete,
+    this.language = 'zh',
+    this.assistantName = 'Nova',
+    this.writing,
+    this.avatar,
+    this.padding,
+  });
+
+  /// [LocalDiary] as the list shows it: an entry shown but not yet saved is
+  /// still being written.
+  factory DiaryList.local(
+    LocalDiary diary, {
+    Key? key,
+    String language = 'zh',
+    String assistantName = 'Nova',
+    Widget? avatar,
+    EdgeInsetsGeometry? padding,
+  }) => DiaryList(
+    key: key,
+    changes: diary,
+    language: language,
+    assistantName: assistantName,
+    entries: () => diary.entries,
+    writing: (entry) =>
+        !diary.writtenEntries.any((written) => written.id == entry.id),
+    avatar: avatar,
+    emptyText: () => diaryEmptyText(
+      diary.state,
+      language,
+      enabled: diary.enabled,
+      assistantName: assistantName,
+    ),
+    onDelete: diary.delete,
+    padding: padding,
+  );
+
+  final Listenable changes;
+  final bool Function(DiaryEntry entry)? writing;
+  final Widget? avatar;
+  final String assistantName;
+  final List<DiaryEntry> Function() entries;
+  final String Function() emptyText;
+  final Future<void> Function(String id)? onDelete;
+  final String language;
+  final EdgeInsetsGeometry? padding;
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
   /// A short line stays on one line, shrinking for a long name; a long
   /// explanation wraps.
   Widget _empty(String text) {
@@ -108,72 +191,65 @@ class DiaryPage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    // Its own ground, so the page beneath never shows through as it slides in.
-    decoration: novaBackground,
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
-      ),
-      body: ListenableBuilder(
-        listenable: changes,
-        builder: (context, _) {
-          final rows = entries();
-          bool isWriting(DiaryEntry entry) => writing?.call(entry) ?? false;
-          final live = rows.any(isWriting);
-          // The newest finished day stays open; older days fold to a line.
-          final newest = rows.where((entry) => !isWriting(entry)).firstOrNull;
-          return NovaAppearScope(
-            ids: [
-              for (final entry in rows)
-                for (final (index, _) in _paragraphs(entry).indexed)
-                  '${entry.id}:$index',
-            ],
-            live: live,
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: changes,
+    builder: (context, _) {
+      final rows = entries();
+      bool isWriting(DiaryEntry entry) => writing?.call(entry) ?? false;
+      final live = rows.any(isWriting);
+      // The newest finished day stays open; older days fold to a line.
+      final newest = rows.where((entry) => !isWriting(entry)).firstOrNull;
+      final groups = groupByRecency(rows, (e) => DateTime.tryParse(e.day));
+      return NovaAppearScope(
+        ids: [
+          for (final entry in rows)
+            for (final (index, _) in _paragraphs(entry).indexed)
+              '${entry.id}:$index',
+        ],
+        live: live,
+        child: ListView(
+          padding:
+              padding ??
+              EdgeInsets.fromLTRB(
                 18,
-                8,
+                0,
                 18,
                 28 + MediaQuery.paddingOf(context).bottom,
               ),
-              children: [
-                if (rows.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 80),
-                    child: Column(
-                      children: [
-                        Icon(
-                          LucideIcons.notebookPen,
-                          size: 30,
-                          color: Nova.tertiary,
-                        ),
-                        const SizedBox(height: 12),
-                        _empty(emptyText()),
-                      ],
+          children: [
+            if (rows.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 80),
+                child: Column(
+                  children: [
+                    Icon(
+                      LucideIcons.notebookPen,
+                      size: 30,
+                      color: Nova.tertiary,
                     ),
+                    const SizedBox(height: 12),
+                    _empty(emptyText()),
+                  ],
+                ),
+              ),
+            for (final (group, days) in groups) ...[
+              RecencyHeading(group, language: language),
+              for (final entry in days)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _DiaryDay(
+                    key: ValueKey('diary:${entry.id}'),
+                    entry: entry,
+                    page: this,
+                    writing: isWriting(entry),
+                    openByDefault: isWriting(entry) || entry == newest,
                   ),
-                for (final entry in rows)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _DiaryDay(
-                      key: ValueKey('diary:${entry.id}'),
-                      entry: entry,
-                      page: this,
-                      writing: isWriting(entry),
-                      openByDefault: isWriting(entry) || entry == newest,
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    ),
+                ),
+            ],
+          ],
+        ),
+      );
+    },
   );
 
   static List<String> _paragraphs(DiaryEntry entry) => [
@@ -242,7 +318,7 @@ class _DiaryDay extends StatefulWidget {
     required this.openByDefault,
   });
   final DiaryEntry entry;
-  final DiaryPage page;
+  final DiaryList page;
   final bool writing, openByDefault;
 
   @override
@@ -279,7 +355,7 @@ class _DiaryDayState extends State<_DiaryDay> {
     final ink = diaryMoodInk(entry.mood);
     final date = _date();
     final animate = !MediaQuery.disableAnimationsOf(context);
-    final paragraphs = DiaryPage._paragraphs(entry);
+    final paragraphs = DiaryList._paragraphs(entry);
     final Widget body;
     if (!open) {
       body = Semantics(

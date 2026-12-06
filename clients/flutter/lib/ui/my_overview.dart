@@ -1,325 +1,252 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'components.dart';
-import 'diary_page.dart';
-import 'theme.dart';
-import '../persona/user_name.dart' show aboutUserTitle;
 
-/// The 「我的」 tab: Nova itself, what it knows about you, what it wrote in its
-/// diary about your days together, then feeds and personal settings.
+import 'components.dart';
+import 'connector_row.dart';
+import 'connectors_page.dart' show ConnectorItem;
+import 'motion.dart';
+import 'profile/knowledge_card.dart';
+import 'theme.dart';
+
+/// The desktop the 我的 tab's device card shows, already decided: which one
+/// (the most recently seen), and whether the hub heard from it lately.
+@immutable
+class MyDeviceStatus {
+  const MyDeviceStatus({
+    required String this.name,
+    required this.online,
+    this.lastSeen,
+  });
+
+  /// No computer in the Space yet.
+  const MyDeviceStatus.none() : name = null, online = false, lastSeen = null;
+
+  /// Null when there is no computer.
+  final String? name;
+  final bool online;
+
+  /// When it last reached the hub, local time; null when unknown.
+  final DateTime? lastSeen;
+}
+
+/// The 「我的」 tab (board mobile-ia-1205 ③): the computer, what the
+/// assistant knows about the user, the apps it can reach, then News and the
+/// experience code. The assistant itself (persona, memory, diary) lives on
+/// its own page, settings in the header.
 class MyOverview extends StatelessWidget {
   const MyOverview({
     super.key,
-    this.diary,
-    this.diaryHint,
-    this.onDiary,
     required this.onOpen,
-    this.profile,
-    this.avatar,
-    this.onExperienceCode,
-    this.onNova,
-    this.onSettings,
     this.language = 'zh',
     this.assistantName = 'Nova',
-    this.personaSummary,
-    this.onEditName,
-    this.onMemory,
-    this.memoryCount,
+    this.device,
+    this.onDevices,
+    this.onConnectComputer,
+    this.knowledge,
+    this.connectors = const [],
+    this.onConnectors,
+    this.onExperienceCode,
+    this.experienceActive = false,
+    this.experienceDaysLeft,
   });
 
-  /// Opens the memory page; with it the Nova card splits into 人设 and 记忆.
-  final VoidCallback? onMemory;
-
-  /// How many things are remembered, for the 记忆 card.
-  final int? memoryCount;
-
-  /// Changes what Nova calls the user, from the pencil beside 「关于小雨」.
-  final VoidCallback? onEditName;
+  /// Opens a workspace page by number: 1 is News, 5 the profile.
   final void Function(int) onOpen;
-
-  /// What Nova knows, in a few lines (usually a `ProfileSummary`).
-  final Widget? profile;
-
-  /// The newest diary entry, and what to say while there is none.
-  final DiaryEntry? diary;
-  final String? diaryHint;
-  final VoidCallback? onDiary;
-
-  /// Nova's portrait on the card that opens 「定制你的伙伴」.
-  final Widget? avatar;
-  final VoidCallback? onExperienceCode, onNova, onSettings;
   final String language;
   final String assistantName;
 
-  /// How Nova comes across, in one line; null where this device doesn't
-  /// own the persona.
-  final String? personaSummary;
+  /// The device card; null hides it (nothing to pair on this device).
+  final MyDeviceStatus? device;
+
+  /// 「全部 ›」 and a tap on a paired computer: the devices page.
+  final VoidCallback? onDevices;
+
+  /// 「连接电脑」 when there is none; [onDevices] by default.
+  final VoidCallback? onConnectComputer;
+
+  /// Usually a [KnowledgeCard]; an empty one by default.
+  final Widget? knowledge;
+
+  /// Every connector this phone can show, connected or not: connected ones
+  /// list under 已连接, the ones a tap connects under 可连接.
+  final List<ConnectorItem> connectors;
+
+  /// 「管理 ›」 and a tap on a connected row: the Connectors page.
+  final VoidCallback? onConnectors;
+  final VoidCallback? onExperienceCode;
+
+  /// A redeemed code, and how many days it has left when known.
+  final bool experienceActive;
+  final int? experienceDaysLeft;
+
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
   Widget build(BuildContext context) {
-    final links = [
-      (LucideIcons.newspaper, t('资讯', 'News'), () => onOpen(1)),
-      if (onExperienceCode != null)
-        (LucideIcons.ticket, t('体验码', 'Experience code'), onExperienceCode!),
-      if (onSettings != null)
-        (LucideIcons.settings2, t('设置', 'Settings'), onSettings!),
+    final connected = [
+      for (final item in connectors)
+        if (item.connected) item,
+    ];
+    final available = [
+      for (final item in connectors)
+        if (item.connectable) item,
     ];
     return ColoredBox(
       color: Nova.page,
       child: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
-          14,
+          6,
           16,
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          if (onNova != null && onMemory != null) ...[
-            _companion(),
-            const SizedBox(height: 14),
-          ] else if (onNova != null) ...[
-            _nova(),
-            const SizedBox(height: 14),
+          if (device case final device?) ...[
+            _header(
+              t('我的设备', 'My devices'),
+              key: const ValueKey('my-overview.devices'),
+              action: onDevices == null ? null : t('全部', 'All'),
+              onAction: onDevices,
+            ),
+            MyDeviceCard(
+              status: device,
+              language: language,
+              assistantName: assistantName,
+              onTap: onDevices,
+              onConnect: onConnectComputer ?? onDevices,
+            ),
+            const SizedBox(height: 18),
           ],
-          _knowledge(context),
-          const SizedBox(height: 14),
-          if (onDiary != null) ...[_diary(), const SizedBox(height: 18)],
-          NovaSection(
-            margin: EdgeInsets.zero,
-            children: [
-              for (final (icon, label, onTap) in links)
-                NovaTile(
-                  leading: NovaIconTile(icon),
-                  title: label,
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: onTap,
+          knowledge ??
+              KnowledgeCard(language: language, onOpen: () => onOpen(5)),
+          if (connected.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _header(
+              t('已连接', 'Connected'),
+              key: const ValueKey('my-overview.connected'),
+              action: onConnectors == null ? null : t('管理', 'Manage'),
+              onAction: onConnectors,
+            ),
+            _section([
+              for (final item in connected)
+                ConnectorRow(
+                  id: item.id,
+                  icon: item.icon,
+                  title: item.title,
+                  language: language,
+                  subtitle: item.detail ?? item.glance ?? item.purpose,
+                  chevron: true,
+                  onTap: item.onTap ?? onConnectors,
                 ),
-            ],
-          ),
+            ]),
+          ],
+          if (available.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _header(
+              t('可连接', 'Available'),
+              key: const ValueKey('my-overview.available'),
+              caption: t('连上后我能更懂你', 'Helps me know you'),
+            ),
+            _section([
+              for (final item in available)
+                ConnectorRow(
+                  id: item.id,
+                  icon: item.icon,
+                  title: item.title,
+                  language: language,
+                  subtitle: item.detail ?? item.purpose,
+                  end: item.end,
+                ),
+            ]),
+          ],
+          const SizedBox(height: 18),
+          _section([
+            NovaTile(
+              key: const ValueKey('my-overview.news'),
+              leading: const NovaIconTile(LucideIcons.newspaper),
+              title: t('资讯', 'News'),
+              trailing: const CupertinoListTileChevron(),
+              onTap: () => onOpen(1),
+            ),
+            if (onExperienceCode != null)
+              NovaTile(
+                key: const ValueKey('my-overview.experience'),
+                leading: const NovaIconTile(LucideIcons.ticket),
+                title: t('体验码', 'Experience code'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (experienceActive)
+                      Text(switch (experienceDaysLeft) {
+                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                        null => t('已开通', 'Active'),
+                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+                onTap: onExperienceCode,
+              ),
+          ]),
         ],
       ),
     );
   }
 
-  /// Nova itself, with its two ways in: who it is (人设, the persona page)
-  /// and what it remembers (记忆).
-  Widget _companion() => Container(
-    decoration: BoxDecoration(
-      color: Nova.wash,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _section(List<Widget> children) =>
+      NovaSection(margin: EdgeInsets.zero, children: children);
+
+  /// A group's title, with a caption beside it or an action (「全部 ›」) at
+  /// the far end.
+  Widget _header(
+    String title, {
+    Key? key,
+    String? caption,
+    String? action,
+    VoidCallback? onAction,
+  }) => Padding(
+    key: key,
+    // An action takes 44 pt to tap; the padding gives back the 12 pt it
+    // adds, so the header is as tall either way.
+    padding: action == null
+        ? const EdgeInsetsDirectional.fromSTEB(4, 8, 0, 6)
+        : const EdgeInsetsDirectional.fromSTEB(4, 2, 0, 0),
+    child: Row(
       children: [
-        Row(
-          children: [
-            if (avatar != null) ...[
-              SizedBox.square(dimension: 64, child: avatar),
-              const SizedBox(width: 14),
-            ],
-            Expanded(
-              child: Text(
-                assistantName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: NovaText.heading,
-              ),
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
             ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _entryCard(
-                  key: const ValueKey('my-overview-nova'),
-                  title: t('人设', 'Persona'),
-                  detail: personaSummary ?? t('定制你的伙伴', 'Make it yours'),
-                  icon: LucideIcons.heart,
-                  hue: NovaHue.devices,
-                  onTap: onNova!,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _entryCard(
-                  key: const ValueKey('my-overview-memory'),
-                  title: t('记忆', 'Memory'),
-                  detail: switch (memoryCount) {
-                    null || 0 => t('还没记住什么', 'Nothing yet'),
-                    final n => t('记得 $n 件事', n == 1 ? '1 thing' : '$n things'),
-                  },
-                  icon: LucideIcons.messageCircle,
-                  hue: NovaHue.conversation,
-                  onTap: onMemory!,
-                ),
-              ),
-            ],
           ),
         ),
-      ],
-    ),
-  );
-
-  Widget _entryCard({
-    required Key key,
-    required String title,
-    required String detail,
-    required IconData icon,
-    required Color hue,
-    required VoidCallback onTap,
-  }) => Semantics(
-    button: true,
-    child: Material(
-      color: Nova.cell,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        color: Nova.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      detail,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 13,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(icon, size: 22, color: hue),
-            ],
+        if (caption != null) ...[
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              caption,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Nova.tertiary, fontSize: 13),
+            ),
           ),
-        ),
-      ),
-    ),
-  );
-
-  /// Nova itself: the one way into its portrait, name and personality.
-  Widget _nova() => Semantics(
-    button: true,
-    child: Material(
-      color: Nova.wash,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: const ValueKey('my-overview-nova'),
-        onTap: onNova,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              if (avatar != null) ...[
-                SizedBox.square(dimension: 64, child: avatar),
-                const SizedBox(width: 14),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      assistantName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: NovaText.heading,
-                    ),
-                    if (personaSummary case final summary?) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        summary,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Nova.secondary,
-                          fontSize: 13,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              Icon(LucideIcons.chevronRight, size: 18, color: Nova.secondary),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
-  /// The whole card is one button into 「关于你」.
-  Widget _knowledge(BuildContext context) => Semantics(
-    button: true,
-    child: Material(
-      color: Nova.cell,
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: const ValueKey('my-overview-profile'),
-        onTap: () => onOpen(5),
-        child: Padding(
-          // Same frame as the diary card below it.
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        ],
+        const Spacer(),
+        if (action != null)
+          NovaPressable(
+            onTap: onAction,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Text(
-                      // Same name as the drawer entry that opens it.
-                      aboutUserTitle(language),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: NovaText.heading,
-                    ),
+                  Text(
+                    action,
+                    style: TextStyle(color: Nova.secondary, fontSize: 14),
                   ),
-                  // A small key, so the title row keeps the heading's height.
-                  if (onEditName != null)
-                    Tooltip(
-                      message: t('改称呼', 'Change your name'),
-                      child: InkResponse(
-                        key: const ValueKey('my-overview-name'),
-                        onTap: onEditName,
-                        radius: 18,
-                        child: SizedBox.square(
-                          dimension: 24,
-                          child: Icon(
-                            LucideIcons.pencil,
-                            size: 15,
-                            color: Nova.secondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(width: 2),
                   Icon(
                     LucideIcons.chevronRight,
                     size: 15,
@@ -327,82 +254,158 @@ class MyOverview extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              profile ??
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      t(
-                        '还在认识你，多聊几次就有了',
-                        'Still getting to know you. Chat a bit more.',
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        color: Nova.secondary,
-                        fontSize: 14,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-            ],
+            ),
           ),
-        ),
-      ),
+      ],
     ),
   );
+}
 
-  Widget _diary() => Material(
-    color: Nova.cell,
-    borderRadius: BorderRadius.circular(NovaRadius.panel),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onDiary,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+/// The computer card (board mobile-ia-1205 ③, three states): online with a
+/// green dot, offline with when it was last there, or none yet with a way
+/// to connect one. The status is decided by the caller ([MyDeviceStatus]).
+class MyDeviceCard extends StatelessWidget {
+  const MyDeviceCard({
+    super.key,
+    required this.status,
+    this.language = 'zh',
+    this.assistantName = 'Nova',
+    this.onTap,
+    this.onConnect,
+    this.now,
+  });
+  final MyDeviceStatus status;
+  final String language, assistantName;
+  final VoidCallback? onTap, onConnect;
+
+  /// The clock "3 hours ago" is read against (tests).
+  final DateTime? now;
+
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = status.name;
+    final note = name == null
+        ? null
+        : status.online
+        ? t(
+            '$assistantName可以在这台电脑上读写文件、跑浏览器、执行长任务。',
+            '$assistantName can read and write files, run a browser and do long tasks on this computer.',
+          )
+        : t(
+            '电脑合盖或断网时，需要电脑的事会排队，等它回来再做。',
+            'While the computer sleeps or is offline, work that needs it waits until it’s back.',
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        NovaPressable(
+          key: const ValueKey('my-device-card'),
+          onTap: name == null ? onConnect : onTap,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Nova.cell,
+              borderRadius: BorderRadius.circular(NovaRadius.panel),
+            ),
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
               children: [
-                Icon(LucideIcons.notebookPen, size: 17, color: Nova.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    t('$assistantName 的日记', '$assistantName’s diary'),
-                    style: NovaText.heading,
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Nova.inset,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    LucideIcons.laptop,
+                    size: 22,
+                    color: name == null ? Nova.tertiary : Nova.text,
                   ),
                 ),
-                if (diary case final entry?)
-                  Text(
-                    diaryDate(entry.day, language),
-                    style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name ?? t('还没连接电脑', 'No computer yet'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      _state(),
+                    ],
                   ),
-                const SizedBox(width: 2),
-                Icon(LucideIcons.chevronRight, size: 15, color: Nova.tertiary),
+                ),
+                const SizedBox(width: 8),
+                if (name == null)
+                  Text(
+                    t('连接电脑', 'Connect computer'),
+                    key: const ValueKey('my-device-card.connect'),
+                    style: TextStyle(
+                      color: Nova.accent,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                else if (onTap != null)
+                  const CupertinoListTileChevron(),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              // The preview runs on; paragraphs belong to the full entry.
-              diary?.text.replaceAll(RegExp(r'\s*\n\s*'), ' ') ??
-                  diaryHint ??
-                  t(
-                    '日记本还是新的。今天跟我聊聊，明天我把这一天写下来。',
-                    'The diary is still blank. Chat with me today and I’ll write the day down tomorrow.',
-                  ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: diary == null ? Nova.secondary : Nova.text,
-                fontSize: diary == null ? 14 : 15,
-                height: 1.6,
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+        if (note != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 8, 4, 0),
+            child: Text(note, style: NovaText.caption),
+          ),
+      ],
+    );
+  }
+
+  Widget _state() {
+    if (status.name == null) {
+      return Text(
+        t('连上后$assistantName能替你跑长任务', 'Connect one to run long tasks'),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: NovaText.caption,
+      );
+    }
+    if (status.online) {
+      return Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: Nova.ok, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            t('在线', 'Online'),
+            style: TextStyle(color: Nova.ok, fontSize: 13),
+          ),
+        ],
+      );
+    }
+    final at = status.lastSeen;
+    final ago = at == null
+        ? ''
+        : relativeTime(at.toIso8601String(), language, now: now);
+    return Text(
+      ago.isEmpty
+          ? t('离线', 'Offline')
+          : t('离线 · 上次连接 $ago', 'Offline · last seen $ago'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: NovaText.caption,
+    );
+  }
 }

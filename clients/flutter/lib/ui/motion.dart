@@ -1,4 +1,12 @@
+import 'dart:math' as math;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import 'theme.dart';
 
 /// The app's one motion language. Every state change picks the band that
 /// matches what it is, never a duration of its own:
@@ -18,6 +26,13 @@ abstract final class NovaMotion {
   static const quick = Duration(milliseconds: 160);
   static const base = Duration(milliseconds: 240);
   static const page = Duration(milliseconds: 320);
+
+  /// One cycle of a calm loop: breathing, an idle glow, a listening ring.
+  static const loopCalm = Duration(milliseconds: 1600);
+
+  /// One cycle of a busy loop: typing dots, a working shimmer, a spinner
+  /// that says "still on it".
+  static const loopBusy = Duration(milliseconds: 1200);
 
   /// Standard: things that change in place (colour, press).
   static const standard = Cubic(0.2, 0, 0, 1);
@@ -206,65 +221,6 @@ class _InertState extends State<_Inert> {
   );
 }
 
-/// Press feedback for custom tappable surfaces: dims and settles a little
-/// while held, follows the finger, and springs back when let go or when the
-/// finger slides off. Interrupting is free: it always eases from where it is.
-class NovaPressable extends StatefulWidget {
-  const NovaPressable({
-    super.key,
-    required this.child,
-    this.onTap,
-    this.onLongPress,
-    this.scale = 0.97,
-    this.behavior = HitTestBehavior.opaque,
-  });
-
-  final Widget child;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final double scale;
-  final HitTestBehavior behavior;
-
-  @override
-  State<NovaPressable> createState() => _NovaPressableState();
-}
-
-class _NovaPressableState extends State<NovaPressable> {
-  bool _down = false;
-
-  void _set(bool down) {
-    if (_down != down) setState(() => _down = down);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final motion = NovaMotion.of(context);
-    final enabled = widget.onTap != null || widget.onLongPress != null;
-    final down = _down && enabled;
-    // Pressing in is immediate so it follows the finger; letting go eases.
-    final d = down ? const Duration(milliseconds: 60) : motion.base;
-    return GestureDetector(
-      behavior: widget.behavior,
-      onTapDown: enabled ? (_) => _set(true) : null,
-      onTapUp: enabled ? (_) => _set(false) : null,
-      onTapCancel: () => _set(false),
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      child: AnimatedOpacity(
-        duration: d,
-        curve: NovaMotion.standard,
-        opacity: down ? 0.72 : 1,
-        child: AnimatedScale(
-          duration: d,
-          curve: NovaMotion.enter,
-          scale: down && !motion.reduced ? widget.scale : 1,
-          child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
 /// An [IndexedStack] whose pages keep their state, and which fades the new
 /// page in when [trigger] changes, so a tab switch is seen rather than cut.
 /// Only the arriving page animates and the one leaving is gone at once,
@@ -423,3 +379,479 @@ class NovaCheck extends StatelessWidget {
     ),
   );
 }
+
+/// Runs a looping controller under the current Reduce Motion setting: it
+/// repeats, or under Reduce Motion stops and holds still at [rest]. Call it
+/// from `didChangeDependencies` (and wherever the loop is started), so
+/// turning the setting on mid-loop freezes it at once.
+extension NovaLoop on AnimationController {
+  void loop(BuildContext context, {bool reverse = false, double rest = 0}) {
+    if (NovaMotion.of(context).reduced) {
+      if (isAnimating) stop();
+      value = rest;
+    } else if (!isAnimating) {
+      repeat(reverse: reverse);
+    }
+  }
+}
+
+/// Press feedback for custom tappable surfaces: settles to [scale] within
+/// [NovaMotion.press] of touching down and springs back with
+/// [NovaMotion.release] when let go. Moving the finger past the touch slop
+/// (a scroll or drag starting) cancels the press, so scrolling a list never
+/// leaves a card pressed. Every change starts from where it is, so a quick
+/// tap or a reversal mid-way is never a jump. Under Reduce Motion it dims to
+/// 0.7 instead of scaling.
+class NovaPressable extends StatefulWidget {
+  const NovaPressable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.scale = .97,
+    this.semanticLabel,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final double scale;
+  final String? semanticLabel;
+  final bool enabled;
+
+  @override
+  State<NovaPressable> createState() => _NovaPressableState();
+}
+
+class _NovaPressableState extends State<NovaPressable>
+    with SingleTickerProviderStateMixin {
+  /// How far pressed: 0 at rest, 1 held. Unbounded so the release spring can
+  /// overshoot a hair past rest.
+  late final _press = AnimationController.unbounded(
+    vsync: this,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  int? _pointer;
+  Offset _origin = Offset.zero;
+
+  bool get _active =>
+      widget.enabled && (widget.onTap != null || widget.onLongPress != null);
+
+  void _down(PointerDownEvent event) {
+    if (!_active || _pointer != null) return;
+    _pointer = event.pointer;
+    _origin = event.position;
+    _press.animateTo(1, duration: NovaMotion.press, curve: NovaMotion.standard);
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    final slop = computeHitSlop(
+      event.kind,
+      MediaQuery.maybeGestureSettingsOf(context),
+    );
+    if ((event.position - _origin).distance > slop) _release();
+  }
+
+  void _up(PointerEvent event) {
+    if (event.pointer == _pointer) _release();
+  }
+
+  void _release() {
+    _pointer = null;
+    if (!mounted) return;
+    if (NovaMotion.of(context).reduced) {
+      _press.animateTo(
+        0,
+        duration: NovaMotion.press,
+        curve: NovaMotion.standard,
+      );
+      return;
+    }
+    _press.animateWith(
+      SpringSimulation(NovaMotion.release, _press.value, 0, _press.velocity),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant NovaPressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_active && _pointer != null) _release();
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = NovaMotion.of(context).reduced;
+    final active = _active;
+    return Semantics(
+      button: true,
+      enabled: active,
+      label: widget.semanticLabel,
+      child: Listener(
+        onPointerDown: _down,
+        onPointerMove: _move,
+        onPointerUp: _up,
+        onPointerCancel: _up,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: active ? widget.onTap : null,
+          onLongPress: active ? widget.onLongPress : null,
+          onTapCancel: _release,
+          child: AnimatedBuilder(
+            animation: _press,
+            builder: (context, child) {
+              final t = _press.value;
+              if (reduced) {
+                return Opacity(
+                  opacity: (1 - .3 * t).clamp(0.0, 1.0),
+                  child: child,
+                );
+              }
+              return Transform.scale(
+                scale: 1 - (1 - widget.scale) * t,
+                child: child,
+              );
+            },
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Widens a small control's tap area to at least [min] square without
+/// changing how it looks: a tap in the margin around [child] counts as
+/// [onTap] too. The child keeps its own semantics and ink.
+class NovaHitArea extends StatelessWidget {
+  const NovaHitArea({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.min = 44,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final double min;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    excludeFromSemantics: true,
+    onTap: onTap,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(minWidth: min, minHeight: min),
+      child: Center(widthFactor: 1, heightFactor: 1, child: child),
+    ),
+  );
+}
+
+/// A small busy mark for a button or row. It spins, except under Reduce
+/// Motion, where it is a still loader icon: nothing loops forever.
+class NovaSpinner extends StatelessWidget {
+  const NovaSpinner({
+    super.key,
+    this.size = 18,
+    this.color,
+    this.semanticLabel,
+  });
+  final double size;
+  final Color? color;
+
+  /// What is going on, e.g. 「正在提交」, for a screen reader.
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = NovaMotion.of(context).reduced
+        ? Icon(
+            LucideIcons.loader,
+            key: const ValueKey('nova.spinner.still'),
+            size: size,
+            color: color,
+          )
+        : CircularProgressIndicator(strokeWidth: 2, color: color);
+    return Semantics(
+      label: semanticLabel,
+      child: ExcludeSemantics(
+        excluding: semanticLabel != null,
+        child: SizedBox.square(
+          dimension: size,
+          child: Center(child: mark),
+        ),
+      ),
+    );
+  }
+}
+
+/// A number that rolls to its next value instead of flashing: tabular
+/// figures so the width holds, the old value moving out vertically and the
+/// new one in (up when it grows, down when it shrinks) over
+/// [NovaMotion.base]. Under Reduce Motion it simply changes.
+class NovaCount extends StatelessWidget {
+  const NovaCount(this.value, {super.key, this.style, this.format});
+  final num value;
+  final TextStyle? style;
+  final String Function(num)? format;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = (this.style ?? const TextStyle()).copyWith(
+      fontFeatures: [
+        ...?this.style?.fontFeatures,
+        const FontFeature.tabularFigures(),
+      ],
+    );
+    return _NovaCountRoll(
+      value: value,
+      style: style,
+      format: format ?? (v) => '$v',
+      reduced: NovaMotion.of(context).reduced,
+    );
+  }
+}
+
+class _NovaCountRoll extends StatefulWidget {
+  const _NovaCountRoll({
+    required this.value,
+    required this.style,
+    required this.format,
+    required this.reduced,
+  });
+  final num value;
+  final TextStyle style;
+  final String Function(num) format;
+  final bool reduced;
+
+  @override
+  State<_NovaCountRoll> createState() => _NovaCountRollState();
+}
+
+class _NovaCountRollState extends State<_NovaCountRoll>
+    with SingleTickerProviderStateMixin {
+  // Made in initState, not lazily: a count that never changed must not
+  // create its controller while being disposed.
+  late final AnimationController _roll;
+  num? _from;
+
+  @override
+  void initState() {
+    super.initState();
+    _roll = AnimationController(
+      vsync: this,
+      duration: NovaMotion.base,
+      value: 1,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _NovaCountRoll oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value == widget.value) return;
+    if (widget.reduced ||
+        widget.format(oldWidget.value) == widget.format(widget.value)) {
+      _from = null;
+      _roll.value = 1;
+      return;
+    }
+    _from = oldWidget.value;
+    _roll.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _roll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(widget.format(widget.value), style: widget.style);
+    final from = _from;
+    if (from == null) return text;
+    final up = widget.value > from ? 1.0 : -1.0;
+    final old = ExcludeSemantics(
+      child: Text(widget.format(from), style: widget.style),
+    );
+    return AnimatedBuilder(
+      animation: _roll,
+      builder: (context, _) {
+        if (_roll.isCompleted) return text;
+        final t = NovaMotion.standard.transform(_roll.value);
+        return ClipRect(
+          child: Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [
+              Opacity(
+                opacity: 1 - t,
+                child: FractionalTranslation(
+                  translation: Offset(0, -up * t),
+                  child: old,
+                ),
+              ),
+              Opacity(
+                opacity: t,
+                child: FractionalTranslation(
+                  translation: Offset(0, up * (1 - t)),
+                  child: text,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Drives a [NovaShake]: [shake] plays one horizontal shake.
+class NovaShakeController {
+  _NovaShakeState? _state;
+
+  /// Shakes once, about 360 ms. Under Reduce Motion nothing moves: an error
+  /// always comes with words, so the shake is never the only cue.
+  void shake() => _state?._shake();
+}
+
+/// Shakes its child sideways once when its [controller] asks: the "that's
+/// not right" of a wrong code or a malformed email.
+class NovaShake extends StatefulWidget {
+  const NovaShake({
+    super.key,
+    required this.controller,
+    required this.child,
+    this.distance = 8,
+  });
+  final NovaShakeController controller;
+  final Widget child;
+
+  /// How far it travels each way.
+  final double distance;
+
+  static const duration = Duration(milliseconds: 360);
+
+  @override
+  State<NovaShake> createState() => _NovaShakeState();
+}
+
+class _NovaShakeState extends State<NovaShake>
+    with SingleTickerProviderStateMixin {
+  late final _anim = AnimationController(
+    vsync: this,
+    duration: NovaShake.duration,
+  );
+
+  void _shake() {
+    if (!mounted || NovaMotion.of(context).reduced) return;
+    _anim.forward(from: 0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller._state = this;
+  }
+
+  @override
+  void didUpdateWidget(covariant NovaShake oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      if (oldWidget.controller._state == this) {
+        oldWidget.controller._state = null;
+      }
+      widget.controller._state = this;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller._state == this) widget.controller._state = null;
+    _anim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _anim,
+    builder: (context, child) => Transform.translate(
+      // Two full swings that die out, so it settles rather than stops.
+      offset: Offset(
+        math.sin(_anim.value * math.pi * 4) *
+            widget.distance *
+            (1 - _anim.value),
+        0,
+      ),
+      child: child,
+    ),
+    child: widget.child,
+  );
+}
+
+/// The app's one page route: Cupertino's horizontal slide with an
+/// edge-swipe back that follows the finger, on every platform.
+/// [fullscreenDialog] rises from the bottom instead.
+Route<T> novaRoute<T>(
+  WidgetBuilder builder, {
+  bool fullscreenDialog = false,
+  RouteSettings? settings,
+}) => CupertinoPageRoute<T>(
+  builder: builder,
+  fullscreenDialog: fullscreenDialog,
+  settings: settings,
+);
+
+/// The app's one bottom sheet: [showModalBottomSheet] with the sheet's
+/// rounded corners and surface, arriving over [NovaMotion.page] on
+/// [NovaMotion.enter] and leaving faster ([NovaMotion.exit]) on
+/// [NovaMotion.leave]. Parameters mirror [showModalBottomSheet], so a call
+/// moves over unchanged.
+Future<T?> showNovaSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool isScrollControlled = false,
+  bool useSafeArea = true,
+  bool enableDrag = true,
+  bool showDragHandle = false,
+  bool isDismissible = true,
+  bool useRootNavigator = false,
+  Color? backgroundColor,
+  Color? barrierColor,
+  ShapeBorder? shape,
+  Clip? clipBehavior,
+  BoxConstraints? constraints,
+  RouteSettings? routeSettings,
+}) => showModalBottomSheet<T>(
+  context: context,
+  builder: builder,
+  isScrollControlled: isScrollControlled,
+  useSafeArea: useSafeArea,
+  enableDrag: enableDrag,
+  showDragHandle: showDragHandle,
+  isDismissible: isDismissible,
+  useRootNavigator: useRootNavigator,
+  backgroundColor: backgroundColor ?? Nova.sheet,
+  barrierColor: barrierColor,
+  shape:
+      shape ??
+      const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(NovaRadius.sheet),
+        ),
+      ),
+  clipBehavior: clipBehavior,
+  constraints: constraints,
+  routeSettings: routeSettings,
+  sheetAnimationStyle: AnimationStyle(
+    duration: NovaMotion.page,
+    reverseDuration: NovaMotion.exit(NovaMotion.page),
+    curve: NovaMotion.enter,
+    reverseCurve: NovaMotion.leave,
+  ),
+);

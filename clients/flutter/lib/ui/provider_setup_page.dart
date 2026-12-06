@@ -20,6 +20,7 @@ import 'credential_ui.dart';
 import 'local_dialog.dart';
 import 'provider_setup_copy.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// Opens the provider setup page and completes when it is closed.
 Future<void> showProviderSetupPage(
@@ -31,8 +32,8 @@ Future<void> showProviderSetupPage(
   Future<void> Function(BuildContext)? onManageCredentials,
   Future<bool> Function(BuildContext)? onChatGpt,
 }) => Navigator.of(context).push<void>(
-  MaterialPageRoute(
-    builder: (_) => ProviderSetupPage(
+  novaRoute(
+    (_) => ProviderSetupPage(
       backend: backend,
       view: view,
       language: language,
@@ -486,8 +487,8 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
 
   Future<void> _openDetail(SavedProvider provider) async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ProviderDetailPage(
+      novaRoute(
+        (_) => ProviderDetailPage(
           backend: widget.backend,
           provider: provider,
           view: _view,
@@ -1000,8 +1001,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
   Future<void> _chooseModel(ModelOption option) async {
     if (_busy) return;
     final copy = _copy;
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
@@ -1292,8 +1293,8 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
                     title: copy.viewAll(options.length),
                     trailing: const CupertinoListTileChevron(),
                     onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => _AllModelsPage(
+                      novaRoute(
+                        (_) => _AllModelsPage(
                           title: copy.allModelsTitle(
                             widget.provider.labelFor(widget.language),
                           ),

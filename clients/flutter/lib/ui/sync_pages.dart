@@ -10,6 +10,7 @@ import '../sync/space_sync.dart';
 import '../sync/sync_crypto.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 // S2 boards A ② ③ and B ①: the recovery code, adding a device and the
 // shared pieces of the join flow.
@@ -97,9 +98,9 @@ Future<void> showRecoveryCode(
   required String code,
   required String language,
 }) => Navigator.of(context).push(
-  MaterialPageRoute<void>(
+  novaRoute<void>(
     fullscreenDialog: true,
-    builder: (_) => _RecoveryCodePage(code: code, language: language),
+    (_) => _RecoveryCodePage(code: code, language: language),
   ),
 );
 
@@ -109,8 +110,8 @@ class _RecoveryCodePage extends StatelessWidget {
   String t(String zh, String en) => _t(language, zh, en);
 
   Future<void> _skip(BuildContext context) async {
-    final skip = await showModalBottomSheet<bool>(
-      context: context,
+    final skip = await showNovaSheet<bool>(
+      context,
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
@@ -356,8 +357,8 @@ class _AddDevicePageState extends State<AddDevicePage> {
     }
   }
 
-  Future<bool?> _confirm(String code) => showModalBottomSheet<bool>(
-    context: context,
+  Future<bool?> _confirm(String code) => showNovaSheet<bool>(
+    context,
     isDismissible: false,
     enableDrag: false,
     builder: (sheet) => SafeArea(

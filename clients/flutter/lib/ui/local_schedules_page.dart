@@ -144,9 +144,9 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         : existing['rule']['timezone'] as String;
     if (!mounted) return;
     final input = await Navigator.of(context).push<Map<String, dynamic>>(
-      MaterialPageRoute(
+      novaRoute(
         fullscreenDialog: true,
-        builder: (context) => _ScheduleForm(
+        (context) => _ScheduleForm(
           existing: existing,
           zone: zone,
           language: widget.language,

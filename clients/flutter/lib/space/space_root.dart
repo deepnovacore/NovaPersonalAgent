@@ -28,6 +28,7 @@ import 'native_scope.dart';
 import 'space_leave.dart';
 import 'space_samples.dart';
 import '../ui/nova_notice.dart';
+import '../ui/motion.dart';
 
 /// The App language preference, falling back to the platform language.
 Future<String> spaceSavedLanguage() => savedAppLanguage();
@@ -207,8 +208,8 @@ class _SpaceRootState extends State<SpaceRoot> {
       ? null
       : (page) => unawaited(
           Navigator.of(page).push(
-            MaterialPageRoute<void>(
-              builder: (_) => ExperienceChooser(
+            novaRoute<void>(
+              (_) => ExperienceChooser(
                 catalog: catalog,
                 language: language,
                 leave: _confirmLeave,
@@ -743,8 +744,8 @@ class _SpaceChooserState extends State<_SpaceChooser> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: FilledButton.icon(
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => _CreateSpace(
+              novaRoute<void>(
+                (_) => _CreateSpace(
                   catalog: catalog,
                   language: language,
                   joinSpace: widget.joinSpace,

@@ -79,6 +79,36 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ], hue: NovaHue.conversation),
+      // Low and apart from what is used every day: it loses messages.
+      if (agentCore case final host?)
+        SettingsSection(
+          null,
+          [
+            (
+              'clear_main',
+              _t('清空主对话', 'Clear main conversation'),
+              LucideIcons.trash2,
+            ),
+          ],
+          destructive: {'clear_main'},
+          disabled: {
+            if (_mainClearBlocked(host) ||
+                emptyIdeaOpening(
+                  host.store.conversation(ConversationStore.mainId)['messages']
+                      as List,
+                ))
+              'clear_main',
+          },
+          footer: _mainClearBlocked(host)
+              ? _t(
+                  '有任务在进行，结束后再清空。',
+                  'A task is running. Clear it once it ends.',
+                )
+              : _t(
+                  named('只清空和 Nova 的主对话；记忆和任务都不受影响。', _assistantName),
+                  'Only your main conversation with $_assistantName; memories and tasks stay.',
+                ),
+        ),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
@@ -91,6 +121,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
             language,
             available: phoneChannel != null,
           ),
+          if (callController != null)
+            ('calls', _t('AI 接打电话', 'AI phone calls'), LucideIcons.phoneCall),
           if (browser != null)
             (
               'browser_logins',
@@ -105,16 +137,25 @@ extension _SettingsRoutes on _WorkbenchShellState {
               LucideIcons.share,
             ),
           ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+          if (widget.space != null && widget.onSwitchSpace != null)
+            (
+              'switch_space',
+              _t('切换空间', 'Switch Space'),
+              LucideIcons.arrowLeftRight,
+            ),
         ],
         subtitles: {
+          if (callController case final calls?)
+            'calls': callsStandingLabel(calls, language),
           if (lifeHost.removedNotice?.seenDevices == false)
             'devices': _t('已移出空间', 'Removed from Space'),
         },
         attention: {'devices'},
         hue: NovaHue.devices,
       ),
-      SettingsSection(_t('数据', 'Data'), [
+      SettingsSection(_t('数据与高级', 'Data and advanced'), [
         ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
+        ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
       ], hue: NovaHue.data),
       // Experience Spaces leave out most of the tools these cases check.
       if (devToolsEnabled && agentCore != null && !_experience)
@@ -227,6 +268,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _modelServices();
       case 'devices':
         await _devices();
+      case 'clear_main':
+        await _clearMain();
+      case 'switch_space':
+        widget.onSwitchSpace?.call();
       case 'phone_control':
         final channel = phoneChannel;
         if (channel != null && mounted) {

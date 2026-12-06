@@ -134,8 +134,8 @@ Future<void> openPhoneSetupWizard(
   String language = 'zh',
   bool startAtPairing = false,
 }) => Navigator.of(context).push<void>(
-  MaterialPageRoute(
-    builder: (_) => PhoneSetupWizard(
+  novaRoute(
+    (_) => PhoneSetupWizard(
       channel: channel,
       language: language,
       startAtPairing: startAtPairing,
