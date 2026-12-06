@@ -213,9 +213,14 @@ String memoryFailureText(Object error, String language) {
   };
 }
 
-/// The memories themselves, without a page around them: grouped into
-/// 今天 / 近 7 天 / 更早 cards, tap one to reword it, swipe it away to
-/// forget it with undo. Shared by [MemoryPage] and the assistant's own page.
+/// Which memories the chips above the list let through.
+enum MemoryFilter { all, fact, preference }
+
+/// The memories themselves, without a page around them (board persona-page
+/// ② M1): 全部 / 事实 / 偏好 chips, then one card per memory under
+/// 今天 / 近 7 天 / 更早, its kind shown by icon, hue and word. Tap one to
+/// reword it, swipe it away to forget it with undo. Shared by [MemoryPage]
+/// and the assistant's own page.
 ///
 /// [pending] belongs to whoever shows the list, which writes and disposes it.
 class MemoryList extends StatefulWidget {
@@ -226,6 +231,7 @@ class MemoryList extends StatefulWidget {
     required this.language,
     this.assistantName = 'Nova',
     this.header,
+    this.trailing,
     this.emptyText,
     this.onChanged,
     this.padding,
@@ -236,6 +242,9 @@ class MemoryList extends StatefulWidget {
 
   /// Above the first group, while there is something to show.
   final Widget? header;
+
+  /// At the end of the chip row (「管理全部」).
+  final Widget? trailing;
 
   /// What an empty list says; by default how to add one with +.
   final String? emptyText;
@@ -250,6 +259,7 @@ class MemoryList extends StatefulWidget {
 
 class _MemoryListState extends State<MemoryList> {
   PendingForget get _pending => widget.pending;
+  var _filter = MemoryFilter.all;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -358,7 +368,17 @@ class _MemoryListState extends State<MemoryList> {
         icon: LucideIcons.brain,
       );
     }
-    final groups = groupByRecency(entries, (e) => e.createdAt);
+    final facts = entries.where((e) => e.kind != 'preference').length;
+    final shown = [
+      for (final entry in entries)
+        if (switch (_filter) {
+          MemoryFilter.all => true,
+          MemoryFilter.fact => entry.kind != 'preference',
+          MemoryFilter.preference => entry.kind == 'preference',
+        })
+          entry,
+    ];
+    final groups = groupByRecency(shown, (e) => e.createdAt);
     return ListView(
       padding:
           widget.padding ??
@@ -368,55 +388,249 @@ class _MemoryListState extends State<MemoryList> {
           ),
       children: [
         ?widget.header,
-        for (final (index, (group, rows)) in groups.indexed)
-          NovaSection(
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (filter, label, n) in [
+                        (MemoryFilter.all, t('全部', 'All'), entries.length),
+                        (MemoryFilter.fact, t('事实', 'Facts'), facts),
+                        (
+                          MemoryFilter.preference,
+                          t('偏好', 'Preferences'),
+                          entries.length - facts,
+                        ),
+                      ]) ...[
+                        if (filter != MemoryFilter.all)
+                          const SizedBox(width: 8),
+                        _chip(filter, label, n),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (widget.trailing case final trailing?)
+                // At most 40% of the row, so large text wraps it instead
+                // of pushing past the edge.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * .4,
+                  ),
+                  child: trailing,
+                ),
+            ],
+          ),
+        ),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+            child: Text(
+              _filter == MemoryFilter.fact
+                  ? t('还没有记下事实。', 'No facts yet.')
+                  : t('还没有记下偏好。', 'No preferences yet.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Nova.tertiary, fontSize: 14),
+            ),
+          ),
+        for (final (group, rows) in groups) ...[
+          Padding(
             key: ValueKey('memory.group.${group.name}'),
-            header: recencyGroupLabel(group, widget.language),
-            footer: index == groups.length - 1
-                ? t('点一条可以改，左滑忘掉。', 'Tap to edit. Swipe left to forget.')
-                : null,
-            children: [for (final entry in rows) _row(entry)],
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 14, 20, 8),
+            child: Semantics(
+              header: true,
+              child: Text(
+                recencyGroupLabel(group, widget.language),
+                style: TextStyle(
+                  color: Nova.secondary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          for (final entry in rows) _row(entry),
+        ],
+        if (shown.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              t('点一条可以改，左滑忘掉。', 'Tap to edit. Swipe left to forget.'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Nova.tertiary, fontSize: 12),
+            ),
           ),
       ],
     );
   }
 
-  Widget _row(LocalMemoryEntry entry) => Dismissible(
-    key: ValueKey('memory.${entry.id}'),
-    direction: DismissDirection.endToStart,
-    background: Container(
-      color: Nova.red,
-      alignment: AlignmentDirectional.centerEnd,
-      padding: const EdgeInsetsDirectional.only(end: 20),
-      child: Text(
-        t('忘掉', 'Forget'),
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
+  /// One filter: selected is solid ink, so it never competes with the
+  /// kinds' own hues. 44 pt to tap around the 32 pt chip.
+  Widget _chip(MemoryFilter filter, String label, int count) {
+    final selected = filter == _filter;
+    return Semantics(
+      key: ValueKey('memory.filter.${filter.name}'),
+      button: true,
+      selected: selected,
+      label: '$label $count',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _filter = filter),
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              decoration: BoxDecoration(
+                color: selected ? Nova.text : Nova.cell,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              alignment: Alignment.center,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '$label '),
+                    TextSpan(
+                      text: '$count',
+                      style: TextStyle(
+                        color: selected
+                            ? Nova.page.withValues(alpha: .7)
+                            : Nova.tertiary,
+                        fontSize: 13,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                style: TextStyle(
+                  color: selected ? Nova.page : Nova.secondary,
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
-    ),
-    onDismissed: (_) => _forget(entry),
-    child: Semantics(
-      customSemanticsActions: {
-        CustomSemanticsAction(label: t('忘掉', 'Forget')): () => _forget(entry),
-      },
-      child: NovaTile(
-        title: entry.text,
-        subtitle: Text(
-          [
-            entry.kind == 'preference'
-                ? t('偏好', 'Preference')
-                : t('事实', 'Fact'),
-            _date(entry.createdAt),
-          ].join(' · '),
-          style: TextStyle(color: Nova.tertiary, fontSize: 13),
+    );
+  }
+
+  Widget _row(LocalMemoryEntry entry) {
+    final preference = entry.kind == 'preference';
+    final hue = preference ? Nova.voice : NovaHue.outside;
+    final kind = preference ? t('偏好', 'Preference') : t('事实', 'Fact');
+    final radius = BorderRadius.circular(18);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Dismissible(
+        key: ValueKey('memory.${entry.id}'),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          decoration: BoxDecoration(color: Nova.red, borderRadius: radius),
+          alignment: AlignmentDirectional.centerEnd,
+          padding: const EdgeInsetsDirectional.only(end: 20),
+          child: Text(
+            t('忘掉', 'Forget'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
-        onTap: () => unawaited(_edit(entry)),
+        onDismissed: (_) => _forget(entry),
+        child: Semantics(
+          customSemanticsActions: {
+            CustomSemanticsAction(label: t('忘掉', 'Forget')): () =>
+                _forget(entry),
+          },
+          child: DecoratedBox(
+            decoration: novaSurface(
+              context,
+              level: NovaLevel.resting,
+              radius: radius,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: () => unawaited(_edit(entry)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ExcludeSemantics(
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: hue.withValues(alpha: Nova.dark ? .18 : .12),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Icon(
+                            preference
+                                ? LucideIcons.heart
+                                : LucideIcons.bookmark,
+                            size: 17,
+                            color: hue,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.text,
+                              style: TextStyle(
+                                color: Nova.text,
+                                fontSize: 15,
+                                height: 1.5,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: kind,
+                                    style: TextStyle(
+                                      color: hue,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: ' · ${_date(entry.createdAt)}',
+                                  ),
+                                ],
+                              ),
+                              style: TextStyle(
+                                color: Nova.tertiary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   String _date(DateTime at) {
     final local = at.toLocal();

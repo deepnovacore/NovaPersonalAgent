@@ -2688,6 +2688,35 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               assistantName: _assistantName,
               avatar: _progressAvatar,
             ),
+      diaryCount: diary?.entries.length,
+      // The same profile the bottom bar's tab shows, kept current there.
+      profile: _experience
+          ? null
+          : (context, child) => ListenableBuilder(
+              listenable: Listenable.merge([lifeHost, _profileChanges]),
+              builder: (context, _) {
+                final connector = feishu;
+                if (connector == null) return child(_localProfileView(null));
+                return LocalProfileScope(
+                  host: connector,
+                  publication: lifeHost.publication,
+                  repository: profileAgent?.repository,
+                  revision: _profileRevision,
+                  changes: profileGeneration,
+                  builder: (context, _, value, _, _, _) =>
+                      child(_localProfileView(value)),
+                );
+              },
+            ),
+      onEditUserName: _experience
+          ? null
+          : () => unawaited(
+              editUserName(
+                context,
+                store: UserNameStore.shared,
+                language: language,
+              ),
+            ),
       onEditPersona: () => unawaited(_openNova()),
     );
     if (!mounted) return;
