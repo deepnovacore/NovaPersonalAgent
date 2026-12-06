@@ -41,7 +41,10 @@ export async function main(argv, {
   if (!valid) { write(HELP); return 2 }
   if (envFile) loadEnvFile(envFile)
   if (command === 'start') {
-    environment.CODEX_RESOURCES_PATH ??= fileURLToPath(new URL('../resources', import.meta.url))
+    // One package carries each supported target's native resources (scripts/pack-server.mjs).
+    const target = {'linux-x64': 'linux-x64-gnu', 'darwin-arm64': 'darwin-arm64'}[`${process.platform}-${process.arch}`]
+    if (target === undefined) { write('nova-personal-agent-server supports Linux x64 and macOS arm64.\n'); return 2 }
+    environment.CODEX_RESOURCES_PATH ??= fileURLToPath(new URL(`../resources/${target}`, import.meta.url))
     return (await load('entry')).runServerEntry({environment})
   }
   const config = await load('config')

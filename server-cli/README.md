@@ -4,7 +4,7 @@ v0.4.0 brings scheduled Agent Tasks, incremental source processing, source-backe
 
 [Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Release notes](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.4.0)
 
-Run Nova without Electron on Ubuntu 22.04+ x64 using Node.js >=22.14.0.
+Run Nova without Electron on Ubuntu 22.04+ x64 or macOS on Apple silicon using Node.js >=22.14.0.
 
 ```sh
 npm install --global nova-personal-agent-server@latest

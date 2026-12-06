@@ -132,12 +132,18 @@ jobs:
           mkdir -p candidate
           cp clients/desktop/dist/*.AppImage candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.AppImage
           cp clients/desktop/dist/*.deb candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.deb
-          node scripts/pack-server.mjs candidate
-          npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/novapersonal-server --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server
           xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.AppImage"
           xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.deb"
+      # The headless package carries each target's native resources; server-package packs them into one tarball.
+      - name: Stage headless server native resources
+        if: runner.os != 'Windows'
+        run: node scripts/pack-server.mjs --stage-native server-native
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Windows'
+        with:
+          name: server-native-${{ matrix.target }}
+          path: server-native/*/
+          if-no-files-found: error
       - name: Write CLI download checksums
         shell: bash
         run: |
@@ -166,3 +172,59 @@ jobs:
           name: candidate-${{ matrix.target }}
           path: candidate/*
           if-no-files-found: error
+
+  server-package:
+    name: server-package
+    needs: platform-candidate
+    if: inputs.candidate_scope == 'full'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run build --workspace @nova-personal-agent/runtime && npm run build --workspace @nova-personal-agent/relay
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-native-*
+          path: server-native
+      - name: Pack one headless package for Linux x64 and macOS arm64
+        run: |
+          mkdir -p candidate
+          node scripts/pack-server.mjs candidate --native server-native/server-native-linux-x64/linux-x64-gnu --native server-native/server-native-darwin-arm64/darwin-arm64
+          npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
+          server-smoke/node_modules/.bin/novapersonal-server --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server
+          cd candidate && for artifact in *; do sha256sum "$artifact" > "$artifact.sha256"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-server
+          path: candidate/*
+          if-no-files-found: error
+
+  server-package-macos:
+    name: server-package-macos
+    needs: server-package
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-server
+          path: candidate
+      - name: Verify the headless package on macOS
+        run: |
+          npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
+          server-smoke/node_modules/.bin/novapersonal-server --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server

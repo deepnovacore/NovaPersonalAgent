@@ -150,7 +150,7 @@ Building the iSH runtime requires Meson, Ninja, `ld.lld`, and libarchive ([detai
 
 | Platform | Desktop app (Host or standalone) | Headless server | Mobile Client |
 |---|---|---|---|
-| macOS arm64 | ✅ Native echo cancellation | ✅ From source | Pairs to a Host via relay, or runs standalone |
+| macOS arm64 | ✅ Native echo cancellation | ✅ npm package | Pairs to a Host via relay, or runs standalone |
 | Windows x64 | ✅ | ❌ | Pairs to a Host via relay, or runs standalone |
 | Ubuntu 22.04+ x64 | ✅ | ✅ npm package | Pairs to a Host via relay, or runs standalone |
 
