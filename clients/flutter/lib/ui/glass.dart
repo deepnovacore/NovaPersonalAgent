@@ -39,7 +39,6 @@ class NovaGlass extends StatelessWidget {
     required this.child,
     required this.fallback,
     this.radius,
-    this.corners,
     this.tint,
     this.keys = 0,
     this.selected = 0,
@@ -47,10 +46,6 @@ class NovaGlass extends StatelessWidget {
   final Widget child;
   final Decoration fallback;
   final double? radius;
-
-  /// Different radii per corner, as a message bubble's tail; overrides
-  /// [radius].
-  final BorderRadius? corners;
   final Color? tint;
   final int keys, selected;
 
@@ -59,9 +54,7 @@ class NovaGlass extends StatelessWidget {
     if (!novaGlassAvailable) {
       return DecoratedBox(decoration: fallback, child: child);
     }
-    final OutlinedBorder shape = corners != null
-        ? RoundedSuperellipseBorder(borderRadius: corners!)
-        : radius == null
+    final OutlinedBorder shape = radius == null
         ? const StadiumBorder()
         : RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(radius!),
@@ -78,7 +71,6 @@ class NovaGlass extends StatelessWidget {
           Positioned.fill(
             child: NovaGlassSurface(
               radius: radius,
-              corners: corners,
               tint: tint,
               keys: keys,
               selected: selected,
@@ -99,7 +91,6 @@ class NovaGlassSurface extends StatefulWidget {
   const NovaGlassSurface({
     super.key,
     required this.radius,
-    this.corners,
     required this.tint,
     required this.keys,
     required this.selected,
@@ -107,7 +98,6 @@ class NovaGlassSurface extends StatefulWidget {
     required this.accent,
   });
   final double? radius;
-  final BorderRadius? corners;
   final Color? tint;
   final int keys, selected;
   final bool dark;
@@ -120,12 +110,12 @@ class NovaGlassSurface extends StatefulWidget {
 class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
   MethodChannel? _channel;
 
+  /// What the native view was created with: a change that lands before the
+  /// view exists has no channel to go to and is sent once it does.
+  Map<String, Object?>? _created;
+
   Map<String, Object?> get _params => {
     'radius': widget.radius ?? -1.0,
-    'corners': switch (widget.corners) {
-      final c? => [c.topLeft.x, c.topRight.x, c.bottomLeft.x, c.bottomRight.x],
-      null => null,
-    },
     'tint': widget.tint?.toARGB32(),
     'count': widget.keys,
     'selected': widget.selected,
@@ -140,7 +130,6 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
   void didUpdateWidget(NovaGlassSurface old) {
     super.didUpdateWidget(old);
     if (old.radius != widget.radius ||
-        old.corners != widget.corners ||
         old.tint != widget.tint ||
         old.keys != widget.keys ||
         old.selected != widget.selected ||
@@ -150,13 +139,21 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
     }
   }
 
+  void _viewCreated(int id) {
+    final channel = _channel = MethodChannel('nova/glass/$id');
+    final now = _params;
+    if (!mapEquals(now, _created)) {
+      channel.invokeMethod<void>('update', now).ignore();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => IgnorePointer(
     child: UiKitView(
       viewType: 'nova/glass',
-      creationParams: _params,
+      creationParams: _created ??= _params,
       creationParamsCodec: const StandardMessageCodec(),
-      onPlatformViewCreated: (id) => _channel = MethodChannel('nova/glass/$id'),
+      onPlatformViewCreated: _viewCreated,
     ),
   );
 }

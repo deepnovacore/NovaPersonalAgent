@@ -55,8 +55,6 @@ final class NovaGlassSurface: UIView {
   private let glass = UIVisualEffectView(effect: nil)
   private let droplet = UIView()
   private var radius: CGFloat = -1
-  /// Top-left, top-right, bottom-left, bottom-right; overrides `radius`.
-  private var corners: [CGFloat]?
   private var tint: UIColor?
   private var count = 0
   private var selected = 0
@@ -84,9 +82,6 @@ final class NovaGlassSurface: UIView {
     let oldTint = tint
     let oldSelected = selected
     if let value = args["radius"] as? Double { radius = CGFloat(value) }
-    if args.keys.contains("corners") {
-      corners = (args["corners"] as? [Double]).flatMap { $0.count == 4 ? $0.map { CGFloat($0) } : nil }
-    }
     if args.keys.contains("tint") { tint = (args["tint"] as? Int).map { UIColor(argb: $0) } }
     if let value = args["count"] as? Int { count = max(value, 0) }
     if let value = args["selected"] as? Int { selected = value }
@@ -110,7 +105,8 @@ final class NovaGlassSurface: UIView {
     droplet.backgroundColor = accent.withAlphaComponent(dark ? 0.16 : 0.10)
     droplet.layer.borderColor = UIColor.white.withAlphaComponent(dark ? 0.25 : 0.7).cgColor
     droplet.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
-    guard count > 0, !still, selected != oldSelected else {
+    // Before its first layout there is nowhere to travel: layout places it.
+    guard count > 0, !still, selected != oldSelected, bounds.width > 0 else {
       setNeedsLayout()
       return
     }
@@ -129,6 +125,8 @@ final class NovaGlassSurface: UIView {
       height: end.height)
     droplet.layer.removeAllAnimations()
     droplet.frame = start
+    droplet.layer.cornerRadius = end.height / 2
+    droplet.layer.cornerRadius = end.height / 2
     UIView.animate(withDuration: 0.1, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
       self.droplet.frame = reach
     } completion: { finished in
@@ -140,30 +138,28 @@ final class NovaGlassSurface: UIView {
   }
 
   private func applyMaterial() {
+    // Built with an SDK that has Liquid Glass (Xcode 26, Swift 6.2); older
+    // toolchains keep the blur below.
+    #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       let effect = UIGlassEffect(style: .regular)
       effect.isInteractive = false
       effect.tintColor = tint
       glass.effect = effect
-      if let c = corners {
-        glass.cornerConfiguration = .corners(
-          topLeftRadius: .fixed(c[0]), topRightRadius: .fixed(c[1]),
-          bottomLeftRadius: .fixed(c[2]), bottomRightRadius: .fixed(c[3]))
-      } else {
-        glass.cornerConfiguration = radius < 0 ? .capsule() : .corners(radius: .fixed(radius))
-      }
-    } else {
-      // Flutter only asks for this view on iOS 26; keep a sane material anyway.
-      glass.effect = UIBlurEffect(style: .systemThinMaterial)
-      glass.clipsToBounds = true
-      glass.layer.cornerCurve = .continuous
+      glass.cornerConfiguration = radius < 0 ? .capsule() : .corners(radius: .fixed(radius))
+      return
     }
+    #endif
+    // Flutter only asks for this view on iOS 26; keep a sane material anyway.
+    glass.effect = UIBlurEffect(style: .systemThinMaterial)
+    glass.clipsToBounds = true
+    glass.layer.cornerCurve = .continuous
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     glass.frame = bounds
-    if glass.clipsToBounds { glass.layer.cornerRadius = corners?.max() ?? (radius < 0 ? bounds.height / 2 : radius) }
+    if glass.clipsToBounds { glass.layer.cornerRadius = radius < 0 ? bounds.height / 2 : radius }
     layoutDroplet()
   }
 

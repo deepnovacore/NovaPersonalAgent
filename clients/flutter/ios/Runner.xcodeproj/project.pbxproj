@@ -15,7 +15,6 @@
 		A11234567890ABCDEF000005 /* NovaBackgroundExecution.m in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000005 /* NovaBackgroundExecution.m */; };
 		A11234567890ABCDEF000004 /* ArtifactWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000004 /* ArtifactWebHost.swift */; };
 		A11234567890ABCDEF000020 /* BrowserWebHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000020 /* BrowserWebHost.swift */; };
-		A11234567890ABCDEF0000A1 /* NovaGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF0000A1 /* NovaGlass.swift */; };
 		A11234567890ABCDEF000008 /* NovaScheduleBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000008 /* NovaScheduleBridge.swift */; };
 		A11234567890ABCDEF000009 /* NovaScheduleCalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */; };
 		A11234567890ABCDEF000003 /* LocalAgentHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01234567890ABCDEF000003 /* LocalAgentHost.swift */; };
@@ -102,7 +101,6 @@
 		A01234567890ABCDEF000005 /* NovaBackgroundExecution.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NovaBackgroundExecution.m; sourceTree = "<group>"; };
 		A01234567890ABCDEF000004 /* ArtifactWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactWebHost.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000020 /* BrowserWebHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWebHost.swift; sourceTree = "<group>"; };
-		A01234567890ABCDEF0000A1 /* NovaGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaGlass.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000008 /* NovaScheduleBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaScheduleBridge.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaScheduleCalendar.swift; sourceTree = "<group>"; };
 		A01234567890ABCDEF000003 /* LocalAgentHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAgentHost.swift; sourceTree = "<group>"; };
@@ -252,7 +250,6 @@
 				A01234567890ABCDEF000007 /* ModelStreamParser.swift */,
 				A01234567890ABCDEF000004 /* ArtifactWebHost.swift */,
 				A01234567890ABCDEF000020 /* BrowserWebHost.swift */,
-				A01234567890ABCDEF0000A1 /* NovaGlass.swift */,
 				A01234567890ABCDEF000008 /* NovaScheduleBridge.swift */,
 				F00000000000000000000001 /* NovaInbox.swift */,
 				F00000000000000000000002 /* NovaInboxBridge.swift */,
@@ -473,7 +470,6 @@
 				A11234567890ABCDEF000007 /* ModelStreamParser.swift in Sources */,
 				A11234567890ABCDEF000004 /* ArtifactWebHost.swift in Sources */,
 				A11234567890ABCDEF000020 /* BrowserWebHost.swift in Sources */,
-				A11234567890ABCDEF0000A1 /* NovaGlass.swift in Sources */,
 				A11234567890ABCDEF000008 /* NovaScheduleBridge.swift in Sources */,
 				F10000000000000000000001 /* NovaInbox.swift in Sources */,
 				F10000000000000000000002 /* NovaInboxBridge.swift in Sources */,
@@ -552,8 +548,8 @@
 		249021D3217E4FDB00AE95B9 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = NearSideGlass;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -681,8 +677,8 @@
 		97C147031CF9000F007C117D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = NearSideGlass;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";
@@ -745,8 +741,8 @@
 		97C147041CF9000F007C117D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.glass;
-				NOVA_DISPLAY_NAME = NearSideGlass;
+				NOVA_BUNDLE_ID_BASE = com.nova.novaMobile.dev;
+				NOVA_DISPLAY_NAME = NearSideDev;
 				NOVA_PUSH_SHARED_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).push.shared";
 				NOVA_PUSH_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).NotificationService";
 				NOVA_SHARE_EXTENSION_IDENTIFIER = "$(NOVA_BUNDLE_ID_BASE).ShareExtension";

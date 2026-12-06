@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,23 +150,62 @@ void main() {
     expect(opened, 1);
   });
 
-  testWidgets('per-corner radii reach the native glass', (tester) async {
-    debugNovaGlass = true;
-    await tester.pumpWidget(
-      page(
-        const NovaGlass(
-          fallback: BoxDecoration(),
-          corners: BorderRadius.only(
-            topLeft: Radius.circular(24),
-            topRight: Radius.circular(24),
+  testWidgets(
+    'a change before the native view exists reaches it once it does',
+    (tester) async {
+      debugNovaGlass = true;
+      final updates = <Map<Object?, Object?>>[];
+      // The engine is still making the view until this completes.
+      final made = Completer<void>();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      // Answer the view's own channel, whatever id the engine gives it.
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+        call,
+      ) async {
+        if (call.method == 'create') {
+          final args = call.arguments as Map<Object?, Object?>;
+          created.add(
+            const StandardMessageCodec().decodeMessage(
+                  ByteData.sublistView(args['params']! as Uint8List),
+                )
+                as Map<Object?, Object?>,
+          );
+          final channel = MethodChannel('nova/glass/${args['id']}');
+          messenger.setMockMethodCallHandler(channel, (update) async {
+            if (update.method == 'update') {
+              updates.add(update.arguments as Map<Object?, Object?>);
+            }
+            return null;
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          await made.future;
+        }
+        return null;
+      });
+      Widget bar(int selected) => page(
+        SizedBox(
+          width: 300,
+          height: 60,
+          child: NovaGlass(
+            fallback: const BoxDecoration(),
+            keys: 5,
+            selected: selected,
+            child: const SizedBox.expand(),
           ),
-          child: Text('hello'),
         ),
-      ),
-    );
-    expect(created.single['corners'], [24.0, 24.0, 0.0, 0.0]);
-    expect(find.text('hello'), findsOneWidget);
-  });
+      );
+      // Created with the first key; the second is chosen in the same frame
+      // the view is still being made.
+      await tester.pumpWidget(bar(0));
+      await tester.pumpWidget(bar(1));
+      expect(updates, isEmpty);
+      made.complete();
+      await tester.pumpAndSettle();
+      expect(created.single['selected'], 0);
+      expect(updates.last['selected'], 1);
+    },
+  );
 
   testWidgets('the glass moves on the same spring as Flutter', (tester) async {
     debugNovaGlass = true;
