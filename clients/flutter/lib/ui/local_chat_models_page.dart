@@ -165,9 +165,8 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
   Widget build(BuildContext context) {
     final manager = widget.manager;
     final gb = (manager.ramBytes / 1e9).round();
-    return Scaffold(
-      backgroundColor: Nova.sheet,
-      appBar: AppBar(title: Text(t('本地对话模型', 'On-device chat models'))),
+    return NovaPage(
+      title: t('本地对话模型', 'On-device chat models'),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
         children: [

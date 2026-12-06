@@ -107,7 +107,7 @@ void main() {
       expect(identical(host.store, store), isTrue);
       await tester.tapAt(const Offset(20, 20));
       await settle(tester);
-      await openSettingsItem(tester, 'Local data');
+      await openSettingsItem(tester, 'Devices');
       await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

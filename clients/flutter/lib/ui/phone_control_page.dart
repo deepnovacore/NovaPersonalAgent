@@ -200,9 +200,8 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
   @override
   Widget build(BuildContext context) {
     final status = watcher.status;
-    return Scaffold(
-      backgroundColor: Nova.sheet,
-      appBar: AppBar(title: Text(c.title)),
+    return NovaPage(
+      title: c.title,
       body: !supported
           ? Center(
               child: Padding(

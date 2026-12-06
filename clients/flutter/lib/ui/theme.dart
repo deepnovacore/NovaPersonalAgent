@@ -181,8 +181,9 @@ abstract final class NovaHue {
   /// Trial access and news: what comes in from outside.
   static Color get outside => Nova._p(0xff0f766e, 0xff2dd4bf);
 
-  /// Data and developer rows.
-  static Color get data => Nova.secondary;
+  /// Data and developer rows: the rose family, apart from the other hues.
+  static Color get data =>
+      Nova._p(NovaTint.rose.accent, NovaTint.rose.darkAccent);
 }
 
 /// The raised material of the floating bottom bar and the composer above

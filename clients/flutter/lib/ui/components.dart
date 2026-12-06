@@ -23,14 +23,15 @@ class NovaSection extends StatelessWidget {
     this.onHeaderTap,
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
-    this.raised = false,
+    this.raised,
   });
   final List<Widget> children;
 
   /// Lifts the rows off a non-white ground ([novaBackground]) as a
   /// [NovaLevel.resting] card, its header a step bolder. The list clips its
   /// rows, which would clip a shadow too, so the card is drawn around it.
-  final bool raised;
+  /// Null raises it on a [NovaPage]'s ground.
+  final bool? raised;
   final String? header, footer;
   final Widget? trailing;
   final VoidCallback? onHeaderTap;
@@ -41,6 +42,9 @@ class NovaSection extends StatelessWidget {
   final Color? surface;
   @override
   Widget build(BuildContext context) {
+    final ground = NovaGround.of(context) != null;
+    final raised = this.raised ?? ground;
+    final rows = surface ?? (ground ? Nova.sheetCell : Nova.cell);
     final headerWidget = header == null
         ? null
         : GestureDetector(
@@ -65,10 +69,10 @@ class NovaSection extends StatelessWidget {
     final footerWidget = footer == null
         ? null
         : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13));
-    final list = CupertinoListSection.insetGrouped(
+    Widget list() => CupertinoListSection.insetGrouped(
       backgroundColor: Colors.transparent,
       decoration: BoxDecoration(
-        color: surface ?? Nova.cell,
+        color: rows,
         borderRadius: BorderRadius.circular(NovaRadius.panel),
       ),
       separatorColor: Nova.separator,
@@ -77,7 +81,7 @@ class NovaSection extends StatelessWidget {
       footer: raised ? null : footerWidget,
       children: children,
     );
-    if (!raised) return list;
+    if (!raised) return list();
     final contrast = MediaQuery.highContrastOf(context);
     return Padding(
       padding: margin,
@@ -90,18 +94,20 @@ class NovaSection extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 4, 6),
               child: headerWidget,
             ),
-          DecoratedBox(
-            decoration: novaSurface(
-              context,
-              level: NovaLevel.resting,
-              radius: BorderRadius.circular(NovaRadius.panel),
+          // Nothing to list yet: the header and footer alone, no empty card.
+          if (children.isNotEmpty)
+            DecoratedBox(
+              decoration: novaSurface(
+                context,
+                level: NovaLevel.resting,
+                radius: BorderRadius.circular(NovaRadius.panel),
+              ),
+              // Inside the hairline, so the rows don't paint over it.
+              child: Padding(
+                padding: EdgeInsets.all(contrast ? 1 : .6),
+                child: list(),
+              ),
             ),
-            // Inside the hairline, so the rows don't paint over it.
-            child: Padding(
-              padding: EdgeInsets.all(contrast ? 1 : .6),
-              child: list,
-            ),
-          ),
           if (footerWidget != null)
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(4, 6, 4, 0),
@@ -153,7 +159,9 @@ class NovaTile extends StatelessWidget {
   final double leadingSize;
   @override
   Widget build(BuildContext context) => CupertinoListTile(
-    backgroundColor: surface ?? Nova.cell,
+    backgroundColor:
+        surface ??
+        (NovaGround.of(context) != null ? Nova.sheetCell : Nova.cell),
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
     leadingSize: leadingSize,
@@ -426,7 +434,7 @@ class NovaCard extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
     child: Material(
-      color: Nova.cell,
+      color: NovaGround.of(context) != null ? Nova.sheetCell : Nova.cell,
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -472,27 +480,31 @@ class NovaSwitchRow extends StatelessWidget {
 /// Quiet recessed well behind a row icon.
 ///
 /// Icons read in body ink on [Nova.inset]. [color] tints both icon and well:
-/// a meaning (danger, warning) or the row's group ([NovaHue]). High contrast
-/// adds an edge in the same colour.
+/// a meaning (danger, warning) or the row's group ([NovaHue]); on a
+/// [NovaPage] it defaults to the page's hue. High contrast adds an edge in
+/// the same colour.
 class NovaIconTile extends StatelessWidget {
   const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
   final Color? color;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
-      borderRadius: BorderRadius.circular(NovaRadius.control),
-      border: color != null && MediaQuery.highContrastOf(context)
-          ? Border.all(color: color!)
-          : null,
-    ),
-    child: SizedBox(
-      width: 30,
-      height: 30,
-      child: Icon(icon, size: 17, color: color ?? Nova.text),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final color = this.color ?? NovaGround.of(context)?.hue;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.control),
+        border: color != null && MediaQuery.highContrastOf(context)
+            ? Border.all(color: color)
+            : null,
+      ),
+      child: SizedBox(
+        width: 30,
+        height: 30,
+        child: Icon(icon, size: 17, color: color ?? Nova.text),
+      ),
+    );
+  }
 }
 
 /// An iOS-style app icon: a continuous-corner square (22.5% radius) filled
@@ -838,7 +850,23 @@ class NovaNotice extends StatelessWidget {
   }
 }
 
-/// Shared shell for pushed secondary screens: quiet sheet colour and a centered title.
+/// What a [NovaPage] tells the sections, rows and icon wells on it: the
+/// rows sit raised on [novaBackground], and an icon given no colour takes
+/// [hue]. Sheets and the home tabs have none, so they keep their own look.
+class NovaGround extends InheritedWidget {
+  const NovaGround({super.key, required this.hue, required super.child});
+  final Color hue;
+  static NovaGround? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NovaGround>();
+
+  @override
+  bool updateShouldNotify(NovaGround old) => old.hue != hue;
+}
+
+/// Shared shell for pushed secondary screens: the settings ground (cool to
+/// warm, plain sheet in high contrast), raised white groups and a centered
+/// title, as on Settings itself. [hue] tints icons given no colour; the
+/// accent by default.
 class NovaPage extends StatelessWidget {
   const NovaPage({
     super.key,
@@ -847,28 +875,37 @@ class NovaPage extends StatelessWidget {
     this.actions,
     this.floatingActionButton,
     this.leading,
+    this.hue,
   });
   final String title;
   final Widget body;
   final Widget? leading;
   final List<Widget>? actions;
   final Widget? floatingActionButton;
+  final Color? hue;
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.sheet,
-    appBar: AppBar(
-      backgroundColor: Nova.sheet,
-      centerTitle: true,
-      leading: leading,
-      title: Text(
-        title,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) {
+    final contrast = MediaQuery.highContrastOf(context);
+    return DecoratedBox(
+      decoration: contrast ? BoxDecoration(color: Nova.sheet) : novaBackground,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          centerTitle: true,
+          leading: leading,
+          title: Text(
+            title,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          actions: actions,
+        ),
+        floatingActionButton: floatingActionButton,
+        body: NovaGround(hue: hue ?? Nova.accent, child: body),
       ),
-      actions: actions,
-    ),
-    floatingActionButton: floatingActionButton,
-    body: body,
-  );
+    );
+  }
 }
 
 /// Plain accent text action, iOS style.

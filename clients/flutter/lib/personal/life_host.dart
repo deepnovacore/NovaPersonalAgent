@@ -382,6 +382,31 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     _adopt(link, ledger);
   }
 
+  /// A binding the join flow saved that was never adopted (the ledger was
+  /// not ready then): adopts it the way opening does. False when there is
+  /// none, so a new Space is not made over a join already done.
+  Future<bool> adoptSavedBinding() async {
+    final scope = _spaceScope;
+    if (sync != null || scope == null) return false;
+    final link = await SpaceSync.load(
+      scope.id,
+      store: const KeychainBindingStore(),
+      directory: await syncDirectory(),
+    );
+    if (link == null) return false;
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    if (ledger.syncLedger == null) {
+      final creating =
+          link.chain.length == 1 && link.chain.creator == link.device;
+      await ledger.startSync(setup: link, join: !creating);
+    }
+    _adopt(link, ledger);
+    return true;
+  }
+
   void _adopt(SpaceSync link, Ledger ledger) {
     sync?.removeListener(_syncChanged);
     sync = link

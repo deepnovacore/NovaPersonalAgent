@@ -411,12 +411,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建空间'));
       await tester.pumpAndSettle();
-      final page = tester.widget<Scaffold>(
-        find
-            .ancestor(of: find.text('开始'), matching: find.byType(Scaffold))
-            .first,
-      );
-      expect(page.backgroundColor?.a, 1);
+      // NovaPage paints its ground around a transparent scaffold.
+      final ground = tester
+          .widgetList<DecoratedBox>(
+            find.ancestor(
+              of: find.text('开始'),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .lastWhere((d) => d.gradient != null || d.color != null);
+      final colors = ground.gradient?.colors ?? [ground.color!];
+      expect(colors.every((c) => c.a == 1), isTrue);
     },
   );
   testWidgets('a new Space takes the assistant met on its page', (
