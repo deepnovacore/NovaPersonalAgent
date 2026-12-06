@@ -334,6 +334,7 @@ const _zh = <String, String>{
   'Note an idea': '记个想法',
   'Write one myself': '自己写一个',
   'Recently busy': '最近在忙',
+  'Add another direction': '再加一个方向',
   'Pick up next': '可以接着做',
   'Directions to set': '可以定下的方向',
   'Nova\'s ideas': '我想到的',
