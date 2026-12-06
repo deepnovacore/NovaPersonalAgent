@@ -18,6 +18,7 @@ import 'local_profile_results.dart';
 import 'theme.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
+import 'motion.dart';
 
 /// Short display copy only; detailed agent diagnostics never become progress UI.
 String profileProgressLabel(String status, {String language = 'en'}) {
@@ -155,9 +156,9 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       // The same page as 「关于你」: details, forgetting with undo, export.
       await Navigator.push<void>(
         context,
-        MaterialPageRoute(
+        novaRoute(
           // The page brings its own title bar and back key.
-          builder: (_) => page(),
+          (_) => page(),
         ),
       );
       _changed();
@@ -165,8 +166,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
     await Navigator.push<void>(
       context,
-      MaterialPageRoute(
-        builder: (routeContext) => Scaffold(
+      novaRoute(
+        (routeContext) => Scaffold(
           backgroundColor: Nova.page,
           appBar: AppBar(
             title: Text(t('近况与个人信息', 'Updates and personal info')),

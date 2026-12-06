@@ -158,7 +158,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
     with SingleTickerProviderStateMixin {
   late final AnimationController _breath = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: NovaMotion.loopCalm,
   );
   PipCorner corner = PipCorner.bottomRight;
   Offset? dragTopLeft;
@@ -586,7 +586,7 @@ class _VirtualScreenViewState extends State<VirtualScreenView>
   late final PreviewLease _lease = PreviewLease(widget.tracker.preview);
   late final AnimationController _breath = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: NovaMotion.loopCalm,
   );
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 

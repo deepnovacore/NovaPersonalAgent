@@ -11,6 +11,7 @@ import '../local_models/local_model_selections.dart';
 import 'components.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 
 /// A download size in the reader's units: "1.74 GB", "313 MB".
 String localModelSize(int bytes) => bytes >= 1000000000
@@ -277,8 +278,8 @@ class _LocalModelRowState extends State<LocalModelRow> {
         ? t('离线语音', 'Offline voice')
         : _models.single.name;
     final size = localModelSize(_total);
-    return showModalBottomSheet<String>(
-      context: context,
+    return showNovaSheet<String>(
+      context,
       useSafeArea: true,
       showDragHandle: true,
       builder: (context) => SafeArea(

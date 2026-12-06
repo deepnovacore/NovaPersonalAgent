@@ -6,14 +6,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show AssetManifest, rootBundle;
-import 'package:flutter/material.dart'
-    show MaterialPageRoute, ScaffoldMessenger, SnackBar;
+import 'package:flutter/material.dart' show ScaffoldMessenger, SnackBar;
 
 import '../dev/demo_seed.dart';
 import '../experience/get_started.dart';
 import 'nova_notice.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// Development builds only (`--dart-define=NOVA_DEV_TOOLS=true`, written by
 /// `tool/dev_keys.mjs`): a Settings section of one-tap capability checks.
@@ -509,9 +509,9 @@ Future<void> previewGetStarted(BuildContext context, String language) async {
   }
 
   await navigator.push(
-    MaterialPageRoute<void>(
+    novaRoute<void>(
       fullscreenDialog: true,
-      builder: (page) => GetStartedFlow(
+      (page) => GetStartedFlow(
         language: language,
         onCreate: (_, _) async {},
         onScanToJoin: () => leave(page),

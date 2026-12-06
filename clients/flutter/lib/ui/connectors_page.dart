@@ -47,6 +47,8 @@ class ConnectorItem {
     this.detail,
     this.onTap,
     this.disconnect,
+    this.purpose,
+    this.glance,
   });
   final String id, title;
   final Widget icon;
@@ -62,7 +64,96 @@ class ConnectorItem {
   /// A connected row whose tap offers to disconnect: the label of that
   /// choice and what it does.
   final ({String label, VoidCallback run})? disconnect;
+
+  /// What it lets Nova do for the user, in one line (the 我的 tab's
+  /// 可连接 rows, and connected rows with no [glance]).
+  final String? purpose;
+
+  /// A look at what it holds once connected (the next event, photos read);
+  /// null when there is nothing to show.
+  final String? glance;
+
+  /// Connected, or allowed but limited: the 我的 tab lists it under 已连接.
+  bool get connected =>
+      access == ConnectorAccess.connected || access == ConnectorAccess.limited;
+
+  /// Not connected but one tap away (Connect, or an amber fix): listed
+  /// under 可连接. Restricted and ask-later rows have nothing to tap.
+  bool get connectable =>
+      access == ConnectorAccess.notRequested ||
+      access == ConnectorAccess.turnedOff;
 }
+
+/// What each connector is for, by id, in one line.
+String? connectorPurpose(String id, String language) {
+  final zh = language == 'zh';
+  return switch (id) {
+    'calendar' => zh ? '提醒行程、准备会议、规划时间' : 'Trips, meeting prep, planning',
+    'photos' =>
+      zh ? '看懂你拍的照片，帮你回忆和整理' : 'Understands your photos to help you remember',
+    'notifications' =>
+      zh ? '有要紧的事第一时间告诉你' : 'Tells you right away when something matters',
+    'weather' => zh ? '出门前提醒你带伞加衣' : 'Reminds you of an umbrella or a coat',
+    'maps' => zh ? '查路线和地点，算好出门时间' : 'Routes and places, and when to leave',
+    'music' => zh ? '按心情和场景放你爱听的歌' : 'Plays what you like for the moment',
+    'alarms' => zh ? '帮你定闹钟和计时' : 'Sets alarms and timers for you',
+    'feishu' =>
+      zh ? '读文档和消息，帮你写周报' : 'Reads docs and chats, drafts your weekly report',
+    'github' =>
+      zh
+          ? '盯 PR 和 issue，有变化告诉你'
+          : 'Watches PRs and issues, tells you what changed',
+    'notion' =>
+      zh ? '把整理好的内容存进你的笔记' : 'Saves what we put together to your notes',
+    _ => null,
+  };
+}
+
+/// The Feishu row as a [ConnectorItem], for the 我的 tab.
+ConnectorItem feishuConnectorItem(
+  FeishuConnectorStatus status, {
+  required String language,
+  VoidCallback? onOpen,
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final warning = status.tone == NovaTone.warning;
+  return ConnectorItem(
+    id: 'feishu',
+    title: t('飞书', 'Feishu / Lark'),
+    icon: AppIconTile.asset('assets/connectors/feishu.png'),
+    access: warning
+        ? ConnectorAccess.turnedOff
+        : status.connect
+        ? ConnectorAccess.notRequested
+        : ConnectorAccess.connected,
+    end: warning
+        ? ConnectorFix(t('重新登录', 'Sign in again'), onOpen)
+        : status.connect
+        ? ConnectorConnect(onOpen)
+        : ConnectorState(status.label),
+    onTap: onOpen,
+    purpose: connectorPurpose('feishu', language),
+  );
+}
+
+/// GitHub or Notion as a [ConnectorItem], for the 我的 tab.
+ConnectorItem accountConnectorItem(
+  AccountConnector connector, {
+  required String language,
+  required VoidCallback onConnect,
+}) => ConnectorItem(
+  id: connector.id,
+  title: accountTitle(connector.id),
+  icon: accountIcon(connector.id),
+  access: switch (connector.state) {
+    AccountState.on => ConnectorAccess.connected,
+    AccountState.broken => ConnectorAccess.turnedOff,
+    // Connecting: still on its way, the row keeps its Connect place.
+    AccountState.off || AccountState.connecting => ConnectorAccess.notRequested,
+  },
+  end: accountEnd(connector, language, onConnect),
+  purpose: connectorPurpose(connector.id, language),
+);
 
 /// The phone's own services Nova can use. A permission this platform does
 /// not manage has no row, except Photos and Weather where this phone runs
@@ -79,6 +170,7 @@ List<ConnectorItem> systemConnectorItems(
   VoidCallback? onConnectPhotos,
   VoidCallback? onOpenPhotos,
   WeatherConnector? weather,
+  String? nextCalendarEvent,
   VoidCallback? onConnectWeather,
   Map<AppleConnectorKind, AppleConnector> apple = const {},
   void Function(AppleConnectorKind)? onConnectApple,
@@ -102,6 +194,10 @@ List<ConnectorItem> systemConnectorItems(
       title: t('日历', 'Calendar'),
       icon: AppIconTile.calendar(now: now, language: language),
       access: access,
+      purpose: connectorPurpose('calendar', language),
+      glance: access == ConnectorAccess.connected && nextCalendarEvent != null
+          ? t('下一个：$nextCalendarEvent', 'Next: $nextCalendarEvent')
+          : null,
       detail: switch (access) {
         ConnectorAccess.limited => t('仅可添加日程', 'Can only add events'),
         _ when failed => t('没连上，再试一次', 'Could not connect. Try again'),
@@ -141,6 +237,13 @@ List<ConnectorItem> systemConnectorItems(
       title: t('相册', 'Photos'),
       icon: AppIconTile.photos(),
       access: access,
+      purpose: connectorPurpose('photos', language),
+      glance: access == ConnectorAccess.connected && photos!.seen > 0
+          ? t(
+              '已读 ${_count(photos.seen)} 张 · 本机识别',
+              '${_count(photos.seen)} photos read · on this phone',
+            )
+          : null,
       end: switch (access) {
         ConnectorAccess.connected => ConnectorState(
           photoStatusText(photos!, language),
@@ -164,6 +267,7 @@ List<ConnectorItem> systemConnectorItems(
       title: t('通知', 'Notifications'),
       icon: AppIconTile.notifications(),
       access: access,
+      purpose: connectorPurpose('notifications', language),
       end: switch (access) {
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
@@ -189,6 +293,7 @@ List<ConnectorItem> systemConnectorItems(
       title: t('天气', 'Weather'),
       icon: AppIconTile.weather(),
       access: access,
+      purpose: connectorPurpose('weather', language),
       end: switch (access) {
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
@@ -232,6 +337,7 @@ List<ConnectorItem> systemConnectorItems(
         AppleConnectorKind.alarms => AppIconTile.alarms(),
       },
       access: access,
+      purpose: connectorPurpose(kind.name, language),
       end: switch (access) {
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),

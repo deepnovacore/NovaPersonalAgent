@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../persona/persona.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 // Board C ③ (S6): when the phone joins a Space whose settings differ from its
 // own, it asks once which side to keep (14 §3.3).
@@ -81,8 +82,8 @@ Future<bool> chooseJoinSettings(
   required List<JoinSettingRow> rows,
 }) async {
   if (rows.isEmpty) return false;
-  final usePhone = await showModalBottomSheet<bool>(
-    context: context,
+  final usePhone = await showNovaSheet<bool>(
+    context,
     isDismissible: false,
     enableDrag: false,
     isScrollControlled: true,

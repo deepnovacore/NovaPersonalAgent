@@ -126,7 +126,7 @@ void main() {
         return _reply;
       },
     );
-    expect(find.text('定制你的伙伴'), findsOneWidget);
+    expect(find.text('编辑人设'), findsOneWidget);
     expect(find.text('换形象'), findsOneWidget);
     expect(find.text('温和、直接，偶尔开个玩笑'), findsOneWidget);
     // Every reviewed public preset is offered.
@@ -475,7 +475,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(persona.persona.name, '阿简');
-    expect(find.text('定制你的伙伴'), findsOneWidget);
+    expect(find.text('编辑人设'), findsOneWidget);
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect(persona.persona.name, defaultAssistantName);

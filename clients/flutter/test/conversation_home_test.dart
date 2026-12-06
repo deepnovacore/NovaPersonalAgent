@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,12 +62,6 @@ Widget _home(
     ),
   ),
 );
-
-class _EmptyWorkspace extends AgentWorkspace {
-  _EmptyWorkspace() : super(Directory('/unused-home-workspace'));
-  @override
-  Future<List<WorkspaceArtifact>> listArtifacts() async => const [];
-}
 
 Future<ScheduledAgentRunner> _runner() async {
   final life = LifeHost(
@@ -243,7 +236,7 @@ void main() {
     },
   );
 
-  testWidgets('three segments switch, and artifacts wait for the workspace', (
+  testWidgets('two segments switch; works are no longer a segment', (
     tester,
   ) async {
     final store = await _openStore([
@@ -254,29 +247,13 @@ void main() {
     final host = AgentCoreHost(store: store, settings: ModelSettings());
     addTearDown(host.dispose);
     await tester.pumpWidget(_home(host));
-    for (final label in ['全部', '定时', '作品']) {
+    for (final label in ['全部', '定时']) {
       expect(find.text(label), findsOneWidget);
     }
-    await tester.tap(find.text('作品'));
-    await tester.pumpAndSettle();
-    expect(find.text('作品尚未就绪'), findsOneWidget);
-    expect(find.byType(NovaTile), findsNothing);
-    final drafts = <String>[];
-    await tester.pumpWidget(
-      _home(host, workspace: _EmptyWorkspace(), onCreateArtifact: drafts.add),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('作品尚未就绪'), findsNothing);
-    expect(find.byType(ArtifactsPage), findsOneWidget);
-    // A kind filters; an empty one offers to make one.
-    await tester.tap(find.text('表格'));
-    await tester.pumpAndSettle();
-    expect(drafts, isEmpty);
-    await tester.tap(find.text('让 Nova 做一个'));
-    expect(drafts, ['帮我做一个表格：']);
+    expect(find.text('作品'), findsNothing);
+    expect(find.byType(ArtifactsPage), findsNothing);
     await tester.tap(find.text('定时'));
     await tester.pumpAndSettle();
-    expect(find.byType(ArtifactsPage), findsNothing);
     expect(find.text('定时任务尚未就绪'), findsOneWidget);
     await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();

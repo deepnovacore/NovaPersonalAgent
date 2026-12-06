@@ -48,7 +48,7 @@ void main() {
             extendBodyBehindAppBar: true,
             appBar: NovaHomeHeader(
               avatar: avatar,
-              onMenu: () => tapped++,
+              leading: SettingsKey(onPressed: () => tapped++),
               onCall: () {},
               collapsed: collapsed,
             ),
@@ -78,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(collapsed.value, isTrue);
     expect(find.byKey(const ValueKey('home.pill')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     expect(tapped, 1);
     expect(tester.takeException(), isNull);
   });

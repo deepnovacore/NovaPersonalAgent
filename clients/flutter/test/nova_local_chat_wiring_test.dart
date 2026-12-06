@@ -47,13 +47,13 @@ void main() {
     expect(store.conversations.single['id'], 'chat:main');
     expect(find.byType(LocalChatPanel), findsOneWidget);
     expect(find.byType(BottomAppBarTabs), findsOneWidget);
-    expect(find.text('Timeline'), findsOneWidget);
+    expect(find.text('Days'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Keep this draft');
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    expect(find.text('About you'), findsOneWidget);
+    expect(find.byKey(const ValueKey('knowledge-card')), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byType(BottomAppBarTabs),
@@ -67,9 +67,7 @@ void main() {
     );
     await tester.tap(find.text('Me'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home.menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+    await tester.tap(find.byKey(const ValueKey('home.settings')));
     await tester.pumpAndSettle();
     expect(find.text('Model services'), findsOneWidget);
     await scrollSettingsTo(tester, 'Devices');
@@ -112,7 +110,7 @@ void main() {
       expect(find.byType(LocalChatPanel), findsOneWidget);
       expect(find.byType(NovaHomeHeader), findsOneWidget);
       expect(find.byKey(const ValueKey('home-pet')), findsOneWidget);
-      expect(find.text('时间线'), findsOneWidget);
+      expect(find.text('朝暮'), findsOneWidget);
       expect(find.text('任务'), findsOneWidget);
       expect(find.text('资讯'), findsNothing);
       await tester.pumpWidget(const SizedBox());

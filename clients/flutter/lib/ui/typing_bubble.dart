@@ -37,10 +37,7 @@ class _TypingBubbleState extends State<TypingBubble>
   @override
   void initState() {
     super.initState();
-    _dots = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
+    _dots = AnimationController(vsync: this, duration: NovaMotion.loopBusy);
     _timer = Timer(widget.longWait, () {
       if (mounted) setState(() => _long = true);
     });
@@ -49,11 +46,7 @@ class _TypingBubbleState extends State<TypingBubble>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _dots.stop();
-    } else if (!_dots.isAnimating) {
-      unawaited(_dots.repeat());
-    }
+    _dots.loop(context);
   }
 
   @override
