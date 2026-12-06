@@ -1086,7 +1086,21 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   Future<void> _openAttachMenu() async {
     final images = _imagesOffered;
-    final imageRoom = _draftImages.length < _maxImages;
+    // A model that plainly cannot read images keeps Photos in sight, greyed
+    // with the reason; an unknown one is let through as before.
+    var unreadable = false;
+    if (images) {
+      ModelConfiguration? config;
+      try {
+        config = await widget.host.settings.read();
+      } catch (_) {}
+      unreadable = await visionSupportFor(config) == VisionSupport.unsupported;
+      if (!mounted) return;
+    }
+    final imageNote = unreadable
+        ? Text(t('当前模型看不懂图片', "This model can't read images"))
+        : null;
+    final imageRoom = !unreadable && _draftImages.length < _maxImages;
     final fileRoom = _draftFiles.length < _maxFiles;
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -1103,6 +1117,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   enabled: imageRoom,
                   leading: const Icon(LucideIcons.camera),
                   title: Text(t('拍照', 'Take photo')),
+                  subtitle: imageNote,
                   onTap: () => Navigator.pop(context, 'camera'),
                 ),
                 ListTile(
@@ -1110,9 +1125,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   enabled: imageRoom,
                   leading: const Icon(LucideIcons.image),
                   title: Text(t('相册', 'Photos')),
-                  subtitle: Text(
-                    t('每条最多 $_maxImages 张', 'Up to $_maxImages per message'),
-                  ),
+                  subtitle:
+                      imageNote ??
+                      Text(
+                        t(
+                          '每条最多 $_maxImages 张',
+                          'Up to $_maxImages per message',
+                        ),
+                      ),
                   onTap: () => Navigator.pop(context, 'photos'),
                 ),
               ],
@@ -2360,51 +2380,96 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     };
   }
 
-  /// The composer's leading key: files and images, while a workspace is
-  /// there to put them in. It sits left, where the thumb starts.
-  Widget? _attachKey() {
+  /// The composer's leading key: files and images. It is always there,
+  /// where the thumb starts; while it cannot be used it is faint, and a tap
+  /// says why and, where there is one, offers the way out.
+  Widget _attachKey() {
     final host = widget.host;
-    if ((_experienceDefault && !host.experiencePersona) ||
-        host.tools?.registry.workspace == null) {
-      return null;
-    }
+    final blocked = _experienceDefault && !host.experiencePersona
+        ? _AttachBlock.trial
+        // Only where this platform keeps no workspace (desktop, web): there
+        // is nothing to turn on, so the notice carries no button.
+        : host.tools?.registry.workspace == null
+        ? _AttachBlock.noWorkspace
+        // Text typed during a call goes to the call, which carries no files.
+        : widget.onVoiceText != null
+        ? _AttachBlock.inCall
+        : null;
+    final full =
+        _draftFiles.length >= _maxFiles &&
+        (!_imagesOffered || _draftImages.length >= _maxImages);
+    final motion = NovaMotion.of(context);
+    // Picked while Nova replies, they wait in the composer like shared files
+    // do and go with the next message.
+    final VoidCallback? onPressed = blocked != null
+        ? () => _explainAttach(blocked)
+        : pickingAttachment || full
+        ? null
+        : _openAttachMenu;
     return DictationCollapse(
       collapsed: _mode.holding,
-      child: widget.onVoiceText != null
-          // Text typed during a call goes to the call,
-          // which carries no files: say so on tap.
-          ? IconButton(
-              key: const ValueKey('attach-in-call'),
-              tooltip: t(
-                '通话中暂不支持附件',
-                'Attachments are unavailable during a call',
-              ),
-              onPressed: () => NovaFloatingNotice.show(
-                context,
-                title: t(
-                  '通话中暂不支持附件，挂断后可上传。',
-                  'Attachments are unavailable during a call. Hang up to attach files.',
-                ),
-                tone: NovaNoticeTone.warning,
-              ),
-              icon: Icon(LucideIcons.plus, size: 22, color: Nova.secondary),
-            )
-          : IconButton(
-              key: const ValueKey('attach-menu'),
-              tooltip: t('添加图片或文件', 'Add images or files'),
-              // Picked while Nova replies, they wait in the composer like
-              // shared files do and go with the next message.
-              onPressed:
-                  pickingAttachment ||
-                      (_draftFiles.length >= _maxFiles &&
-                          (!_imagesOffered ||
-                              _draftImages.length >= _maxImages))
-                  ? null
-                  : _openAttachMenu,
-              color: Nova.secondary,
-              icon: const Icon(LucideIcons.plus, size: 22),
-            ),
+      // The button's own semantics are replaced (no long-press tooltip), so
+      // this node carries the same tap and enabled state.
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        onTap: onPressed,
+        label: blocked == _AttachBlock.inCall
+            ? t('通话中暂不支持附件', 'Attachments are unavailable during a call')
+            : t('添加图片或文件', 'Add images or files'),
+        excludeSemantics: true,
+        child: AnimatedOpacity(
+          opacity: blocked == null ? 1 : 0.38,
+          duration: motion.reduced ? Duration.zero : NovaMotion.quick,
+          curve: NovaMotion.standard,
+          child: IconButton(
+            key: ValueKey(switch (blocked) {
+              _AttachBlock.trial => 'attach-trial',
+              _AttachBlock.noWorkspace => 'attach-no-workspace',
+              _AttachBlock.inCall => 'attach-in-call',
+              null => 'attach-menu',
+            }),
+            onPressed: onPressed,
+            color: Nova.secondary,
+            icon: const Icon(LucideIcons.plus, size: 22),
+          ),
+        ),
+      ),
     );
+  }
+
+  void _explainAttach(_AttachBlock why) {
+    final choose = widget.onChooseModel ?? widget.onModelSettings;
+    switch (why) {
+      case _AttachBlock.trial:
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '体验模型暂时不能发图片和文件',
+            "The trial model can't send images or files",
+          ),
+          detail: t('换成你自己的模型就能发。', 'Use your own model to send them.'),
+          tone: NovaNoticeTone.info,
+          actionLabel: choose == null ? null : t('去换模型', 'Switch model'),
+          onAction: choose,
+        );
+      case _AttachBlock.noWorkspace:
+        NovaFloatingNotice.show(
+          context,
+          title: t('还没有地方存文件', 'Nowhere to keep files yet'),
+          detail: t('打开后就能发图片和文件。', 'Turn it on to send images and files.'),
+          tone: NovaNoticeTone.info,
+        );
+      case _AttachBlock.inCall:
+        NovaFloatingNotice.show(
+          context,
+          title: t(
+            '通话中暂不支持附件，挂断后可上传。',
+            'Attachments are unavailable during a call. Hang up to attach files.',
+          ),
+          tone: NovaNoticeTone.warning,
+        );
+    }
   }
 
   /// Once, while the on-device model answers: it runs on this phone, keeps
@@ -3573,16 +3638,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                     child: Container(
                       decoration: novaFloating(context, radius: 28),
-                      padding: EdgeInsets.fromLTRB(
-                        attach != null ? 6 : 18,
-                        6,
-                        6,
-                        6,
-                      ),
+                      padding: EdgeInsets.fromLTRB(6, 6, 6, 6),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          ?attach,
+                          attach,
                           Expanded(
                             child: voiceInput && _mode.pad
                                 ? DictationPad(
@@ -3789,3 +3849,6 @@ class _DraftImage extends StatelessWidget {
     ),
   );
 }
+
+/// Why the attach key cannot be used right now.
+enum _AttachBlock { trial, noWorkspace, inCall }

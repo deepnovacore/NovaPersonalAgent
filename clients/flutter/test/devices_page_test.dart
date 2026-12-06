@@ -6,6 +6,7 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/sync_crypto.dart';
 import 'package:nova_mobile/ui/devices_page.dart';
+import 'package:nova_mobile/ui/my_overview.dart';
 import 'package:nova_mobile/ui/sync_pages.dart';
 import 'package:nova_mobile/ui/sync_server_page.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
@@ -187,6 +188,61 @@ void main() {
     }
     // Codes issued before L was dropped still work.
     expect(parseRecoveryCode('LLLL-AAAA-BBBB-CCCC-DDDD-EEEE'), isNotNull);
+  });
+
+  group('the Me device card', () {
+    final now = DateTime(2026, 12, 5, 12);
+    MyDeviceStatus? status(
+      List<String> others,
+      Map<String, ({DateTime at, String? kind})> seen,
+    ) => myDeviceStatusOf(
+      others: others,
+      seen: seen,
+      label: (d) => 'name of $d',
+      now: now,
+    );
+
+    test('no other member: no computer yet', () {
+      final s = status(const [], const {});
+      expect(s, isNotNull);
+      expect(s!.name, isNull);
+    });
+
+    test('kinds not read yet: no card, not an offline computer', () {
+      expect(status(const ['phone2'], const {}), isNull);
+    });
+
+    test('only phones: no computer yet', () {
+      final s = status(const ['phone2'], {'phone2': (at: now, kind: 'phone')});
+      expect(s!.name, isNull);
+    });
+
+    test('a member of unknown kind is not a computer', () {
+      final s = status(const ['old'], {'old': (at: now, kind: null)});
+      expect(s!.name, isNull);
+    });
+
+    test('the most recently seen desktop, online within five minutes', () {
+      final s = status(
+        const ['mac', 'imac', 'phone2'],
+        {
+          'mac': (
+            at: now.subtract(const Duration(minutes: 2)),
+            kind: 'desktop',
+          ),
+          'imac': (at: now.subtract(const Duration(hours: 1)), kind: 'desktop'),
+          'phone2': (at: now, kind: 'phone'),
+        },
+      );
+      expect(s!.name, 'name of mac');
+      expect(s.online, isTrue);
+      final later = status(
+        const ['imac'],
+        {'imac': (at: now.subtract(const Duration(hours: 1)), kind: 'desktop')},
+      );
+      expect(later!.online, isFalse);
+      expect(later.lastSeen, now.subtract(const Duration(hours: 1)));
+    });
   });
 }
 

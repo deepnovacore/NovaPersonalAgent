@@ -11,6 +11,8 @@ import '../sync/space_sync.dart';
 import 'components.dart';
 import 'join_space_page.dart';
 import 'local_tasks.dart';
+import 'motion.dart';
+import 'my_overview.dart' show MyDeviceStatus;
 import 'sync_pages.dart';
 import 'sync_server_page.dart';
 import 'theme.dart';
@@ -107,9 +109,7 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _server() => Navigator.of(context).push<void>(
-    CupertinoPageRoute(
-      builder: (_) => SyncServerPage(host: host, language: widget.language),
-    ),
+    novaRoute((_) => SyncServerPage(host: host, language: widget.language)),
   );
 
   Future<void> _recovery(String code) async {
@@ -428,4 +428,58 @@ class _DevicesPageState extends State<DevicesPage> {
       ),
     );
   }
+}
+
+/// The 我的 tab's device card for [link]: the most recently seen desktop of
+/// the Space, online when the hub heard from it within [onlineWithin]. This
+/// phone never shows. Null while it is not yet known which devices are
+/// computers (before the first round): the card waits rather than show a
+/// phone as an offline computer.
+MyDeviceStatus? myDeviceStatus(
+  SpaceSync? link, {
+  required String language,
+  DateTime? now,
+  Duration onlineWithin = const Duration(minutes: 5),
+}) {
+  if (link == null || link.removed) return const MyDeviceStatus.none();
+  return myDeviceStatusOf(
+    others: [
+      for (final d in link.chain.members.keys)
+        if (d != link.device) d,
+    ],
+    seen: link.seenDevices,
+    label: (d) => deviceLabel(link, d, language),
+    now: now,
+    onlineWithin: onlineWithin,
+  );
+}
+
+/// [myDeviceStatus] over plain data: [others] are the Space's other
+/// members, [seen] when the hub last heard from each and what kind it is
+/// (empty before the first round). Only a member whose kind is `desktop`
+/// counts as a computer.
+MyDeviceStatus? myDeviceStatusOf({
+  required List<String> others,
+  required Map<String, ({DateTime at, String? kind})> seen,
+  required String Function(String device) label,
+  DateTime? now,
+  Duration onlineWithin = const Duration(minutes: 5),
+}) {
+  if (others.isEmpty) return const MyDeviceStatus.none();
+  // Kinds come with the first round; until then nobody is known to be a
+  // computer, nor known not to be.
+  if (seen.isEmpty) return null;
+  String? newest;
+  for (final d in others) {
+    final s = seen[d];
+    if (s == null || s.kind != 'desktop') continue;
+    if (newest == null || s.at.isAfter(seen[newest]!.at)) newest = d;
+  }
+  if (newest == null) return const MyDeviceStatus.none();
+  final at = seen[newest]!.at;
+  return MyDeviceStatus(
+    name: label(newest),
+    online: (now ?? DateTime.now()).difference(at) <= onlineWithin,
+    lastSeen: at,
+  );
 }

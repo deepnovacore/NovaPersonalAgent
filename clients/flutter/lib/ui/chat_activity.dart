@@ -34,7 +34,7 @@ class _ChatActivityState extends State<ChatActivity>
     with SingleTickerProviderStateMixin {
   late final AnimationController shimmer = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1800),
+    duration: NovaMotion.loopCalm,
   );
   Timer? timer;
   bool expanded = false;
@@ -74,11 +74,7 @@ class _ChatActivityState extends State<ChatActivity>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      shimmer.stop();
-    } else {
-      shimmer.repeat();
-    }
+    shimmer.loop(context);
   }
 
   @override

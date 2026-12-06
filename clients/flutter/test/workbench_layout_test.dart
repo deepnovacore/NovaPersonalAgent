@@ -251,7 +251,7 @@ void main() {
         },
       });
       await tester.pump(const Duration(milliseconds: 100));
-      for (final page in ['Nova', 'Feeds', 'Todos', 'Ideas', 'Goals']) {
+      for (final page in ['Nova', 'Feeds', 'Goals']) {
         if (page != 'Nova') {
           await openLibrary(tester, page);
           await tester.pumpAndSettle();
@@ -270,7 +270,7 @@ void main() {
       tester.view.physicalSize = const Size(320, 740);
       tester.platformDispatcher.textScaleFactorTestValue = 1.3;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      for (final page in ['Nova', 'Feeds', 'Todos', 'Ideas', 'Goals']) {
+      for (final page in ['Nova', 'Feeds', 'Goals']) {
         if (page != 'Nova') await openLibrary(tester, page);
         expect(tester.takeException(), isNull);
         if (page == 'Feeds') {

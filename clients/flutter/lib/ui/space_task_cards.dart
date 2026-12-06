@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../sync/space_task_runner.dart' show DelegateTarget;
 import '../sync/space_tasks.dart';
 import 'theme.dart';
+import 'motion.dart';
 
 /// 15 §P4, board A ①: tasks handed to another device of the Space, for the
 /// conversation they came from. A card says where it runs or what it waits
@@ -87,8 +88,8 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
   Future<void> _swap(TaskCard card, List<DelegateTarget> others) async {
     final target = others.length == 1
         ? others.single
-        : await showModalBottomSheet<DelegateTarget>(
-            context: context,
+        : await showNovaSheet<DelegateTarget>(
+            context,
             builder: (context) => SafeArea(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

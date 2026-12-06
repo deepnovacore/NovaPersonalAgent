@@ -642,6 +642,21 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// When the hub last saw each member, converted to this phone's clock.
   Map<String, int> _seenLocal = const {};
 
+  /// What kind of device each member told the hub it is (`desktop`,
+  /// `phone`), from the same read as [_seenLocal].
+  Map<String, String?> _seenKinds = const {};
+
+  /// When the hub last heard from each member (any request or an open live
+  /// channel), on this phone's clock, and its kind: the 我的 tab's device
+  /// card. As fresh as the last round; empty before one.
+  Map<String, ({DateTime at, String? kind})> get seenDevices => {
+    for (final e in _seenLocal.entries)
+      e.key: (
+        at: DateTime.fromMillisecondsSinceEpoch(e.value),
+        kind: _seenKinds[e.key],
+      ),
+  };
+
   /// The last decision written for [directory], for the headless engine,
   /// which opens no hub link. Null when the Space has never synced.
   static bool? cachedOwns(Directory directory, BackgroundWork work) {
@@ -697,6 +712,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     _seenLocal = {
       for (final e in seen.entries) e.key: local - (hubNow - e.value.at),
     };
+    _seenKinds = {for (final e in seen.entries) e.key: e.value.kind};
     for (final work in BackgroundWork.values) {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,

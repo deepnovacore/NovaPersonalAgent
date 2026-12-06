@@ -161,7 +161,7 @@ class _MeetAssistantState extends State<MeetAssistant>
   final focus = FocusNode();
   late final bob = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1600),
+    duration: NovaMotion.loopCalm,
   );
   bool editing = false, busy = false;
   String? error;
@@ -181,11 +181,10 @@ class _MeetAssistantState extends State<MeetAssistant>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!MeetAssistant.float ||
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+    if (!MeetAssistant.float) {
       bob.stop();
-    } else if (!bob.isAnimating) {
-      unawaited(bob.repeat(reverse: true));
+    } else {
+      bob.loop(context, reverse: true);
     }
   }
 

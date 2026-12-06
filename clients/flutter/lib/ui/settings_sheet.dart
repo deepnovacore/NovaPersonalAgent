@@ -38,8 +38,8 @@ Future<String?> showSettingsSheet(
   BuildContext context, {
   required String language,
   required WidgetBuilder builder,
-}) => showModalBottomSheet<String>(
-  context: context,
+}) => showNovaSheet<String>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   clipBehavior: Clip.antiAlias,
@@ -77,9 +77,17 @@ class SettingsGroup extends StatelessWidget {
     this.selected,
     this.onSelected,
     this.disabled = const {},
+    this.destructive = const {},
     this.hue,
     this.raised = false,
+    this.footer,
   });
+
+  /// A line under the group.
+  final String? footer;
+
+  /// Rows that lose something: a red title and no chevron.
+  final Set<String> destructive;
   final String? title;
 
   /// The group's [NovaHue], tinting every row's icon; null keeps them ink.
@@ -101,13 +109,18 @@ class SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => NovaSection(
     header: title,
+    footer: footer,
     surface: Nova.sheetCell,
     raised: raised,
     children: [
       for (final row in rows)
         NovaTile(
           surface: Nova.sheetCell,
-          leading: NovaIconTile(row.$3, color: hue),
+          leading: NovaIconTile(
+            row.$3,
+            color: destructive.contains(row.$1) ? Nova.red : hue,
+          ),
+          destructive: destructive.contains(row.$1),
           title: row.$2,
           titleDetail: details[row.$1],
           muted: disabled.contains(row.$1),
@@ -131,7 +144,9 @@ class SettingsGroup extends StatelessWidget {
             ),
             final text => Text(text),
           },
-          trailing: selected == null
+          trailing: destructive.contains(row.$1)
+              ? null
+              : selected == null
               ? const CupertinoListTileChevron()
               : NovaCheck(
                   on: selected == row.$1,

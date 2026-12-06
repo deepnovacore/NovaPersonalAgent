@@ -16,6 +16,7 @@ import 'theme.dart';
 import '../call/call_sheet.dart' show callReasonCopy;
 import '../persona/user_name.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 
 /// Opens AI phone calls: answering, placing, and the call log.
 Future<void> showCallsPage(
@@ -136,8 +137,8 @@ class _CallsPageState extends State<CallsPage> {
     String title,
     List<(T, String, String?)> options,
     T current,
-  ) => showModalBottomSheet<T>(
-    context: context,
+  ) => showNovaSheet<T>(
+    context,
     useSafeArea: true,
     backgroundColor: Nova.sheet,
     builder: (context) => SafeArea(
@@ -500,8 +501,8 @@ class _CallsPageState extends State<CallsPage> {
     String? problem;
     // A refused number reopens the sheet with what was typed and why.
     while (true) {
-      draft = await showModalBottomSheet<(String, String)>(
-        context: context,
+      draft = await showNovaSheet<(String, String)>(
+        context,
         isScrollControlled: true,
         useSafeArea: true,
         backgroundColor: Nova.sheet,
@@ -877,6 +878,14 @@ class _CallsPageState extends State<CallsPage> {
       ),
     ),
   );
+}
+
+/// Where AI calling stands, as the Settings row says it.
+String callsStandingLabel(CallController calls, String language) {
+  final zh = language == 'zh';
+  if (!calls.answering.enabled) return zh ? '未开启' : 'Off';
+  if (calls.standingBy == false) return zh ? '还差准备' : 'Setup unfinished';
+  return zh ? '待命中' : 'Standing by';
 }
 
 /// What a call ended as, in the owner's words.
@@ -1342,10 +1351,13 @@ class _ReadinessPageState extends State<_ReadinessPage> {
   ) => NovaTile(
     key: ValueKey('calls.ready.$id'),
     surface: Nova.sheetCell,
-    leading: Icon(
-      ok ? LucideIcons.circleCheck : LucideIcons.circleAlert,
-      size: 21,
-      color: ok ? Nova.ok : Nova.amber,
+    leading: NovaSwitcher.icon(
+      child: Icon(
+        ok ? LucideIcons.circleCheck : LucideIcons.circleAlert,
+        key: ValueKey(ok),
+        size: 21,
+        color: ok ? Nova.ok : Nova.amber,
+      ),
     ),
     title: title,
     subtitle: Text(detail),

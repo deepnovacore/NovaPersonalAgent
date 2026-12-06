@@ -526,7 +526,7 @@ class _PersonaPageState extends State<PersonaPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.avatar, ?widget.persona]),
     builder: (context, _) => NovaPage(
-      title: t('定制你的伙伴', 'Make it yours'),
+      title: t('编辑人设', 'Edit persona'),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           0,

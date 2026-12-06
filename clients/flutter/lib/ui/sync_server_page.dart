@@ -8,6 +8,7 @@ import '../personal/life_host.dart';
 import '../sync/hub_client.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 // Board official-hub-1205 A⑥: Devices › Advanced › Sync server. Before sync
@@ -215,8 +216,8 @@ class _SyncServerPageState extends State<SyncServerPage> {
   ];
 
   Future<void> _erase() async {
-    final sure = await showModalBottomSheet<bool>(
-      context: context,
+    final sure = await showNovaSheet<bool>(
+      context,
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),

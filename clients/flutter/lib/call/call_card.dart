@@ -8,6 +8,7 @@ import 'call_controller.dart';
 import 'call_session.dart';
 import 'call_sheet.dart' show callReasonCopy;
 import 'call_task.dart';
+import '../ui/motion.dart';
 
 /// Failures only the owner can fix, in the calls settings page.
 const _setupReasons = {
@@ -394,8 +395,8 @@ Future<void> showCallTranscript(
   String language = 'zh',
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
-  return showModalBottomSheet<void>(
-    context: context,
+  return showNovaSheet<void>(
+    context,
     isScrollControlled: true,
     useSafeArea: true,
     builder: (context) => ConstrainedBox(

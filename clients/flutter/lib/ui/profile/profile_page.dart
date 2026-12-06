@@ -1391,6 +1391,35 @@ class _ProfilePageState extends State<ProfilePage> {
   );
 }
 
+/// What the profile says in prose: the introduction, or what it holds
+/// (interests, keywords, work) when there is none yet. Empty when it holds
+/// nothing.
+String profileSummaryText(ProfileView view) {
+  final about = view.about?.text.trim() ?? '';
+  if (about.isNotEmpty) return about;
+  return [
+    for (final item in [...view.coreTags, ...view.interests]) item.title,
+    if (view.work case final work?) work.text.split('\n').first,
+  ].where((text) => text.trim().isNotEmpty).take(6).join(' · ');
+}
+
+/// When the profile last changed: the newest `addedAt` of anything in it,
+/// in local time. Null when nothing says.
+DateTime? profileUpdatedAt(ProfileView view) {
+  DateTime? newest;
+  for (final item in [
+    ?view.about,
+    ...view.workItems,
+    ...view.interests,
+    ...view.keywords,
+    ...view.memory,
+  ]) {
+    final at = DateTime.tryParse(item.addedAt ?? '');
+    if (at != null && (newest == null || at.isAfter(newest))) newest = at;
+  }
+  return newest?.toLocal();
+}
+
 /// The profile in a few lines, for the 「我的」 card: the introduction, or
 /// what the profile holds when there is none yet.
 class ProfileSummary extends StatelessWidget {
@@ -1400,16 +1429,11 @@ class ProfileSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     String t(String zh, String en) => language == 'zh' ? zh : en;
-    final about = view.about?.text ?? '';
-    final topics = [
-      for (final item in [...view.coreTags, ...view.interests]) item.title,
-      if (view.work case final work?) work.text.split('\n').first,
-    ].where((text) => text.trim().isNotEmpty).take(6).join(' · ');
-    if (about.isEmpty && topics.isEmpty && view.fillingIn) {
+    final text = profileSummaryText(view);
+    if (text.isEmpty && view.fillingIn) {
       return const _Bars(widths: [1, .8, .55]);
     }
-    final empty = about.isEmpty && topics.isEmpty;
-    if (empty) {
+    if (text.isEmpty) {
       return FittedBox(
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
@@ -1422,7 +1446,7 @@ class ProfileSummary extends StatelessWidget {
       );
     }
     return Text(
-      about.isNotEmpty ? about : topics,
+      text,
       maxLines: 4,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),

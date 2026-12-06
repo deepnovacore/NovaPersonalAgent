@@ -210,7 +210,7 @@ class _BrowserPipState extends State<BrowserPip>
     with SingleTickerProviderStateMixin {
   late final AnimationController _breath = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: NovaMotion.loopCalm,
   );
   PipCorner corner = PipCorner.bottomRight;
   Offset? dragTopLeft;

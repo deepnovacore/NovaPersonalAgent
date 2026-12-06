@@ -2,6 +2,7 @@ import '../ui/motion.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -122,7 +123,7 @@ Future<bool?> showVoiceSettings(
   // open restyles it.
   if (!navigator.mounted) return null;
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  final route = MaterialPageRoute<bool>(
+  final route = CupertinoPageRoute<bool>(
     fullscreenDialog: true,
     builder: (_) => themes.wrap(
       VoiceSettingsSheet(

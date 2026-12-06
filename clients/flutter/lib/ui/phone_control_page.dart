@@ -570,7 +570,5 @@ Future<void> openPhoneControlPage(
   PhoneChannel channel, {
   String language = 'zh',
 }) => Navigator.of(context).push<void>(
-  MaterialPageRoute(
-    builder: (_) => PhoneControlPage(channel: channel, language: language),
-  ),
+  novaRoute((_) => PhoneControlPage(channel: channel, language: language)),
 );
