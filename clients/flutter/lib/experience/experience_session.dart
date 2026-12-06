@@ -101,7 +101,7 @@ final class ExperienceSession {
     try {
       return Wire.json(
         await _send(
-          origin.replace(path: '/novacore/beta/$path', queryParameters: query),
+          origin.replace(path: '/nearside/beta/$path', queryParameters: query),
           body,
           bearer,
         ),
@@ -241,7 +241,7 @@ final class ExperienceSession {
     const limit = 1024 * 1024;
     return Wire.json(
       await _send(
-        origin.replace(path: '/novacore/beta/persona-profile'),
+        origin.replace(path: '/nearside/beta/persona-profile'),
         {'persona_id': personaId, 'source_version': version},
         grant,
         timeout: profileRequestTimeout,
@@ -254,7 +254,7 @@ final class ExperienceSession {
   Future<ModelConfiguration> model() async {
     try {
       return ModelConfiguration(
-        endpoint: origin.replace(path: '/novacore/beta/v1').toString(),
+        endpoint: origin.replace(path: '/nearside/beta/v1').toString(),
         model: 'deepseek-flash',
         key: await token(await enrolledTester(), 'text'),
       );

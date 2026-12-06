@@ -26,7 +26,7 @@ final class AvatarServiceFailure implements Exception {
   String toString() => 'AvatarServiceFailure($code)';
 }
 
-/// One character from `GET /novacore/beta/avatar/characters`.
+/// One character from `GET /nearside/beta/avatar/characters`.
 final class AvatarCharacter {
   const AvatarCharacter({required this.id, required this.names, this.portrait});
 
@@ -144,7 +144,7 @@ final class AvatarService {
   final Future<WebSocket> Function(Uri, String) _dial;
   final Future<Directory> Function()? _cacheDirectory;
 
-  static const _prefix = '/novacore/beta/avatar';
+  static const _prefix = '/nearside/beta/avatar';
 
   Uri _endpoint(
     String path, {

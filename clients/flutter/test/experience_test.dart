@@ -567,13 +567,13 @@ void main() {
     final secret = calls.single.$2!['installation_secret'] as String;
     expect(secret, matches(RegExp(r'^[A-Za-z0-9_-]{43}$')));
     final model = await session.model();
-    expect(model.endpoint, 'https://api.deepnovacore.com/novacore/beta/v1');
+    expect(model.endpoint, 'https://api.deepnovacore.com/nearside/beta/v1');
     expect(model.model, 'deepseek-flash');
     expect(calls.where((c) => c.$1.path.endsWith('/token')), hasLength(1));
     expect(calls.last.$2!['scope'], 'text');
     expect(calls.last.$2!['installation_secret'], secret);
     await session.refreshPersona('sample', 'b' * 64);
-    expect(calls.last.$1.path, '/novacore/beta/persona-profile');
+    expect(calls.last.$1.path, '/nearside/beta/persona-profile');
     expect(calls[calls.length - 2].$2!['scope'], 'profile');
     expect(calls.last.$3, 'a' * 43);
     expect(calls.last.$2, {'persona_id': 'sample', 'source_version': 'b' * 64});
@@ -590,7 +590,7 @@ void main() {
         var grants = 0, mutations = 0;
         final session = ExperienceSession(
           request: (uri, body, _) async {
-            expect(uri.path, '/novacore/beta/token');
+            expect(uri.path, '/nearside/beta/token');
             expect(body!['scope'], 'text');
             if (revokeAfterTool && mutations > 0) {
               throw const ExperienceFailure('enrollment_inactive');
