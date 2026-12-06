@@ -457,6 +457,35 @@ Connector rows show the service's own logo so it can be recognised. These are th
 | `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 
 
+### Model and speech provider marks (2026-12-06)
+
+The provider setup page and the speech-only keys page show each provider's own mark beside its name. These are the providers' trademarks, used only to identify the service and carrying no endorsement. One brand shares one file across its sites and plans (`lib/ui/provider_logo.dart` maps preset ids to files); a provider without a file falls back to its first letter.
+
+Official sites were tried first, but most only serve small favicons, full-bleed touch icons or block scripted downloads, so for one consistent set every file is taken from the `light` PNG renditions of the MIT-licensed [`@lobehub/icons-static-png`](https://www.npmjs.com/package/@lobehub/icons-static-png) package (fetched via `https://unpkg.com/@lobehub/icons-static-png@latest/light/<name>.png`, 640 px). Each was trimmed to its mark, scaled to 136 px and centred on a 192 px white square. No other edit. The licence covers the package's drawings, not the marks themselves.
+
+| File | SHA-256 | Brand (official site) | Rendition |
+| --- | --- | --- | --- |
+| `clients/flutter/assets/providers/anthropic.png` | `d22fabcdfd0554d92fc605d0b6744344ebbfff121269b57036fe60383de3f873` | [Anthropic](https://www.anthropic.com/) | `light/anthropic.png` |
+| `clients/flutter/assets/providers/ark.png` | `ea19a5b0322349fa9d18665c74856a9939545d38d4f2d8588526dfbfa638b28f` | [Volcengine (Ark, Volcengine Speech)](https://www.volcengine.com/) | `light/volcengine-color.png` |
+| `clients/flutter/assets/providers/deepseek.png` | `18a967bfa315039f5a8107dc713579a4ea2e421262780c14d6fd2942608b7c42` | [DeepSeek](https://www.deepseek.com/) | `light/deepseek-color.png` |
+| `clients/flutter/assets/providers/elevenlabs.png` | `6c12b405f32fc5f7fdbc7f22f5d81ad769b1a44c2559d6906e374b882c86bda9` | [ElevenLabs](https://elevenlabs.io/) | `light/elevenlabs.png` |
+| `clients/flutter/assets/providers/gemini.png` | `6931aa59ecec7fddcba2cd2e2c837b9bbb08406c9824bbb916e43fa2b8b53034` | [Google Gemini](https://gemini.google.com/) | `light/gemini-color.png` |
+| `clients/flutter/assets/providers/groq.png` | `54e1bd453966b7896672d13e6697d09d41b79e4ca7d2fe26928bc3bbbaadb997` | [Groq](https://groq.com/) | `light/groq.png` |
+| `clients/flutter/assets/providers/hunyuan.png` | `d35a14c5ee02b8d9c2dcc5341b17c1f4ba1f2f8439b06e24dfa5edbec91c7017` | [Tencent Hunyuan](https://hunyuan.tencent.com/) | `light/hunyuan-color.png` |
+| `clients/flutter/assets/providers/minimax.png` | `07cc04205b19e18ec7dbd034fbf3961369519cbcc5710197b43e7cbd6a0c0ab3` | [MiniMax (both sites)](https://www.minimaxi.com/) | `light/minimax-color.png` |
+| `clients/flutter/assets/providers/mistral.png` | `03a15ecd29b7bf9349bd18a7356f3fc508237e283dc6805b8004a35436514438` | [Mistral AI](https://mistral.ai/) | `light/mistral-color.png` |
+| `clients/flutter/assets/providers/moonshot.png` | `f1bfd7b60c4f5d86d04bfbc3c3212340149ab42a53f38d937dffdd80bef7ddd0` | [Moonshot AI (both sites, Kimi Coding)](https://www.moonshot.cn/) | `light/moonshot.png` |
+| `clients/flutter/assets/providers/openai.png` | `0e260bdc31ed5990623ec370c5de9e05821df3ba462f7fc31b7c8c35259cd346` | [OpenAI](https://openai.com/) | `light/openai.png` |
+| `clients/flutter/assets/providers/opencode.png` | `31b49195ec7d2aec66add6617fe0ac7cbf4dc2aebbaf9ae695d53db12629ab37` | [OpenCode (Go)](https://opencode.ai/) | `light/opencode.png` |
+| `clients/flutter/assets/providers/openrouter.png` | `117729dd30951411b1f70bdda1ff71340ac98a7006eac53563ff5ce5910e3401` | [OpenRouter](https://openrouter.ai/) | `light/openrouter.png` |
+| `clients/flutter/assets/providers/qianfan.png` | `94106de9d69e519e01da21577088eb73d9dd5c492643da105c3454165bf4c32e` | [Baidu AI Cloud Qianfan](https://cloud.baidu.com/) | `light/baiducloud-color.png` |
+| `clients/flutter/assets/providers/qwen.png` | `b38e41c6dc3146ba78e32845633563f90a9e5f3e24624004c06df1e4fda542c8` | [Qwen (DashScope, Bailian Coding)](https://tongyi.aliyun.com/) | `light/qwen-color.png` |
+| `clients/flutter/assets/providers/siliconflow.png` | `3c4117fb0c11c9f4ae681a77a14a886747e89bd0a679b2bf67ae43bdbe11563a` | [SiliconFlow](https://www.siliconflow.cn/) | `light/siliconcloud-color.png` |
+| `clients/flutter/assets/providers/stepfun.png` | `ec7d96321d4a8f31d198d5319c3a63e683a699315b37c3b0987d3ebbd992f704` | [StepFun](https://www.stepfun.com/) | `light/stepfun-color.png` |
+| `clients/flutter/assets/providers/together.png` | `6df6147981bf6d47ff6b76dd81e8cc7ae69c86b2226f4d4bf1c6544bea9b9f60` | [Together AI](https://www.together.ai/) | `light/together-color.png` |
+| `clients/flutter/assets/providers/xai.png` | `846423337f797cc103eb11c4ec1ccc13039de2194699258bda3cecd32a7f5656` | [xAI](https://x.ai/) | `light/xai.png` |
+| `clients/flutter/assets/providers/zhipu.png` | `cfd213304288cd0de3d52eb422f4a49dcd6c8abe59a01155918f38243039f0dc` | [Zhipu AI / Z.ai (both plans)](https://bigmodel.cn/) | `light/zhipu-color.png` |
+
 ## PENDING OWNER PUBLICATION REVIEW: Apple-owned artwork, NOT approved (2026-12-02)
 
 The Connectors page shows Apple's own app icons for the Maps, Calendar and Photos rows. These are Apple's artwork, not Nova's, and they have **not** been approved for public source, packages, screenshots or documentation. Review them (including Apple's icon and trademark terms) before any push or release that includes them; the release checklist must stop on these files until a recorded decision exists. The same icons are embedded in `docs/design/ios-apple-connectors-1202-board.svg` and `.png`.
