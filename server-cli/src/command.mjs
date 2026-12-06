@@ -1,5 +1,5 @@
 import {fileURLToPath} from 'node:url'
-const HELP = `Usage: novapersonal-server [--env-file PATH] [start|token-init|space ...|--help]
+const HELP = `Usage: npa-server [--env-file PATH] [start|token-init|space ...|--help]
 
   start                    Run the headless service in the foreground
   token-init               Create the configured private host credential file

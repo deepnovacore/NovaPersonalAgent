@@ -48,9 +48,9 @@
 
 无界面主机（`nova-personal-agent-server`）没有设置页。服务运行时，在另一个交互终端用同一份环境：
 
-- `novapersonal-server space create [HUB_URL]` 开启同步（缺省用 `NOVA_HUB_URL`），恢复码只显示一次。
-- `novapersonal-server space invite` 显示二维码，并询问手机上的六位数字是否一致。
-- `novapersonal-server space status`、`space remove DEVICE`。
+- `npa-server space create [HUB_URL]` 开启同步（缺省用 `NOVA_HUB_URL`），恢复码只显示一次。
+- `npa-server space invite` 显示二维码，并询问手机上的六位数字是否一致。
+- `npa-server space status`、`space remove DEVICE`。
 
 无界面主机只负责新建空间和让设备加入，不加入其他设备的空间。
 
