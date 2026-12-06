@@ -570,9 +570,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         surface: Nova.sheetCell,
         leading: NovaIconTile(LucideIcons.cpu),
         title: model.name,
-        subtitle: Text(
-          localChatModelSummary(manager, model),
-        ),
+        subtitle: Text(localChatModelSummary(manager, model)),
         trailing: NovaCheck(
           on: active,
           icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
@@ -1206,8 +1204,8 @@ Future<T?> showChoiceSheet<T>(
   List<(T, String)> recommended = const [],
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
-  return showModalBottomSheet<T>(
-    context: context,
+  return showNovaSheet<T>(
+    context,
     useSafeArea: true,
     isScrollControlled: true,
     backgroundColor: Nova.sheet,

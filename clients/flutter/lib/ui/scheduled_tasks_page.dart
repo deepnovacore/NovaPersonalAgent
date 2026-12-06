@@ -9,6 +9,7 @@ import '../space/schedule_contract.dart';
 import '../protocol/request_id.dart';
 import 'schedule_editor.dart';
 import 'strings.dart';
+import 'motion.dart';
 
 String scheduleRuleText(Map<String, dynamic> rule, String language) {
   final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -131,8 +132,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
   }
 
   Future<void> _editor([Map<String, dynamic>? value]) async {
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheet) => SizedBox(
@@ -578,8 +579,8 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
     String? goal, issue;
     bool saving = false;
     final goals = widget.store.snapshot?.object('life')['goals'] as List? ?? [];
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheet) => StatefulBuilder(

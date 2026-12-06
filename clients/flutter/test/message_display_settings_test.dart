@@ -55,9 +55,7 @@ Future<Preferences> _openApp(WidgetTester tester, {bool? saved}) async {
 Future<void> _choose(WidgetTester tester, String choice) async {
   await tester.tap(find.text('Me'));
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('home.menu')));
-  await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+  await tester.tap(find.byKey(const ValueKey('home.settings')));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Message display'));
   await tester.pumpAndSettle();

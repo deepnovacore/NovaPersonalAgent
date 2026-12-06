@@ -97,14 +97,12 @@ void main() {
       });
       await tester.tap(find.text('Me'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('home.menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer.settings')));
+      await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.pumpAndSettle();
       expect(find.text('Settings'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('About you'));
+      await tester.tap(find.byKey(const ValueKey('knowledge-card')));
       await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../ui/motion.dart';
 import '../ui/theme.dart';
 import 'experience_session.dart';
 
@@ -64,6 +65,20 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
   var _retryable = false;
   var _last = '';
 
+  // The waitlist, opened in place under the code for those who have none.
+  final _email = TextEditingController();
+  final _emailFocus = FocusNode();
+  var _waitlistOpen = false;
+  var _joining = false;
+  String? _emailError;
+
+  /// The address on the list and whether it was there before; null while
+  /// the form shows.
+  ({String email, bool again})? _joined;
+
+  /// Which field the shared shake moves: the code or the email.
+  var _shakeEmail = false;
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   @override
@@ -75,6 +90,11 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     );
     _code.addListener(_changed);
     _focus.addListener(_focused);
+    _email.addListener(_emailChanged);
+  }
+
+  void _emailChanged() {
+    if (_emailError != null) setState(() => _emailError = null);
   }
 
   void _focused() {
@@ -87,6 +107,9 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     _focus.removeListener(_focused);
     _code.dispose();
     _focus.dispose();
+    _email.removeListener(_emailChanged);
+    _email.dispose();
+    _emailFocus.dispose();
     _shake.dispose();
     super.dispose();
   }
@@ -176,11 +199,62 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
           _ => t('暂时无法兑换，请稍后重试。', 'Could not redeem. Try again shortly.'),
         };
       });
-      if (!MediaQuery.disableAnimationsOf(context)) {
-        _shake.forward(from: 0);
-      }
+      _shakeOnce(email: false);
     }
   }
+
+  void _shakeOnce({required bool email}) {
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _shakeEmail = email;
+    _shake.forward(from: 0);
+  }
+
+  Future<void> _join() async {
+    if (_joining) return;
+    final email = _email.text.trim();
+    if (!isWaitlistEmail(email)) {
+      setState(() => _emailError = _waitlistError(WaitlistResult.invalidEmail));
+      _shakeOnce(email: true);
+      return;
+    }
+    setState(() {
+      _joining = true;
+      _emailError = null;
+    });
+    final result = await widget.session.joinWaitlist(
+      email,
+      locale: widget.language,
+    );
+    if (!mounted) return;
+    final joined =
+        result == WaitlistResult.joined ||
+        result == WaitlistResult.alreadyJoined;
+    setState(() {
+      _joining = false;
+      if (joined) {
+        _joined = (email: email, again: result == WaitlistResult.alreadyJoined);
+      } else {
+        _emailError = _waitlistError(result);
+      }
+    });
+    if (joined) {
+      _emailFocus.unfocus();
+    } else {
+      _shakeOnce(email: true);
+    }
+  }
+
+  String _waitlistError(WaitlistResult result) => switch (result) {
+    WaitlistResult.invalidEmail => t(
+      '邮箱格式好像不对，检查一下 @ 后面',
+      'That email doesn\'t look right',
+    ),
+    WaitlistResult.rateLimited => t(
+      '试得太频繁了，过一会儿再来',
+      'Too many tries. Try again later',
+    ),
+    _ => t('暂时连不上，稍后再试', 'Can\'t connect right now. Try again later'),
+  };
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -272,7 +346,7 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
         AnimatedBuilder(
           animation: _shake,
           builder: (context, child) => Transform.translate(
-            offset: Offset(math.sin(_shake.value * math.pi * 4) * 8, 0),
+            offset: Offset(_shakeEmail ? 0 : _shakeOffset, 0),
             child: child,
           ),
           child: _field(short),
@@ -310,7 +384,220 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
               style: TextStyle(color: Nova.red, fontSize: 15),
             ),
           ),
+        const SizedBox(height: 16),
+        NovaSwitcher(
+          sized: true,
+          alignment: Alignment.topCenter,
+          child: _waitlistOpen
+              ? KeyedSubtree(
+                  key: const ValueKey('waitlist.panel'),
+                  child: _waitlist(),
+                )
+              : Center(
+                  key: const ValueKey('waitlist.closed'),
+                  child: TextButton(
+                    key: const ValueKey('waitlist.open'),
+                    onPressed: () => setState(() => _waitlistOpen = true),
+                    child: Text(
+                      t('还没有体验码？加入候补', 'No code yet? Join the waitlist'),
+                    ),
+                  ),
+                ),
+        ),
       ],
+    );
+  }
+
+  double get _shakeOffset => math.sin(_shake.value * math.pi * 4) * 8;
+
+  BoxDecoration get _card =>
+      BoxDecoration(color: Nova.cell, borderRadius: BorderRadius.circular(16));
+
+  /// The form, or once the address is on the list, a card saying so in its
+  /// place; "Change email" opens the form again.
+  Widget _waitlist() => NovaSwitcher(
+    sized: true,
+    alignment: Alignment.topCenter,
+    child: switch (_joined) {
+      final joined? => _joinedCard(joined.email, again: joined.again),
+      null => _waitlistForm(),
+    },
+  );
+
+  Widget _waitlistForm() {
+    final error = _emailError;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: error == null
+          ? BorderSide.none
+          : BorderSide(color: Nova.red, width: 1.5),
+    );
+    return Container(
+      key: const ValueKey('waitlist.form'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: _card,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            t('邮箱', 'Email'),
+            style: TextStyle(
+              color: Nova.secondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: _shake,
+            builder: (context, child) => Transform.translate(
+              offset: Offset(_shakeEmail ? _shakeOffset : 0, 0),
+              child: child,
+            ),
+            child: TextField(
+              key: const ValueKey('waitlist.email'),
+              controller: _email,
+              focusNode: _emailFocus,
+              enabled: !_joining,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              textInputAction: TextInputAction.done,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: TextStyle(color: Nova.text, fontSize: 17),
+              decoration: InputDecoration(
+                hintText: 'name@example.com',
+                hintStyle: TextStyle(color: Nova.tertiary),
+                filled: true,
+                fillColor: Nova.page,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                border: border,
+                enabledBorder: border,
+                focusedBorder: border,
+                disabledBorder: border,
+              ),
+              onSubmitted: (_) => _join(),
+            ),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                error,
+                key: const ValueKey('waitlist.error'),
+                style: TextStyle(color: Nova.red, fontSize: 13),
+              ),
+            ),
+          const SizedBox(height: 14),
+          FilledButton(
+            key: const ValueKey('waitlist.join'),
+            // Pressed while sending does nothing; the button keeps its look
+            // and width, only its label turns into a spinner.
+            onPressed: _join,
+            child: NovaSwitcher(
+              duration: NovaMotion.quick,
+              style: NovaSwitch.fade,
+              child: _joining
+                  ? NovaSpinner(
+                      key: const ValueKey('waitlist.joining'),
+                      color: Nova.onAccent,
+                      semanticLabel: t('正在提交', 'Submitting'),
+                    )
+                  : Text(
+                      t('加入候补', 'Join the waitlist'),
+                      key: const ValueKey('waitlist.label'),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            t(
+              '名额开放时第一时间发邮件给你。邮箱只用于这件事。',
+              'We\'ll email you as soon as a spot opens. Used for nothing else.',
+            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _joinedCard(String email, {required bool again}) {
+    final motion = NovaMotion.of(context);
+    return Container(
+      key: const ValueKey('waitlist.joined'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      decoration: _card,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: motion.reduced ? Duration.zero : NovaMotion.quick,
+            curve: NovaMotion.enter,
+            builder: (context, value, child) => Opacity(
+              opacity: value,
+              child: Transform.scale(
+                scale: motion.reduced ? 1 : 0.8 + 0.2 * value,
+                child: child,
+              ),
+            ),
+            child: Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(color: Nova.ok, shape: BoxShape.circle),
+              child: Icon(LucideIcons.check, size: 18, color: Nova.page),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  again
+                      ? t(
+                          '这个邮箱已经在候补里了',
+                          'This email is already on the waitlist',
+                        )
+                      : t('已加入候补', 'You\'re on the waitlist'),
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  t('开放时会发邮件到 $email。', 'We\'ll email $email.'),
+                  style: TextStyle(color: Nova.secondary, fontSize: 15),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    key: const ValueKey('waitlist.change'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 44),
+                    ),
+                    onPressed: () {
+                      setState(() => _joined = null);
+                      _emailFocus.requestFocus();
+                    },
+                    child: Text(t('修改邮箱', 'Change email')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

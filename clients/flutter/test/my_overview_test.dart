@@ -1,196 +1,303 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nova_mobile/ui/diary_page.dart';
+import 'package:nova_mobile/ui/components.dart';
+import 'package:nova_mobile/ui/connector_row.dart';
+import 'package:nova_mobile/ui/connectors_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
-import 'package:nova_mobile/ui/profile/profile_page.dart';
+import 'package:nova_mobile/ui/profile/knowledge_card.dart';
 import 'package:nova_mobile/ui/profile/profile_view.dart';
 
+Widget _app(Widget child, {double width = 390}) => MaterialApp(
+  home: Scaffold(
+    body: Center(
+      child: SizedBox(width: width, child: child),
+    ),
+  ),
+);
+
 void main() {
-  testWidgets('overview puts the impression and the diary first', (
-    tester,
-  ) async {
-    var opened = -1, diary = 0;
-    Future<void> pump({DiaryEntry? entry, VoidCallback? onDiary}) =>
+  group('MyDeviceCard', () {
+    final now = DateTime(2026, 12, 5, 12);
+    Future<void> pump(WidgetTester tester, MyDeviceStatus status) =>
         tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: MyOverview(
-                profile: ProfileSummary(
-                  view: ProfileView.space(const {
-                    'source': 'empty',
-                  }, written: 'I build useful tools.'),
-                  language: 'en',
-                ),
-                language: 'en',
-                diary: entry,
-                diaryHint: 'Nothing yet',
-                onDiary: onDiary,
-                onOpen: (id) => opened = id,
-              ),
+          _app(
+            MyDeviceCard(
+              status: status,
+              language: 'zh',
+              assistantName: '诺诺',
+              now: now,
+              onTap: () {},
+              onConnect: () {},
             ),
           ),
         );
-    await pump(
-      entry: const DiaryEntry(
-        id: 'd',
-        day: '2026-10-27',
-        text: 'You sounded relieved today.',
-      ),
-      onDiary: () => diary++,
-    );
-    expect(find.text('I build useful tools.'), findsOneWidget);
-    // Who wrote it lives in the detail sheet, not on the card.
-    expect(find.text('Written by you'), findsNothing);
-    expect(find.text('Tue, Oct 27'), findsOneWidget);
-    await tester.tap(find.text('You sounded relieved today.'));
-    expect(diary, 1);
-    await tester.tap(find.text('News'));
-    expect(opened, 1);
-    // The whole card opens the profile, not just a link in its corner.
-    await tester.tap(find.text('I build useful tools.'));
-    expect(opened, 5);
-    // Goals, to-dos and ideas have their own tab.
-    for (final label in ['Goals', 'To-dos', 'Ideas']) {
-      expect(find.text(label), findsNothing);
-    }
-    await pump(onDiary: () => diary++);
-    expect(find.text('Nothing yet'), findsOneWidget);
-    await pump();
-    expect(find.text('Nova’s diary'), findsNothing);
-  });
 
-  testWidgets('Nova is one card on top that opens 「Nova 的样子」', (tester) async {
-    var nova = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MyOverview(
-            language: 'zh',
-            assistantName: '阿简',
-            personaSummary: '简短、务实',
-            avatar: const SizedBox.square(dimension: 64),
-            onNova: () => nova++,
-            onOpen: (_) {},
+    testWidgets('online, offline and no computer', (tester) async {
+      await pump(
+        tester,
+        const MyDeviceStatus(name: '阿哲的 MacBook Pro', online: true),
+      );
+      expect(find.text('阿哲的 MacBook Pro'), findsOneWidget);
+      expect(find.text('在线'), findsOneWidget);
+      expect(find.text('诺诺可以在这台电脑上读写文件、跑浏览器、执行长任务。'), findsOneWidget);
+
+      await pump(
+        tester,
+        MyDeviceStatus(
+          name: '阿哲的 MacBook Pro',
+          online: false,
+          lastSeen: now.subtract(const Duration(hours: 3)),
+        ),
+      );
+      expect(find.text('离线 · 上次连接 3 小时前'), findsOneWidget);
+      expect(find.text('在线'), findsNothing);
+      expect(find.textContaining('读写文件'), findsNothing);
+
+      await pump(tester, const MyDeviceStatus.none());
+      expect(find.text('还没连接电脑'), findsOneWidget);
+      expect(find.text('连上后诺诺能替你跑长任务'), findsOneWidget);
+      expect(find.text('连接电脑'), findsOneWidget);
+    });
+
+    testWidgets('no computer: the card connects one', (tester) async {
+      var connect = 0, open = 0;
+      await tester.pumpWidget(
+        _app(
+          MyDeviceCard(
+            status: const MyDeviceStatus.none(),
+            onTap: () => open++,
+            onConnect: () => connect++,
           ),
         ),
-      ),
-    );
-    final card = find.byKey(const ValueKey('my-overview-nova'));
-    expect(
-      tester.getTopLeft(card).dy,
-      lessThan(tester.getTopLeft(find.text('关于你')).dy),
-    );
-    expect(find.text('阿简'), findsOneWidget);
-    expect(find.text('简短、务实'), findsOneWidget);
-    // One entry only: no separate avatar row underneath.
-    for (final label in ['我的样子', '头像', '头像与人设']) {
-      expect(find.text(label), findsNothing);
-    }
-    await tester.tap(card);
-    expect(nova, 1);
+      );
+      await tester.tap(find.text('连接电脑'));
+      expect((connect, open), (1, 0));
+    });
   });
 
-  testWidgets('with memory the Nova card splits into persona and memory', (
-    tester,
-  ) async {
-    var nova = 0, memory = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MyOverview(
+  group('KnowledgeCard', () {
+    testWidgets('title, update time and short text without 查看更多', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          KnowledgeCard(
             language: 'zh',
-            onOpen: (_) {},
-            personaSummary: '温和 · 说话直接',
-            onNova: () => nova++,
-            onMemory: () => memory++,
-            memoryCount: 23,
+            name: '阿哲',
+            text: '你在一家初创公司做 AI 产品和研发。',
+            updatedAt: DateTime(2026, 12, 5, 9, 59),
+            onOpen: () {},
           ),
         ),
-      ),
-    );
-    expect(find.text('人设'), findsOneWidget);
-    expect(find.text('温和 · 说话直接'), findsOneWidget);
-    expect(find.text('记得 23 件事'), findsOneWidget);
-    // The name alone opens nothing: each card is its own way in.
-    await tester.tap(find.text('Nova'));
-    expect(nova + memory, 0);
-    await tester.tap(find.text('人设'));
-    expect(nova, 1);
-    await tester.tap(find.text('记忆'));
-    expect(memory, 1);
-  });
+      );
+      expect(find.text('我对阿哲的了解'), findsOneWidget);
+      expect(find.text('更新于 2026-12-05 09:59'), findsOneWidget);
+      expect(find.text('查看更多'), findsNothing);
+      expect(find.byKey(const ValueKey('knowledge-card.fade')), findsNothing);
+    });
 
-  testWidgets('compact large text fits', (tester) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MyOverview(
-            profile: ProfileSummary(
-              view: ProfileView.space(const {'about': 'Generated intro'}),
+    testWidgets('only text that runs past six lines fades and offers more', (
+      tester,
+    ) async {
+      var opened = 0;
+      await tester.pumpWidget(
+        _app(
+          KnowledgeCard(
+            language: 'zh',
+            name: '阿哲',
+            text: List.filled(40, '你喜欢先看结论再看细节。').join(),
+            onOpen: () => opened++,
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('knowledge-card.fade')), findsOneWidget);
+      await tester.tap(find.text('查看更多'));
+      expect(opened, 1);
+    });
+
+    testWidgets('empty keeps the title', (tester) async {
+      await tester.pumpWidget(
+        _app(const KnowledgeCard(language: 'zh', name: '阿哲', text: '')),
+      );
+      expect(find.text('我对阿哲的了解'), findsOneWidget);
+      expect(find.text('还没有内容，多聊几句我就记住了。'), findsOneWidget);
+      expect(find.textContaining('更新于'), findsNothing);
+    });
+
+    test('from a view: newest addedAt and the summary text', () {
+      final card = KnowledgeCard.fromView(
+        const ProfileView(
+          about: ProfileItem(
+            section: 'about',
+            title: '',
+            text: 'I build tools.',
+            addedAt: '2026-12-01T01:00:00Z',
+          ),
+          interests: [
+            ProfileItem(
+              section: 'interests',
+              title: 'Running',
+              text: '',
+              addedAt: '2026-12-04T08:30:00Z',
             ),
-            onOpen: (_) {},
-          ),
+          ],
         ),
-      ),
-    );
-    expect(find.text('Generated intro'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.drag(find.byType(ListView), const Offset(0, -800));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+        language: 'en',
+        name: 'Zhe',
+      );
+      expect(card.text, 'I build tools.');
+      expect(card.updatedAt, DateTime.utc(2026, 12, 4, 8, 30).toLocal());
+      expect(card.title, 'What I know about Zhe');
+    });
   });
 
-  testWidgets('a profile without an introduction says what it holds', (
-    tester,
-  ) async {
-    Future<void> pump(Map<String, dynamic> draft) => tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MyOverview(
-            key: UniqueKey(),
-            profile: ProfileSummary(
-              view: ProfileView.space(draft, written: 'Old role'),
+  group('MyOverview', () {
+    ConnectorItem item(
+      String id,
+      ConnectorAccess access, {
+      String? glance,
+      VoidCallback? connect,
+    }) => ConnectorItem(
+      id: id,
+      title: id,
+      icon: const SizedBox.square(dimension: 30),
+      access: access,
+      purpose: connectorPurpose(id, 'zh'),
+      glance: glance,
+      end: access == ConnectorAccess.connected
+          ? const ConnectorState('已连接')
+          : ConnectorConnect(connect),
+    );
+
+    testWidgets('connected and available groups', (tester) async {
+      var manage = 0, connect = 0;
+      await tester.pumpWidget(
+        _app(
+          MyOverview(
+            language: 'zh',
+            onOpen: (_) {},
+            onConnectors: () => manage++,
+            connectors: [
+              item(
+                'calendar',
+                ConnectorAccess.connected,
+                glance: '下一个：今晚 19:30 演讲彩排',
+              ),
+              item('photos', ConnectorAccess.connected),
+              item(
+                'feishu',
+                ConnectorAccess.notRequested,
+                connect: () => connect++,
+              ),
+              item('github', ConnectorAccess.notRequested),
+              // Nothing to tap: not shown.
+              item('notifications', ConnectorAccess.askLater),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('可连接'), findsOneWidget);
+      expect(find.text('连上后我能更懂你'), findsOneWidget);
+      // A glance where there is one, the purpose otherwise.
+      expect(find.text('下一个：今晚 19:30 演讲彩排'), findsOneWidget);
+      expect(find.text('看懂你拍的照片，帮你回忆和整理'), findsOneWidget);
+      expect(find.text('读文档和消息，帮你写周报'), findsOneWidget);
+      expect(find.text('盯 PR 和 issue，有变化告诉你'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('connector.notifications')),
+        findsNothing,
+      );
+      // Connected rows above the available ones.
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('connector.photos'))).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('connector.feishu'))).dy,
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('connector.connect.feishu')));
+      expect(connect, 1);
+      await tester.tap(find.text('管理'));
+      await tester.tap(find.byKey(const ValueKey('connector.calendar')));
+      expect(manage, 2);
+    });
+
+    testWidgets('device card, knowledge, news and the experience code', (
+      tester,
+    ) async {
+      var devices = 0, opened = -1, code = 0;
+      await tester.pumpWidget(
+        _app(
+          MyOverview(
+            language: 'zh',
+            onOpen: (id) => opened = id,
+            device: const MyDeviceStatus(name: 'MacBook', online: true),
+            onDevices: () => devices++,
+            onExperienceCode: () => code++,
+            experienceActive: true,
+            experienceDaysLeft: 23,
+          ),
+        ),
+      );
+      expect(find.text('我的设备'), findsOneWidget);
+      await tester.tap(find.text('全部'));
+      expect(devices, 1);
+      // The default knowledge card is the empty one.
+      expect(find.text('我对你的了解'), findsOneWidget);
+      expect(find.text('已开通 · 剩 23 天'), findsOneWidget);
+      await tester.tap(find.text('资讯'));
+      expect(opened, 1);
+      await tester.tap(find.text('体验码'));
+      expect(code, 1);
+      // What moved to the assistant's page and the header is gone.
+      for (final label in ['人设', '记忆', '设置', '关于你']) {
+        expect(find.text(label), findsNothing);
+      }
+    });
+
+    testWidgets('no device card without a status; compact large text fits', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MyOverview(
               language: 'en',
+              onOpen: (_) {},
+              knowledge: const KnowledgeCard(
+                language: 'en',
+                text: 'Generated intro',
+              ),
+              connectors: [item('weather', ConnectorAccess.notRequested)],
             ),
-            language: 'en',
-            onOpen: (_) {},
           ),
         ),
-      ),
-    );
-    // Before a profile exists the Host projects the typed text itself.
-    await pump(const {'about': 'Old role', 'source': 'empty'});
-    expect(find.text('Old role'), findsOneWidget);
-    // A generated profile without an introduction replaces it all the same.
-    await pump(const {
-      'about': '',
-      'source': 'current',
-      'keywords': [
-        {'id': 'k1', 'text': 'Planning'},
-      ],
+      );
+      expect(find.text('My devices'), findsNothing);
+      expect(find.text('Generated intro'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.drag(find.byType(ListView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
-    expect(find.text('Old role'), findsNothing);
-    expect(find.text('Planning'), findsOneWidget);
-    // Interests alone are still a profile; topics are short names.
-    await pump(const {
-      'about': '',
-      'source': 'current',
-      'interest_items': [
-        {'id': 'i1', 'label': 'Running', 'detail': 'runs on weekends'},
-      ],
-      'work': [
-        {'id': 'w1', 'title': 'Orchard', 'text': 'Keeps building Orchard.'},
-      ],
-    });
-    expect(
-      find.text('Running · Orchard: Keeps building Orchard.'),
-      findsOneWidget,
-    );
+  });
+
+  test('Feishu sorts into connected or available by its status', () {
+    ConnectorItem feishu(NovaTone tone, bool connect) => feishuConnectorItem((
+      label: '已连接',
+      tone: tone,
+      connect: connect,
+    ), language: 'zh');
+    expect(feishu(NovaTone.success, false).connected, isTrue);
+    expect(feishu(NovaTone.neutral, true).connectable, isTrue);
+    final again = feishu(NovaTone.warning, false);
+    expect(again.connectable, isTrue);
+    expect(again.end, isA<ConnectorFix>());
   });
 }
