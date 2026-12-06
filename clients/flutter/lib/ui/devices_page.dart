@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../personal/life_host.dart';
 import '../sync/background_owner.dart';
@@ -14,6 +16,10 @@ import 'local_tasks.dart';
 import 'sync_pages.dart';
 import 'theme.dart';
 
+/// How to run a sync server of one's own (docs/zh-CN/deployment).
+const selfHostedHubGuide =
+    'https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/zh-CN/deployment/self-hosted-hub.md';
+
 /// S2 board B ①: every device in the Space; adding and removing happen here.
 /// Sync state shows only when something needs attention (board B ③a).
 class DevicesPage extends StatefulWidget {
@@ -22,9 +28,14 @@ class DevicesPage extends StatefulWidget {
     required this.host,
     this.language = 'zh',
     this.onReplaceKeys,
+    this.officialHub = configuredHub,
   });
   final LifeHost host;
   final String language;
+
+  /// The hub「添加设备」uses without asking: the build's official one, empty
+  /// in public source.
+  final String officialHub;
 
   /// Board B ①「去更换密钥」: opens the model services (keys and accounts).
   final VoidCallback? onReplaceKeys;
@@ -58,10 +69,14 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   /// The first device added turns sync on: the recovery code shows once.
-  Future<void> _add() async {
+  /// [ownHub] is the user's own sync server, chosen under 高级; otherwise the
+  /// official one, or asked when the build has none.
+  Future<void> _add({bool ownHub = false}) async {
     var link = host.sync;
     if (link == null) {
-      final hub = configuredHub.isNotEmpty ? configuredHub : await _askHub();
+      final hub = !ownHub && widget.officialHub.isNotEmpty
+          ? widget.officialHub
+          : await _askHub();
       if (hub == null || hub.isEmpty || !mounted) return;
       setState(() {
         busy = true;
@@ -100,6 +115,34 @@ class _DevicesPageState extends State<DevicesPage> {
     language: widget.language,
     title: t('同步服务器地址', 'Sync server address'),
     hint: 'https://',
+    footer: Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text.rich(
+        TextSpan(
+          style: NovaText.caption.copyWith(color: Nova.secondary),
+          children: [
+            TextSpan(
+              text: t(
+                '同步服务器只转发加密后的数据，看不到内容。',
+                'The sync server only relays encrypted data and can’t read it. ',
+              ),
+            ),
+            TextSpan(
+              text: t('如何搭建自己的同步服务器 ›', 'How to run your own ›'),
+              style: TextStyle(color: Nova.accent),
+              recognizer: TapGestureRecognizer()
+                ..onTap = () => unawaited(
+                  launchUrl(
+                    Uri.parse(selfHostedHubGuide),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+            ),
+          ],
+        ),
+        key: const ValueKey('devices.hub.help'),
+      ),
+    ),
   );
 
   /// This device joins a Space that already exists elsewhere; what it has is
@@ -382,17 +425,28 @@ class _DevicesPageState extends State<DevicesPage> {
                 ),
               ],
             ),
-            if (link != null)
-              NovaSection(
-                header: t('高级', 'ADVANCED'),
-                children: [
+            NovaSection(
+              header: t('高级', 'ADVANCED'),
+              children: [
+                if (link != null)
                   NovaTile(
                     leading: const NovaIconTile(LucideIcons.server),
                     title: t('同步服务器', 'Sync server'),
                     subtitle: Text(link.hubUrl),
+                  )
+                else
+                  NovaTile(
+                    key: const ValueKey('devices.ownHub'),
+                    leading: const NovaIconTile(LucideIcons.server),
+                    title: t('使用自己的同步服务器', 'Use your own sync server'),
+                    subtitle: Text(
+                      t('默认用官方服务器，不用改', 'The official one works by default'),
+                    ),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: busy ? null : () => unawaited(_add(ownHub: true)),
                   ),
-                ],
-              ),
+              ],
+            ),
           ],
         ),
       ),
