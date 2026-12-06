@@ -10,7 +10,7 @@ Phones and computers run on their own by default, with no server. To use one Spa
 
 ## The sync server
 
-The public build has no built-in sync server. Deploy one with the [hub guide](../../relay/README.md) and set `"openSpaceCreation": true` in its deployment config so phones can create Spaces. Devices must connect over HTTPS (loopback HTTP is allowed for local development).
+The public build has no built-in sync server. Deploy one with the [hub guide](../../relay/README.md) and set `"openSpaceCreation": true` in its deployment config so phones can create Spaces. Devices must connect over HTTPS (loopback HTTP is allowed for local development). To run one on your own NAS, old computer or VPS over Tailscale, follow the [self-hosted hub guide](deployment/self-hosted-hub.md).
 
 ## Adding a second device
 

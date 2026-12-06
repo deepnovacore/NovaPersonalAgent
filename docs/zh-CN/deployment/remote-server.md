@@ -2,4 +2,4 @@
 
 多设备空间通过同步服务器交换加密日志。服务器只保存密文、成员链和设备公钥，不运行模型，也读不到内容；每台设备都保存完整数据，服务器暂时不可用时设备照常使用，恢复后自动补上。
 
-部署、TLS 与 Docker 说明见 [hub 文档](../../../relay/README.md)，让手机能新建空间需要在部署配置里开启 `openSpaceCreation`。设备怎样加入、移除和找回空间见[多设备](../multi-device.md)。
+部署、TLS 与 Docker 说明见 [hub 文档](../../../relay/README.md)，让手机能新建空间需要在部署配置里开启 `openSpaceCreation`。设备怎样加入、移除和找回空间见[多设备](../multi-device.md)。用 Tailscale 自建的分步指南见[自建同步服务器](self-hosted-hub.md)。
