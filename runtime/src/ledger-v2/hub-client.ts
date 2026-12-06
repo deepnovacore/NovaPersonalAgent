@@ -18,6 +18,14 @@ export class HubFailure extends Error {
 
 export type Fetch = typeof fetch
 
+/** [path] under a hub or gateway address that may carry a path prefix: the base counts as a directory, and a
+ * leading `/` on the path does not escape it (`https://example.org/space/hub` serves `…/space/hub/v1/chain`). */
+export function underBase(base: URL | string, path: string): URL {
+  const root = new URL(base)
+  root.pathname = `${root.pathname.replace(/\/+$/u, '')}/`
+  return new URL(path.replace(/^\/+/u, ''), root)
+}
+
 export class HubClient {
   readonly base: URL
   constructor(base: string, private readonly fetcher: Fetch = fetch) {
@@ -31,7 +39,7 @@ export class HubClient {
     let response: Response
     let text: string
     try {
-      response = await this.fetcher(new URL(path, this.base), {
+      response = await this.fetcher(underBase(this.base, path), {
         method, headers, redirect: 'manual',
         ...(options.body === undefined ? {} : {body: JSON.stringify(options.body)}),
         signal: AbortSignal.timeout(60_000),

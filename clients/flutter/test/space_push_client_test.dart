@@ -352,6 +352,24 @@ void main() {
     expect(gateway.calls, hasLength(2));
   });
 
+  test('a gateway behind a path prefix keeps it on every call', () async {
+    expect(
+      SpacePush.usableGateway('https://push.example.invalid/space/push'),
+      isTrue,
+    );
+    final p = push(gatewayUrl: 'https://push.example.invalid/space/push');
+    await p.start();
+    now = now.add(const Duration(days: 1));
+    await p.refresh();
+    p.stop();
+    await SpacePush.forget('space-1', store, request: gateway.call);
+    expect(gateway.calls, [
+      'POST /space/push/v1/registrations',
+      'PUT /space/push/v1/registrations/h0',
+      'DELETE /space/push/v1/registrations/h0',
+    ]);
+  });
+
   test('forget drops the gateway handle and the local record', () async {
     final p = push();
     await p.start();

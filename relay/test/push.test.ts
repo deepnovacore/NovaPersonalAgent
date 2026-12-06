@@ -36,7 +36,7 @@ test('wakes every other member with a target, never the writer, with its own cre
     f.push.register(principal('b'), target('B'));
     f.push.logAppended(principal('a'));
     await f.push.settled();
-    assert.deepEqual(f.calls, [{handle: target('B').handle, authorization: `Bearer ${target('B').credential}`, url: 'https://push.example.invalid/v1/wake'}]);
+    assert.deepEqual(f.calls, [{handle: target('B').handle, authorization: `Bearer ${target('B').credential}`, url: 'https://push.example.invalid/base/v1/wake'}]);
     // Another Space's append wakes nobody here.
     f.push.logAppended({space: 'space-2', device: 'x', epoch: 1});
     f.calls.length = 0;
@@ -201,7 +201,7 @@ test('a grant binds a hashed Space and device, is signed by the hub key and live
 });
 
 test('the gateway must be HTTPS except on loopback', () => {
-  for (const gatewayUrl of ['http://push.example.invalid', 'ftp://x', 'not a url']) {
+  for (const gatewayUrl of ['http://push.example.invalid', 'ftp://x', 'not a url', 'https://u:p@push.example.invalid', 'https://push.example.invalid/?k=v', 'https://push.example.invalid/#f']) {
     assert.throws(() => new PushWake(':memory:', () => true, {gatewayUrl, grantKey}), /invalid_push_gateway/);
   }
   new PushWake(':memory:', () => true, {gatewayUrl: 'http://127.0.0.1:8788', grantKey}).close();

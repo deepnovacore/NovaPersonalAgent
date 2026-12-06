@@ -1,5 +1,5 @@
 import WebSocket from 'ws'
-import type {HubSession} from './hub-client.js'
+import {underBase, type HubSession} from './hub-client.js'
 
 // 12-hub-spec §7: the hub's live channel, mirroring clients/flutter/lib/sync/live_channel.dart. One connection per
 // device; it reconnects on its own and tells the caller about "log has a new entry" hints and device frames. Frames
@@ -93,7 +93,7 @@ export class LiveChannel {
       return
     }
     if (!this.wanted || this.socket !== null || generation !== this.generation) return
-    const url = new URL('/v1/live', this.session.client.base)
+    const url = underBase(this.session.client.base, 'v1/live')
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     const socket = this.open(url.toString(), {authorization: `Bearer ${token}`, ...this.session.deviceHeaders})
     this.socket = socket

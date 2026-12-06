@@ -14,6 +14,10 @@
 #   NOVA_ASC_KEY_PATH     App Store Connect API key (.p8) with cloud signing rights
 #   NOVA_ASC_KEY_ID       its key id
 #   NOVA_ASC_ISSUER_ID    its issuer id
+#   NOVA_HUB_URL          the official Space hub (required) and, optionally,
+#   NOVA_PUSH_GATEWAY_URL its push gateway; from the environment or the release
+#                         endpoints file outside the repository (see
+#                         tool/release_endpoints.sh)
 # Pass --upload to send the export to App Store Connect; without it the .ipa
 # is only written under $NOVA_BUILD_ROOT/export.
 set -euo pipefail
@@ -32,6 +36,8 @@ case "${1:-}" in
 esac
 
 release_id=com.nova.novaMobile
+endpoints="$("$(cd "$(dirname "$0")/.." && pwd)/release_endpoints.sh" --require)"
+IFS=$'\n' read -r -d '' -a endpoint_defines <<< "$endpoints" || true
 release_name=NearSide
 mkdir -p "$NOVA_BUILD_ROOT"
 archive="$NOVA_BUILD_ROOT/Runner.xcarchive"
@@ -59,7 +65,7 @@ auth=(
 flutter pub get --enforce-lockfile
 # Signing happens in xcodebuild with the API key; Flutter must not look for a
 # local identity first.
-flutter build ios --release --config-only --no-codesign
+flutter build ios --release --config-only --no-codesign "${endpoint_defines[@]}"
 # Development keys (tool/dev_keys.mjs) must never reach a release archive.
 defines="$(sed -n 's/^DART_DEFINES=//p' ios/Flutter/Generated.xcconfig) ${DART_DEFINES:-}"
 for define in ${defines//,/ }; do

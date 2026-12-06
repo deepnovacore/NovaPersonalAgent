@@ -291,6 +291,17 @@ void main() {
       );
       reloaded.detach();
       c.sync!.detach();
+
+      // Board official-hub-1205: deleting the server's copy needs the last
+      // member. A removes C, then erases; the ledger log is gone.
+      await expectLater(
+        reloaded.eraseHub(),
+        throwsA(isA<HubFailure>().having((e) => e.code, 'code', 'not_sole')),
+      );
+      await reloaded.remove(c.sync!.device);
+      await reloaded.eraseHub();
+      final status = await reloaded.session.log('ledger').status();
+      expect(status.lastSeq, 0);
     },
     skip: hub == null ? 'set NOVA_TEST_HUB' : false,
     timeout: const Timeout(Duration(minutes: 2)),

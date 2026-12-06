@@ -80,6 +80,10 @@ jobs:
           name: ios-documents-${{ github.run_id }}
           path: ${{ env.NOVA_LINUX_ROOT }}/documents-ios
       - name: Build complete unsigned Flutter Runner and NSE for iPhone
+        env:
+          # Deployment endpoints live only in repository secrets; empty on forks.
+          NOVA_HUB_URL: ${{ secrets.NOVA_HUB_URL }}
+          NOVA_PUSH_GATEWAY_URL: ${{ secrets.NOVA_PUSH_GATEWAY_URL }}
         run: bash clients/flutter/tool/ci/build_ios.sh
       - name: Upload build evidence
         if: always()

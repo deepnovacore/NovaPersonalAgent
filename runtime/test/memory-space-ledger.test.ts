@@ -158,7 +158,9 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   // A healthy synced status carries no `error`: that key is an action's failure alone; a round's is `syncError`.
   assert.equal('error' in created, false)
   assert.equal(created.syncError, null)
-  // The code stays in memory until the page confirms it saved (a closed settings window shows it next time).
+  // The code waits next to the device keys until the page confirms it saved: a restart before that keeps it.
+  assert.equal((await a.store.space({action: 'probe', hubUrl})).reachable, true)
+  assert.equal((await a.store.space({action: 'probe', hubUrl: 'http://127.0.0.1:9'})).reachable, false)
   assert.equal((await a.store.space({action: 'status'})).recoveryCode, created.recoveryCode)
   assert.equal('recoveryCode' in await a.store.space({action: 'recovery_saved'}), false)
   assert.equal('recoveryCode' in await a.store.space({action: 'status'}), false)
@@ -237,6 +239,36 @@ test('a join cancelled before the other device admits it leaves this desktop loc
   // The background owner can only be a member.
   assert.deepEqual(await a.store.space({action: 'owner', preference: 'stranger'}), {error: 'not_a_member'})
   assert.equal(((await a.store.space({action: 'owner', preference: requests[0]!.device})).owner as {preference: string}).preference, requests[0]!.device)
+})
+
+test('the last member deletes the Space from the server; the recovery code then finds nothing', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), b = fixture(t, 'b'), c = fixture(t, 'c')
+  remember(a.store, 1, 'Allergic to peanuts')
+  configure(a.store)
+  configure(b.store)
+  configure(c.store)
+  const created = await a.store.space({action: 'create', hubUrl})
+  const code = created.recoveryCode as string, hubSpace = created.space as string
+  const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+  await b.store.space({action: 'join', invitation})
+  const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string}[]}
+  await a.store.space({action: 'admit', device: requests[0]!.device})
+  await b.store.space({action: 'join_poll'})
+  // With another member in the Space, nothing is deleted.
+  assert.deepEqual(await a.store.space({action: 'erase'}), {error: 'not_sole'})
+  await a.store.space({action: 'remove', device: requests[0]!.device})
+  const erased = await a.store.space({action: 'erase'})
+  assert.equal(erased.mode, 'local', JSON.stringify(erased))
+  const textsOf = (db: DatabaseSync) => db.prepare(`SELECT payload_json FROM memory_revisions WHERE entry_id>=? AND entry_id<?`).all(prefix, prefix + '\u{10ffff}')
+    .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
+  assert.deepEqual([...new Set(textsOf(a.db()))], ['Allergic to peanuts'], 'the content stays here')
+  // The member chain stays (public keys only), so the code still recovers membership, but no content comes back.
+  const recovered = await c.store.space({action: 'recover', hubUrl, hubSpace, code})
+  assert.equal(recovered.mode, 'synced', JSON.stringify(recovered))
+  assert.deepEqual(textsOf(c.db()), [])
 })
 
 test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {

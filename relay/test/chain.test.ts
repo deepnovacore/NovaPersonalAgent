@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash, generateKeyPairSync} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createServer, request} from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -264,6 +266,42 @@ test('forgeries are refused: non-member, tampered payload, stale prev, re-joins,
     await refuses(f, f.w.add(f.a, await generateDeviceIdentity()), /chain_capacity/);
   } finally {
     f.close();
+  }
+});
+
+test('a hub behind a path prefix: the client keeps the prefix on every route', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-chain-prefix-'));
+  const service = new RelayServer({securityPath: join(dir, 'security.sqlite'), spaceLogPath: join(dir, 'log.sqlite'), bootstrapToken});
+  const origin = new URL(await service.listen());
+  // A shared reverse proxy serving the hub under /space/hub/ and stripping the prefix, as nginx does.
+  const seen: string[] = [];
+  const proxy = createServer((req, res) => {
+    seen.push(req.url!);
+    if (!req.url!.startsWith('/space/hub/')) {res.writeHead(404).end();return;}
+    const upstream = request({host: origin.hostname, port: origin.port, method: req.method, path: req.url!.slice('/space/hub'.length), headers: req.headers},
+      reply => {res.writeHead(reply.statusCode!, reply.headers);reply.pipe(res);});
+    req.pipe(upstream);
+  });
+  await new Promise<void>(done => proxy.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}/space/hub`;
+  try {
+    const [a, recovery] = await Promise.all([1, 2].map(() => generateDeviceIdentity()));
+    const w = new Writer(recovery!);
+    const anon = new RelayClient({url, space: 'x', device: 'x', signChallenge: () => ''});
+    const genesis = await w.genesis(a!);
+    assert.equal((await anon.createChainSpace(genesis, bootstrapToken)).length, 1);
+    w.accepted(genesis);
+    assert.equal((await anon.readChain(w.space)).length, 1);
+    const member = new RelayClient({url: `${url}/`, space: w.space, device: a!.device, signChallenge: c =>
+      signControl({v: 1, purpose: 'relay-login', challengeId: c.id, nonce: c.nonce, space: c.space, device: c.device, epoch: c.epoch, expiresAt: c.expiresAt}, a!.signingPrivateKey)});
+    const entry = await signLogEntry({v: 1, space: w.space, id: 'r-1', from: a!.device, epoch: 1, body: 'aGk='}, a!.signingPrivateKey);
+    assert.deepEqual(await member.appendLog('ledger', entry), {status: 'ok', seq: 1});
+    assert.equal((await member.readLog('ledger')).entries.length, 1);
+    assert.ok(seen.length >= 5 && seen.every(path => path.startsWith('/space/hub/v1/')), seen.join(' '));
+  } finally {
+    await new Promise(done => proxy.close(done));
+    await service.close();
+    rmSync(dir, {recursive: true, force: true});
   }
 });
 
