@@ -17,7 +17,11 @@ ln -s "$NOVA_CI_ROOT/flutter-build" .build
 flutter config --enable-swift-package-manager --build-dir=.build
 flutter precache --ios
 flutter pub get --enforce-lockfile
-flutter build ios --debug --no-codesign --config-only
+# Optional CI secrets point the build at the official hub; empty otherwise.
+endpoints="$("$repo_root/clients/flutter/tool/release_endpoints.sh")"
+endpoint_defines=()
+[[ -z "$endpoints" ]] || IFS=$'\n' read -r -d '' -a endpoint_defines <<< "$endpoints" || true
+flutter build ios --debug --no-codesign --config-only ${endpoint_defines[@]+"${endpoint_defines[@]}"}
 # --config-only already resolves SwiftPM and installs any CocoaPods fallback.
 # Confirm Flutter emitted the expected relative setting before invoking Xcode.
 grep -qx 'FLUTTER_BUILD_DIR=.build' ios/Flutter/Generated.xcconfig
