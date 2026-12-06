@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
-import {HubFailure} from '../ledger-v2/hub-client.js'
+import {HubClient, HubFailure} from '../ledger-v2/hub-client.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
@@ -31,6 +31,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
   z.object({action: z.literal('recovery_saved')}).strict(),
+  // Board official-hub-1205 A⑥: does an address answer like a hub, before the user keeps it.
+  z.object({action: z.literal('probe'), hubUrl: z.url()}).strict(),
   // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
   // 15 §P3: one call on another online device (12 §7.1), for the main thread's conversation loop.
@@ -44,6 +46,8 @@ export interface DesktopSpaceHost {
   database(): LedgerDatabase | undefined
 }
 
+const RECOVERY_KEY = 'recovery-code'
+
 export class DesktopSpace {
   readonly ledger: SpaceLedger
   sync: SpaceSync | null = null
@@ -51,10 +55,12 @@ export class DesktopSpace {
   /** Bumped by `join` and `join_cancel`: a join request answered after a cancel is dropped, not adopted. */
   private joinTicket = 0
   /**
-   * The new Space's recovery code until the page confirms it saved (S2 board A: shown once, never on disk). Kept in
-   * memory so a settings window closed while `create` was out still shows it the next time the page opens.
+   * The new Space's recovery code until the page confirms it saved (board official-hub-1205 A④: a card on the devices
+   * page, after the first device joined). Kept with the device keys in the binding store, so a restart before it is
+   * saved does not lose it.
    */
-  private recoveryCode: string | null = null
+  private get recoveryCode(): string | null {return this.context.store.read(RECOVERY_KEY)}
+  private set recoveryCode(code: string | null) {this.context.store.write(RECOVERY_KEY, code)}
   /** Secrets of the invitations this device made, to show the six digits of a request (12 §1.3). */
   private readonly invitations = new Map<string, string>()
   private readonly context: SpaceSyncContext
@@ -272,6 +278,15 @@ export class DesktopSpace {
         await this.round()
         return this.status()
       }
+      case 'probe':
+        // A relay answers a Space nobody created with 404 space_unknown (12 §4); any other answer, page or silence is
+        // something else, such as an address missing its path prefix.
+        try {
+          await new HubClient(value.hubUrl, this.context.fetch).request('GET', 'v1/chain?space=probe')
+          return {reachable: false}
+        } catch (error) {
+          return {reachable: error instanceof HubFailure && error.status === 404 && error.code === 'space_unknown'}
+        }
       case 'recovery_saved':
         this.recoveryCode = null
         return this.status()

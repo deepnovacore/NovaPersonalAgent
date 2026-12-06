@@ -20,10 +20,11 @@ test('the Devices page actions pass with exactly their own fields, trimmed', asy
   await run({action: 'create', hubUrl: 'http://192.168.1.20:8787'})
   // A hub behind a shared reverse proxy keeps its path prefix.
   await run({action: 'create', hubUrl: 'https://example.org/space/hub/'})
+  await run({action: 'probe', hubUrl: ' https://sync.example.org/ '})
   assert.deepEqual(sent.slice(8), [
     {action: 'admit', device: 'phone1'}, {action: 'remove', device: 'phone1'}, {action: 'join', invitation: 'nova-invite'},
     {action: 'owner', preference: 'auto'}, {action: 'create', hubUrl: 'https://hub.example'}, {action: 'create', hubUrl: 'http://192.168.1.20:8787'},
-    {action: 'create', hubUrl: 'https://example.org/space/hub'},
+    {action: 'create', hubUrl: 'https://example.org/space/hub'}, {action: 'probe', hubUrl: 'https://sync.example.org'},
   ])
 })
 

@@ -11,6 +11,17 @@ type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
+/**
+ * The encrypted server this build syncs through (board official-hub-1205), set by the release build; empty in source
+ * builds. A server the user picked under Advanced wins; tests set both.
+ */
+declare const __NOVA_HUB_URL__:string|undefined
+/** One spelling of an address: the worker stores a Space's hub without the trailing slash. */
+const bare=(url:string)=>url.trim().replace(/\/+$/u,'')
+export const DEVICE_HUB={configured:bare(typeof __NOVA_HUB_URL__==='string'?__NOVA_HUB_URL__:''),key:'nova.sync.hub'}
+const pickedHub=()=>{try{return localStorage.getItem(DEVICE_HUB.key)??''}catch{return ''}}
+const chosenHub=()=>pickedHub()||DEVICE_HUB.configured
+const hubName=(url:string)=>url&&bare(url)===DEVICE_HUB.configured?t('加密服务器'):url
 /** Polling cadence; tests shorten it. */
 export const DEVICE_TIMING={poll:2000,invite:10*60_000,refresh:30_000,copied:2000}
 
@@ -51,12 +62,10 @@ function CopyButton({text,id,children}:{text:string,id?:string,children:React.Re
 
 /** `experienceActive` is null while the experience state is still being read: nothing about devices shows yet. */
 export function DevicesPanel({space,experienceActive=false}:{space?:Space,experienceActive?:boolean|null}){
- const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState<Note|null>(null),[page,setPage]=useState<'main'|'server'>('main'),[dialog,setDialog]=useState<'add'|'join'|null>(null),[removing,setRemoving]=useState<string|null>(null),[busy,setBusy]=useState(false)
+ const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState<Note|null>(null),[page,setPage]=useState<'main'|'server'>('main'),[dialog,setDialog]=useState<'add'|'join'|'recovery'|null>(null),[removing,setRemoving]=useState<string|null>(null),[busy,setBusy]=useState(false)
  const alive=useAlive(),own=experienceActive===false
  const refresh=useCallback(async()=>{if(!space||!own)return;const next=await space.action({action:'status'}).catch(()=>UNAVAILABLE);if(alive.current)setStatus(next)},[space,own,alive])
  useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),DEVICE_TIMING.refresh);return()=>clearInterval(timer)},[refresh])
- // A recovery code the worker still holds (the window closed while `create` was out) is shown before anything else.
- useEffect(()=>{if(status?.recoveryCode)setDialog('add')},[status?.recoveryCode])
  const act=async(input:Record<string,unknown>)=>{setBusy(true);setError(null);try{const next=await space!.action(input).catch(()=>UNAVAILABLE);if(!alive.current)return null;if(typeof next?.error==='string'){setError(failure(next.error));return null}if(next.mode)setStatus(next);return next}finally{if(alive.current)setBusy(false)}}
  const closed=()=>{setDialog(null);void refresh()}
  const section=(...children:React.ReactNode[])=><section className="setting-section devices-section" id="devices-section">{children}</section>
@@ -72,22 +81,22 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   // joining a device would fail, so say why instead of offering it.
   if(status?.mode==='local'&&status.available===false)return notice(t('这台电脑的本地数据没能打开（{0}），暂时不能同步和管理设备。',status.unavailable??'ledger_unavailable'))
   if(status===null)return notice(t('正在读取…'))
+  if(status.mode!=='synced'&&page==='server')return <ServerPage space={space} onBack={()=>setPage('main')}/>
   if(status.mode!=='synced')return <section className="setting-section devices-section" id="devices-section">
    <h2>{t('设备')}</h2>
    <div className="devices-solo">
     <span className="devices-solo-icon" aria-hidden="true"><Monitor size={28}/></span>
     <div><strong>{t('诺诺现在只在这台电脑上')}</strong><p>{t('加上手机或另一台电脑后，记忆、对话和设置会在它们之间同步。任何一台关机，其他设备照常用。')}</p></div>
    </div>
-   <div className="devices-actions"><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button><Button id="devices-join" size="2" variant="outline" color="gray" onClick={()=>setDialog('join')}>{t('加入已有的 Space…')}</Button></div>
+   <div className="devices-actions"><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>{if(chosenHub())setDialog('add');else setPage('server')}}>{t('添加设备')}</Button><Button id="devices-join" size="2" variant="outline" color="gray" onClick={()=>setDialog('join')}>{t('加入已有的 Space…')}</Button></div>
+   <div className="devices-card devices-rows"><ServerRow hub={chosenHub()} onOpen={()=>setPage('server')}/></div>
   </section>
   const members=status.members??[],self=status.device!,others=members.filter(d=>d!==self)
   if(page==='server')return <section className="setting-section devices-section" id="devices-section">
    <button type="button" className="devices-back" onClick={()=>setPage('main')}><ChevronLeft size={16} aria-hidden="true"/>{t('设备')}</button>
-   <h2>{t('恢复码与同步服务器')}</h2>
-   <div className="devices-card devices-detail">
-    <div><span>{t('同步服务器')}</span><code id="devices-hub">{status.hub}</code></div>
-    <div><span>{t('恢复码')}</span><p>{t('开启同步时显示过一次，这台电脑没有留底。所有设备都丢了时，用它找回这个 Space。')}</p></div>
-   </div>
+   <h2>{t('同步服务器')}</h2>
+   <div className="devices-card devices-rows"><div className="devices-row"><span className="device-copy"><span id="devices-hub">{hubName(status.hub??'')}</span>{status.lastSynced&&<small>{t('上次同步 {0}',lastOnline(status.lastSynced))}</small>}</span></div></div>
+   <p className="hint">{t('服务器只存加密后的内容和设备公钥，读不到你的记忆和对话。要换服务器，先离开这个 Space，再用新服务器重新添加设备。')}</p>
    <LeaveSpace onLeave={async()=>{if(await act({action:'leave'}))setPage('main')}} busy={busy}/>
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
   </section>
@@ -95,6 +104,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   const lastSynced=status.lastSynced?Date.parse(status.lastSynced):NaN,offlineHours=status.health==='offline'&&Number.isFinite(lastSynced)?Math.floor((Date.now()-lastSynced)/3_600_000):0
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
+   {status.recoveryCode&&<div className="devices-card devices-rows devices-recovery-card"><div className="devices-row"><span className="device-copy"><strong>{t('保存恢复码')}</strong><small>{t('所有设备都丢了时，用它找回这个 Space。')}</small></span><Button id="devices-recovery-open" size="2" variant="soft" className="soft" onClick={()=>setDialog('recovery')}>{t('查看并保存')}</Button></div></div>}
    {status.memoryLearning===false&&<p className="hint" role="status">{t('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')}</p>}
    {status.available===false&&<p className="devices-warning" role="status">{t('这台电脑的本地数据没能打开（{0}），暂时不能同步。',status.unavailable??'ledger_unavailable')}</p>}
    {offlineHours>=1&&<p className="devices-warning" role="status">{t('连不上同步服务器（已 {0} 小时）。这台电脑照常可用，联网后自动补上。',offlineHours)}</p>}
@@ -113,7 +123,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
       {[self,...others].map(device=><option key={device} value={device}>{nameOf(status,device)}</option>)}
      </select>
     </label>}
-    <button type="button" id="devices-server" className="devices-row" onClick={()=>{setError(null);setPage('server')}}><span className="device-copy"><span>{t('恢复码与同步服务器')}</span></span><ChevronRight size={14} aria-hidden="true"/></button>
+    <ServerRow hub={status.hub??''} onOpen={()=>{setError(null);setPage('server')}}/>
    </div>
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
    <Dialog.Root open={removing!==null} onOpenChange={open=>{if(!open)setRemoving(null)}}>
@@ -126,7 +136,60 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
   </section>
  })()
  // One place for the dialogs whichever state the page shows: syncing starts mid-flow and must not remount them.
- return <>{body}{own&&space&&dialog==='add'&&<AddDevice space={space} first={status?.mode!=='synced'} recovery={status?.recoveryCode} onClose={closed}/>}{own&&space&&dialog==='join'&&<JoinSpace space={space} onClose={closed}/>}</>
+ return <>{body}{own&&space&&dialog==='add'&&<AddDevice space={space} first={status?.mode!=='synced'} onCreated={refresh} onClose={closed}/>}{own&&space&&dialog==='recovery'&&status?.recoveryCode&&<RecoveryDialog space={space} code={status.recoveryCode} onClose={closed}/>}{own&&space&&dialog==='join'&&<JoinSpace space={space} onClose={closed}/>}</>
+}
+
+function ServerRow({hub,onOpen}:{hub:string,onOpen:()=>void}){
+ return <button type="button" id="devices-server" className="devices-row" onClick={onOpen}><span className="device-copy"><span>{t('同步服务器')}</span></span><span className="devices-value">{hubName(hub)}</span><ChevronRight size={14} aria-hidden="true"/></button>
+}
+
+/** Board official-hub-1205 A⑥ before sync is on: the encrypted server, or one the user runs, kept once it answers. */
+export function ServerPage({space,onBack}:{space:Space,onBack:()=>void}){
+ const [own,setOwn]=useState(Boolean(pickedHub())||!DEVICE_HUB.configured),[url,setUrl]=useState(pickedHub()),[check,setCheck]=useState<'idle'|'checking'|'ok'|'failed'>('idle')
+ const alive=useAlive(),ticket=useRef(0)
+ const pick=(value:string|null)=>{try{if(value===null)localStorage.removeItem(DEVICE_HUB.key);else localStorage.setItem(DEVICE_HUB.key,value)}catch{/* Not kept: the default stands. */}}
+ const save=async()=>{
+  const value=bare(url),mine=++ticket.current
+  // An emptied field forgets the address kept before.
+  if(!value){setCheck('idle');pick(null);return}
+  setCheck('checking')
+  // The worker asks: this page's CSP allows no network.
+  const r=await space.action({action:'probe',hubUrl:value}).catch(()=>null)
+  // Switched back to the default, or checked again, while this one was out: it changes nothing.
+  if(mine!==ticket.current)return
+  const ok=r?.reachable===true
+  if(ok)pick(value)
+  if(alive.current)setCheck(ok?'ok':'failed')
+ }
+ // Going back with the field still focused: the typed address is checked and kept all the same.
+ const back=()=>{if(own)void save();onBack()}
+ return <section className="setting-section devices-section" id="devices-section">
+  <button type="button" className="devices-back" onClick={back}><ChevronLeft size={16} aria-hidden="true"/>{t('设备')}</button>
+  <h2>{t('同步服务器')}</h2>
+  <div className="devices-card devices-rows">
+   <label className="devices-row"><input type="radio" id="devices-server-default" name="devices-server" checked={!own} disabled={!DEVICE_HUB.configured} onChange={()=>{ticket.current++;setOwn(false);setCheck('idle');pick(null)}}/><span className="device-copy"><span>{t('加密服务器')}</span><small>{DEVICE_HUB.configured?t('默认 · 支持后台同步和通知'):t('这个版本没有内置')}</small></span></label>
+   <label className="devices-row"><input type="radio" id="devices-server-own" name="devices-server" checked={own} onChange={()=>setOwn(true)}/><span className="device-copy"><span>{t('自己的服务器')}</span><small>{t('部署 relay 后填地址')}</small></span></label>
+   {own&&<div className="devices-row devices-server-field"><TextField.Root id="devices-hub-url" size="2" placeholder="https://" value={url} onChange={event=>{setUrl(event.target.value);setCheck('idle')}} onBlur={()=>void save()} onKeyDown={event=>{if(event.key==='Enter')void save()}}/>
+    {check==='checking'&&<small role="status">{t('正在检查…')}</small>}
+    {check==='ok'&&<small className="devices-ok" role="status">{t('✓ 可以连接')}{DEVICE_HUB.configured&&<><br/>{t('后台同步和通知只在加密服务器上可用')}</>}</small>}
+    {check==='failed'&&<small className="devices-error" role="alert">{t('连不上，或者这不是诺诺的同步服务器')}</small>}
+   </div>}
+  </div>
+  <p className="hint">{t('服务器只存加密后的内容和设备公钥，读不到你的记忆和对话。')}</p>
+ </section>
+}
+
+/** Board official-hub-1205 A⑤: the recovery code from the card; saving removes this device's copy. */
+function RecoveryDialog({space,code,onClose}:{space:Space,code:string,onClose:()=>void}){
+ const saved=async()=>{await space.action({action:'recovery_saved'}).catch(()=>undefined);onClose()}
+ return <Dialog.Root open onOpenChange={open=>{if(!open)onClose()}}>
+  <Dialog.Content maxWidth="400px" className="devices-dialog devices-add" aria-describedby={undefined}>
+   <Dialog.Title>{t('恢复码')}</Dialog.Title>
+   <p className="devices-lead">{t('存进密码管理器，或抄在纸上。保存后这台电脑不再留底。')}</p>
+   <div className="devices-recovery" id="devices-recovery">{groups(code).split('-').reduce((lines:string[][],group,index)=>{if(index%3===0)lines.push([]);lines.at(-1)!.push(group);return lines},[]).map(line=><span key={line.join('-')}>{line.join('-')}</span>)}</div>
+   <div className="devices-dialog-actions devices-even"><CopyButton id="devices-recovery-copy" text={groups(code)}>{t('复制')}</CopyButton><Button id="devices-recovery-saved" variant="soft" className="soft" onClick={()=>void saved()}>{t('已保存')}</Button></div>
+  </Dialog.Content>
+ </Dialog.Root>
 }
 
 function LeaveSpace({onLeave,busy}:{onLeave:()=>Promise<void>,busy:boolean}){
@@ -150,16 +213,36 @@ function QrCode({qr}:{qr:{size:number,cells:string}}){
  return <svg className="devices-qr" role="img" aria-label={t('加入二维码')} width="200" height="200" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges"><rect width={size} height={size} fill="#fff"/><g fill="#000">{cells}</g></svg>
 }
 
-type AddStep={step:'hub'}|{step:'recovery',code:string}|{step:'invite',invitation?:string,qr?:{size:number,cells:string},expired?:boolean}|{step:'confirm',device:string,code:string,invitation:string,qr:{size:number,cells:string}}
+type AddStep={step:'creating'}|{step:'invite',invitation?:string,qr?:{size:number,cells:string},expired?:boolean}|{step:'confirm',device:string,code:string,invitation:string,qr:{size:number,cells:string}}
 
-/** Board C ②: scan, compare the six digits, and on the first time the recovery code (the phone shows it first too). */
-function AddDevice({space,first:opening,recovery:held,onClose}:{space:Space,first:boolean,recovery?:string,onClose:()=>void}){
+/**
+ * Board official-hub-1205 B①: the QR straight away. The first time, the Space is created on the chosen server while
+ * the dialog says "正在准备…"; its recovery code waits on the page's card (A④), not here.
+ */
+function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:boolean,onCreated:()=>void,onClose:()=>void}){
  // Fixed when the dialog opens: the page's own refresh turns the Space synced right after `create`, mid-flow.
- const [first]=useState(opening),[recovery]=useState(held)
- const [state,setState]=useState<AddStep>(recovery!==undefined?{step:'recovery',code:recovery}:first?{step:'hub'}:{step:'invite'}),[hub,setHub]=useState(''),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
+ const [first]=useState(opening)
+ const [state,setState]=useState<AddStep>(first?{step:'creating'}:{step:'invite'}),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
  const seen=useRef(new Set<string>()),asking=useRef(false),alive=useAlive()
  const invite=useCallback(async()=>{setError(null);setState({step:'invite'});const r=await space.action({action:'invite'}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){setError(failure(r.error));setState({step:'invite',expired:true});return}setState({step:'invite',invitation:r.invitation,qr:r.qr})},[space,alive])
- useEffect(()=>{if(!first&&recovery===undefined)void invite()},[first,recovery,invite])
+ const created=useRef(false)
+ const create=useCallback(async()=>{
+  setBusy(true);setError(null)
+  try{
+   const r=await space.action({action:'create',hubUrl:chosenHub()}).catch(()=>UNAVAILABLE)
+   if(!alive.current)return
+   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   // The page behind turns synced now, so closing the dialog lands on the same page it will show.
+   onCreated()
+   void invite()
+  }finally{if(alive.current)setBusy(false)}
+ },[space,alive,onCreated,invite])
+ useEffect(()=>{
+  if(!first){void invite();return}
+  if(created.current)return
+  created.current=true
+  void create()
+ },[first,invite,create])
  const invitation=state.step==='invite'?state.invitation:undefined
  // While an invitation is open: look for a join request every two seconds; it lasts ten minutes (13 §6).
  useEffect(()=>{
@@ -180,44 +263,26 @@ function AddDevice({space,first:opening,recovery:held,onClose}:{space:Space,firs
   },DEVICE_TIMING.poll)
   return()=>{live=false;clearTimeout(expire);clearInterval(poll)}
  },[invitation,state.step,space])
- const create=async()=>{
-  if(!hub.trim()||busy)return;setBusy(true);setError(null)
-  try{
-   // The worker holds the recovery code until `recovery_saved`: a page opened later shows it if this one is gone.
-   const r=await space.action({action:'create',hubUrl:hub.trim()}).catch(()=>UNAVAILABLE)
-   if(!alive.current)return
-   if(typeof r?.error==='string'){setError(r.error==='invalid_action'?message('这不是有效的服务器地址'):failure(r.error));return}
-   setState({step:'recovery',code:r.recoveryCode})
-  }finally{if(alive.current)setBusy(false)}
- }
- const saved=async()=>{await space.action({action:'recovery_saved'}).catch(()=>undefined);if(alive.current)void invite()}
  const admit=async(device:string)=>{
   setBusy(true);setError(null)
   try{const r=await space.action({action:'admit',device}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){seen.current.delete(device);setError(message('加入没有完成，请重试'));return}onClose()}
   finally{if(alive.current)setBusy(false)}
  }
- // Nothing closes it while the Space is being created or its recovery code is on screen.
- const locked=state.step==='recovery'||(state.step==='hub'&&busy)
+ // Nothing closes it while the Space is being created.
+ const locked=state.step==='creating'&&busy
  return <Dialog.Root open onOpenChange={open=>{if(!open&&!locked)onClose()}}>
   <Dialog.Content maxWidth="400px" className="devices-dialog devices-add" aria-describedby={undefined}>
-   {state.step==='hub'&&<form onSubmit={event=>{event.preventDefault();void create()}}>
-    <Dialog.Title>{t('同步服务器地址')}</Dialog.Title>
-    <p className="devices-lead">{t('设备之间经你的同步服务器传递加密后的内容，服务器读不到。')}</p>
-    <TextField.Root id="devices-hub-url" size="3" placeholder="https://" value={hub} autoFocus onChange={event=>setHub(event.target.value)} disabled={busy}/>
-    <div className="devices-dialog-actions"><Dialog.Close><Button type="button" variant="soft" color="gray" disabled={busy}>{t('取消')}</Button></Dialog.Close><Button id="devices-create" type="submit" variant="soft" className="soft" disabled={busy||!hub.trim()}>{busy?t('正在准备…'):t('继续')}</Button></div>
-   </form>}
-   {state.step==='recovery'&&<>
-    <Dialog.Title>{t('保存恢复码')}</Dialog.Title>
-    <p className="devices-lead">{t('所有设备都丢了时，用它找回这个 Space。只显示这一次。')}</p>
-    <div className="devices-recovery" id="devices-recovery">{groups(state.code).split('-').reduce((lines:string[][],group,index)=>{if(index%3===0)lines.push([]);lines.at(-1)!.push(group);return lines},[]).map(line=><span key={line.join('-')}>{line.join('-')}</span>)}</div>
-    <div className="devices-dialog-actions devices-even"><CopyButton id="devices-recovery-copy" text={groups(state.code)}>{t('复制')}</CopyButton><Button id="devices-recovery-saved" variant="soft" className="soft" onClick={()=>void saved()}>{t('已保存')}</Button></div>
-   </>}
+   {state.step==='creating'&&<div className="devices-center">
+    <Dialog.Title>{t('用手机上的诺诺扫码')}</Dialog.Title>
+    {error?<div className="devices-dialog-actions"><Dialog.Close><Button type="button" variant="soft" color="gray">{t('取消')}</Button></Dialog.Close><Button id="devices-create-retry" variant="soft" className="soft" onClick={()=>void create()}>{t('重试')}</Button></div>:<p className="devices-lead" role="status">{t('正在准备…')}</p>}
+   </div>}
    {state.step==='invite'&&<div className="devices-center">
-    <Dialog.Title>{t('用另一台设备上的诺诺扫码')}</Dialog.Title>
+    <Dialog.Title>{t('用手机上的诺诺扫码')}</Dialog.Title>
     {state.invitation&&state.qr&&!state.expired?<>
      <QrCode qr={state.qr}/>
      <p className="devices-lead">{t('手机：诺诺 › 扫码加入')}<br/>{t('10 分钟内有效')}</p>
      <CopyButton id="devices-copy-invitation" text={state.invitation}>{t('复制邀请链接')}</CopyButton>
+     <p className="devices-foot">{t('内容在设备上加密，服务器读不到')}</p>
     </>:state.expired?<Button id="devices-reinvite" variant="outline" color="gray" onClick={()=>void invite()}>{t('重新生成')}</Button>:<p className="devices-lead" role="status">{t('正在准备…')}</p>}
    </div>}
    {state.step==='confirm'&&<div className="devices-center">

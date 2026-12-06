@@ -4,17 +4,18 @@ import React from 'react'
 import {JSDOM} from 'jsdom'
 const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://localhost',pretendToBeVisual:true})
 const w=dom.window as any
-Object.assign(globalThis,{window:w,document:w.document,HTMLElement:w.HTMLElement,Element:w.Element,Node:w.Node,NodeFilter:w.NodeFilter,HTMLInputElement:w.HTMLInputElement,HTMLButtonElement:w.HTMLButtonElement,HTMLSelectElement:w.HTMLSelectElement,DocumentFragment:w.DocumentFragment,getComputedStyle:w.getComputedStyle,Event:w.Event,CustomEvent:w.CustomEvent,KeyboardEvent:w.KeyboardEvent,MouseEvent:w.MouseEvent,PointerEvent:w.MouseEvent,FocusEvent:w.FocusEvent,MutationObserver:w.MutationObserver,requestAnimationFrame:(fn:any)=>setTimeout(fn,0),cancelAnimationFrame:(id:any)=>clearTimeout(id),IS_REACT_ACT_ENVIRONMENT:true})
+Object.assign(globalThis,{localStorage:w.localStorage,window:w,document:w.document,HTMLElement:w.HTMLElement,Element:w.Element,Node:w.Node,NodeFilter:w.NodeFilter,HTMLInputElement:w.HTMLInputElement,HTMLButtonElement:w.HTMLButtonElement,HTMLSelectElement:w.HTMLSelectElement,DocumentFragment:w.DocumentFragment,getComputedStyle:w.getComputedStyle,Event:w.Event,CustomEvent:w.CustomEvent,KeyboardEvent:w.KeyboardEvent,MouseEvent:w.MouseEvent,PointerEvent:w.MouseEvent,FocusEvent:w.FocusEvent,MutationObserver:w.MutationObserver,requestAnimationFrame:(fn:any)=>setTimeout(fn,0),cancelAnimationFrame:(id:any)=>clearTimeout(id),IS_REACT_ACT_ENVIRONMENT:true})
 w.ResizeObserver??=class{observe(){}unobserve(){}disconnect(){}};(globalThis as any).ResizeObserver=w.ResizeObserver
 const copied:string[]=[],clipboard={writeText:async(text:string)=>{copied.push(text)}};for(const n of [w.navigator,globalThis.navigator])Object.defineProperty(n,'clipboard',{value:clipboard,configurable:true})
 const {render,fireEvent,waitFor,cleanup,screen,act}=await import('@testing-library/react')
-const {DevicesPanel,DEVICE_TIMING,lastOnline}=await import('../src/renderer/react/settings/devices.tsx')
+const {DevicesPanel,DEVICE_TIMING,DEVICE_HUB,lastOnline}=await import('../src/renderer/react/settings/devices.tsx')
 const {Theme}=await import('@radix-ui/themes')
 const {default:SettingsApp}=await import('../src/renderer/react/settings.tsx')
 DEVICE_TIMING.poll=5
 /** With a message: a bare assert.ok re-reads this file to describe each miss, which makes waitFor crawl. */
 const ok=(value:unknown,message='expected a match')=>assert.ok(value,message)
-afterEach(()=>{cleanup();copied.length=0;DEVICE_TIMING.invite=10*60_000})
+DEVICE_HUB.configured='https://hub.example'
+afterEach(()=>{cleanup();copied.length=0;DEVICE_TIMING.invite=10*60_000;w.localStorage.clear()})
 
 const minutesAgo=(n:number)=>new Date(Date.now()-n*60_000).toISOString()
 const SOLO={mode:'local',available:true,joining:false}
@@ -52,7 +53,7 @@ test('the background row stays away while this computer is the only member',asyn
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))
  assert.equal(v.container.querySelector('#devices-owner'),null)
- ok(v.getByText('恢复码与同步服务器'))
+ assert.equal(v.container.querySelector('#devices-server')?.textContent,'同步服务器加密服务器')
 })
 
 test('removing asks once, warns there is no undo, then calls remove',async()=>{
@@ -66,11 +67,11 @@ test('removing asks once, warns there is no undo, then calls remove',async()=>{
  await waitFor(()=>assert.equal(v.container.querySelector('[data-device="phone1"]'),null))
 })
 
-test('recovery code and sync server page shows the hub and leaves the Space after confirming',async()=>{
+test('the sync server page names the encrypted server and leaves the Space after confirming',async()=>{
  const s=space({status:synced(),leave:SOLO});const v=mount(s.api)
- await waitFor(()=>ok(v.getByText('恢复码与同步服务器')))
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
  fireEvent.click(v.container.querySelector('#devices-server')!)
- assert.equal(v.container.querySelector('#devices-hub')?.textContent,'https://hub.example')
+ assert.equal(v.container.querySelector('#devices-hub')?.textContent,'加密服务器')
  fireEvent.click(v.container.querySelector('#devices-leave')!)
  await waitFor(()=>ok(screen.getByText('离开这个 Space？')))
  fireEvent.click(document.querySelector('#devices-leave-confirm')!)
@@ -78,55 +79,57 @@ test('recovery code and sync server page shows the hub and leaves the Space afte
  assert.deepEqual(s.calls.at(-1),{action:'leave'})
 })
 
-test('② first Add device: asks for the sync server, shows the recovery code once, then the QR, the digits and admits',async()=>{
- let requests:any[]=[]
- const s=space({status:SOLO,create:(i:any)=>({...synced({members:['mac1'],seen:{},hub:i.hubUrl}),recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}),invite:{invitation:'nova-invite-1',qr:{size:2,cells:'1001'}},requests:()=>({requests}),admit:()=>synced()})
+test('② first Add device: no server, no recovery code; the QR, the digits, then the recovery card on the page',async()=>{
+ let requests:any[]=[],created=false,held=true
+ const after=()=>synced({members:['mac1','phone1'],seen:{},...(held?{recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}:{})})
+ const s=space({status:()=>created?after():SOLO,create:()=>{created=true;return synced({members:['mac1'],seen:{}})},invite:{invitation:'nova-invite-1',qr:{size:2,cells:'1001'}},requests:()=>({requests}),admit:()=>after(),recovery_saved:()=>{held=false;return after()}})
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
- await waitFor(()=>ok(screen.getByText('同步服务器地址')))
- fireEvent.change(document.querySelector('#devices-hub-url')!,{target:{value:' https://hub.example '}})
- fireEvent.click(document.querySelector('#devices-create')!)
- await waitFor(()=>ok(screen.getByText('保存恢复码')))
+ await waitFor(()=>ok(screen.getByText('用手机上的诺诺扫码')))
+ await waitFor(()=>assert.equal(document.querySelectorAll('.devices-qr g rect').length,2,'one module per set cell'))
  assert.deepEqual(s.calls.find(c=>c.action==='create'),{action:'create',hubUrl:'https://hub.example'})
- ok(screen.getByText('所有设备都丢了时，用它找回这个 Space。只显示这一次。'))
- assert.deepEqual([...document.querySelectorAll('#devices-recovery > span')].map(line=>line.textContent),['K7QM-X2WD-9HTR','PV4N-B8ZC-JEYA'])
- fireEvent.click(screen.getByRole('button',{name:'复制'}))
- await waitFor(()=>assert.deepEqual(copied,['K7QM-X2WD-9HTR-PV4N-B8ZC-JEYA']))
- fireEvent.click(document.querySelector('#devices-recovery-saved')!)
- await waitFor(()=>ok(screen.getByText('用另一台设备上的诺诺扫码')))
- assert.equal(document.querySelectorAll('.devices-qr g rect').length,2,'one module per set cell')
+ ok(document.querySelector('#devices-recovery')===null&&!document.querySelector('.devices-add')!.textContent!.includes('恢复码'),'the recovery code does not interrupt adding')
+ ok(document.querySelector('#devices-hub-url')===null,'no address to type')
  ok(screen.getByText(/10 分钟内有效/))
- assert.equal(document.querySelector('[data-invitation]'),null,'the invitation is a picture only')
+ ok(screen.getByText('内容在设备上加密，服务器读不到'))
+ ok(document.querySelector('[data-invitation]')===null,'the invitation is a picture only')
  ok(!document.body.innerHTML.includes('nova-invite-1'),'its secret is nowhere in the DOM')
  fireEvent.click(document.querySelector('#devices-copy-invitation')!)
  await waitFor(()=>ok(copied.includes('nova-invite-1')))
- await waitFor(()=>assert.equal(document.querySelector('#devices-copy-invitation')?.textContent,'已复制'))
  requests=[{device:'phone1',code:'482913'}]
  await waitFor(()=>ok(screen.getByText('那台设备上显示的数字一样吗？')))
  assert.equal(document.querySelector('#devices-digits')?.textContent,'482 913')
  fireEvent.click(document.querySelector('#devices-admit')!)
- await waitFor(()=>assert.deepEqual(s.calls.find(c=>c.action==='admit'),{action:'admit',device:'phone1'}))
- await waitFor(()=>assert.equal(document.querySelector('.devices-add'),null,'closes once admitted'))
+ await waitFor(()=>ok(document.querySelector('.devices-add')===null,'closes once admitted'))
+ await waitFor(()=>ok(v.getByText('保存恢复码')))
+ fireEvent.click(v.container.querySelector('#devices-recovery-open')!)
+ await waitFor(()=>assert.deepEqual([...document.querySelectorAll('#devices-recovery > span')].map(line=>line.textContent),['K7QM-X2WD-9HTR','PV4N-B8ZC-JEYA']))
+ fireEvent.click(screen.getByRole('button',{name:'复制'}))
+ await waitFor(()=>ok(copied.includes('K7QM-X2WD-9HTR-PV4N-B8ZC-JEYA')))
+ fireEvent.click(document.querySelector('#devices-recovery-saved')!)
+ await waitFor(()=>ok(v.queryByText('保存恢复码')===null,'the card goes once saved'))
+ ok(s.calls.some(c=>c.action==='recovery_saved'))
 })
 
-test('the page refreshing to synced mid-flow does not skip the recovery code',async()=>{
- let created=false
- const s=space({status:()=>created?synced({members:['mac1'],seen:{}}):SOLO,create:()=>{created=true;return {...synced({members:['mac1'],seen:{}}),recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}},invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
- DEVICE_TIMING.refresh=20
+test('a build without a server sends Add device to the server page; an address is kept only once it answers',async()=>{
+ DEVICE_HUB.configured=''
  try{
-  const v=mount(s.api)
-  await waitFor(()=>ok(v.queryByRole('button',{name:'添加设备'})))
+  const s=space({status:SOLO,probe:(i:any)=>({reachable:i.hubUrl==='https://sync.example.org/space'})});const v=mount(s.api)
+  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
   fireEvent.click(v.getByRole('button',{name:'添加设备'}))
-  fireEvent.change(await waitFor(()=>document.querySelector('#devices-hub-url')!),{target:{value:'https://hub.example'}})
-  fireEvent.click(document.querySelector('#devices-create')!)
-  await waitFor(()=>ok(screen.queryByText('保存恢复码')))
-  await waitFor(()=>ok(v.container.querySelector('.device-row'),'the page behind refreshed to synced'))
-  await new Promise(resolve=>setTimeout(resolve,60))
-  ok(screen.queryByText('保存恢复码'),'still on the recovery code')
-  assert.equal(s.calls.filter(c=>c.action==='invite').length,0)
-  fireEvent.click(document.querySelector('#devices-recovery-saved')!)
- }finally{DEVICE_TIMING.refresh=30_000}
+  await waitFor(()=>ok(v.container.querySelector('#devices-hub-url')))
+  assert.equal((v.container.querySelector('#devices-server-default') as HTMLInputElement).disabled,true)
+  ok(v.getByText('这个版本没有内置'))
+  const field=v.container.querySelector('#devices-hub-url')!
+  fireEvent.change(field,{target:{value:'https://example.org/'}});fireEvent.blur(field)
+  await waitFor(()=>ok(v.getByText('连不上，或者这不是诺诺的同步服务器')))
+  ok(w.localStorage.getItem(DEVICE_HUB.key)===null,'nothing kept')
+  fireEvent.change(field,{target:{value:'https://sync.example.org/space'}});fireEvent.blur(field)
+  await waitFor(()=>ok(v.getByText('✓ 可以连接')))
+  assert.equal(w.localStorage.getItem(DEVICE_HUB.key),'https://sync.example.org/space')
+  assert.deepEqual(s.calls.filter(c=>c.action==='probe').map(c=>c.hubUrl),['https://example.org','https://sync.example.org/space'])
+ }finally{DEVICE_HUB.configured='https://hub.example'}
 })
 
 test('a synced Add device skips the server and the recovery code; Not the same spends the invitation',async()=>{
@@ -143,14 +146,48 @@ test('a synced Add device skips the server and the recovery code; Not the same s
  assert.equal(s.calls.some(c=>c.action==='admit'),false)
 })
 
+test('a check still out when the default is picked again keeps the default',async()=>{
+ let answer:(value:any)=>void=()=>{}
+ const s=space({status:SOLO,probe:()=>new Promise(resolve=>{answer=resolve})});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
+ fireEvent.click(v.container.querySelector('#devices-server')!)
+ fireEvent.click(await waitFor(()=>v.container.querySelector('#devices-server-own')!))
+ const field=await waitFor(()=>v.container.querySelector('#devices-hub-url')!)
+ fireEvent.change(field,{target:{value:'https://sync.example.org'}});fireEvent.blur(field)
+ await waitFor(()=>ok(s.calls.some(c=>c.action==='probe')))
+ fireEvent.click(v.container.querySelector('#devices-server-default')!)
+ await act(async()=>{answer({reachable:true})})
+ ok(w.localStorage.getItem(DEVICE_HUB.key)===null,'the late answer does not bring the address back')
+ ok((v.container.querySelector('#devices-server-default') as HTMLInputElement).checked,'the default stays picked')
+})
+
+test('emptying the address forgets the one kept before',async()=>{
+ w.localStorage.setItem(DEVICE_HUB.key,'https://sync.example.org')
+ const s=space({status:SOLO});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
+ fireEvent.click(v.container.querySelector('#devices-server')!)
+ const field=await waitFor(()=>v.container.querySelector('#devices-hub-url')!)
+ fireEvent.change(field,{target:{value:''}});fireEvent.blur(field)
+ await waitFor(()=>ok(w.localStorage.getItem(DEVICE_HUB.key)===null,'forgotten'))
+})
+
+test('a first create that fails can be tried again or closed',async()=>{
+ let tries=0
+ const s=space({status:SOLO,create:()=>++tries===1?{error:'unreachable'}:synced({members:['mac1'],seen:{}}),invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}});const v=mount(s.api)
+ await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
+ fireEvent.click(v.getByRole('button',{name:'添加设备'}))
+ await waitFor(()=>ok(document.querySelector('#devices-create-retry')))
+ fireEvent.click(document.querySelector('#devices-create-retry')!)
+ await waitFor(()=>ok(document.querySelectorAll('.devices-qr g rect').length===1,'the QR after the second try'))
+ ok(tries===2)
+})
+
 test('an unreachable hub names the problem instead of creating anything',async()=>{
  const s=space({status:SOLO,create:{error:'unreachable'}});const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
- fireEvent.change(await waitFor(()=>document.querySelector('#devices-hub-url')!),{target:{value:'https://hub.example'}})
- fireEvent.click(document.querySelector('#devices-create')!)
  await waitFor(()=>ok(screen.getByText('连不上同步服务器，联网后再试')))
- assert.equal(screen.queryByText('保存恢复码'),null)
+ assert.equal(s.calls.some(c=>c.action==='invite'),false)
 })
 
 test('Join an existing Space: paste the invitation, show the six digits and wait until admitted',async()=>{
@@ -242,34 +279,18 @@ test('closing a join that never got a request withdraws nothing',async()=>{
  assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
 })
 
-test('the dialog cannot close while the Space is being created; a page opened later shows the code the worker still holds',async()=>{
+test('the dialog cannot close while the Space is being created',async()=>{
  let finish:(value:any)=>void=()=>{}
  const s=space({status:SOLO,create:()=>new Promise(resolve=>{finish=resolve}),invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
- fireEvent.change(await waitFor(()=>document.querySelector('#devices-hub-url')!),{target:{value:'https://hub.example'}})
- fireEvent.click(document.querySelector('#devices-create')!)
- await waitFor(()=>assert.equal(document.querySelector('#devices-create')?.textContent,'正在准备…'))
+ await waitFor(()=>ok(screen.getByText('正在准备…')))
  fireEvent.keyDown(document.activeElement??document.body,{key:'Escape'})
  await new Promise(resolve=>setTimeout(resolve,20))
- ok(document.querySelector('#devices-hub-url'),'Escape does not close it mid-create')
- v.unmount()
- await act(async()=>{finish({...synced({members:['mac1'],seen:{}}),recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'})})
- // As if the settings window had closed: nothing of the first page is left, the worker holds the code.
- let held=true
- const again=space({status:()=>synced({members:['mac1'],seen:{},...(held?{recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}:{})}),recovery_saved:()=>{held=false;return synced({members:['mac1'],seen:{}})},invite:{invitation:'nova-invite-1',qr:{size:1,cells:'1'}},requests:{requests:[]}})
- mount(again.api)
- await waitFor(()=>ok(screen.getByText('保存恢复码')))
- assert.deepEqual([...document.querySelectorAll('#devices-recovery > span')].map(line=>line.textContent),['K7QM-X2WD-9HTR','PV4N-B8ZC-JEYA'])
- fireEvent.keyDown(document.activeElement??document.body,{key:'Escape'})
- await new Promise(resolve=>setTimeout(resolve,20))
- ok(screen.queryByText('保存恢复码'),'the code stays until confirmed saved')
- assert.equal(again.calls.some(c=>c.action==='invite'),false,'no invitation before the code is saved')
- fireEvent.click(document.querySelector('#devices-recovery-saved')!)
- await waitFor(()=>ok(screen.getByText('用另一台设备上的诺诺扫码')))
- assert.equal(held,false,'the worker forgets it once saved')
- assert.ok(again.calls.findIndex(c=>c.action==='recovery_saved')<again.calls.findIndex(c=>c.action==='invite'))
+ ok(screen.queryByText('正在准备…')!==null,'Escape does not close it mid-create')
+ await act(async()=>{finish(synced({members:['mac1'],seen:{}}))})
+ await waitFor(()=>assert.equal(document.querySelectorAll('.devices-qr g rect').length,1))
 })
 
 test('a synced status carrying the last round\'s sync failure is not an error: the offline banner shows and actions succeed',async()=>{

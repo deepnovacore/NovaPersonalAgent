@@ -158,7 +158,9 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   // A healthy synced status carries no `error`: that key is an action's failure alone; a round's is `syncError`.
   assert.equal('error' in created, false)
   assert.equal(created.syncError, null)
-  // The code stays in memory until the page confirms it saved (a closed settings window shows it next time).
+  // The code waits next to the device keys until the page confirms it saved: a restart before that keeps it.
+  assert.equal((await a.store.space({action: 'probe', hubUrl})).reachable, true)
+  assert.equal((await a.store.space({action: 'probe', hubUrl: 'http://127.0.0.1:9'})).reachable, false)
   assert.equal((await a.store.space({action: 'status'})).recoveryCode, created.recoveryCode)
   assert.equal('recoveryCode' in await a.store.space({action: 'recovery_saved'}), false)
   assert.equal('recoveryCode' in await a.store.space({action: 'status'}), false)

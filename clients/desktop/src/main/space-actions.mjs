@@ -20,7 +20,7 @@ export function createSpaceActions({request}) {
       if (keys !== ['action', field].sort().join(',') || typeof value !== 'string' || !value.trim() || value.length > max) throw rejected()
       return request({action, [field]: value.trim()})
     }
-    if (action === 'create') {
+    if (action === 'create' || action === 'probe') {
       if (keys !== 'action,hubUrl' || typeof input.hubUrl !== 'string' || input.hubUrl.length > 2048) throw rejected()
       let url
       try { url = new URL(input.hubUrl.trim()) } catch { throw rejected() }

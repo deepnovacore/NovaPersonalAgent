@@ -46,3 +46,14 @@
 .devices-dialog .devices-recovery { margin-top: 16px; padding: 18px; border-radius: 10px; background: var(--nova-inset); font-family: var(--font-mono); font-size: 17px; letter-spacing: 2px; line-height: 1.9; text-align: center; color: var(--nova-ink); }
 .devices-dialog .devices-recovery > span { display: block; }
 .devices-dialog .devices-stack { display: grid; gap: 8px; width: 100%; }
+
+/* Board official-hub-1205: the server row's value, the server choice, the recovery card, the line under the QR. */
+#devices-section .devices-value { margin-left: auto; font-size: 13px; color: var(--nova-ink-dim); }
+#devices-section label.devices-row { cursor: pointer; }
+#devices-section label.devices-row input[type=radio] { margin: 0; accent-color: var(--nova-accent); }
+#devices-section .devices-server-field { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; padding-left: 44px; }
+#devices-section .devices-server-field small { font-size: 12.5px; color: var(--nova-ink-dim); }
+#devices-section .devices-server-field .devices-ok { color: var(--nova-ok); }
+#devices-section .devices-recovery-card { background: var(--nova-surface); }
+#devices-section .devices-recovery-card .devices-row { justify-content: space-between; }
+.devices-dialog .devices-foot { margin: 6px 0 0; font-size: 12px; color: var(--nova-ink-faint); }

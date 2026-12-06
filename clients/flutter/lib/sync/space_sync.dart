@@ -25,7 +25,9 @@ import 'sync_crypto.dart';
 
 /// The hub a new Space uses unless the user enters another: deployment
 /// configuration, empty in public source.
-const configuredHub = String.fromEnvironment('NOVA_HUB_URL');
+final configuredHub = const String.fromEnvironment(
+  'NOVA_HUB_URL',
+).trim().replaceFirst(RegExp(r'/+$'), '');
 
 /// Where a binding is kept: the device keychain, this device only.
 abstract interface class BindingStore {
