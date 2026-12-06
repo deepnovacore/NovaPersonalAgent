@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/tool_registry.dart';
 import '../conversation/local_conversation_store.dart';
+import 'device_mention.dart';
 import 'space_approvals.dart';
 import 'space_tasks.dart';
 
@@ -33,6 +34,51 @@ class SpaceDelegateSource implements ExternalToolSource {
   final String Function() conversation;
 
   static const name = 'space.delegate';
+
+  /// Devices "@" can name: none while no task can be handed over.
+  List<DelegateTarget> mentionTargets() =>
+      tasks.model == null || tasks.runningHere ? const [] : targets();
+
+  /// "@设备名 …" typed in a chat: the message and the hand-over reply are
+  /// written to [store] as one exchange and the task goes to that device; the
+  /// model is not asked. False when [text] names no device.
+  Future<bool> handOffMention(
+    ConversationStore store,
+    String conversationId,
+    String text,
+  ) async {
+    final mention = parseDeviceMention(text, mentionTargets());
+    if (mention == null) return false;
+    final history = [
+      for (final m
+          in store.conversation(conversationId)['messages'] as List? ??
+              const [])
+        if (m is Map &&
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            m['content'] is String)
+          (role: m['role'] as String, text: m['content'] as String),
+    ];
+    final goal = mention.goal;
+    final result = await execute(name, {
+      'goal': mentionGoal(goal, history),
+      'title': goal.length > 40 ? goal.substring(0, 40) : goal,
+      'device': mention.target.device,
+    }, conversationOverride: conversationId);
+    final failed = result['status'] != 'completed';
+    await store.append(conversationId, {
+      'role': 'user',
+      'content': text.trim(),
+    });
+    await store.append(conversationId, {
+      'role': 'assistant',
+      'content': mentionReply(
+        goal,
+        mention.target.name,
+        failed ? '${result['code'] ?? 'failed'}' : null,
+      ),
+    });
+    return true;
+  }
 
   @override
   List<ToolDefinition> get definitions {
@@ -82,8 +128,9 @@ class SpaceDelegateSource implements ExternalToolSource {
   @override
   Future<Map<String, dynamic>> execute(
     String tool,
-    Map<String, dynamic> arguments,
-  ) async {
+    Map<String, dynamic> arguments, {
+    String? conversationOverride,
+  }) async {
     final goal = arguments['goal'];
     if (tasks.runningHere) return {'status': 'failed', 'code': 'not_allowed'};
     if (tool != name || goal is! String || goal.trim().isEmpty) {
@@ -107,7 +154,7 @@ class SpaceDelegateSource implements ExternalToolSource {
         title: arguments['title'] is String
             ? arguments['title'] as String
             : null,
-        conversation: conversation(),
+        conversation: conversationOverride ?? conversation(),
         executor: target.device,
       );
       return {

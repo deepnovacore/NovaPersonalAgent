@@ -495,3 +495,27 @@ test('hiding the pet pauses its idle clip without rebuilding the player',async()
   assert.deepEqual(events,['pause','play'],'no listener is added again: the playback control is kept')
  }finally{await h.close()}
 })
+
+test('typing @ offers the Space devices and Enter or a click puts the chosen name in the draft',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.space_devices=[{name:'MacBook Pro',kind:'desktop'},{name:'小米手机',kind:'phone'},{name:'Mac mini',kind:'desktop'}]
+  h.c.draft='@ma';await h.render()
+  const input=h.byLabel('消息草稿')
+  let options=[...document.querySelectorAll('.device-mention-option')] as HTMLElement[]
+  assert.deepEqual(options.map(o=>o.querySelector('span')?.textContent),['MacBook Pro','Mac mini'],'filtered by the typed prefix, any case')
+  assert.equal(input.getAttribute('aria-expanded'),'true')
+  await h.key(input,{key:'ArrowDown'});await h.key(input,{key:'Enter'})
+  assert.equal(h.c.draft,'@Mac mini ','Enter picks the highlighted device instead of sending')
+  assert.equal(h.calls.length,0)
+  assert.equal(document.querySelector('.device-mention-menu'),null,'the menu closes once a name and a space are in')
+  h.c.draft='@';await h.render()
+  await act(async()=>{(document.querySelectorAll('.device-mention-option')[1] as HTMLElement).dispatchEvent(new h.dom.window.MouseEvent('mousedown',{bubbles:true,cancelable:true}))})
+  assert.equal(h.c.draft,'@小米手机 ')
+  h.c.draft='@';await h.render();await h.key(input,{key:'Escape'})
+  assert.equal(document.querySelector('.device-mention-menu'),null,'Escape closes it')
+  h.c.draft='hi @ma';await h.render()
+  assert.equal(document.querySelector('.device-mention-menu'),null,'only at the start of the message')
+  h.c.draft='hello';await h.render();await h.key(input,{key:'Enter'})
+  assert.deepEqual(h.calls,[['submit','hello']],'Enter still sends an ordinary draft')
+ }finally{await h.close()}
+})

@@ -4122,6 +4122,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   if (hasChat)
                                     LocalChatPanel(
                                       key: localConversation,
+                                      mentionTargets:
+                                          _delegateTool.mentionTargets,
+                                      onMention: (id, text) {
+                                        final store = agentCore?.store;
+                                        return store == null
+                                            ? Future.value(false)
+                                            : _delegateTool.handOffMention(
+                                                store,
+                                                id,
+                                                text,
+                                              );
+                                      },
                                       speech: speechPlayer,
                                       bottomReserve: _chatReserve,
                                       headerCollapsed: floatingHeader

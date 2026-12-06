@@ -73,6 +73,8 @@ import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
 import '../ui/nova_notice.dart';
+import '../sync/device_mention.dart';
+import '../sync/space_task_runner.dart' show DelegateTarget;
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -183,6 +185,8 @@ class LocalChatPanel extends StatefulWidget {
     this.onUserName,
     this.headerCollapsed,
     this.onTaskText,
+    this.mentionTargets,
+    this.onMention,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -273,6 +277,13 @@ class LocalChatPanel extends StatefulWidget {
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
+
+  /// Space devices "@" can name (15 §P4); empty hides the dropdown.
+  final List<DelegateTarget> Function()? mentionTargets;
+
+  /// Hands "@设备名 …" to that device; false when the text names none, and
+  /// the message then goes to the model as usual.
+  final Future<bool> Function(String conversationId, String text)? onMention;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -1476,6 +1487,92 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
   }
 
+  String? _mentionDismissed;
+
+  /// The "@" dropdown: the Space's other devices whose name starts with what
+  /// follows "@"; a tap puts "@名字 " in the draft.
+  Widget _mentionMenu(String draft) {
+    final targets = widget.mentionTargets!();
+    final candidates = _mentionDismissed == draft
+        ? const <DelegateTarget>[]
+        : mentionCandidates(draft, targets);
+    if (candidates.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('device-mention-menu'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      child: Container(
+        decoration: novaFloating(context, radius: 18),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        t(
+                          '交给这台设备去做，结果会回到这里',
+                          'Hand it to this device; the result comes back here',
+                        ),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 16,
+                      tooltip: t('关闭', 'Close'),
+                      onPressed: () =>
+                          setState(() => _mentionDismissed = draft),
+                      icon: const Icon(LucideIcons.x),
+                    ),
+                  ],
+                ),
+              ),
+              for (final device in candidates)
+                ListTile(
+                  key: ValueKey('device-mention:${device.device}'),
+                  dense: true,
+                  leading: Icon(
+                    device.kind == 'phone'
+                        ? LucideIcons.smartphone
+                        : LucideIcons.laptop,
+                    size: 18,
+                  ),
+                  title: Text(device.name),
+                  trailing: Text(
+                    device.kind == 'phone'
+                        ? t('手机', 'Phone')
+                        : t('电脑', 'Computer'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  onTap: () {
+                    final next = '@${device.name} ';
+                    input.value = TextEditingValue(
+                      text: next,
+                      selection: TextSelection.collapsed(offset: next.length),
+                    );
+                    _inputFocus.requestFocus();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _send() async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
@@ -1569,8 +1666,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
 
     try {
-      final sendTask = widget.onTaskText;
-      if (sendTask == null) {
+      final sendTask = widget.onTaskText, mention = widget.onMention;
+      if (sendTask == null &&
+          mention != null &&
+          files.isEmpty &&
+          await mention(origin, text)) {
+        // Handed to another device; nothing for the model to answer.
+      } else if (sendTask == null) {
         await host.send(
           origin,
           text,
@@ -3631,6 +3733,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     sends: _sendsOnRelease(
                       dictation!.busy ? _dictationBase : input.text,
                     ),
+                  ),
+                if (widget.onTaskText == null && widget.mentionTargets != null)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: input,
+                    builder: (context, value, _) => _mentionMenu(value.text),
                   ),
                 SafeArea(
                   top: false,
