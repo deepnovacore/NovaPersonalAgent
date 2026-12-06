@@ -140,6 +140,112 @@ void main() {
     expect(background(route('qwen3.7-plus', 'example.com')), isNull);
   });
 
+  test('background calls turn thinking off the way each provider takes it', () {
+    Map<String, dynamic> off(String endpoint, String model) {
+      final config = ModelConfiguration(
+        endpoint: endpoint,
+        model: model,
+        key: 'synthetic',
+      );
+      final chat = modelRequestBody(config, [], []);
+      final background = modelRequestBody(
+        config,
+        [],
+        [],
+        disableThinking: true,
+      );
+      // Chat is never changed.
+      expect(
+        chat.keys.where(
+          (k) => [
+            'thinking',
+            'enable_thinking',
+            'reasoning',
+            'reasoning_effort',
+          ].contains(k),
+        ),
+        isEmpty,
+        reason: model,
+      );
+      return {
+        for (final k in [
+          'thinking',
+          'enable_thinking',
+          'reasoning',
+          'reasoning_effort',
+        ])
+          if (background.containsKey(k)) k: background[k],
+      };
+    }
+
+    const disabled = {
+      'thinking': {'type': 'disabled'},
+    };
+    const zhipu = 'https://open.bigmodel.cn/api/paas/v4';
+    expect(off(zhipu, 'glm-4.5-air'), disabled);
+    expect(
+      off('https://open.bigmodel.cn/api/coding/paas/v4', 'glm-5'),
+      disabled,
+    );
+    expect(off('https://api.z.ai/api/coding/paas/v4', 'glm-4.6'), disabled);
+    expect(off(zhipu, 'glm-5.2'), disabled);
+    expect(off(zhipu, 'glm-4-flash'), isEmpty);
+    // GLM-5.3 and later always think: a disable is refused, a low effort taken.
+    const low = {'reasoning_effort': 'low'};
+    expect(off(zhipu, 'glm-5.3'), low);
+    expect(off(zhipu, 'glm-5.3-flashx'), low);
+    expect(off(zhipu, 'glm-5.4'), low);
+    expect(off('https://api.z.ai/api/coding/paas/v4', 'glm-5.10'), low);
+    const ark = 'https://ark.cn-beijing.volces.com/api/v3';
+    expect(off(ark, 'doubao-seed-2-0-lite-260428'), disabled);
+    expect(
+      off(
+        'https://ark.cn-beijing.volces.com/api/coding/v3',
+        'doubao-seed-code',
+      ),
+      disabled,
+    );
+    expect(off(ark, 'doubao-1-5-pro-32k-250115'), isEmpty);
+    expect(off(ark, 'doubao-seed-character-260628'), isEmpty);
+    expect(off('https://api.moonshot.cn/v1', 'kimi-k2.6'), disabled);
+    expect(off('https://api.moonshot.ai/v1', 'kimi-k2.5'), disabled);
+    expect(off('https://api.moonshot.cn/v1', 'kimi-k2-turbo-preview'), isEmpty);
+    // K3 takes an effort of none; the code models refuse a disable.
+    expect(off('https://api.moonshot.cn/v1', 'kimi-k3'), {
+      'reasoning_effort': 'none',
+    });
+    expect(off('https://api.moonshot.cn/v1', 'kimi-k3.1-pro-highspeed'), {
+      'reasoning_effort': 'none',
+    });
+    expect(off('https://api.moonshot.cn/v1', 'kimi-k2.7-code'), low);
+    const gemini = 'https://generativelanguage.googleapis.com/v1beta/openai';
+    expect(off(gemini, 'gemini-2.5-flash'), {'reasoning_effort': 'none'});
+    expect(off(gemini, 'gemini-2.5-flash-lite'), {'reasoning_effort': 'none'});
+    expect(off(gemini, 'gemini-2.5-pro'), {'reasoning_effort': 'minimal'});
+    expect(off(gemini, 'gemini-3.5-flash'), {'reasoning_effort': 'minimal'});
+    expect(off('https://openrouter.ai/api/v1', 'z-ai/glm-4.6'), {
+      'reasoning': {'effort': 'low'},
+    });
+    const silicon = 'https://api.siliconflow.cn/v1';
+    expect(off(silicon, 'Qwen/Qwen3-32B'), {'enable_thinking': false});
+    expect(off(silicon, 'Pro/zai-org/GLM-4.7'), {'enable_thinking': false});
+    expect(off(silicon, 'deepseek-ai/DeepSeek-V3.2'), {
+      'enable_thinking': false,
+    });
+    expect(off(silicon, 'zai-org/GLM-4.5-Air'), {'enable_thinking': false});
+    expect(off(silicon, 'Pro/moonshotai/Kimi-K2.6'), {
+      'enable_thinking': false,
+    });
+    expect(off(silicon, 'Qwen/Qwen3.8-27B'), {'enable_thinking': false});
+    expect(off(silicon, 'Qwen/Qwen3-235B-A22B-Instruct-2507'), isEmpty);
+    expect(off(silicon, 'zai-org/GLM-5.3-Flash'), isEmpty);
+    expect(off(silicon, 'moonshotai/Kimi-K2.7-Code'), isEmpty);
+    // MiniMax has no switch and refuses a disable; others are left as they were.
+    expect(off('https://api.minimax.cn/v1', 'MiniMax-M4'), isEmpty);
+    expect(off('https://api.openai.com/v1', 'gpt-4.1-mini'), isEmpty);
+    expect(off('https://example.com/v1', 'glm-4.5'), isEmpty);
+  });
+
   test('DeepSeek replays stored reasoning and fills the legacy empty field', () {
     final messages = <Map<String, dynamic>>[
       {'role': 'system', 'content': 'system'},

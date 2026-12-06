@@ -285,7 +285,7 @@ const modelPresets = <ModelPreset>[
     id: 'gemini',
     name: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    recommendedModels: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
     keyUrl: 'https://aistudio.google.com/apikey',
     providerKind: ProviderKind.gemini,
     capabilities: ProviderCapabilities(vision: true, contextTokens: 128000),
@@ -322,7 +322,7 @@ const modelPresets = <ModelPreset>[
     name: 'Moonshot Kimi (国内站)',
     nameEn: 'Moonshot Kimi (China)',
     endpoint: 'https://api.moonshot.cn/v1',
-    recommendedModels: ['kimi-k2-turbo-preview'],
+    recommendedModels: ['kimi-k2.6'],
     keyUrl: 'https://platform.moonshot.cn/console/api-keys',
     noteZh: '国内站与国际站的密钥互不通用。',
     noteEn:
@@ -333,7 +333,7 @@ const modelPresets = <ModelPreset>[
     id: 'moonshot-global',
     name: 'Moonshot Kimi (International)',
     endpoint: 'https://api.moonshot.ai/v1',
-    recommendedModels: ['kimi-k2-turbo-preview'],
+    recommendedModels: ['kimi-k2.6'],
     keyUrl: 'https://platform.moonshot.ai/console/api-keys',
     noteZh: '国内站与国际站的密钥互不通用。',
     noteEn:

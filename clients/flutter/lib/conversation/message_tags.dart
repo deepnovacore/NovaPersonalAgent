@@ -88,7 +88,9 @@ class MessageTagger {
   MessageTagger(
     this.host, {
     required this.model,
-    this.timeout = const Duration(seconds: 4),
+    // Room for a model that cannot stop thinking (MiniMax); the tag shows when
+    // it comes, on its message even after the reply.
+    this.timeout = const Duration(seconds: 10),
   }) {
     host.addListener(_changed);
   }
