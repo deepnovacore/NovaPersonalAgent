@@ -570,6 +570,90 @@ List<Map<String, dynamic>>? imageContentParts(
   ];
 }
 
+/// The version in a model id such as `glm-5.3-flash` or `kimi-k2.6` after
+/// [prefix], as major * 100 + minor; null when there is none.
+int? _modelVersion(String model, String prefix) {
+  final match = RegExp(
+    '(?:^|/)${RegExp.escape(prefix)}(\\d+)(?:\\.(\\d+))?(?![\\d.])',
+  ).firstMatch(model);
+  if (match == null) return null;
+  return int.parse(match[1]!) * 100 + int.parse(match[2] ?? '0');
+}
+
+/// What turns thinking off, or as low as it goes, for one background call on
+/// [config]'s provider; empty where the model does not think or the provider
+/// has no such switch (MiniMax). Only models known to take the field get it:
+/// providers refuse a request that turns off a model that always thinks.
+/// Checked against each provider's live API on 2026-12-05.
+Map<String, dynamic> backgroundThinkingOff(ModelConfiguration config) {
+  final host = config.requestUri.host;
+  final model = config.model.toLowerCase();
+  // `-thinking`, `-instruct` and `-code` models have one fixed mode.
+  final fixed =
+      model.contains('thinking') ||
+      model.contains('instruct') ||
+      model.contains('code');
+  const off = {
+    'thinking': {'type': 'disabled'},
+  };
+  final glm = _modelVersion(model, 'glm-');
+  // Qwen3 hybrids on DashScope (China, international or a plan's host).
+  if (host.contains('dashscope') && host.endsWith('.aliyuncs.com')) {
+    return model.startsWith('qwen3') && !fixed
+        ? const {'enable_thinking': false}
+        : const {};
+  }
+  // Zhipu and Z.ai, pay-as-you-go and coding plans: GLM-4.5 to 5.2 switch;
+  // 5.3 and later always think and refuse it, but take a low effort.
+  if (host == 'open.bigmodel.cn' || host == 'api.z.ai') {
+    if (glm == null || glm < 405) return const {};
+    return glm <= 502 ? off : const {'reasoning_effort': 'low'};
+  }
+  // Volcengine Ark: the Doubao Seed models switch; older Doubao do not.
+  if (host.endsWith('.volces.com')) {
+    return model.startsWith('doubao-seed') && !model.contains('character')
+        ? off
+        : const {};
+  }
+  // Moonshot: K2.5 and later K2 models switch; K3 takes an effort of none;
+  // the code models must think and refuse being turned off, but go low.
+  if (host == 'api.moonshot.cn' || host == 'api.moonshot.ai') {
+    final kimi = _modelVersion(model, 'kimi-k');
+    if (kimi == null || kimi < 205) return const {};
+    if (model.contains('code')) return const {'reasoning_effort': 'low'};
+    return kimi < 300 ? off : const {'reasoning_effort': 'none'};
+  }
+  // Gemini: only 2.5 Flash turns it off; the rest go as low as they allow.
+  if (host == 'generativelanguage.googleapis.com') {
+    if (model.startsWith('gemini-2.5-flash')) {
+      return const {'reasoning_effort': 'none'};
+    }
+    return RegExp(r'^gemini-(2\.5|[3-9])').hasMatch(model)
+        ? const {'reasoning_effort': 'minimal'}
+        : const {};
+  }
+  // OpenRouter ignores it for models that do not think; "none" is refused by
+  // the ones that must, so it asks for the least they all take.
+  if (host == 'openrouter.ai') {
+    return const {
+      'reasoning': {'effort': 'low'},
+    };
+  }
+  // SiliconFlow's hybrid open models. Its GLM-5.3 and later always think and
+  // take no switch at all.
+  if (host == 'api.siliconflow.cn' || host == 'api.siliconflow.com') {
+    final kimi = _modelVersion(model, 'kimi-k');
+    final hybrid =
+        RegExp(
+          r'(^|/)(qwen3|deepseek-v(3\.[1-9]|[4-9])|hunyuan-a13b)',
+        ).hasMatch(model) ||
+        (glm != null && glm >= 405 && glm <= 502) ||
+        (kimi != null && kimi >= 205 && kimi < 300);
+    return !fixed && hybrid ? const {'enable_thinking': false} : const {};
+  }
+  return const {};
+}
+
 Map<String, dynamic> modelRequestBody(
   ModelConfiguration config,
   List<Map<String, dynamic>> messages,
@@ -603,7 +687,11 @@ Map<String, dynamic> modelRequestBody(
         'thinking': {'type': disableThinking ? 'disabled' : 'enabled'},
       if (['qwen-flash', 'qwen3-vl-plus'].contains(config.model) &&
           config.requestUri.host == 'dashscope.aliyuncs.com')
-        'enable_thinking': !disableThinking,
+        'enable_thinking': !disableThinking
+      // Other providers' thinking models think by default; a background call
+      // (a tag, a title) turns it off, or it outruns its few seconds.
+      else if (disableThinking)
+        ...backgroundThinkingOff(config),
       'messages': [for (final m in messages) _chatMessage(config, m)],
       if (tools.isNotEmpty) 'tools': tools,
     };
