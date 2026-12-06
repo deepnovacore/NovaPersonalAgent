@@ -109,6 +109,37 @@ void main() {
     },
   );
 
+  test('other Qwen3 models on DashScope think only in chat', () {
+    ModelConfiguration route(
+      String model, [
+      String host = 'dashscope.aliyuncs.com',
+    ]) => ModelConfiguration(
+      endpoint: 'https://$host/compatible-mode/v1',
+      model: model,
+      key: 'synthetic',
+    );
+    Object? background(ModelConfiguration c) =>
+        modelRequestBody(c, [], [], disableThinking: true)['enable_thinking'];
+    expect(background(route('qwen3.7-plus')), false);
+    expect(
+      background(route('qwen3.7-plus', 'dashscope-intl.aliyuncs.com')),
+      false,
+    );
+    // Chat keeps the provider's default.
+    expect(
+      modelRequestBody(
+        route('qwen3.7-plus'),
+        [],
+        [],
+      ).containsKey('enable_thinking'),
+      false,
+    );
+    // Fixed modes and other hosts are left alone.
+    expect(background(route('qwen3-235b-a22b-thinking-2507')), isNull);
+    expect(background(route('qwen3-coder-instruct')), isNull);
+    expect(background(route('qwen3.7-plus', 'example.com')), isNull);
+  });
+
   test('DeepSeek replays stored reasoning and fills the legacy empty field', () {
     final messages = <Map<String, dynamic>>[
       {'role': 'system', 'content': 'system'},

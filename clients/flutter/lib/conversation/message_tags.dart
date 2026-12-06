@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../agent_core/agent_core_host.dart';
+import '../agent_core/model_client.dart' show AgentFailure;
 import '../personal/local_diary.dart' show DiaryModel;
 import 'local_conversation_store.dart' show localAttachmentHeader;
 
@@ -65,12 +66,15 @@ List<Map<String, dynamic>> messageTagMessages(String text) => [
 /// The tag in the model's answer, or null for `other` or anything unusable.
 @visibleForTesting
 String? cleanMessageTag(String raw) {
+  // Models without a JSON mode may think aloud first or fence the object.
+  final text = raw.replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '').trim();
+  final object = RegExp(r'\{[^{}]*\}').firstMatch(text)?.group(0);
   String? tag;
   try {
-    final decoded = jsonDecode(raw.trim());
+    final decoded = jsonDecode(object ?? text);
     if (decoded is Map && decoded['tag'] is String) tag = decoded['tag'];
   } on FormatException {
-    tag = raw.trim();
+    tag = text;
   }
   tag = tag?.toLowerCase().replaceAll(RegExp(r'[^a-z_]'), '');
   return messageTagEmoji.containsKey(tag) ? tag : null;
@@ -138,11 +142,23 @@ class MessageTagger {
         stop.future,
       ).timeout(timeout);
       final tag = cleanMessageTag(raw);
+      if (tag == null && raw.trim().isNotEmpty) {
+        debugPrint('message tag: unusable answer (${raw.length} chars)');
+      }
       if (tag == null || _disposed) return;
       _ready = (conversation: conversation, text: text, tag: tag);
       await _write();
-    } catch (_) {
-      // No model, a failure or too slow: no tag, nothing shown.
+    } catch (error) {
+      // No model, a failure or too slow: no tag, nothing shown. Said once in
+      // the log, so a tag that never shows can be traced.
+      final reason = error is TimeoutException
+          ? 'timed out after ${timeout.inSeconds}s'
+          : error is AgentFailure
+          ? error.code
+          : error is StateError
+          ? error.message
+          : error.runtimeType.toString();
+      debugPrint('message tag: none ($reason)');
     } finally {
       end();
     }

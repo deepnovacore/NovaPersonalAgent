@@ -33,6 +33,12 @@ void main() {
     expect(cleanMessageTag('{"tag":"other"}'), isNull);
     expect(cleanMessageTag('{"tag":"rm -rf"}'), isNull);
     expect(cleanMessageTag('not json at all'), isNull);
+    // Without a JSON mode: fenced, or after its thinking.
+    expect(cleanMessageTag('```json\n{"tag": "greeting"}\n```'), 'greeting');
+    expect(
+      cleanMessageTag('<think>用户在打招呼 {x}</think>\n{"tag":"greeting"}'),
+      'greeting',
+    );
   });
 
   test('the message is tagged once it is stored', () async {

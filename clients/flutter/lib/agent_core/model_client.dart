@@ -570,6 +570,18 @@ List<Map<String, dynamic>>? imageContentParts(
   ];
 }
 
+/// A Qwen3 model on DashScope (China, international or a plan's host) that
+/// takes `enable_thinking`; `-thinking` and `-instruct` models are fixed.
+bool _qwenHybrid(ModelConfiguration config) {
+  final host = config.requestUri.host;
+  final model = config.model.toLowerCase();
+  return host.contains('dashscope') &&
+      host.endsWith('.aliyuncs.com') &&
+      model.startsWith('qwen3') &&
+      !model.contains('thinking') &&
+      !model.contains('instruct');
+}
+
 Map<String, dynamic> modelRequestBody(
   ModelConfiguration config,
   List<Map<String, dynamic>> messages,
@@ -603,7 +615,11 @@ Map<String, dynamic> modelRequestBody(
         'thinking': {'type': disableThinking ? 'disabled' : 'enabled'},
       if (['qwen-flash', 'qwen3-vl-plus'].contains(config.model) &&
           config.requestUri.host == 'dashscope.aliyuncs.com')
-        'enable_thinking': !disableThinking,
+        'enable_thinking': !disableThinking
+      // Other Qwen3 models on DashScope think by default; a background call
+      // (a tag, a title) turns it off, or it outruns its few seconds.
+      else if (disableThinking && _qwenHybrid(config))
+        'enable_thinking': false,
       'messages': [for (final m in messages) _chatMessage(config, m)],
       if (tools.isNotEmpty) 'tools': tools,
     };
