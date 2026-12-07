@@ -187,7 +187,8 @@ export class SettingsSyncModel implements LogModel {
   async changes(): Promise<Obj[]> {
     const ops: Obj[] = []
     const local = this.binding.read()
-    const push = this.pushPending
+    // The keys the join flow chose (or true for all), not whether there are any: `pushes` reads the list.
+    const push = this.#state.push
     delete this.#state.push
     if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
     if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)

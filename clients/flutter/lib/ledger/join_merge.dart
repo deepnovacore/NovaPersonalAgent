@@ -87,6 +87,16 @@ Iterable<Json> _ownMemories(Json state) => _entries(
   state,
 ).where((e) => e['written_by'] == 'user' && e['deleted'] == null);
 
+/// §10.3: a brought memory whose source is in the forgotten list after the
+/// merge (this device's or the Space's) is treated as forgotten: replay skips
+/// it, so it is neither asked about nor brought.
+bool _forgottenIn(Json entry, Json space, Json mine) {
+  final a = _map(space['forgotten']), b = _map(mine['forgotten']);
+  return (entry['hashes'] as List).any(
+    (hash) => a.containsKey(hash) || b.containsKey(hash),
+  );
+}
+
 Json _profile(Json state) => _map(_map(state['life'])['profile']);
 List<Json> _lifeRows(Json state, String kind) =>
     (_map(state['life'])[kind] as List).cast<Map>().map(_map).toList();
@@ -183,19 +193,18 @@ List<JoinConflict> joinConflicts(Json space, Json mine) {
     }
   }
   final spaceMemories = _map(space['entries']);
-  final spaceForgotten = _map(space['forgotten']);
   for (final entry in _entries(mine)) {
     if (entry['written_by'] != 'user' || entry['deleted'] == 'system') continue;
     final id = entry['id'] as String;
     final theirs = spaceMemories.containsKey(id)
         ? _map(spaceMemories[id])
         : null;
-    if (theirs == null ||
-        (entry['hashes'] as List).any(spaceForgotten.containsKey)) {
-      continue;
-    }
+    // Only on one side as far as the user is concerned: a retired Space copy
+    // is replaced without asking.
+    if (theirs == null || theirs['deleted'] == 'system') continue;
+    if (entry['deleted'] == null && _forgottenIn(entry, space, mine)) continue;
     final key = 'memory:$id';
-    if (entry['deleted'] == null && theirs['deleted'] != null) {
+    if (entry['deleted'] == null && theirs['deleted'] == 'user') {
       out.add(
         JoinConflict(
           key: key,
@@ -269,13 +278,14 @@ JoinPlan joinPlan(
   final spaceMemories = _map(space['entries']);
   for (final entry in _ownMemories(mine)) {
     final id = entry['id'] as String;
+    if (_forgottenIn(entry, space, mine)) continue;
     final theirs = spaceMemories.containsKey(id)
         ? _map(spaceMemories[id])
         : null;
     final picked = choice('memory:$id');
     if (theirs == null) {
       memory.add(_strip(entry));
-    } else if (picked == JoinSide.mine) {
+    } else if (theirs['deleted'] == 'system' || picked == JoinSide.mine) {
       memory.add(_strip(entry));
       replaced('memory', id, theirs['op'] as String);
     } else if (picked == JoinSide.both) {

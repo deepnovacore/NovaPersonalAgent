@@ -278,6 +278,61 @@ test('the last member deletes the Space from the server; the recovery code then 
   assert.deepEqual(textsOf(c.db()), [])
 })
 
+test('11 §10.1: a desktop with data of its own cannot join a Space whose content was deleted from the server', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), c = fixture(t, 'c')
+  configure(a.store)
+  remember(c.store, 1, 'Plays the cello')
+  configure(c.store)
+  const created = await a.store.space({action: 'create', hubUrl})
+  assert.equal((await a.store.space({action: 'erase'})).mode, 'local')
+  assert.deepEqual(await c.store.space({action: 'recover', hubUrl, hubSpace: created.space as string, code: created.recoveryCode as string}), {admitted: true, reading: true})
+  // No member can write the genesis the merge would wait for: nothing is merged, nothing is stranded.
+  assert.deepEqual(await c.store.space({action: 'join_peek'}), {admitted: true, unread: true, reason: 'space_without_genesis'})
+  assert.deepEqual(await c.store.space({action: 'join_resolve', choices: {}}), {error: 'not_joining'})
+  assert.equal((await c.store.space({action: 'join_cancel'})).mode, 'local')
+  assert.equal(spaceLedgerOf(c.db())!.syncLedger, null)
+})
+
+test('11 §10.1: a join that changed here after the Space was read asks again; one never decided is dropped on restart', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), b = fixture(t, 'b')
+  configure(a.store)
+  configure(b.store)
+  await a.store.space({action: 'create', hubUrl})
+  const ledgerA = spaceLedgerOf(a.db())!
+  ledgerA.append({type: 'life.apply', by: 'user', body: {request: 'about-a', input: {op: 'profile', about: 'space about'}}})
+  await a.store.space({action: 'sync'})
+  const admit = async () => {
+    const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+    await b.store.space({action: 'join', invitation})
+    const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string}[]}
+    await a.store.space({action: 'admit', device: requests.at(-1)!.device})
+    assert.deepEqual(await b.store.space({action: 'join_poll'}), {admitted: true, reading: true})
+  }
+  // Admitted, never decided, the app stops: even with nothing of this desktop's to merge, the join is dropped, so
+  // the Space's settings never land here unasked.
+  await admit()
+  b.reopen()
+  assert.equal((await b.store.space({action: 'status'})).mode, 'local')
+  assert.equal(spaceLedgerOf(b.db())!.syncLedger, null)
+  await admit()
+  assert.deepEqual(await b.store.space({action: 'join_peek'}), {admitted: true, conflicts: []})
+  // A write after the read: the about now differs, and the page gets the new list to answer.
+  spaceLedgerOf(b.db())!.append({type: 'life.apply', by: 'user', body: {request: 'about-b', input: {op: 'profile', about: 'my about'}}})
+  const again = await b.store.space({action: 'join_resolve', choices: {}}) as {changed: boolean, conflicts: {key: string}[]}
+  assert.equal(again.changed, true)
+  assert.deepEqual(again.conflicts.map(c => c.key), ['about'])
+  const resolved = await b.store.space({action: 'join_resolve', choices: {about: 'mine'}})
+  assert.equal(resolved.mode, 'synced', JSON.stringify(resolved))
+  await a.store.space({action: 'sync'})
+  assert.equal((ledgerA.state().life.profile as {about: string}).about, 'my about')
+})
+
 test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {
   const f = fixture(t)
   const kept = remember(f.store, 1, 'Drinks oat milk'), purged = remember(f.store, 2, 'Lives near the river')

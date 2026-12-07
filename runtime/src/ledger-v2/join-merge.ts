@@ -53,6 +53,19 @@ function ownMemories(state: LedgerState): JsonObject[] {
   return Object.values(state.entries).filter(e => e.written_by === 'user' && e.deleted === null)
 }
 
+/**
+ * §10.3: a brought memory whose source is in the forgotten list after the merge (this device's or the Space's) is
+ * treated as forgotten: replay skips it, so it is neither asked about nor brought.
+ */
+function forgottenIn(entry: JsonObject, space: LedgerState, mine: LedgerState): boolean {
+  return (entry.hashes as string[]).some(hash => Object.hasOwn(space.forgotten, hash) || Object.hasOwn(mine.forgotten, hash))
+}
+
+function spaceMemory(space: LedgerState, id: string): JsonObject | null {
+  return Object.hasOwn(space.entries, id) ? space.entries[id]! : null
+}
+const userGone = (entry: JsonObject): boolean => entry.deleted === 'user'
+
 /** §10.3: every difference between the Space read (`space`) and this device (`mine`), in a stable order. */
 export function joinConflicts(space: LedgerState, mine: LedgerState): JoinConflict[] {
   const out: JoinConflict[] = []
@@ -85,10 +98,12 @@ export function joinConflicts(space: LedgerState, mine: LedgerState): JoinConfli
   for (const entry of Object.values(mine.entries)) {
     if (entry.written_by !== 'user' || entry.deleted === 'system') continue
     const id = entry.id as string
-    const theirs = Object.hasOwn(space.entries, id) ? space.entries[id]! : null
-    if (theirs === null || (entry.hashes as string[]).some(hash => Object.hasOwn(space.forgotten, hash))) continue
+    const theirs = spaceMemory(space, id)
+    // Only on one side as far as the user is concerned: a retired Space copy is replaced without asking.
+    if (theirs === null || theirs.deleted === 'system') continue
+    if (entry.deleted === null && forgottenIn(entry, space, mine)) continue
     const key = `memory:${id}`
-    if (entry.deleted === null && theirs.deleted !== null) {
+    if (entry.deleted === null && userGone(theirs)) {
       out.push({key, kind: 'memory', id, space: null, mine: strip(entry), options: PICK})
     } else if (entry.deleted === null && !sameMemory(theirs, entry)) {
       out.push({key, kind: 'memory', id, space: strip(theirs), mine: strip(entry), options: BOTH})
@@ -120,10 +135,11 @@ export function joinPlan(space: LedgerState, mine: LedgerState, choices: Record<
   const memory: JsonObject[] = []
   for (const entry of ownMemories(mine)) {
     const id = entry.id as string
-    const theirs = Object.hasOwn(space.entries, id) ? space.entries[id]! : null
+    if (forgottenIn(entry, space, mine)) continue
+    const theirs = spaceMemory(space, id)
     const picked = choice(`memory:${id}`)
     if (theirs === null) memory.push(strip(entry))
-    else if (picked === 'mine') {
+    else if (theirs.deleted === 'system' || picked === 'mine') {
       memory.push(strip(entry))
       replaced('memory', id, theirs.op as string)
     } else if (picked === 'both') memory.push({...strip(entry), id: `${id}~${fork()}`})

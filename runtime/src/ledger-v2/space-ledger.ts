@@ -197,7 +197,7 @@ export class SpaceLedger {
    * Appends `ops` in order through the single writer in one write (09 §7). A dropped or unchanged op is not
    * persisted and does not stop the rest. With `allOrNothing`, any op not applied means nothing is written.
    */
-  appendAll(specs: readonly LedgerOpSpec[], options: {allOrNothing?: boolean} = {}): LedgerAppend[] {
+  appendAll(specs: readonly LedgerOpSpec[], options: {allOrNothing?: boolean, local?: Record<string, Json | null>} = {}): LedgerAppend[] {
     this.requireOpen()
     if (this.running) throw new LedgerFailure('ledger_busy')
     const device = this.sync !== null ? this.syncSetup!.device : this.file!.device
@@ -233,19 +233,27 @@ export class SpaceLedger {
       results.push({id: op.id, outcome: 'applied', at, ...this.receipt(head, op)})
     }
     if (options.allOrNothing === true && results.some(r => r.outcome !== 'applied')) throw new LedgerFailure('batch_rejected')
-    if (stored.length === 0) return results
+    // `local`: file-local values (null removes) saved in the same write as the ops.
+    const local = options.local ?? {}
+    if (stored.length === 0) {
+      for (const [key, value] of Object.entries(local)) this.setLocal(key, value)
+      return results
+    }
     if (this.sync !== null) {
-      for (const op of stored) {
-        const written = this.sync.write({by: op.by, type: op.type, body: op.body, at: op.at})
-        if (written.id !== op.id) throw new Error('ledger_sync_id')
-      }
+      const written = this.sync.writeAll(stored.map(op => ({by: op.by, type: op.type, body: op.body, at: op.at})), local)
+      if (written.some((op, index) => op.id !== stored[index]!.id)) throw new Error('ledger_sync_id')
       this.head = this.sync.head()
     } else {
       const file = this.file!
       const ops = [...file.ops, ...stored]
       const fold = ops.length >= FOLD_AT || stored.some(op => REDACTING.has(op.type))
+      const nextLocal = {...file.local}
+      for (const [key, value] of Object.entries(local)) {
+        if (value === null) delete nextLocal[key]
+        else nextLocal[key] = clone(value)
+      }
       // 09 §6/§7.1: a forget, delete or drop folds the log, so no erased text stays on disk.
-      const nextFile: FileV2 = fold ? {...file, n, checkpoint: head, ops: []} : {...file, n, ops}
+      const nextFile: FileV2 = fold ? {...file, n, local: nextLocal, checkpoint: head, ops: []} : {...file, n, local: nextLocal, ops}
       writeFileAtomic(this.path, JSON.stringify(nextFile))
       this.file = nextFile
       this.head = head

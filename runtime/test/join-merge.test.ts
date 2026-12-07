@@ -108,3 +108,20 @@ test('join: keep the Space\'s, keep mine and keep both replay as chosen', () => 
   assert.equal(hasJoinContent(mine), true)
   assert.equal(hasJoinContent(replay('m', [])), false)
 })
+
+test('§10.3: a memory whose source this device forgot is neither asked about nor brought; a retired Space copy is replaced unasked', () => {
+  const a = new Device('A').put('e-shared', 'space side')
+  const space = replay('s', a.ops)
+  // A model memory the Space retired, under an id this device's user memory also has (keyed ids can meet).
+  space.entries['e-retired'] = {...space.entries['e-shared']!, id: 'e-retired', written_by: 'model', deleted: 'system', content: {}, op: 'A:9'}
+  const mine = replay('m', new Device('B').put('e-retired', 'mine now').put('e-shared', 'my side').put('e-src', 'kept').ops)
+  // e-shared's source was forgotten here (through another memory of the same source): replay would skip it anyway.
+  const hash = 'f'.repeat(64)
+  mine.entries['e-shared']!.hashes = [hash]
+  mine.forgotten[hash] = true
+  assert.deepEqual(joinConflicts(space, mine).map(c => c.key), [])
+  const plan = joinPlan(space, mine, {})
+  assert.deepEqual((plan.merge!.memory as JsonObject[]).map(e => e.id).sort(), ['e-retired', 'e-src'])
+  assert.deepEqual(plan.merge!.replace, {memory: {'e-retired': 'A:9'}})
+  assert.equal((joined(a, plan).entries['e-shared']!.content as {text: string}).text, 'space side')
+})

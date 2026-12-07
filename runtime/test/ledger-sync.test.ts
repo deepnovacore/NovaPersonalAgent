@@ -289,10 +289,26 @@ test('a missing key stops reading before that record and resumes once it arrives
   a.ledger.write(todo('r1', 'new epoch'))
   await settle([a, b], 3)
   assert.equal(b.ledger.state().life.todos.length, 0)
+  // 11 §10.1: a read that stopped at the record is not a read to the head (a join must not compare with it).
+  assert.equal(b.ledger.readToHead, false)
   keys.grant('B', 2)
   await settle([a, b], 3)
   assertConverged([a, b])
+  assert.equal(b.ledger.readToHead, true)
   void hub
+})
+
+test('writeAll saves all of its ops and local values, or none of them', async () => {
+  const {a} = await twoDevices()
+  const before = a.ledger.state()
+  assert.throws(() => a.ledger.writeAll([todo('r1', 'kept?'), {...todo('r9', 'bad'), at: 'not a time'}], {pending_merge: null, mark: true}))
+  assert.deepEqual(a.ledger.state(), before)
+  assert.equal(a.ledger.local.mark, undefined)
+  const ops = a.ledger.writeAll([todo('r2', 'one'), todo('r3', 'two')], {mark: true})
+  assert.equal(ops[1]!.n, ops[0]!.n + 1)
+  assert.equal(a.ledger.local.mark, true)
+  assert.equal(a.saved!.local.mark, true)
+  assert.equal(a.ledger.state().life.todos.length, 2)
 })
 
 test('a rolled-back ledger file does not reuse op ids', async () => {

@@ -370,18 +370,20 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   /// Finishes a join or a recovery (S2 board A): the ledger starts from the
   /// Space read by the join flow and this device's own data goes into it as
   /// the user decided ([saveJoinPlan] in [syncDirectory], 11 §10.1). Throws
-  /// `LedgerFailure('join_unresolved')` when this device has something to
-  /// merge and no decision was saved.
+  /// `LedgerFailure('join_unresolved')` when no decision was saved.
   Future<void> joinSyncedSpace(SpaceSync link) async {
     final ledger = await openLedger();
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    // The decision the join page saved beside the binding (11 §10.1).
-    final decided = loadJoinPlan(link.directory);
+    // The decision the join page saved beside the binding (11 §10.1), for
+    // every join: none means the user never decided, settings included.
+    final decided =
+        loadJoinPlan(link.directory) ??
+        (throw const LedgerFailure('join_unresolved'));
     await ledger.startSync(
       setup: link,
-      join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
+      join: JoinStart(plan: decided.plan, peeked: decided.peeked),
     );
     await clearJoinPlan(link.directory);
     _adopt(link, ledger);
@@ -413,9 +415,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   /// Starts sync on a binding saved before [ledger] took it. The creator
   /// stopped between saving the binding and adopting its data as the
   /// genesis: it adopts now, nothing else could have. A joining device joins
-  /// as the user decided (the join plan, 11 §10.1); a join never decided
-  /// while this device has data of its own is dropped like a cancel, so this
-  /// Space stays local and a later join starts clean. False when dropped.
+  /// only as the user decided (the join plan, 11 §10.1, saved for every join,
+  /// empty when nothing differed); a join never decided is dropped like a
+  /// cancel, even with an empty ledger: its settings were never compared,
+  /// and joining would put the Space's over this device's. This Space stays
+  /// local and a later join starts clean. False when dropped.
   Future<bool> _startSaved(SpaceSync link, Ledger ledger) async {
     final creating =
         link.chain.length == 1 && link.chain.creator == link.device;
@@ -424,7 +428,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       return true;
     }
     final decided = loadJoinPlan(link.directory);
-    if (decided == null && hasJoinContent(ledger.state)) {
+    if (decided == null) {
       await SpaceSync.unbind(
         link.localSpace,
         const KeychainBindingStore(),
@@ -439,7 +443,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     await ledger.startSync(
       setup: link,
-      join: JoinStart(plan: decided?.plan, peeked: decided?.peeked),
+      join: JoinStart(plan: decided.plan, peeked: decided.peeked),
     );
     await clearJoinPlan(link.directory);
     return true;

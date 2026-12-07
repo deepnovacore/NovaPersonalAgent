@@ -2,7 +2,7 @@ import {joinConflicts, joinPlan} from '../src/ledger-v2/join-merge.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
@@ -173,6 +173,9 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     b.open()
     // 11 §10.1: B reads the Space first; nothing differs (B's memory is its own), so no choice is needed.
     const peeked = await syncB.peekLedger()
+    assert.equal(peeked.genesis, true)
+    // Read only: not even the counter entry next to the device key is written.
+    assert.equal(existsSync(join(b.dir, 'sync-counters-b.json')), false)
     assert.deepEqual(joinConflicts(peeked.state, b.ledger.state()), [])
     b.ledger.startSync(syncB, {plan: joinPlan(peeked.state, b.ledger.state(), {}), peeked: peeked.file})
     await syncB.syncLedger(b.ledger)

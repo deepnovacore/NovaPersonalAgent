@@ -309,7 +309,7 @@ export class SpaceLogs {
 
   /** 14 §3.3: the settings the user kept from this desktop when joining go out with the next round. */
   keepThisDeviceSettings(keys: string[]): void {
-    if (keys.length > 0) useThisDeviceSettings(this.options.directory, keys)
+    useThisDeviceSettings(this.options.directory, keys)
   }
 
   #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} {

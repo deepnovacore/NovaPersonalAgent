@@ -5,7 +5,7 @@ import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE
 import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
-import {isValidOp, type LedgerState} from './replay.js'
+import {type LedgerState} from './replay.js'
 import {JOIN_FILES, type JoinPlan} from './join-merge.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
 
@@ -425,7 +425,8 @@ export class SpaceSync implements LedgerSyncSetup {
       // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
       if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
-      this.applyPendingMerge(ledger)
+      // The join's merge goes out in the round that read the genesis, not one round later.
+      if (this.applyPendingMerge(ledger)) await ledger.runSync(engine => engine.sync(hub))
       await this.decideOwners()
       this.health = 'synced'
       this.lastError = null
@@ -447,34 +448,44 @@ export class SpaceSync implements LedgerSyncSetup {
 
   /**
    * 11 §10.1: once the Space joined has been read, this device's own data goes in as one `merge` op, as the user
-   * decided; then the deletions the user chose, as the user's own forget and delete ops.
+   * decided; then the deletions the user chose, as the user's own forget and delete ops. One write with the pending
+   * mark cleared, so a stop halfway never sends the merge twice.
    */
-  private applyPendingMerge(ledger: SpaceLedger): void {
+  private applyPendingMerge(ledger: SpaceLedger): boolean {
     const engine = ledger.syncLedger
     const pending = engine?.local.pending_merge as unknown as JoinPlan | undefined
-    if (engine === null || engine === undefined || pending === undefined || !engine.reachedGenesis) return
-    const body = pending.merge
-    if (body !== null) {
-      const probe = {id: 'x:1', device: 'x', n: 1, at: '2026-01-01T00:00:00.000Z', by: 'system', type: 'merge', body}
-      if (isValidOp(probe)) ledger.append({type: 'merge', by: 'system', body})
-    }
-    for (const entry of pending.forget) ledger.append({type: 'entry.forget', by: 'user', body: {entry}})
-    for (const day of pending.days) ledger.append({type: 'diary.delete', by: 'user', body: {day}})
-    ledger.setLocal('pending_merge', null)
+    if (engine === null || engine === undefined || pending === undefined || !engine.reachedGenesis) return false
+    ledger.appendAll([
+      ...(pending.merge !== null ? [{type: 'merge', by: 'system' as const, body: pending.merge}] : []),
+      ...pending.forget.map(entry => ({type: 'entry.forget', by: 'user' as const, body: {entry}})),
+      ...pending.days.map(day => ({type: 'diary.delete', by: 'user' as const, body: {day}})),
+    ], {local: {pending_merge: null}})
+    return true
   }
 
   /**
    * 11 §10.1: the Space's ledger read once, read only, before this device's ledger joins it: the engine file to start
-   * from (so it is not downloaded again) and the state to compare with. Throws when the hub cannot be read to the end.
-   * A Space with no genesis (only after its content was deleted from the server: an invitation waits for the genesis)
-   * reads as empty.
+   * from (so it is not downloaded again), the state to compare with, and whether the Space has its genesis. Throws
+   * when the hub cannot be read to the end (offline, a key not here yet, a newer ledger version, a broken read): then
+   * nothing is merged. Writes nothing here, the counters included. A Space with no genesis (its content deleted from
+   * the server, or the creator's genesis still unfinished) reads as empty with `genesis: false`.
    */
-  async peekLedger(): Promise<{file: SyncFile, state: LedgerState}> {
+  async peekLedger(): Promise<{file: SyncFile, state: LedgerState, genesis: boolean}> {
+    // Keys handed out since the admission are on chain records not read yet.
+    await this.refreshChain()
     let file: SyncFile | null = null
-    const options = {...this.options(next => { file = next }), owner: false, ownerNow: () => false}
+    let counters: {n: number, t: number} | null = null
+    const options: SyncOptions = {
+      ...this.options(next => { file = next }),
+      counters: {read: () => counters, write: value => { counters = {...value} }},
+      owner: false,
+      ownerNow: () => false,
+    }
     const engine = SyncLedger.join(this.hubSpace, options)
     await engine.sync(this.session.log('ledger'))
-    return {file: file ?? engine.snapshotFile(), state: engine.state()}
+    if (engine.broken !== null) throw new Error(`join_read_broken:${engine.broken}`)
+    if (!engine.readToHead) throw new Error('join_read_incomplete')
+    return {file: file ?? engine.snapshotFile(), state: engine.state(), genesis: engine.reachedGenesis}
   }
 }
 

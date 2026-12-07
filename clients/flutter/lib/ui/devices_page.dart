@@ -113,8 +113,9 @@ class _DevicesPageState extends State<DevicesPage> {
       try {
         await host.readSyncPrefs();
         // A join that finished on the hub but not here: finish it rather
-        // than make a second Space over it.
-        if (!await host.adoptSavedBinding().catchError((Object _) => false)) {
+        // than make a second Space over it. One that cannot be read or
+        // finished now fails here: a new Space would overwrite its binding.
+        if (!await host.adoptSavedBinding()) {
           if (!mounted) return;
           // A build with no server of its own: pick one first, then go on.
           if (host.chosenHub.isEmpty) {

@@ -167,6 +167,9 @@ void main() {
       await b.reopen();
       // 11 §10.1: B reads the Space once and decides (no conflicts here).
       final peek = await syncB.peekLedger();
+      expect(peek.genesis, isTrue);
+      // Read only: not even the counter file next to the binding is written.
+      expect(File('${b.dir.path}/sync-counters.json').existsSync(), isFalse);
       expect(joinConflicts(peek.state, b.ledger!.state), isEmpty);
       await b.ledger!.startSync(
         join: JoinStart(

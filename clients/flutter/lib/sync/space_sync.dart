@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../ledger/ledger.dart';
-import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
 import '../space/push_client.dart';
 import 'background_owner.dart';
@@ -1001,7 +1000,11 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       }
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
-      await _applyPendingMerge(ledger);
+      // The join's merge goes out in the round that read the genesis, not
+      // one round later.
+      if (await _applyPendingMerge(ledger)) {
+        await ledger.runSync((engine) => engine.sync(hub));
+      }
       // One log stopping (capacity, a key not fetched yet) does not hold
       // back the others or the owner decision; the round still reports it.
       Object? stopped;
@@ -1038,52 +1041,57 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   /// 11 §10.1: once the Space joined has been read, this device's own data
   /// goes in as one `merge` op, as the user decided; then the deletions the
-  /// user chose, as the user's own forget and delete ops.
-  Future<void> _applyPendingMerge(Ledger ledger) async {
+  /// user chose, as the user's own forget and delete ops. One write with the
+  /// pending mark cleared, so a stop halfway never sends the merge twice.
+  /// True when it wrote.
+  Future<bool> _applyPendingMerge(Ledger ledger) async {
     final engine = ledger.syncLedger;
     final pending = engine?.local['pending_merge'];
-    if (engine == null || pending is! Map || !engine.reachedGenesis) return;
+    if (engine == null || pending is! Map || !engine.reachedGenesis) {
+      return false;
+    }
     final plan = JoinPlan.fromJson(Map<String, dynamic>.from(pending));
-    final body = plan.merge;
-    if (body != null) {
-      final probe = {
-        'id': 'x:1',
-        'device': 'x',
-        'n': 1,
-        'at': '2026-01-01T00:00:00.000Z',
-        'by': 'system',
-        'type': 'merge',
-        'body': body,
-      };
-      if (isValidOp(probe)) {
-        await ledger.append(type: 'merge', by: 'system', body: body);
-      }
-    }
-    for (final entry in plan.forget) {
-      await ledger.append(
-        type: 'entry.forget',
-        by: 'user',
-        body: {'entry': entry},
-      );
-    }
-    for (final day in plan.days) {
-      await ledger.append(type: 'diary.delete', by: 'user', body: {'day': day});
-    }
-    await ledger.setLocal('pending_merge', null);
+    await ledger.appendAll(
+      [
+        if (plan.merge != null)
+          (type: 'merge', by: 'system', body: plan.merge!, at: null),
+        for (final entry in plan.forget)
+          (
+            type: 'entry.forget',
+            by: 'user',
+            body: <String, dynamic>{'entry': entry},
+            at: null,
+          ),
+        for (final day in plan.days)
+          (
+            type: 'diary.delete',
+            by: 'user',
+            body: <String, dynamic>{'day': day},
+            at: null,
+          ),
+      ],
+      local: const {'pending_merge': null},
+    );
+    return true;
   }
 
   /// 11 §10.1: the Space's ledger read once, read only, before this device's
   /// ledger joins it: the engine file to start from (so it is not downloaded
-  /// again) and the state to compare with. Throws when the hub cannot be read
-  /// to the end. A Space with no genesis (only after its content was deleted
-  /// from the server: an invitation waits for the genesis) reads as empty.
-  Future<({Json file, Json state})> peekLedger() async {
+  /// again), the state to compare with, and whether the Space has its genesis.
+  /// Throws when the hub cannot be read to the end (offline, a key not here
+  /// yet, a newer ledger version, a broken read): then nothing is merged.
+  /// Writes nothing here, the counters included. A Space with no genesis (its
+  /// content deleted from the server, or the creator's genesis unfinished)
+  /// reads as empty with `genesis: false`.
+  Future<({Json file, Json state, bool genesis})> peekLedger() async {
+    // Keys handed out since the admission are on chain records not read yet.
+    await refreshChain();
     Json? file;
     final base = options((next) => file = next);
-    // Never the snapshot writer: a peek only reads.
+    // Never the snapshot writer, and counters kept in memory: a peek only reads.
     final peek = SyncOptions(
       identity: base.identity,
-      counters: base.counters,
+      counters: _MemoryCounters(),
       save: base.save,
       maxEntryBytes: base.maxEntryBytes,
       owner: false,
@@ -1096,8 +1104,24 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     );
     final engine = SyncLedger.join(hubSpace, peek);
     await engine.sync(session.log('ledger'));
-    return (file: file ?? engine.snapshotFile(), state: engine.state());
+    if (engine.broken != null) {
+      throw StateError('join_read_broken:${engine.broken}');
+    }
+    if (!engine.readToHead) throw StateError('join_read_incomplete');
+    return (
+      file: file ?? engine.snapshotFile(),
+      state: engine.state(),
+      genesis: engine.reachedGenesis,
+    );
   }
+}
+
+class _MemoryCounters implements CounterStore {
+  ({int n, int t})? _value;
+  @override
+  ({int n, int t})? read() => _value;
+  @override
+  void write(({int n, int t}) value) => _value = value;
 }
 
 /// A device waiting for a member to admit it.

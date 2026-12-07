@@ -15,7 +15,6 @@ import '../sync/space_sync.dart';
 import 'components.dart';
 import '../ledger/join_merge.dart';
 import 'join_conflicts.dart';
-import 'join_settings.dart';
 import 'sync_pages.dart';
 import 'theme.dart';
 import 'motion.dart';
@@ -26,10 +25,11 @@ import 'motion.dart';
 /// next time it opens (or through `LifeHost.joinSyncedSpace`). Null when the
 /// user cancelled.
 ///
-/// [hasContent]: this phone has data of its own. Then, once admitted, the
-/// Space is read and every difference asked (11 §10.1); [localState] gives
-/// this phone's ledger state to compare (a private copy). The decision is
-/// saved as the join plan the ledger joins with.
+/// Once admitted, the Space is read and every difference asked (11 §10.1):
+/// the settings always, the ledger when [hasContent] (this phone has data of
+/// its own; [localState] gives its ledger state to compare, a private copy).
+/// The decision, empty when nothing differs, is saved as the join plan the
+/// ledger joins with.
 Future<SpaceSync?> openJoinSpace(
   BuildContext context, {
   required String language,
@@ -105,7 +105,6 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     try {
       final next = await SpaceSync.requestJoin(invitation);
       if (!mounted) return;
-      if (!mounted) return;
       setState(() {
         pending = next;
         busy = false;
@@ -141,12 +140,19 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     if (current == null || _checking) return;
     _checking = true;
     final localSpace = widget.localSpace, directory = widget.directory;
+    SpaceSync? sync;
     try {
-      final sync = await current.poll(
+      sync = await current.poll(
         localSpace: localSpace,
         store: const KeychainBindingStore(),
         directory: directory,
       );
+    } catch (_) {
+      // Offline for a moment: the next tick asks again.
+      _checking = false;
+      return;
+    }
+    try {
       if (!mounted || pending != current) {
         // Cancelled while the answer was on its way: drop the binding so
         // the Space is not joined behind the user's back.
@@ -161,12 +167,10 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       }
       if (sync != null) {
         _poll?.cancel();
-        // A fresh Space has nothing of its own to merge: nothing to compare.
-        if (!widget.hasContent) {
-          Navigator.pop(context, sync);
-          return;
-        }
         admitted = sync;
+        // Every join is decided before it is adopted, a fresh Space too:
+        // its settings are compared, and the decision (perhaps empty) is
+        // what tells a decided join from one never asked (11 §10.1).
         await _settle(sync, current);
       } else if (DateTime.now().difference(_since!) >
           const Duration(minutes: 10)) {
@@ -177,81 +181,113 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         });
       }
     } catch (_) {
-      // Offline for a moment: the next tick asks again.
+      // Unbinding a cancelled join failed: a binding never decided is
+      // dropped when the ledger next opens.
     } finally {
       _checking = false;
     }
   }
 
-  /// 11 §10.1: before the ledger and the logs join (nothing is overwritten
-  /// yet), read the Space once and ask about every difference. A failed read
-  /// merges nothing: the page waits for a retry or a cancel.
-  Future<void> _settle(SpaceSync sync, PendingJoin current) async {
-    setState(() => stage = _Stage.reading);
-    final ({Map<String, dynamic> file, Map<String, dynamic> state}) peeked;
-    final Map<String, Object?> space;
-    final Map<String, dynamic>? mine;
-    try {
-      mine = await widget.localState?.call();
-      peeked = await sync.peekLedger().timeout(const Duration(seconds: 30));
-      space = await SpaceLogs.peekSettings(
-        sync,
-      ).timeout(const Duration(seconds: 15));
-    } catch (_) {
-      if (mounted && pending == current) setState(() => stage = _Stage.unread);
-      return;
-    }
-    if (!mounted || pending != current) return;
-    final phone = PhoneSettingsBinding(
-      UserNameStore.shared,
-      PersonaStore.shared,
-      NoticePrefsStore.shared,
-    ).read();
-    final conflicts = mine == null
-        ? const <JoinConflict>[]
-        : joinConflicts(peeked.state, mine);
-    final settings = joinSettingDifferences(space, phone, widget.language);
-    final items = joinItems(conflicts, settings, widget.language);
-    var choices = const <String, JoinSide>{};
-    if (items.isNotEmpty) {
-      final chosen = await chooseJoinConflicts(
-        context,
-        language: widget.language,
-        items: items,
-      );
-      if (!mounted || pending != current) return;
-      if (chosen == null) return _leave();
-      choices = chosen;
-    }
-    if (mine != null) {
-      final plan = joinPlan(peeked.state, mine, {
-        for (final e in choices.entries)
-          if (!e.key.startsWith('setting:')) e.key: e.value,
-      });
-      await saveJoinPlan(sync.directory, plan, peeked.file);
-    }
-    final keys = [
-      for (final row in settings)
-        if (choices[row.key] == JoinSide.mine) ...row.keys,
-    ];
-    if (keys.isNotEmpty) SpaceLogs.useThisDeviceSettings(sync.directory, keys);
-    if (!mounted || pending != current) return;
-    admitted = null;
-    Navigator.pop(context, sync);
+  /// This phone's synced settings, read once each store is loaded. A fresh
+  /// Space has no name for the user yet (the name is kept per Space): only
+  /// the assistant and quiet hours, which this phone shares, are compared.
+  Future<Map<String, Object?>> _phoneSettings() async {
+    final names = UserNameStore.shared, persona = PersonaStore.shared;
+    final notice = NoticePrefsStore.shared;
+    await Future.wait([
+      if (!names.loaded) names.load(),
+      if (!persona.loaded) persona.load(),
+      if (!notice.loaded) notice.load(),
+    ]);
+    final phone = PhoneSettingsBinding(names, persona, notice).read();
+    if (!widget.hasContent) phone.remove('user_name');
+    return phone;
   }
 
-  /// Cancelled after the approval: the binding goes, the Space is not joined.
+  /// 11 §10.1: before the ledger and the logs join (nothing is overwritten
+  /// yet), read the Space once and ask about every difference. A failed read
+  /// or save merges nothing: the page waits for a retry or a cancel.
+  Future<void> _settle(SpaceSync sync, PendingJoin current) async {
+    bool live() => pending == current && admitted == sync;
+    if (stage == _Stage.reading) return;
+    setState(() => stage = _Stage.reading);
+    try {
+      // A decision left from an earlier, abandoned join is not this one's.
+      await clearJoinPlan(sync.directory);
+      final mine = await widget.localState?.call();
+      final peeked = await sync.peekLedger().timeout(
+        const Duration(seconds: 30),
+      );
+      final space = await SpaceLogs.peekSettings(
+        sync,
+      ).timeout(const Duration(seconds: 15));
+      final phone = await _phoneSettings();
+      if (!mounted || !live()) return;
+      final review = joinReview(
+        peeked: peeked,
+        mine: mine,
+        hasContent: widget.hasContent,
+        space: space,
+        phone: phone,
+        language: widget.language,
+      );
+      if (review == null) {
+        setState(() => stage = _Stage.unread);
+        return;
+      }
+      var choices = const <String, JoinSide>{};
+      if (review.items.isNotEmpty) {
+        final chosen = await chooseJoinConflicts(
+          context,
+          language: widget.language,
+          items: review.items,
+        );
+        if (!mounted || !live()) return;
+        if (chosen == null) return await _leave();
+        choices = chosen;
+      }
+      await recordJoinDecision(
+        sync.directory,
+        peeked: peeked,
+        mine: mine,
+        choices: choices,
+        settings: review.settings,
+      );
+      if (!mounted || !live()) {
+        // Left while saving: the binding is going, the decision with it.
+        await clearJoinPlan(sync.directory);
+        return;
+      }
+      admitted = null;
+      Navigator.pop(context, sync);
+    } catch (_) {
+      if (mounted && live()) setState(() => stage = _Stage.unread);
+    }
+  }
+
+  bool _leaving = false;
+
+  /// Cancelled after the approval: the binding and any decision go, the
+  /// Space is not joined. The page closes only once the binding is gone, so
+  /// nothing behind it can adopt the binding meanwhile.
   Future<void> _leave() async {
+    if (_leaving) return;
+    _leaving = true;
     _poll?.cancel();
     final sync = admitted;
     admitted = null;
     pending = null;
     if (sync != null) {
-      await SpaceSync.unbind(
-        widget.localSpace,
-        const KeychainBindingStore(),
-        directory: widget.directory,
-      );
+      try {
+        await clearJoinPlan(sync.directory);
+        await SpaceSync.unbind(
+          widget.localSpace,
+          const KeychainBindingStore(),
+          directory: widget.directory,
+        );
+      } catch (_) {
+        // A binding never decided is dropped when the ledger next opens.
+      }
     }
     if (mounted) Navigator.pop(context);
   }
@@ -310,22 +346,15 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       // Back counts as cancel: a late approval must not pop again or keep
       // its binding.
       return PopScope(
+        // Admitted: back is a cancel that waits for the binding to go.
+        canPop: admitted == null,
         onPopInvokedWithResult: (didPop, result) {
-          if (didPop && result == null) {
+          if (!didPop) {
+            unawaited(_leave());
+          } else if (result == null) {
+            // Not admitted yet: a late approval is dropped by [_check].
             _poll?.cancel();
             pending = null;
-            // Admitted but not merged: leaving drops the binding.
-            final sync = admitted;
-            admitted = null;
-            if (sync != null) {
-              unawaited(
-                SpaceSync.unbind(
-                  widget.localSpace,
-                  const KeychainBindingStore(),
-                  directory: widget.directory,
-                ),
-              );
-            }
           }
         },
         child: switch (stage) {

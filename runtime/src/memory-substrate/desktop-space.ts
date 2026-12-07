@@ -8,7 +8,7 @@ import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
-import {clearJoinPlan, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
+import {clearJoinPlan, hasJoinContent, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
 import type {LedgerState} from '../ledger-v2/replay.js'
 import type {SyncFile} from '../ledger-v2/sync.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
@@ -64,7 +64,7 @@ export class DesktopSpace {
    * 11 §10.1: admitted (or recovered) but not merged yet: the binding is saved, the ledger is still local, and the Space
    * read once (`peeked`, null until a read succeeded) waits for the user's choices.
    */
-  private joined: {sync: SpaceSync, peeked: {file: SyncFile, state: LedgerState} | null} | null = null
+  private joined: {sync: SpaceSync, peeked: {file: SyncFile, state: LedgerState, genesis: boolean} | null} | null = null
   /** Bumped by `join` and `join_cancel`: a join request answered after a cancel is dropped, not adopted. */
   private joinTicket = 0
   /**
@@ -336,7 +336,11 @@ export class DesktopSpace {
         const ticket = ++this.joinTicket
         this.dropJoin()
         markJoinPending(this.directory, true)
-        const pending = await SpaceSync.requestJoin(invitation)
+        const pending = await SpaceSync.requestJoin(invitation).catch((error: unknown) => {
+          // Nothing was bound: no join waits here.
+          if (ticket === this.joinTicket) markJoinPending(this.directory, false)
+          throw error
+        })
         // Cancelled while the request was out: nothing waits for it, so a later approval binds nothing.
         if (ticket !== this.joinTicket) return {error: 'not_joining'}
         this.pending = pending
@@ -368,7 +372,13 @@ export class DesktopSpace {
       case 'recover': {
         if (this.sync !== null || this.joined !== null) return {error: 'space_already_synced'}
         markJoinPending(this.directory, true)
-        const sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
+        let sync: SpaceSync
+        try {
+          sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
+        } catch (error) {
+          markJoinPending(this.directory, false)
+          throw error
+        }
         return this.startJoin(sync)
       }
       case 'sync':
@@ -440,13 +450,15 @@ export class DesktopSpace {
   }
 
   /**
-   * A joined binding next to a local ledger after a restart: a decided join finishes; one still undecided (the user
-   * never chose) is dropped, as a cancel would, since nothing may be merged without the user's choices (11 §10.1).
+   * A joined binding next to a local ledger after a restart: a decided join (its plan saved, even an empty one)
+   * finishes; one never decided is dropped, as a cancel would, since nothing of either side is taken over without
+   * the user's choices, settings included (11 §10.1).
    */
   private resumeJoin(sync: SpaceSync): void {
     const decided = joinPending(this.directory) ? null : loadJoinPlan(this.directory)
     try {
-      this.ledger.startSync(sync, {plan: decided?.plan ?? null, peeked: decided?.peeked ?? null})
+      if (decided === null) throw new Error('join_unresolved')
+      this.ledger.startSync(sync, {plan: decided.plan, peeked: decided.peeked})
       clearJoinPlan(this.directory)
     } catch {
       SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
@@ -455,25 +467,42 @@ export class DesktopSpace {
     }
   }
 
-  /** 11 §10.1: reads the Space once and answers with what differs. */
+  /**
+   * 11 §10.1: reads the Space once and answers with what differs. A Space with no genesis (its content deleted from
+   * the server) can take nothing: this device's data would wait for a genesis no member can write, so such a join
+   * of a device with data of its own is refused.
+   */
   private async peekJoin(): Promise<JsonRecord> {
     const joined = this.joined
     if (joined === null) return {error: 'not_joining'}
+    if (!this.ledger.available) return {error: 'ledger_unavailable'}
     try {
       joined.peeked = await joined.sync.peekLedger()
     } catch {
       return {admitted: true, unread: true}
     }
+    if (!joined.peeked.genesis && hasJoinContent(this.ledger.state())) {
+      joined.peeked = null
+      return {admitted: true, unread: true, reason: 'space_without_genesis'}
+    }
     // The main thread adds the settings that differ and asks the user, or resolves at once when nothing does.
-    const conflicts = this.ledger.available ? joinConflicts(joined.peeked.state, this.ledger.state()) : []
-    return {admitted: true, conflicts: conflicts as unknown as JsonValue}
+    return {admitted: true, conflicts: joinConflicts(joined.peeked.state, this.ledger.state()) as unknown as JsonValue}
   }
 
+  /**
+   * The user's choices. This device may have written since the Space was read: the conflicts are worked out again,
+   * and when they changed the page gets the new list (`changed`) to answer instead of a failure.
+   */
   private async resolveJoin(choices: Record<string, JoinSide>): Promise<JsonRecord> {
     const joined = this.joined
     if (joined === null || joined.peeked === null) return {error: 'not_joining'}
     if (!this.ledger.available) return {error: 'ledger_unavailable'}
-    const plan = joinPlan(joined.peeked.state, this.ledger.state(), choices)
+    const mine = this.ledger.state()
+    const conflicts = joinConflicts(joined.peeked.state, mine)
+    if (conflicts.some(c => !Object.hasOwn(choices, c.key) || !c.options.includes(choices[c.key]!))) {
+      return {admitted: true, changed: true, conflicts: conflicts as unknown as JsonValue}
+    }
+    const plan = joinPlan(joined.peeked.state, mine, choices)
     saveJoinPlan(this.directory, plan, joined.peeked.file)
     markJoinPending(this.directory, false)
     this.joined = null

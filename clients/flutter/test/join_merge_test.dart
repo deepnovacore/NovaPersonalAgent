@@ -229,7 +229,9 @@ void main() {
     );
     expect((merge['life'] as Map).containsKey('about'), false);
     expect(
-      ((merge['diary'] as Map)['entries'] as List).map((e) => (e as Map)['day']),
+      ((merge['diary'] as Map)['entries'] as List).map(
+        (e) => (e as Map)['day'],
+      ),
       ['2026-11-05'],
     );
     expect((merge['diary'] as Map)['closed'], {'2026-11-06': true});
@@ -321,10 +323,7 @@ void main() {
     expect(_entry(state, 'e-diff~f1')['content'], {'text': 'mine text'});
     expect(_row(state, _rowDiff)!['title'], 'space title');
     expect(_row(state, '$_rowDiff~f2')!['title'], 'mine title');
-    expect(_profile(state), {
-      'about': 'space about\n\nmy about',
-      'version': 2,
-    });
+    expect(_profile(state), {'about': 'space about\n\nmy about', 'version': 2});
     expect(_days(state)['2026-11-01']['text'], 'space day\n\nmy day');
   });
 
@@ -371,4 +370,47 @@ void main() {
     expect(loadJoinPlan(dir), isNull);
     expect(dir.listSync(), isEmpty);
   });
+
+  test(
+    '§10.3: a memory whose source this device forgot is neither asked about nor brought; a retired Space copy is replaced unasked',
+    () {
+      final a = _Device('A')..put('e-shared', 'space side');
+      final space = replay('s', a.ops);
+      final entries = space['entries'] as Json;
+      entries['e-retired'] = {
+        ...(entries['e-shared'] as Json),
+        'id': 'e-retired',
+        'written_by': 'model',
+        'deleted': 'system',
+        'content': <String, dynamic>{},
+        'op': 'A:9',
+      };
+      final b = _Device('B')
+        ..put('e-retired', 'mine now')
+        ..put('e-shared', 'my side')
+        ..put('e-src', 'kept');
+      final mine = replay('m', b.ops);
+      final hash = 'f' * 64;
+      ((mine['entries'] as Json)['e-shared'] as Json)['hashes'] = [hash];
+      (mine['forgotten'] as Json)[hash] = true;
+      expect(joinConflicts(space, mine), isEmpty);
+      final plan = joinPlan(space, mine, const {});
+      expect(
+        [
+          for (final e in (plan.merge!['memory'] as List).cast<Json>())
+            e['id'] as String,
+        ]..sort(),
+        ['e-retired', 'e-src'],
+      );
+      expect(plan.merge!['replace'], {
+        'memory': {'e-retired': 'A:9'},
+      });
+      final state = _joined(a, plan);
+      expect(
+        (((state['entries'] as Json)['e-shared'] as Json)['content']
+            as Json)['text'],
+        'space side',
+      );
+    },
+  );
 }

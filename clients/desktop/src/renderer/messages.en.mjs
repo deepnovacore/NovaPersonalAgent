@@ -1,4 +1,10 @@
 export const ENGLISH_MESSAGES = Object.freeze({
+  "未开始": "Not started",
+  "等待中": "Waiting",
+  "已归档": "Archived",
+  "刚才这台电脑上又有了变化，已按最新内容重新对比；之前的选择还在。": "Something changed on this computer just now, so both sides were compared again; your earlier choices are kept.",
+  "这个 Space 的内容已从服务器删除": "This Space’s content was deleted from the server",
+  "这台电脑上的东西没法并进去。取消后一切照旧；可以新建一个 Space，或在还有内容的设备上重新邀请。": "What’s on this computer can’t be merged into it. Cancel and everything stays as it is; you can create a new Space, or invite this computer again from a device that still has the content.",
   "放弃加入？": "Stop joining?",
   "已选的 {0} 处不会保存，这台电脑上的东西保持不变。": "The {0} choices you made are dropped; everything on this computer stays as it is.",
   "继续选": "Keep choosing",

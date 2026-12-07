@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/join_merge.dart';
+import 'package:nova_mobile/ledger/replay.dart' show emptyState;
+import 'package:nova_mobile/ui/glass.dart' show debugNovaGlass;
 import 'package:nova_mobile/ui/join_conflicts.dart';
 import 'package:nova_mobile/ui/join_settings.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -55,14 +59,23 @@ const _settings = <JoinSettingRow>[
   ),
 ];
 
-Future<Future<Map<String, JoinSide>?>> _open(WidgetTester tester) async {
+Future<Future<Map<String, JoinSide>?>> _open(
+  WidgetTester tester, {
+  Size size = const Size(1170, 2532),
+  double ratio = 3,
+  bool reduceMotion = false,
+}) async {
   late Future<Map<String, JoinSide>?> result;
-  tester.view.physicalSize = const Size(1170, 2532);
-  tester.view.devicePixelRatio = 3;
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = ratio;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
       theme: novaTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => TextButton(
           onPressed: () => result = chooseJoinConflicts(
@@ -199,5 +212,293 @@ void main() {
     final size = tester.getSize(find.byKey(const ValueKey('join.group.all')));
     expect(size.height, greaterThanOrEqualTo(44));
     expect(size.width, greaterThanOrEqualTo(44));
+  });
+
+  test('an emoji or a combined glyph is never split by the mark', () {
+    final span = joinMarked('去看海👨‍👩‍👧了', '去看海👨‍👩‍👦了');
+    // The family glyphs differ only in their last code point: the whole
+    // glyph is marked, never half of a surrogate pair.
+    expect(span.children!.map((c) => (c as TextSpan).text), [
+      '去看海',
+      '👨‍👩‍👧',
+      '了',
+    ]);
+    final tail = joinMarked('好的😀', '好的😃');
+    expect((tail.children![1] as TextSpan).text, '😀');
+  });
+
+  test('rows that read alike show what else differs', () {
+    final rows = [
+      JoinConflict(
+        key: 'todos:t1',
+        kind: 'todos',
+        id: 't1',
+        space: {
+          'id': 't1',
+          'title': '买牛奶',
+          'note': '',
+          'status': 'done',
+          'due': '2026-12-05',
+          'version': 2,
+        },
+        mine: {
+          'id': 't1',
+          'title': '买牛奶',
+          'note': '',
+          'status': 'open',
+          'due': null,
+          'version': 1,
+        },
+        options: _both,
+      ),
+      JoinConflict(
+        key: 'goals:g1',
+        kind: 'goals',
+        id: 'g1',
+        space: {
+          'id': 'g1',
+          'title': '跑步',
+          'status': 'active',
+          'importance': 'high',
+          'updated_at': '2026-12-01T08:00:00Z',
+        },
+        mine: {
+          'id': 'g1',
+          'title': '跑步',
+          'status': 'active',
+          'updated_at': '2026-12-02T08:00:00Z',
+        },
+        options: _both,
+      ),
+      // Only the bookkeeping differs: when each was changed tells them apart.
+      JoinConflict(
+        key: 'ideas:i1',
+        kind: 'ideas',
+        id: 'i1',
+        space: {
+          'id': 'i1',
+          'title': '写信',
+          'updated_at': '2026-12-01T08:00:00Z',
+        },
+        mine: {'id': 'i1', 'title': '写信', 'updated_at': '2026-12-03T09:30:00Z'},
+        options: _both,
+      ),
+      JoinConflict(
+        key: 'memory:m1',
+        kind: 'memory',
+        id: 'm1',
+        space: {
+          'content': {'text': '住在杭州'},
+          'kind': 'fact',
+          'origin': 'stated',
+          'valid_until': '2026-12-31T00:00:00Z',
+        },
+        mine: {
+          'content': {'text': '住在杭州'},
+          'kind': 'fact',
+          'origin': 'stated',
+          'valid_until': null,
+        },
+        options: _both,
+      ),
+    ];
+    final items = joinItems(rows, const [], 'zh');
+    expect(items[0].spaceDetail, '已完成 · 12 月 5 日截止');
+    expect(items[0].mineDetail, '未开始 · 无截止日期');
+    expect(items[1].spaceDetail, '重要');
+    expect(items[1].mineDetail, '一般');
+    expect(items[2].spaceDetail, contains('12 月 1 日'));
+    expect(items[2].mineDetail, contains('12 月 3 日'));
+    expect(items[2].spaceDetail, isNot(items[2].mineDetail));
+    expect(items[3].spaceDetail, '有效至 12 月 31 日');
+    expect(items[3].mineDetail, '一直有效');
+    final en = joinItems(rows.take(1).toList(), const [], 'en');
+    expect(en.single.spaceDetail, 'Done · Due 12/5');
+    // Text that already differs needs no bookkeeping line.
+    expect(joinItems(_conflicts, const [], 'zh').first.spaceDetail, isNull);
+  });
+
+  testWidgets('a card shows the detail that tells its sides apart', (
+    tester,
+  ) async {
+    late Future<Map<String, JoinSide>?> result;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => result = chooseJoinConflicts(
+              context,
+              language: 'zh',
+              items: joinItems(
+                [
+                  JoinConflict(
+                    key: 'todos:t1',
+                    kind: 'todos',
+                    id: 't1',
+                    space: {'id': 't1', 'title': '买牛奶', 'status': 'done'},
+                    mine: {'id': 't1', 'title': '买牛奶', 'status': 'open'},
+                    options: _both,
+                  ),
+                ],
+                const [],
+                'zh',
+              ),
+            ),
+            child: const Text('join'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('join'));
+    await tester.pumpAndSettle();
+    expect(find.text('已完成'), findsOneWidget);
+    expect(find.text('未开始'), findsOneWidget);
+    expect(result, isNotNull);
+  });
+
+  for (final glass in [false, true]) {
+    testWidgets('the sheet fits a small screen, with no grabber '
+        '(glass: $glass)', (tester) async {
+      debugNovaGlass = glass;
+      addTearDown(() => debugNovaGlass = null);
+      tester.view.padding = const FakeViewPadding(top: 40, bottom: 0);
+      addTearDown(tester.view.resetPadding);
+      // iPhone SE size.
+      await _open(tester, size: const Size(750, 1334), ratio: 2);
+      expect(tester.takeException(), isNull);
+      expect(find.text('4 处两边不一样'), findsOneWidget);
+      // The merge button stays on screen, above the home indicator.
+      final merge = tester.getRect(
+        find.byKey(const ValueKey('join.conflicts.merge')),
+      );
+      expect(merge.bottom, lessThanOrEqualTo(1334 / 2));
+      // No drag handle: the sheet does not drag away.
+      final handles = find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.constraints?.maxWidth == 36 &&
+            w.constraints?.maxHeight == 5,
+      );
+      expect(handles, findsNothing);
+    });
+  }
+
+  testWidgets('Reduce Motion: a choice does not scale', (tester) async {
+    await _open(tester, reduceMotion: true);
+    final option = find.byKey(const ValueKey('join.memory:e1.space'));
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(tester.getCenter(option));
+    await tester.pump();
+    final scale = tester.widget<AnimatedScale>(
+      find.descendant(of: option, matching: find.byType(AnimatedScale)),
+    );
+    expect(scale.scale, 1);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  group('the decision (11 §10.1)', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('join-decision-'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    final space = emptyState('s');
+    final peeked = (
+      file: <String, dynamic>{'f': 1},
+      state: space,
+      genesis: true,
+    );
+
+    test('an empty decision is saved, and reads back as decided', () async {
+      await recordJoinDecision(
+        dir,
+        peeked: peeked,
+        mine: null,
+        choices: const {},
+        settings: const [],
+      );
+      final loaded = loadJoinPlan(dir);
+      expect(loaded, isNotNull);
+      expect(loaded!.plan.isEmpty, isTrue);
+      expect(loaded.peeked, {'f': 1});
+      expect(File('${dir.path}/settings-push').readAsStringSync(), '[]');
+      // An empty ledger brings nothing: the plan is empty, but saved.
+      await recordJoinDecision(
+        dir,
+        peeked: peeked,
+        mine: emptyState('local'),
+        choices: const {},
+        settings: const [],
+      );
+      expect(loadJoinPlan(dir)!.plan.isEmpty, isTrue);
+    });
+
+    test('settings kept from this phone go to the push marker', () async {
+      await recordJoinDecision(
+        dir,
+        peeked: peeked,
+        mine: null,
+        choices: const {
+          'setting:assistant': JoinSide.mine,
+          'setting:user_name': JoinSide.space,
+        },
+        settings: const [
+          (
+            key: 'setting:assistant',
+            label: '',
+            space: '',
+            phone: '',
+            keys: ['persona'],
+          ),
+          (
+            key: 'setting:user_name',
+            label: '',
+            space: '',
+            phone: '',
+            keys: ['user_name'],
+          ),
+        ],
+      );
+      expect(
+        File('${dir.path}/settings-push').readAsStringSync(),
+        '["persona"]',
+      );
+    });
+
+    test('nothing is decided without both sides read', () {
+      final mine = emptyState('local');
+      (mine['life'] as Map)['todos'] = [
+        {'id': 't1', 'title': '买牛奶', 'version': 1},
+      ];
+      expect(hasJoinContent(mine), isTrue);
+      JoinReview? review({
+        required bool genesis,
+        Map<String, dynamic>? local,
+        bool hasContent = true,
+      }) => joinReview(
+        peeked: (file: const {}, state: space, genesis: genesis),
+        mine: local,
+        hasContent: hasContent,
+        space: const {
+          'quiet_hours': {'start': '22:00', 'end': '07:00'},
+        },
+        phone: const {
+          'quiet_hours': {'start': '23:00', 'end': '07:00'},
+        },
+        language: 'zh',
+      );
+      // No genesis read while this phone has things to merge.
+      expect(review(genesis: false, local: mine), isNull);
+      // This phone's own state unreadable.
+      expect(review(genesis: true), isNull);
+      // A Space with no genesis and nothing here to merge is no failure.
+      expect(review(genesis: false, local: emptyState('local')), isNotNull);
+      // A fresh Space: only settings are compared.
+      final fresh = review(genesis: true, hasContent: false)!;
+      expect(fresh.conflicts, isEmpty);
+      expect(fresh.items.single.key, 'setting:quiet_hours');
+    });
   });
 }

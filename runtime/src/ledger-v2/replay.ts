@@ -745,10 +745,63 @@ function validOp(raw: unknown): Op | null {
  * text, and an effective diary.drop blanks that day's text in the earlier op its
  * `write` names. Invalid ops are returned untouched. Never throws; idempotent.
  */
-export function redact(ops: unknown, seen: Seen = {}): unknown[] {
+/**
+ * 11 §10.4: what a `merge` decides by comparing must decide the same after redaction. Replaying `list` from `base`:
+ * by op index, the id each merged memory landed under (its own or `<id>~<op>`; absent when skipped) and the diary
+ * days it wrote; and `kept`, the items a merge compared with (`<op> <entry id>` or `<op> @<day>`, the op that wrote
+ * the Space's item at the time): blanking those would change the comparison. Their text leaves with the compaction
+ * the erase triggers (§9).
+ */
+interface MergeReplay {
+  landed: Map<number, {memory: Map<string, string>, days: Set<string>}>
+  kept: Set<string>
+}
+
+function mergeReplay(list: unknown[], valid: (Op | null)[], base: Checkpoint): MergeReplay {
+  const out: MergeReplay = {landed: new Map(), kept: new Set()}
+  if (!valid.some(op => op?.type === 'merge')) return out
+  let head = base
+  for (const [index, raw] of list.entries()) {
+    const op = valid[index]
+    const isMerge = op?.type === 'merge'
+    const body = isMerge ? op!.body as JsonObject : {}
+    const memory = (body.memory ?? []) as JsonObject[]
+    const diary = ((body.diary as JsonObject | undefined)?.entries ?? []) as JsonObject[]
+    if (isMerge) {
+      const entries = head.state.entries, days = head.state.diary.entries
+      for (const entry of memory) if (has(entries, entry.id as string)) out.kept.add(`${entries[entry.id as string]!.op as string} ${entry.id as string}`)
+      for (const entry of diary) if (has(days, entry.day as string)) out.kept.add(`${days[entry.day as string]!.op as string} @${entry.day as string}`)
+    }
+    head = replayFrom(head, [raw])
+    if (!isMerge) continue
+    const entries = head.state.entries, days = head.state.diary.entries
+    const landedMemory = new Map<string, string>()
+    for (const entry of memory) {
+      const id = entry.id as string, forked = `${id}~${op!.id}`
+      if (has(entries, id) && entries[id]!.op === op!.id) landedMemory.set(id, id)
+      else if (has(entries, forked) && entries[forked]!.op === op!.id) landedMemory.set(id, forked)
+    }
+    const landedDays = new Set<string>()
+    for (const entry of diary) if (has(days, entry.day as string) && days[entry.day as string]!.op === op!.id) landedDays.add(entry.day as string)
+    out.landed.set(index, {memory: landedMemory, days: landedDays})
+  }
+  return out
+}
+
+/**
+ * §6: blank the text a later effective forget, delete or drop erases, so that replaying the result from `base` gives
+ * the same state as replaying `ops`. `base` is the checkpoint `ops` follow (or only its `seen`, for logs without a
+ * `merge`): a `merge` decides by comparing with the state before it (11 §10.4).
+ */
+export function redact(ops: unknown, base: Checkpoint | Seen = {}): unknown[] {
   if (!Array.isArray(ops)) return []
   const list = ops as unknown[]
+  const full = isObject(base as Json) && isObject((base as Checkpoint).state as unknown as Json) && isObject((base as Checkpoint).seen as unknown as Json)
+  const checkpoint: Checkpoint = full ? base as Checkpoint : {state: emptyState(''), seen: base as Seen}
+  const seen = checkpoint.seen
   const valid = list.map(validOp)
+  const merges = mergeReplay(list, valid, checkpoint)
+  const kept = (op: Op, item: string): boolean => merges.kept.has(`${op.id} ${item}`)
   // A forget/delete only triggers redaction when replay would apply it: its id
   // must not have been taken by an earlier envelope-valid op (§3 step 2).
   const taken = new Set<string>()
@@ -772,6 +825,8 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
   // "<op id> <day>" pairs named by an effective diary.drop.
   const dropped = new Set<string>()
   const named = (op: Op, day: Json | undefined): boolean => dropped.has(`${op.id} ${day as string}`)
+  const erasedDay = (op: Op, day: Json | undefined): boolean => (closed.has(day as string) || named(op, day)) && !kept(op, `@${day as string}`)
+  const erasedEntry = (op: Op, id: string): boolean => forgotten.has(id) && !kept(op, id)
   const out = list.slice()
   for (let index = list.length - 1; index >= 0; index -= 1) {
     const op = valid[index]
@@ -783,25 +838,24 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
       else dropped.add(`${body.write as string} ${body.day as string}`)
       continue
     }
-    if (op.type === 'entry.put' && forgotten.has(body.entry as string)) {
+    if (op.type === 'entry.put' && erasedEntry(op, body.entry as string)) {
       out[index] = {...op, body: redactPut(body)}
-    } else if (op.type === 'extract.commit' && (body.puts as JsonObject[]).some(item => forgotten.has(item.entry as string))) {
-      out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => forgotten.has(item.entry as string) ? redactPut(item) : item)}}
-    } else if (op.type === 'diary.write' && (closed.has(body.day as string) || named(op, body.day))) {
+    } else if (op.type === 'extract.commit' && (body.puts as JsonObject[]).some(item => erasedEntry(op, item.entry as string))) {
+      out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => erasedEntry(op, item.entry as string) ? redactPut(item) : item)}}
+    } else if (op.type === 'diary.write' && erasedDay(op, body.day)) {
       out[index] = {...op, body: {...body, text: ''}}
     } else if (op.type === 'import' || op.type === 'merge') {
       const memory = body.memory as JsonObject[] | undefined
       const diary = body.diary as {entries?: JsonObject[], closed?: JsonObject} | undefined
-      // §10.4: a merged memory may live under its forked id.
-      // 11 §10.4: a merged memory that replaced (or, the base having moved, forked from) X may live at X or X~<op>.
-      const replaced = op.type === 'merge' ? ((body.replace as JsonObject | undefined)?.memory ?? {}) as JsonObject : {}
+      // 11 §10.4: a merged item is erased where replay put it (its own id or `<id>~<op>`) and only where the merge
+      // wrote it: a skipped copy is not the Space's item.
+      const landed = op.type === 'merge' ? merges.landed.get(index) ?? {memory: new Map<string, string>(), days: new Set<string>()} : null
       const gone = (entry: JsonObject): boolean => {
-        const id = entry.id as string
-        if (op.type !== 'merge') return forgotten.has(id)
-        return forgotten.has(`${id}~${op.id}`) || (forgotten.has(id) && !has(replaced, id))
+        const at = landed === null ? entry.id as string : landed.memory.get(entry.id as string)
+        return at !== undefined && erasedEntry(op, at)
       }
+      const blank = (day: Json | undefined): boolean => (landed === null || landed.days.has(day as string)) && erasedDay(op, day)
       const touchesMemory = memory?.some(gone) ?? false
-      const blank = (day: Json | undefined): boolean => closed.has(day as string) || named(op, day)
       const touchesDiary = diary?.entries?.some(entry => blank(entry.day)) ?? false
       if (!touchesMemory && !touchesDiary) continue
       const next: JsonObject = {...body}

@@ -855,6 +855,65 @@ void main() {
       expect(_entryOf(b, 'e1')['content'], {'text': 'real'});
     });
 
+    test(
+      '11 §10.1: a read that stops at a key not here yet is not a read to the head',
+      () async {
+        final (:hub, :keys, :a, :b) = await _twoDevices();
+        keys.epoch = 2;
+        keys.grant('A', 2);
+        _write(a, _todo('r1', 'new epoch'));
+        await _settle([a, b], 3);
+        expect(_todos(b), isEmpty);
+        expect(b.ledger.readToHead, isFalse);
+        keys.grant('B', 2);
+        await _settle([a, b], 3);
+        expect(b.ledger.readToHead, isTrue);
+        expect(_todos(b), hasLength(1));
+        expect(hub.entries, isNotEmpty);
+      },
+    );
+
+    test('writeAll saves all of its ops and local values, or none', () async {
+      final (hub: _, keys: _, :a, b: _) = await _twoDevices();
+      final before = a.ledger.state();
+      expect(
+        () => a.ledger.writeAll(
+          [
+            (
+              by: 'user',
+              type: 'life.apply',
+              body: _todo('r1', 'one')['body'],
+              at: _at(),
+            ),
+            (
+              by: 'user',
+              type: 'life.apply',
+              body: _todo('r2', 'bad')['body'],
+              at: 'not a time',
+            ),
+          ],
+          local: {'mark': true},
+        ),
+        throwsStateError,
+      );
+      expect(a.ledger.state(), before);
+      expect(a.ledger.local['mark'], isNull);
+      final ops = a.ledger.writeAll(
+        [
+          (
+            by: 'user',
+            type: 'life.apply',
+            body: _todo('r3', 'two')['body'],
+            at: _at(),
+          ),
+        ],
+        local: {'mark': true},
+      );
+      expect(ops, hasLength(1));
+      expect(a.ledger.local['mark'], true);
+      expect((a.saved!['local'] as Json)['mark'], true);
+    });
+
     test('a record sealed under an old key is resealed', () async {
       final (:hub, :keys, :a, :b) = await _twoDevices();
       _write(a, _todo('r1', 'before rotation'));
@@ -1327,22 +1386,25 @@ void main() {
       },
     );
 
-    test('a page replaying records at or before the cursor is a reset', () async {
-      final (:hub, keys: _, :a, :b) = await _twoDevices();
-      for (var index = 0; index < 3; index += 1) {
-        _write(a, _todo('r$index', 't$index'));
-        await a.ledger.sync(a.hub);
-      }
-      await _settle([b], 2);
-      final cursor = b.saved!['cursor'] as int;
-      expect(cursor, greaterThan(1));
-      // The hub ignores the cursor and serves the log from the start again.
-      await b.ledger.sync(
-        _Hub(b.hub, onRead: (after, limit) => b.hub.read(0, limit)),
-      );
-      expect(b.ledger.broken, 'hub_reset');
-      expect(b.saved!['cursor'], cursor);
-    });
+    test(
+      'a page replaying records at or before the cursor is a reset',
+      () async {
+        final (:hub, keys: _, :a, :b) = await _twoDevices();
+        for (var index = 0; index < 3; index += 1) {
+          _write(a, _todo('r$index', 't$index'));
+          await a.ledger.sync(a.hub);
+        }
+        await _settle([b], 2);
+        final cursor = b.saved!['cursor'] as int;
+        expect(cursor, greaterThan(1));
+        // The hub ignores the cursor and serves the log from the start again.
+        await b.ledger.sync(
+          _Hub(b.hub, onRead: (after, limit) => b.hub.read(0, limit)),
+        );
+        expect(b.ledger.broken, 'hub_reset');
+        expect(b.saved!['cursor'], cursor);
+      },
+    );
 
     test('an unsafe integer ledger version is malformed, not newer', () async {
       final (:hub, :keys, :a, :b) = await _twoDevices();

@@ -668,6 +668,11 @@ class SyncLedger {
 
   String? get broken => _file['broken'] as String?;
 
+  /// 11 §10.1: whether the last pull read the hub to its head, every record
+  /// opened (none stopped at a key not here yet or a newer version).
+  bool get readToHead => _complete;
+  bool _complete = false;
+
   bool get connected => _genesisState != 'none';
 
   /// Own ops or records not on the hub yet.
@@ -686,6 +691,11 @@ class SyncLedger {
 
   /// One file-local value (not synced); null removes it.
   void setLocal(String key, Object? value) {
+    _setLocalValue(key, value);
+    _save();
+  }
+
+  void _setLocalValue(String key, Object? value) {
     final next = {...local};
     if (value == null) {
       next.remove(key);
@@ -693,7 +703,6 @@ class SyncLedger {
       next[key] = _clone(value);
     }
     _file['local'] = next;
-    _save();
   }
 
   /// The shown state with its seen ids, as a checkpoint.
@@ -760,9 +769,46 @@ class SyncLedger {
     required String type,
     required Object? body,
     required String at,
+  }) => writeAll([(by: by, type: type, body: body, at: at)]).single;
+
+  /// Appends [drafts] in order and sets the file-local values in [local]
+  /// (null removes) in one save: all of it or, when an op is refused, none of
+  /// it (its numbers stay used). 11 §10.1: a join's merge and its pending mark
+  /// go together.
+  List<Json> writeAll(
+    List<({String by, String type, Object? body, String at})> drafts, {
+    Map<String, Object?> local = const {},
   }) {
     if (broken != null) throw StateError('broken:$broken');
     if (_genesisState == 'disabling') throw StateError('disabling');
+    final before = _clone(_file);
+    final ops = <Json>[];
+    try {
+      for (final d in drafts) {
+        ops.add(_writeOne(by: d.by, type: d.type, body: d.body, at: d.at));
+      }
+    } catch (_) {
+      final n = _file['n'];
+      _file
+        ..clear()
+        ..addAll(before);
+      _file['n'] = n;
+      _save();
+      rethrow;
+    }
+    for (final e in local.entries) {
+      _setLocalValue(e.key, e.value);
+    }
+    _save();
+    return ops;
+  }
+
+  Json _writeOne({
+    required String by,
+    required String type,
+    required Object? body,
+    required String at,
+  }) {
     final n = _allocate('n');
     final device = _device;
     final op = <String, dynamic>{
@@ -774,17 +820,11 @@ class SyncLedger {
       'type': type,
       'body': _clone(body),
     };
-    if (opEnvelope(op) == null) {
-      // A malformed envelope could never be reconciled with its echo; the
-      // number stays used.
-      _save();
-      throw StateError('invalid_op');
-    }
-    if (_tooLarge(op)) {
-      // 11 §1: refused at write time; the number stays used.
-      _save();
-      throw StateError('payload_too_large');
-    }
+    // A malformed envelope could never be reconciled with its echo; the
+    // number stays used.
+    if (opEnvelope(op) == null) throw StateError('invalid_op');
+    // 11 §1: refused at write time; the number stays used.
+    if (_tooLarge(op)) throw StateError('payload_too_large');
     if (!connected) {
       final erase = _isErase(op);
       _confirmed = _redact([..._confirmed, op]);
@@ -796,7 +836,6 @@ class SyncLedger {
       _pending = [..._pending, op];
       if (_isErase(op)) _eraseNow();
     }
-    _save();
     return op;
   }
 
@@ -807,7 +846,7 @@ class SyncLedger {
 
   List<Json> _redact(List<Json> ops) => redact(
     ops,
-    seen: _checkpoint['seen'],
+    base: _checkpoint,
   ).map((op) => Map<String, dynamic>.from(op as Map)).toList();
 
   bool _hasCheckpointContent() => !_same(_checkpoint, emptyCheckpoint(_space));
@@ -1279,6 +1318,7 @@ class SyncLedger {
     bool checkErases = true,
     int? until,
   }) async {
+    _complete = false;
     final reader = _reader().copy();
     final mine = {for (final op in _pending) op['id']};
     final owedNew = <Json>[];
@@ -1389,6 +1429,7 @@ class SyncLedger {
       return _inSeen(_checkpoint, device, n);
     });
     _owed = [..._owed, ...owedNew];
+    _complete = reachedHead;
     if (reachedHead) {
       _uncertain = [];
       // Every accepted own record has been read now: an op still unread was

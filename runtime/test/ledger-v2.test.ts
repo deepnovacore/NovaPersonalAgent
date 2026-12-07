@@ -191,8 +191,8 @@ test('§7.1 every cut of every scenario vector replays to the same checkpoint', 
         const head = replayFrom(emptyCheckpoint(c.space), c.ops.slice(0, k))
         assert.ok(isCheckpoint(c.space, JSON.parse(JSON.stringify(head))), `${file}: ${c.name} @${k} valid`)
         assert.deepEqual(replayFrom(head, c.ops.slice(k)), whole, `${file}: ${c.name} @${k}`)
-        // Redacting only the tail, with the head's seen ids, replays the same.
-        assert.deepEqual(replayFrom(head, redact(c.ops.slice(k), head.seen)), whole, `${file}: ${c.name} @${k} redacted tail`)
+        // Redacting only the tail, from the head it follows (its seen ids, and the state a merge compares with), replays the same.
+        assert.deepEqual(replayFrom(head, redact(c.ops.slice(k), head)), whole, `${file}: ${c.name} @${k} redacted tail`)
         cuts += 1
       }
     }

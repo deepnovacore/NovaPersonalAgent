@@ -310,14 +310,16 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
  const [text,setText]=useState(''),[code,setCode]=useState<string|null>(null),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
  // 11 §10.1: after the approval the Space is read once ('reading'), then every difference is asked ('conflicts');
  // a failed read waits for a retry ('unread'). Nothing is merged until the user has chosen.
- const [stage,setStage]=useState<{kind:'reading'|'unread'}|{kind:'conflicts',conflicts:JoinConflict[]}|null>(null)
+ const [stage,setStage]=useState<{kind:'reading'|'unread'|'empty'}|{kind:'conflicts',conflicts:JoinConflict[],changed?:boolean}|null>(null)
  // While a request is out: closing the dialog, or giving up, withdraws it, so a later approval binds nothing.
  const waiting=useRef(false),alive=useAlive()
  const withdraw=useCallback(()=>{if(!waiting.current)return;waiting.current=false;void space.action({action:'join_cancel'}).catch(()=>undefined)},[space])
  useEffect(()=>withdraw,[withdraw])
  const settle=useCallback((r:any)=>{
   if(!alive.current)return
-  if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts});return}
+  if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:r.changed===true});return}
+  // A Space whose content was deleted from the server can take nothing of this computer's: only leaving is left.
+  if(r?.reason==='space_without_genesis'){setStage({kind:'empty'});return}
   if(r?.unread===true||typeof r?.error==='string'){setStage({kind:'unread'});return}
   waiting.current=false;close.current()
  },[alive])
@@ -344,6 +346,9 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    const r=await space.action({action:'join_resolve',choices}).catch(()=>UNAVAILABLE)
    if(!alive.current)return
    if(typeof r?.error==='string'){setError(failure(r.error));return}
+   setError(null)
+   // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
+   if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:true});return}
    waiting.current=false;close.current()
   }finally{if(alive.current)setBusy(false)}
  }
@@ -358,13 +363,18 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    setCode(r.code)
   }finally{if(alive.current)setBusy(false)}
  }
- if(stage?.kind==='conflicts')return <JoinConflicts conflicts={stage.conflicts} busy={busy} onResolve={choices=>void resolve(choices)} onCancel={onClose}/>
+ if(stage?.kind==='conflicts')return <JoinConflicts conflicts={stage.conflicts} changed={stage.changed} busy={busy} error={error&&shown(error)} onResolve={choices=>void resolve(choices)} onCancel={onClose}/>
  return <Dialog.Root open onOpenChange={open=>{if(!open)onClose()}}>
   <Dialog.Content maxWidth="420px" className="devices-dialog" aria-describedby={undefined}>
    {stage?.kind==='reading'?<div className="devices-center" role="status">
     <div className="devices-orb reading"><Cloud size={26} aria-hidden="true"/></div>
     <Dialog.Title>{t('正在对比两边的内容')}</Dialog.Title>
     <p className="devices-lead">{t('这台电脑上的东西还没动')}</p>
+   </div>:stage?.kind==='empty'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('这个 Space 的内容已从服务器删除')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西没法并进去。取消后一切照旧；可以新建一个 Space，或在还有内容的设备上重新邀请。')}</p>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close></div>
    </div>:stage?.kind==='unread'?<div className="devices-center">
     <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
     <Dialog.Title>{t('没能读到那边的内容')}</Dialog.Title>

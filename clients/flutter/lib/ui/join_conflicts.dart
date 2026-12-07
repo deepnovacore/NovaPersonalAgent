@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ledger/join_merge.dart';
+import '../ledger/primitives.dart' show equalJson;
+import '../ledger/replay.dart' show Json;
+import '../sync/space_logs.dart';
 import 'join_settings.dart';
 import 'motion.dart';
+import 'strings.dart';
 import 'theme.dart';
 
 // 11-sync-spec §10.1 (board join-conflicts, phone): joining a Space that
@@ -24,6 +29,8 @@ class JoinItem {
     required this.options,
     this.spaceMeta,
     this.mineMeta,
+    this.spaceDetail,
+    this.mineDetail,
   });
 
   /// The conflict key choices are returned under.
@@ -36,10 +43,78 @@ class JoinItem {
   /// What each side says; null where that side deleted it.
   final String? space, mine;
   final String? spaceMeta, mineMeta;
+
+  /// What tells the sides apart besides the text (a status, a due date),
+  /// shown under it; null where nothing else differs.
+  final String? spaceDetail, mineDetail;
   final List<JoinSide> options;
 }
 
+/// The Space read before joining (11 §10.1, `SpaceSync.peekLedger`): the
+/// ledger's engine file and state, and whether its genesis was there.
+typedef JoinPeek = ({Json file, Json state, bool genesis});
+
+/// What the join asks about: the ledger's conflicts and the differing
+/// settings, as the sheet's rows.
+typedef JoinReview = ({
+  List<JoinConflict> conflicts,
+  List<JoinSettingRow> settings,
+  List<JoinItem> items,
+});
+
+/// 11 §10.1, 10.3: the differences to ask about once the Space is read; null
+/// when they cannot be told yet, so nothing is decided: this phone has data
+/// of its own but its state could not be read ([mine] null), or the Space
+/// shows no genesis while this phone has something to merge (an empty read
+/// would let it all through unasked).
+JoinReview? joinReview({
+  required JoinPeek peeked,
+  required Json? mine,
+  required bool hasContent,
+  required Map<String, Object?> space,
+  required Map<String, Object?> phone,
+  required String language,
+}) {
+  if (hasContent && mine == null) return null;
+  if (!peeked.genesis && mine != null && hasJoinContent(mine)) return null;
+  final conflicts = mine == null
+      ? const <JoinConflict>[]
+      : joinConflicts(peeked.state, mine);
+  final settings = joinSettingDifferences(space, phone, language);
+  return (
+    conflicts: conflicts,
+    settings: settings,
+    items: joinItems(conflicts, settings, language),
+  );
+}
+
+/// Saves the decision beside the binding: the settings kept from this phone
+/// (the push marker, always written so an older one cannot linger), then the
+/// join plan, empty when nothing is merged. The plan is what marks the join
+/// as decided ([LifeHost] drops a binding without one), so it goes last.
+Future<void> recordJoinDecision(
+  Directory directory, {
+  required JoinPeek peeked,
+  required Json? mine,
+  required Map<String, JoinSide> choices,
+  required List<JoinSettingRow> settings,
+}) async {
+  final plan = mine == null
+      ? const JoinPlan(merge: null, forget: [], days: [])
+      : joinPlan(peeked.state, mine, {
+          for (final e in choices.entries)
+            if (!e.key.startsWith('setting:')) e.key: e.value,
+        });
+  SpaceLogs.useThisDeviceSettings(directory, [
+    for (final row in settings)
+      if (choices[row.key] == JoinSide.mine) ...row.keys,
+  ]);
+  await saveJoinPlan(directory, plan, peeked.file);
+}
+
 String _text(Object? value) => value is String ? value : '';
+
+const _rows = ['todos', 'ideas', 'goals'];
 
 /// The sheet's rows for [conflicts] and the differing [settings].
 List<JoinItem> joinItems(
@@ -67,6 +142,88 @@ List<JoinItem> joinItems(
     };
   }
 
+  String day(Object? v) {
+    final d = v is String ? DateTime.tryParse(v) : null;
+    return d == null
+        ? '$v'
+        : t('${d.month} 月 ${d.day} 日', '${d.month}/${d.day}');
+  }
+
+  String status(String kind, Object? v) => switch ((kind, v)) {
+    ('todos', 'open') => t('未开始', 'To do'),
+    ('todos', 'doing') => t('进行中', 'In progress'),
+    ('todos', 'waiting') => t('等待中', 'Waiting'),
+    ('todos', 'done') => t('已完成', 'Done'),
+    ('todos', 'cancelled') => t('已取消', 'Cancelled'),
+    (_, 'active') => t('进行中', 'Active'),
+    (_, 'paused') => t('已暂停', 'Paused'),
+    (_, 'completed') => t('已完成', 'Completed'),
+    (_, 'archived') => t('已归档', 'Archived'),
+    _ => '$v',
+  };
+
+  /// What else tells [side] from [other] when the text may not: the fields
+  /// that differ (status, due date, importance, criteria; a memory's kind,
+  /// origin and expiry), else when it was last changed.
+  String? detail(JoinConflict c, Object? side, Object? other) {
+    if (side is! Map || other is! Map) return null;
+    bool differs(String key) => !equalJson(side[key], other[key]);
+    final parts = <String>[];
+    if (c.kind == 'memory') {
+      if (differs('kind')) parts.add(tr(language, 'kind:${side['kind']}'));
+      if (differs('origin')) {
+        parts.add(tr(language, 'origin:${side['origin']}'));
+      }
+      if (differs('valid_until')) {
+        final until = side['valid_until'];
+        parts.add(
+          until == null
+              ? t('一直有效', 'No end date')
+              : t('有效至 ${day(until)}', 'Until ${day(until)}'),
+        );
+      }
+      return parts.isEmpty ? null : parts.join(' · ');
+    }
+    if (!_rows.contains(c.kind)) return null;
+    if (differs('status')) parts.add(status(c.kind, side['status']));
+    if (differs('due')) {
+      final due = side['due'];
+      parts.add(
+        due == null
+            ? t('无截止日期', 'No due date')
+            : t('${day(due)}截止', 'Due ${day(due)}'),
+      );
+    }
+    if (differs('importance')) {
+      parts.add(
+        side['importance'] == 'high' ? t('重要', 'Important') : t('一般', 'Normal'),
+      );
+    }
+    if (differs('success_criteria')) {
+      final criteria = _text(side['success_criteria']).trim();
+      parts.add(
+        criteria.isEmpty
+            ? t('没有完成标准', 'No success criteria')
+            : t('完成标准：$criteria', 'Done when: $criteria'),
+      );
+    }
+    if (parts.isEmpty && say(c, side) == say(c, other)) {
+      // Only the bookkeeping differs: when each side last changed it.
+      final at = DateTime.tryParse(_text(side['updated_at']))?.toLocal();
+      if (at != null) {
+        final hm =
+            '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+        parts.add(
+          t(
+            '${at.month} 月 ${at.day} 日 $hm 改过',
+            'Changed ${at.month}/${at.day} $hm',
+          ),
+        );
+      }
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
   String title(JoinConflict c) {
     switch (c.kind) {
       case 'diary':
@@ -90,6 +247,8 @@ List<JoinItem> joinItems(
         mine: say(c, c.mine),
         spaceMeta: time(c.space),
         mineMeta: time(c.mine),
+        spaceDetail: detail(c, c.space, c.mine),
+        mineDetail: detail(c, c.mine, c.space),
         options: c.options,
       ),
     for (final s in settings)
@@ -223,7 +382,7 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
     final items = widget.items, total = items.length;
     final done = items.where((i) => choices.containsKey(i.key)).length;
     final left = total - done;
-    final height = MediaQuery.sizeOf(context).height;
+    final motion = NovaMotion.of(context);
     // Back (gesture or button) is the same as Cancel: it asks first once
     // something was chosen, since leaving drops the choices and the Space.
     return PopScope(
@@ -231,116 +390,113 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_cancel());
       },
-      child: SizedBox(
-        height: height * 0.92,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 7),
-                  width: 36,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: Nova.separator,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  key: const ValueKey('join.conflicts.cancel'),
-                  onPressed: () => unawaited(_cancel()),
-                  child: Text(
-                    t('取消', 'Cancel'),
-                    style: const TextStyle(fontSize: 16),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-                child: Text(
-                  t('$total 处两边不一样', '$total things differ'),
-                  style: TextStyle(
-                    color: Nova.text,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(end: total == 0 ? 0 : done / total),
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, value, _) => LinearProgressIndicator(
-                      value: value,
-                      minHeight: 4,
-                      color: Nova.accent,
-                      backgroundColor: Nova.inset,
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Text(
-                  t('已选 $done / $total', '$done / $total chosen'),
-                  style: TextStyle(color: Nova.tertiary, fontSize: 12),
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                  children: [
-                    for (final group in _groups)
-                      ..._cards(
-                        group,
-                        items
-                            .where((i) => group.kinds.contains(i.kind))
-                            .toList(),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(
-                  height: 52,
-                  child: FilledButton(
-                    key: const ValueKey('join.conflicts.merge'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Nova.accent,
-                      foregroundColor: Nova.onAccent,
-                      disabledBackgroundColor: Nova.inset,
-                      disabledForegroundColor: Nova.tertiary,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      textStyle: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    onPressed: left > 0
-                        ? null
-                        : () => Navigator.pop(context, Map.of(choices)),
+      // As tall as the route lets the sheet be (it already keeps clear of
+      // the safe area): the list takes what the header and button leave.
+      // No grabber: the sheet does not drag away.
+      child: LayoutBuilder(
+        builder: (context, constraints) => SizedBox(
+          height: constraints.maxHeight.isFinite
+              ? constraints.maxHeight * 0.92
+              : MediaQuery.sizeOf(context).height * 0.92,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: const ValueKey('join.conflicts.cancel'),
+                    onPressed: () => unawaited(_cancel()),
                     child: Text(
-                      left > 0
-                          ? t('还差 $left 处', '$left left')
-                          : t('合并', 'Merge'),
+                      t('取消', 'Cancel'),
+                      style: const TextStyle(fontSize: 16),
                     ),
                   ),
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                  child: Text(
+                    t('$total 处两边不一样', '$total things differ'),
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: total == 0 ? 0 : done / total),
+                      duration: motion.reduced ? Duration.zero : motion.base,
+                      curve: NovaMotion.enter,
+                      builder: (_, value, _) => LinearProgressIndicator(
+                        value: value,
+                        minHeight: 4,
+                        color: Nova.accent,
+                        backgroundColor: Nova.inset,
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Text(
+                    t('已选 $done / $total', '$done / $total chosen'),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                    children: [
+                      for (final group in _groups)
+                        ..._cards(
+                          group,
+                          items
+                              .where((i) => group.kinds.contains(i.kind))
+                              .toList(),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    height: 52,
+                    child: FilledButton(
+                      key: const ValueKey('join.conflicts.merge'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Nova.accent,
+                        foregroundColor: Nova.onAccent,
+                        disabledBackgroundColor: Nova.inset,
+                        disabledForegroundColor: Nova.tertiary,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: left > 0
+                          ? null
+                          : () => Navigator.pop(context, Map.of(choices)),
+                      child: Text(
+                        left > 0
+                            ? t('还差 $left 处', '$left left')
+                            : t('合并', 'Merge'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -515,6 +671,7 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
     final text = mine ? item.mine : item.space;
     final other = mine ? item.space : item.mine;
     final meta = mine ? item.mineMeta : item.spaceMeta;
+    final detail = mine ? item.mineDetail : item.spaceDetail;
     final gone = text == null;
     final deleted = item.kind == 'diary'
         ? t('这天的日记删过了', 'This day’s diary was deleted')
@@ -569,6 +726,20 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
                     height: 1.4,
                   ),
                 ),
+          if (!gone && detail != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              detail,
+              key: ValueKey('join.${item.key}.${side.name}.detail'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Nova.accentInk,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -581,34 +752,33 @@ TextSpan joinMarked(String text, String? other) => _marked(text, other);
 
 TextSpan _marked(String text, String? other) {
   if (other == null || other == text) return TextSpan(text: text);
+  // By user-perceived characters, so an emoji or a combined glyph is never
+  // split between the plain and the marked part.
+  final a = text.characters.toList(), b = other.characters.toList();
   var head = 0;
-  while (head < text.length &&
-      head < other.length &&
-      text.codeUnitAt(head) == other.codeUnitAt(head)) {
+  while (head < a.length && head < b.length && a[head] == b[head]) {
     head++;
   }
   var tail = 0;
-  while (tail < text.length - head &&
-      tail < other.length - head &&
-      text.codeUnitAt(text.length - 1 - tail) ==
-          other.codeUnitAt(other.length - 1 - tail)) {
+  while (tail < a.length - head &&
+      tail < b.length - head &&
+      a[a.length - 1 - tail] == b[b.length - 1 - tail]) {
     tail++;
   }
-  final middle = text.substring(head, text.length - tail);
   // Only an edit is marked: two texts that share little are just different,
   // and a wash over most of one says nothing.
-  final shorter = text.length < other.length ? text.length : other.length;
-  if (middle.isEmpty || (head + tail) * 3 < shorter) {
+  final shorter = a.length < b.length ? a.length : b.length;
+  if (head + tail == a.length || (head + tail) * 3 < shorter) {
     return TextSpan(text: text);
   }
   return TextSpan(
     children: [
-      TextSpan(text: text.substring(0, head)),
+      TextSpan(text: a.take(head).join()),
       TextSpan(
-        text: middle,
+        text: a.sublist(head, a.length - tail).join(),
         style: TextStyle(backgroundColor: Nova.accent.withValues(alpha: 0.14)),
       ),
-      TextSpan(text: text.substring(text.length - tail)),
+      TextSpan(text: a.sublist(a.length - tail).join()),
     ],
   );
 }
@@ -634,6 +804,8 @@ class _OptionState extends State<_Option> {
   @override
   Widget build(BuildContext context) {
     final on = widget.selected;
+    // Reduce Motion: no press-in scale; the ring and dot still fade in.
+    final motion = NovaMotion.of(context);
     return Semantics(
       inMutuallyExclusiveGroup: true,
       checked: on,
@@ -645,11 +817,12 @@ class _OptionState extends State<_Option> {
         onTapUp: (_) => setState(() => pressed = false),
         onTap: widget.onTap,
         child: AnimatedScale(
-          scale: pressed ? 0.985 : 1,
-          duration: const Duration(milliseconds: 110),
+          scale: pressed && !motion.reduced ? 0.985 : 1,
+          duration: motion.press,
+          curve: NovaMotion.standard,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+            duration: motion.press,
+            curve: NovaMotion.standard,
             padding: const EdgeInsets.fromLTRB(12, 10, 40, 11),
             decoration: BoxDecoration(
               color: on ? Nova.wash : Nova.sheet,
@@ -672,7 +845,8 @@ class _OptionState extends State<_Option> {
                   right: -28,
                   top: 0,
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
+                    duration: motion.quick,
+                    curve: NovaMotion.standard,
                     width: 18,
                     height: 18,
                     decoration: BoxDecoration(

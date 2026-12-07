@@ -280,6 +280,53 @@ test('leaving after choosing asks first; a click outside never leaves',async()=>
  await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
 })
 
+test('a failed merge is named in the list; a change here since the read asks the new list, keeping the choices',async()=>{
+ const ROW={key:'todos:t1',kind:'todos',id:'t1',space:{id:'t1',title:'买牛奶',status:'open',due:'2026-12-08'},mine:{id:'t1',title:'买牛奶',status:'done',due:'2026-12-08'},options:['space','mine','both']}
+ let answers=0
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>++answers===1?{error:'unreachable'}:answers===2?{admitted:true,changed:true,conflicts:[...CONFLICTS,ROW]}:{admitted:true,...synced()}})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(screen.getByText('连不上同步服务器，联网后再试')))
+ ok(document.querySelector('#join-dialog'),'the list stays')
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(screen.getByText('有 4 处两边不一样')))
+ ok(screen.getByText(/之前的选择还在/))
+ assert.equal(screen.queryByText('连不上同步服务器，联网后再试'),null)
+ // Two rows that differ only in status still read differently.
+ ok(document.querySelector('#join-todos\\:t1-space')!.textContent!.includes('未开始'))
+ ok(document.querySelector('#join-todos\\:t1-mine')!.textContent!.includes('已完成'))
+ assert.equal((document.querySelector('#join-merge') as HTMLButtonElement).textContent,'还差 1 处')
+ fireEvent.click(document.querySelector('#join-todos\\:t1-mine')!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(!document.querySelector('.join-dialog'),'the list closed'))
+ assert.deepEqual(s.calls.filter(c=>c.action==='join_resolve').at(-1),{action:'join_resolve',choices:{'diary:2026-12-03':'space','memory:e1':'space','setting:user_name':'mine','todos:t1':'mine'}})
+})
+
+test('while the choices are being merged they cannot change and Esc does nothing',async()=>{
+ let release=()=>{}
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>new Promise(done=>{release=()=>done({admitted:true,...synced()})})})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>assert.equal((document.querySelector('#join-diary\\:2026-12-03-mine') as HTMLButtonElement).disabled,true))
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-mine')!)
+ fireEvent.keyDown(document.querySelector('#join-dialog')!,{key:'Escape'})
+ assert.equal(screen.queryByText('放弃加入？'),null)
+ ok(document.querySelector('#join-diary\\:2026-12-03-space.on'))
+ await act(async()=>release())
+ await waitFor(()=>ok(!document.querySelector('.join-dialog'),'the list closed'))
+ assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
+})
+
+test('a Space whose content was deleted from the server only offers to leave',async()=>{
+ const {s}=await admittedWith({admitted:true,unread:true,reason:'space_without_genesis'})
+ await waitFor(()=>ok(screen.getByText('这个 Space 的内容已从服务器删除')))
+ assert.equal(document.querySelector('#devices-join-retry'),null)
+ fireEvent.click(document.querySelector('#devices-join-cancel')!)
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+})
+
 test('a bad invitation is named and nothing waits',async()=>{
  const s=space({status:SOLO,join:{error:'invalid_invitation'}});const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))

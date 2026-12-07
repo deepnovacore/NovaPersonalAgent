@@ -366,6 +366,8 @@ export class SyncLedger {
   private recoverT: number | null = null
   private cached: LedgerState | null = null
   private running: Promise<void> | null = null
+  /** The last pull read every record to the hub head (none stopped at a key not here yet or a newer version). */
+  private complete = false
 
   private constructor(file: SyncFile, options: SyncOptions) {
     this.file = file
@@ -440,6 +442,11 @@ export class SyncLedger {
 
   get broken(): string | null {
     return this.file.broken
+  }
+
+  /** 11 §10.1: whether the last pull read the hub to its head, every record opened. */
+  get readToHead(): boolean {
+    return this.complete
   }
 
   get connected(): boolean {
@@ -523,31 +530,54 @@ export class SyncLedger {
 
   /** Append one op of this device. Erases also blank earlier text right away (11 §9). */
   write(draft: {by: Op['by'], type: string, body: Json, at: string}): Op {
+    return this.writeAll([draft])[0]!
+  }
+
+  /**
+   * Appends `drafts` in order and sets the file-local values in `local` (null removes) in one save: all of it or, when
+   * an op is refused, none of it (its numbers stay used). 11 §10.1: a join's merge and its pending mark go together.
+   */
+  writeAll(drafts: readonly {by: Op['by'], type: string, body: Json, at: string}[], local: Record<string, Json | null> = {}): Op[] {
     if (this.file.broken !== null) throw new Error(`broken:${this.file.broken}`)
     if (this.file.genesis.state === 'disabling') throw new Error('disabling')
+    const before = clone(this.file)
+    const ops: Op[] = []
+    try {
+      for (const draft of drafts) ops.push(this.writeOne(draft))
+    } catch (error) {
+      this.file = {...before, n: this.file.n}
+      this.save()
+      throw error
+    }
+    if (Object.keys(local).length > 0) {
+      const next = {...this.file.local}
+      for (const [key, value] of Object.entries(local)) {
+        if (value === null) delete next[key]
+        else next[key] = clone(value)
+      }
+      this.file.local = next
+    }
+    this.save()
+    return ops
+  }
+
+  private writeOne(draft: {by: Op['by'], type: string, body: Json, at: string}): Op {
     const n = this.allocate('n')
     const device = this.file.device
     const op: Op = {id: `${device}:${n}`, device, n, at: draft.at, by: draft.by, type: draft.type, body: clone(draft.body)}
-    if (opEnvelope(op) === null) {
-      // A malformed envelope could never be reconciled with its echo; the number stays used.
-      this.save()
-      throw new Error('invalid_op')
-    }
-    if (this.tooLarge(op)) {
-      // 11 §1: refused at write time; the number stays used.
-      this.save()
-      throw new Error('payload_too_large')
-    }
+    // A malformed envelope could never be reconciled with its echo; the number stays used.
+    if (opEnvelope(op) === null) throw new Error('invalid_op')
+    // 11 §1: refused at write time; the number stays used.
+    if (this.tooLarge(op)) throw new Error('payload_too_large')
     if (!this.connected) {
       this.file.confirmed.push(op)
       const erase = isErase(op)
-      this.file.confirmed = redact(this.file.confirmed, this.file.checkpoint.seen) as Op[]
+      this.file.confirmed = redact(this.file.confirmed, this.file.checkpoint) as Op[]
       if (this.file.confirmed.length >= this.foldAt || (erase && this.hasCheckpointContent())) this.fold()
     } else {
       this.file.pending.push(op)
       if (isErase(op)) this.eraseNow()
     }
-    this.save()
     return op
   }
 
@@ -574,7 +604,7 @@ export class SyncLedger {
   /** 11 §9: keep checkpoint, confirmed and pending free of text that an unconfirmed erase removes. */
   private reErase(): void {
     for (const op of this.pendingErases()) this.file.checkpoint = preErase(this.file.checkpoint, op)
-    const all = redact([...this.file.confirmed, ...this.file.pending], this.file.checkpoint.seen) as Op[]
+    const all = redact([...this.file.confirmed, ...this.file.pending], this.file.checkpoint) as Op[]
     this.file.confirmed = all.slice(0, this.file.confirmed.length)
     this.file.pending = all.slice(this.file.confirmed.length)
   }
@@ -893,6 +923,7 @@ export class SyncLedger {
 
   /** 11 §5: read to the hub head, reconcile, re-erase, fold, save once. */
   private async pullInner(hub: Hub, checkErases = true, until = Infinity): Promise<void> {
+    this.complete = false
     const reader = clone(this.reader())
     const mine = new Set(this.file.pending.map(op => op.id))
     const owedNew: Owed[] = []
@@ -969,6 +1000,7 @@ export class SyncLedger {
     const gone = (id: string): boolean => confirmedIds.has(id) || inSeen(this.file.checkpoint, ...splitId(id))
     this.dropPending(gone)
     this.file.owed.push(...owedNew)
+    this.complete = reachedHead
     if (reachedHead) {
       this.file.uncertain = []
       // Every accepted own record has been read now: an op still unread was in a group that was cut.

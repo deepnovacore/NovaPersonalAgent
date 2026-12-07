@@ -374,11 +374,19 @@ class Ledger extends ChangeNotifier {
   /// possible. An op's `at` replaces the clock: data only, never an order
   /// (§3). With [allOrNothing], an op that is not accepted means nothing
   /// is written: throws [LedgerFailure] `batch_rejected`.
+  ///
+  /// [local]: file-local values (null removes) saved in the same write as the
+  /// ops; only on a synced ledger (11 §10.1: a join's merge and its pending
+  /// mark go together).
   Future<List<LedgerAppend>> appendAll(
     List<LedgerOpSpec> ops, {
     bool allOrNothing = false,
+    Map<String, Object?> local = const {},
   }) => _serial(() async {
     _requireWritable();
+    if (local.isNotEmpty && _sync == null) {
+      throw ArgumentError('local values go with a synced ledger only');
+    }
     final results = <LedgerAppend>[];
     final stored = <_Json>[];
     final applied = <int>[];
@@ -446,7 +454,15 @@ class Ledger extends ChangeNotifier {
       if (allOrNothing && !results.every((r) => r.accepted)) {
         throw const LedgerFailure('batch_rejected');
       }
-      if (stored.isEmpty) return results;
+      if (stored.isEmpty) {
+        if (sync != null && local.isNotEmpty) {
+          for (final e in local.entries) {
+            sync.setLocal(e.key, e.value);
+          }
+          _local = Map<String, dynamic>.from(sync.local);
+        }
+        return results;
+      }
       final redacting = stored.any((op) => _redacting.contains(op['type']));
       if (sync != null) {
         // The engine keeps its own file (11 §2).
@@ -475,15 +491,19 @@ class Ledger extends ChangeNotifier {
       _replayer.rollback();
     }
     if (sync != null) {
-      for (final op in stored) {
-        final written = sync.write(
-          by: op['by'] as String,
-          type: op['type'] as String,
-          body: op['body'],
-          at: op['at'] as String,
-        );
-        if (written['id'] != op['id']) throw StateError('ledger_sync_id');
+      final written = sync.writeAll([
+        for (final op in stored)
+          (
+            by: op['by'] as String,
+            type: op['type'] as String,
+            body: op['body'],
+            at: op['at'] as String,
+          ),
+      ], local: local);
+      for (final (i, op) in stored.indexed) {
+        if (written[i]['id'] != op['id']) throw StateError('ledger_sync_id');
       }
+      if (local.isNotEmpty) _local = Map<String, dynamic>.from(sync.local);
       _replayer = LedgerReplayer.resume(sync.head());
       for (final (i, index) in applied.indexed) {
         final result = results[index];
