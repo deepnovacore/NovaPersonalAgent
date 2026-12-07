@@ -129,6 +129,16 @@ test('a round that fails still runs the one queued behind it, and stop() drops a
     await fifth
     await sixth
     assert.equal(runs, 5, 'nothing queued runs after stop()')
+
+    // stop() then start(): a round asked for while the old one still runs is queued afresh, not the dropped one.
+    const seventh = logs.round(), eighth = logs.round()
+    logs.stop()
+    const ninth = logs.round()
+    assert.notEqual(ninth, eighth, 'the round dropped by stop() is not handed out again')
+    await seventh
+    await eighth
+    await ninth
+    assert.equal(runs, 7, 'the round asked for after stop() ran')
     await host.close()
   } finally {
     await rm(root, {recursive: true, force: true})

@@ -195,7 +195,9 @@ class _SpaceRootState extends State<SpaceRoot> {
       final leave = choice == 'leave';
       if (leave != true || !mounted) return false;
     }
-    return true;
+    // Deletes still in their undo window belong to the Space being left.
+    await PendingDelete.flushAll();
+    return mounted;
   }
 
   /// The sample people, opened from a Space's 「定制你的伙伴」.

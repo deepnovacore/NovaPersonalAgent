@@ -1103,7 +1103,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
     input.dispose();
     scroll.dispose();
     // Nobody is left to answer it.
-    _asking?.answer.complete(false);
+    if (_asking case final asking? when !asking.answer.isCompleted) {
+      asking.answer.complete(false);
+    }
     super.dispose();
   }
 
@@ -1156,7 +1158,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       described: described,
     );
     // One request waits at a time; an older one still open is declined.
-    _asking?.answer.complete(false);
+    if (_asking case final older? when !older.answer.isCompleted) {
+      older.answer.complete(false);
+    }
     // The card belongs to the chat whose run asked, not the one on screen:
     // only there can the user tell what they are allowing.
     final chat =
@@ -2737,6 +2741,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
     if (!mounted ||
         id != widget.conversationId ||
+        _clearing ||
         !_canRegenerate ||
         !_latestReply(message)) {
       return;
