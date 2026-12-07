@@ -265,7 +265,6 @@ class ProfileView {
       workItems.isNotEmpty ||
       interests.isNotEmpty ||
       coreTags.isNotEmpty ||
-      memory.isNotEmpty ||
       (photos?.hasContent ?? false);
 
   /// Truly nothing: no content, nothing being read and nothing to fix.

@@ -29,17 +29,32 @@ import java.util.TimeZone
 /** One process-wide engine owns the scheduler store, including cold job starts. */
 object NovaScheduleBridge {
     private const val EXTRA_TASK = "nova_task"
-    /** The task whose notification opened the app last, until Dart takes it. */
-    @Volatile private var openedTask: String? = null
+    private const val EXTRA_MESSAGE = "nova_message"
+    private const val EXTRA_CONVERSATION = "nova_conversation"
+    /** What the notification that opened the app last pointed at (`task`, `conversation`, `message`), until Dart takes it. */
+    @Volatile private var opened: Map<String, String>? = null
     fun opened(intent: Intent?): Boolean {
-        val task = intent?.getStringExtra(EXTRA_TASK) ?: return false
-        intent.removeExtra(EXTRA_TASK)
-        openedTask = task
+        intent ?: return false
+        val found = HashMap<String, String>()
+        intent.getStringExtra(EXTRA_TASK)?.let { found["task"] = it }
+        intent.getStringExtra(EXTRA_MESSAGE)?.let { found["message"] = it }
+        intent.getStringExtra(EXTRA_CONVERSATION)?.let { found["conversation"] = it }
+        if (found.isEmpty()) return false
+        intent.removeExtra(EXTRA_TASK); intent.removeExtra(EXTRA_MESSAGE); intent.removeExtra(EXTRA_CONVERSATION)
+        opened = found
         return true
     }
 
+    /** A Space push the user opened ([NovaSpacePush.opened] took it off the intent first) shows its message. */
+    fun openedMessage(message: String, conversation: String?) {
+        opened = if (conversation != null) mapOf("message" to message, "conversation" to conversation) else mapOf("message" to message)
+        // Already on screen: the chat opens it now. On a cold start Dart takes it once its chat is up.
+        handler.post { appMessenger?.let { MethodChannel(it, OPENED_CHANNEL).invokeMethod("opened", null) } }
+    }
     /** The app was already on screen: tells its chat to open the task now, not on the next resume. */
     const val OPENED_CHANNEL = "nova/schedule/opened"
+    /** The activity's engine, where [OPENED_CHANNEL] is heard. */
+    private var appMessenger: io.flutter.plugin.common.BinaryMessenger? = null
     private const val JOB = 48271
     private const val TASK_NOTIFICATION = 48272
     private val handler = Handler(Looper.getMainLooper())
@@ -57,6 +72,10 @@ object NovaScheduleBridge {
         val app = host.applicationContext
         val activity = java.lang.ref.WeakReference(host as? Activity)
         context = app.applicationContext
+        // Only the activity's engine hears [OPENED_CHANNEL]: a background job's engine, installed with the application
+        // context, must not take a tap meant for the app on screen. The activity's engine is retained for the process
+        // (MainActivity never destroys it), so the reference needs no clearing.
+        if (host is Activity) appMessenger = engine.dartExecutor.binaryMessenger
         NovaSpaceScope.install(engine.dartExecutor.binaryMessenger)
         val candidate = MethodChannel(engine.dartExecutor.binaryMessenger, "nova/schedule/v1")
         candidate.setMethodCallHandler { call, result ->
@@ -92,12 +111,12 @@ object NovaScheduleBridge {
                         (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id, TASK_NOTIFICATION)
                         result.success(null)
                     }
-                    "takeOpened" -> { result.success(openedTask); openedTask = null }
+                    "takeOpened" -> { result.success(opened); opened = null }
                     "notify" -> {
                         // Task outcomes: one notification per task id, a newer one replaces it.
                         val id = args["id"] as String
                         require(id.isNotEmpty())
-                        post(app, "nova-tasks", "Nova 任务结果", id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240))
+                        post(app, "nova-tasks", "Nova 任务结果", id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240), message = args["message"] as? String)
                         (args["remind"] as? String)?.let { NovaReminders.dismiss(app, it) }
                         result.success(null)
                     }
@@ -113,13 +132,14 @@ object NovaScheduleBridge {
     fun remind(app: Context, tag: String, title: String, body: String, quiet: Boolean) =
         if (quiet) post(app, "nova-schedules-quiet", "Nova 定时任务（免打扰）", tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)
         else post(app, "nova-schedules", "Nova 定时任务", tag, NovaReminders.NOTIFICATION, title, body, task = null)
-    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String, task: String? = tag, importance: Int = NotificationManager.IMPORTANCE_DEFAULT) {
+    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String, task: String? = tag, importance: Int = NotificationManager.IMPORTANCE_DEFAULT, message: String? = null) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, importance))
         // A task's notification opens that task; Dart reads it with `takeOpened`.
         val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (task != null) open.putExtra(EXTRA_TASK, task)
+        // A result that names its chat message opens that message; any other notice opens its task.
+        if (message != null) open.putExtra(EXTRA_MESSAGE, message) else if (task != null) open.putExtra(EXTRA_TASK, task)
         // Extras are not part of PendingIntent identity: a URI with the full id keeps each notification's own.
         open.data = android.net.Uri.parse("nova-task://open/$id/" + android.net.Uri.encode(tag ?: ""))
         val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

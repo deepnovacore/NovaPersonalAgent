@@ -21,7 +21,7 @@ PersonalStore timelineStore(List<Map<String, dynamic>> rows) {
   return store;
 }
 
-/// Stand-in generated brief list so the Today header can be tested without
+/// Stand-in generated brief list so the Days header can be tested without
 /// building the whole profile pipeline.
 class _FakeBriefSummary extends StatelessWidget
     implements TimelineBriefSummary {

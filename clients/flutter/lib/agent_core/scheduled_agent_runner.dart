@@ -29,10 +29,10 @@ abstract interface class ScheduleSpaceGate {
 
   /// A run this phone settled: its result to the log, a notice to the
   /// others. Only a slot this phone holds and has not reported reads
-  /// [result].
+  /// [result], null when no answer is stored.
   Future<void> finished(
     Map<String, dynamic> run,
-    Future<String> Function() result,
+    Future<String?> Function() result,
   );
 }
 
@@ -40,6 +40,63 @@ abstract interface class ScheduleSpaceGate {
 Future<void> purgeScheduleRunStorage(String runId) async {
   await SecureContextPersistence('nova.schedule.task.$runId').delete();
   await SecureContextPersistence('nova.schedule.tools.$runId').delete();
+}
+
+/// The message a scheduled run's [status] becomes in the main conversation;
+/// the notification and a Space push carry the same id.
+String scheduleMessageId(String runId, String status) => status == 'completed'
+    ? 'scheduled-result:$runId'
+    : 'scheduled-outcome:$runId';
+
+/// Whether a run that ended with [status] becomes a main-conversation
+/// message. A cancelled run does not; a missed slot of a shared Space is the
+/// log's business. A notice points at [scheduleMessageId] only when true.
+bool scheduleRunMessaged(String status) => switch (status) {
+  'completed' || 'failed' || 'outcome_unknown' => true,
+  'missed' => !BackgroundGate.shared(),
+  _ => false,
+};
+
+/// The message id a notice about this run may point at, or null.
+String? scheduleNoticeMessage(String runId, String status) =>
+    scheduleRunMessaged(status) ? scheduleMessageId(runId, status) : null;
+
+/// A run's display name: its title, or a generic one.
+String scheduleRunName(Map definition) {
+  final raw = definition['title'];
+  return raw is String && raw.trim().isNotEmpty
+      ? raw.trim()
+      : spaceText('定时任务', 'Scheduled task');
+}
+
+/// The fixed notification and chat wording for a run that ended with
+/// [outcome] (`completed`, `failed`, `outcome_unknown` or `missed`).
+(String, String) scheduleOutcomeCopy(Map definition, String outcome) {
+  final name = scheduleRunName(definition);
+  return switch (outcome) {
+    'completed' => (
+      spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
+      spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
+    ),
+    'failed' => (
+      spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
+      spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
+    ),
+    'missed' => (
+      spaceText('定时任务已错过：$name', 'Scheduled task missed: $name'),
+      spaceText(
+        '到点后两小时内没有运行，这次已错过。',
+        'It did not run within two hours of its time, so this one was missed.',
+      ),
+    ),
+    _ => (
+      spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
+      spaceText(
+        '部分操作可能已经执行，请打开 NearSide 核对',
+        'Some actions may have run. Open NearSide to check.',
+      ),
+    ),
+  };
 }
 
 /// One app-owned scheduler and writer. OS wakeups call wake(), not a second loop.
@@ -81,14 +138,30 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ScheduleWake? _nativeWake;
   final bool headless;
   bool? _configured;
-  Future<String> result(String runId) async {
+
+  /// A run's answer for the page; a missing result reads as a placeholder.
+  Future<String> result(String runId) async => switch (await _answer(runId)) {
+    null => '尚无持久化结果。',
+    '' => '尚无完整回答；请结合任务状态核对。',
+    final text => text,
+  };
+
+  /// A run's answer, or null when none is stored.
+  Future<String?> storedResult(String runId) async {
+    final text = await _answer(runId);
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  /// A run's stored answer: null when no result is stored, empty when the
+  /// result holds no answer.
+  Future<String?> _answer(String runId) async {
     repository.run(runId); // Reject arbitrary storage-key reads.
     final raw = await SecureContextPersistence(
       'nova.schedule.task.$runId',
     ).read();
-    if (raw == null) return '尚无持久化结果。';
+    if (raw == null) return null;
     final data = jsonDecode(raw) as Map;
-    final texts = (data['conversations'] as List)
+    return (data['conversations'] as List)
         .expand((c) => c['messages'] as List)
         .where(
           (m) =>
@@ -96,8 +169,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
               m['content'] is String &&
               (m['content'] as String).isNotEmpty,
         )
-        .map((m) => m['content'] as String);
-    return texts.isEmpty ? '尚无完整回答；请结合任务状态核对。' : texts.join('\n\n');
+        .map((m) => m['content'] as String)
+        .join('\n\n');
   }
 
   static Future<ScheduledAgentRunner> open(
@@ -279,7 +352,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           (r) => _ended.contains(r['status']),
         )) {
           try {
-            await space!.finished(done, () => result(done['run_id']));
+            await space!.finished(done, () => storedResult(done['run_id']));
           } catch (_) {
             // Next wake.
           }
@@ -297,27 +370,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// A run that ended while Nova was not on screen; the page shows the rest.
   Future<void> _announce(String runId, Map definition, String outcome) async {
     if (foreground || _nativeWake == null) return;
-    final raw = definition['title'];
-    final name = raw is String && raw.trim().isNotEmpty
-        ? raw.trim()
-        : spaceText('定时任务', 'Scheduled task');
-    final (title, body) = switch (outcome) {
-      'completed' => (
-        spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
-        spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
-      ),
-      'failed' => (
-        spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
-        spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
-      ),
-      _ => (
-        spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
-        spaceText(
-          '部分操作可能已经执行，请打开 NearSide 核对',
-          'Some actions may have run. Open NearSide to check.',
-        ),
-      ),
-    };
+    final (title, body) = scheduleOutcomeCopy(definition, outcome);
     final schedule = repository.runs
         .where((r) => r['run_id'] == runId)
         .firstOrNull?['schedule_id'];
@@ -326,6 +379,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         'schedule.$runId',
         title,
         body,
+        message: scheduleNoticeMessage(runId, outcome),
         // The result stands in for the "time's up" reminder (15 §3.5).
         remind: schedule is String ? noticeTag(schedule) : null,
       );

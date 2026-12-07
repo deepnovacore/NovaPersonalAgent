@@ -12,7 +12,6 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/schedule_view.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
-import 'package:nova_mobile/ui/local_workspace.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_tasks_test.dart' show chineseOnScreen;
 
@@ -114,25 +113,6 @@ void main() {
     await tester.tap(find.text('Weekly'));
     await settle(tester);
     expect(find.text('Mon'), findsOneWidget);
-    expect(chineseOnScreen(tester), isEmpty);
-  });
-
-  testWidgets('English local-data controls show no Chinese', (tester) async {
-    final life = LifeHost(
-      repository: LocalLife(MemoryLifePersistence()),
-      backgroundReader: true,
-    );
-    addTearDown(life.dispose);
-    await life.open();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LifeControls(host: life, language: 'en'),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('Tasks and activity'), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
   });
 

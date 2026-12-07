@@ -79,6 +79,24 @@ test('reference limits reject atomically and a valid reference preserves draft a
 test('feed presented and read receipts require visible focused expanded content',async()=>{
  const h=await mount();try{Object.defineProperty(document,'hasFocus',{value:()=>true,configurable:true});h.dom.window.HTMLElement.prototype.getBoundingClientRect=()=>({x:0,y:0,left:0,right:100,top:0,bottom:100,width:100,height:100,toJSON(){}});h.c.collapsed=true;h.c.snapshot.feed=[{id:'f',delivery:{},prepared:{text:'## Prepared\n- Item'}}];h.c.snapshot.conversations.items[0].unread_count=1;h.c.snapshot.conversations.messages=[{id:'feed:f',conversation_id:'chat:main',role:'assistant',text:'fallback'}];await h.render();assert.equal(h.calls.length,0);h.c.collapsed=false;await h.render();assert.ok(document.querySelector('.message-feed h2'));assert.deepEqual(h.calls,[['feed.action',{id:'f',action:'presented'}],['conversations.read',{id:'chat:main',through_message_id:'feed:f'}]]);await h.render();assert.equal(h.calls.length,2)}finally{await h.close()}
 })
+test('feed messages of one proactive group read as one turn; ungrouped feeds keep their own head',async()=>{
+ const h=await mount();try{
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova',avatar:'avatar.png'}}))
+  const feed=(id:string)=>({id,kind:'suggestion',title:id,why_now:'',lifecycle:'active',user_state:'new',task_ref:null,delivery:{presented_at:'2026-12-06T08:00:00Z'},prepared:{text:`## ${id}\n- line`,trust:'untrusted_external',evidence_refs:[]}})
+  const row=(id:string,minute:number,group?:string)=>({id:`feed:${id}`,conversation_id:'chat:main',role:'assistant',origin:'proactive',text:id,created_at:`2026-12-06T08:0${minute}:00Z`,...(group?{proactive:{v:1,kind:'news',source:{type:'news',id},admission:'gated',urgency:'normal',group}}:{})})
+  h.c.snapshot.feed=['a','b','c','d','e','f'].map(feed)
+  h.c.snapshot.conversations.messages=[row('a',1,'morning'),row('b',2,'morning'),row('c',3,'morning'),row('d',4,'evening'),row('e',5),row('f',6)]
+  await h.render()
+  const article=(id:string)=>document.querySelector(`[data-message-id="feed:${id}"]`) as HTMLElement
+  const continued=(id:string)=>article(id).classList.contains('message-continuation')
+  const avatar=(id:string)=>Boolean(article(id).querySelector(':scope>.message-avatar'))
+  assert.ok(avatar('a'),'the head of a group has the avatar');assert.equal(continued('a'),false)
+  for(const id of ['b','c']){assert.ok(continued(id),`${id} continues its group`);assert.equal(avatar(id),false)}
+  assert.equal(continued('d'),false,'another group starts its own head');assert.equal(avatar('d'),false,'only the first assistant message of a run has the avatar')
+  assert.equal(continued('e'),false,'a feed without a group keeps its name and time');assert.equal(continued('f'),false)
+  assert.equal(document.querySelectorAll('.message-feed .feed-card').length,6,'each message keeps its own card')
+ }finally{await h.close()}
+})
 test('Markdown renders nested structure while refusing executable links and remote images',async()=>{
  const h=await mount();try{const opened:string[]=[];await h.replace(<Markdown text={'## Title\n\n- [x] **Done**\n  - Nested\n\n| A | B |\n| :- | -: |\n| x | y |\n\n[Safe](https://example.com) [bad](javascript:alert) ![remote](https://image.test/a.png)\n\n```js\n<script>unsafe</script>\n```'} openLink={url=>opened.push(url)}/>);assert.equal(document.querySelector('h2')!.textContent,'Title');assert.equal(document.querySelectorAll('ul ul').length,1);assert.equal(document.querySelector('li')!.dataset.task,'done');assert.equal(document.querySelectorAll('table td').length,2);assert.equal(document.querySelector('img'),null);assert.equal(document.querySelector('script'),null);assert.equal(document.querySelectorAll('.md-link').length,1);await h.click(document.querySelector('.md-link'));assert.deepEqual(opened,['https://example.com/']);assert.ok(document.body.textContent!.includes('[bad](javascript:alert)'))}finally{await h.close()}
 })

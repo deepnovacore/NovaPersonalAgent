@@ -26,6 +26,8 @@ import '../ui/glass.dart';
 import '../ui/theme.dart';
 import '../ui/typing_bubble.dart';
 import 'message_tags.dart';
+import 'proactive_envelope.dart';
+import 'proactive_message_view.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
@@ -200,6 +202,8 @@ class LocalChatPanel extends StatefulWidget {
     this.canConnectSkill,
     this.notionPageTitle,
     this.scheduleRule,
+    this.scheduleIds,
+    this.onOpenSchedule,
     this.shellJobs,
     this.onOpenLocalUrl,
   });
@@ -216,6 +220,13 @@ class LocalChatPanel extends StatefulWidget {
   /// The saved schedule an id names, for the confirm card of a delete or a
   /// resume; null when there is none.
   final Map<String, dynamic>? Function(String id)? scheduleRule;
+
+  /// The ids of the schedules this phone runs; read once per build.
+  final Set<String> Function()? scheduleIds;
+
+  /// Opens the schedules page, from the source line of a message one of
+  /// [scheduleIds] sent.
+  final ValueChanged<String>? onOpenSchedule;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -969,6 +980,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // Another conversation: what was being read is not this one's.
       _enterFrom = null;
       _arrived.clear();
+      _unfolded.clear();
       _stopAutoRead();
       _syncRunning();
       unawaited(dictation?.cancel());
@@ -2079,14 +2091,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
         widget.host.store.conversation(widget.conversationId)['messages']
             as List;
     final user = messages.lastIndexWhere((m) => m['role'] == 'user');
+    // A message Nova sent on its own is never the turn's reply.
     final reply = messages.lastIndexWhere(
       (m) =>
           m['role'] == 'assistant' &&
           (m['content'] as String).isNotEmpty &&
-          (m['tool_calls'] as List? ?? []).isEmpty,
+          (m['tool_calls'] as List? ?? []).isEmpty &&
+          !validProactiveEnvelope(m['proactive']),
     );
     return user >= 0 &&
         reply > user &&
+        !validProactiveEnvelope(message['proactive']) &&
         messages[reply]['time'] == message['time'];
   }
 
@@ -2243,7 +2258,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       (m) =>
           m['role'] == 'assistant' &&
           (m['content'] as String? ?? '').isNotEmpty &&
-          (m['tool_calls'] as List? ?? []).isEmpty,
+          (m['tool_calls'] as List? ?? []).isEmpty &&
+          !validProactiveEnvelope(m['proactive']),
       orElse: () => const {},
     );
     setState(() => _connecting = true);
@@ -2429,9 +2445,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
           turn = delegateTurns[delegate] ?? turn;
         }
       }
+      // A message Nova sent on its own is not part of a turn: holding it
+      // copies its own text and offers no regenerate.
       if (m['role'] == 'assistant' &&
           m['time'] is String &&
           m['nova_welcome'] != true &&
+          !validProactiveEnvelope(m['proactive']) &&
           (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty) {
         turns[turn].add(m);
@@ -2652,12 +2671,61 @@ class LocalChatPanelState extends State<LocalChatPanel>
   // can. A row scrolled away and back asks again and is told no.
   final _arrived = <int>{};
 
-  Widget _message(Map message, {Widget? steps}) => NovaEnter(
-    claim: identical(message, _entering)
-        ? () => _arrived.add(_enteringAt!)
-        : null,
-    child: _messageView(message, steps: steps),
-  );
+  Widget _message(Map message, {Widget? steps}) {
+    final view = NovaEnter(
+      claim: identical(message, _entering)
+          ? () => _arrived.add(_enteringAt!)
+          : null,
+      child: _messageView(message, steps: steps),
+    );
+    return _revealId != null && message['id'] == _revealId
+        ? KeyedSubtree(key: _revealKey, child: view)
+        : view;
+  }
+
+  /// The message [revealMessage] is bringing on screen, and its row.
+  String? _revealId;
+  final _revealKey = GlobalKey();
+  int? _revealAt;
+  int _revealRows = 0;
+
+  /// Scrolls to message [id] of this conversation. The list builds only what
+  /// is near the screen: a row not built yet is first approached by its
+  /// place in the list, then tried again on the next frame. False when it
+  /// could not be shown.
+  Future<bool> revealMessage(String id) async {
+    final messages =
+        widget.host.store.conversations
+                .where((c) => c['id'] == widget.conversationId)
+                .firstOrNull?['messages']
+            as List? ??
+        const [];
+    if (!messages.any((m) => m is Map && m['id'] == id)) return false;
+    atBottom = false;
+    setState(() => _revealId = id);
+    for (var attempt = 0; attempt < 5; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !scroll.hasClients) return false;
+      final target = _revealKey.currentContext?.findRenderObject();
+      if (target != null) {
+        await scroll.position.ensureVisible(
+          target,
+          alignment: 0.1,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+        );
+        return true;
+      }
+      // The view hides it (an earlier step of a turn, say).
+      final at = _revealAt;
+      if (at == null) return false;
+      final position = scroll.position;
+      position.jumpTo(
+        position.maxScrollExtent * at / (_revealRows > 1 ? _revealRows - 1 : 1),
+      );
+    }
+    return false;
+  }
 
   Widget _messageView(Map message, {Widget? steps}) {
     final reasoning =
@@ -2708,6 +2776,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
     final regenerate = actions?.regenerate == true && _canRegenerate;
     final shown = parts.text;
+    // A message Nova sent on its own says where it came from.
+    final envelope = !user && validProactiveEnvelope(message['proactive'])
+        ? message['proactive'] as Map
+        : null;
     final bubble = _messageBody(
       message,
       shown,
@@ -2715,6 +2787,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       user,
       quote: parts.quote,
       steps: steps,
+      fold: envelope != null,
     );
     final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
@@ -2749,12 +2822,21 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ],
             ],
           );
+    final sourced = envelope == null
+        ? body
+        : _proactive(message, envelope, body);
+    final id = message['id'];
+    final feedback = message['feedback'];
     return Padding(
-      padding: EdgeInsets.only(bottom: process ? 8 : 16),
-      // No row of keys under each message: holding it offers copy, and
-      // regenerate on the latest reply.
+      // A message of the same group follows closer, like a process step.
+      padding: EdgeInsets.only(
+        bottom: process || _groupedWithNext.contains(message) ? 8 : 16,
+      ),
+      // No row of keys under each message: holding it offers copy,
+      // regenerate on the latest reply and, on a proactive message, whether
+      // it helped.
       child: copyText.isEmpty
-          ? body
+          ? sourced
           : MessageHold(
               key: ValueKey('message:${message['time']}:${message['role']}'),
               copy: copyText,
@@ -2762,8 +2844,88 @@ class LocalChatPanelState extends State<LocalChatPanel>
               onRegenerate: regenerate
                   ? () => unawaited(_regenerate(message))
                   : null,
-              child: body,
+              feedback: feedback == 'like' || feedback == 'dislike'
+                  ? feedback as String
+                  : null,
+              onFeedback:
+                  envelope != null &&
+                      id is String &&
+                      !(envelope['kind'] == 'task_progress' &&
+                          envelope['urgency'] == 'low')
+                  ? (value) => _setFeedback(id, value)
+                  : null,
+              child: sourced,
             ),
+    );
+  }
+
+  /// Proactive messages whose feedback is being written, by id.
+  final _feedbackWriting = <String>{};
+
+  void _setFeedback(String id, String? value) {
+    // One write per message at a time: a choice made while it runs is
+    // dropped.
+    if (!_feedbackWriting.add(id)) return;
+    unawaited(
+      widget.host.store
+          .setFeedback(widget.conversationId, id, value)
+          // A failed write keeps the stored choice.
+          .catchError((Object _) {})
+          .whenComplete(() => _feedbackWriting.remove(id)),
+    );
+  }
+
+  /// Messages drawn right above one of the same proactive group, in the
+  /// build under way.
+  final _groupedWithNext = Set<Map>.identity();
+
+  static bool _sameGroup(Map above, Map? below) {
+    if (below == null ||
+        above['role'] != 'assistant' ||
+        below['role'] != 'assistant' ||
+        !validProactiveEnvelope(above['proactive']) ||
+        !validProactiveEnvelope(below['proactive'])) {
+      return false;
+    }
+    final group = (above['proactive'] as Map)['group'];
+    return group is String && group == (below['proactive'] as Map)['group'];
+  }
+
+  /// Proactive messages of this conversation opened past their fold, by id.
+  final _unfolded = <String>{};
+
+  /// [LocalChatPanel.scheduleIds] for the build under way.
+  Set<String>? _scheduleIds;
+
+  Widget _proactive(Map message, Map envelope, Widget body) {
+    final source = envelope['source'] as Map;
+    final id = source['id'] as String;
+    final open = widget.onOpenSchedule;
+    final why = envelope['why_now'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ProactiveSource(
+          envelope: envelope,
+          language: widget.language,
+          onOpen:
+              source['type'] == 'schedule' &&
+                  open != null &&
+                  (_scheduleIds ??= widget.scheduleIds?.call() ?? const {})
+                      .contains(id)
+              ? () {
+                  // Deleted since this was drawn: nothing to open.
+                  if (widget.scheduleIds?.call().contains(id) == true) {
+                    open(id);
+                  } else {
+                    setState(() {});
+                  }
+                }
+              : null,
+        ),
+        if (why is String && why.trim().isNotEmpty) ProactiveWhy(why.trim()),
+        body,
+      ],
     );
   }
 
@@ -2781,6 +2943,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     bool user, {
     String quote = '',
     Widget? steps,
+    bool fold = false,
   }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
@@ -2875,6 +3038,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           );
     // One card per reply: how it got there sits just above it as pills.
     final inCard = words != null && opening == null;
+    final foldKey = message['id'];
     final header = !inCard || (steps == null && thinking == null)
         ? null
         : Column(
@@ -2882,6 +3046,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
             mainAxisSize: MainAxisSize.min,
             children: [?steps, ?thinking],
           );
+    Widget card(Widget words) => ReplyBubble(
+      header: header,
+      measure: text,
+      style: _chatWords,
+      child: words,
+    );
     return Align(
       alignment: Alignment.centerLeft,
       child: Column(
@@ -2898,12 +3068,18 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (words != null)
             opening != null
                 ? words
-                : ReplyBubble(
-                    header: header,
-                    measure: text,
+                : fold && foldKey is String
+                ? ProactiveFold(
+                    open: _unfolded.contains(foldKey),
+                    onToggle: () => setState(() {
+                      if (!_unfolded.remove(foldKey)) _unfolded.add(foldKey);
+                    }),
                     style: _chatWords,
+                    language: widget.language,
+                    card: card,
                     child: words,
-                  ),
+                  )
+                : card(words),
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -3017,6 +3193,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
+      _scheduleIds = null;
       final host = widget.host;
       final runningHere =
           host.busy && host.activeConversationId == widget.conversationId;
@@ -3069,6 +3246,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // steps flushed next led to it and join its card.
       Map? replyMessage;
       var replyAt = -1;
+      // The message added last and its row: while nothing has been added
+      // after it, it is drawn right under the next one added.
+      Map? below;
+      var belowAt = -1;
+      _groupedWithNext.clear();
+      int? revealAt;
       void flushTools() {
         if (toolSteps.isEmpty) return;
         final ordered = toolSteps.reversed.toList();
@@ -3221,6 +3404,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
             message['delegate_status'] is String &&
             widget.onOpenTask != null) {
           flushTools();
+          if (_revealId != null && message['id'] == _revealId) {
+            revealAt = messageWidgets.length;
+          }
           messageWidgets.add(
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3259,7 +3445,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
         }
         if (!widget.showProcess) {
           if (message['role'] == 'tool') continue;
-          if (message['role'] == 'assistant') {
+          // A message Nova sent on its own is not a step of the turn
+          // before it, nor does it stand in for that turn's reply.
+          if (message['role'] == 'assistant' &&
+              !validProactiveEnvelope(message['proactive'])) {
             final reply =
                 !finalReplyShown &&
                 (message['tool_calls'] is! List ||
@@ -3366,7 +3555,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
               );
             }
           }
+          if (_revealId != null && message['id'] == _revealId) {
+            revealAt = messageWidgets.length;
+          }
+          if (belowAt == messageWidgets.length - 1 &&
+              _sameGroup(message, below)) {
+            _groupedWithNext.add(message);
+          }
           messageWidgets.add(_message(message));
+          below = message;
+          belowAt = messageWidgets.length - 1;
           final content = (message['content'] as String? ?? '').trim();
           if (message['role'] == 'assistant' &&
               content.isNotEmpty &&
@@ -3380,6 +3578,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
       }
       flushTools();
       flushFiles();
+      // Rows are shown newest last. Approximate: file cards put in later can
+      // shift it by a row.
+      _revealRows = messageWidgets.length;
+      _revealAt = revealAt == null
+          ? null
+          : messageWidgets.length - 1 - revealAt;
       final liveReasoning = host.reasoning.trim();
       return LayoutBuilder(
         builder: (context, constraints) {

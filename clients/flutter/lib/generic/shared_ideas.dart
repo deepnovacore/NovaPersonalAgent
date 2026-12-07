@@ -18,7 +18,7 @@ bool emptyIdeaOpening(List<dynamic> messages) {
   return messages.length == 1 &&
       first is Map &&
       first['role'] == 'assistant' &&
-      (first['nova_welcome'] == true || first['origin'] == 'proactive');
+      (first['nova_welcome'] == true || first['proactive'] is Map);
 }
 
 bool _validText(Object? value) =>

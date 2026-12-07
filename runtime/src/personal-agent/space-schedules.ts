@@ -4,7 +4,6 @@ import {join} from 'node:path'
 import {z} from 'zod'
 import {cachedPresence, cachedShared} from '../ledger-v2/background-owner.js'
 import {CATCHUP_MS, planSlot} from '../ledger-v2/schedule-plan.js'
-import type {Notice} from '../ledger-v2/push-notice.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {definitionKey, scheduleKey, type WorkModel} from '../ledger-v2/work-log.js'
 import {canonicalJson} from '../text/canonical-json.js'
@@ -15,7 +14,8 @@ import {scheduleInputSchema, type Schedule, type ScheduleCreateAuthority, type S
 //   ScheduleService: a local edit not yet synced wins, otherwise the log's.
 // - Before a scheduled run starts, the planner (15 §3.2–3.3, T7) decides whether this desktop claims the slot; it runs
 //   only after its `schedule.claim` reads back `won`. A slot another device won is skipped here.
-// - A finished run this desktop won writes `schedule.result` and sends the phones a notice with content (12 §2.7.1).
+// - A finished run this desktop won writes `schedule.result`. The phones' notice goes with the conversation message
+//   (the host's proactive outlet), not from here.
 
 const WORK_ID = /^[A-Za-z0-9_.:-]{1,128}$/u
 /** The unified definition (15 §3.6): the desktop's input plus who runs it and what an unattended run may do. */
@@ -33,7 +33,6 @@ export interface SpaceSchedulesLogs {
   device: string | null
   members: ReadonlySet<string> | null
   deviceName(device: string): string
-  notifyPhones(notice: Notice, tag?: string): Promise<number>
 }
 
 export interface SpaceSchedulesOptions {
@@ -191,8 +190,8 @@ export class SpaceSchedules {
     return winner === null ? null : logs!.deviceName(winner)
   }
 
-  /** A terminal run this desktop won: its result to the log, a notice to the phones. Once per run. */
-  async finished(run: ScheduleRun): Promise<void> {
+  /** A terminal run this desktop won: its result to the log. Once per run. */
+  finished(run: ScheduleRun): void {
     const logs = this.options.logs(), work = logs?.work, summary = run.terminal_summary
     if (!run.slot || !logs || !work || !summary || !logs.device || !WORK_ID.test(run.schedule_id)) return
     const key = scheduleKey(run.schedule_id, run.slot.scheduled_at), item = work.item(key)
@@ -200,7 +199,6 @@ export class SpaceSchedules {
     this.#reported.add(key)
     const done = summary.outcome === 'completed'
     work.write({type: 'schedule.result', schedule: run.schedule_id, slot: run.slot.scheduled_at, status: done ? 'done' : 'failed', result: {outcome: summary.outcome, text: summary.text.slice(0, 2000)}})
-    await logs.notifyPhones({kind: 'result', title: run.definition.title, body: done ? summary.text : summary.text || '这次没有完成，打开 NearSide 查看。'}, noticeTag(run.schedule_id))
   }
 
   /** The definitions the Space holds (devices that never ran them here included), for clients. */

@@ -515,7 +515,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   @override
   Future<void> finished(
     Map<String, dynamic> run,
-    Future<String> Function() result,
+    Future<String?> Function() result,
   ) async {
     final slotAt = (run['slot'] as Map?)?['scheduled_at'];
     final schedule = run['schedule_id'] as String;
@@ -533,9 +533,10 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       return;
     }
     // Reported once the result is read: a failed read is tried next wake.
+    // No stored answer reports an empty text and a not-done notice.
     final text = run['status'] == 'missed'
         ? '到点后两小时内没有运行，这次已错过。'
-        : await result();
+        : await result() ?? '';
     _reported.add(key);
     final status = switch (run['status']) {
       'completed' => 'done',
@@ -557,7 +558,11 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       Notice(
         NoticeKind.result,
         title,
-        status == 'done' ? text : '这次没有完成，打开 NearSide 查看。',
+        status == 'done' && text.isNotEmpty ? text : '这次没有完成，打开 NearSide 查看。',
+        message: scheduleNoticeMessage(
+          run['run_id'] as String,
+          run['status'] as String,
+        ),
       ),
       noticeTag(schedule),
     );

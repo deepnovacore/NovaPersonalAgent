@@ -30,6 +30,12 @@ test('a fresh iv each time; the longest content still fits the gateway', () => {
   for (const body of ['\n'.repeat(1024), '\u0001'.repeat(1024), '"'.repeat(1024)]) assert.ok(sealNotice(key, {kind: 'result', title: 'x'.repeat(120), body}).length <= NOTICE_MAX_BYTES)
   assert.throws(() => sealNotice(new Uint8Array(16), notice), /invalid_notice_key/)
   assert.throws(() => sealNotice(key, {...notice, kind: 'other' as never}), /invalid_notice/)
+  // Every optional field at its longest still fits, on the longest kind.
+  const id = '~'.repeat(128), full: Notice = {...notice, tag: 'x'.repeat(64), conversation: id, message: id}
+  const opened = openNotice(key, sealNotice(key, full))!
+  assert.deepEqual([opened.tag, opened.conversation, opened.message], [full.tag, id, id])
+  for (const bad of ['', 'x'.repeat(129), 'a"b', 'a\\b', 'a b', 'é'])
+    for (const field of ['conversation', 'message'] as const) assert.throws(() => sealNotice(key, {...notice, [field]: bad}), /invalid_notice/, `${field} ${JSON.stringify(bad)}`)
 })
 
 test('clip never splits a surrogate pair and marks the cut', () => {

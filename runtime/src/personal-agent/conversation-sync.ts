@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {cutText, opBudget, type LogModel, type LoggedOp, type Obj} from '../ledger-v2/op-log.js'
+import {proactiveEnvelopeSchema} from './proactive-envelope.js'
 import {createConversation, nextConversationTitle, type Conversation, type ConversationsState} from './conversations.js'
 
 // 14-conversation-sync-spec.md §2: the `conversations` log over the desktop's conversation state.
@@ -18,11 +19,13 @@ export interface DesktopConversations {
 }
 
 type Message = Conversation['messages'][number]
-/** `[text hash, interrupted, feedback, confirmed]` of one message. */
+type Feedback = NonNullable<Message['feedback']>
+/** `[text hash, interrupted, feedback, confirmed]` of one message; `feedback` is as synced, a value the desktop cannot hold included. */
 type Known = [string, boolean, string | null, boolean]
 /** `p`: the placeholder ("Chat 2") this desktop gave a session created without a title; never sent as a rename. */
 interface SessionState {title: string | null, m: Record<string, Known>, o: string[], x: Record<string, Obj>, p?: string}
-interface ModelState {sessions: Record<string, SessionState>, deleted: string[]}
+/** `feedback_adopted`: the one-time adoption of feedback synced before the desktop held it has run (a new model never needs it). */
+interface ModelState {sessions: Record<string, SessionState>, deleted: string[], feedback_adopted?: true}
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
 const clip = (text: string, limit: number): string => {
@@ -30,6 +33,8 @@ const clip = (text: string, limit: number): string => {
   return points.length > limit ? points.slice(0, limit).join('') : text
 }
 const utf8 = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
+/** The feedback the desktop holds for a synced value (14 §2.1); anything else stays only in the model. */
+const desktopFeedback = (value: unknown): Feedback | null => value === 'like' || value === 'dislike' ? value : null
 
 function validMessage(m: unknown): m is Obj {
   if (typeof m !== 'object' || m === null) return false
@@ -48,8 +53,13 @@ export function validConversationOp(op: Obj): boolean {
     case 'session.delete': return true
     case 'message.append': return validMessage(op.message)
     case 'message.more': return typeof op.message === 'string' && typeof op.text === 'string'
-    case 'message.mark': return typeof op.message === 'string' && typeof op.set === 'object' && op.set !== null &&
-      Object.keys(op.set).every(k => ['text', 'interrupted', 'feedback', 'removed'].includes(k))
+    case 'message.mark': {
+      // The phone holds only null or a string as feedback; any other value refuses the whole mark.
+      const set: unknown = op.set
+      return typeof op.message === 'string' && typeof set === 'object' && set !== null &&
+        Object.keys(set).every(k => ['text', 'interrupted', 'feedback', 'removed'].includes(k)) &&
+        (!('feedback' in set) || set.feedback === null || typeof set.feedback === 'string')
+    }
     default: return false
   }
 }
@@ -59,6 +69,8 @@ export function syncedMessage(message: Message): Obj {
   return {
     id: message.id, role: message.role, text: message.text, at: message.created_at,
     ...(message.delivery === 'interrupted' || message.generation_status === 'interrupted' ? {interrupted: true} : {}),
+    ...(message.proactive ? {proactive: message.proactive} : {}),
+    ...(message.feedback ? {feedback: message.feedback} : {}),
   }
 }
 
@@ -66,7 +78,7 @@ export function syncedMessage(message: Message): Obj {
 const visible = (synced: Obj): boolean => synced.role !== 'tool' && !(synced.text === '' && Array.isArray(synced.tool_calls))
 /** Whether the desktop message holds all of it. */
 const representable = (synced: Obj): boolean => visible(synced) && synced.tool_calls === undefined && synced.tool_call_id === undefined &&
-  (synced.feedback === undefined || synced.feedback === null) && synced.voice === undefined && [...(synced.text as string)].length <= DESKTOP_TEXT_LIMIT
+  (synced.feedback === undefined || synced.feedback === null || desktopFeedback(synced.feedback) !== null) && synced.voice === undefined && [...(synced.text as string)].length <= DESKTOP_TEXT_LIMIT
 
 function isoOrNow(at: string): string {
   const time = Date.parse(at)
@@ -74,21 +86,28 @@ function isoOrNow(at: string): string {
 }
 
 function desktopMessage(conversation: string, synced: Obj): Message {
+  // An invalid envelope is dropped, never a reason to refuse the message (14 §2.1).
+  const envelope = proactiveEnvelopeSchema.safeParse(synced.proactive)
   return {
     id: synced.id, conversation_id: conversation, role: synced.role as 'user' | 'assistant',
     text: clip(synced.text as string, DESKTOP_TEXT_LIMIT), created_at: isoOrNow(synced.at as string),
     ...(synced.interrupted === true ? {delivery: 'interrupted' as const} : {}),
+    ...(desktopFeedback(synced.feedback) ? {feedback: desktopFeedback(synced.feedback)!} : {}),
+    ...(envelope.success ? {origin: 'proactive' as const, proactive: envelope.data} : {}),
   }
 }
 
 export class ConversationSyncModel implements LogModel {
   readonly #state: ModelState
+  #adopted = false
   constructor(readonly store: DesktopConversations, state?: Obj | null, readonly budget = opBudget()) {
-    this.#state = (state as ModelState | undefined) ?? {sessions: {}, deleted: []}
+    this.#state = (state as ModelState | undefined) ?? {sessions: {}, deleted: [], feedback_adopted: true}
   }
 
   get state(): Obj { return this.#state as unknown as Obj }
   valid(op: Obj): boolean { return validConversationOp(op) }
+  /** The feedback adoption flag flipped without an op: it must reach the engine file, or a restart would adopt again over a local clear. */
+  unsaved(): boolean { const value = this.#adopted; this.#adopted = false; return value }
   erases(op: Obj): boolean { return op.type === 'session.delete' || (op.type === 'message.mark' && op.set?.removed === true) }
 
   #session(id: string): SessionState {
@@ -98,6 +117,7 @@ export class ConversationSyncModel implements LogModel {
   // ---- send (14 §2.4) ----
 
   async changes(): Promise<Obj[]> {
+    await this.#adoptFeedback()
     const ops: Obj[] = [], live = new Set<string>()
     for (const item of this.store.state().items) {
       if (!SYNCED_KINDS.has(item.kind) || this.#state.deleted.includes(item.id)) continue
@@ -118,15 +138,17 @@ export class ConversationSyncModel implements LogModel {
         const known = session.m[message.id]
         if (!known) {
           ops.push(...this.#append(item.id, synced))
-          session.m[message.id] = [hash(message.text), synced.interrupted === true, null, false]
+          session.m[message.id] = [hash(message.text), synced.interrupted === true, message.feedback ?? null, false]
           continue
         }
         const set: Obj = {}
         if (hash(message.text) !== known[0]) set.text = message.text
         if ((synced.interrupted === true) !== known[1]) set.interrupted = synced.interrupted === true
+        // A synced value the desktop cannot hold is not a local change.
+        if ((message.feedback ?? null) !== desktopFeedback(known[2])) set.feedback = message.feedback ?? null
         if (Object.keys(set).length > 0) {
           ops.push(...this.#mark(item.id, message.id, set))
-          session.m[message.id] = [hash(message.text), synced.interrupted === true, known[2], known[3]]
+          session.m[message.id] = [hash(message.text), synced.interrupted === true, 'feedback' in set ? set.feedback as Feedback | null : known[2], known[3]]
           if (session.x[message.id]) Object.assign(session.x[message.id]!, set)
         }
       }
@@ -144,6 +166,32 @@ export class ConversationSyncModel implements LogModel {
       this.#state.deleted.push(id)
     }
     return ops
+  }
+
+  /**
+   * A like/dislike already synced but missing on the desktop message (state from before the desktop held feedback) is written
+   * onto the message, timed by its creation, instead of being read as a local clear. Runs once per model: a later local clear stays a clear.
+   */
+  async #adoptFeedback(): Promise<void> {
+    if (this.#state.feedback_adopted) return
+    const missing = (state: Readonly<ConversationsState>) => state.items.flatMap(item => {
+      const session = this.#state.sessions[item.id]
+      if (!SYNCED_KINDS.has(item.kind) || !session) return []
+      return item.messages.flatMap(message => {
+        const value = message.feedback === undefined ? desktopFeedback(session.m[message.id]?.[2]) : null
+        return value ? [{message, value}] : []
+      })
+    })
+    if (missing(this.store.state()).length > 0) {
+      await this.store.edit(state => {
+        for (const {message, value} of missing(state)) {
+          message.feedback = value
+          message.feedback_at = message.created_at
+        }
+      })
+    }
+    this.#state.feedback_adopted = true
+    this.#adopted = true
   }
 
   #forget(session: SessionState, id: string): void {
@@ -334,9 +382,17 @@ export class ConversationSyncModel implements LogModel {
           }
           known[1] = set.interrupted
         }
-        if ('feedback' in set) known[2] = (set.feedback as string | null) ?? null
+        if ('feedback' in set) {
+          // Same rule as `interrupted`: a local change not sent yet is sent next and wins.
+          if (message && (message.feedback ?? null) === desktopFeedback(known[2])) {
+            const next = desktopFeedback(set.feedback)
+            if (next) message.feedback = next
+            else delete message.feedback
+          }
+          known[2] = (set.feedback as string | null) ?? null
+        }
         if (session.x[mid]) Object.assign(session.x[mid]!, set)
-        else if ('feedback' in set && set.feedback !== null && message) session.x[mid] = {...syncedMessage(message), feedback: set.feedback}
+        else if ('feedback' in set && set.feedback !== null && desktopFeedback(set.feedback) === null && message) session.x[mid] = {...syncedMessage(message), feedback: set.feedback}
         return
       }
     }
@@ -393,6 +449,11 @@ export class ConversationSyncModel implements LogModel {
             // Local edits not sent yet are sent next and win.
             if (!known || hash(local.text) === known[0]) local.text = clip(synced.text as string, DESKTOP_TEXT_LIMIT)
             if (synced.interrupted === true && (!known || (local.delivery === 'interrupted') === known[1])) local.delivery = 'interrupted'
+            if (!known || (local.feedback ?? null) === desktopFeedback(known[2])) {
+              const next = desktopFeedback(synced.feedback)
+              if (next) local.feedback = next
+              else delete local.feedback
+            }
           } else if (visible(synced)) {
             item.messages.push(desktopMessage(id, synced))
           }
