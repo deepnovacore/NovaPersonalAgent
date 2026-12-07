@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prints the --dart-define flags that point a build at the deployment's Space
-# hub and push gateway (NOVA_HUB_URL, NOVA_PUSH_GATEWAY_URL), one per line.
+# hub, push gateway and avatar RTC service (NOVA_HUB_URL,
+# NOVA_PUSH_GATEWAY_URL, NOVA_RTC_URL), one per line.
 #
 # Public source names no endpoint. Values come from the environment (CI
 # secrets) or, for local releases, from an env file kept outside the
@@ -8,11 +9,13 @@
 # ~/.config/nova-release/endpoints.env, with lines such as
 #   NOVA_HUB_URL=https://example.org/space/hub
 #   NOVA_PUSH_GATEWAY_URL=https://example.org/space/push
+#   NOVA_RTC_URL=https://example.org
 # Environment variables win over the file.
 #
 # Usage: release_endpoints.sh [--require]
 #   --require  fail unless the hub is set (release builds); without a push
-#              gateway the build simply never registers for wakeups
+#              gateway the build simply never registers for wakeups; without
+#              an RTC origin avatar calls use the WebSocket lease path
 set -euo pipefail
 require=0
 case "${1:-}" in
@@ -28,8 +31,9 @@ from_file() {
 }
 hub="${NOVA_HUB_URL:-$(from_file NOVA_HUB_URL)}"
 push="${NOVA_PUSH_GATEWAY_URL:-$(from_file NOVA_PUSH_GATEWAY_URL)}"
+rtc="${NOVA_RTC_URL:-$(from_file NOVA_RTC_URL)}"
 
-for pair in "NOVA_HUB_URL=$hub" "NOVA_PUSH_GATEWAY_URL=$push"; do
+for pair in "NOVA_HUB_URL=$hub" "NOVA_PUSH_GATEWAY_URL=$push" "NOVA_RTC_URL=$rtc"; do
   name="${pair%%=*}" value="${pair#*=}"
   # One spelling of each address: clients compare it with what a Space stored (no trailing slash).
   while [[ "$value" == */ ]]; do value="${value%/}"; done

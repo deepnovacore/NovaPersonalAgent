@@ -66,8 +66,14 @@ import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
 import '../voice/avatar/avatar_availability.dart';
 import '../voice/avatar/avatar_call_page.dart';
+import '../voice/avatar/avatar_contract.dart' show AvatarLook;
 import '../voice/avatar/avatar_look_sheet.dart';
 import '../voice/avatar/avatar_service.dart';
+import '../voice/avatar/rtc/rtc_avatar_call.dart';
+import '../voice/avatar/rtc/rtc_call_api.dart';
+import '../voice/avatar/rtc/rtc_call_context.dart';
+import '../voice/avatar/rtc/rtc_config.dart';
+import '../voice/avatar/rtc/rtc_engine.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_run.dart';
@@ -415,6 +421,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       });
   AvatarHint? _avatarHint;
   AvatarCallSetup? _avatarCall;
+
+  /// Where avatar calls go over TRTC; null keeps the WebSocket lease path.
+  static final _rtcOrigin = rtcOriginFromEnvironment();
+  RtcAvatarCall? _rtcCall;
   bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -2079,6 +2089,112 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _maybeShowAvatarHint();
   }
 
+  void _releaseRtcCall() {
+    final rtc = _rtcCall;
+    if (rtc == null) return;
+    _rtcCall = null;
+    rtc.dispose();
+  }
+
+  /// An avatar call over TRTC: the server bot listens to the microphone and
+  /// answers with this phone's persona and memory; the phone keeps the turns.
+  /// Returns false when the call should go ahead another way instead.
+  Future<bool> _startRtcCall(
+    AvatarCharacter character,
+    PhoneVoiceSession call,
+    String conversation,
+    String personal,
+  ) async {
+    final origin = _rtcOrigin;
+    if (origin == null) return false;
+    final memory = call.spaceMode == SpaceMode.standalone
+        ? call.localMemory?.summary() ?? ''
+        : '';
+    final recent = <RtcContextTurn>[
+      for (final m in call.store.conversation(conversation)['messages'] as List)
+        if (m is Map &&
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            m['tool_calls'] == null &&
+            m['nova_welcome'] != true &&
+            m['content'] is String)
+          RtcContextTurn(m['role'] as String, m['content'] as String),
+    ];
+    final portrait = await _avatarService
+        .portrait(character)
+        .timeout(const Duration(seconds: 2), onTimeout: () => null);
+    if (!mounted || chatId != conversation) return true;
+    late final RtcAvatarCall rtc;
+    rtc = RtcAvatarCall(
+      api: RtcCallApi(
+        origin: origin,
+        token: () async => _experienceSession.token(
+          await _experienceSession.enrolledTester(),
+          'avatar',
+        ),
+        echo: rtcPilotEcho,
+      ),
+      engine: TrtcEngine.create,
+      look: AvatarLook(name: character.name(language), portrait: portrait),
+      requestMicrophone: requestMicrophone,
+      context: buildRtcCallContext(
+        locale: language == 'zh' ? 'zh-CN' : 'en',
+        character: character.id,
+        assistantName: _assistantName,
+        persona: personaContext(
+          PersonaStore.shared.persona,
+          language: language,
+          userName: UserNameStore.shared.name,
+        ),
+        memorySummary: memory,
+        profile: personal,
+        recentTurns: recent,
+      ),
+      onTurn: (turn) {
+        final id = 'rtc:${rtc.callId}:${turn.turn}';
+        unawaited(
+          call.store
+              .upsertVoiceMessage(
+                conversation,
+                itemId: '$id:${turn.role}',
+                role: turn.role,
+                text: turn.text,
+                turnId: id,
+              )
+              .catchError((Object _) {}),
+        );
+      },
+      onEnded: (failure) {
+        if (!mounted || !identical(_rtcCall, rtc)) return;
+        setState(_releaseRtcCall);
+        _dismissPhoneVoice();
+        if (failure != null && failure != 'call_paused_by_system') {
+          final copy = avatarFallbackCopy(failure, language);
+          NovaFloatingNotice.show(
+            context,
+            title: _t('数字人通话已结束', 'Avatar call ended'),
+            detail: copy.title,
+            tone: NovaNoticeTone.warning,
+          );
+        }
+      },
+    );
+    setState(() => _rtcCall = rtc);
+    try {
+      await rtc.start();
+      return true;
+    } catch (error) {
+      if (mounted && identical(_rtcCall, rtc)) setState(_releaseRtcCall);
+      if (error case RtcCallFailure(:final code)) {
+        if (code == 'cancelled') return true;
+        if (avatarAuthCodes.contains(code) && mounted) {
+          _avatarAvailability.clear();
+        }
+      }
+      if (error case StateError(message: 'microphone_denied')) rethrow;
+      return false;
+    }
+  }
+
   void _releaseAvatarCall() {
     final avatar = _avatarCall;
     if (avatar == null) return;
@@ -2895,7 +3011,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _openVoice() {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) {
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
       _expandPhoneVoice();
       return;
     }
@@ -3033,6 +3151,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         id == null ||
         call.active ||
         call.connecting ||
+        _rtcCall != null ||
         _phoneVoiceStarting) {
       return;
     }
@@ -3086,6 +3205,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         unawaited(_avatarAvailability.refresh());
       }
       setState(_releaseAvatarCall);
+      if (character != null &&
+          _rtcCall == null &&
+          await _startRtcCall(character, call, id, personal)) {
+        return;
+      }
+      if (!mounted || chatId != id) return;
       final prepared = await prepareAvatarCall(
         character: character,
         voice: () => createVoiceProvider(voice, language: language),
@@ -3576,6 +3701,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
     _releaseAvatarCall();
+    _releaseRtcCall();
     unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
@@ -4469,10 +4595,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: _avatarCall != null
+              child: _rtcCall != null || _avatarCall != null
                   ? AvatarCallPage(
-                      key: ObjectKey(_avatarCall),
-                      state: _avatarCall!.controller,
+                      key: ObjectKey(_rtcCall ?? _avatarCall),
+                      state: _rtcCall ?? _avatarCall!.controller,
                       language: language,
                       onBack: _minimizePhoneVoice,
                       onHangUp: _dismissPhoneVoice,

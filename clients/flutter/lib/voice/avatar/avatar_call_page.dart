@@ -172,12 +172,39 @@ class _Backdrop extends StatelessWidget {
                   ),
                 ),
               ),
-        _Figure(
-          portrait: look.portrait,
-          accent: accent,
-          frame: state.frame,
-          showFrames: showFrames,
-        ),
+        if (state case final AvatarVideoSurface surface)
+          // The native view exists from the start (its id arrives on
+          // creation); the portrait covers it until the bot's video plays.
+          ValueListenableBuilder<bool>(
+            valueListenable: surface.videoReady,
+            builder: (context, ready, figure) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Opacity(
+                  key: const ValueKey('avatar-native-video'),
+                  opacity: ready && showFrames ? 1 : 0,
+                  child: ColoredBox(
+                    color: _kScreen,
+                    child: surface.buildVideo(),
+                  ),
+                ),
+                if (!ready || !showFrames) figure!,
+              ],
+            ),
+            child: _Figure(
+              portrait: look.portrait,
+              accent: accent,
+              frame: state.frame,
+              showFrames: showFrames,
+            ),
+          )
+        else
+          _Figure(
+            portrait: look.portrait,
+            accent: accent,
+            frame: state.frame,
+            showFrames: showFrames,
+          ),
       ],
     );
   }
