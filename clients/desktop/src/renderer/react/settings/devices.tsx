@@ -7,7 +7,7 @@ import {message,shown,t} from '../../locale.mjs'
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
 
 type Space={action(input:Record<string,unknown>):Promise<any>}
-type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
+type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},extractionOff?:string[],seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
@@ -123,7 +123,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
      <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
      <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
       <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>
-      {[self,...others].map(device=><option key={device} value={device}>{nameOf(status,device)}</option>)}
+      {[self,...others].map(device=>{const off=work==='extraction'&&(status.extractionOff??[]).includes(device);return <option key={device} value={device} disabled={off}>{off?t('{0}（没装本地记忆模型）',nameOf(status,device)):nameOf(status,device)}</option>})}
      </select>
     </label>)}
     <ServerRow hub={status.hub??''} onOpen={()=>{setError(null);setPage('server')}}/>

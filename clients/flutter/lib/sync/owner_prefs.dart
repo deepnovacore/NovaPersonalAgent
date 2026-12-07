@@ -47,19 +47,35 @@ class OwnerPrefsStore extends ChangeNotifier {
     }
   }
 
-  Future<void> set(BackgroundWork work, String preference) async {
-    if (of(work) == preference) return;
+  /// Writes one after another: two quick choices never share a temporary
+  /// file, and the file always ends with the last one.
+  Future<void> _writing = Future.value();
+  var _serial = 0;
+
+  Future<void> set(BackgroundWork work, String preference) {
+    if (of(work) == preference) return _writing;
     _values = {..._values, work: preference};
-    final temporary = File('${_file.path}.writing');
-    await temporary.writeAsString(
-      jsonEncode({
-        'preference': of(BackgroundWork.all),
-        'extraction': of(BackgroundWork.extraction),
-      }),
-      flush: true,
-    );
-    await temporary.rename(_file.path);
     notifyListeners();
+    final text = jsonEncode({
+      'preference': of(BackgroundWork.all),
+      'extraction': of(BackgroundWork.extraction),
+    });
+    final serial = ++_serial;
+    // A failed write does not stop the later ones.
+    return _writing = _writing.catchError((_) {}).then((_) async {
+      final temporary = File('${_file.path}.$serial.writing');
+      await temporary.writeAsString(text, flush: true);
+      await temporary.rename(_file.path);
+    });
+  }
+
+  /// Leaving [directory]'s Space: its choices go with it, so a Space joined
+  /// next starts from automatic instead of sending them on.
+  static Future<void> forget(Directory directory) async {
+    final store = _open.remove(directory.path);
+    await store?._writing.catchError((_) {});
+    final file = File('${directory.path}/owner-preference.json');
+    if (file.existsSync()) await file.delete();
   }
 
   @visibleForTesting

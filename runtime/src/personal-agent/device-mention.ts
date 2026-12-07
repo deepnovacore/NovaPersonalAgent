@@ -11,16 +11,23 @@ const SEPARATOR=/^[\s,，:：、]/u
 export function parseDeviceMention(text:string,targets:readonly MentionTarget[]):DeviceMention|null{
  const trimmed=text.trimStart()
  if(!trimmed.startsWith('@')&&!trimmed.startsWith('＠'))return null
- const body=trimmed.slice(1),lower=body.toLowerCase()
+ const body=trimmed.slice(1)
  for(const target of [...targets].filter(t=>t.name.trim()).sort((a,b)=>b.name.length-a.name.length)){
-  const name=target.name.toLowerCase()
-  if(!lower.startsWith(name))continue
-  const rest=body.slice(name.length)
+  // Compared on the typed text's own slice: lower-casing can change a string's length (İ), so a lower-cased length never cuts the original.
+  if(body.slice(0,target.name.length).toLowerCase()!==target.name.toLowerCase())continue
+  const rest=body.slice(target.name.length)
   if(rest&&!SEPARATOR.test(rest))continue
   const goal=rest.replace(/^[\s,，:：、]+/u,'').trim()
   return goal?{target,goal}:null
  }
  return null
+}
+
+/** Two devices with one name ("iPhone"): each gets a short id after it, so "@" can name either. */
+export function distinctNames<T extends {device:string;name:string}>(targets:readonly T[]):T[]{
+ const count=new Map<string,number>()
+ for(const t of targets)count.set(t.name.toLowerCase(),(count.get(t.name.toLowerCase())??0)+1)
+ return targets.map(t=>(count.get(t.name.toLowerCase())??0)>1?{...t,name:`${t.name} (${t.device.slice(0,4).toUpperCase()})`}:t)
 }
 
 const CJK=/[㐀-鿿]/u

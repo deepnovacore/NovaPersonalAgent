@@ -63,6 +63,7 @@ class ConversationHome extends StatefulWidget {
     this.segment,
     this.deviceOf,
     this.deviceName,
+    this.deviceIcon,
     this.deviceFilter,
     this.deviceChanges,
   }) : assert(host != null || (conversations != null && changes != null));
@@ -99,6 +100,7 @@ class ConversationHome extends StatefulWidget {
   /// cross-device-1206 ②), null when it ran here; and that device's name.
   final String? Function(String conversation)? deviceOf;
   final String Function(String device)? deviceName;
+  final IconData Function(String device)? deviceIcon;
 
   /// Only the tasks of this device: an id, or `''` for this one; null for
   /// all.
@@ -417,7 +419,11 @@ class _ConversationHomeState extends State<ConversationHome> {
           ? Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis)
           : Row(
               children: [
-                Icon(LucideIcons.laptop, size: 13, color: Nova.secondary),
+                Icon(
+                  widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
+                  size: 13,
+                  color: Nova.secondary,
+                ),
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(

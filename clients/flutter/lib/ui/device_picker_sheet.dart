@@ -119,35 +119,39 @@ Future<String?> pickDeviceSheet(
     context,
     useSafeArea: true,
     backgroundColor: Nova.sheet,
-    builder: (sheet) => Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 8),
-      child: NovaSection(
-        header: title,
-        footer: footer,
-        surface: Nova.sheetCell,
-        children: [
-          for (final o in options)
-            NovaTile(
-              key: ValueKey('$prefix:${o.value}'),
-              surface: Nova.sheetCell,
-              title: o.title,
-              muted: o.disabled != null,
-              subtitle: o.subtitle == null
-                  ? null
-                  : DefaultTextStyle.merge(
-                      style: TextStyle(
-                        color: o.disabled != null ? Nova.tertiary : null,
+    // Many devices or large text scroll; the home indicator stays clear.
+    builder: (sheet) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(top: 16, bottom: 8),
+        child: NovaSection(
+          header: title,
+          footer: footer,
+          surface: Nova.sheetCell,
+          children: [
+            for (final o in options)
+              NovaTile(
+                key: ValueKey('$prefix:${o.value}'),
+                surface: Nova.sheetCell,
+                title: o.title,
+                muted: o.disabled != null,
+                subtitle: o.subtitle == null
+                    ? null
+                    : DefaultTextStyle.merge(
+                        style: TextStyle(
+                          color: o.disabled != null ? Nova.tertiary : null,
+                        ),
+                        child: o.subtitle!,
                       ),
-                      child: o.subtitle!,
-                    ),
-              trailing: o.value == current
-                  ? Icon(Icons.check, size: 18, color: Nova.accent)
-                  : null,
-              onTap: o.disabled != null
-                  ? null
-                  : () => Navigator.pop(sheet, o.value),
-            ),
-        ],
+                trailing: o.value == current
+                    ? Icon(Icons.check, size: 18, color: Nova.accent)
+                    : null,
+                onTap: o.disabled != null
+                    ? null
+                    : () => Navigator.pop(sheet, o.value),
+              ),
+          ],
+        ),
       ),
     ),
   );

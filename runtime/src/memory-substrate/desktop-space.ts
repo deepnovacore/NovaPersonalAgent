@@ -252,6 +252,8 @@ export class DesktopSpace {
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
       owner: {preference: sync.ownerPreferences.all, extractionPreference: sync.ownerPreferences.extraction, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
+      // Members that learn no memories: never chosen for memory extraction.
+      extractionOff: [...sync.extractionOff],
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
       ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
     }
@@ -362,9 +364,16 @@ export class DesktopSpace {
         return {value: await this.callDevice(value.to, value.method, value.params as JsonValue, value.timeoutMs)}
       case 'owner':
         if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
+        // A device without memory models cannot extract (S7): it is not offered, and not taken.
+        if (value.work === 'extraction' && this.extractionOff().has(value.preference)) return {error: 'cannot_extract'}
         writeOwnerPreferences(this.directory, {...readOwnerPreferences(this.directory), [value.work ?? 'all']: value.preference})
-        // A round elects the owners under the new preference now, not on the minute timer.
-        if (this.sync !== null) await this.round()
+        // A round elects the owners under the new preference now, not on the minute timer; one already running read the
+        // old choice, so another follows it.
+        if (this.sync !== null) {
+          const running = this.rounds > 0
+          await this.round()
+          if (running) await this.round()
+        }
         return this.status()
       case 'erase': {
         const sync = this.requireSync()

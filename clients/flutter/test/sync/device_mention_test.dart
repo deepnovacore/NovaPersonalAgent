@@ -34,7 +34,11 @@ void main() {
       'MacBook Pro',
     ]);
     expect(mentionCandidates('hi @mac', _targets), isEmpty);
-    expect(mentionCandidates('@MacBook ', _targets), isEmpty);
+    // "MacBook " may still go on to "MacBook Pro".
+    expect(mentionCandidates('@MacBook ', _targets).map((t) => t.name), [
+      'MacBook Pro',
+    ]);
+    expect(mentionCandidates('@MacBook Pro ', _targets), isEmpty);
   });
 
   test('the goal carries recent conversation and stays within limits', () {

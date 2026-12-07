@@ -53,6 +53,15 @@ test('① synced: members with this computer first, last-online times, backgroun
  assert.equal((v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement).value,'auto','memories keep their own choice')
 })
 
+test('a device without memory models is listed for memories but cannot be chosen',async()=>{
+ const v=mount(space({status:synced({extractionOff:['phone1']})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const phone=v.container.querySelector('#devices-owner-extraction option[value="phone1"]') as HTMLOptionElement
+ assert.equal(phone.disabled,true)
+ assert.match(phone.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="phone1"]') as HTMLOptionElement).disabled,false,'the rest of the work can still go there')
+})
+
 test('the background row stays away while this computer is the only member',async()=>{
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))

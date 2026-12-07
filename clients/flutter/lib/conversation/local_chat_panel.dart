@@ -1559,70 +1559,76 @@ class LocalChatPanelState extends State<LocalChatPanel>
       child: Container(
         decoration: novaFloating(context, radius: 18),
         padding: const EdgeInsets.symmetric(vertical: 6),
+        // Many devices or large text scroll inside, never past the composer.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .4,
+        ),
         child: Material(
           type: MaterialType.transparency,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        t(
-                          '交给这台设备去做，结果会回到这里',
-                          'Hand it to this device; the result comes back here',
-                        ),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t(
+                            '交给这台设备去做，结果会回到这里',
+                            'Hand it to this device; the result comes back here',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      tooltip: t('关闭', 'Close'),
-                      onPressed: () =>
-                          setState(() => _mentionDismissed = draft),
-                      icon: const Icon(LucideIcons.x),
-                    ),
-                  ],
-                ),
-              ),
-              for (final device in candidates)
-                ListTile(
-                  key: ValueKey('device-mention:${device.device}'),
-                  dense: true,
-                  leading: Icon(
-                    device.kind == 'phone'
-                        ? LucideIcons.smartphone
-                        : LucideIcons.laptop,
-                    size: 18,
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        tooltip: t('关闭', 'Close'),
+                        onPressed: () =>
+                            setState(() => _mentionDismissed = draft),
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
                   ),
-                  title: Text(device.name),
-                  subtitle: Text(
-                    widget.mentionDetail?.call(device) ??
-                        (device.kind == 'phone'
-                            ? t('手机', 'Phone')
-                            : t('电脑', 'Computer')),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                  onTap: () {
-                    final next = '@${device.name} ';
-                    input.value = TextEditingValue(
-                      text: next,
-                      selection: TextSelection.collapsed(offset: next.length),
-                    );
-                    _inputFocus.requestFocus();
-                  },
                 ),
-            ],
+                for (final device in candidates)
+                  ListTile(
+                    key: ValueKey('device-mention:${device.device}'),
+                    dense: true,
+                    leading: Icon(
+                      device.kind == 'phone'
+                          ? LucideIcons.smartphone
+                          : LucideIcons.laptop,
+                      size: 18,
+                    ),
+                    title: Text(device.name),
+                    subtitle: Text(
+                      widget.mentionDetail?.call(device) ??
+                          (device.kind == 'phone'
+                              ? t('手机', 'Phone')
+                              : t('电脑', 'Computer')),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () {
+                      final next = '@${device.name} ';
+                      input.value = TextEditingValue(
+                        text: next,
+                        selection: TextSelection.collapsed(offset: next.length),
+                      );
+                      _inputFocus.requestFocus();
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1683,7 +1689,13 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (hintShown) unawaited(host.store.markLocalHintSeen());
     // A receipt belongs to the message that set the name.
     if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
-    final given = widget.onUserName == null || draft.isEmpty
+    // "@设备 叫我小明" is a task for that device, not this phone's name.
+    final mentioned =
+        widget.onTaskText == null &&
+        files.isEmpty &&
+        widget.mentionTargets != null &&
+        parseDeviceMention(draft, widget.mentionTargets!()) != null;
+    final given = widget.onUserName == null || draft.isEmpty || mentioned
         ? null
         : userNameFrom(draft, askedName: _askedName(origin));
     if (given != null) {
@@ -3816,7 +3828,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
                       dictation!.busy ? _dictationBase : input.text,
                     ),
                   ),
-                if (widget.onTaskText == null && widget.mentionTargets != null)
+                // Not while talking or with files attached: "@" then only
+                // goes to Nova here, so offering devices would mislead.
+                if (widget.onTaskText == null &&
+                    widget.onVoiceText == null &&
+                    attachments.isEmpty &&
+                    widget.mentionTargets != null)
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: input,
                     builder: (context, value, _) => _mentionMenu(value.text),

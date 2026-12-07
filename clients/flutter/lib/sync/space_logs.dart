@@ -12,6 +12,7 @@ import 'background_owner.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
 import 'op_log.dart';
+import 'owner_prefs.dart';
 import 'push_notice.dart';
 import 'settings_sync.dart';
 import 'space_sync.dart';
@@ -38,6 +39,9 @@ class SpaceLogs {
     DeviceInfo? self,
     // 15 §P3: what this phone lets the other devices call.
     DeviceTools? tools,
+    // This device's copy of the owner choices (S7): what it decides with, so
+    // a change not sent yet is not undone by the Space's older value.
+    OwnerPrefsStore? owners,
   }) {
     OpLog open(
       String name,
@@ -119,10 +123,12 @@ class SpaceLogs {
     void adopt() {
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
-      sync.ownerPreferences = {
-        BackgroundWork.all: model.backgroundOwner,
-        BackgroundWork.extraction: model.extractionOwner,
-      };
+      sync.ownerPreferences =
+          owners?.all ??
+          {
+            BackgroundWork.all: model.backgroundOwner,
+            BackgroundWork.extraction: model.extractionOwner,
+          };
       sync.extractionOff = model.extractionOff;
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,

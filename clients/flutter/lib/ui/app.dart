@@ -96,7 +96,7 @@ import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
-import 'device_picker_sheet.dart' show devicePresence;
+import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
 import 'new_task_sheet.dart';
 import 'task_device_filter.dart';
 import '../agent_core/model_settings.dart';
@@ -1885,7 +1885,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         .where((d) => d.device == target.device)
         .firstOrNull;
     if (d == null) return '';
-    if (d.here) return _t('操控这台手机上的 App', 'Use the apps on this phone');
+    if (d.here) {
+      return Platform.isAndroid
+          ? _t('操控这台手机上的 App', 'Use the apps on this phone')
+          : _t('在这台手机上做', 'Done on this phone');
+    }
     final presence = devicePresence(d, language);
     return deviceOnline(d)
         ? presence
@@ -1898,13 +1902,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The other device the task of [conversation] went to, if any: the latest
   /// one this device handed over from it.
   String? _conversationDevice(String conversation) {
+    final self = _spaceLogs?.sync.device;
     String? device;
+    // Any device's hand-over counts (a computer's task given to another
+    // computer is not this phone's); the latest one wins.
     for (final card in _tasks.cards()) {
-      if (card.mine && card.conversation == conversation) {
-        device = card.executor;
+      if (card.conversation == conversation) {
+        device = card.executor == self ? null : card.executor;
       }
     }
     return device;
+  }
+
+  /// The filter as it applies now: a device removed since it was picked
+  /// means all again.
+  String? _taskFilter(List<SpaceDevice> devices) {
+    final v = _taskDevice;
+    if (!hasOtherDevices(devices)) return null;
+    if (v == null || v.isEmpty) return v;
+    return devices.any((d) => d.device == v && !d.here) ? v : null;
   }
 
   /// 「新建任务」: with another device in the Space, asks what and where
@@ -1946,7 +1962,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final id = await store.create();
     final title = goal.length > 40 ? goal.substring(0, 40) : goal;
     await store.setAutoTitle(id, title);
-    await store.append(id, {'role': 'user', 'content': goal});
+    await store.append(id, {
+      'role': 'user',
+      'content': acceptance.isEmpty
+          ? goal
+          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join('；')}',
+    });
     String? error;
     try {
       _tasks.create(
@@ -2005,6 +2026,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         OwnerPrefsStore.of(sync.directory),
       ]),
       self: SpaceLogs.thisDevice(),
+      owners: OwnerPrefsStore.of(sync.directory),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
     );
     // 15 §P3: the other devices' calls run through the chat registry, under
@@ -3844,7 +3866,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   _taskSegment == HomeSegment.all =>
             TaskDeviceFilter(
               devices: devices,
-              value: _taskDevice,
+              value: _taskFilter(devices),
               language: language,
               onChanged: (v) => setState(() => _taskDevice = v),
             ),
@@ -4262,11 +4284,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                       segment: _taskSegment,
                                       deviceOf: _conversationDevice,
                                       deviceName: (d) =>
-                                          _spaceLogs?.sync.deviceNames[d] ?? d,
-                                      deviceFilter:
-                                          hasOtherDevices(_spaceDevices())
-                                          ? _taskDevice
-                                          : null,
+                                          _spaceDevices()
+                                              .where((x) => x.device == d)
+                                              .firstOrNull
+                                              ?.name ??
+                                          _spaceLogs?.sync.deviceNames[d] ??
+                                          d,
+                                      deviceIcon: (d) => deviceIcon(
+                                        _spaceDevices()
+                                                .where((x) => x.device == d)
+                                                .firstOrNull
+                                                ?.kind ??
+                                            'desktop',
+                                      ),
+                                      deviceFilter: _taskFilter(
+                                        _spaceDevices(),
+                                      ),
                                       deviceChanges: _tasks,
                                       onOpen: (id) => setState(() {
                                         taskChatId = id;

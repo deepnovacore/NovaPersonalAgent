@@ -16,6 +16,7 @@ import 'device_identity.dart';
 import 'hub_client.dart';
 import 'live_channel.dart';
 import 'member_chain.dart';
+import 'owner_prefs.dart';
 import 'op_log.dart';
 import 'sync_crypto.dart';
 
@@ -271,6 +272,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     }
     await SpacePush.forget(localSpace, store);
     if (directory == null) return;
+    await OwnerPrefsStore.forget(directory);
     for (final name in [
       'sync-owner.json',
       'conversation-sync.json',

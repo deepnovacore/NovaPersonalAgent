@@ -17,15 +17,20 @@ bool _opensWithAt(String text) => text.startsWith('@') || text.startsWith('＠')
 DeviceMention? parseDeviceMention(String text, List<DelegateTarget> targets) {
   final trimmed = text.trimLeft();
   if (!_opensWithAt(trimmed)) return null;
-  final body = trimmed.substring(1), lower = body.toLowerCase();
+  final body = trimmed.substring(1);
   final sorted = [
     for (final t in targets)
       if (t.name.trim().isNotEmpty) t,
   ]..sort((a, b) => b.name.length.compareTo(a.name.length));
   for (final target in sorted) {
-    final name = target.name.toLowerCase();
-    if (!lower.startsWith(name)) continue;
-    final rest = body.substring(name.length);
+    // Compared on the typed text's own slice: lower-casing can change a
+    // string's length (İ), so a lower-cased length never cuts the original.
+    final length = target.name.length;
+    if (body.length < length ||
+        body.substring(0, length).toLowerCase() != target.name.toLowerCase()) {
+      continue;
+    }
+    final rest = body.substring(length);
     if (rest.isNotEmpty && !_separator.hasMatch(rest)) continue;
     final goal = rest.replaceFirst(_leading, '').trim();
     return goal.isEmpty ? null : (target: target, goal: goal);
@@ -42,8 +47,11 @@ List<DelegateTarget> mentionCandidates(
   final query = draft.substring(1).toLowerCase();
   // A whole name followed by a space has been chosen: the menu steps aside.
   final picked = query.trimRight();
+  // Unless a longer name goes on with that space ("MacBook" then
+  // "MacBook Pro").
   if (picked.length < query.length &&
-      targets.any((t) => t.name.toLowerCase() == picked)) {
+      targets.any((t) => t.name.toLowerCase() == picked) &&
+      !targets.any((t) => t.name.toLowerCase().startsWith(query))) {
     return const [];
   }
   return [

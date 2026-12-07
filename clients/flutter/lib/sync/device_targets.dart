@@ -21,6 +21,9 @@ typedef SpaceDevice = ({
 /// Seen by the hub within this long counts as online (the 我的 card's rule).
 const onlineWithin = Duration(minutes: 5);
 
+String _short(String device) =>
+    (device.length > 4 ? device.substring(0, 4) : device).toUpperCase();
+
 final _phoneModel = RegExp('iphone|ipad|android|phone', caseSensitive: false);
 
 /// The Space's members, this device first, the rest by name. A member whose
@@ -36,11 +39,7 @@ List<SpaceDevice> spaceDevices({
 }) {
   SpaceDevice of(String d) {
     final given = names[d] ?? '';
-    final name = given.isEmpty
-        ? d.length > 4
-              ? d.substring(0, 4).toUpperCase()
-              : d
-        : given;
+    final name = given.isEmpty ? _short(d) : given;
     return (
       device: d,
       name: name,
@@ -54,9 +53,27 @@ List<SpaceDevice> spaceDevices({
     );
   }
 
-  final others = [
+  final all = [
     for (final d in members)
       if (d != self) of(d),
+  ];
+  // Two devices with one name ("iPhone"): each gets a short id after it, so
+  // "@" and the pickers can tell them apart.
+  final count = <String, int>{};
+  for (final d in all) {
+    count.update(d.name.toLowerCase(), (n) => n + 1, ifAbsent: () => 1);
+  }
+  final others = [
+    for (final d in all)
+      count[d.name.toLowerCase()]! > 1
+          ? (
+              device: d.device,
+              name: '${d.name} (${_short(d.device)})',
+              kind: d.kind,
+              here: d.here,
+              seen: d.seen,
+            )
+          : d,
   ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   return [if (members.contains(self)) of(self), ...others];
 }
@@ -91,10 +108,15 @@ bool deviceOnline(SpaceDevice d, {DateTime? now}) =>
         (now ?? DateTime.now()).difference(d.seen!) <= onlineWithin);
 
 /// The other devices, as `space.delegate` and the task cards take them.
-List<DelegateTarget> delegateTargets(List<SpaceDevice> devices) => [
-  for (final d in devices)
-    if (!d.here) (device: d.device, name: d.name, kind: d.kind),
-];
+/// The automatic pick ([autoTarget]) comes first, so the model's default
+/// (the first computer) is the same device the new-task sheet names.
+List<DelegateTarget> delegateTargets(List<SpaceDevice> devices) {
+  final auto = autoTarget(devices);
+  return [
+    for (final d in [?auto, ...devices.where((d) => d != auto)])
+      if (!d.here) (device: d.device, name: d.name, kind: d.kind),
+  ];
+}
 
 /// Whether there is more than this device: the cross-device entries show only
 /// then.

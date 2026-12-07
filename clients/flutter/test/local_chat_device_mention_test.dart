@@ -36,7 +36,7 @@ void main() {
         journal: ToolJournal(MemoryPersistence()),
       ),
     );
-    final handed = <String>[];
+    final handed = <String>[], names = <String>[];
     final key = GlobalKey<LocalChatPanelState>();
     await tester.pumpWidget(
       MaterialApp(
@@ -47,6 +47,7 @@ void main() {
             conversationId: id,
             language: 'en',
             mentionTargets: () => _targets,
+            onUserName: (name) async => names.add(name),
             onMention: (conversation, text) async {
               if (!text.startsWith('@')) return false;
               handed.add(text);
@@ -77,6 +78,14 @@ void main() {
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(handed, ['@MacBook Pro 跑测试']);
+
+    // A task for that device, not this phone's name.
+    await tester.enterText(find.byType(TextField), '@MacBook Pro 叫我小明');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(handed.last, '@MacBook Pro 叫我小明');
+    expect(names, isEmpty);
     expect(
       store.conversation(id)['messages'],
       isEmpty,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mentionGoal,mentionReply,parseDeviceMention} from '../src/personal-agent/device-mention.js'
+import {distinctNames,mentionGoal,mentionReply,parseDeviceMention} from '../src/personal-agent/device-mention.js'
 
 const targets=[{device:'d-mac',name:'MacBook',kind:'desktop' as const},{device:'d-mac-pro',name:'MacBook Pro',kind:'desktop' as const},{device:'d-phone',name:'小米手机',kind:'phone' as const}]
 
@@ -27,4 +27,16 @@ test('the goal carries recent conversation for context and stays within the task
   assert.ok(long.length<=4000)
   assert.match(mentionReply('跑测试','MacBook'),/已交给 MacBook/u)
   assert.match(mentionReply('run tests','MacBook','device_not_found'),/Couldn't hand this to MacBook \(device_not_found\)/u)
+})
+
+test('a name whose lower case is longer (İ) neither throws nor cuts the goal', () => {
+  const istanbul=[{device:'d-ist',name:'İstanbul PC',kind:'desktop' as const}]
+  assert.deepEqual(parseDeviceMention('@İstanbul PC 跑测试',istanbul),{target:istanbul[0],goal:'跑测试'})
+  assert.deepEqual(parseDeviceMention('@i̇stanbul pc 跑测试',istanbul),null,'a differently cased spelling of another length is not that name')
+})
+
+test('two devices with one name each get a short id, so "@" can name either', () => {
+  const named=distinctNames([{device:'abcd1',name:'iPhone',kind:'phone' as const},{device:'wxyz2',name:'iPhone',kind:'phone' as const},{device:'m',name:'Mac',kind:'desktop' as const}])
+  assert.deepEqual(named.map(t=>t.name),['iPhone (ABCD)','iPhone (WXYZ)','Mac'])
+  assert.equal(parseDeviceMention('@iPhone (WXYZ) 订花',named)?.target.device,'wxyz2')
 })
