@@ -84,6 +84,27 @@ test('two desktop hosts share conversations, settings, names and the owner choic
   }
 })
 
+test('a round asked for while one runs runs once more after it, shared by every such call', async () => {
+  // The owner choice is saved during a round that already read the old one: it must not wait for the minute timer.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let runs = 0
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link: () => { runs++; return null }})
+    const first = logs.round(), second = logs.round(), third = logs.round()
+    assert.equal(second, third)
+    await first
+    await second
+    assert.equal(runs, 2)
+    await logs.round()
+    assert.equal(runs, 3, 'an idle call runs at once, nothing queued')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
 test('without a binding the logs stay idle', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   try {

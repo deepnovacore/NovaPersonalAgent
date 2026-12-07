@@ -1993,14 +1993,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       language: language,
     );
     if (request == null || !mounted) return;
-    final here = devices.firstWhere((d) => d.here);
+    // The Space may have changed while the sheet was open: pick from it now.
+    final now = _tasks.model == null ? const <SpaceDevice>[] : _spaceDevices();
+    final here = now.where((d) => d.here).firstOrNull;
     final target = request.target == 'auto'
-        ? autoTarget(devices)
-        : devices.where((d) => d.device == request.target).firstOrNull;
-    if (target == null || target.here || request.target == here.device) {
+        ? autoTarget(now)
+        : now.where((d) => d.device == request.target).firstOrNull;
+    if (target == null || target.here || request.target == here?.device) {
       final acceptance = request.acceptance.isEmpty
           ? ''
-          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join('；')}';
+          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join(_t('；', '; '))}';
       return _newChat(send: '${request.goal}$acceptance');
     }
     await _handToDevice(request.goal, request.acceptance, target);
@@ -2023,7 +2025,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       'role': 'user',
       'content': acceptance.isEmpty
           ? goal
-          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join('；')}',
+          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join(_t('；', '; '))}',
     });
     String? error;
     try {
@@ -3925,18 +3927,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return switch (_tab) {
       HomeTab.me => _homeBar(settings: true),
       HomeTab.tasks when host != null => _homeBar(
-        leading: switch (_spaceDevices()) {
-          final devices
-              when hasOtherDevices(devices) &&
-                  _taskSegment == HomeSegment.all =>
-            TaskDeviceFilter(
-              devices: devices,
-              value: _taskFilter(devices),
-              language: language,
-              onChanged: (v) => setState(() => _taskDevice = v),
-            ),
-          _ => null,
-        },
+        // Follows the Space: a device that joins, leaves or is renamed shows
+        // here without leaving the tab.
+        leading: ListenableBuilder(
+          listenable: _scheduleSpaceChanges,
+          builder: (context, _) => switch (_spaceDevices()) {
+            final devices
+                when hasOtherDevices(devices) &&
+                    _taskSegment == HomeSegment.all =>
+              TaskDeviceFilter(
+                devices: devices,
+                value: _taskFilter(devices),
+                language: language,
+                onChanged: (v) => setState(() => _taskDevice = v),
+              ),
+            _ => const SizedBox.shrink(),
+          },
+        ),
         trailing: WorksKey(
           language: language,
           onPressed: host.tools?.registry.workspace == null
@@ -4362,10 +4369,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 ?.kind ??
                                             'desktop',
                                       ),
-                                      deviceFilter: _taskFilter(
-                                        _spaceDevices(),
-                                      ),
-                                      deviceChanges: _tasks,
+                                      deviceFilter: () =>
+                                          _taskFilter(_spaceDevices()),
+                                      // Names and members change with the
+                                      // Space as well as with the cards.
+                                      deviceChanges: Listenable.merge([
+                                        _tasks,
+                                        _scheduleSpaceChanges,
+                                      ]),
                                       onOpen: (id) => setState(() {
                                         taskChatId = id;
                                         _taskOpen = true;
@@ -4397,6 +4408,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                     LocalChatPanel(
                                       key: localConversation,
                                       mentionTargets: _mentionTargets,
+                                      handOffTargets:
+                                          _delegateTool.mentionTargets,
                                       mentionDetail: _mentionDetail,
                                       onMention: (id, text) {
                                         final store = agentCore?.store;

@@ -1,4 +1,6 @@
 import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
+import {distinctNames} from '../personal-agent/device-mention.js'
+import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
@@ -299,6 +301,15 @@ type CleanupResult =
   | {readonly kind: 'abandoned'}
 
 /**
+ * Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). Two devices with
+ * one name get a short id each, so the tool's enum, "@" and the hand-over reply can tell them apart.
+ */
+export function delegateTargetsOf(settings: Pick<SettingsSyncModel, 'device' | 'deviceNames' | 'deviceTools'>, members: ReadonlySet<string> | null): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+  return distinctNames<{device: string, name: string, kind: 'desktop' | 'phone'}>(Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+    .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')})))
+}
+
+/**
  * One provider-neutral realtime object graph around one already-built core assembly.
  *
  * This owner is deliberately the only caller of `RealtimeService.start()`: the service in turn is
@@ -306,6 +317,7 @@ type CleanupResult =
  * stopped `RealtimeProviderSession` and a served `CausalRuntime` are terminal even though their
  * lower-level classes expose individually idempotent methods.
  */
+
 export class RealtimeAssembly {
   readonly memoryConsumerFingerprint: string | undefined
   readonly personalAgent: PersonalAgentHost
@@ -587,10 +599,8 @@ export class RealtimeAssembly {
 
   /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
   #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
-    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
-    if (!settings) return []
-    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
-      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+    const settings = this.#spaceLogs?.settings
+    return settings ? delegateTargetsOf(settings, this.#spaceLogs?.members ?? null) : []
   }
 
   /** A task card's button from this desktop (15 §P4, board A ①). */

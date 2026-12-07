@@ -103,8 +103,12 @@ class ConversationHome extends StatefulWidget {
   final IconData Function(String device)? deviceIcon;
 
   /// Only the tasks of this device: an id, or `''` for this one; null for
-  /// all.
-  final String? deviceFilter;
+  /// all. Asked again on each build, so a device removed since it was picked
+  /// stops filtering.
+  final String? Function()? deviceFilter;
+
+  /// Fires when the cards, or the devices' names and members, change: the
+  /// rows' device names and the filter are read again.
   final Listenable? deviceChanges;
 
   @override
@@ -201,7 +205,7 @@ class _ConversationHomeState extends State<ConversationHome> {
 
       final fallbackTitle = t('新任务', 'New task');
       final fallbackPreview = t('从一句话开始', 'Start with a message');
-      final filter = widget.deviceFilter;
+      final filter = widget.deviceFilter?.call();
       final visible = rows
           .where(
             (row) =>

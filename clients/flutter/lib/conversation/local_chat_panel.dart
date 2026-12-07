@@ -189,6 +189,7 @@ class LocalChatPanel extends StatefulWidget {
     this.headerCollapsed,
     this.onTaskText,
     this.mentionTargets,
+    this.handOffTargets,
     this.mentionDetail,
     this.onMention,
     this.onOpenTask,
@@ -293,6 +294,11 @@ class LocalChatPanel extends StatefulWidget {
 
   /// Space devices "@" can name (15 §P4); empty hides the dropdown.
   final List<DelegateTarget> Function()? mentionTargets;
+
+  /// The devices an "@" actually hands a message to: [mentionTargets] less
+  /// this device (「@本机 叫我小明」 still goes to Nova here, so the name is
+  /// still taken). Null means all of [mentionTargets].
+  final List<DelegateTarget> Function()? handOffTargets;
 
   /// What each "@" row says about its device (在线 / 2 小时前在线 · 上线后
   /// 开始); null says phone or computer.
@@ -1706,7 +1712,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
         widget.onTaskText == null &&
         files.isEmpty &&
         widget.mentionTargets != null &&
-        parseDeviceMention(draft, widget.mentionTargets!()) != null;
+        parseDeviceMention(
+              draft,
+              (widget.handOffTargets ?? widget.mentionTargets)!(),
+            ) !=
+            null;
     final given = widget.onUserName == null || draft.isEmpty || mentioned
         ? null
         : userNameFrom(draft, askedName: _askedName(origin));

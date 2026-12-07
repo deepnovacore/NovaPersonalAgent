@@ -17,6 +17,9 @@ const List<DelegateTarget> _targets = [
   (device: 'd-pad', name: 'iPad', kind: 'phone'),
 ];
 
+// The phone's own 「本机」 row: offered by "@", but not a hand-over.
+const DelegateTarget _self = (device: 'd-me', name: '本机', kind: 'phone');
+
 void main() {
   testWidgets('typing @ shows the devices; a tap fills the name; send hands it '
       'off', (tester) async {
@@ -46,7 +49,8 @@ void main() {
             host: host,
             conversationId: id,
             language: 'en',
-            mentionTargets: () => _targets,
+            mentionTargets: () => [_self, ..._targets],
+            handOffTargets: () => _targets,
             onUserName: (name) async => names.add(name),
             onMention: (conversation, text) async {
               if (!text.startsWith('@')) return false;
@@ -91,6 +95,13 @@ void main() {
       isEmpty,
       reason: 'the model is not asked',
     );
+
+    // 「@本机 …」 stays with Nova here, so the name is still taken.
+    await tester.enterText(find.byType(TextField), '@本机 叫我小明');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(names, ['小明']);
 
     await tester.enterText(find.byType(TextField), 'hello');
     await tester.pump(const Duration(milliseconds: 600));

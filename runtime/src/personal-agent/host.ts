@@ -353,12 +353,15 @@ export class PersonalAgentHost {
     spaceDelegate:((input:{goal:string;acceptance:string[];title?:string|undefined;device?:string|undefined;conversation:string})=>{task:string;device:string}|{error:string})|undefined;
     spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
     /** The user's "@设备名 …" message and the hand-over reply, stored as one completed exchange. */
-    #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},references?:Conversation['messages'][number]['references']):Promise<void>{return this.#serial(async()=>{
+    #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{
         const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===id);
         if(!item)throw Error('conversation_not_found');
         if(requestId&&item.messages.some(message=>message.request_id===requestId))return;
         const history=item.messages.filter(message=>!message.schedule_ref?.run_id).map(message=>({role:message.role,text:message.text}));
-        const out=this.spaceDelegate?.({goal:mentionGoal(mention.goal,history),acceptance:[],title:mention.goal.slice(0,40),device:mention.target.device,conversation:id})??{error:'space_unavailable'};
+        // What the message carried goes along, as the model here would have seen it: material, not instructions.
+        const material=[context.prepared?.text];
+        if(sourceTodo&&!references?.some(ref=>ref.kind==='todo'&&ref.id===sourceTodo.id)){const todo=this.life.snapshot().todos.find(todo=>todo.id===sourceTodo.id);if(todo)material.push(JSON.stringify({kind:'todo',title:todo.title,note:todo.note,status:todo.status,due:todo.due}))}
+        const out=this.spaceDelegate?.({goal:mentionGoal(mention.goal,history,material.filter(Boolean).join('\n')),acceptance:[],title:mention.goal.slice(0,40),device:mention.target.device,conversation:id})??{error:'space_unavailable'};
         const now=this.#now().toISOString(),userId=randomUUID();
         item.messages.push({id:userId,conversation_id:id,role:'user',generation_status:'completed',text,...(sourceTodo?{source_todo:sourceTodo}:{}),...(references?{references}:{}),created_at:now,...(requestId?{request_id:requestId}:{})});
         item.messages.push({id:randomUUID(),conversation_id:id,role:'assistant',reply_to:userId,text:mentionReply(mention.goal,'error' in out?mention.target.name:out.device,'error' in out?out.error:undefined),created_at:now});
@@ -1231,7 +1234,7 @@ export class PersonalAgentHost {
         // "@设备名 …" in a chat goes straight to that device as a delegated task (15 §P4); the model is not asked to pick it.
         // Not in Plan: a plan's draft is the plan's, never a hand-over.
         const mention=!context.resume&&(conversation.kind==='chat'||conversation.kind==='topic')&&conversation.mode!=='plan'&&this.spaceDelegate?parseDeviceMention(text,distinctNames(this.spaceDelegateTargets?.()??[])):null;
-        if(mention){await this.#handOffMention(id,text,mention,requestId,sourceTodo,context.references);return}
+        if(mention){await this.#handOffMention(id,text,mention,requestId,sourceTodo,context);return}
         // Resume is a control action, not a user message: the workbench adds its own host context.
         // The continuation reply is attached to the previous visible user message so Build steps
         // stay grouped and the transcript gains no literal "Resume" bubble.

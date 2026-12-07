@@ -16,6 +16,26 @@ import 'package:nova_mobile/ui/theme.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 void main() {
+  test('two other devices with one name are told apart by a short id', () {
+    String label(String d) => memberLabel(
+      self: 'me00',
+      device: d,
+      members: ['me00', 'abcd1', 'wxyz2', 'mac9'],
+      names: {
+        'me00': 'iPhone',
+        'abcd1': 'iPhone',
+        'wxyz2': 'iphone',
+        'mac9': 'Mac',
+      },
+      language: 'en',
+    );
+    expect(label('me00'), 'This device');
+    expect(label('abcd1'), 'iPhone (ABCD)');
+    expect(label('wxyz2'), 'iphone (WXYZ)');
+    expect(label('mac9'), 'Mac');
+    expect(label('gone7'), 'Device GONE', reason: 'not named yet');
+  });
+
   for (final language in ['zh', 'en']) {
     testWidgets('a local-only Space lists this device and offers to add one '
         '($language)', (tester) async {

@@ -246,6 +246,8 @@ export class DesktopSpace {
     const sync = this.sync
     // Why the ledger is not available (ledger_damaged, sync_setup_missing...): the devices page names it.
     if (sync === null) return {mode: 'local', available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}), joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
+    // Read again, not the last round's copy: the owner action checks the file, so the page must offer what it accepts.
+    sync.extractionOff = this.extractionOff()
     return {
       mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, syncError: sync.lastError, live: this.live?.connected === true,
       available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}),

@@ -37,7 +37,14 @@ export function lastOnline(at:string|undefined,now=Date.now()):string{
  return t('{0} 天前',Math.floor(hours/24))
 }
 
-const nameOf=(status:Status,device:string)=>status.names?.[device]?.name??t('设备 {0}',device.slice(0,4).toUpperCase())
+const shortId=(device:string)=>device.slice(0,4).toUpperCase()
+const givenName=(status:Status,device:string)=>status.names?.[device]?.name??t('设备 {0}',shortId(device))
+/** A member's name; two members with one name ("iPhone") each get a short id after it, as "@" and the phone show them. */
+const nameOf=(status:Status,device:string)=>{
+ const name=givenName(status,device),members=status.members??[]
+ const shared=members.includes(device)&&members.some(other=>other!==device&&givenName(status,other).toLowerCase()===name.toLowerCase())
+ return shared?`${name} (${shortId(device)})`:name
+}
 function DeviceIcon({status,device}:{status:Status,device:string}){
  const model=status.names?.[device]?.model??'',kind=device===status.device?'desktop':status.seen?.[device]?.kind
  const Icon=/ipad|tablet/i.test(model)?Tablet:kind==='phone'||/iphone|android|phone/i.test(model)?Smartphone:Monitor
@@ -123,7 +130,9 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
      <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
      <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
       <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>
-      {[self,...others].map(device=>{const off=work==='extraction'&&(status.extractionOff??[]).includes(device);return <option key={device} value={device} disabled={off}>{off?t('{0}（没装本地记忆模型）',nameOf(status,device)):nameOf(status,device)}</option>})}
+      {[self,...others].map(device=>{const off=work==='extraction'&&((status.extractionOff??[]).includes(device)||device===self&&status.memoryLearning===false);return <option key={device} value={device} disabled={off}>{off?t('{0}（没装本地记忆模型）',nameOf(status,device)):nameOf(status,device)}</option>})}
+      {/* A choice of a device removed since: shown as such, so picking 自动 or another device is a change. */}
+      {preference!=='auto'&&!members.includes(preference)&&<option value={preference} disabled>{t('{0}（已移除）',nameOf(status,preference))}</option>}
      </select>
     </label>)}
     <ServerRow hub={status.hub??''} onOpen={()=>{setError(null);setPage('server')}}/>

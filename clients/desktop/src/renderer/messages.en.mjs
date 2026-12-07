@@ -2728,4 +2728,5 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "整理对话里的记忆": "Sorts memories from your chats",
   "定时任务、日记和新闻": "Scheduled tasks, the diary and news",
   "{0}（没装本地记忆模型）": "{0} (no memory models)",
+  "{0}（已移除）": "{0} (removed)",
 })

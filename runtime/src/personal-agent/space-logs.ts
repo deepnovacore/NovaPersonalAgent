@@ -135,6 +135,8 @@ export class SpaceLogs {
     ready: () => this.options.credentials === undefined || !cachedShared(this.options.directory) ||
       (this.options.credentials.ready() && this.#members !== null && this.#logs?.work.caughtUp === true && this.#logs.credentials?.caughtUp === true)})
   #round: Promise<void> | null = null
+  /** The round queued behind the running one. */
+  #again: Promise<void> | null = null
   #timer: ReturnType<typeof setInterval> | null = null
   #debounce: ReturnType<typeof setTimeout> | null = null
   #unsubscribe: (() => void) | null = null
@@ -236,10 +238,21 @@ export class SpaceLogs {
     this.#debounce.unref()
   }
 
-  /** One round of the logs; concurrent calls share it. Never throws: the failure is in `lastError`. */
+  /**
+   * One round of the logs. A call while a round runs may carry something that round already passed (a new owner
+   * choice), so it gets one more round right after; calls in the meantime share that one. Never throws: the failure is
+   * in `lastError`.
+   */
   round(): Promise<void> {
-    this.#round ??= this.#run().finally(() => { this.#round = null })
-    return this.#round
+    if (this.#round === null) {
+      this.#round = this.#run().finally(() => { this.#round = null })
+      return this.#round
+    }
+    this.#again ??= this.#round.then(() => {
+      this.#again = null
+      return this.round()
+    })
+    return this.#again
   }
 
   async #run(): Promise<void> {

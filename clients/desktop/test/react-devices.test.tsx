@@ -62,6 +62,37 @@ test('a device without memory models is listed for memories but cannot be chosen
  assert.equal((v.container.querySelector('#devices-owner-all option[value="phone1"]') as HTMLOptionElement).disabled,false,'the rest of the work can still go there')
 })
 
+test('this computer without memory learning cannot be chosen for memories',async()=>{
+ const v=mount(space({status:synced({memoryLearning:false})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const mac=v.container.querySelector('#devices-owner-extraction option[value="mac1"]') as HTMLOptionElement
+ assert.equal(mac.disabled,true)
+ assert.match(mac.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="mac1"]') as HTMLOptionElement).disabled,false)
+})
+
+test('a choice of a removed device shows as removed, and picking 自动 changes it',async()=>{
+ const s=space({status:synced({owner:{preference:'gone1',extractionPreference:'auto',extraction:'mac1',all:null},names:{...synced().names,gone1:{name:'Old Mac',model:'Mac'}}}),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.value,'gone1')
+ assert.equal(owner.selectedOptions[0].textContent,'Old Mac（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+})
+
+test('two members with one name are told apart in the list, the choices and the remove dialog',async()=>{
+ const names={mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone',model:'iPhone'},pad1:{name:'iPhone',model:'iPhone'}}
+ const v=mount(space({status:synced({names})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ const rows=[...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent)
+ assert.deepEqual(rows,['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ assert.deepEqual([...(v.container.querySelector('#devices-owner-all') as HTMLSelectElement).options].map(o=>o.textContent).slice(1),['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ fireEvent.click(v.container.querySelector('[data-device="pad1"] .device-remove')!)
+ await waitFor(()=>ok(screen.getByText('移除 iPhone (PAD1)？')))
+})
+
 test('the background row stays away while this computer is the only member',async()=>{
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))
