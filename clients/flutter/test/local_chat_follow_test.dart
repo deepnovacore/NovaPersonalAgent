@@ -11,12 +11,15 @@ import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 
 void main() {
+  late ConversationStore store;
+  late String id;
   Future<(AgentCoreHost, LocalChatPanelState)> mount(
-    WidgetTester tester,
-  ) async {
-    final store = ConversationStore(MemoryPersistence());
+    WidgetTester tester, {
+    bool reduceMotion = false,
+  }) async {
+    store = ConversationStore(MemoryPersistence());
     await store.open();
-    final id = await store.create();
+    id = await store.create();
     for (var i = 0; i < 30; i++) {
       await store.append(id, {
         'role': i.isEven ? 'user' : 'assistant',
@@ -39,8 +42,22 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: LocalChatPanel(host: host, conversationId: id, language: 'en'),
+        home: MediaQuery.fromView(
+          view: tester.view,
+          child: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(disableAnimations: reduceMotion),
+              child: Scaffold(
+                body: LocalChatPanel(
+                  host: host,
+                  conversationId: id,
+                  language: 'en',
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -94,6 +111,47 @@ void main() {
     expect(panel.scroll.position.pixels, 0);
     await tester.enterText(find.byType(TextField).first, 'Hi');
     await tester.pumpAndSettle();
+    expect(gap(panel.scroll), lessThan(1));
+    await tester.pumpWidget(const SizedBox());
+    host.dispose();
+  });
+
+  testWidgets('with reduced motion, typing jumps to the latest message', (
+    tester,
+  ) async {
+    final (host, panel) = await mount(tester, reduceMotion: true);
+    panel.scroll.jumpTo(0);
+    await tester.pump();
+    await tester.showKeyboard(find.byType(TextField).first);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Hi');
+    // One frame, no animation.
+    await tester.pump();
+    expect(gap(panel.scroll), lessThan(1));
+    await tester.pumpWidget(const SizedBox());
+    host.dispose();
+  });
+
+  testWidgets('a message landing mid-scroll still ends on it', (tester) async {
+    final (host, panel) = await mount(tester);
+    panel.scroll.jumpTo(0);
+    await tester.pump();
+    await tester.showKeyboard(find.byType(TextField).first);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Hi');
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    // On its way down, well clear of the end.
+    expect(panel.scroll.position.pixels, greaterThan(0));
+    expect(gap(panel.scroll), greaterThan(100));
+    await store.append(id, {
+      'role': 'assistant',
+      'content': 'A late reply that lands while the list is on its way down.',
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('A late reply'), findsOneWidget);
     expect(gap(panel.scroll), lessThan(1));
     await tester.pumpWidget(const SizedBox());
     host.dispose();

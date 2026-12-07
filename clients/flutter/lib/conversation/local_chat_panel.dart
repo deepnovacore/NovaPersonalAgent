@@ -461,7 +461,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
     _syncRunning();
     unawaited(AutoRead.load());
     scroll.addListener(() {
-      atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
+      // On its way down, the list still counts as following the latest
+      // message: a token or the keyboard arriving mid-way keeps it going.
+      atBottom =
+          _following || !scroll.hasClients || scroll.position.extentAfter < 100;
       widget.headerCollapsed?.value =
           scroll.hasClients && scroll.position.pixels > 8;
     });
@@ -505,16 +508,37 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  bool _following = false;
+
   void _followInput() {
+    atBottom = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroll.hasClients) return;
-      unawaited(
-        scroll.animateTo(
-          scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-        ),
-      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+        return;
+      }
+      _following = true;
+      scroll
+          .animateTo(
+            scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          )
+          .whenComplete(() {
+            _following = false;
+            if (!mounted || !scroll.hasClients) return;
+            final position = scroll.position;
+            // A finger took over: the list is theirs.
+            if (position.isScrollingNotifier.value) {
+              atBottom = position.extentAfter < 100;
+              return;
+            }
+            // The list grew on the way (a reply, the keyboard): end on it.
+            if (position.extentAfter > 0) {
+              position.jumpTo(position.maxScrollExtent);
+            }
+          });
     });
   }
 

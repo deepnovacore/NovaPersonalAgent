@@ -12,6 +12,9 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/services/preferences.dart';
 import 'package:nova_mobile/ui/app.dart';
+import 'package:nova_mobile/personal/personal_store.dart';
+import 'package:nova_mobile/ui/workbench_page.dart';
+import 'package:flutter/rendering.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'support/fake_audio.dart';
@@ -49,6 +52,59 @@ void main() {
         ))
         .load();
   });
+  testWidgets('English direction cards fit their titles at 1.0x', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = PersonalStore(send: (_) => true);
+    addTearDown(store.dispose);
+    store.setConnected(true);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'todos': [],
+        'goals': [
+          {
+            'kind': 'goal',
+            'id': 'g',
+            'title': 'Run three times a week',
+            'status': 'active',
+            'version': 1,
+          },
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(
+          store: store,
+          page: 4,
+          onSettings: () {},
+          onDelegate: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    for (final title in [
+      'Health',
+      'Relationships',
+      'Money',
+      'Work and study',
+      'Hobbies',
+      'Write one myself',
+    ]) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      expect(paragraph.didExceedMaxLines, isFalse, reason: title);
+    }
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
+
   testWidgets(
     'library pages remain accessible from settings at phone size and large text',
     (tester) async {
