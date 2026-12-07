@@ -7,6 +7,7 @@ import 'package:nova_mobile/personal/life_reducer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -279,7 +280,7 @@ void main() {
 
   for (final fail in [false, true]) {
     testWidgets(
-      'sent message renders before persistence and restores failed draft ($fail)',
+      'sent message renders before persistence and keeps a failed one in the chat ($fail)',
       (tester) async {
         final persistence = DelayedPersistence();
         final store = ConversationStore(persistence);
@@ -329,10 +330,13 @@ void main() {
           ),
           hasLength(fail ? 0 : 1),
         );
+        // A message that never reached the conversation stays in the chat
+        // to resend; the composer stays free for the next one.
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          fail ? 'hello' : '',
+          '',
         );
+        expect(find.byType(FailedSend), fail ? findsOneWidget : findsNothing);
       },
     );
   }

@@ -2720,4 +2720,13 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "最近几步": "Latest steps",
   "{0} 24 小时内没有上线": "{0} didn’t come online within 24 hours",
   "重新交代": "Hand it over again",
+  "交给哪台设备": "Which device takes it",
+  "交给这台设备去做，结果会回到这里": "Hand it to this device; the result comes back here",
+  "手机": "Phone",
+  "电脑": "Computer",
+  "记忆整理": "Memories",
+  "整理对话里的记忆": "Sorts memories from your chats",
+  "定时任务、日记和新闻": "Scheduled tasks, the diary and news",
+  "{0}（没装本地记忆模型）": "{0} (no memory models)",
+  "{0}（已移除）": "{0} (removed)",
 })

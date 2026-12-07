@@ -9,6 +9,7 @@ import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import 'components.dart';
 import 'connector_row.dart';
+import 'nova_notice.dart';
 import 'theme.dart';
 
 /// A token alone becomes `Authorization: Bearer …`. A header name, a colon
@@ -272,18 +273,10 @@ class McpServerRows {
         // Storage refused: the server is still there, and the tap that asked
         // for it gone must not end in silence (or an unhandled error).
         if (!context.mounted || _disposed) return;
-        await showCupertinoDialog<void>(
-          context: context,
-          builder: (context) => CupertinoAlertDialog(
-            content: Text(t('没能移除，请重试。', 'Couldn’t remove it. Try again.')),
-            actions: [
-              CupertinoDialogAction(
-                isDefaultAction: true,
-                onPressed: () => Navigator.pop(context),
-                child: Text(t('好', 'OK')),
-              ),
-            ],
-          ),
+        NovaFloatingNotice.show(
+          context,
+          title: t('没能移除，请重试。', 'Couldn’t remove it. Try again.'),
+          tone: NovaNoticeTone.error,
         );
       }
     }

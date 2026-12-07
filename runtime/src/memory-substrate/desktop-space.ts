@@ -7,7 +7,8 @@ import {HubClient, HubFailure} from '../ledger-v2/hub-client.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
-import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
+import {readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
+import {SpaceLedger} from '../ledger-v2/space-ledger.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
@@ -36,7 +37,7 @@ const actionSchema = z.discriminatedUnion('action', [
   // Board official-hub-1205 A⑥: does an address answer like a hub, before the user keeps it.
   z.object({action: z.literal('probe'), hubUrl: z.url()}).strict(),
   // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
-  z.object({action: z.literal('owner'), preference: z.string().min(1).max(200)}).strict(),
+  z.object({action: z.literal('owner'), preference: z.string().min(1).max(200), work: z.enum(['extraction', 'all']).optional()}).strict(),
   // 15 §P3: one call on another online device (12 §7.1), for the main thread's conversation loop.
   z.object({action: z.literal('call'), to: z.string().min(1).max(256), method: z.string().min(1).max(64), params: z.json(), timeoutMs: z.number().int().min(1).max(600_000).optional()}).strict(),
 ])
@@ -85,7 +86,7 @@ export class DesktopSpace {
 
   open(db: LedgerDatabase): void {
     this.sync = SpaceSync.load(LOCAL_SPACE, this.context)
-    if (this.sync !== null) {this.sync.ownerPreference = this.ownerPreference();this.sync.extractionOff = this.extractionOff()}
+    if (this.sync !== null) {this.sync.ownerPreferences = readOwnerPreferences(this.directory);this.sync.extractionOff = this.extractionOff()}
     this.ledger.syncSetup = this.sync
     this.ledger.open()
     // A binding next to a local (version 2) ledger: the app stopped between binding and `startSync`. The creator adopts
@@ -209,7 +210,7 @@ export class DesktopSpace {
     const sync = this.sync
     if (sync === null) return {health: 'local', syncError: null}
     // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
-    sync.ownerPreference = this.ownerPreference()
+    sync.ownerPreferences = readOwnerPreferences(this.directory)
     sync.extractionOff = this.extractionOff()
     await sync.syncLedger(this.ledger)
     if (sync.removed) {
@@ -245,12 +246,16 @@ export class DesktopSpace {
     const sync = this.sync
     // Why the ledger is not available (ledger_damaged, sync_setup_missing...): the devices page names it.
     if (sync === null) return {mode: 'local', available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}), joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
+    // Read again, not the last round's copy: the owner action checks the file, so the page must offer what it accepts.
+    sync.extractionOff = this.extractionOff()
     return {
       mode: 'synced', hub: sync.hubUrl, space: sync.hubSpace, device: sync.device, health: sync.health, syncError: sync.lastError, live: this.live?.connected === true,
       available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}),
       lastSynced: sync.lastSynced?.toISOString() ?? null, epoch: sync.chain.epoch,
       members: [...sync.chain.members.keys()], unsent: this.ledger.syncLedger?.hasUnsent ?? false,
-      owner: {preference: sync.ownerPreference, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
+      owner: {preference: sync.ownerPreferences.all, extractionPreference: sync.ownerPreferences.extraction, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
+      // Members that learn no memories: never chosen for memory extraction.
+      extractionOff: [...sync.extractionOff],
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
       ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
     }
@@ -361,9 +366,16 @@ export class DesktopSpace {
         return {value: await this.callDevice(value.to, value.method, value.params as JsonValue, value.timeoutMs)}
       case 'owner':
         if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
-        writeFileAtomic(join(this.directory, 'owner-preference.json'), JSON.stringify({preference: value.preference}))
-        // A round elects the owners under the new preference now, not on the minute timer.
-        if (this.sync !== null) await this.round()
+        // A device without memory models cannot extract (S7): it is not offered, and not taken.
+        if (value.work === 'extraction' && this.extractionOff().has(value.preference)) return {error: 'cannot_extract'}
+        writeOwnerPreferences(this.directory, {...readOwnerPreferences(this.directory), [value.work ?? 'all']: value.preference})
+        // A round elects the owners under the new preference now, not on the minute timer; one already running read the
+        // old choice, so another follows it.
+        if (this.sync !== null) {
+          const running = this.rounds > 0
+          await this.round()
+          if (running) await this.round()
+        }
         return this.status()
       case 'erase': {
         const sync = this.requireSync()
@@ -396,14 +408,6 @@ export class DesktopSpace {
   }
 
   /** `join`: start from the hub and merge this device's own data once read (11 §10). */
-  private ownerPreference(): string {
-    try {
-      const v = JSON.parse(readFileSync(join(this.directory, 'owner-preference.json'), 'utf8')) as {preference?: unknown}
-      return typeof v.preference === 'string' ? v.preference : 'auto'
-    } catch {
-      return 'auto'
-    }
-  }
 
   /** Who learns no memories, from the settings log the desktop's SpaceLogs keeps here (personal-agent/space-logs.ts). */
   private extractionOff(): Set<string> {
@@ -415,7 +419,7 @@ export class DesktopSpace {
   }
 
   private bind(sync: SpaceSync, join: boolean): void {
-    sync.ownerPreference = this.ownerPreference()
+    sync.ownerPreferences = readOwnerPreferences(this.directory)
     sync.extractionOff = this.extractionOff()
     this.sync = sync
     this.ledger.startSync(sync, join)

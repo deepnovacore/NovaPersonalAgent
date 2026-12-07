@@ -30,6 +30,7 @@ abstract final class NovaFloatingNotice {
     Duration? duration,
     Key? actionButtonKey,
     VoidCallback? onClosed,
+    IconData? icon,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -43,6 +44,7 @@ abstract final class NovaFloatingNotice {
       duration: duration,
       actionButtonKey: actionButtonKey,
       onClosed: onClosed,
+      icon: icon,
     );
   }
 
@@ -58,6 +60,7 @@ abstract final class NovaFloatingNotice {
     Duration? duration,
     Key? actionButtonKey,
     VoidCallback? onClosed,
+    IconData? icon,
   }) {
     _removeNow();
     late final OverlayEntry entry;
@@ -87,6 +90,7 @@ abstract final class NovaFloatingNotice {
         title: title,
         detail: detail,
         tone: tone,
+        icon: icon,
         actionLabel: actionLabel,
         onAction: onAction,
         actionButtonKey: actionButtonKey ?? actionKey,
@@ -122,6 +126,7 @@ class _NoticeCard extends StatefulWidget {
     required this.title,
     required this.detail,
     required this.tone,
+    this.icon,
     required this.actionLabel,
     required this.onAction,
     required this.actionButtonKey,
@@ -132,6 +137,9 @@ class _NoticeCard extends StatefulWidget {
   final String title;
   final String? detail, actionLabel;
   final NovaNoticeTone tone;
+
+  /// Replaces the tone's glyph (a bin for a delete, say).
+  final IconData? icon;
   final VoidCallback? onAction;
   final void Function([VoidCallback? between])? onGone;
   final Key actionButtonKey;
@@ -170,6 +178,7 @@ class _NoticeCardState extends State<_NoticeCard>
       NovaFloatingNotice._finish = null;
     }
     _timer?.cancel();
+    _tick?.cancel();
     _anim.dispose();
     super.dispose();
   }
@@ -217,11 +226,53 @@ class _NoticeCardState extends State<_NoticeCard>
     ),
   };
 
+  /// An undo notice shows the time left as a hairline along its foot. It
+  /// steps once a second rather than running every frame, so the page is
+  /// idle between steps.
+  Widget _countdown(bool reduce, Widget child) {
+    if (widget.actionLabel == null || reduce) return child;
+    _tick ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return timer.cancel();
+      final total = widget.duration.inMilliseconds;
+      final gone = (timer.tick * 1000).clamp(0, total);
+      setState(() => _left = total == 0 ? 0 : 1 - gone / total);
+    });
+    return Stack(
+      children: [
+        child,
+        Positioned(
+          left: 20,
+          right: 20,
+          bottom: 2,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AnimatedFractionallySizedBox(
+              duration: const Duration(milliseconds: 400),
+              curve: NovaMotion.standard,
+              widthFactor: _left,
+              child: Container(
+                height: 1.5,
+                decoration: BoxDecoration(
+                  color: Nova.accent.withValues(alpha: .28),
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Timer? _tick;
+  double _left = 1;
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final reduce = _reduce = media.disableAnimations;
-    final (icon, fg, wash) = _look;
+    final (toneIcon, fg, wash) = _look;
+    final icon = widget.icon ?? toneIcon;
     final detail = widget.detail;
     // iOS 26: regular glass, the one material of floating chrome; the action
     // stays monochrome, leaving tinted glass to a screen's primary action.
@@ -240,75 +291,82 @@ class _NoticeCardState extends State<_NoticeCard>
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-        child: Row(
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: Nova.dark && widget.tone == NovaNoticeTone.info
-                    ? Nova.inset
-                    : wash,
-                shape: BoxShape.circle,
+      child: _countdown(
+        reduce,
+        Padding(
+          padding: widget.actionLabel == null
+              ? const EdgeInsets.fromLTRB(12, 10, 14, 10)
+              : const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Nova.dark && widget.tone == NovaNoticeTone.info
+                      ? Nova.inset
+                      : wash,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 16, color: fg),
               ),
-              child: Icon(icon, size: 16, color: fg),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.title,
-                    maxLines: detail == null || detail.isEmpty ? 2 : 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Nova.text,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.3,
-                    ),
-                  ),
-                  if (detail != null && detail.isNotEmpty)
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      detail,
-                      maxLines: 1,
+                      widget.title,
+                      maxLines: detail == null || detail.isEmpty ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Nova.tertiary,
-                        fontSize: 12,
+                        color: Nova.text,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
                         height: 1.3,
                       ),
                     ),
-                ],
+                    if (detail != null && detail.isNotEmpty)
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.tertiary,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (widget.actionLabel != null) ...[
-              const SizedBox(width: 8),
-              GestureDetector(
-                key: widget.actionButtonKey,
-                behavior: HitTestBehavior.opaque,
-                onTap: _act,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    widget.actionLabel!,
-                    style: TextStyle(
-                      color: glass ? Nova.text : Nova.accent,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
+              if (widget.actionLabel != null) ...[
+                const SizedBox(width: 8),
+                GestureDetector(
+                  key: widget.actionButtonKey,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _act,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: 44,
+                      minWidth: 44,
+                    ),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      widget.actionLabel!,
+                      style: TextStyle(
+                        color: glass ? Nova.text : Nova.accent,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

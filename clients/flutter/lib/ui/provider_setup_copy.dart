@@ -358,12 +358,6 @@ class ProviderSetupCopy {
     '正在用它作对话模型，先换成别的服务商再删除。',
     'It is the chat provider in use. Switch to another provider before deleting it.',
   );
-  String deleteTitle(String name) => t('删除「$name」？', 'Delete “$name”?');
-  String get deleteBody => t(
-    '这家的 API Key 会从这个空间删掉；这个空间里用它的对话、语音等功能都会失效。',
-    'This provider’s API key is removed from this Space; conversations, voice and other features using it here stop working.',
-  );
-  String get deleteConfirm => t('删除', 'Delete');
   String get actionFailed =>
       t('操作没有完成，请重试。', 'That did not complete. Try again.');
 

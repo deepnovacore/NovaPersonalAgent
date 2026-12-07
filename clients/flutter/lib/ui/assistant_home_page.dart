@@ -13,7 +13,7 @@ import 'glass.dart';
 import 'motion.dart';
 import 'nova_notice.dart';
 import 'profile/about_user_brief.dart';
-import 'profile/pending_forget.dart';
+import 'pending_delete.dart';
 import 'profile/profile_view.dart';
 import 'theme.dart';
 
@@ -45,7 +45,7 @@ Future<void> openAssistantHome(
 }) async {
   // Written before this returns: the page is disposed only after its exit
   // animation, well after the caller has gone on. The page disposes it.
-  final pending = PendingForget();
+  final pending = PendingDelete();
   try {
     await Navigator.of(context).push(
       novaRoute<void>(
@@ -127,14 +127,14 @@ class AssistantHomePage extends StatefulWidget {
   final AssistantHomeSegment initial;
 
   /// As [MemoryPage.pending]: the page disposes it.
-  final PendingForget? pending;
+  final PendingDelete? pending;
 
   @override
   State<AssistantHomePage> createState() => _AssistantHomePageState();
 }
 
 class _AssistantHomePageState extends State<AssistantHomePage> {
-  late final _pending = widget.pending ?? PendingForget();
+  late final _pending = widget.pending ?? PendingDelete();
   late var _segment = widget.initial;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;

@@ -390,6 +390,7 @@ class AgentCoreHost extends ChangeNotifier {
   Future<bool> clearConversation(
     String conversationId, {
     Future<void> Function()? clearDerivedContext,
+    Set<String>? only,
   }) async {
     if (busy || _disposed || deviceHeldByOther?.call() == true) return false;
     // Reserve the lane before the first await, just as send does. This also
@@ -398,7 +399,7 @@ class AgentCoreHost extends ChangeNotifier {
     _changed();
     try {
       await clearDerivedContext?.call();
-      await store.clearConversation(conversationId);
+      await store.clearConversation(conversationId, only: only);
       draft = reasoning = pendingUserText = '';
       error = null;
       errorDetail = null;
