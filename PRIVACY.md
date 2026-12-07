@@ -1,6 +1,6 @@
 # Privacy Policy · 隐私政策
 
-NearSide（Nova Personal Agent 的手机和电脑客户端）· 生效日期 / Effective: 2026-12-06
+NearSide（Nova Personal Agent 的手机和电脑客户端）· 生效日期 / Effective: 2026-12-07
 
 [中文](#中文) · [English](#english)
 
@@ -43,6 +43,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 |---|---|---|
 | 云端对话模型（自填 API Key、ChatGPT、OpenRouter 等） | 你选择的模型服务商 | 当前对话以及完成任务所需的上下文（可能包含记忆、文件内容或你发送的图片） |
 | 体验码 | 我们的网关 `api.deepnovacore.com`，再转发给模型服务商 | 体验期间的对话内容 |
+| 体验码的语音（你没有配置可用的语音服务时） | 我们的网关 `api.deepnovacore.com`，再转发给阿里云百炼（Model Studio） | 通话和听写的录音、朗读的文字，以及通话指令和最近的对话（可能包含画像摘要和工具结果）。网关只记录时长和字数，不记录录音或文字 |
 | 天气 | Apple WeatherKit | 大致位置 |
 | 内置浏览器 | 你访问的网站 | 和普通浏览器一样的网页请求 |
 | 连接器、远程 MCP、网页搜索 | 你配置的对应服务 | 完成任务所需的查询内容 |
@@ -106,6 +107,7 @@ Only when you use one of these features:
 |---|---|---|
 | Cloud chat models (your API key, ChatGPT, OpenRouter, …) | The provider you chose | The conversation and the context the task needs (which may include memories, file contents or images you send) |
 | Experience code | Our gateway `api.deepnovacore.com`, which forwards to a model provider | Conversations during the trial |
+| Voice with an experience code (when you have no working voice service of your own) | Our gateway `api.deepnovacore.com`, which forwards to Alibaba Cloud Model Studio | Call and dictation audio, text read aloud, and call instructions with recent conversation (which can include your profile summary and tool results). The gateway records durations and character counts only, not audio or text |
 | Weather | Apple WeatherKit | Approximate location |
 | In-app browser | The sites you visit | Ordinary web requests, as in any browser |
 | Connectors, remote MCP, web search | The services you configured | The queries the task needs |

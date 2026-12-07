@@ -8,6 +8,7 @@ import '../space/space_root.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
 import '../experience/experience_session.dart';
+import '../experience/experience_voice.dart';
 import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
@@ -407,11 +408,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     fetch: _avatarService.characters,
   )..addListener(_avatarChanged);
   // A code redeemed anywhere (settings, the sample chooser, the chat) may
-  // open calls, and changes what Me says about the trial.
+  // open calls and dictation, and changes what Me says about the trial.
   late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
       .listen((_) {
         unawaited(_avatarAvailability.refresh());
         _readExperienceEnrolled();
+        // Composers re-check whether they can dictate.
+        VoiceSettings.saved.value++;
       });
   AvatarHint? _avatarHint;
   AvatarCallSetup? _avatarCall;
@@ -447,7 +450,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
-  final voiceSettings = VoiceSettings();
+  late final voiceSettings = VoiceSettings(
+    experience: _canUseExperience
+        ? (slot) => experienceVoice(_experienceSession, slot)
+        : null,
+  );
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
 
@@ -459,6 +466,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The running call hears and speaks on the phone (the mint dot).
   bool _callOnDevice = false;
+
+  /// The running call goes through the experience gateway.
+  bool _callExperience = false;
 
   Future<CallClips?> _callClips() => callClipsFor(
     presetId: PersonaStore.shared.persona.preset,
@@ -969,14 +979,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         records: records,
         language: () => language,
         present: _presentCall,
-        voiceReady: () async => await voiceSettings.read() != null,
+        // Never the experience voice here: the other party's audio would go
+        // through our gateway.
+        voiceReady: () async =>
+            await voiceSettings.read(allowExperience: false) != null,
         openVoiceSettings: () async {
           if (mounted) {
             await showVoiceSettings(context, voiceSettings, language: language);
           }
         },
         createProvider: () async {
-          final config = await voiceSettings.read();
+          final config = await voiceSettings.read(allowExperience: false);
           return config == null
               ? null
               : createVoiceProvider(config, language: language);
@@ -3064,6 +3077,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           config.asrProvider == SpeechProvider.local &&
           config.ttsProvider == SpeechProvider.local;
       if (onDevice != _callOnDevice) setState(() => _callOnDevice = onDevice);
+      final experience = isExperienceCall(config);
+      if (experience != _callExperience) {
+        setState(() => _callExperience = experience);
+      }
       String personal = '';
       try {
         // User profile only; tool access retrieves other personal data on demand.
@@ -4032,6 +4049,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
     onDevice: _callOnDevice,
+    experience: _callExperience,
     session: phoneVoice!,
     language: language,
     compact: true,
@@ -4484,6 +4502,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       petAvatar: petAvatarStore,
                       callClips: _callClips,
                       onDevice: _callOnDevice,
+                      experience: _callExperience,
                       session: phoneVoice!,
                       startupError: _phoneVoiceStartError,
                       language: language,

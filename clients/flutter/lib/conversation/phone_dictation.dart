@@ -260,8 +260,12 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         onText(text);
       }
-    } catch (_) {
-      if (_owns(run)) notice = 'dictation_unavailable';
+    } catch (error) {
+      if (_owns(run)) {
+        notice = error is CascadeFailure && _experienceRefusal(error.code)
+            ? error.code
+            : 'dictation_unavailable';
+      }
     } finally {
       run.cancel.cancel();
       run.pcm.clear();
@@ -274,12 +278,19 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  static bool _experienceRefusal(String code) =>
+      code == 'experience_quota_exhausted' || code == 'experience_busy';
+
   Future<String> _transcribe(_DictationRun run, Uint8List pcm) async {
     final done = Completer<String>();
     var text = '', count = 0;
-    void fail() {
+    void fail([Object? error]) {
       if (!done.isCompleted) {
-        done.completeError(const CascadeFailure('dictation_unavailable'));
+        done.completeError(
+          error is CascadeFailure && _experienceRefusal(error.code)
+              ? error
+              : const CascadeFailure('dictation_unavailable'),
+        );
       }
     }
 
@@ -307,7 +318,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
                 done.complete(text);
               }
             },
-            onError: (Object _) => fail(),
+            onError: (Object error) => fail(error),
             onDone: fail,
           );
       return await done.future;

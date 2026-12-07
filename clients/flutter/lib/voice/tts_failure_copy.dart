@@ -4,6 +4,15 @@ String? ttsFailureText(
   String? code,
   String Function(String zh, String en) t,
 ) => switch (code) {
+  // The experience gateway's own refusals.
+  'experience_quota_exhausted' => t(
+    '今天的体验朗读字数用完了，明天恢复；也可以在语音设置里填自己的服务。',
+    'Today’s trial read-aloud allowance is used up. It comes back tomorrow, or add your own service in voice settings.',
+  ),
+  'experience_busy' => t(
+    '体验朗读现在有点忙，过一会儿再试。',
+    'Trial read-aloud is busy right now. Try again in a moment.',
+  ),
   'tts_auth_failed' => t(
     '密钥无效或已被撤销，请重新配置密钥。',
     'The key is invalid or revoked. Configure the key again.',

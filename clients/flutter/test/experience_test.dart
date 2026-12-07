@@ -463,6 +463,44 @@ void main() {
     },
   );
 
+  test('voice grants renew early enough for what they are used for', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'novacore.experience.installation.v1': 's' * 43,
+      'novacore.experience.tester.v1': 'tester_sample',
+    });
+    var life = 0;
+    final calls = <String>[];
+    final session = ExperienceSession(
+      request: (uri, body, bearer) async {
+        calls.add(body!['scope'] as String);
+        return Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'tester_id': 'tester_sample',
+              'token': 'a' * 43,
+              'expires_at': DateTime.now().millisecondsSinceEpoch + life,
+            }),
+          ),
+        );
+      },
+    );
+    addTearDown(session.dispose);
+    // (scope, margin in seconds): just inside renews, just outside is kept.
+    for (final (scope, margin) in [
+      ('asr', 150),
+      ('tts', 90),
+      ('realtime', 15),
+    ]) {
+      for (final (extra, requests) in [(-5, 2), (5, 1)]) {
+        life = (margin + extra) * 1000;
+        calls.clear();
+        await session.resumeInvite(scope: scope);
+        await session.token('tester_sample', scope);
+        expect(calls, hasLength(requests), reason: '$scope $extra');
+      }
+    }
+  });
+
   test(
     'profile response accepts large quality output and keeps a finite cap',
     () async {

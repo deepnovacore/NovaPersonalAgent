@@ -629,6 +629,13 @@ class LocalVoiceAdoption {
   final VoiceConfiguration? adopted;
 }
 
+/// What a voice configuration is wanted for.
+enum VoiceSlot { call, dictation, speech }
+
+/// A stand-in voice service for [VoiceSlot], or null when there is none. Its
+/// key is short-lived and only ever returned to the caller, never stored.
+typedef ExperienceVoice = Future<VoiceConfiguration?> Function(VoiceSlot slot);
+
 /// Independent of text settings and never projected to a other Spaces.
 class VoiceSettings {
   /// [localInstalled] tells whether an offline model is on the phone (tests
@@ -636,10 +643,15 @@ class VoiceSettings {
   VoiceSettings({
     this.storage = const FlutterSecureStorage(),
     Future<bool> Function(String id)? localInstalled,
+    this.experience,
   }) : modelSettings = ModelSettings(storage: storage),
        _localInstalled =
            localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
   final FlutterSecureStorage storage;
+
+  /// Consulted when nothing the user set up (or, for dictation and speech,
+  /// installed) can serve.
+  final ExperienceVoice? experience;
   final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
@@ -666,24 +678,41 @@ class VoiceSettings {
     return result;
   }
 
-  Future<VoiceConfiguration?> read() async {
+  /// The call's settings: the user's own when they work, else [experience].
+  /// [allowExperience] is off where other people's audio would be heard.
+  Future<VoiceConfiguration?> read({bool allowExperience = true}) async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      var config = draft == null ? null : await _resolve(draft);
-      config?.validate();
-      if (config != null && config.localFastLlm) {
-        // With none installed the saved id stands, and the reply says so.
-        final model = await callLlm();
-        if (model != null) {
-          config = config.copyWith(
-            fastLlm: VoiceServiceConfiguration(model: model),
-          );
-        }
-      }
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('voice_settings_unavailable');
     }
+    if (draft != null) {
+      try {
+        var config = await _resolve(draft);
+        config.validate();
+        if (config.localFastLlm) {
+          // With none installed the saved id stands, and the reply says so.
+          final model = await callLlm();
+          if (model != null) {
+            config = config.copyWith(
+              fastLlm: VoiceServiceConfiguration(model: model),
+            );
+          }
+        }
+        return config;
+      } catch (_) {
+        // Unusable as saved.
+      }
+    }
+    if (allowExperience) {
+      final config = await experience?.call(VoiceSlot.call);
+      if (config != null) {
+        return config.copyWith(recordingCompatible: draft?.recordingCompatible);
+      }
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('voice_settings_unavailable');
   }
 
   /// The on-device model conversations run on now; null for a cloud one,
@@ -748,6 +777,8 @@ class VoiceSettings {
         asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
       );
     }
+    final borrowed = await experience?.call(VoiceSlot.dictation);
+    if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('dictation_settings_required');
   }
@@ -792,6 +823,8 @@ class VoiceSettings {
         ),
       );
     }
+    final borrowed = await experience?.call(VoiceSlot.speech);
+    if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('speech_settings_required');
   }
