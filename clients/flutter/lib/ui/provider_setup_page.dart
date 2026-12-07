@@ -537,6 +537,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   for (final p in _saved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
+                      leadingSize: 30,
                       leading: ProviderLogo(
                         p.presetId ?? ModelPreset.forEndpoint(p.endpoint)?.id,
                         name: p.labelFor(widget.language),

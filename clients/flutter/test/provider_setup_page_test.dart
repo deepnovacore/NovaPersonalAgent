@@ -12,6 +12,7 @@ import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_probe.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/ui/provider_setup_copy.dart';
+import 'package:nova_mobile/ui/provider_logo.dart';
 import 'package:nova_mobile/ui/provider_setup_page.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -324,6 +325,17 @@ void main() {
         .map((i) => (i.image as AssetImage).assetName);
     expect(assets('provider.saved.a'), ['assets/providers/openrouter.png']);
     expect(assets('provider.saved.b'), isEmpty);
+    expect(
+      tester
+          .getSize(
+            find.descendant(
+              of: _key('provider.saved.a'),
+              matching: find.byType(ProviderLogo),
+            ),
+          )
+          .width,
+      30,
+    );
     expect(
       find.descendant(of: _key('provider.saved.b'), matching: find.text('E')),
       findsOneWidget,

@@ -43,4 +43,33 @@ void main() {
     expect(find.byType(Image), findsNothing);
     expect(find.text('A'), findsOneWidget);
   });
+
+  testWidgets('a bundled logo keeps its hairline on top of the artwork', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(child: ProviderLogo('openai')),
+      ),
+    );
+    final box = tester.widget<DecoratedBox>(
+      find
+          .ancestor(of: find.byType(Image), matching: find.byType(DecoratedBox))
+          .last,
+    );
+    expect(box.position, DecorationPosition.foreground);
+    final shape = (box.decoration as ShapeDecoration).shape;
+    expect((shape as OutlinedBorder).side.style, BorderStyle.solid);
+  });
+
+  testWidgets('the fallback letter keeps a whole grapheme', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(child: ProviderLogo(null, name: '👩‍💻 lab')),
+      ),
+    );
+    expect(find.text('👩‍💻'), findsOneWidget);
+  });
 }

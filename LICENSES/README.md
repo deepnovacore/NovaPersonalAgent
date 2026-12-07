@@ -7,3 +7,5 @@ Earlier Nova material was made available under Apache-2.0. Its original copyrigh
 OpenMinis/iSH components reused by the mobile runtime must retain their upstream notices, fixed source revisions and applicable license texts in the third-party manifest. No publication is performed by this licensing change.
 
 Parts of the Android phone-control stack and provider setup are derived from Mika (Apache-2.0); see `third-party/Mika-NOTICE.md`.
+
+The model and speech provider marks in `clients/flutter/assets/providers/` are derived from Lobe Icons (MIT); see `third-party/lobe-icons-NOTICE.md`.

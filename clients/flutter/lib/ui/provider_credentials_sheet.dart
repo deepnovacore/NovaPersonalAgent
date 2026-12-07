@@ -226,6 +226,7 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
                   NovaTile(
                     surface: Nova.sheetCell,
                     key: ValueKey('speech.key.${entry.id}'),
+                    leadingSize: 30,
                     leading: ProviderLogo(
                       _serviceLogoId(entry.endpoint),
                       name: _serviceName(
