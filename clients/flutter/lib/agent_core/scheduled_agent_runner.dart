@@ -7,7 +7,8 @@ import '../personal/life_host.dart';
 import 'agent_core_host.dart';
 import 'agent_workspace.dart';
 import 'workspace_shell.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'background_execution.dart';
 import 'model_settings.dart';
 import 'tool_registry.dart';
@@ -138,6 +139,12 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ScheduleWake? _nativeWake;
   final bool headless;
   bool? _configured;
+  var _osWakes = 0;
+
+  /// Left the screen; `inactive` (Control Center, a system prompt) has not.
+  var _away = false;
+
+  bool get _systemBounded => headless || _osWakes > 0;
 
   /// A run's answer for the page; a missing result reads as a placeholder.
   Future<String> result(String runId) async => switch (await _answer(runId)) {
@@ -204,7 +211,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         nativeWake: nativeWake,
       );
       runner.start();
-      await nativeWake.attach(runner.wake, runner.expire);
+      await nativeWake.attach(runner.osWake, runner.expire);
       return runner;
     } catch (_) {
       await nativeWake.release();
@@ -215,6 +222,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   void start() {
     WidgetsBinding.instance.addObserver(this);
     repository.addListener(_changed);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _away = _isAway(state);
     foreground =
         !headless &&
         (WidgetsBinding.instance.lifecycleState == null ||
@@ -240,11 +249,21 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     if (!_disposed) notifyListeners();
   }
 
+  static bool _isAway(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = !headless && state == AppLifecycleState.resumed;
+    _away = _isAway(state);
     if (!foreground) _onBackground?.call();
     if (foreground) unawaited(wake());
+  }
+
+  /// A wake the system started and will end through [expire].
+  Future<void> osWake() {
+    _osWakes++;
+    return wake().whenComplete(() => _osWakes--);
   }
 
   Future<void> wake() {
@@ -315,6 +334,13 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
       )) {
         if (_disposed) break;
+        // iOS suspends an app that left the screen: what has not started
+        // waits for the app or the next OS wake.
+        if (_away &&
+            !_systemBounded &&
+            defaultTargetPlatform == TargetPlatform.iOS) {
+          break;
+        }
         try {
           // A rule deleted meanwhile takes its unstarted runs with it.
           final run = repository.runs
@@ -494,7 +520,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         store: store,
         settings: models,
         tools: ToolRunner(registry: registry, journal: journal),
-        backgroundExecution: BackgroundExecution(),
+        // iOS refuses a first lease off screen, which would cancel the run
+        // before its first request; an OS wake bounds it through expire().
+        backgroundExecution: _systemBounded ? null : BackgroundExecution(),
         clientFactory: clientFactory,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||
