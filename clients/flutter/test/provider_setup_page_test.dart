@@ -348,6 +348,21 @@ void main() {
       expect(find.textContaining('扣套餐额度'), findsNothing);
     });
 
+    testWidgets('a model typed by hand survives the move to the plan', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.tap(_key('provider.manual'));
+      await tester.pump();
+      await _type(tester, 'provider.model', 'glm-4.6');
+      await _test(tester);
+      expect(backend.credentialSaves.single.endpoint, plan);
+      expect(backend.credentialSaves.single.model, 'glm-4.6');
+    });
+
     testWidgets('Command Code makes no claim about billing', (tester) async {
       await _open(tester, _Backend());
       await _chip(tester, 'commandcode');

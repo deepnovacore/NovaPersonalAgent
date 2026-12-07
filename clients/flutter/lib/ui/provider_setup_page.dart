@@ -229,6 +229,9 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   void _choose(String id, {bool keepKey = false}) {
     setState(() {
       if (_presetId == customProviderId) _customEndpoint = _endpoint.text;
+      // Moving between a brand's plan and pay-as-you-go halves is the same
+      // choice: a model typed by hand stays.
+      final sameBrand = keepKey && _chipFor(_presetId) == _chipFor(id);
       _presetId = id;
       final preset = _preset;
       if (preset != null) {
@@ -244,8 +247,10 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         _key.clear();
         _clearBilling();
       }
-      _model.clear();
-      _manual = false;
+      if (!sameBrand) {
+        _model.clear();
+        _manual = false;
+      }
       _noList = false;
       _hasSavedKey = false;
       _invalidate();
