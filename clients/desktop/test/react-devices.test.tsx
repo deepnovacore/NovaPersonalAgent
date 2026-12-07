@@ -402,16 +402,15 @@ test('a merge answered with an emptied Space or a failed read is said so, never 
  }
 })
 
-test('a merge too large for one op only offers to cancel',async()=>{
+test('a merge too large for one op keeps the choices open to pick again',async()=>{
  const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>({error:'payload_too_large'})})
  await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
  for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
  fireEvent.click(document.querySelector('#join-merge')!)
- await waitFor(()=>ok(screen.getByText('要带的内容太多，放不进一次合并')))
- assert.equal(document.querySelector('#devices-join-retry'),null)
- assert.equal(document.querySelector('#join-merge'),null)
- fireEvent.click(document.querySelector('#devices-join-cancel')!)
- await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+ await waitFor(()=>ok(screen.getByText(/要带的内容太多，放不进一次合并/)))
+ ok(document.querySelector('#join-merge'))
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>assert.equal(s.calls.filter(c=>c.action==='join_resolve').length,2))
 })
 
 test('a bad invitation is named and nothing waits',async()=>{

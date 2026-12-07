@@ -294,7 +294,8 @@ export class DesktopSpace {
         return this.status()
       case 'create': {
         // A join under way (or waiting for approval) is this device's Space-to-be: not two at once.
-        if (this.sync !== null || this.joined !== null || this.pending !== null) return {error: 'space_already_synced'}
+        // A join still asking (marked before its request returns) counts too.
+        if (this.sync !== null || this.joined !== null || this.pending !== null || joinPending(this.directory)) return {error: 'space_already_synced'}
         const {sync, code} = await SpaceSync.create({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, ...(value.bootstrapToken ? {bootstrapToken: value.bootstrapToken} : {}), ...this.context})
         this.recoveryCode = code
         this.bind(sync)
@@ -389,9 +390,10 @@ export class DesktopSpace {
           if (ticket === this.joinTicket) markJoinPending(this.directory, false)
           throw error
         }
-        // Cancelled while recovering: drop the binding, as for an approval that arrives after a cancel.
+        // Cancelled while recovering: drop the binding, as for an approval that arrives after a cancel; unless a Space
+        // made or joined since owns it now.
         if (ticket !== this.joinTicket) {
-          SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
+          if (this.sync === null && this.joined === null && this.pending === null) SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
           return {error: 'not_joining'}
         }
         return this.startJoin(sync)

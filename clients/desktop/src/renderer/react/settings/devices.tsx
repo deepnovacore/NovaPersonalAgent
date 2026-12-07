@@ -364,8 +364,8 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
   try{
    const r=await space.action({action:'join_resolve',choices}).catch(()=>UNAVAILABLE)
    if(!alive.current)return
-   // More than one merge can carry: choosing again cannot help, so only cancelling is offered.
-   if(r?.error==='payload_too_large'){setError(null);setStage({kind:'too_large'});return}
+   // Too much of this computer's side: keeping the Space's copy for some lets the merge fit, so the choices stay open.
+   if(r?.error==='payload_too_large'){setError(message('要带的内容太多，放不进一次合并。把一些改成保留 Space 的再试，或取消加入'));return}
    if(typeof r?.error==='string'){setError(failure(r.error));return}
    setError(null)
    // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
