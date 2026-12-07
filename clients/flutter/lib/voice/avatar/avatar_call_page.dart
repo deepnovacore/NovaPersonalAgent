@@ -26,6 +26,7 @@ class AvatarCallPage extends StatefulWidget {
     super.key,
     required this.state,
     this.onBack,
+    this.minimizable = true,
     this.onRetry,
     this.onHangUp,
     this.failureReason,
@@ -48,6 +49,10 @@ class AvatarCallPage extends StatefulWidget {
   /// Back arrow action. Defaults to popping the current route; an embedding
   /// that shows the page as an overlay passes its own (e.g. minimise).
   final VoidCallback? onBack;
+
+  /// False where the call cannot go on behind the app (a TRTC call has no
+  /// call bar): no back button; hanging up is the way out.
+  final bool minimizable;
   final VoidCallback? onRetry, onHangUp;
   final String? failureReason;
   final String? voiceFallbackLabel;
@@ -102,6 +107,7 @@ class _AvatarCallPageState extends State<AvatarCallPage> {
                             state: state,
                             phase: phase,
                             onBack: _leave,
+                            showBack: widget.minimizable,
                             onLook: widget.onLook,
                           ),
                           Expanded(
@@ -466,11 +472,13 @@ class _TopBar extends StatelessWidget {
     required this.state,
     required this.phase,
     this.onBack,
+    this.showBack = true,
     this.onLook,
   });
   final AvatarCallState state;
   final AvatarCallPhase phase;
   final VoidCallback? onBack, onLook;
+  final bool showBack;
 
   @override
   Widget build(BuildContext context) {
@@ -478,11 +486,14 @@ class _TopBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: Row(
         children: [
-          _GlassIconButton(
-            icon: Icons.arrow_back_ios_new,
-            label: _t(context, '返回', 'Back'),
-            onPressed: onBack ?? () => Navigator.of(context).maybePop(),
-          ),
+          if (showBack)
+            _GlassIconButton(
+              icon: Icons.arrow_back_ios_new,
+              label: _t(context, '返回', 'Back'),
+              onPressed: onBack ?? () => Navigator.of(context).maybePop(),
+            )
+          else
+            const SizedBox(width: 12),
           const SizedBox(width: 4),
           Expanded(
             child: Text(

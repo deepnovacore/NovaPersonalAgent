@@ -45,6 +45,9 @@ class _Api extends RtcCallApi {
     return _ticket();
   }
 
+  /// Holds `end` open, as a slow service would.
+  Completer<void>? endGate;
+
   @override
   Future<RtcCallStatus> status(String id) async {
     calls.add('status');
@@ -60,6 +63,7 @@ class _Api extends RtcCallApi {
   @override
   Future<RtcCallStatus> end(String id) async {
     calls.add('end');
+    await endGate?.future;
     return RtcCallStatus(
       callId: id,
       botId: 'bot',
@@ -190,6 +194,23 @@ void main() {
     await next.start();
     await next.hangUp();
     next.dispose();
+  });
+
+  test('a new call may start while the service is still told of the last', () async {
+    final first = call();
+    await first.start();
+    api.endGate = Completer<void>();
+    final hanging = first.hangUp();
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.log.last, 'leave');
+    final second = call();
+    await second.start();
+    expect(api.calls.where((c) => c == 'create'), hasLength(2));
+    api.endGate!.complete();
+    await hanging;
+    await second.hangUp();
+    first.dispose();
+    second.dispose();
   });
 
   test('a denied microphone never dials', () async {

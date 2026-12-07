@@ -148,3 +148,19 @@ const avatarAuthCodes = {
     ),
   };
 }
+
+/// Why an avatar call that was under way ended: unlike [avatarFallbackCopy],
+/// nothing goes on as voice, so nothing says it does.
+String avatarEndedReason(String code, String lang) {
+  String t(String zh, String en) => lang == 'zh' ? zh : en;
+  return switch (code) {
+    'avatar_busy' || 'avatar_capacity' => t('数字人正忙', 'The avatar is busy'),
+    final String code when avatarAuthCodes.contains(code) => t(
+      '体验码已失效',
+      'The experience code has expired',
+    ),
+    'avatar_quota' ||
+    'avatar_quota_exceeded' => t('数字人体验时长已用完', 'Avatar time is used up'),
+    _ => t('连接断开了，可以重新拨打', 'The connection dropped; you can call again'),
+  };
+}

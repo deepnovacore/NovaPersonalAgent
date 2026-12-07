@@ -435,6 +435,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Where avatar calls go over TRTC; null keeps the WebSocket lease path.
   static final _rtcOrigin = rtcOriginFromEnvironment();
   RtcAvatarCall? _rtcCall;
+
+  /// The look [_rtcCall] shows.
+  String? _rtcCharacter;
   bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -2231,6 +2234,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (rtc == null) return;
     _rtcCall = null;
     rtc.dispose();
+    unawaited(audioOwner.release(rtc, () async {}));
   }
 
   /// An avatar call over TRTC: the server bot listens to the microphone and
@@ -2305,17 +2309,33 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         setState(_releaseRtcCall);
         _dismissPhoneVoice();
         if (failure != null && failure != 'call_paused_by_system') {
-          final copy = avatarFallbackCopy(failure, language);
           NovaFloatingNotice.show(
             context,
             title: _t('数字人通话已结束', 'Avatar call ended'),
-            detail: copy.title,
+            detail: avatarEndedReason(failure, language),
             tone: NovaNoticeTone.warning,
           );
         }
       },
     );
-    setState(() => _rtcCall = rtc);
+    // The call holds the phone's audio: read-aloud stops, and neither it nor
+    // dictation can take the session or the microphone while it lasts.
+    await speechPlayer.stop();
+    try {
+      await audioOwner.acquire(rtc, () async {});
+    } on StateError {
+      rtc.dispose();
+      return false;
+    }
+    if (!mounted || chatId != conversation) {
+      unawaited(audioOwner.release(rtc, () async {}));
+      rtc.dispose();
+      return true;
+    }
+    setState(() {
+      _rtcCall = rtc;
+      _rtcCharacter = character.id;
+    });
     try {
       await rtc.start();
       return true;
@@ -2383,8 +2403,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // it has already picked the saved look, which choosing must still change.
     final starting = _phoneVoiceStarting;
     final running =
+        _rtcCall != null ||
         call != null && (call.active || call.connecting || starting);
-    final current = running
+    final current = _rtcCall != null
+        ? _rtcCharacter
+        : running
         ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
         : saved.avatarCharacter;
     final choice = await showAvatarLookSheet(
@@ -2394,7 +2417,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       petAvatar: petAvatarStore,
       language: language,
       portrait: _avatarService.portrait,
-      zoom: _avatarZoom,
+      // Framing applies to the TRTC video only: not offered where it would
+      // change nothing (no TRTC here, or a call on the older stream).
+      zoom: _rtcOrigin != null && _avatarCall == null ? _avatarZoom : null,
       onZoom: (zoom) {
         _avatarZoom.value = zoom;
         unawaited(saved.saveAvatarZoom(zoom).catchError((_) {}));
@@ -2407,6 +2432,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Not compared with the look shown when the sheet opened: a start may
     // since have fallen back to voice, so the call's real look decides below.
     if (!running || !mounted) return;
+    // A call still dialling finishes first: a restart would be refused while
+    // it does, and ending it then would leave no call at all.
+    while (_phoneVoiceStarting && mounted) {
+      await _phoneVoiceStarted?.future;
+    }
+    if (!mounted) return;
+    // A TRTC call: ended quietly (not as the call ending) and started again
+    // with the new look, or as a voice call when none was chosen; muted if
+    // it was.
+    if (_rtcCall case final rtc?) {
+      if (_rtcCharacter == choice.id ||
+          (choice.id != null && _avatarAvailability.byId(choice.id) == null)) {
+        return;
+      }
+      final muted = rtc.micMuted.value;
+      setState(_releaseRtcCall);
+      await rtc.hangUp().catchError((Object _) {});
+      if (!mounted) return;
+      await _startPhoneVoice();
+      if (!muted || !mounted) return;
+      if (_rtcCall case final next?) {
+        next.setMicMuted(true);
+      } else if (phoneVoice case final voice?
+          when voice.active && !voice.muted) {
+        try {
+          await voice.toggleMute();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (call == null) return;
     // A call still starting is let finish first: stopping it now would leave
     // the restart below refused while that start winds down, and the call
     // would simply end.
@@ -3202,6 +3258,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _minimizePhoneVoice() {
+    // A TRTC call has no compact bar: it stays on screen until hung up.
+    if (_rtcCall != null) return;
     if (mounted) setState(() => _phoneVoiceExpanded = false);
   }
 
@@ -3214,7 +3272,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _voiceSettings() async {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) return;
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
+      return;
+    }
     await showVoiceSettings(
       context,
       voiceSettings,
@@ -3419,13 +3481,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         }
         unawaited(prepared.provider.close().catchError((Object _) {}));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(
-          () => _phoneVoiceStartError = _t(
-            '语音暂不可用，请检查配置或等待当前文字任务结束。',
-            'Voice unavailable. Check settings or wait for the text task.',
-          ),
+          () => _phoneVoiceStartError =
+              error is StateError && error.message == 'microphone_denied'
+              ? _t(
+                  '麦克风没有权限。去系统设置里允许 NearSide 使用麦克风，再重新开始通话。',
+                  'Microphone permission was denied. Allow NearSide to use the microphone in system settings.',
+                )
+              : _t(
+                  '语音暂不可用，请检查配置或等待当前文字任务结束。',
+                  'Voice unavailable. Check settings or wait for the text task.',
+                ),
         );
       }
     } finally {
@@ -4577,6 +4645,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           ? _openExperienceCode
                                           : null,
                                       voiceBusy:
+                                          _rtcCall != null ||
                                           phoneVoice?.active == true ||
                                           phoneVoice?.connecting == true,
                                       audioOwner: audioOwner,
@@ -4794,6 +4863,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       state: _rtcCall ?? _avatarCall!.controller,
                       language: language,
                       onBack: _minimizePhoneVoice,
+                      minimizable: _rtcCall == null,
                       onHangUp: _dismissPhoneVoice,
                       zoom: _avatarZoom,
                       onLook: _avatarAvailability.available

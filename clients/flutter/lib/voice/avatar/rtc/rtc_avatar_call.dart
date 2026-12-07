@@ -197,7 +197,9 @@ class RtcAvatarCall
   }
 
   void _onTranscript(RtcTranscriptTurn turn) {
-    final role = turn.role == 'user' ? AvatarTurnRole.user : AvatarTurnRole.nova;
+    final role = turn.role == 'user'
+        ? AvatarTurnRole.user
+        : AvatarTurnRole.nova;
     final list = [...turns.value];
     final index = list.indexWhere((t) => t.id == turn.turn && t.role == role);
     final next = AvatarTurn(
@@ -336,8 +338,10 @@ class RtcAvatarCall
     await events?.cancel();
     await rtc?.leave();
     if (!_disposed) videoReady.value = false;
-    await deletion;
+    // Out of the room: a new call may start, and this one counts as ended,
+    // while the service is told.
     if (!_starting && identical(_active, this)) _active = null;
+    unawaited(deletion);
   }
 
   void dispose() {
