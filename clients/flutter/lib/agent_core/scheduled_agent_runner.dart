@@ -494,7 +494,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         store: store,
         settings: models,
         tools: ToolRunner(registry: registry, journal: journal),
-        backgroundExecution: BackgroundExecution(),
+        // iOS refuses a first lease off screen, which would cancel the run
+        // before its first request; an OS wake bounds it through expire().
+        backgroundExecution: foreground ? BackgroundExecution() : null,
         clientFactory: clientFactory,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||

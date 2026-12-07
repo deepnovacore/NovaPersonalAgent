@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -461,6 +462,47 @@ void main() {
       'life_update',
     ];
 
+    // What NovaBackgroundExecution answers: no first lease off screen.
+    List<String> nativeLease({required bool onScreen}) {
+      const channel = MethodChannel('nova/execution/v1');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return call.method == 'begin'
+            ? {'mode': onScreen ? 'background_network' : 'foreground_required'}
+            : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return calls;
+    }
+
+    for (final headless in [true, false]) {
+      test(
+        'an iOS background wake finishes its run (headless: $headless)',
+        () async {
+          nativeLease(onScreen: false);
+          await create(null);
+          final model = ScheduleModel();
+          final value = runner(model, headless: headless);
+          value.didChangeAppLifecycleState(AppLifecycleState.paused);
+          now = DateTime.utc(2026, 10, 17, 9);
+          await value.wake();
+          expect(repo.runs.single['reason'], isNull);
+          expect(repo.runs.single['status'], 'completed');
+          expect(model.calls, 2);
+        },
+      );
+    }
+    test('a run started on screen still takes the iOS lease', () async {
+      final calls = nativeLease(onScreen: true);
+      await create(null);
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(ScheduleModel()).wake();
+      expect(calls.first, 'begin');
+      expect(calls.last, 'end');
+    });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);
       final model = ScheduleModel();
