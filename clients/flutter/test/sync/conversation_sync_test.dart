@@ -503,6 +503,7 @@ void main() {
   test('device names and the background owner travel in settings', () async {
     final (_, a, b) = await _pair();
     a.settings.values[backgroundOwnerKey] = 'b';
+    a.settings.values[extractionOwnerKey] = 'a';
     // A cannot write B's entry.
     a.settings.values['device.b'] = {'name': 'fake', 'model': 'x'};
     await a.round();
@@ -510,6 +511,7 @@ void main() {
     await a.round();
     final model = b.settingsLog.model as SettingsSyncModel;
     expect(model.backgroundOwner, 'b');
+    expect(model.extractionOwner, 'a');
     expect(model.deviceNames['a']!.name, 'a phone');
     expect(model.deviceNames['b']!.name, 'b phone');
     expect(

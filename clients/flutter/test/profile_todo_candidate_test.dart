@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:nova_mobile/ui/local_profile_results.dart';
 import 'local_profile_results_test.dart' show ReadyHost;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/context/profile_writer.dart';
 import 'package:nova_mobile/context/profile_repository.dart';
 import 'package:nova_mobile/context/source_store.dart';
@@ -190,14 +191,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(life.life['todos'], isEmpty);
+      // Added at once, written only after the undo window.
       await tester.tap(find.text('加入待办'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('取消'));
+      expect(find.text('已加入'), findsOneWidget);
+      await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
       await tester.pumpAndSettle();
+      expect(find.text('加入待办'), findsOneWidget);
       expect(life.life['todos'], isEmpty);
       await tester.tap(find.text('加入待办'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '加入'));
+      await tester.pump(const Duration(seconds: 7));
       await tester.pumpAndSettle();
       expect(life.life['todos'], hasLength(1));
       await tester.pumpWidget(const SizedBox());

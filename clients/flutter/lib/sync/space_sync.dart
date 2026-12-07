@@ -15,6 +15,7 @@ import 'device_identity.dart';
 import 'hub_client.dart';
 import 'live_channel.dart';
 import 'member_chain.dart';
+import 'owner_prefs.dart';
 import 'op_log.dart';
 import 'sync_crypto.dart';
 
@@ -270,6 +271,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     }
     await SpacePush.forget(localSpace, store);
     if (directory == null) return;
+    await OwnerPrefsStore.forget(directory);
     for (final name in [
       'sync-owner.json',
       'conversation-sync.json',
@@ -516,8 +518,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     session.forget();
   }
 
-  /// New chain records and the content keys they carry.
-  Future<void> refreshChain() async {
+  /// New chain records and the content keys they carry. [persist] false:
+  /// only this run knows them (a join still being read may yet be
+  /// cancelled, and its binding must not be written back).
+  Future<void> refreshChain({bool persist = true}) async {
     final records = await client.readChain(hubSpace);
     if (records.length < chain.length) {
       throw const ChainFailure('chain_shortened');
@@ -530,7 +534,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     if (records.length == chain.length) return;
     final next = MemberChain.replay(records);
     identity.update(next, next.keysFor(device, keys.encryption));
-    await _persist();
+    if (persist) await _persist();
     notifyListeners();
     if (removed) {
       unawaited(_retire());
@@ -567,9 +571,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   // ---- background work (S7) ----
 
-  /// 'auto' or a member's device id; the Space's setting, set from the
-  /// settings log (S6).
-  String ownerPreference = 'auto';
+  /// 'auto' or a member's device id, per kind of work: the Space's
+  /// `background.owner` (everything but extraction) and
+  /// `background.owner.extraction` settings, set from the settings log (S6).
+  Map<BackgroundWork, String> ownerPreferences = const {};
 
   /// Members whose `device.<id>` says they learn no memories: never the
   /// extraction owner.
@@ -717,7 +722,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,
         seen: seen,
-        preference: ownerPreference,
+        preference: ownerPreferences[work] ?? 'auto',
         now: now,
         work: work,
         extractionOff: extractionOff,
@@ -1050,8 +1055,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// content deleted from the server, or the creator's genesis unfinished)
   /// reads as empty with `genesis: false`.
   Future<({Json file, Json state, bool genesis})> peekLedger() async {
-    // Keys handed out since the admission are on chain records not read yet.
-    await refreshChain();
+    // Keys handed out since the admission are on chain records not read yet;
+    // not saved, as a peek only reads.
+    await refreshChain(persist: false);
     Json? file;
     final base = options((next) => file = next);
     // Never the snapshot writer, and counters kept in memory: a peek only reads.

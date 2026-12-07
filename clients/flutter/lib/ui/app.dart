@@ -97,6 +97,9 @@ import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
+import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
+import 'new_task_sheet.dart';
+import 'task_device_filter.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
@@ -171,6 +174,7 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import 'pending_delete.dart';
 import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
@@ -181,6 +185,9 @@ import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
 import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
+import '../sync/device_mention.dart' show mentionReply;
+import '../sync/device_targets.dart';
+import '../sync/owner_prefs.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -1896,29 +1903,152 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
   bool? _agentBusy;
 
-  /// Other member devices that can take a task (phones publish tools with
-  /// their kind, 15 §P3).
-  List<DelegateTarget> _delegateTargets() {
+  /// The Space's devices, this one first (board cross-device-1206); empty
+  /// without a synced Space. Phones publish their kind with their tools
+  /// (15 §P3).
+  List<SpaceDevice> _spaceDevices() {
     final logs = _spaceLogs, settings = logs?.settings;
     if (logs == null || settings == null) return const [];
-    final members = logs.sync.chain.members.keys.toSet();
+    return devicesOf(
+      logs.sync,
+      kinds: {
+        for (final e in settings.deviceTools.entries) e.key: e.value.kind,
+      },
+      models: {
+        for (final e in settings.deviceNames.entries) e.key: e.value.model,
+      },
+    );
+  }
+
+  /// Other member devices that can take a task.
+  List<DelegateTarget> _delegateTargets() => delegateTargets(_spaceDevices());
+
+  /// "@" in the chat (board cross-device-1206 ③): the other devices, and on
+  /// a phone 「本机」 too, meaning "operate this phone"; nothing while this
+  /// device is alone. 「@本机 …」 names no other device, so it goes to Nova
+  /// here like any message.
+  List<DelegateTarget> _mentionTargets() {
+    final others = _delegateTool.mentionTargets();
+    if (others.isEmpty) return const [];
+    final self = _spaceLogs?.sync.device;
     return [
-      for (final MapEntry(key: device, value: info)
-          in settings.deviceNames.entries)
-        if (device != logs.sync.device && members.contains(device))
-          (
-            device: device,
-            name: info.name.isEmpty ? device : info.name,
-            kind:
-                settings.deviceTools[device]?.kind ??
-                (RegExp(
-                      'iphone|ipad|android|phone',
-                      caseSensitive: false,
-                    ).hasMatch(info.model)
-                    ? 'phone'
-                    : 'desktop'),
-          ),
+      if (self != null && thisDeviceKind == 'phone')
+        (device: self, name: _t('本机', 'This phone'), kind: 'phone'),
+      ...others,
     ];
+  }
+
+  String _mentionDetail(DelegateTarget target) {
+    final d = _spaceDevices()
+        .where((d) => d.device == target.device)
+        .firstOrNull;
+    if (d == null) return '';
+    if (d.here) {
+      return Platform.isAndroid
+          ? _t('操控这台手机上的 App', 'Use the apps on this phone')
+          : _t('在这台手机上做', 'Done on this phone');
+    }
+    final presence = devicePresence(d, language);
+    return deviceOnline(d)
+        ? presence
+        : '$presence · ${_t('上线后开始', 'starts once online')}';
+  }
+
+  /// The Tasks tab's device filter: null for all, `''` for this device.
+  String? _taskDevice;
+
+  /// The other device the task of [conversation] went to, if any: the latest
+  /// one this device handed over from it.
+  String? _conversationDevice(String conversation) {
+    final self = _spaceLogs?.sync.device;
+    String? device;
+    // Any device's hand-over counts (a computer's task given to another
+    // computer is not this phone's); the latest one wins.
+    for (final card in _tasks.cards()) {
+      if (card.conversation == conversation) {
+        device = card.executor == self ? null : card.executor;
+      }
+    }
+    return device;
+  }
+
+  /// The filter as it applies now: a device removed since it was picked
+  /// means all again.
+  String? _taskFilter(List<SpaceDevice> devices) {
+    final v = _taskDevice;
+    if (!hasOtherDevices(devices)) return null;
+    if (v == null || v.isEmpty) return v;
+    return devices.any((d) => d.device == v && !d.here) ? v : null;
+  }
+
+  /// 「新建任务」: with another device in the Space, asks what and where
+  /// (board cross-device-1206 ②); alone, a new conversation here as before.
+  Future<void> _newTask() async {
+    final devices = _spaceDevices();
+    if (!hasOtherDevices(devices) || _tasks.model == null) {
+      return _newChat();
+    }
+    final request = await showNewTaskSheet(
+      context,
+      devices: devices,
+      language: language,
+    );
+    if (request == null || !mounted) return;
+    // The Space may have changed while the sheet was open: pick from it now.
+    final now = _tasks.model == null ? const <SpaceDevice>[] : _spaceDevices();
+    final here = now.where((d) => d.here).firstOrNull;
+    final target = request.target == 'auto'
+        ? autoTarget(now)
+        : now.where((d) => d.device == request.target).firstOrNull;
+    if (target == null || target.here || request.target == here?.device) {
+      final acceptance = request.acceptance.isEmpty
+          ? ''
+          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join(_t('；', '; '))}';
+      return _newChat(send: '${request.goal}$acceptance');
+    }
+    await _handToDevice(request.goal, request.acceptance, target);
+  }
+
+  /// A new task conversation whose work runs on [target]: the request and the
+  /// hand-over reply are written at once, its card shows the progress and
+  /// the result comes back to it.
+  Future<void> _handToDevice(
+    String goal,
+    List<String> acceptance,
+    SpaceDevice target,
+  ) async {
+    final store = agentCore?.store;
+    if (store == null) return;
+    final id = await store.create();
+    final title = goal.length > 40 ? goal.substring(0, 40) : goal;
+    await store.setAutoTitle(id, title);
+    await store.append(id, {
+      'role': 'user',
+      'content': acceptance.isEmpty
+          ? goal
+          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join(_t('；', '; '))}',
+    });
+    String? error;
+    try {
+      _tasks.create(
+        goal: goal,
+        acceptance: acceptance,
+        title: title,
+        conversation: id,
+        executor: target.device,
+      );
+    } on StateError catch (e) {
+      error = e.message;
+    }
+    await store.append(id, {
+      'role': 'assistant',
+      'content': mentionReply(goal, target.name, error),
+    });
+    if (!mounted) return;
+    setState(() {
+      taskChatId = id;
+      _taskOpen = true;
+    });
   }
 
   void _attachSpaceLogs() {
@@ -1947,13 +2077,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
+        OwnerPrefsStore.of(sync.directory),
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
+        OwnerPrefsStore.of(sync.directory),
       ]),
       self: SpaceLogs.thisDevice(),
+      owners: OwnerPrefsStore.of(sync.directory),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
     );
     // 15 §P3: the other devices' calls run through the chat registry, under
@@ -3524,6 +3657,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _conversationClears.dispose();
     _tasks.interrupt();
     _tasks.dispose();
     _reminders?.dispose();
@@ -3763,6 +3897,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bool floating = false,
     bool settings = false,
     bool call = false,
+    Widget? leading,
     Widget? trailing,
     Widget? bottom,
   }) => NovaHomeHeader(
@@ -3779,7 +3914,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             language: language,
             onPressed: () => unawaited(_settings()),
           )
-        : null,
+        : leading,
     onCall: call ? _openVoice : null,
     trailing: trailing,
     bottom: bottom,
@@ -3795,6 +3930,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return switch (_tab) {
       HomeTab.me => _homeBar(settings: true),
       HomeTab.tasks when host != null => _homeBar(
+        // Follows the Space: a device that joins, leaves or is renamed shows
+        // here without leaving the tab.
+        leading: ListenableBuilder(
+          listenable: _scheduleSpaceChanges,
+          builder: (context, _) => switch (_spaceDevices()) {
+            final devices
+                when hasOtherDevices(devices) &&
+                    _taskSegment == HomeSegment.all =>
+              TaskDeviceFilter(
+                devices: devices,
+                value: _taskFilter(devices),
+                language: language,
+                onChanged: (v) => setState(() => _taskDevice = v),
+              ),
+            _ => const SizedBox.shrink(),
+          },
+        ),
         trailing: WorksKey(
           language: language,
           onPressed: host.tools?.registry.workspace == null
@@ -3920,56 +4072,47 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       phoneVoice?.active == true ||
       phoneVoice?.connecting == true;
 
+  /// Conversations cleared and still inside their undo window; the chat
+  /// shows them empty meanwhile.
+  final _conversationClears = PendingDelete();
+
+  /// The messages each pending clear takes, by [messageClearKey].
+  final _clearedThrough = <String, Set<String>>{};
+
   Future<void> _clearMain() async {
     final host = agentCore;
     if (host == null || _mainClearBlocked(host)) return;
     final cited = _diary?.citesConversation(ConversationStore.mainId) ?? false;
-    final choice = await showNovaActions(
+    // Only what is there now goes; a reply or a scheduled result arriving
+    // during the undo window stays.
+    final messages =
+        host.store.conversation(ConversationStore.mainId)['messages'] as List;
+    final taken = {
+      for (final m in messages)
+        if (m is Map) ?messageClearKey(m),
+    };
+    if (taken.isEmpty) return;
+    _clearedThrough[ConversationStore.mainId] = taken;
+    _conversationClears.deleteWithUndo(
       context,
+      key: conversationClearKey(ConversationStore.mainId),
+      reveal: true,
+      commit: () async {
+        // A call or a run started inside the window: keep everything.
+        if (_mainClearBlocked(host)) throw StateError('main_busy');
+        await host.clearConversation(
+          ConversationStore.mainId,
+          only: taken,
+          clearDerivedContext: () async => voiceDelegates
+              ?.clearConversationContext(ConversationStore.mainId),
+        );
+      },
+      title: _t('已清空主对话', 'Main conversation cleared'),
+      detail: cited
+          ? _t('引用它的日记也会一并删掉', 'Diary entries citing it go too')
+          : null,
       language: language,
-      title: [
-        _t(
-          named('清空后，主对话里的消息会全部删除，无法恢复。Nova 记住的事不会丢。', _assistantName),
-          'All messages in the main conversation will be deleted. What $_assistantName remembers stays.',
-        ),
-        if (cited)
-          _t(
-            '引用这段对话的日记也会一并删除，且不会重写。',
-            'Diary entries that cite it will be deleted too and not written again.',
-          ),
-      ].join('\n'),
-      actions: [
-        (
-          value: 'clear',
-          label: _t('清空主对话', 'Clear main conversation'),
-          destructive: true,
-        ),
-      ],
     );
-    final confirmed = choice == 'clear';
-    if (confirmed != true || !mounted || _mainClearBlocked(host)) return;
-    try {
-      await host.clearConversation(
-        ConversationStore.mainId,
-        clearDerivedContext: () async =>
-            voiceDelegates?.clearConversationContext(ConversationStore.mainId),
-      );
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: _t('已清空主对话', 'Main conversation cleared'),
-          tone: NovaNoticeTone.success,
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: _t('没清掉，再试一次？', 'Didn’t clear. Try again?'),
-          tone: NovaNoticeTone.error,
-        );
-      }
-    }
   }
 
   /// An open task keeps only the back affordance; the tab bar says “Tasks”.
@@ -4201,10 +4344,33 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           _scheduleSpaceChanges,
                                       permissions: _permissions,
                                       workspace: host.tools?.registry.workspace,
-                                      onNew: _newChat,
+                                      onNew: () => unawaited(_newTask()),
                                       onCreateArtifact: (draft) =>
                                           unawaited(_newChat(draft: draft)),
                                       segment: _taskSegment,
+                                      deviceOf: _conversationDevice,
+                                      deviceName: (d) =>
+                                          _spaceDevices()
+                                              .where((x) => x.device == d)
+                                              .firstOrNull
+                                              ?.name ??
+                                          _spaceLogs?.sync.deviceNames[d] ??
+                                          d,
+                                      deviceIcon: (d) => deviceIcon(
+                                        _spaceDevices()
+                                                .where((x) => x.device == d)
+                                                .firstOrNull
+                                                ?.kind ??
+                                            'desktop',
+                                      ),
+                                      deviceFilter: () =>
+                                          _taskFilter(_spaceDevices()),
+                                      // Names and members change with the
+                                      // Space as well as with the cards.
+                                      deviceChanges: Listenable.merge([
+                                        _tasks,
+                                        _scheduleSpaceChanges,
+                                      ]),
                                       onOpen: (id) => setState(() {
                                         taskChatId = id;
                                         _taskOpen = true;
@@ -4235,6 +4401,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   if (hasChat)
                                     LocalChatPanel(
                                       key: localConversation,
+                                      mentionTargets: _mentionTargets,
+                                      handOffTargets:
+                                          _delegateTool.mentionTargets,
+                                      mentionDetail: _mentionDetail,
+                                      onMention: (id, text) {
+                                        final store = agentCore?.store;
+                                        return store == null
+                                            ? Future.value(false)
+                                            : _delegateTool.handOffMention(
+                                                store,
+                                                id,
+                                                text,
+                                              );
+                                      },
+                                      clears: _conversationClears,
+                                      clearedThrough: (id) =>
+                                          _clearedThrough[id],
                                       speech: speechPlayer,
                                       bottomReserve: _chatReserve,
                                       headerCollapsed: floatingHeader

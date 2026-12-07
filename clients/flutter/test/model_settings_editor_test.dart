@@ -266,7 +266,7 @@ void main() {
     // The choice is unsaved: leaving asks, and discarding leaves.
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.tap(_key('unsaved.discard'));
+    await tester.tap(find.text('Discard'));
     await tester.pumpAndSettle();
     expect(backend.saved, isNull);
     await tester.tap(find.text('Open'));
@@ -327,12 +327,12 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.text('Not saved yet'), findsOneWidget);
-      await tester.tap(_key('unsaved.keep'));
+      await tester.tap(find.text('Keep editing'));
       await tester.pumpAndSettle();
       expect(_text(tester, 'model.name').text, 'edited');
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(_key('unsaved.discard'));
+      await tester.tap(find.text('Discard'));
       await tester.pumpAndSettle();
       expect(find.text('Host chat model'), findsNothing);
       expect(backend.saved, isNull);

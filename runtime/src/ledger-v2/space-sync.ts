@@ -205,8 +205,9 @@ export class SpaceSync implements LedgerSyncSetup {
 
   // ---- background work (S7) ----
 
-  /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
-  ownerPreference = 'auto'
+  /** 'auto' or a member's device id, per kind of work: the Space's `background.owner` (everything but extraction) and
+   * `background.owner.extraction` settings (S6). */
+  ownerPreferences: Record<BackgroundWork, string> = {extraction: 'auto', all: 'auto'}
   /** Members whose `device.<id>` setting says they learn no memories: never the extraction owner. */
   extractionOff: ReadonlySet<string> = new Set()
   private readonly owners = new Map<BackgroundWork, string | null>()
@@ -261,7 +262,7 @@ export class SpaceSync implements LedgerSyncSetup {
     const skew = Date.now() - now
     this.lastSeen = new Map([...devices].map(([d, v]) => [d, {at: v.at + skew, kind: v.kind}]))
     for (const work of BACKGROUND_WORKS) {
-      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work, extractionOff: this.extractionOff}))
+      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreferences[work], now, work, extractionOff: this.extractionOff}))
     }
     this.decidedAt = performance.now()
     this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))
@@ -392,7 +393,8 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** New chain records and the content keys they carry. */
-  async refreshChain(): Promise<void> {
+  /** [persist] false: only this run knows the newer chain (a join still being read may yet be cancelled). */
+  async refreshChain(persist = true): Promise<void> {
     const records = await this.client.readChain(this.hubSpace)
     if (records.length < this.chain.length) throw new ChainFailure('chain_shortened')
     for (let i = 0; i < this.chain.length; i += 1) {
@@ -401,7 +403,7 @@ export class SpaceSync implements LedgerSyncSetup {
     if (records.length === this.chain.length) return
     const next = MemberChain.replay(records)
     this.identity.update(next, next.keysFor(this.device, this.keys.encryption))
-    this.persist()
+    if (persist) this.persist()
     this.notify()
   }
 
@@ -476,8 +478,9 @@ export class SpaceSync implements LedgerSyncSetup {
    * the server, or the creator's genesis still unfinished) reads as empty with `genesis: false`.
    */
   async peekLedger(): Promise<{file: SyncFile, state: LedgerState, genesis: boolean}> {
-    // Keys handed out since the admission are on chain records not read yet.
-    await this.refreshChain()
+    // Keys handed out since the admission are on chain records not read yet. Not saved: a join cancelled while
+    // this reads must not have its binding written back.
+    await this.refreshChain(false)
     let file: SyncFile | null = null
     let counters: {n: number, t: number} | null = null
     const options: SyncOptions = {

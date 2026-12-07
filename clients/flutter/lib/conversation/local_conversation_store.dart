@@ -648,14 +648,23 @@ class ConversationStore extends ChangeNotifier {
     data['local_hint_seen'] = true;
   });
 
-  Future<void> clearConversation(String id) => _write((data) {
-    final item = (data['conversations'] as List).firstWhere(
-      (e) => e['id'] == id,
-    );
-    item['messages'] = <dynamic>[];
-    item.remove('active_turn');
-    item.remove('voice_deliveries');
-  });
+  /// Empties conversation [id]. With [only] (the [messageClearKey]s there
+  /// when the user asked), just those go: what arrived later stays, whatever its
+  /// timestamp.
+  Future<void> clearConversation(String id, {Set<String>? only}) =>
+      _write((data) {
+        final item = (data['conversations'] as List).firstWhere(
+          (e) => e['id'] == id,
+        );
+        item['messages'] = only == null
+            ? <dynamic>[]
+            : [
+                for (final m in item['messages'] as List)
+                  if (m is Map && keptAfterClear(m, only)) m,
+              ];
+        item.remove('active_turn');
+        item.remove('voice_deliveries');
+      });
 
   /// Nova's first message, once, while the main chat has nothing in it.
   Future<bool> writeOpening(NovaOpening opening) => _write((data) {
@@ -944,4 +953,20 @@ class ConversationStore extends ChangeNotifier {
       throw ArgumentError('invalid_message');
     }
   }
+}
+
+/// What a clear remembers message [m] by: its id where it has one (two
+/// synced messages may share a time), else its time.
+String? messageClearKey(Map m) {
+  final id = m['id'], time = m['time'];
+  if (id is String) return 'id:$id';
+  if (time is String) return 'time:$time';
+  return null;
+}
+
+/// Whether message [m] survives a clear that took the messages [taken]
+/// (by [messageClearKey]); a message with neither was there when asked.
+bool keptAfterClear(Map m, Set<String> taken) {
+  final key = messageClearKey(m);
+  return key != null && !taken.contains(key);
 }

@@ -173,6 +173,36 @@ void main() {
     expect(local['join_plan_done'], 'p1');
   });
 
+  test(
+    'leaving takes an unwritten merge and its plan mark with the Space',
+    () async {
+      final file = _Memory();
+      final ledger = Ledger(
+        file,
+        space: 'local-1',
+        syncSetup: _Setup('phoneB'),
+      );
+      await ledger.open();
+      await ledger.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e1', 'tea'),
+      );
+      await ledger.setLocal('mark', true);
+      final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+      await ledger.startSync(
+        join: JoinStart(plan: plan, planId: 'p1'),
+      );
+      await ledger.leaveSync();
+      expect(ledger.local('pending_merge'), isNull);
+      expect(ledger.local('join_plan_done'), isNull);
+      expect(ledger.local('mark'), true);
+      final local = (jsonDecode(file.writes.last) as Map)['local'] as Map;
+      expect(local.containsKey('pending_merge'), isFalse);
+      expect(local.containsKey('join_plan_done'), isFalse);
+    },
+  );
+
   test('11 §10.1: a plan file a stop left behind after the join was saved is '
       'deleted on open, never applied again', () async {
     for (final mergedBeforeRestart in [false, true]) {

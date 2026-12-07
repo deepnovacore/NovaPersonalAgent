@@ -740,6 +740,15 @@ class Ledger extends ChangeNotifier {
         if (join != null) {
           final options = setupNow.options(_saver());
           final peeked = join.peeked;
+          // 11 §8: a Space read to its head just now knows this key's
+          // counters; without them stored, the first write or round would
+          // stop at `counter_unknown`.
+          if (peeked != null && options.counters.read() == null) {
+            options.counters.write((
+              n: peeked['n'] as int,
+              t: peeked['t'] as int,
+            ));
+          }
           sync = peeked == null
               ? SyncLedger.join(setupNow.hubSpace, options)
               : SyncLedger.open(peeked, options);
@@ -802,7 +811,12 @@ class Ledger extends ChangeNotifier {
       'state': {..._replayer.state, 'space': space},
       'seen': _replayer.seen,
     });
-    final encoded = _encode(_device!, 0, checkpoint, const [], _local);
+    // As the desktop (11 §10.1): a merge or plan mark not yet written
+    // belongs to the Space being left, never to one made or joined next.
+    final local = {..._local}
+      ..remove('pending_merge')
+      ..remove('join_plan_done');
+    final encoded = _encode(_device!, 0, checkpoint, const [], local);
     _syncEpoch++;
     await persistence.write(encoded);
     _sync = null;

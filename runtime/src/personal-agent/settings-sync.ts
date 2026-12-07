@@ -6,9 +6,12 @@ import type {PersonalSettings} from './contracts.js'
 
 /** 14 §3.1. Everything else stays on the device (§3.2). */
 export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona', 'quiet_hours', 'briefing', 'proactive_daily_cap',
-  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner'])
-/** S7 owner chooser: `auto` or a member device id. */
+  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction'])
+/** S7 owner chooser: `auto` or a member device id. This one covers the diary, schedules, news and profile. */
 export const BACKGROUND_OWNER_KEY = 'background.owner'
+/** The same for memory extraction alone. */
+export const EXTRACTION_OWNER_KEY = 'background.owner.extraction'
+const ownerKey = (key: unknown): boolean => key === BACKGROUND_OWNER_KEY || key === EXTRACTION_OWNER_KEY
 /** Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only by that device (14 §3.1). */
 export const DEVICE_KEY_PREFIX = 'device.'
 /** `extraction: false`: this device learns no memories (no memory models), so it never owns extraction (S7). */
@@ -66,7 +69,7 @@ export const devicePushKey = (key: string): string | null => {
 }
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
-const pushedKey = (key: string): boolean => key !== BACKGROUND_OWNER_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
+const pushedKey = (key: string): boolean => !ownerKey(key) && !key.startsWith(DEVICE_KEY_PREFIX)
 const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
 
 /** 14 §3.3: the persona's portable part, which both kinds of device keep. */
@@ -150,7 +153,7 @@ export class SettingsSyncModel implements LogModel {
     if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
-      (op.key !== BACKGROUND_OWNER_KEY || op.value === null || typeof op.value === 'string')
+      (!ownerKey(op.key) || op.value === null || typeof op.value === 'string')
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {
@@ -182,6 +185,7 @@ export class SettingsSyncModel implements LogModel {
     return out
   }
   get backgroundOwner(): string { const v = this.#state.settings[BACKGROUND_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
+  get extractionOwner(): string { const v = this.#state.settings[EXTRACTION_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
   erases(): boolean { return false }
 
   async changes(): Promise<Obj[]> {

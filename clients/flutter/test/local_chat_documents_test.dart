@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
@@ -84,8 +85,9 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(key.currentState!.input.text, 'Hello');
-      key.currentState!.attachmentDrafts[id]!.clear();
+      // It stays in the chat, attachments and all; the composer is free.
+      expect(key.currentState!.input.text, isEmpty);
+      expect(find.widgetWithText(FailedSend, 'Hello'), findsOneWidget);
       key.currentState!.prefill('Hello');
       await tester.pump();
       await tester.tap(find.byTooltip('Send'));
@@ -141,9 +143,10 @@ void main() {
       host.reject = true;
       await tester.tap(find.byTooltip('Send'));
       await tester.pump();
-      expect(key.currentState!.attachments, hasLength(1));
+      expect(key.currentState!.attachments, isEmpty);
+      expect(find.widgetWithText(FailedSend, 'sales.xlsx'), findsOneWidget);
       host.reject = false;
-      await tester.tap(find.byTooltip('Send'));
+      await tester.tap(find.byKey(const ValueKey('failed.resend')));
       await tester.pump();
       final messages = store.conversation(first)['messages'] as List;
       expect(

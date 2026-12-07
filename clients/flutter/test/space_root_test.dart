@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nova_mobile/space/native_scope.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/space/space_leave.dart';
 import 'package:nova_mobile/space/space_root.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -47,7 +48,7 @@ void main() {
         );
   });
   tearDown(() => SpaceStorage.active = null);
-  testWidgets('Space deletion requires confirmation and survives reopening', (
+  testWidgets('Space deletion takes effect with undo and survives reopening', (
     tester,
   ) async {
     final disk = MemorySpacePersistence();
@@ -70,20 +71,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Future<void> openConfirmation() async {
+    Future<void> delete() async {
       await tester.tap(find.byTooltip('管理空间'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除空间'));
       await tester.pumpAndSettle();
     }
 
-    await openConfirmation();
-    await tester.tap(find.text('取消'));
+    // Gone at once; undo inside the window brings it back untouched.
+    await delete();
+    expect(find.text(space.name), findsNothing);
+    await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsOneWidget);
 
-    await openConfirmation();
-    await tester.tap(find.text('删除'));
+    await delete();
+    await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsNothing);
     expect(find.text('新建空间'), findsOneWidget);
@@ -247,12 +250,13 @@ void main() {
     await tester.tap(find.text('switch'));
     await tester.pumpAndSettle();
     expect(find.text('the call ends'), findsOneWidget);
-    await tester.tap(find.byType(CupertinoDialogAction).first);
+    // The sheet's cancel stays; its one action leaves.
+    await tester.tap(find.byType(CupertinoActionSheetAction).last);
     await tester.pumpAndSettle();
     expect(catalog.selectedId, space.id);
     await tester.tap(find.text('switch'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(CupertinoDialogAction).last);
+    await tester.tap(find.byType(CupertinoActionSheetAction).first);
     await tester.pumpAndSettle();
     expect(catalog.selectedId, isNull);
     loss = null;

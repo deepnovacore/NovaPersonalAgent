@@ -1,4 +1,6 @@
 import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
+import {distinctNames} from '../personal-agent/device-mention.js'
+import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
@@ -302,6 +304,24 @@ type CleanupResult =
   | {readonly kind: 'abandoned'}
 
 /**
+ * Each device's name as the Space shows it. Members with one name ("Mac"), this device among them, each get a short id
+ * after it (device-mention.ts `distinctNames`), so the settings page, "@", the tool's enum and the task cards agree.
+ */
+export function deviceNamesOf(settings: Pick<SettingsSyncModel, 'deviceNames'>, members: ReadonlySet<string> | null): Record<string, string> {
+  const all = Object.entries(settings.deviceNames).map(([device, info]) => ({device, name: info.name || device}))
+  const names: Record<string, string> = Object.fromEntries(all.map(({device, name}) => [device, name]))
+  for (const {device, name} of distinctNames(all.filter(({device}) => !members || members.has(device)))) names[device] = name
+  return names
+}
+
+/** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
+export function delegateTargetsOf(settings: Pick<SettingsSyncModel, 'device' | 'deviceNames' | 'deviceTools'>, members: ReadonlySet<string> | null): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+  const names = deviceNamesOf(settings, members)
+  return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+    .map(([device, info]) => ({device, name: names[device] ?? device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+}
+
+/**
  * One provider-neutral realtime object graph around one already-built core assembly.
  *
  * This owner is deliberately the only caller of `RealtimeService.start()`: the service in turn is
@@ -309,6 +329,7 @@ type CleanupResult =
  * stopped `RealtimeProviderSession` and a served `CausalRuntime` are terminal even though their
  * lower-level classes expose individually idempotent methods.
  */
+
 export class RealtimeAssembly {
   readonly memoryConsumerFingerprint: string | undefined
   readonly personalAgent: PersonalAgentHost
@@ -601,17 +622,23 @@ export class RealtimeAssembly {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
   }
 
+  /** Names as every card shows them: one name per member (deviceNamesOf). */
+  #shownNames(): Record<string, string> {
+    const settings = this.#spaceLogs?.settings
+    return settings ? deviceNamesOf(settings, this.#spaceLogs?.members ?? null) : {}
+  }
+
   /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
   spaceApprovalCards(): Array<Record<string, unknown>> {
-    const names = this.spaceDeviceNames(), self = this.#spaceLogs?.work?.device
-    const name = (device: string | undefined) => device === undefined ? undefined : names[device]?.name ?? device
+    const names = this.#shownNames(), self = this.#spaceLogs?.work?.device
+    const name = (device: string | undefined) => device === undefined ? undefined : names[device] ?? device
     return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
       ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
   }
 
   /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
   spaceTaskCards(): Array<Record<string, unknown>> {
-    const names = this.spaceDeviceNames(), name = (device: string) => names[device]?.name ?? device
+    const names = this.#shownNames(), name = (device: string) => names[device] ?? device
     const targets = this.#delegateTargets()
     return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
       others: targets.filter(t => t.device !== card.executor).map(t => ({device: t.device, name: t.name}))}))
@@ -619,10 +646,8 @@ export class RealtimeAssembly {
 
   /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
   #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
-    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
-    if (!settings) return []
-    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
-      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+    const settings = this.#spaceLogs?.settings
+    return settings ? delegateTargetsOf(settings, this.#spaceLogs?.members ?? null) : []
   }
 
   /** A task card's button from this desktop (15 §P4, board A ①). */
@@ -781,7 +806,7 @@ export class RealtimeAssembly {
             executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
             parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
-            name: device => this.spaceDeviceNames()[device]?.name ?? device})
+            name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
           // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
           let free = executor.canRun()
@@ -790,7 +815,7 @@ export class RealtimeAssembly {
           host.spaceDelegateTargets = () => this.#delegateTargets()
           host.spaceDelegate = input => {
             const targets = this.#delegateTargets()
-            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.name === input.device || t.device === input.device)
+            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.device === input.device) ?? targets.find(t => t.name === input.device)
             if (target === undefined) return {error: 'device_not_found'}
             try {
               const task = tasks.create({goal: input.goal, acceptance: input.acceptance, ...(input.title ? {title: input.title} : {}), conversation: input.conversation, executor: target.device})

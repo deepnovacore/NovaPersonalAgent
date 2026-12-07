@@ -15,6 +15,8 @@ import '../agent_core/scheduled_agent_runner.dart';
 import '../permissions/system_permissions.dart';
 import '../sync/schedule_view.dart';
 import 'components.dart';
+import 'approval_card.dart';
+import 'connector_approval.dart';
 import 'schedule_detail_page.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
@@ -251,9 +253,16 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       widget.runner,
       ?widget.spaceChanges,
       ?widget.permissions,
+      scheduleDeletes,
     ]),
     builder: (context, _) {
-      final items = widget.runner.repository.items;
+      final items = [
+        for (final item in widget.runner.repository.items)
+          if (!scheduleDeletes.isHidden(
+            scheduleDeleteKey(widget.runner, item['id'] as String),
+          ))
+            item,
+      ];
       final runs = widget.runner.repository.runs;
       final space = _space, now = DateTime.now();
       final approval = widget.runner.pendingApproval;
@@ -284,43 +293,24 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         children: [
           if (items.isEmpty) ?examples,
           if (approval != null)
-            NovaCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      NovaStatusChip(
-                        t('等待确认', 'Needs your OK'),
-                        tone: NovaTone.warning,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          approval.tool,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: ApprovalCard(
+                key: ObjectKey(approval),
+                ask: approvalAskFor(
+                  approval.tool,
+                  approval.arguments,
+                  widget.language,
+                  described: connectorApproval(
+                    approval.tool,
+                    approval.arguments,
+                    widget.language,
+                    priorUnknown: approval.priorUnknown,
                   ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    approval.arguments.toString(),
-                    style: TextStyle(color: Nova.secondary, fontSize: 13),
-                  ),
-                  Wrap(
-                    children: [
-                      TextButton(
-                        onPressed: () => widget.runner.approve(false),
-                        child: Text(t('拒绝', 'Deny')),
-                      ),
-                      FilledButton(
-                        onPressed: () => widget.runner.approve(true),
-                        child: Text(t('允许这一步', 'Allow this step')),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
+                language: widget.language,
+                onAllow: () => widget.runner.approve(true),
+                onDeny: () => widget.runner.approve(false),
               ),
             ),
           if (items.isEmpty && examples == null)

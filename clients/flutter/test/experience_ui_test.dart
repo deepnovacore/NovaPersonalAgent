@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -142,7 +143,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('发送'));
         await tester.pumpAndSettle();
-        expect(key.currentState!.input.text, '保留这条草稿');
+        // Never reached the chat: kept there to resend once set up.
+        expect(key.currentState!.input.text, isEmpty);
+        expect(find.widgetWithText(FailedSend, '保留这条草稿'), findsOneWidget);
         expect(
           store.conversation(ConversationStore.mainId)['messages'],
           isEmpty,

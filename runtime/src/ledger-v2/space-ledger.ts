@@ -306,6 +306,9 @@ export class SpaceLedger {
     const options = setup.options(next => this.saveSynced(next))
     let sync: SyncLedger
     if (join !== null) {
+      // 11 §8: a Space read to its head just now knows this key's counters; without them stored, the first write or
+      // round would stop at `counter_unknown`.
+      if (join.peeked !== null && options.counters.read() === null) options.counters.write({n: join.peeked.n, t: join.peeked.t})
       sync = join.peeked === null ? SyncLedger.join(setup.hubSpace, options) : SyncLedger.open(join.peeked, options)
       const plan = join.plan
       const pending = plan !== null && (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0)

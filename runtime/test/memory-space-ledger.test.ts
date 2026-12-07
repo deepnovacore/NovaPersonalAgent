@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
@@ -14,7 +14,7 @@ import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {DesktopSpace} from '../src/memory-substrate/desktop-space.js'
 import {emptyState, replayFrom} from '../src/ledger-v2/replay.js'
 import {joinPlan, loadJoinPlan, saveJoinPlan} from '../src/ledger-v2/join-merge.js'
-import type {SyncFile} from '../src/ledger-v2/sync.js'
+import {SyncLedger, type SyncFile} from '../src/ledger-v2/sync.js'
 import {FakeIdentity, Keyring, MemoryCounters} from './support/sync-fake-hub.js'
 import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
 import {contentHash, type EntryRevision} from '../src/memory-substrate/store.js'
@@ -218,10 +218,14 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
   await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
   // A new background owner preference is elected at once, not on the minute timer.
-  const before = (await a.store.space({action: 'status'})).owner as {all: string}
+  const before = (await a.store.space({action: 'status'})).owner as {all: string, extraction: string}
   const other = (status.members as string[]).find(d => d !== before.all)!
+  // Choosing who runs schedules and the diary leaves memory extraction on its own (automatic) choice.
   const chosen = await a.store.space({action: 'owner', preference: other})
-  assert.deepEqual(chosen.owner, {preference: other, extraction: other, all: other})
+  assert.deepEqual(chosen.owner, {preference: other, extractionPreference: 'auto', extraction: before.extraction, all: other})
+  // Memory extraction is chosen on its own and leaves everything else where it was.
+  const extraction = await a.store.space({action: 'owner', work: 'extraction', preference: before.all})
+  assert.deepEqual(extraction.owner, {preference: other, extractionPreference: before.all, extraction: before.all, all: other})
 })
 
 test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
@@ -384,6 +388,19 @@ function fakeSetup(saves: SyncFile[]): LedgerSyncSetup {
   return {hubSpace: 's1', device: 'B', options: save => ({identity, counters, save: file => { saves.push(file); save(file) }})}
 }
 
+test('11 §8: a join from a Space read just now stores the counters it read, so the first write need not wait', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-counters-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const ledger = new SpaceLedger(join(dir, 'ledger.json'), 'desktop')
+  ledger.open()
+  const identity = new FakeIdentity('B', new Keyring()), counters = new MemoryCounters()
+  const setup: LedgerSyncSetup = {hubSpace: 's1', device: 'B', options: save => ({identity, counters, save})}
+  const peeked = {...SyncLedger.join('s1', setup.options(() => {})).snapshotFile(), n: 5, t: 7}
+  assert.equal(counters.read(), null)
+  ledger.startSync(setup, {plan: null, peeked})
+  assert.deepEqual(counters.read(), {n: 5, t: 7})
+})
+
 test('11 §10.1: a join saves this device\'s values and its merge plan in one write', t => {
   const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-save-'))
   t.after(() => rmSync(dir, {recursive: true, force: true}))
@@ -449,6 +466,21 @@ test('11 §10.1: a Space read empty takes nothing once this desktop has written 
   const result = await (space as unknown as {resolveJoin(choices: object): Promise<unknown>}).resolveJoin({})
   assert.deepEqual(result, {admitted: true, unread: true, reason: 'space_without_genesis'})
   assert.equal(loadJoinPlan(dir), null)
+})
+
+test('status names the members that learn no memories as the settings log has them now, not as the last round saw', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-extraction-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const accept: typeof fetch = () => Promise.resolve(new Response('{}', {status: 200}))
+  await SpaceSync.create({localSpace: 'desktop', hubUrl: 'http://127.0.0.1:9/', store: new FileBindingStore(join(dir, 'bindings')), directory: dir, fetch: accept})
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  const db = {} as unknown as LedgerDatabase
+  space.open(db)
+  t.after(() => space.close(db))
+  assert.deepEqual(space.status().extractionOff, [])
+  // The desktop's SpaceLogs writes the settings log between rounds.
+  writeFileSync(join(dir, 'settings-sync.json'), JSON.stringify({model: {settings: {'device.p1': {name: 'iPhone', model: 'iPhone', extraction: false}}, base: {}}}))
+  assert.deepEqual(space.status().extractionOff, ['p1'])
 })
 
 /** Fails the `nth` COMMIT the database sees from now on (a crash or failure at that point of the two-phase write). */
