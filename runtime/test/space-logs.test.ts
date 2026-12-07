@@ -105,6 +105,36 @@ test('a round asked for while one runs runs once more after it, shared by every 
   }
 })
 
+test('a round that fails still runs the one queued behind it, and stop() drops a queued round', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let runs = 0
+    // The first round fails outside the per-log guard (reading the link's members throws).
+    const broken = {get members(): never { throw new Error('members_unreadable') }} as unknown as SpaceLogsLink
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link: () => ++runs === 1 ? broken : null})
+    const first = logs.round(), second = logs.round()
+    await assert.rejects(first, /members_unreadable/)
+    await second
+    assert.equal(runs, 2, 'the queued round ran')
+    const third = logs.round(), fourth = logs.round()
+    assert.notEqual(fourth, second, 'no stale promise is handed out')
+    await third
+    await fourth
+    assert.equal(runs, 4)
+
+    const fifth = logs.round(), sixth = logs.round()
+    logs.stop()
+    await fifth
+    await sixth
+    assert.equal(runs, 5, 'nothing queued runs after stop()')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
 test('without a binding the logs stay idle', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   try {

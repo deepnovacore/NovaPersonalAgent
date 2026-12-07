@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr/qr.dart';
 
+import '../sync/device_targets.dart' show shortIds;
 import '../sync/hub_client.dart';
 import '../sync/member_chain.dart';
 import '../sync/space_sync.dart';
@@ -467,13 +468,12 @@ String memberLabel({
   }
 
   final name = given(device);
-  final shared = members.any(
-    (d) =>
-        d != device &&
-        d != self &&
-        given(d).toLowerCase() == name.toLowerCase(),
-  );
-  return shared ? '$name (${short(device)})' : name;
+  final group = {
+    device,
+    for (final d in members)
+      if (d != self && given(d).toLowerCase() == name.toLowerCase()) d,
+  }.toList();
+  return group.length > 1 ? '$name (${shortIds(group)[device]})' : name;
 }
 
 /// When [member] joined, from its chain record.

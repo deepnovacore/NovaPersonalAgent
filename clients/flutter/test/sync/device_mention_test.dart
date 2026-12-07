@@ -87,6 +87,24 @@ void main() {
       expect(messages.last['content'], contains('已交给 MacBook Pro'));
     },
   );
+
+  test('a device id wins over a display name that equals it', () async {
+    final model = WorkModel('phone');
+    final tasks = SpaceTasks()..bind(model);
+    final source = SpaceDelegateSource(
+      tasks: tasks,
+      targets: () => const [
+        (device: 'd-a', name: 'd-b', kind: 'desktop'),
+        (device: 'd-b', name: 'Mac', kind: 'desktop'),
+      ],
+      conversation: () => 'c',
+    );
+    await source.execute(SpaceDelegateSource.name, {
+      'goal': 'run it',
+      'device': 'd-b',
+    });
+    expect(((model.state['unsent'] as List).single as Map)['executor'], 'd-b');
+  });
 }
 
 class _Memory implements LifePersistence {

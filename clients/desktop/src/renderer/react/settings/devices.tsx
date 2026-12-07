@@ -39,11 +39,18 @@ export function lastOnline(at:string|undefined,now=Date.now()):string{
 
 const shortId=(device:string)=>device.slice(0,4).toUpperCase()
 const givenName=(status:Status,device:string)=>status.names?.[device]?.name??t('设备 {0}',shortId(device))
-/** A member's name; two members with one name ("iPhone") each get a short id after it, as "@" and the phone show them. */
+/** The shortest upper-cased id prefix, four characters at least, that tells `devices` apart (runtime `distinctNames`). */
+function shortIds(devices:string[]):Map<string,string>{
+ const longest=Math.max(...devices.map(d=>d.length))
+ for(let k=4;k<=longest;k++){const ids=devices.map(d=>d.slice(0,k).toUpperCase());if(new Set(ids).size===ids.length)return new Map(devices.map((d,i)=>[d,ids[i]!]))}
+ return new Map(devices.map(d=>[d,d]))
+}
+/** A member's name; members with one name ("Mac"), this computer among them, each get a short id after it, as "@" and the task cards show them. */
 const nameOf=(status:Status,device:string)=>{
  const name=givenName(status,device),members=status.members??[]
- const shared=members.includes(device)&&members.some(other=>other!==device&&givenName(status,other).toLowerCase()===name.toLowerCase())
- return shared?`${name} (${shortId(device)})`:name
+ if(!members.includes(device))return name
+ const group=members.filter(other=>givenName(status,other).toLowerCase()===name.toLowerCase())
+ return group.length>1?`${name} (${shortIds(group).get(device)})`:name
 }
 function DeviceIcon({status,device}:{status:Status,device:string}){
  const model=status.names?.[device]?.model??'',kind=device===status.device?'desktop':status.seen?.[device]?.kind
@@ -126,7 +133,8 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     </li>)}
    </ul>
    <div className="devices-card devices-rows">
-    {others.length>0&&owners.map(({work,label,hint,now,preference})=><label key={work} className="devices-row" htmlFor={`devices-owner-${work}`}>
+    {/* Alone again with a choice of a removed device: still shown, so it can go back to 自动. */}
+    {owners.filter(({preference})=>others.length>0||preference!=='auto'&&!members.includes(preference)).map(({work,label,hint,now,preference})=><label key={work} className="devices-row" htmlFor={`devices-owner-${work}`}>
      <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
      <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
       <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>

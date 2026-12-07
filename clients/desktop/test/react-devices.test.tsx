@@ -82,6 +82,24 @@ test('a choice of a removed device shows as removed, and picking 自动 changes 
  await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
 })
 
+test('the only other device removed while chosen: the choice still shows, so it can go back to 自动',async()=>{
+ const s=space({status:synced({members:['mac1'],seen:{},owner:{preference:'phone1',extractionPreference:'auto',extraction:'mac1',all:'mac1'}}),owner:(i:any)=>synced({members:['mac1'],seen:{},owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ assert.equal(v.container.querySelector('#devices-owner-extraction'),null,'memories never pointed elsewhere')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.selectedOptions[0].textContent,'iPhone 15（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+ await waitFor(()=>assert.equal(v.container.querySelector('#devices-owner-all'),null))
+})
+
+test('this computer and a peer with one name: both get a short id, as "@" names the peer',async()=>{
+ const v=mount(space({status:synced({members:['mac1','mac2x'],names:{mac1:{name:'Mac',model:'Mac'},mac2x:{name:'Mac',model:'Mac'}},seen:{}})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ assert.deepEqual([...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent),['Mac (MAC1)','Mac (MAC2)'])
+})
+
 test('two members with one name are told apart in the list, the choices and the remove dialog',async()=>{
  const names={mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone',model:'iPhone'},pad1:{name:'iPhone',model:'iPhone'}}
  const v=mount(space({status:synced({names})}).api)

@@ -138,7 +138,9 @@ class SpaceDelegateSource implements ExternalToolSource {
     }
     final all = targets(), device = arguments['device'];
     final target = device is String
-        ? all.where((t) => t.name == device || t.device == device).firstOrNull
+        // A device id wins over a display name that happens to equal it.
+        ? all.where((t) => t.device == device).firstOrNull ??
+              all.where((t) => t.name == device).firstOrNull
         : all.where((t) => t.kind == 'desktop').firstOrNull ?? all.firstOrNull;
     if (target == null) return {'status': 'failed', 'code': 'device_not_found'};
     final acceptance = arguments['acceptance'];

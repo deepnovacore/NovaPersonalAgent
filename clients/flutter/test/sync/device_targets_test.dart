@@ -99,4 +99,16 @@ void main() {
       );
     },
   );
+
+  test('ids that share their first four characters get as many more as it '
+      'takes', () {
+    final list = spaceDevices(
+      self: 'me',
+      selfKind: 'phone',
+      members: ['me', 'abcd1x', 'abcd2y'],
+      names: {'abcd1x': 'Mac', 'abcd2y': 'Mac'},
+    );
+    expect(list.skip(1).map((d) => d.name), ['Mac (ABCD1)', 'Mac (ABCD2)']);
+    expect(shortIds(['abcd', 'abcdef']), {'abcd': 'ABCD', 'abcdef': 'ABCDE'});
+  });
 }

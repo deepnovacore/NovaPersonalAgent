@@ -34,6 +34,16 @@ void main() {
     expect(label('wxyz2'), 'iphone (WXYZ)');
     expect(label('mac9'), 'Mac');
     expect(label('gone7'), 'Device GONE', reason: 'not named yet');
+    expect(
+      memberLabel(
+        self: 'me00',
+        device: 'abcd2y',
+        members: ['me00', 'abcd1x', 'abcd2y'],
+        names: {'abcd1x': 'Mac', 'abcd2y': 'Mac'},
+        language: 'en',
+      ),
+      'Mac (ABCD2)',
+    );
   });
 
   for (final language in ['zh', 'en']) {

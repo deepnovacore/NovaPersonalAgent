@@ -24,6 +24,22 @@ const onlineWithin = Duration(minutes: 5);
 String _short(String device) =>
     (device.length > 4 ? device.substring(0, 4) : device).toUpperCase();
 
+/// The shortest upper-cased id prefix, four characters at least, that tells
+/// [devices] apart; the whole ids if none does.
+Map<String, String> shortIds(List<String> devices) {
+  final longest = devices.fold(0, (n, d) => d.length > n ? d.length : n);
+  for (var k = 4; k <= longest; k++) {
+    final ids = [
+      for (final d in devices)
+        (d.length > k ? d.substring(0, k) : d).toUpperCase(),
+    ];
+    if (ids.toSet().length == ids.length) {
+      return {for (var i = 0; i < devices.length; i++) devices[i]: ids[i]};
+    }
+  }
+  return {for (final d in devices) d: d};
+}
+
 final _phoneModel = RegExp('iphone|ipad|android|phone', caseSensitive: false);
 
 /// The Space's members, this device first, the rest by name. A member whose
@@ -58,22 +74,29 @@ List<SpaceDevice> spaceDevices({
       if (d != self) of(d),
   ];
   // Two devices with one name ("iPhone"): each gets a short id after it, so
-  // "@" and the pickers can tell them apart.
-  final count = <String, int>{};
+  // "@" and the pickers can tell them apart; ids that share their first four
+  // characters get as many more as it takes (device-mention.ts
+  // `distinctNames`).
+  final groups = <String, List<String>>{};
   for (final d in all) {
-    count.update(d.name.toLowerCase(), (n) => n + 1, ifAbsent: () => 1);
+    (groups[d.name.toLowerCase()] ??= []).add(d.device);
   }
+  final ids = <String, String>{
+    for (final group in groups.values)
+      if (group.length > 1) ...shortIds(group),
+  };
   final others = [
     for (final d in all)
-      count[d.name.toLowerCase()]! > 1
-          ? (
-              device: d.device,
-              name: '${d.name} (${_short(d.device)})',
-              kind: d.kind,
-              here: d.here,
-              seen: d.seen,
-            )
-          : d,
+      if (ids[d.device] case final id?)
+        (
+          device: d.device,
+          name: '${d.name} ($id)',
+          kind: d.kind,
+          here: d.here,
+          seen: d.seen,
+        )
+      else
+        d,
   ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   return [if (members.contains(self)) of(self), ...others];
 }
