@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/schedule_tools.dart' show scheduleWhen;
 import '../connectors/notion/notion_connector.dart' show notionPageId;
+import 'approval_card.dart';
+import 'tool_step.dart' show toolLabel;
 
 /// A write to the user's GitHub or Notion, put in words for the confirm
 /// card: what happens where, the full text that will be sent, and the verb
@@ -375,4 +380,56 @@ class _ConnectorPreviewTextState extends State<ConnectorPreviewText> {
 
 extension on String {
   String ifEmpty(String other) => isEmpty ? other : this;
+}
+
+/// The approval card's words for [tool] with [args]: the connector's own
+/// wording when there is one ([described]), else the tool's name in words
+/// with the arguments folded into 详情.
+ApprovalAsk approvalAskFor(
+  String tool,
+  Map<String, dynamic> args,
+  String language, {
+  ConnectorApproval? described,
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  // Whole, never cut: the approval covers every character.
+  String shown(Object? value) => value is String ? value : jsonEncode(value);
+
+  final details = [
+    (t('工具', 'Tool'), tool),
+    for (final MapEntry(:key, :value) in args.entries) (key, shown(value)),
+  ];
+  final icon = switch (tool.split('.').first) {
+    'notion' => LucideIcons.notebookPen,
+    'github' => LucideIcons.circleDot,
+    'schedule' => LucideIcons.calendarClock,
+    'browser' => LucideIcons.globe,
+    _ when tool.startsWith('device') => LucideIcons.smartphone,
+    _ => LucideIcons.shieldCheck,
+  };
+  final destructive = tool.contains('delete') || tool.contains('remove');
+  if (described != null) {
+    return ApprovalAsk(
+      icon: icon,
+      title: described.title,
+      verb: described.verb,
+      preview: described.preview,
+      warning: described.warning,
+      details: details,
+      destructive: destructive,
+    );
+  }
+  return ApprovalAsk(
+    icon: icon,
+    title: toolLabel(tool, language: language),
+    verb: t('允许', 'Allow'),
+    facts: [
+      (
+        t('影响', 'Effect'),
+        t('Nova 会用详情里的内容执行一次', 'Nova runs it once with the details below'),
+      ),
+    ],
+    details: details,
+    destructive: destructive,
+  );
 }

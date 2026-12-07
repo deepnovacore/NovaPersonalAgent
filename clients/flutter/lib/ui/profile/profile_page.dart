@@ -10,7 +10,7 @@ import '../appear_once.dart';
 import '../components.dart';
 import '../nova_notice.dart';
 import '../theme.dart';
-import 'pending_forget.dart';
+import '../pending_delete.dart';
 import 'photo_bubbles.dart';
 import 'profile_detail_sheet.dart';
 import 'profile_export.dart';
@@ -94,7 +94,7 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  late final _pending = PendingForget(
+  late final _pending = PendingDelete(
     onError: (_) => _toast(_failedText, tone: NovaNoticeTone.error),
   );
   int? _seenBefore;
@@ -268,7 +268,7 @@ class _ProfilePageState extends State<ProfilePage> {
   void _forget(ProfileItem item) {
     final commit = widget.onForget;
     if (commit == null) return;
-    _pending.forget(item.key, () => commit(item));
+    _pending.delete(item.key, () => commit(item));
     final label =
         item.section == 'interests' ||
             item.section == 'keywords' ||

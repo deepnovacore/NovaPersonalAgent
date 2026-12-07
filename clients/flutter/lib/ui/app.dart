@@ -177,6 +177,7 @@ import '../conversation/local_chat_panel.dart';
 import '../conversation/local_conversation_store.dart';
 import 'task_notifications.dart';
 import 'nova_notice.dart';
+import 'pending_delete.dart';
 import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
@@ -3649,6 +3650,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _conversationClears.dispose();
     _tasks.interrupt();
     _tasks.dispose();
     _reminders?.dispose();
@@ -4046,56 +4048,47 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       phoneVoice?.active == true ||
       phoneVoice?.connecting == true;
 
+  /// Conversations cleared and still inside their undo window; the chat
+  /// shows them empty meanwhile.
+  final _conversationClears = PendingDelete();
+
+  /// The messages each pending clear takes, by [messageClearKey].
+  final _clearedThrough = <String, Set<String>>{};
+
   Future<void> _clearMain() async {
     final host = agentCore;
     if (host == null || _mainClearBlocked(host)) return;
     final cited = _diary?.citesConversation(ConversationStore.mainId) ?? false;
-    final choice = await showNovaActions(
+    // Only what is there now goes; a reply or a scheduled result arriving
+    // during the undo window stays.
+    final messages =
+        host.store.conversation(ConversationStore.mainId)['messages'] as List;
+    final taken = {
+      for (final m in messages)
+        if (m is Map) ?messageClearKey(m),
+    };
+    if (taken.isEmpty) return;
+    _clearedThrough[ConversationStore.mainId] = taken;
+    _conversationClears.deleteWithUndo(
       context,
+      key: conversationClearKey(ConversationStore.mainId),
+      reveal: true,
+      commit: () async {
+        // A call or a run started inside the window: keep everything.
+        if (_mainClearBlocked(host)) throw StateError('main_busy');
+        await host.clearConversation(
+          ConversationStore.mainId,
+          only: taken,
+          clearDerivedContext: () async => voiceDelegates
+              ?.clearConversationContext(ConversationStore.mainId),
+        );
+      },
+      title: _t('已清空主对话', 'Main conversation cleared'),
+      detail: cited
+          ? _t('引用它的日记也会一并删掉', 'Diary entries citing it go too')
+          : null,
       language: language,
-      title: [
-        _t(
-          named('清空后，主对话里的消息会全部删除，无法恢复。Nova 记住的事不会丢。', _assistantName),
-          'All messages in the main conversation will be deleted. What $_assistantName remembers stays.',
-        ),
-        if (cited)
-          _t(
-            '引用这段对话的日记也会一并删除，且不会重写。',
-            'Diary entries that cite it will be deleted too and not written again.',
-          ),
-      ].join('\n'),
-      actions: [
-        (
-          value: 'clear',
-          label: _t('清空主对话', 'Clear main conversation'),
-          destructive: true,
-        ),
-      ],
     );
-    final confirmed = choice == 'clear';
-    if (confirmed != true || !mounted || _mainClearBlocked(host)) return;
-    try {
-      await host.clearConversation(
-        ConversationStore.mainId,
-        clearDerivedContext: () async =>
-            voiceDelegates?.clearConversationContext(ConversationStore.mainId),
-      );
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: _t('已清空主对话', 'Main conversation cleared'),
-          tone: NovaNoticeTone.success,
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: _t('没清掉，再试一次？', 'Didn’t clear. Try again?'),
-          tone: NovaNoticeTone.error,
-        );
-      }
-    }
   }
 
   /// An open task keeps only the back affordance; the tab bar says “Tasks”.
@@ -4361,6 +4354,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   if (hasChat)
                                     LocalChatPanel(
                                       key: localConversation,
+                                      clears: _conversationClears,
+                                      clearedThrough: (id) =>
+                                          _clearedThrough[id],
                                       speech: speechPlayer,
                                       bottomReserve: _chatReserve,
                                       headerCollapsed: floatingHeader

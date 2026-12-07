@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:nova_mobile/connectors/feishu/host.dart';
 import 'package:nova_mobile/connectors/feishu/collection.dart';
 import 'package:nova_mobile/connectors/feishu/auth.dart';
@@ -268,7 +269,7 @@ void main() {
       await tester.ensureVisible(find.text('停止模型使用消息'));
       await tester.tap(find.text('停止模型使用消息'));
       await tester.pumpAndSettle();
-      expect(find.text('停止使用消息并删除生成内容？'), findsOneWidget);
+      expect(find.byType(CupertinoActionSheet), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(
@@ -620,7 +621,7 @@ void main() {
     expect(host.disconnects, isEmpty);
     await tester.tap(disconnect);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('feishu.confirm')));
+    await tester.tap(find.text('断开并删除'));
     await tester.pumpAndSettle();
     expect(host.disconnects, [true]);
     expect(tester.takeException(), isNull);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
@@ -218,7 +219,7 @@ void main() {
     await fixture.close(tester);
   });
 
-  testWidgets('a spoken draft returns to text and sending it to the pad', (
+  testWidgets('a spoken draft that fails to send stays in the chat to resend', (
     tester,
   ) async {
     final fixture = _ComposerFixture();
@@ -242,16 +243,16 @@ void main() {
     expect(find.byType(DictationPad), findsNothing);
     expect(state.input.text, '讲完的话');
     expect(fixture.store.conversation(fixture.first)['messages'], isEmpty);
-    // A failed send brings the spoken draft back into view.
+    // A failed send keeps the spoken words in the chat, ready to resend.
     await tester.tap(find.byTooltip('发送'));
     await tester.pumpAndSettle();
-    expect(find.byType(DictationPad), findsNothing);
-    expect(state.input.text, '讲完的话');
+    expect(find.widgetWithText(FailedSend, '讲完的话'), findsOneWidget);
+    expect(state.input.text, isEmpty);
     refuse = false;
     // The failure notice floats over the composer until dismissed.
     NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('发送'));
+    await tester.tap(find.byKey(const ValueKey('failed.resend')));
     await tester.pump();
     expect(sent, ['讲完的话']);
     expect(find.byType(DictationPad), findsOneWidget);

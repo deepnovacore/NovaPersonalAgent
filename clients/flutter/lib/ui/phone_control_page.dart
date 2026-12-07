@@ -137,24 +137,16 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
   };
 
   Future<void> _unpair() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(c.unpairTitle),
-        content: Text(c.unpairBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(c.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Nova.red),
-            child: Text(c.unpairConfirm),
-          ),
-        ],
-      ),
-    );
+    final confirmed =
+        await showNovaActions(
+          context,
+          language: widget.language,
+          title: c.unpairBody,
+          actions: [
+            (value: 'unpair', label: c.unpairConfirm, destructive: true),
+          ],
+        ) ==
+        'unpair';
     if (confirmed == true && mounted) {
       await _guard(() => watcher.run(widget.channel.unpair));
     }

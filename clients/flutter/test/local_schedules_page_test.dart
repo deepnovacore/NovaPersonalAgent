@@ -256,7 +256,10 @@ void main() {
     expect(runner.repository.items.single['enabled'], isFalse);
     await tester.tap(find.byKey(const ValueKey('schedule.delete')));
     await settle(tester);
-    await tester.tap(find.text('删除'));
+    // Off the list at once; deleted after the undo window.
+    expect(find.text('已删除定时任务「Dawn」'), findsOneWidget);
+    expect(runner.repository.items, hasLength(1));
+    await tester.pump(const Duration(seconds: 7));
     await settle(tester);
     await settle(tester);
     expect(runner.repository.items, isEmpty);

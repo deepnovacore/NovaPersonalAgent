@@ -9,7 +9,6 @@ import '../personal/life_host.dart';
 import '../sync/hub_client.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
-import 'motion.dart';
 import 'theme.dart';
 
 // Board official-hub-1205 A⑥: Devices › Advanced › Sync server. Before sync
@@ -218,45 +217,23 @@ class _SyncServerPageState extends State<SyncServerPage> {
   ];
 
   Future<void> _erase() async {
-    final sure = await showNovaSheet<bool>(
-      context,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                t('删除服务器上的数据？', 'Delete the data on the server?'),
-                style: NovaText.heading,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                t(
-                  '服务器上这个空间的加密内容会被删掉，不能撤销。这台设备上的内容不受影响，同步随之关闭。',
-                  'This Space’s encrypted content on the server is deleted; this can’t be undone. Content on this device stays, and sync turns off.',
-                ),
-                style: NovaText.body.copyWith(color: Nova.secondary),
-              ),
-              const SizedBox(height: 16),
-              TextButton(
-                key: const ValueKey('server.erase.confirm'),
-                onPressed: () => Navigator.pop(sheet, true),
-                child: Text(
-                  t('删除', 'Delete'),
-                  style: TextStyle(color: Nova.red),
-                ),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(sheet, false),
-                child: Text(t('取消', 'Cancel')),
-              ),
-            ],
+    final sure =
+        await showNovaActions(
+          context,
+          language: widget.language,
+          title: t(
+            '服务器上这个空间的加密内容会被删掉，不能撤销。这台设备上的内容不受影响，同步随之关闭。',
+            'This Space’s encrypted content on the server is deleted; this can’t be undone. Content on this device stays, and sync turns off.',
           ),
-        ),
-      ),
-    );
+          actions: [
+            (
+              value: 'erase',
+              label: t('删除服务器上的数据', 'Delete the data on the server'),
+              destructive: true,
+            ),
+          ],
+        ) ==
+        'erase';
     if (sure != true || !mounted) return;
     setState(() {
       erasing = true;
