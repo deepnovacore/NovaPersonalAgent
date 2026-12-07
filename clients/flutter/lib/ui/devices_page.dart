@@ -112,8 +112,10 @@ class _DevicesPageState extends State<DevicesPage> {
       try {
         await host.readSyncPrefs();
         // A join that finished on the hub but not here: finish it rather
-        // than make a second Space over it.
-        if (!await host.adoptSavedBinding().catchError((Object _) => false)) {
+        // than make a second Space over it. A binding that can't be read
+        // now (keychain locked, ledger not open) stops here: going on would
+        // write a new Space over it.
+        if (!await host.adoptSavedBinding()) {
           if (!mounted) return;
           // A build with no server of its own: pick one first, then go on.
           if (host.chosenHub.isEmpty) {
@@ -157,6 +159,7 @@ class _DevicesPageState extends State<DevicesPage> {
   /// This device joins a Space that already exists elsewhere; what it has is
   /// merged in.
   Future<void> _joinOther() async {
+    if (busy) return;
     final directory = await host.syncDirectory();
     if (!mounted) return;
     final link = await openJoinSpace(
@@ -166,14 +169,19 @@ class _DevicesPageState extends State<DevicesPage> {
       directory: directory,
       hasContent: true,
     );
-    if (link == null) return;
+    if (link == null || !mounted) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
     try {
       await host.joinSyncedSpace(link);
-      if (mounted) setState(() => error = null);
     } catch (failure) {
       // The binding is saved: the ledger finishes the join the next time it
       // opens, or 添加设备 does now.
       _fail(failure);
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -304,7 +312,7 @@ class _DevicesPageState extends State<DevicesPage> {
           const SizedBox(height: 12),
           FilledButton(
             key: const ValueKey('devices.removed.rejoin'),
-            onPressed: () => unawaited(_joinOther()),
+            onPressed: busy ? null : () => unawaited(_joinOther()),
             child: Text(t('重新加入', 'Join again')),
           ),
         ],
@@ -388,8 +396,8 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                SizedBox(
-                  height: 50,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
                   child: FilledButton(
                     key: const ValueKey('devices.join'),
                     onPressed: busy ? null : () => unawaited(_joinOther()),
@@ -399,8 +407,8 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 50,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
                   child: FilledButton.tonal(
                     key: const ValueKey('devices.add'),
                     style: FilledButton.styleFrom(
@@ -413,8 +421,8 @@ class _DevicesPageState extends State<DevicesPage> {
                 ),
               ] else ...[
                 const SizedBox(height: 14),
-                SizedBox(
-                  height: 50,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
                   child: FilledButton(
                     key: const ValueKey('devices.add'),
                     onPressed: busy ? null : () => unawaited(_add()),
@@ -452,7 +460,7 @@ class _DevicesPageState extends State<DevicesPage> {
               style: TextStyle(color: Nova.secondary, fontSize: 15),
             ),
           ),
-          Icon(LucideIcons.chevronRight, size: 16, color: Nova.tertiary),
+          const CupertinoListTileChevron(),
         ],
       ),
     ),
