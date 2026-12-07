@@ -156,4 +156,34 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     host.dispose();
   });
+
+  testWidgets('a finger resting on the list mid-scroll keeps it there', (
+    tester,
+  ) async {
+    final (host, panel) = await mount(tester);
+    panel.scroll.jumpTo(0);
+    await tester.pump();
+    await tester.showKeyboard(find.byType(TextField).first);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Hi');
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(gap(panel.scroll), greaterThan(100));
+    // Press and hold, no movement: the animation stops under the finger.
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byType(Scrollable).first),
+    );
+    await tester.pump();
+    final held = panel.scroll.position.pixels;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(panel.scroll.position.pixels, held);
+    expect(gap(panel.scroll), greaterThan(100));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(gap(panel.scroll), greaterThan(100));
+    await tester.pumpWidget(const SizedBox());
+    host.dispose();
+  });
 }

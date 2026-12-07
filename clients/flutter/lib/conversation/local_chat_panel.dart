@@ -521,6 +521,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   bool _following = false;
 
+  /// Which follow is the latest: an older one finishing leaves it alone.
+  int _followGen = 0;
+
   void _followInput() {
     atBottom = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -529,19 +532,25 @@ class LocalChatPanelState extends State<LocalChatPanel>
         scroll.jumpTo(scroll.position.maxScrollExtent);
         return;
       }
+      final gen = ++_followGen;
+      final target = scroll.position.maxScrollExtent;
       _following = true;
       scroll
           .animateTo(
-            scroll.position.maxScrollExtent,
+            target,
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
           )
           .whenComplete(() {
+            if (gen != _followGen) return;
             _following = false;
             if (!mounted || !scroll.hasClients) return;
             final position = scroll.position;
-            // A finger took over: the list is theirs.
-            if (position.isScrollingNotifier.value) {
+            // A finger took over, moving or just resting on the list (a
+            // hold, which isn't scrolling): the run stopped short of where
+            // it was going, and the list is theirs.
+            if (position.isScrollingNotifier.value ||
+                (position.pixels - target).abs() > 0.5) {
               atBottom = position.extentAfter < 100;
               return;
             }
