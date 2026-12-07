@@ -76,6 +76,8 @@ import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
 import '../ui/nova_notice.dart';
+import '../sync/device_mention.dart';
+import '../sync/space_task_runner.dart' show DelegateTarget;
 import '../ui/approval_card.dart';
 import '../ui/failed_send.dart';
 import '../ui/pending_delete.dart';
@@ -191,6 +193,10 @@ class LocalChatPanel extends StatefulWidget {
     this.onUserName,
     this.headerCollapsed,
     this.onTaskText,
+    this.mentionTargets,
+    this.handOffTargets,
+    this.mentionDetail,
+    this.onMention,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -299,6 +305,22 @@ class LocalChatPanel extends StatefulWidget {
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
+
+  /// Space devices "@" can name (15 §P4); empty hides the dropdown.
+  final List<DelegateTarget> Function()? mentionTargets;
+
+  /// The devices an "@" actually hands a message to: [mentionTargets] less
+  /// this device (「@本机 叫我小明」 still goes to Nova here, so the name is
+  /// still taken). Null means all of [mentionTargets].
+  final List<DelegateTarget> Function()? handOffTargets;
+
+  /// What each "@" row says about its device (在线 / 2 小时前在线 · 上线后
+  /// 开始); null says phone or computer.
+  final String Function(DelegateTarget device)? mentionDetail;
+
+  /// Hands "@设备名 …" to that device; false when the text names none, and
+  /// the message then goes to the model as usual.
+  final Future<bool> Function(String conversationId, String text)? onMention;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -1637,6 +1659,99 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  String? _mentionDismissed;
+
+  /// The "@" dropdown: the Space's other devices whose name starts with what
+  /// follows "@"; a tap puts "@名字 " in the draft.
+  Widget _mentionMenu(String draft) {
+    final targets = widget.mentionTargets!();
+    final candidates = _mentionDismissed == draft
+        ? const <DelegateTarget>[]
+        : mentionCandidates(draft, targets);
+    if (candidates.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('device-mention-menu'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      child: Container(
+        decoration: novaFloating(context, radius: 18),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        // Many devices or large text scroll inside, never past the composer.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .4,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t(
+                            '交给这台设备去做，结果会回到这里',
+                            'Hand it to this device; the result comes back here',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        tooltip: t('关闭', 'Close'),
+                        onPressed: () =>
+                            setState(() => _mentionDismissed = draft),
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final device in candidates)
+                  ListTile(
+                    key: ValueKey('device-mention:${device.device}'),
+                    dense: true,
+                    leading: Icon(
+                      device.kind == 'phone'
+                          ? LucideIcons.smartphone
+                          : LucideIcons.laptop,
+                      size: 18,
+                    ),
+                    title: Text(device.name),
+                    subtitle: Text(
+                      widget.mentionDetail?.call(device) ??
+                          (device.kind == 'phone'
+                              ? t('手机', 'Phone')
+                              : t('电脑', 'Computer')),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () {
+                      final next = '@${device.name} ';
+                      input.value = TextEditingValue(
+                        text: next,
+                        selection: TextSelection.collapsed(offset: next.length),
+                      );
+                      _inputFocus.requestFocus();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _send() async {
     final host = widget.host;
     if (host.busy && host.activeConversationId == widget.conversationId) {
@@ -1704,7 +1819,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (hintShown) unawaited(host.store.markLocalHintSeen());
     // A receipt belongs to the message that set the name.
     if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
-    final given = widget.onUserName == null || draft.isEmpty
+    // "@设备 叫我小明" is a task for that device, not this phone's name.
+    final mentioned =
+        widget.onTaskText == null &&
+        files.isEmpty &&
+        widget.mentionTargets != null &&
+        parseDeviceMention(
+              draft,
+              (widget.handOffTargets ?? widget.mentionTargets)!(),
+            ) !=
+            null;
+    final given = widget.onUserName == null || draft.isEmpty || mentioned
         ? null
         : userNameFrom(draft, askedName: _askedName(origin));
     if (given != null) {
@@ -1768,7 +1893,13 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
 
     try {
-      if (sendTask == null) {
+      final mention = widget.onMention;
+      if (sendTask == null &&
+          mention != null &&
+          files.isEmpty &&
+          await mention(origin, text)) {
+        // Handed to another device; nothing for the model to answer.
+      } else if (sendTask == null) {
         await host.send(
           origin,
           text,
@@ -4155,6 +4286,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     sends: _sendsOnRelease(
                       dictation!.busy ? _dictationBase : input.text,
                     ),
+                  ),
+                // Not while talking or with files attached: "@" then only
+                // goes to Nova here, so offering devices would mislead.
+                if (widget.onTaskText == null &&
+                    widget.onVoiceText == null &&
+                    attachments.isEmpty &&
+                    widget.mentionTargets != null)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: input,
+                    builder: (context, value, _) => _mentionMenu(value.text),
                   ),
                 SafeArea(
                   top: false,
