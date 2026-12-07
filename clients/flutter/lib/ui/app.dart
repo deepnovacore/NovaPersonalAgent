@@ -13,6 +13,7 @@ import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
+import '../conversation/proactive_inbox.dart';
 import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
@@ -741,14 +742,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  /// A task notification the user tapped opens that task.
+  /// A notification the user tapped opens its message, or else its task.
   Future<void> _takeOpenedTask() async {
     // The tap is kept natively until there is a chat to open it in.
     if (agentCore == null) return;
-    final id = await ScheduleWake.takeOpened();
+    final opened = await ScheduleWake.takeOpened();
     final host = agentCore;
-    if (id == null || !mounted || host == null) return;
-    _openTask(id);
+    if (!mounted || host == null) return;
+    if (openedMessage(opened) case final target?) {
+      await _openMessage(target.conversation, target.message);
+    } else if (opened?.task case final id?) {
+      _openTask(id);
+    }
+  }
+
+  /// Imports settled scheduled runs into the main conversation now.
+  void Function()? _syncScheduledResults;
+
+  /// Opens [conversation] at message [messageId]. A message not on this
+  /// phone yet (the conversation sync or a scheduled result is bringing it)
+  /// is waited for a while; without it the conversation opens at its end.
+  Future<void> _openMessage(String conversation, String messageId) async {
+    final host = agentCore;
+    if (host == null) return;
+    var shown = _openTask(conversation);
+    _syncScheduledResults?.call();
+    final found = await waitForMessage(host.store, conversation, messageId);
+    if (!mounted || !found) return;
+    // A conversation that only just arrived opens now.
+    shown = shown || _openTask(conversation);
+    if (!shown) return;
+    await WidgetsBinding.instance.endOfFrame;
+    final panel = localConversation.currentState;
+    if (!mounted ||
+        panel == null ||
+        !panel.widget.active ||
+        panel.widget.conversationId != conversation) {
+      return;
+    }
+    await panel.revealMessage(messageId);
   }
 
   /// Conversations already told the on-device model has no tools.
@@ -1748,9 +1780,34 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           unawaited(_permissions.request(SystemPermission.notifications));
       setState(() => localSchedules = scheduler);
       _bindSpaceSchedules();
+      unawaited(_openScheduledResults(host, scheduler));
     } catch (_) {
       // Chat and voice remain available when a cold background engine owns the
       // scheduler or protected storage cannot be opened.
+    }
+  }
+
+  /// Settled scheduled runs become messages of the main conversation. Only
+  /// this engine writes them: the background one never opens the store.
+  Future<void> _openScheduledResults(
+    AgentCoreHost host,
+    ScheduledAgentRunner scheduler,
+  ) async {
+    try {
+      final directory = await SpaceStorage.directory();
+      final inbox = ScheduledResultsInbox(
+        File('${directory.path}/proactive-delivered-v1.json'),
+      );
+      void sync() => unawaited(
+        inbox
+            .sync(host.store, scheduler.repository.runs, scheduler.storedResult)
+            .catchError((Object _) {}),
+      );
+      scheduler.addListener(sync);
+      _syncScheduledResults = sync;
+      sync();
+    } catch (_) {
+      // Results stay on the schedules page.
     }
   }
 
@@ -2686,7 +2743,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               assistantName: _assistantName,
               avatar: _progressAvatar,
             ),
-      diaryCount: diary?.entries.length,
+      diaryCount: diary == null ? null : () => diary.entries.length,
+      diaryChanges: diary,
       // The same profile the bottom bar's tab shows, kept current there.
       profile: _experience
           ? null
@@ -3397,20 +3455,28 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _pendingCallMessages.add(text);
       return;
     }
-    await host.store.append(ConversationStore.mainId, {
-      'role': 'assistant',
-      'content': text,
-    }, external: true);
+    await _storeCallMessage(host, text);
   }
+
+  Future<void> _storeCallMessage(AgentCoreHost host, String text) =>
+      deliverProactive(
+        host.store,
+        id: 'call:${DateTime.now().microsecondsSinceEpoch}',
+        text: text,
+        envelope: {
+          'v': 1,
+          'kind': 'task_result',
+          'source': {'type': 'call', 'id': 'answered'},
+          'admission': 'exempt',
+          'urgency': 'normal',
+        },
+      );
 
   Future<void> _flushCallMessages(AgentCoreHost host) async {
     while (_pendingCallMessages.isNotEmpty) {
       final text = _pendingCallMessages.first;
       try {
-        await host.store.append(ConversationStore.mainId, {
-          'role': 'assistant',
-          'content': text,
-        }, external: true);
+        await _storeCallMessage(host, text);
       } catch (_) {}
       _pendingCallMessages.removeAt(0);
     }
@@ -4204,6 +4270,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           .items
                                           .where((e) => e['id'] == id)
                                           .firstOrNull,
+                                      scheduleIds: () => {
+                                        for (final e
+                                            in localSchedules
+                                                    ?.repository
+                                                    .items ??
+                                                const <Map>[])
+                                          if (e['id'] is String)
+                                            e['id'] as String,
+                                      },
+                                      onOpenSchedule: (_) => setState(() {
+                                        _tab = HomeTab.tasks;
+                                        _taskOpen = false;
+                                        _taskSegment = HomeSegment.schedules;
+                                      }),
                                       onConnectWeather:
                                           _weather == null ||
                                               _weather!.connected
@@ -4449,6 +4529,56 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
 /// Runs [onResume] each time the app comes to the foreground, whatever state
 /// it comes from.
+/// The message a tapped notification points at, in its conversation (the
+/// main one when it names none); null when it names no message. A message
+/// wins over a task.
+@visibleForTesting
+({String conversation, String message})? openedMessage(
+  ({String? task, String? conversation, String? message})? opened,
+) {
+  final message = opened?.message;
+  if (message == null || message.isEmpty) return null;
+  final conversation = opened?.conversation;
+  return (
+    conversation: conversation == null || conversation.isEmpty
+        ? ConversationStore.mainId
+        : conversation,
+    message: message,
+  );
+}
+
+/// Whether message [id] of [conversation] is in [store], waiting up to
+/// [timeout] for it to arrive.
+@visibleForTesting
+Future<bool> waitForMessage(
+  ConversationStore store,
+  String conversation,
+  String id, {
+  Duration timeout = const Duration(seconds: 15),
+}) {
+  bool has() =>
+      (store.conversations
+                  .where((c) => c['id'] == conversation)
+                  .firstOrNull?['messages']
+              as List?)
+          ?.any((m) => m is Map && m['id'] == id) ==
+      true;
+  if (has()) return Future.value(true);
+  final arrived = Completer<bool>();
+  void check() {
+    if (!arrived.isCompleted && has()) arrived.complete(true);
+  }
+
+  store.addListener(check);
+  final timer = Timer(timeout, () {
+    if (!arrived.isCompleted) arrived.complete(false);
+  });
+  return arrived.future.whenComplete(() {
+    timer.cancel();
+    store.removeListener(check);
+  });
+}
+
 class _ResumeObserver with WidgetsBindingObserver {
   _ResumeObserver(this.onResume);
   final VoidCallback onResume;

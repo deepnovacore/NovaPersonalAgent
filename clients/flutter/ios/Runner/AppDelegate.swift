@@ -59,8 +59,13 @@ import Network
   }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
-    if let task = response.notification.request.content.userInfo["nova_task"] as? String {
-      NovaScheduleBridge.openedTask = task
+    let info = response.notification.request.content.userInfo
+    var opened: [String: String] = [:]
+    for (key, field) in [("nova_task", "task"), ("nova_conversation", "conversation"), ("nova_message", "message")] {
+      if let value = info[key] as? String { opened[field] = value }
+    }
+    if !opened.isEmpty {
+      NovaScheduleBridge.opened = opened
       // Already on screen: the chat opens it now rather than on the next return.
       scheduleOpened?.invokeMethod("opened", arguments: nil)
     }

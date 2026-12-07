@@ -36,9 +36,12 @@ internal object NovaPushCrypto {
     fun remove(context: Context, handle: String) {
         context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).edit().remove(handle).commit()
     }
-    /** A notice for [handle] (12-hub-spec §2.7.1): `(kind, title, body)`; throws for anything else. */
-    /** The opened notice; [tag] only when the sender sealed one (the routing copy beside it is not trusted). */
-    data class Opened(val kind: String, val title: String, val body: String, val tag: String?)
+    /** The opened notice; [tag], [conversation] and [message] only when the sender sealed them (the routing copy
+     * beside the ciphertext is not trusted). */
+    data class Opened(val kind: String, val title: String, val body: String, val tag: String?, val conversation: String?, val message: String?)
+    /** A conversation or message id: 1–128 printable ASCII characters other than `"` and `\`. */
+    private val id = Regex("^[\\x21\\x23-\\x5B\\x5D-\\x7E]{1,128}$")
+    /** A notice for [handle] (12-hub-spec §2.7.1); throws for anything else. */
     fun decrypt(context: Context, handle: String, compact: String): Opened {
         val wrapped = context.getSharedPreferences("nova_push_keys", Context.MODE_PRIVATE).getString(handle, null)!!.split('.')
         val unwrap = Cipher.getInstance("AES/GCM/NoPadding")
@@ -49,8 +52,8 @@ internal object NovaPushCrypto {
         // Strings only: getString would turn a number or null into its text.
         fun text(name: String): String = plain.opt(name) as? String ?: throw IllegalArgumentException(name)
         val kind = text("kind"); val title = text("title"); val body = text("body")
-        require(kind in setOf("result", "approval", "reminder") && title.length <= 120 && body.length <= 1024)
-        val tag = if (plain.has("tag")) text("tag").also { require(Regex("^[A-Za-z0-9_-]{1,64}$").matches(it)) } else null
-        return Opened(kind, title, body, tag)
+        require(kind in setOf("result", "approval", "reminder", "message") && title.length <= 120 && body.length <= 1024)
+        fun optional(name: String, pattern: Regex): String? = if (plain.has(name)) text(name).also { require(pattern.matches(it)) } else null
+        return Opened(kind, title, body, optional("tag", Regex("^[A-Za-z0-9_-]{1,64}$")), optional("conversation", id), optional("message", id))
     }
 }

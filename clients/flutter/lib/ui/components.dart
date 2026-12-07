@@ -1312,10 +1312,19 @@ class MessageHold extends StatelessWidget {
     required this.language,
     required this.child,
     this.onRegenerate,
+    this.feedback,
+    this.onFeedback,
   });
   final String copy;
   final String language;
   final VoidCallback? onRegenerate;
+
+  /// The feedback shown as chosen: `like`, `dislike` or null.
+  final String? feedback;
+
+  /// Offers 「有用 / 没用」 when set, and gets the value to store: the item
+  /// chosen, or null when it is the one shown as chosen.
+  final ValueChanged<String?>? onFeedback;
   final Widget child;
 
   String _t(String zh, String en) => language == 'zh' ? zh : en;
@@ -1324,12 +1333,20 @@ class MessageHold extends StatelessWidget {
     unawaited(HapticFeedback.mediumImpact());
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
-    Widget row(IconData icon, String label) => Row(
-      children: [
-        Icon(icon, size: 18, color: Nova.secondary),
-        const SizedBox(width: 12),
-        Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
-      ],
+    Widget row(IconData icon, String label, {bool chosen = false}) => Semantics(
+      selected: chosen,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: Nova.secondary),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+          if (chosen) ...[
+            const Spacer(),
+            const SizedBox(width: 16),
+            Icon(LucideIcons.check, size: 18, color: Nova.accent),
+          ],
+        ],
+      ),
     );
     final choice = await showMenu<String>(
       context: context,
@@ -1351,6 +1368,26 @@ class MessageHold extends StatelessWidget {
             value: 'regenerate',
             child: row(LucideIcons.rotateCw, _t('重新生成', 'Regenerate')),
           ),
+        if (onFeedback != null) ...[
+          PopupMenuItem(
+            key: const ValueKey('message.feedback.like'),
+            value: 'like',
+            child: row(
+              LucideIcons.thumbsUp,
+              _t('有用', 'Helpful'),
+              chosen: feedback == 'like',
+            ),
+          ),
+          PopupMenuItem(
+            key: const ValueKey('message.feedback.dislike'),
+            value: 'dislike',
+            child: row(
+              LucideIcons.thumbsDown,
+              _t('没用', 'Not helpful'),
+              chosen: feedback == 'dislike',
+            ),
+          ),
+        ],
       ],
     );
     if (!context.mounted) return;
@@ -1366,6 +1403,9 @@ class MessageHold extends StatelessWidget {
         );
       case 'regenerate':
         onRegenerate?.call();
+      case 'like' || 'dislike':
+        // Decided by what the menu showed: the chosen one is taken back.
+        onFeedback?.call(choice == feedback ? null : choice);
     }
   }
 
@@ -1392,9 +1432,11 @@ class MessageHold extends StatelessWidget {
       ),
     },
     child: Semantics(
-      onLongPressHint: onRegenerate == null
-          ? _t('复制', 'Copy')
-          : _t('复制或重新生成', 'Copy or regenerate'),
+      onLongPressHint: [
+        _t('复制', 'Copy'),
+        if (onRegenerate != null) _t('重新生成', 'regenerate'),
+        if (onFeedback != null) _t('评价是否有用', 'say if it helped'),
+      ].join(_t('或', ' or ')),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPressStart: (details) =>

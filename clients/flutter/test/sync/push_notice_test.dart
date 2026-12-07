@@ -29,6 +29,8 @@ void main() {
         n['title'] as String,
         n['body'] as String,
         tag: n['tag'] as String?,
+        conversation: n['conversation'] as String?,
+        message: n['message'] as String?,
       );
       expect(noticePlaintext(notice), v['plaintext'], reason: '${v['name']}');
       expect(
@@ -44,7 +46,10 @@ void main() {
           plain['title'] as String,
           plain['body'] as String,
           tag: plain['tag'] as String?,
+          conversation: plain['conversation'] as String?,
+          message: plain['message'] as String?,
         ),
+        reason: '${v['name']}',
       );
     }
     for (final r in (fixture['rejects'] as List).cast<Map>()) {
@@ -70,6 +75,36 @@ void main() {
       expect(
         sealNotice(k, Notice(NoticeKind.result, 'x' * 120, body)).length,
         lessThanOrEqualTo(noticeMaxBytes),
+      );
+    }
+    // Every optional field at its longest still fits, on the longest kind.
+    final id = '~' * 128;
+    final full = Notice(
+      NoticeKind.approval,
+      notice.title,
+      notice.body,
+      tag: 'x' * 64,
+      conversation: id,
+      message: id,
+    );
+    final sealed = sealNotice(k, full);
+    expect(sealed.length, lessThanOrEqualTo(noticeMaxBytes));
+    final opened = openNotice(k, sealed)!;
+    expect(
+      [opened.tag, opened.conversation, opened.message],
+      [full.tag, id, id],
+    );
+    for (final bad in ['', 'x' * 129, 'a"b', r'a\b', 'a b', 'é']) {
+      expect(
+        () => noticePlaintext(
+          Notice(NoticeKind.message, 't', 'b', conversation: bad),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () =>
+            noticePlaintext(Notice(NoticeKind.message, 't', 'b', message: bad)),
+        throwsArgumentError,
       );
     }
   });
