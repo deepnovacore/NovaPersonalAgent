@@ -51,6 +51,17 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseWorkspaceDirectory: () => ipcRenderer.invoke('nova:orch:workspace-directory'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
+    remind: payload => ipcRenderer.invoke('nova:personal:remind', payload),
+    onReminderAction: callback => {
+      const listener = (_event, value) => { if (['done','snooze'].includes(value?.action) && typeof value.todo_id === 'string' && typeof value.remind_at === 'string') callback({action: value.action, todo_id: value.todo_id, remind_at: value.remind_at}) }
+      ipcRenderer.on('nova:personal:reminder-action', listener)
+      return () => ipcRenderer.removeListener('nova:personal:reminder-action', listener)
+    },
+    onReminderFailed: callback => {
+      const listener = () => callback()
+      ipcRenderer.on('nova:personal:reminder-failed', listener)
+      return () => ipcRenderer.removeListener('nova:personal:reminder-failed', listener)
+    },
     wake: () => ipcRenderer.invoke('nova:personal:wake'),
     localToolApproval: mode => ipcRenderer.invoke('nova:personal:local-tool-approval', mode),
     showPresentationError: message => ipcRenderer.invoke('nova:personal:presentation-error', message),

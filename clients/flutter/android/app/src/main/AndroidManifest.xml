@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Reminders the owner set (issue #44) ring on the minute. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Phone calls: granted to Nova by its shell helper during call setup, never requested from Play. -->
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
@@ -41,6 +44,14 @@
         <receiver android:name=".phone.HandoverAction" android:exported="false" />
         <receiver android:name=".phone.HandBackAction" android:exported="false" />
         <receiver android:name=".NovaReminderReceiver" android:exported="false" />
+        <receiver android:name=".NovaReminderActions" android:exported="false" />
+        <!-- Exported only so the system's protected boot/replace broadcasts reach it. -->
+        <receiver android:name=".NovaReminderBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".phone.setup.PairingService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated wireless debugging pairing while system Settings is visible" />

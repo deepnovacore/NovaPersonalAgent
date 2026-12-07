@@ -2233,6 +2233,8 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "系统通知正常。你正在使用工作台时不会重复弹出。": "System notifications are working. Nothing pops up while you are using the workbench.",
   "尚未确认系统是否允许通知；第一条提醒到达时会自动检测。你正在使用工作台时不会弹出。": "Not yet confirmed whether the system allows notifications; this is checked when the first reminder arrives. Nothing pops up while you are using the workbench.",
   "Nova · {0} 条新提醒": "Nova · {0} new reminders",
+  "到点了": "Time is up",
+  "稍后 10 分钟": "Snooze 10 min",
   "联网搜索等能力可以稍后在设置中开启。": "Web search and other extras can be enabled later in Settings.",
   "讨论这件事": "Discuss this",
   "起草内容": "Draft content",

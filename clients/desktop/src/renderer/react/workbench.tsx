@@ -6,6 +6,7 @@ import {Settings,Minimize2,X,Minus,Square,Clock3,Lightbulb,Target,Newspaper,Zap,
 import {currentLanguage,t} from '../locale.mjs'
 import {attentionTarget} from '../attention-target.mjs'
 import {createProactiveNotifyDetector} from '../proactive-notify.mjs'
+import {createReminderRelay,reminderMutation} from '../todo-reminders.mjs'
 import {OrbDragGesture} from '../drag-gesture.mjs'
 import {startupMessage} from '../startup-notice.mjs'
 import {createComputerUseIndicator} from '../computer-use-indicator.mjs'
@@ -139,6 +140,18 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
   const payload=notifyDetector.current.observe(c.snapshot,{connected:c.connected})
   if(payload)void Promise.resolve(api.personal?.notify?.(payload)).catch(()=>{ /* a missed OS banner never blocks the workbench */ })
  },[c.snapshot,c.connected,api])
+ const reminderRelay=useRef<any>(null)
+ useEffect(()=>{
+  reminderRelay.current??=createReminderRelay()
+  const payload=reminderRelay.current.observe(c.snapshot,{connected:c.connected})
+  const relay=reminderRelay.current
+  if(payload)void Promise.resolve(api.personal?.remind?.(payload)).then(status=>relay.settled(status),()=>relay.settled('failed'))
+ },[c.snapshot,c.connected,api])
+ useEffect(()=>api.personal?.onReminderFailed?.(()=>{(reminderRelay.current??=createReminderRelay()).settled('failed')}),[api])
+ useEffect(()=>api.personal?.onReminderAction?.((action:any)=>{
+  const params=reminderMutation(c.snapshot,action)
+  if(params)void Promise.resolve(c.command('life.mutate',params)).catch(()=>{ /* the todo stays as it was; the reminder list shows the truth */ })
+ }),[api,c])
  const orbUnread=(c.snapshot?.conversations?.items??[]).reduce((sum:number,item:any)=>sum+(item.unread_count??0),0)
  useEffect(()=>{runtime.options.onUnreadChange?.(orbUnread)},[orbUnread])
  const planRef=c.selectedConversation?.mode==='plan'&&c.selectedConversation.plan?JSON.stringify([c.selectedId,c.selectedConversation.plan.id,c.selectedConversation.plan.version]):''

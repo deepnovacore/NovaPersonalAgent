@@ -18,6 +18,8 @@ import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
 import '../sync/space_schedules.dart';
+import '../sync/reminder_actions.dart';
+import '../sync/reminder_misses.dart';
 import '../sync/schedule_reminders.dart';
 import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import '../sync/work_log.dart' show WorkModel, scheduleKey;
@@ -663,6 +665,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
     _reminders?.refresh(force: true);
     unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
@@ -749,10 +753,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final opened = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (!mounted || host == null) return;
-    if (openedMessage(opened) case final target?) {
+    final message = opened == null
+        ? null
+        : (
+            task: opened.task,
+            conversation: opened.conversation,
+            message: opened.message,
+          );
+    if (openedMessage(message) case final target?) {
       await _openMessage(target.conversation, target.message);
     } else if (opened?.task case final id?) {
       _openTask(id);
+    } else if (opened?.todo != null) {
+      // A todo's reminder: 朝暮 shows it on its day, with its reminder.
+      setState(() => _tab = HomeTab.timeline);
     }
   }
 
@@ -1063,13 +1077,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
     unawaited(_watchOfflineVoice());
-    // iOS asks nothing at launch: calendar, reminders and notifications are
-    // requested from Connectors or by the first task that needs them.
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_prepareStartupPermissions());
-      });
-    }
+    // Nothing is asked at launch: calendar, reminders and notifications are
+    // requested from Connectors or by the first task or reminder needing them.
+    _bindReminders();
+    ScheduleWake.onReminderAction(() => unawaited(_takeReminderActions()));
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
+  }
+
+  /// Reminders that could not show here, marked on their todos; the marks
+  /// go once the todo moves on or notifications are back.
+  Future<void> _takeReminderMisses() async {
+    final misses = ReminderMisses.shared;
+    await misses.load();
+    misses.add(await ScheduleWake.takeUndelivered());
+    final readiness = await ScheduleWake.reminderReadiness();
+    if (!mounted || lifeHost.store?.snapshot == null) return;
+    misses.prune(
+      _todoRows(),
+      notificationsOn: readiness?.notifications == 'granted',
+    );
   }
 
   OfflineVoiceAutoEnable? _offlineVoice;
@@ -1140,20 +1167,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
-  }
-
-  /// Android only: the one-time notification request it has always made.
-  Future<void> _prepareStartupPermissions() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      if (preferences.getBool('notifications_requested_v1') != true) {
-        await ScheduleWake.requestNotifications();
-        await preferences.setBool('notifications_requested_v1', true);
-      }
-    } catch (_) {
-      // A native channel failure can be retried on the next app launch.
-    }
   }
 
   /// Standalone Space chat owns local execution.
@@ -1824,6 +1837,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    if (_reminderActionsWaiting) unawaited(_takeReminderActions());
+    if (lifeHost.store?.snapshot != null) {
+      ReminderMisses.shared.prune(_todoRows());
+    }
     _attachSpaceLogs();
     _showRemovedNotice();
     if (mounted) setState(() {});
@@ -2014,15 +2031,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
     }
     final repository = localSchedules?.repository;
-    if (!identical(_reminders?.repository, repository)) {
+    // A trial Space is someone else's sample: its todos never ring here.
+    final todos = !_experience;
+    if (_reminders == null ||
+        !identical(_reminders?.repository, repository) ||
+        (_reminders?.todos != null) != todos) {
+      final had = _reminders != null;
       _reminders?.dispose();
-      // Another Space, or none that runs tasks here: its reminders go too.
-      if (_reminders != null && repository == null) {
-        unawaited(ScheduleWake.remind(const []));
-      }
-      _reminders = repository == null
+      _reminders = repository == null && !todos
           ? null
-          : ScheduleReminders(repository: repository, space: _reminderSpace);
+          : ScheduleReminders(
+              repository: repository,
+              space: _reminderSpace,
+              todos: todos ? _todoRowsReady : null,
+              todoChanges: todos ? lifeHost : null,
+            );
+      // Another Space, or none whose reminders ring here: they go too.
+      if (had && _reminders == null) {
+        unawaited(ScheduleWake.remind(const [], clear: true));
+      }
     }
     final work = repository == null ? null : _spaceLogs?.work;
     if (!identical(_remindersWork?.$1, work)) {
@@ -2040,6 +2067,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.refresh();
     _scheduleSpaceTick.value++;
   }
+
+  /// Buttons pressed on todo reminders, applied once life is open; kept
+  /// saved until written (see [ReminderActionInbox]).
+  bool _reminderActionsBusy = false, _reminderActionsWaiting = true;
+  final _reminderInbox = ReminderActionInbox();
+  Future<void> _takeReminderActions() async {
+    _reminderActionsWaiting = true;
+    if (_reminderActionsBusy || lifeHost.store?.snapshot == null) return;
+    _reminderActionsBusy = true;
+    try {
+      while (_reminderActionsWaiting) {
+        _reminderActionsWaiting = false;
+        final done = await _reminderInbox.drain(
+          row: (todo) => _todoRows()
+              .whereType<Map>()
+              .where((r) => r['id'] == todo)
+              .firstOrNull,
+          write: (update, opId) => lifeHost.mutate(update, operationId: opId),
+        );
+        // A stale press may have moved a native alarm: book the plan again.
+        _reminders?.refresh(force: true);
+        if (!done) {
+          // Life not ready for writes: the next life change tries again.
+          _reminderActionsWaiting = true;
+          break;
+        }
+      }
+    } finally {
+      _reminderActionsBusy = false;
+    }
+  }
+
+  /// Null until life is open: the planner then books nothing yet.
+  List<Object?>? _todoRowsReady() => lifeHost.store?.snapshot == null
+      ? null
+      : lifeHost.store!.snapshot!.object('life')['todos'] as List? ?? const [];
+
+  List<Object?> _todoRows() =>
+      lifeHost.store?.snapshot?.object('life')['todos'] as List? ?? const [];
 
   /// Board B ④: who else is in the Space, for the schedule pages.
   final _scheduleSpaceTick = ValueNotifier<int>(0);
@@ -3550,6 +3616,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
+    ScheduleWake.onReminderAction(null);
     _mcp.dispose();
     for (final account in _accounts) {
       account.dispose();

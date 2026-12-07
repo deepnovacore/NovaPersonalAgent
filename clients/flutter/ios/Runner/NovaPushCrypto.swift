@@ -127,7 +127,7 @@ enum NovaReminders {
   /// One key per tag, so the app and the extension withdrawing different tags never overwrite each other.
   private static func withdrawnKey(_ tag: String) -> String { "nova.remind.withdrawn.\(tag)" }
   private static func withdrawn(_ tag: String) -> Double? { shared?.object(forKey: withdrawnKey(tag)) as? Double }
-  /// Replaces every booked reminder with [list]: {tag, title, body, at (epoch ms)}; [done] once the
+  /// Replaces every booked reminder with [list]: {tag, title, body, at (epoch ms), todo?}; [done] once the
   /// system has every change, so a later call never reads a half-replaced set.
   /// Bookings run one at a time: a clear never reads the set before the previous booking's adds land.
   private static var queue: [() -> Void] = [], booking = false
@@ -136,21 +136,24 @@ enum NovaReminders {
     booking = true; queue.removeFirst()()
   }
   static func book(_ list: [[String: Any]], done: @escaping (Error?) -> Void) throws {
-    var parsed: [(String, String, String, Double)] = []
+    var parsed: [(String, String, String, Double, Bool)] = []
     for item in list.prefix(60) {
       guard let tag = item["tag"] as? String, valid(tag), let title = item["title"] as? String, let body = item["body"] as? String, let at = item["at"] as? NSNumber else { throw Invalid() }
-      parsed.append((tag, title, body, at.doubleValue))
+      // With `todo`: a reminder the owner set on a to-do (issue #44).
+      let todo = item["todo"] as? String
+      if let todo, todo.isEmpty || todo.count > 128 { throw Invalid() }
+      parsed.append((tag, title, body, at.doubleValue, todo != nil))
     }
     queue.append { replace(parsed) { error in booking = false; done(error); next() } }
     next()
   }
-  private static func replace(_ list: [(String, String, String, Double)], done: @escaping (Error?) -> Void) {
+  private static func replace(_ list: [(String, String, String, Double, Bool)], done: @escaping (Error?) -> Void) {
     let prefs = NovaPushCrypto.prefs()
     let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? true
     var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
     var local = Calendar.current; local.timeZone = .current
     var wanted: [String: UNNotificationRequest] = [:], due: [String: Double] = [:]
-    for (tag, title, body, at) in list {
+    for (tag, title, body, at, personal) in list {
       let date = Date(timeIntervalSince1970: at / 1000)
       guard date > Date(), withdrawn(tag) != at else { continue }
       due[tag] = at
@@ -159,7 +162,8 @@ enum NovaReminders {
       if prefs.showContent { content.title = String(title.prefix(120)); content.body = String(body.prefix(240)) }
       else { (content.title, content.body) = NovaPushCrypto.generic("reminder", chinese: chinese) }
       let parts = local.dateComponents([.hour, .minute], from: date)
-      if NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
+      // A reminder the owner set by hand rings through Nova's quiet hours.
+      if !personal && NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
         if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
       } else { content.sound = .default }
       // UTC components: an hour repeated by a daylight-saving change stays the one the scheduler chose.
@@ -203,6 +207,21 @@ enum NovaReminders {
       }
       if !soon.isEmpty { center.removePendingNotificationRequests(withIdentifiers: soon.map(\.0)) }
       done()
+    }
+  }
+  /// Another device finished, moved or removed these to-dos: their reminders go, on screen and still pending.
+  static func dismiss(_ tags: [String]) {
+    let wanted = tags.filter(valid)
+    guard !wanted.isEmpty else { return }
+    let center = UNUserNotificationCenter.current()
+    func hit(_ id: String) -> Bool { wanted.contains { matches(id, $0) } }
+    center.getDeliveredNotifications { shown in
+      let ids = shown.map(\.request.identifier).filter(hit)
+      if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+    center.getPendingNotificationRequests { pending in
+      let ids = pending.map(\.identifier).filter(hit)
+      if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
     }
   }
   /// Removes [tag]'s reminders already on screen: a result stands in for them.

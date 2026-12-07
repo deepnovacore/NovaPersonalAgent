@@ -1,3 +1,4 @@
+import 'reminder_card.dart';
 import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
@@ -2681,12 +2682,59 @@ class LocalChatPanelState extends State<LocalChatPanel>
   // can. A row scrolled away and back asks again and is told no.
   final _arrived = <int>{};
 
-  Widget _message(Map message, {Widget? steps}) {
+  /// Each tool call's arguments by call id, from the assistant envelopes.
+  static Map<String, Map> _toolCallArguments(List messages) {
+    final out = <String, Map>{};
+    for (final message in messages) {
+      final calls = message is Map ? message['tool_calls'] : null;
+      if (calls is! List) continue;
+      for (final call in calls) {
+        if (call is! Map || call['id'] is! String) continue;
+        final raw = (call['function'] as Map?)?['arguments'];
+        try {
+          final args = raw is String ? jsonDecode(raw) : raw;
+          if (args is Map) out[call['id'] as String] = args;
+        } catch (_) {}
+      }
+    }
+    return out;
+  }
+
+  /// The card under a reply for a reminder its turn set (`life_create`
+  /// with `remind_at` that completed).
+  Widget? _reminderCard(Map message, Map? arguments) {
+    if (message['tool_name'] != 'life_create' || arguments == null) return null;
+    final at = arguments['remind_at'], title = arguments['title'];
+    if (at is! String || title is! String) return null;
+    final registry = widget.host.tools?.registry;
+    if (registry == null) return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      final id = data['id'];
+      if (id is! String || (result['status'] ?? 'completed') != 'completed') {
+        return null;
+      }
+      return ReminderCard(
+        key: ValueKey('reminder:$id'),
+        todoId: id,
+        title: title,
+        remindAt: at,
+        snapshot: registry.snapshot,
+        mutate: registry.mutate,
+        language: widget.language,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _message(Map message, {Widget? steps, List<Widget> after = const []}) {
     final view = NovaEnter(
       claim: identical(message, _entering)
           ? () => _arrived.add(_enteringAt!)
           : null,
-      child: _messageView(message, steps: steps),
+      child: _messageView(message, steps: steps, after: after),
     );
     return _revealId != null && message['id'] == _revealId
         ? KeyedSubtree(key: _revealKey, child: view)
@@ -2737,7 +2785,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return false;
   }
 
-  Widget _messageView(Map message, {Widget? steps}) {
+  Widget _messageView(
+    Map message, {
+    Widget? steps,
+    List<Widget> after = const [],
+  }) {
     final reasoning =
         widget.showProcess &&
             message['role'] == 'assistant' &&
@@ -2797,6 +2849,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       user,
       quote: parts.quote,
       steps: steps,
+      after: after,
       fold: envelope != null,
     );
     final body = photos.isEmpty && parts.files.isEmpty
@@ -2953,6 +3006,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     bool user, {
     String quote = '',
     Widget? steps,
+    List<Widget> after = const [],
     bool fold = false,
   }) {
     final opening = message['nova_welcome'] == true
@@ -3090,6 +3144,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     child: words,
                   )
                 : card(words),
+          ...after,
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -3245,6 +3300,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       final toolStepCallIds = <String?>[];
       // Phone task id of each entry of [toolSteps] (null for other tools).
       final toolStepTaskIds = <String?>[];
+      // Reminders the steps being gathered set, shown under their reply.
+      final turnReminders = <Widget>[];
+      final callArguments = _toolCallArguments(messages);
       var firstToolIndex = 0;
       // First [toolSteps] entry after the assistant message walked last: the
       // results of the round now being reached.
@@ -3299,10 +3357,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
             if (mounted) setState(() {});
           },
         );
+        final reminders = turnReminders.reversed.toList();
+        turnReminders.clear();
         if (onCard) {
-          messageWidgets[replyAt] = _message(replyMessage!, steps: group);
+          messageWidgets[replyAt] = _message(
+            replyMessage!,
+            steps: group,
+            after: reminders,
+          );
         } else {
           messageWidgets.add(group);
+          messageWidgets.addAll(reminders);
         }
         replyMessage = null;
         toolSteps.clear();
@@ -3529,6 +3594,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
           toolSteps.add(result.step);
           toolStepCallIds.add(callId is String ? callId : null);
           toolStepTaskIds.add(result.taskId);
+          if (_reminderCard(message, callArguments[callId]) case final card?) {
+            turnReminders.add(card);
+          }
           firstToolIndex = index;
           if (result.file case final file?) {
             turnFiles.putIfAbsent(file.key, () => file);
