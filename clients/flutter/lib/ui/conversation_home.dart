@@ -221,7 +221,12 @@ class _ConversationHomeState extends State<ConversationHome> {
         children: [
           if (widget.showSchedules && widget.segment == null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                6 + MediaQuery.paddingOf(context).top,
+                20,
+                2,
+              ),
               child: CupertinoSlidingSegmentedControl<HomeSegment>(
                 groupValue: segment,
                 backgroundColor: Nova.cell,
@@ -242,10 +247,16 @@ class _ConversationHomeState extends State<ConversationHome> {
               ),
             ),
           Expanded(
-            child: switch (_segment) {
-              HomeSegment.all => _tasksBody(rows, visible),
-              HomeSegment.schedules => _schedulesBody(),
-            },
+            // Below the header floating over the page, unless the segments
+            // above already keep the lists clear of it.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: widget.showSchedules && widget.segment == null,
+              child: switch (_segment) {
+                HomeSegment.all => _tasksBody(rows, visible),
+                HomeSegment.schedules => _schedulesBody(),
+              },
+            ),
           ),
         ],
       );
@@ -276,7 +287,9 @@ class _ConversationHomeState extends State<ConversationHome> {
 
   Widget _notReady(IconData icon, String text) => Center(
     child: Padding(
-      padding: const EdgeInsets.all(36),
+      padding: const EdgeInsets.all(
+        36,
+      ).add(EdgeInsets.only(top: MediaQuery.paddingOf(context).top)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -306,7 +319,12 @@ class _ConversationHomeState extends State<ConversationHome> {
       children: [
         if (searching)
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+            padding: EdgeInsets.fromLTRB(
+              22,
+              8 + MediaQuery.paddingOf(context).top,
+              22,
+              12,
+            ),
             child: TextField(
               autofocus: true,
               onChanged: (value) => setState(() => query = value),
@@ -317,64 +335,85 @@ class _ConversationHomeState extends State<ConversationHome> {
             ),
           ),
         Expanded(
-          child: rows.isEmpty
-              // Scrolls rather than overflows in a short landscape window.
-              ? LayoutBuilder(
-                  builder: (context, box) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: box.maxHeight),
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(36),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                t(
-                                  '想专门办的事，放这儿',
-                                  'Things to get done, one at a time',
-                                ),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 25,
-                                  fontWeight: FontWeight.w500,
-                                  letterSpacing: -.5,
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: searching,
+            child: Builder(
+              builder: (context) => rows.isEmpty
+                  // Scrolls rather than overflows in a short landscape window.
+                  ? LayoutBuilder(
+                      builder: (context, box) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: box.maxHeight),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(36).add(
+                                EdgeInsets.only(
+                                  top: MediaQuery.paddingOf(context).top,
                                 ),
                               ),
-                              const SizedBox(height: 12),
-                              Text(
-                                t(
-                                  '从待办里挑一件，或者开个新的，我陪你一步步做完。',
-                                  'Pick a to-do, or start a new one, and I’ll see it through with you.',
-                                ),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Nova.secondary,
-                                ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    t(
+                                      '想专门办的事，放这儿',
+                                      'Things to get done, one at a time',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 25,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: -.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    t(
+                                      '从待办里挑一件，或者开个新的，我陪你一步步做完。',
+                                      'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      color: Nova.secondary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
+                    )
+                  : visible.isEmpty
+                  ? Padding(
+                      padding: EdgeInsets.only(
+                        top: MediaQuery.paddingOf(context).top,
+                      ),
+                      child: Center(
+                        child: Text(
+                          t('没有找到任务', 'No tasks found'),
+                          style: TextStyle(color: Nova.secondary),
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        0,
+                        8 + MediaQuery.paddingOf(context).top,
+                        0,
+                        24,
+                      ),
+                      children: [
+                        if (today.isNotEmpty)
+                          _taskGroup(t('今天', 'Today'), today),
+                        if (earlier.isNotEmpty)
+                          _taskGroup(t('更早', 'Earlier'), earlier),
+                      ],
                     ),
-                  ),
-                )
-              : visible.isEmpty
-              ? Center(
-                  child: Text(
-                    t('没有找到任务', 'No tasks found'),
-                    style: TextStyle(color: Nova.secondary),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
-                  children: [
-                    if (today.isNotEmpty) _taskGroup(t('今天', 'Today'), today),
-                    if (earlier.isNotEmpty)
-                      _taskGroup(t('更早', 'Earlier'), earlier),
-                  ],
-                ),
+            ),
+          ),
         ),
         SafeArea(
           top: false,

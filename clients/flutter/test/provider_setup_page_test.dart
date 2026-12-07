@@ -19,6 +19,16 @@ import 'package:nova_mobile/ui/theme.dart';
 
 const _openRouter = 'https://openrouter.ai/api/v1';
 
+/// Reads the saved list slowly, as secure storage can.
+class _SlowSavedBackend extends _Backend {
+  _SlowSavedBackend({super.saved});
+  @override
+  Future<List<SavedProvider>> savedProviders() async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    return super.savedProviders();
+  }
+}
+
 class _Backend extends ModelSettingsBackend {
   _Backend({
     this.endpoint = _openRouter,
@@ -457,6 +467,50 @@ void main() {
       find.text('Several keys for one provider were merged into one.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('opens straight into the saved list, form folded', (
+    tester,
+  ) async {
+    final backend = _SlowSavedBackend(
+      saved: [
+        const SavedProvider(
+          id: 'a',
+          endpoint: _openRouter,
+          label: 'OpenRouter',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => showProviderSetupPage(
+                context,
+                backend,
+                await backend.load(),
+                language: 'zh',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    // The first frames of the push: no add form that later folds away.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      if (find.byType(ProviderSetupPage).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(ProviderSetupPage), findsOneWidget);
+    expect(_key('provider.saved.a'), findsOneWidget);
+    expect(_key('provider.key'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(_key('provider.saved.a'), findsOneWidget);
+    expect(_key('provider.key'), findsNothing);
   });
 
   testWidgets('saved providers and chips show the provider logo', (

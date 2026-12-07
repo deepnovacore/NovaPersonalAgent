@@ -130,10 +130,10 @@ void main() {
     final sections = tester
         .widget<SettingsPage>(find.byType(SettingsPage))
         .sections();
-    final phone = sections.singleWhere((s) => s.title == 'Phone and devices');
+    final phone = sections.singleWhere((s) => s.title == 'Devices and Space');
     expect(
       [for (final row in phone.rows) (row.$1, row.$2)],
-      [('quick_entry', 'Share to NearSide'), ('devices', 'Devices')],
+      [('devices', 'Devices'), ('quick_entry', 'Share to NearSide')],
     );
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));

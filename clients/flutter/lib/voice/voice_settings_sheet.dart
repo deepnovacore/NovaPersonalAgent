@@ -17,6 +17,7 @@ import '../ui/components.dart' show NovaIconTile, NovaSection, NovaTile;
 import '../ui/local_dialog.dart';
 import '../ui/local_model_row.dart';
 import '../ui/provider_credentials_sheet.dart';
+import '../agent_core/provider_credentials.dart' show ProviderCredential;
 import 'voice_settings.dart';
 import '../ui/theme.dart';
 import 'speech_player.dart';
@@ -212,6 +213,32 @@ class _ServiceFields {
 }
 
 class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
+  /// Key lookups by endpoint and id, and what each found; cleared after the
+  /// key page closes.
+  final _keyLookups = <String, Future<ProviderCredential?>>{};
+  final _keysKnown = <String, ProviderCredential?>{};
+
+  Future<ProviderCredential?> _lookupKey(String endpoint, String? id) {
+    final lookup = '$endpoint\n${id ?? ''}';
+    return _keyLookups[lookup] ??= widget.settings.credentials
+        .resolve(endpoint, credentialId: id)
+        .then((found) {
+          _keysKnown[lookup] = found;
+          // The cards' one-line summaries say it too.
+          if (mounted) setState(() {});
+          return found;
+        });
+  }
+
+  /// Whether the key for [endpoint] is missing; null until known.
+  bool? _keyMissing(String endpoint, String? id) {
+    if (endpoint.trim().isEmpty) return true;
+    final lookup = '$endpoint\n${id ?? ''}';
+    if (_keysKnown.containsKey(lookup)) return _keysKnown[lookup] == null;
+    unawaited(_lookupKey(endpoint, id).then<void>((_) {}, onError: (_) {}));
+    return null;
+  }
+
   late VoiceConfiguration _draft;
   late final _ServiceFields _asr, _tts, _llm;
   final _byProvider = <(bool, SpeechProvider), VoiceServiceConfiguration>{};
@@ -876,7 +903,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                         on
                             ? _modeCaption(CallMode.offline)
                             : t(
-                                '打开后声音只在手机上处理，不上传',
+                                '声音只在本机处理，不上传',
                                 'When on, your voice stays on this phone',
                               ),
                         style: TextStyle(
@@ -970,113 +997,125 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     String? note,
     String? fallback,
     required ValueChanged<String> onConfigured,
-  }) => FutureBuilder(
-    future: endpoint.trim().isEmpty
-        ? Future.value(null)
-        : widget.settings.credentials.resolve(
-            endpoint,
-            credentialId: credentialId,
-          ),
-    builder: (context, snapshot) {
-      final done = snapshot.connectionState == ConnectionState.done;
-      final configured = snapshot.hasData;
-      final missing = done && !snapshot.hasError && !configured && !optional;
-      final color = configured
-          ? Nova.ok
-          : missing
-          ? Nova.amber
-          : Nova.secondary;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                configured ? LucideIcons.circleCheck : LucideIcons.keyRound,
-                size: 16,
-                color: color,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    !done
-                        ? t('正在读取密钥…', 'Checking the key…')
-                        : snapshot.hasError
-                        ? t('密钥读取失败，请重试', 'Could not read the key')
-                        : configured
-                        ? t('密钥已配置', 'Key configured')
-                        : optional
-                        ? t('可以不填密钥', 'A key is optional')
-                        : t('还没配密钥', 'No key yet'),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: color),
+  }) {
+    final lookup = '$endpoint\n${credentialId ?? ''}';
+    final known = _keysKnown.containsKey(lookup);
+    return FutureBuilder(
+      // One lookup per key, kept across rebuilds: a keystroke elsewhere on the
+      // page must not drop the status back to "checking".
+      future: endpoint.trim().isEmpty
+          ? Future.value(null)
+          : _lookupKey(endpoint, credentialId),
+      initialData: _keysKnown[lookup],
+      builder: (context, snapshot) {
+        final done = known || snapshot.connectionState == ConnectionState.done;
+        final configured = snapshot.hasData;
+        final missing = done && !snapshot.hasError && !configured && !optional;
+        final color = configured
+            ? Nova.ok
+            : missing
+            ? Nova.amber
+            : Nova.secondary;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  configured ? LucideIcons.circleCheck : LucideIcons.keyRound,
+                  size: 16,
+                  color: color,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      !done
+                          ? t('正在读取密钥…', 'Checking the key…')
+                          : snapshot.hasError
+                          ? t('密钥读取失败，请重试', 'Could not read the key')
+                          : configured
+                          ? t('密钥已配置', 'Key configured')
+                          : optional
+                          ? t('可以不填密钥', 'A key is optional')
+                          : t('还没配密钥', 'No key yet'),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: color),
+                    ),
                   ),
                 ),
-              ),
-              TextButton(
-                key: ValueKey('$slot.credentials'),
-                onPressed: _saving || endpoint.trim().isEmpty
-                    ? null
-                    : () async {
-                        try {
-                          final id = await showProviderCredentials(
-                            context,
-                            widget.settings.credentials,
-                            modelSettings: widget.settings.modelSettings,
-                            endpoint: endpoint,
-                            credentialId: credentialId,
-                            language: widget.language,
-                            onChanged: widget
-                                .settings
-                                .modelSettings
-                                .refreshApiKeyProjection,
-                          );
-                          if (mounted && id != null) {
-                            setState(() {
-                              onConfigured(id);
-                              _error = null;
-                            });
-                          }
-                        } catch (_) {
-                          if (mounted) {
-                            setState(
-                              () => _error = t(
-                                '无法读取模型服务配置，请稍后重试。',
-                                'Could not read provider settings. Try again.',
-                              ),
+                TextButton(
+                  key: ValueKey('$slot.credentials'),
+                  onPressed: _saving || endpoint.trim().isEmpty
+                      ? null
+                      : () async {
+                          try {
+                            final id = await showProviderCredentials(
+                              context,
+                              widget.settings.credentials,
+                              modelSettings: widget.settings.modelSettings,
+                              endpoint: endpoint,
+                              credentialId: credentialId,
+                              language: widget.language,
+                              onChanged: widget
+                                  .settings
+                                  .modelSettings
+                                  .refreshApiKeyProjection,
                             );
+                            _keyLookups.clear();
+                            _keysKnown.clear();
+                            if (!mounted) return;
+                            if (id == null) {
+                              setState(() {});
+                            } else {
+                              setState(() {
+                                onConfigured(id);
+                                _error = null;
+                              });
+                            }
+                          } catch (_) {
+                            if (mounted) {
+                              setState(
+                                () => _error = t(
+                                  '无法读取模型服务配置，请稍后重试。',
+                                  'Could not read provider settings. Try again.',
+                                ),
+                              );
+                            }
                           }
-                        }
-                      },
-                child: Text(
-                  configured ? t('更换', 'Change') : t('去配置', 'Set up'),
+                        },
+                  child: Text(
+                    configured ? t('更换', 'Change') : t('去配置', 'Set up'),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          if (note != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 22),
-              child: Text(note, style: Theme.of(context).textTheme.bodySmall),
+              ],
             ),
-          if (fallback != null && missing)
-            Container(
-              key: ValueKey('$slot.fallback'),
-              margin: const EdgeInsets.only(top: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: Nova.amber.withValues(alpha: .12),
-                borderRadius: BorderRadius.circular(NovaRadius.control),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 22),
+                child: Text(note, style: Theme.of(context).textTheme.bodySmall),
               ),
-              child: Text(fallback, style: NovaText.caption),
-            ),
-        ],
-      );
-    },
-  );
+            if (fallback != null && missing)
+              Container(
+                key: ValueKey('$slot.fallback'),
+                margin: const EdgeInsets.only(top: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: Nova.amber.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(NovaRadius.control),
+                ),
+                child: Text(fallback, style: NovaText.caption),
+              ),
+          ],
+        );
+      },
+    );
+  }
 
   /// One service's fields. Known services keep their official address and
   /// default model behind 「高级」; a self-hosted or compatible service
@@ -1201,11 +1240,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     );
   }
 
-  String get _listenTitle =>
-      t('语音识别 · 语音转文字', 'Speech recognition · speech to text');
   String get _thinkTitle => t('对话模型', 'Conversation model');
-  String get _speakTitle =>
-      t('语音合成 · 文字转语音', 'Speech synthesis · text to speech');
 
   /// What most people never change, folded inside the service it belongs
   /// to: one line with the model in use; the address shows once unfolded.
@@ -1584,28 +1619,233 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       ),
   ];
 
-  /// Step by step: hear, think, speak. Speaking is the reading voice, set on
-  /// its own page so it is the same everywhere.
-  List<Widget> _stepwiseFields() => [
-    _section(_listenTitle),
-    ..._asrFields(),
-    // A call left thinking on the phone (its reading voice moved to the cloud
-    // on its own page, say) shows that choice until it is changed.
-    ...(_draft.localFastLlm ? _offlineThinkFields() : _forebrainFields()),
-    _section(_speakTitle),
-    _readingVoiceTile(),
-    if (_draft.asrProvider == SpeechProvider.selfHosted)
-      Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Text(
-          t(
-            '自部署服务必须兼容 Nova 的 ASR WebSocket 协议，并可由手机直接访问。',
-            'Self-hosted services must speak Nova’s ASR WebSocket protocol and be reachable from this phone.',
+  /// Step by step: hear, think, speak, one card each. A card shows one line
+  /// (who does it, and whether it needs a look) and opens in place; one that
+  /// is missing its key opens by itself. Speaking is the reading voice, set
+  /// on its own page so it is the same everywhere.
+  List<Widget> _stepwiseFields() {
+    final asrLocal = _draft.asrProvider == SpeechProvider.local;
+    final asrModel = _asr.model.text.trim();
+    final listenProblem =
+        asrLocal || _draft.asrProvider == SpeechProvider.selfHosted
+        ? false
+        : _keyMissing(_asr.endpoint.text, _asr.credentialId);
+    final thinkLocal = _draft.localFastLlm;
+    final llmModel = _llm.model.text.trim();
+    final thinkProblem = thinkLocal
+        ? false
+        : _keyMissing(_llm.endpoint.text, _llm.credentialId);
+    return [
+      _fold(
+        'listen',
+        icon: LucideIcons.mic,
+        title: t('听 · 语音识别', 'Hear · speech recognition'),
+        summary: [
+          speechProviderLabel(
+            _draft.asrProvider,
+            asr: true,
+            language: widget.language,
           ),
-          style: NovaText.caption,
+          if (!asrLocal && asrModel.isNotEmpty) asrModel,
+        ].join(' · '),
+        problem: listenProblem,
+        body: [
+          ..._asrFields(),
+          if (_draft.asrProvider == SpeechProvider.selfHosted)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                t(
+                  '自部署服务必须兼容 Nova 的 ASR WebSocket 协议，并可由手机直接访问。',
+                  'Self-hosted services must speak Nova’s ASR WebSocket protocol and be reachable from this phone.',
+                ),
+                style: NovaText.caption,
+              ),
+            ),
+        ],
+      ),
+      // A call left thinking on the phone (its reading voice moved to the
+      // cloud on its own page, say) shows that choice until it is changed.
+      _fold(
+        'think',
+        icon: LucideIcons.messageCircle,
+        title: t('想 · 对话模型', 'Think · conversation model'),
+        summary: thinkLocal
+            ? t('这台手机', 'This phone')
+            : [
+                _forebrainPreset?.label(widget.language) ??
+                    t('OpenAI 兼容', 'OpenAI-compatible'),
+                if (llmModel.isNotEmpty) llmModel,
+              ].join(' · '),
+        problem: thinkProblem,
+        body: thinkLocal
+            ? _offlineThinkFields(header: false)
+            : _forebrainFields(header: false),
+      ),
+      _foldLink(
+        icon: LucideIcons.volume2,
+        title: t('说 · 朗读的声音', 'Speak · the reading voice'),
+        summary: speechProviderLabel(
+          _draft.ttsProvider,
+          language: widget.language,
+        ),
+        onTap: _saving ? null : _openReading,
+      ),
+    ];
+  }
+
+  /// The cards on the step-by-step page that the user opened or closed, or
+  /// that opened by themselves; the rest stay closed. Once a card has opened
+  /// for a missing key it stays open, so fixing the key does not snap it
+  /// shut under the user's hand.
+  final _folds = <String, bool>{};
+
+  Widget _foldHead({
+    required IconData icon,
+    required String title,
+    required String summary,
+    bool? problem,
+    required Widget trailing,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+    child: Row(
+      children: [
+        NovaIconTile(icon),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: NovaText.body.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                problem == true
+                    ? '$summary · ${t('还没配密钥', 'no key yet')}'
+                    : summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: NovaText.caption.copyWith(
+                  color: problem == true ? Nova.amber : Nova.secondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (problem != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Icon(
+              problem ? LucideIcons.circleAlert : LucideIcons.circleCheck,
+              size: 18,
+              color: problem ? Nova.amber : Nova.ok,
+            ),
+          ),
+        trailing,
+      ],
+    ),
+  );
+
+  Widget _foldCard(Widget child) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Material(
+      color: Nova.sheetCell,
+      borderRadius: BorderRadius.circular(NovaRadius.panel),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    ),
+  );
+
+  Widget _fold(
+    String slot, {
+    required IconData icon,
+    required String title,
+    required String summary,
+    bool? problem,
+    required List<Widget> body,
+  }) {
+    if (problem == true) _folds.putIfAbsent(slot, () => true);
+    final open = _folds[slot] ?? false;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return _foldCard(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            expanded: open,
+            child: InkWell(
+              key: ValueKey('call.fold.$slot'),
+              onTap: () => setState(() => _folds[slot] = !open),
+              child: _foldHead(
+                icon: icon,
+                title: title,
+                summary: summary,
+                problem: problem,
+                trailing: Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: AnimatedRotation(
+                    turns: open ? .5 : 0,
+                    duration: reduce
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 18,
+                      color: Nova.tertiary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          ClipRect(
+            child: AnimatedSize(
+              duration: reduce
+                  ? Duration.zero
+                  : const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: open
+                  ? Padding(
+                      key: ValueKey('call.fold.$slot.body'),
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: body,
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A card with one setting that lives on its own page: it opens that page.
+  Widget _foldLink({
+    required IconData icon,
+    required String title,
+    required String summary,
+    VoidCallback? onTap,
+  }) => _foldCard(
+    InkWell(
+      key: const ValueKey('call.readingVoice'),
+      onTap: onTap,
+      child: _foldHead(
+        icon: icon,
+        title: title,
+        summary: summary,
+        trailing: Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Icon(LucideIcons.chevronRight, size: 18, color: Nova.tertiary),
         ),
       ),
-  ];
+    ),
+  );
 
   /// On-device: both halves on the phone, or the download that gets them.
   List<Widget> _offlineFields() => [
@@ -1618,16 +1858,18 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   /// Thinking on 「本地离线」: this phone or a cloud model. The phone is
   /// offered only where it can run the model; until it is downloaded its row
   /// is the download.
-  List<Widget> _offlineThinkFields() {
+  List<Widget> _offlineThinkFields({bool header = true}) {
     final manager = widget.localModels;
-    if (!(_llmFits || _draft.localFastLlm)) return _forebrainFields();
+    if (!(_llmFits || _draft.localFastLlm)) {
+      return _forebrainFields(header: header);
+    }
     final local = _draft.localFastLlm;
     Widget check(bool on) => NovaCheck(
       on: on,
       icon: Icon(LucideIcons.check, size: 18, color: Nova.accent),
     );
     return [
-      _section(_thinkTitle),
+      if (header) _section(_thinkTitle),
       NovaSection(
         surface: Nova.sheetCell,
         children: [
@@ -1764,17 +2006,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     setState(_thinkOnPhone);
   }
 
-  Widget _readingVoiceTile() => ListTile(
-    key: const ValueKey('call.readingVoice'),
-    contentPadding: EdgeInsets.zero,
-    title: Text(t('用「朗读」的声音', 'The reading voice')),
-    subtitle: Text(
-      speechProviderLabel(_draft.ttsProvider, language: widget.language),
-    ),
-    trailing: const Icon(LucideIcons.chevronRight, size: 18),
-    onTap: _saving ? null : _openReading,
-  );
-
   /// Opens the reading page; what it saved replaces this page's copy of the
   /// reading voice, so saving here never undoes it.
   Future<void> _openReading() async {
@@ -1786,6 +2017,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
       speech: widget.speech,
     );
     if (saved != true || !mounted) return;
+    // A key set there (one shared with recognition, say) counts here too.
+    _keyLookups.clear();
+    _keysKnown.clear();
     VoiceConfiguration? latest;
     try {
       latest = await widget.settings.readDraft();

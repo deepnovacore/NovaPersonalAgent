@@ -33,18 +33,30 @@ Future<void> showProviderSetupPage(
   String? title,
   Future<void> Function(BuildContext)? onManageCredentials,
   Future<bool> Function(BuildContext)? onChatGpt,
-}) => Navigator.of(context).push<void>(
-  novaRoute(
-    (_) => ProviderSetupPage(
-      backend: backend,
-      view: view,
-      language: language,
-      title: title,
-      onManageCredentials: onManageCredentials,
-      onChatGpt: onChatGpt,
+}) async {
+  // Read the saved list before the push, so the page opens in its final
+  // layout instead of showing the add form and then folding it away.
+  List<SavedProvider>? saved;
+  try {
+    saved = await backend.savedProviders();
+  } catch (_) {
+    // The page reads it again itself.
+  }
+  if (!context.mounted) return;
+  await Navigator.of(context).push<void>(
+    novaRoute(
+      (_) => ProviderSetupPage(
+        backend: backend,
+        view: view,
+        saved: saved,
+        language: language,
+        title: title,
+        onManageCredentials: onManageCredentials,
+        onChatGpt: onChatGpt,
+      ),
     ),
-  ),
-);
+  );
+}
 
 const customProviderId = 'custom';
 
@@ -66,6 +78,7 @@ class ProviderSetupPage extends StatefulWidget {
     super.key,
     required this.backend,
     required this.view,
+    this.saved,
     this.language = 'en',
     this.title,
     this.onManageCredentials,
@@ -73,6 +86,10 @@ class ProviderSetupPage extends StatefulWidget {
   });
   final ModelSettingsBackend backend;
   final ModelSettingsView view;
+
+  /// The saved providers, read before the push; null makes the page read
+  /// them itself.
+  final List<SavedProvider>? saved;
   final String language;
   final String? title;
   final Future<void> Function(BuildContext)? onManageCredentials;
@@ -112,11 +129,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
       ? widget.view.endpoint
       : '';
   var _showKey = false, _manual = false, _noList = false;
-  var _formOpen = true;
+  late var _formOpen = widget.saved?.isEmpty ?? true;
   var _test = _Test.idle;
   var _revision = 0;
   String? _failure, _note;
-  var _saved = <SavedProvider>[];
+  late var _saved = widget.saved ?? <SavedProvider>[];
   var _hasSavedKey = false;
   var _merged = false;
 
@@ -167,7 +184,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   void initState() {
     super.initState();
     providerDeletes.addListener(_deletesChanged);
-    _refreshSaved(initial: true);
+    if (widget.saved == null) _refreshSaved(initial: true);
     _refreshKeyStatus();
     _showMergeNotice();
   }

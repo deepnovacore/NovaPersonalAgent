@@ -289,7 +289,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ],
             );
       final list = ListView(
-        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        padding: EdgeInsets.only(
+          top: 8 + MediaQuery.paddingOf(context).top,
+          bottom: 32,
+        ),
         children: [
           if (items.isEmpty) ?examples,
           if (approval != null)

@@ -144,9 +144,11 @@ class TimelinePage extends StatelessWidget {
         child: child,
       );
       return ListView(
+        // The header floats over the top of the page; content starts below
+        // it and scrolls on underneath.
         padding: EdgeInsets.fromLTRB(
           20,
-          12,
+          12 + MediaQuery.paddingOf(context).top,
           20,
           24 + MediaQuery.paddingOf(context).bottom,
         ),

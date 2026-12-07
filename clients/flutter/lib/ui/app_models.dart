@@ -35,9 +35,6 @@ extension _ModelRoutes on _WorkbenchShellState {
         pageContext ?? context,
         host.settings,
         language: language,
-        // 「改回体验模型」 only makes sense once a code has been redeemed.
-        experienceDefault:
-            _canUseExperience && await _experienceSession.enrolled(),
       );
       if (mounted) {
         _update(() => _modelRevision++);
@@ -55,6 +52,57 @@ extension _ModelRoutes on _WorkbenchShellState {
           tone: NovaNoticeTone.error,
         );
       }
+    }
+  }
+
+  /// The conversation model as people name it: the provider, and the model.
+  /// Null when nothing is chosen, which is the trial model once a code has
+  /// been redeemed.
+  Future<(String, String)?> _conversationInUse() async {
+    final settings = agentCore?.settings;
+    if (settings == null) return null;
+    Map<String, dynamic>? draft;
+    try {
+      // A signed-in ChatGPT account is what the conversation uses first,
+      // whatever API draft is left behind it.
+      final account = await settings.chatGpt.active();
+      final accountModel = account?['model'] as String? ?? '';
+      if (account != null) {
+        return ('ChatGPT', accountModel.isEmpty ? 'ChatGPT' : accountModel);
+      }
+      draft = await settings.readConversationDraft();
+    } catch (_) {
+      return null;
+    }
+    final model = draft?['model'] as String? ?? '';
+    if (draft == null || model.isEmpty) return null;
+    final protocol = draft['protocol'] as String?;
+    if (protocol == ModelProtocol.local.name) {
+      return (_t('本机', 'On this device'), model);
+    }
+    if (protocol == ModelProtocol.chatgptResponses.name) {
+      return ('ChatGPT', model);
+    }
+    final endpoint = draft['endpoint'] as String? ?? '';
+    final preset = ModelPreset.forEndpoint(endpoint);
+    final provider = preset == null
+        ? (Uri.tryParse(endpoint)?.host ?? endpoint)
+        : language == 'zh'
+        ? preset.name
+        : (preset.nameEn ?? preset.name);
+    return (provider, model);
+  }
+
+  Future<void> _readConversationLabel() async {
+    final inUse = await _conversationInUse();
+    final label =
+        inUse?.$2 ??
+        (_canUseExperience && _experienceEnrolled == true
+            ? _t('体验模型', 'Trial model')
+            : null);
+    if (mounted && label != _conversationModelLabel) {
+      _conversationModelLabel = label;
+      _settingsChanges.changed();
     }
   }
 
@@ -156,6 +204,23 @@ extension _ModelRoutes on _WorkbenchShellState {
           localModels.runsHere(chatModel);
       var voiceNotes = await _voiceNotes(localModels);
       var localInUse = await localChatModelInUse(settings);
+      // Read before the push, so the status card is there on the first
+      // frame. Only someone with a redeemed code has two models to choose
+      // between, so only they get the card.
+      final trial = _canUseExperience && await _experienceSession.enrolled();
+      var inUse = await _conversationInUse();
+      Future<int> keyCount() async {
+        try {
+          return (await LocalModelSettingsBackend(
+            settings,
+          ).savedProviders()).length;
+        } catch (_) {
+          return 0;
+        }
+      }
+
+      var keys = await keyCount();
+      var reverting = false;
       // One entry when the phone runs at least one model; otherwise the
       // single row that says why not stays inline.
       final localChatFits =
@@ -215,10 +280,62 @@ extension _ModelRoutes on _WorkbenchShellState {
                     body: ListView(
                       padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
                       children: [
+                        if (trial)
+                          _ModelStatusCard(
+                            key: const ValueKey('modelServices.status'),
+                            language: language,
+                            inUse: inUse,
+                            busy: agentCore?.busy == true,
+                            onRevert: () async {
+                              // A second tap before the card redraws must
+                              // not clear twice.
+                              if (reverting) return;
+                              reverting = true;
+                              Future<void> reread() async {
+                                final now = await _conversationInUse();
+                                if (mounted) {
+                                  _update(() => _modelRevision++);
+                                  unawaited(_readConversationLabel());
+                                }
+                                if (context.mounted) {
+                                  update(() => inUse = now);
+                                }
+                              }
+
+                              final ok = await revertToTrialModel(
+                                context,
+                                settings,
+                                language: language,
+                                onChanged: () => unawaited(reread()),
+                              );
+                              // The card drops its button now, before the
+                              // re-read lands, so a second tap finds nothing.
+                              if (ok && context.mounted) {
+                                update(() => inUse = null);
+                              }
+                              reverting = false;
+                              if (!ok && context.mounted) {
+                                NovaFloatingNotice.show(
+                                  context,
+                                  title: _t(
+                                    '没能改回，请重试。',
+                                    'Could not switch back. Try again.',
+                                  ),
+                                  tone: NovaNoticeTone.error,
+                                );
+                              }
+                            },
+                          ),
                         _settingGroup(
                           context,
                           _t('模型与服务', 'Models and services'),
                           [
+                            // Keys are the way to a model, so they live here.
+                            (
+                              'credentials',
+                              _t('密钥', 'Keys'),
+                              LucideIcons.keyRound,
+                            ),
                             (
                               'chat_model',
                               _t('对话模型', 'Conversation model'),
@@ -254,11 +371,25 @@ extension _ModelRoutes on _WorkbenchShellState {
                             'call': voiceNotes.$1,
                             'read': voiceNotes.$2,
                             'dictation': voiceNotes.$3,
-                            'chat_model': ?_chatModelBlock,
+                            // Without the card, the row says what is in use.
+                            'chat_model':
+                                _chatModelBlock ??
+                                (trial || inUse == null
+                                    ? ''
+                                    : '${inUse!.$1} · ${inUse!.$2}'),
+                          }..removeWhere((_, v) => v.isEmpty),
+                          details: {
+                            if (keys > 0)
+                              'credentials': _t(
+                                '$keys 个服务商',
+                                '$keys providers',
+                              ),
                           },
                           onSelected: (choice) async {
                             try {
                               switch (choice) {
+                                case 'credentials':
+                                  await _openSetting('credentials');
                                 case 'chat_model':
                                   await _chooseConversationModel(context);
                                 case 'support_model':
@@ -280,11 +411,16 @@ extension _ModelRoutes on _WorkbenchShellState {
                               final next = await settings.readSupportDraft();
                               final notes = await _voiceNotes(localModels);
                               final local = await localChatModelInUse(settings);
+                              final now = await _conversationInUse();
+                              final count = await keyCount();
+                              if (mounted) unawaited(_readConversationLabel());
                               if (context.mounted) {
                                 update(() {
                                   support = next;
                                   voiceNotes = notes;
                                   localInUse = local;
+                                  inUse = now;
+                                  keys = count;
                                 });
                               }
                             } catch (_) {
@@ -358,12 +494,17 @@ extension _ModelRoutes on _WorkbenchShellState {
                                     final now = await localChatModelInUse(
                                       settings,
                                     );
+                                    final chosen = await _conversationInUse();
                                     if (mounted) {
                                       _update(() => _modelRevision++);
                                       unawaited(_readOnDevice());
+                                      unawaited(_readConversationLabel());
                                     }
                                     if (context.mounted) {
-                                      update(() => localInUse = now);
+                                      update(() {
+                                        localInUse = now;
+                                        inUse = chosen;
+                                      });
                                     }
                                   },
                                 )
@@ -396,5 +537,76 @@ extension _ModelRoutes on _WorkbenchShellState {
         );
       }
     }
+  }
+}
+
+/// The top of 模型服务 for someone with a redeemed code: which model the
+/// conversation is on, and, when it is their own, the way back to the trial
+/// model. The switch happens at once and is undone from the notice.
+class _ModelStatusCard extends StatelessWidget {
+  const _ModelStatusCard({
+    super.key,
+    required this.language,
+    required this.inUse,
+    required this.busy,
+    required this.onRevert,
+  });
+  final String language;
+
+  /// The provider and model chosen; null is the trial model.
+  final (String, String)? inUse;
+  final bool busy;
+  final VoidCallback onRevert;
+
+  String _t(String zh, String en) => language == 'zh' ? zh : en;
+
+  @override
+  Widget build(BuildContext context) {
+    final own = inUse;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Nova.sheetCell,
+          borderRadius: BorderRadius.circular(NovaRadius.panel),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    _t('正在使用', 'In use'),
+                    style: NovaText.caption.copyWith(color: Nova.tertiary),
+                  ),
+                  const SizedBox(width: 6),
+                  NovaStatusChip(
+                    own == null ? _t('体验模型', 'Trial') : _t('自选', 'Your pick'),
+                    tone: own == null ? NovaTone.success : NovaTone.active,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                own == null
+                    ? _t('体验模型', 'Trial model')
+                    : '${own.$1} · ${own.$2}',
+                style: NovaText.heading,
+              ),
+              if (own != null) ...[
+                const SizedBox(height: 10),
+                FilledButton.tonal(
+                  key: const ValueKey('modelServices.revert'),
+                  onPressed: busy ? null : onRevert,
+                  child: Text(_t('改回体验模型', 'Back to the trial model')),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

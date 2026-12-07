@@ -196,7 +196,8 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);
-        expect(find.text('Configure keys'), findsOneWidget);
+        // Keys live inside Model services.
+        expect(find.text('Configure keys'), findsNothing);
         // The conversation model lives under Model services only.
         expect(find.text('Conversation model'), findsNothing);
         expect(find.text('Model services'), findsOneWidget);

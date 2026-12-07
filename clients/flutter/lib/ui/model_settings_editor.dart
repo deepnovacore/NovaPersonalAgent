@@ -40,7 +40,6 @@ Future<void> showModelSettingsEditor(
   String language = 'en',
   String? title,
   String? description,
-  ClearSelection? onClearSelection,
   Future<void> Function(BuildContext)? onManageCredentials,
   AccountPanelBuilder? accounts,
   AccountRoute? accountInUse,
@@ -56,7 +55,6 @@ Future<void> showModelSettingsEditor(
         language: language,
         title: title,
         description: description,
-        onClearSelection: onClearSelection,
         onManageCredentials: onManageCredentials,
         accounts: accounts,
         accountInUse: accountInUse,
@@ -65,12 +63,6 @@ Future<void> showModelSettingsEditor(
     ),
   );
 }
-
-/// Puts the conversation back on the trial model. The owner of the stored
-/// selection snapshots it first and returns what writes that exact selection
-/// back (the ChatGPT account route included), or null when there was nothing
-/// to restore.
-typedef ClearSelection = Future<Future<void> Function()?> Function();
 
 enum _Plan { account, api, local }
 
@@ -105,7 +97,6 @@ class ModelSettingsPage extends StatefulWidget {
     this.language = 'en',
     this.title,
     this.description,
-    this.onClearSelection,
     this.onManageCredentials,
     this.accounts,
     this.accountInUse,
@@ -115,7 +106,6 @@ class ModelSettingsPage extends StatefulWidget {
   final ModelSettingsView view;
   final String language;
   final String? title, description;
-  final ClearSelection? onClearSelection;
   final Future<void> Function(BuildContext)? onManageCredentials;
   final AccountPanelBuilder? accounts;
   final AccountRoute? accountInUse;
@@ -595,75 +585,6 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
 
   /// A new pick retires a pending "back on the trial model" Undo.
   void _dropUndo() => NovaFloatingNotice.dismiss();
-
-  /// Set from the first tap on, so a second tap before the row rebuilds
-  /// disabled cannot clear twice.
-  var _clearing = false;
-
-  Future<void> _clearSelection() async {
-    if (_clearing || _held) return;
-    _clearing = true;
-    // Everything the snack bars need is taken now: once the page has popped,
-    // this State may be gone before Undo is tapped.
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    final done = t('已改回体验模型', 'Back on the trial model');
-    final undoLabel = t('撤销', 'Undo');
-    final undoFailed = t(
-      '没能恢复，请重新选择模型。',
-      'Could not restore it. Choose the model again.',
-    );
-    final undoStale = t(
-      '你已选了其他模型，没有撤销。',
-      'You already picked another model, so nothing was undone.',
-    );
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    final Future<void> Function()? restore;
-    try {
-      restore = await widget.onClearSelection!();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _clearing = false;
-          _saving = false;
-          _error = t('没能改回，请重试。', 'Could not switch back. Try again.');
-        });
-      }
-      return;
-    }
-    if (mounted) Navigator.of(context).pop();
-    if (overlay == null || !overlay.mounted) return;
-    var undone = false;
-    NovaFloatingNotice.showIn(
-      overlay,
-      title: done,
-      tone: NovaNoticeTone.success,
-      duration: const Duration(seconds: 6),
-      actionLabel: restore == null ? null : undoLabel,
-      onAction: restore == null
-          ? null
-          : () async {
-              if (undone) return;
-              undone = true;
-              try {
-                await restore!();
-              } catch (e) {
-                final stale =
-                    e is StateError &&
-                    e.message == 'conversation_selection_changed';
-                if (overlay.mounted) {
-                  NovaFloatingNotice.showIn(
-                    overlay,
-                    title: stale ? undoStale : undoFailed,
-                    tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
-                  );
-                }
-              }
-            },
-    );
-  }
 
   // --- pickers -------------------------------------------------------------
 
@@ -1146,27 +1067,6 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                 if (_plan == _Plan.api) ..._apiForm(),
                 if (_plan == _Plan.local) ..._localPanel(),
               ],
-              if (widget.onClearSelection != null)
-                NovaSection(
-                  surface: Nova.sheetCell,
-                  margin: const EdgeInsets.fromLTRB(16, 24, 16, 10),
-                  footer: t(
-                    '不再用自己的密钥，继续用体验额度。已保存的密钥不会删除。',
-                    'Stops using your own key and continues on the trial quota. Saved keys are kept.',
-                  ),
-                  children: [
-                    NovaTile(
-                      key: const ValueKey('model.clear'),
-                      surface: Nova.sheetCell,
-                      leading: NovaIconTile(
-                        LucideIcons.undo2,
-                        color: Nova.accent,
-                      ),
-                      title: t('改回体验模型', 'Go back to the trial model'),
-                      onTap: _held ? null : _clearSelection,
-                    ),
-                  ],
-                ),
             ],
           ),
         ),

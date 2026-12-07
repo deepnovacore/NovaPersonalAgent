@@ -139,31 +139,58 @@ Future<void> _showSpeechCredentials(
   ProviderCredentials credentials, {
   required String language,
   Future<void> Function(String credentialId)? onChanged,
-}) => Navigator.of(context).push<void>(
-  novaRoute(
-    (_) => _SpeechCredentialsPage(
-      credentials: credentials,
-      language: language,
-      onChanged: onChanged,
+}) async {
+  // Read before the push so the list is there on the first frame.
+  List<ProviderCredential>? entries;
+  try {
+    entries = await _speechEntries(credentials, language);
+  } catch (_) {
+    // The page reads again and says so if it still fails.
+  }
+  if (!context.mounted) return;
+  await Navigator.of(context).push<void>(
+    novaRoute(
+      (_) => _SpeechCredentialsPage(
+        credentials: credentials,
+        language: language,
+        onChanged: onChanged,
+        initial: entries,
+      ),
     ),
-  ),
-);
+  );
+}
+
+Future<List<ProviderCredential>> _speechEntries(
+  ProviderCredentials credentials,
+  String language,
+) async {
+  final services = _orderedSpeechServices(language);
+  return (await credentials.list())
+      .where(
+        (entry) =>
+            ProviderCredentials.isSpeechEndpoint(entry.endpoint) ||
+            services.any((s) => s.$2 == entry.endpoint),
+      )
+      .toList();
+}
 
 class _SpeechCredentialsPage extends StatefulWidget {
   const _SpeechCredentialsPage({
     required this.credentials,
     required this.language,
     required this.onChanged,
+    this.initial,
   });
   final ProviderCredentials credentials;
   final String language;
   final Future<void> Function(String credentialId)? onChanged;
+  final List<ProviderCredential>? initial;
   @override
   State<_SpeechCredentialsPage> createState() => _SpeechCredentialsPageState();
 }
 
 class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
-  List<ProviderCredential>? _entries;
+  late List<ProviderCredential>? _entries = widget.initial;
   String? _error;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -171,19 +198,12 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    if (_entries == null) _reload();
   }
 
   Future<void> _reload() async {
     try {
-      final services = _orderedSpeechServices(widget.language);
-      final entries = (await widget.credentials.list())
-          .where(
-            (entry) =>
-                ProviderCredentials.isSpeechEndpoint(entry.endpoint) ||
-                services.any((s) => s.$2 == entry.endpoint),
-          )
-          .toList();
+      final entries = await _speechEntries(widget.credentials, widget.language);
       if (mounted) setState(() => _entries = entries);
     } catch (_) {
       if (mounted) {

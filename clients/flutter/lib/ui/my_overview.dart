@@ -94,7 +94,7 @@ class MyOverview extends StatelessWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
-        6,
+        6 + MediaQuery.paddingOf(context).top,
         16,
         28 + MediaQuery.paddingOf(context).bottom,
       ),
@@ -157,7 +157,29 @@ class MyOverview extends StatelessWidget {
           ]),
         ],
         const SizedBox(height: 18),
+        // Same rule as Settings: before a code is redeemed it is the way in
+        // and leads; once redeemed it goes last.
         _section([
+          if (!experienceActive) ...[
+            if (onExperienceCode != null)
+              NovaTile(
+                key: const ValueKey('my-overview.experience'),
+                leading: const NovaIconTile(LucideIcons.ticket),
+                title: t('体验码', 'Experience code'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (experienceActive)
+                      Text(switch (experienceDaysLeft) {
+                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                        null => t('已开通', 'Active'),
+                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+                onTap: onExperienceCode,
+              ),
+          ],
           NovaTile(
             key: const ValueKey('my-overview.news'),
             leading: const NovaIconTile(LucideIcons.newspaper),
@@ -165,24 +187,26 @@ class MyOverview extends StatelessWidget {
             trailing: const CupertinoListTileChevron(),
             onTap: () => onOpen(1),
           ),
-          if (onExperienceCode != null)
-            NovaTile(
-              key: const ValueKey('my-overview.experience'),
-              leading: const NovaIconTile(LucideIcons.ticket),
-              title: t('体验码', 'Experience code'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (experienceActive)
-                    Text(switch (experienceDaysLeft) {
-                      final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
-                      null => t('已开通', 'Active'),
-                    }, style: TextStyle(color: Nova.ok, fontSize: 15)),
-                  const CupertinoListTileChevron(),
-                ],
+          if (experienceActive) ...[
+            if (onExperienceCode != null)
+              NovaTile(
+                key: const ValueKey('my-overview.experience'),
+                leading: const NovaIconTile(LucideIcons.ticket),
+                title: t('体验码', 'Experience code'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (experienceActive)
+                      Text(switch (experienceDaysLeft) {
+                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                        null => t('已开通', 'Active'),
+                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+                onTap: onExperienceCode,
               ),
-              onTap: onExperienceCode,
-            ),
+          ],
         ]),
       ],
     );

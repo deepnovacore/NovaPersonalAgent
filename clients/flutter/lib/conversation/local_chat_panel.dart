@@ -21,7 +21,11 @@ import '../agent_core/vision_support.dart';
 import 'message_images.dart';
 import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
-import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
+import '../ui/home_header.dart'
+    show
+        novaHomeHeaderCollapsedHeight,
+        novaScrollEdgeLength,
+        novaScrollEdgeStops;
 import '../ui/glass.dart';
 import '../ui/theme.dart';
 import '../ui/typing_bubble.dart';
@@ -88,12 +92,7 @@ Future<void> showLocalModelSettings(
   ModelSettings settings, {
   String language = 'en',
   bool support = false,
-  bool experienceDefault = false,
 }) async {
-  final clearSelection =
-      !support && experienceDefault && await settings.hasConversationSelection()
-      ? () => clearConversationSelectionWithUndo(settings)
-      : null;
   final openRouter = OpenRouterAccount(settings);
   // Made once: the panel rebuilds while busy, and a cancel must reach the
   // very instance whose sign-in is running.
@@ -122,7 +121,6 @@ Future<void> showLocalModelSettings(
     context,
     LocalModelSettingsBackend(settings, support: support),
     language: language,
-    onClearSelection: clearSelection,
     onManageCredentials: (context) async {
       await showProviderCredentials(
         context,
@@ -152,6 +150,68 @@ Future<void> showLocalModelSettings(
 /// briefly. A failed Undo leaves the trial model in place. Null when nothing
 /// was selected. The snapshot is taken before the clear; if it cannot be read,
 /// nothing is cleared.
+/// 「改回体验模型」: puts the conversation back on the trial model at once
+/// and offers Undo for six seconds. Undo restores the exact selection (the
+/// provider, key and model) and never overwrites a model picked since.
+/// [onChanged] runs after the switch and after an Undo. False when the
+/// switch failed; the caller says so.
+Future<bool> revertToTrialModel(
+  BuildContext context,
+  ModelSettings settings, {
+  required String language,
+  VoidCallback? onChanged,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  // Taken now: the page may be gone before Undo is tapped.
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final Future<void> Function()? restore;
+  try {
+    restore = await clearConversationSelectionWithUndo(settings);
+  } catch (_) {
+    return false;
+  }
+  onChanged?.call();
+  if (overlay == null || !overlay.mounted) return true;
+  var undone = false;
+  NovaFloatingNotice.showIn(
+    overlay,
+    title: t('已改回体验模型', 'Back on the trial model'),
+    tone: NovaNoticeTone.success,
+    duration: const Duration(seconds: 6),
+    actionLabel: restore == null ? null : t('撤销', 'Undo'),
+    onAction: restore == null
+        ? null
+        : () async {
+            if (undone) return;
+            undone = true;
+            try {
+              await restore!();
+              onChanged?.call();
+            } catch (e) {
+              final stale =
+                  e is StateError &&
+                  e.message == 'conversation_selection_changed';
+              if (overlay.mounted) {
+                NovaFloatingNotice.showIn(
+                  overlay,
+                  title: stale
+                      ? t(
+                          '你已选了其他模型，没有撤销。',
+                          'You already picked another model, so nothing was undone.',
+                        )
+                      : t(
+                          '没能恢复，请重新选择模型。',
+                          'Could not restore it. Choose the model again.',
+                        ),
+                  tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
+                );
+              }
+            }
+          },
+  );
+  return true;
+}
+
 Future<Future<void> Function()?> clearConversationSelectionWithUndo(
   ModelSettings settings,
 ) async {
@@ -3458,36 +3518,26 @@ class LocalChatPanelState extends State<LocalChatPanel>
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
             final height = rect.height <= 0 ? 1.0 : rect.height;
-            final from = (start / height).clamp(0.0, 1.0);
-            final to = ((start + 40) / height).clamp(from, 1.0);
+            // Nova's one scroll edge, ending where it always has: 40 points
+            // under the folded header.
+            final (colors, stops) = novaScrollEdgeStops(
+              height,
+              start + 40 - novaScrollEdgeLength,
+            );
             // And melt into the composer at the bottom rather than stop at a
             // hard line; the list's own bottom padding keeps the newest
             // message clear of it at rest.
             // Only on glass, where the composer lets the list show through.
-            if (!novaGlassAvailable) {
-              return LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: const [
-                  Color(0x00000000),
-                  Color(0x00000000),
-                  Color(0xFF000000),
-                ],
-                stops: [0, from, to],
-              ).createShader(rect);
+            if (novaGlassAvailable) {
+              final melt = (1 - _bottomMelt / height).clamp(stops.last, 1.0);
+              colors.addAll(const [Color(0xFF000000), Color(0x00000000)]);
+              stops.addAll([melt, 1]);
             }
-            final melt = (1 - _bottomMelt / height).clamp(to, 1.0);
             return LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: const [
-                Color(0x00000000),
-                Color(0x00000000),
-                Color(0xFF000000),
-                Color(0xFF000000),
-                Color(0x00000000),
-              ],
-              stops: [0, from, to, melt, 1],
+              colors: colors,
+              stops: stops,
             ).createShader(rect);
           },
           child: over,
