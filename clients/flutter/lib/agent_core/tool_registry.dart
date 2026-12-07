@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../telemetry/telemetry.dart';
 import 'dart:convert';
 import '../memory/local_memory_store.dart';
 import '../memory/local_memory_tools.dart';
@@ -1228,6 +1229,12 @@ class ToolRegistry {
     String? modelProvider,
     String? turnId,
   }) async {
+    Telemetry.instance.count('usage', {
+      'group': 'tool',
+      'key': isExternalToolName(tool.name)
+          ? tool.name.substring(0, tool.name.indexOf('.'))
+          : telemetryKey(tool.name),
+    });
     switch (tool.name) {
       case 'memory.remember':
       case 'memory.recall':

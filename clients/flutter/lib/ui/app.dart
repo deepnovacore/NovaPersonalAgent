@@ -104,6 +104,8 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../telemetry/telemetry.dart';
+import 'privacy_data_page.dart';
 import 'motion.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
@@ -680,7 +682,48 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (_photos case final photos?) photos.recheck();
     // 15 §P4: tasks handed to the phone run only in the foreground.
     _tasks.poke();
+    unawaited(_reportSetup());
   });
+
+  /// Today's setup snapshot for usage statistics: which kind of model and
+  /// voice path is in use, never an address, key or model name.
+  Future<void> _reportSetup() async {
+    final telemetry = Telemetry.instance;
+    if (!telemetry.usage) return;
+    try {
+      final model = await (agentCore?.settings ?? ModelSettings()).read();
+      telemetry.setup(
+        'text_provider',
+        model == null ? 'none' : telemetryProviderOf(model),
+      );
+      final voice = await voiceSettings.read();
+      telemetry.setup(
+        'voice_mode',
+        voice == null
+            ? 'none'
+            : (voice.pipeline == VoicePipeline.integrated
+                      ? 'integrated_${voice.integratedProfile.name}'
+                      : 'cascaded_${voice.asrProvider.name}')
+                  .toLowerCase(),
+      );
+      telemetry.setup('space_mode', widget.space?.mode.name ?? 'standalone');
+    } catch (_) {}
+  }
+
+  /// Once, a moment after the shell first shows: the usage statistics
+  /// question (board ①). Waits for the counter to load its preferences.
+  Future<void> _askTelemetry() async {
+    final telemetry = Telemetry.instance;
+    for (var i = 0; i < 20 && !telemetry.opened; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted || !telemetry.shouldAsk) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    await askTelemetryOnce(context, language: language);
+    unawaited(_reportSetup());
+  }
+
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
@@ -924,6 +967,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_permissions.refresh());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_askTelemetry());
+    }
+    unawaited(_reportSetup());
   }
 
   void _initialize() {
@@ -1144,6 +1191,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       });
       unawaited(_avatarAvailability.refresh());
       NovaAppearance.setLanguage(language);
+      Telemetry.instance.language = language;
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
@@ -4280,6 +4328,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   language: language,
                   onTap: (tab) {
                     FocusManager.instance.primaryFocus?.unfocus();
+                    Telemetry.instance.count('usage', {
+                      'group': 'tab',
+                      'key': tab.name,
+                    });
                     setState(() => _tab = tab);
                   },
                 ),

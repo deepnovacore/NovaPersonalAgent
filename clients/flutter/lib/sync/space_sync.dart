@@ -19,6 +19,7 @@ import 'member_chain.dart';
 import 'owner_prefs.dart';
 import 'op_log.dart';
 import 'sync_crypto.dart';
+import '../telemetry/telemetry.dart';
 
 // One Space's link to its hub (11, 12): the device's keys, the member chain,
 // the content keys, and the sync rounds of its logs. Holds no ledger state of
@@ -992,6 +993,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _round ??= _syncLedger(ledger).whenComplete(() => _round = null);
 
   Future<void> _syncLedger(Ledger ledger) async {
+    var telemetryKind = 'other';
     health = SyncHealth.syncing;
     notifyListeners();
     try {
@@ -1025,15 +1027,24 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } on HubFailure catch (failure) {
       health = failure.unreachable ? SyncHealth.offline : SyncHealth.failed;
       lastError = failure.code;
+      telemetryKind = 'hub';
     } on OpLogStop catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.reason;
+      telemetryKind = 'oplog';
     } on ChainFailure catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.code;
+      telemetryKind = 'chain';
     } catch (error) {
       health = SyncHealth.failed;
       lastError = '$error';
+      telemetryKind = 'other';
+    }
+    if (health == SyncHealth.offline || health == SyncHealth.failed) {
+      Telemetry.instance.count('sync_error', {
+        'kind': health == SyncHealth.offline ? 'offline' : telemetryKind,
+      });
     }
     notifyListeners();
   }
