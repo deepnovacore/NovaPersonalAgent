@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/goal_card.dart';
@@ -673,6 +674,22 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('goals.more.Relationships')));
     expect(delegated.single, 'I want to set a goal for Relationships: ');
+    // The screen reader can start one too.
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final money = find.bySemanticsLabel(RegExp('Add another direction.*Money'));
+    expect(
+      tester
+          .getSemantics(money)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    tester.semantics.tap(
+      find.semantics.byLabel(RegExp('Add another direction.*Money')),
+    );
+    expect(delegated.last, 'I want to set a goal for Money: ');
+    semantics.dispose();
     await tester.pumpWidget(const SizedBox());
     store.setConnected(false);
     await tester.pump();

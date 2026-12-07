@@ -96,4 +96,16 @@ void main() {
     // Nothing is rendered as markdown, so nothing keeps the full width.
     expect(literal('- 第一项'), 5 * 16 + 2);
   });
+
+  test('a tilde fence leaves the reply unmeasured', () {
+    expect(
+      tightReply(
+        'Intro\n~~~\ncode\n~~~\nAfter',
+        style: const TextStyle(fontSize: 16),
+        scaler: TextScaler.noScaling,
+        maxWidth: 300,
+      ),
+      isNull,
+    );
+  });
 }
