@@ -4,10 +4,9 @@ import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {OWNER_FILE} from '../src/ledger-v2/background-owner.js'
-import type {Notice} from '../src/ledger-v2/push-notice.js'
 import {WorkModel, definitionKey, scheduleKey} from '../src/ledger-v2/work-log.js'
 import {ScheduleService, type ScheduleCreateAuthority, type ScheduleInput} from '../src/personal-agent/scheduled-tasks.js'
-import {SpaceSchedules, noticeTag, type SharedDefinition} from '../src/personal-agent/space-schedules.js'
+import {SpaceSchedules, type SharedDefinition} from '../src/personal-agent/space-schedules.js'
 
 // 15 §3 (P6) on the desktop: definitions mirrored through the `work` log, claim before running, result and notice.
 
@@ -16,22 +15,22 @@ const input: ScheduleInput = {title: '晨间简报', goal: '说今天的日程',
 const authority: ScheduleCreateAuthority = {user_scope: 'local', source: 'ui', origin_ref: 'ui:create', source_refs: [], allowed_context: input.context}
 const SLOT = Date.parse('2026-12-04T08:00:00.000Z'), MIN = 60_000
 
-async function fixture(run: (f: {space: SpaceSchedules, schedules: ScheduleService, work: WorkModel, notices: {notice: Notice, tag?: string}[],
+async function fixture(run: (f: {space: SpaceSchedules, schedules: ScheduleService, work: WorkModel,
   setNow: (ms: number) => void, presence: (owner: string | null, seen: Record<string, number>) => Promise<void>, members: Set<string>,
   readBack: () => Promise<void>, remote: (from: string, op: Record<string, unknown>) => Promise<void>}) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'nova-space-schedules-'))
   let now = SLOT - 10 * MIN
   const schedules = new ScheduleService(join(dir, 'schedules.json'), () => {/* no observer */}, () => new Date(now))
-  const work = new WorkModel('mac'), notices: {notice: Notice, tag?: string}[] = [], members = new Set(['mac', 'iphone'])
+  const work = new WorkModel('mac'), members = new Set(['mac', 'iphone'])
   const space = new SpaceSchedules({directory: dir, schedules, now: () => now, authority: (id, context) => ({...authority, origin_ref: 'space-schedule:' + id, allowed_context: context}),
-    logs: () => ({work, device: 'mac', members, deviceName: d => d === 'iphone' ? 'iPhone' : d, notifyPhones: async (notice, tag) => {notices.push({notice, ...(tag ? {tag} : {})});return 1}})})
+    logs: () => ({work, device: 'mac', members, deviceName: d => d === 'iphone' ? 'iPhone' : d})})
   // What the hub would hand back: this device's queued ops, in order, then confirmed.
   const readBack = async (): Promise<void> => {
     const ops = await work.changes()
     await work.apply(ops.map(op => ({op, from: 'mac', own: true})))
   }
   try {
-    await run({space, schedules, work, notices, members, readBack, setNow: ms => { now = ms },
+    await run({space, schedules, work, members, readBack, setNow: ms => { now = ms },
       presence: (owner, seen) => writeFile(join(dir, OWNER_FILE), JSON.stringify({all: owner === 'mac', at: now, owner, seen})),
       remote: (from, op) => work.apply([{op, from, own: false}])})
   } finally {
@@ -83,7 +82,7 @@ test('a local edit still queued is not undone by the older log', () => fixture(a
   assert.equal((f.work.item(definitionKey(created.id))!.def as {title: string}).title, '新标题')
 }))
 
-test('the owner claims at the slot and runs only once its claim is read back; the result goes to the log and the phones', () => fixture(async f => {
+test('the owner claims at the slot and runs only once its claim is read back; the result goes to the log once (the phones hear of it from the host outlet)', () => fixture(async f => {
   const created = await f.schedules.create('c1', input, authority)
   f.setNow(SLOT + MIN)
   const [run] = await f.schedules.claimDue()
@@ -94,12 +93,12 @@ test('the owner claims at the slot and runs only once its claim is read back; th
   await f.readBack()
   assert.equal(f.space.gate(run), 'run')
   const done = await f.schedules.markFinished(run.run_id, {outcome: 'completed', text: '今天 3 个日程', evidence_refs: [], published: true})
-  await f.space.finished(done)
-  await f.space.finished(done)
+  f.space.finished(done)
+  f.space.finished(done)
   await f.readBack()
   const key = scheduleKey(created.id, run.slot.scheduled_at)
   assert.equal(f.work.item(key)!.status, 'done')
-  assert.deepEqual(f.notices, [{notice: {kind: 'result', title: '晨间简报', body: '今天 3 个日程'}, tag: noticeTag(created.id)}])
+  assert.deepEqual(f.work.item(key)!.result, {outcome: 'completed', text: '今天 3 个日程'})
 }))
 
 test('not the owner: waits while the owner is around, skips a slot the owner won, takes over after 30 minutes (T7)', () => fixture(async f => {

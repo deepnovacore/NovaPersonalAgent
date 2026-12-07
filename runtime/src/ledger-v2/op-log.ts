@@ -28,6 +28,8 @@ export interface LogModel {
   valid(op: Obj): boolean
   /** Own ops a restored snapshot already holds: confirmed, but never read back one by one. */
   settled?(ops: Obj[]): void
+  /** True once after `changes()` changed the model's own state without any op (a one-time migration): the engine saves it anyway. */
+  unsaved?(): boolean
 }
 
 export interface OpLogOptions {
@@ -226,7 +228,10 @@ export class OpLog {
 
   async #collect(): Promise<void> {
     const ops = await this.model.changes()
-    if (ops.length === 0) return
+    if (ops.length === 0) {
+      if (this.model.unsaved?.() === true) this.#save()
+      return
+    }
     const at = new Date().toISOString()
     let n = Math.max(this.f.n, this.f.applied[this.#identity.device] ?? 0)
     for (const op of ops) this.f.pending.push({...op, n: ++n, at})

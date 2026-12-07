@@ -1,0 +1,889 @@
+{
+ "valid": [
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_outcome",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_progress",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "attention",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "brief",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "suggestion",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "news",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "checkin",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "schedule",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "orchestration",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "space_task",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "call",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "goal",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "conversation",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "memory",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "file",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "mail",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "calendar",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "im",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "news",
+    "id": "x",
+    "title": "标题"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "low"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "high"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "exempt",
+   "urgency": "low"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "exempt",
+   "urgency": "normal"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "exempt",
+   "urgency": "high"
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "file",
+    "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "why_now": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+   "evidence_refs": [
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+   ],
+   "actions": [
+    {
+     "type": "open",
+     "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+    },
+    {
+     "type": "continue",
+     "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+    },
+    {
+     "type": "snooze",
+     "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+    },
+    {
+     "type": "dismiss",
+     "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+    }
+   ]
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "evidence_refs": [],
+   "actions": []
+  },
+  {
+   "v": 1,
+   "kind": "task_result",
+   "source": {
+    "type": "task",
+    "id": "t1"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "actions": [
+    {
+     "type": "open"
+    }
+   ]
+  },
+  {
+   "v": 1,
+   "kind": "suggestion",
+   "source": {
+    "type": "deadline",
+    "id": "digest:Asia/Shanghai:2026-12-06:morning",
+    "title": "有 2 件事到期"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "why_now": "逾期 1 件、今天到期 1 件：「交季度报表」「回复合同修改」"
+  },
+  {
+   "v": 1,
+   "kind": "suggestion",
+   "source": {
+    "type": "mail",
+    "id": "m1",
+    "title": "回复合同修改"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "why_now": "对方今天在等回复",
+   "group": "digest:Asia/Shanghai:2026-12-06:afternoon"
+  },
+  {
+   "v": 1,
+   "kind": "news",
+   "source": {
+    "type": "news",
+    "id": "article-1"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "group": "g"
+  },
+  {
+   "v": 1,
+   "kind": "suggestion",
+   "source": {
+    "type": "mail",
+    "id": "m1",
+    "title": "回复合同修改"
+   },
+   "admission": "gated",
+   "urgency": "normal",
+   "why_now": "对方今天在等回复",
+   "group": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+  }
+ ],
+ "invalid": [
+  {
+   "case": "v 为 2",
+   "value": {
+    "v": 2,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "缺 v",
+   "value": {
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "v 为字符串",
+   "value": {
+    "v": "1",
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "缺 kind",
+   "value": {
+    "v": 1,
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "kind 未知",
+   "value": {
+    "v": 1,
+    "kind": "alarm",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "缺 source",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "source.type 未知",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "sms",
+     "id": "x"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "source.id 为空",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": ""
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "source.id 超长 513",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "source.title 超长 121",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "x",
+     "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "source 多余字段",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "x",
+     "extra": 1
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "缺 admission",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "admission 未知",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "open",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "缺 urgency",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated"
+   }
+  },
+  {
+   "case": "urgency 未知",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "urgent"
+   }
+  },
+  {
+   "case": "why_now 超长 201",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "why_now": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+   }
+  },
+  {
+   "case": "evidence_refs 超过 16 项",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "evidence_refs": [
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e",
+     "e"
+    ]
+   }
+  },
+  {
+   "case": "evidence_refs 单项超长 513",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "evidence_refs": [
+     "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    ]
+   }
+  },
+  {
+   "case": "evidence_refs 含非字符串",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "evidence_refs": [
+     1
+    ]
+   }
+  },
+  {
+   "case": "actions 超过 4 项",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "actions": [
+     {
+      "type": "open"
+     },
+     {
+      "type": "open"
+     },
+     {
+      "type": "open"
+     },
+     {
+      "type": "open"
+     },
+     {
+      "type": "open"
+     }
+    ]
+   }
+  },
+  {
+   "case": "action.type 未知",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "actions": [
+     {
+      "type": "delete"
+     }
+    ]
+   }
+  },
+  {
+   "case": "action.label 超长 81",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "actions": [
+     {
+      "type": "open",
+      "label": "lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+     }
+    ]
+   }
+  },
+  {
+   "case": "action 多余字段",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "actions": [
+     {
+      "type": "open",
+      "url": "x"
+     }
+    ]
+   }
+  },
+  {
+   "case": "顶层多余字段",
+   "value": {
+    "v": 1,
+    "kind": "task_result",
+    "source": {
+     "type": "task",
+     "id": "t1"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "extra": 1
+   }
+  },
+  {
+   "case": "非对象 null",
+   "value": null
+  },
+  {
+   "case": "非对象 字符串",
+   "value": "brief"
+  },
+  {
+   "case": "group 为空串",
+   "value": {
+    "v": 1,
+    "kind": "suggestion",
+    "source": {
+     "type": "mail",
+     "id": "m1",
+     "title": "回复合同修改"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "why_now": "对方今天在等回复",
+    "group": ""
+   }
+  },
+  {
+   "case": "group 超过 128",
+   "value": {
+    "v": 1,
+    "kind": "suggestion",
+    "source": {
+     "type": "mail",
+     "id": "m1",
+     "title": "回复合同修改"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "why_now": "对方今天在等回复",
+    "group": "ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+   }
+  },
+  {
+   "case": "group 非字符串 数字",
+   "value": {
+    "v": 1,
+    "kind": "suggestion",
+    "source": {
+     "type": "mail",
+     "id": "m1",
+     "title": "回复合同修改"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "why_now": "对方今天在等回复",
+    "group": 1
+   }
+  },
+  {
+   "case": "group 非字符串 null",
+   "value": {
+    "v": 1,
+    "kind": "suggestion",
+    "source": {
+     "type": "mail",
+     "id": "m1",
+     "title": "回复合同修改"
+    },
+    "admission": "gated",
+    "urgency": "normal",
+    "why_now": "对方今天在等回复",
+    "group": null
+   }
+  },
+  {
+   "case": "已删除的 kind digest",
+   "value": {
+    "v": 1,
+    "kind": "digest",
+    "source": {
+     "type": "mail",
+     "id": "d"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  },
+  {
+   "case": "已删除的 source 类型 digest",
+   "value": {
+    "v": 1,
+    "kind": "suggestion",
+    "source": {
+     "type": "digest",
+     "id": "digest:Asia/Shanghai:2026-12-06:afternoon",
+     "title": "午后的几件事"
+    },
+    "admission": "gated",
+    "urgency": "normal"
+   }
+  }
+ ]
+}
