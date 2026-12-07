@@ -60,6 +60,9 @@ class DevicesPage extends StatefulWidget {
 
 class _DevicesPageState extends State<DevicesPage> {
   bool busy = false;
+
+  /// Busy on a join rather than an add: 添加设备 keeps its own words.
+  bool joining = false;
   String? error;
 
   /// The link and its health when [error] was shown; once either moves on,
@@ -160,28 +163,28 @@ class _DevicesPageState extends State<DevicesPage> {
   /// merged in.
   Future<void> _joinOther() async {
     if (busy) return;
-    final directory = await host.syncDirectory();
-    if (!mounted) return;
-    final link = await openJoinSpace(
-      context,
-      language: widget.language,
-      localSpace: host.syncSpaceId,
-      directory: directory,
-      hasContent: true,
-    );
-    if (link == null || !mounted) return;
     setState(() {
-      busy = true;
+      busy = joining = true;
       error = null;
     });
     try {
+      final directory = await host.syncDirectory();
+      if (!mounted) return;
+      final link = await openJoinSpace(
+        context,
+        language: widget.language,
+        localSpace: host.syncSpaceId,
+        directory: directory,
+        hasContent: true,
+      );
+      if (link == null || !mounted) return;
       await host.joinSyncedSpace(link);
     } catch (failure) {
       // The binding is saved: the ledger finishes the join the next time it
       // opens, or 添加设备 does now.
       _fail(failure);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() => busy = joining = false);
     }
   }
 
@@ -340,7 +343,9 @@ class _DevicesPageState extends State<DevicesPage> {
       SyncHealth.failed => (t('同步出错', 'Sync failed'), NovaTone.danger),
     };
     final hue = NovaHue.devices;
-    final adding = busy ? t('正在准备…', 'Preparing…') : t('添加设备', 'Add device');
+    final adding = busy && !joining
+        ? t('正在准备…', 'Preparing…')
+        : t('添加设备', 'Add device');
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
       child: DecoratedBox(
