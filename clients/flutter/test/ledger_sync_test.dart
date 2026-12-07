@@ -577,6 +577,64 @@ void main() {
     timeout: const Timeout(Duration(minutes: 5)),
   );
 
+  test('forgetting an item an unfolded merge skipped as identical forks no '
+      'ghost and equals folding first', () async {
+    for (final foldFirst in [false, true]) {
+      final hub = FakeHub(_space);
+      final keys = Keyring();
+      final a = _make(hub, keys, 'A', 'create');
+      _write(a, _put('e1', 'SECRET-COFFEE'));
+      await a.ledger.sync(a.hub); // e1 is in the genesis checkpoint
+      final b = _make(hub, keys, 'B', 'join', foldAt: foldFirst ? 1 : null);
+      await _settle([a, b], 3);
+      final hash = 'a' * 64;
+      _write(b, {
+        'by': 'system',
+        'type': 'merge',
+        'body': {
+          'memory': [
+            {
+              'id': 'e1',
+              'kind': 'fact',
+              'origin': 'stated',
+              'written_by': 'user',
+              'deleted': null,
+              'content': {'text': 'SECRET-COFFEE'},
+              'evidence': [
+                {
+                  'ref': 'local:chat:c9:e1',
+                  'quote': 'SECRET-COFFEE',
+                  'hash': hash,
+                },
+              ],
+              'hashes': [hash],
+              'valid_until': null,
+              'created_at': '2026-11-01T00:00:00Z',
+              'updated_at': '2026-11-01T00:00:00Z',
+            },
+          ],
+        },
+      });
+      await _settle([a, b], 3);
+      expect(b.saved!['confirmed'] as List, hasLength(foldFirst ? 0 : 1));
+      hub.offline.add('B');
+      b.forbidden.add('SECRET-COFFEE');
+      _write(b, _forget('e1'));
+      expect(
+        (b.ledger.state()['entries'] as Json).keys,
+        ['e1'],
+        reason: 'no ghost (foldFirst=$foldFirst)',
+      );
+      expect(b.leaks, isEmpty);
+      hub.offline.clear();
+      await _settle([a, b], 12);
+      _converged([a, b]);
+      expect((a.ledger.state()['entries'] as Json).keys, ['e1']);
+      expect(_entryOf(a, 'e1')['deleted'], 'user');
+      expect(b.leaks, isEmpty);
+    }
+  });
+
   group('regressions from the S4 code review', () {
     test(
       'an answer for an abandoned genesis keeps the next generation',

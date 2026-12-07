@@ -425,9 +425,19 @@ export class SpaceSync implements LedgerSyncSetup {
       // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
       if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
-      // The join's merge goes out in the round that read the genesis, not one round later.
-      if (this.applyPendingMerge(ledger)) await ledger.runSync(engine => engine.sync(hub))
+      // The join's merge goes out in the round that read the genesis, not one round later. One the ledger refuses as
+      // too large can never go out: it is dropped and the round says so, without holding back the rest.
+      let stopped: string | null = null, merged = false
+      try {
+        merged = this.applyPendingMerge(ledger)
+      } catch (error) {
+        if (!(error instanceof Error && error.message === 'payload_too_large')) throw error
+        ledger.setLocal('pending_merge', null)
+        stopped = error.message
+      }
+      if (merged) await ledger.runSync(engine => engine.sync(hub))
       await this.decideOwners()
+      if (stopped !== null) throw new Error(stopped)
       this.health = 'synced'
       this.lastError = null
       this.lastSynced = new Date()

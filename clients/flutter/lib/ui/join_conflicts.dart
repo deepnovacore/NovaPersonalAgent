@@ -62,6 +62,11 @@ typedef JoinReview = ({
   List<JoinItem> items,
 });
 
+/// 11 §10.1: the Space read shows no genesis (its content deleted from the
+/// server) while this phone has something to merge: it can take nothing.
+bool joinSpaceEmptied(JoinPeek peeked, Json? mine) =>
+    !peeked.genesis && mine != null && hasJoinContent(mine);
+
 /// 11 §10.1, 10.3: the differences to ask about once the Space is read; null
 /// when they cannot be told yet, so nothing is decided: this phone has data
 /// of its own but its state could not be read ([mine] null), or the Space
@@ -76,7 +81,7 @@ JoinReview? joinReview({
   required String language,
 }) {
   if (hasContent && mine == null) return null;
-  if (!peeked.genesis && mine != null && hasJoinContent(mine)) return null;
+  if (joinSpaceEmptied(peeked, mine)) return null;
   final conflicts = mine == null
       ? const <JoinConflict>[]
       : joinConflicts(peeked.state, mine);
@@ -98,6 +103,7 @@ Future<void> recordJoinDecision(
   required Json? mine,
   required Map<String, JoinSide> choices,
   required List<JoinSettingRow> settings,
+  String device = '',
 }) async {
   final plan = mine == null
       ? const JoinPlan(merge: null, forget: [], days: [])
@@ -105,6 +111,11 @@ Future<void> recordJoinDecision(
           for (final e in choices.entries)
             if (!e.key.startsWith('setting:')) e.key: e.value,
         });
+  // 11 §1: a merge the ledger would refuse at write time is never saved.
+  final merge = plan.merge;
+  if (merge != null && mergeTooLarge(device, merge)) {
+    throw StateError('payload_too_large');
+  }
   SpaceLogs.useThisDeviceSettings(directory, [
     for (final row in settings)
       if (choices[row.key] == JoinSide.mine) ...row.keys,

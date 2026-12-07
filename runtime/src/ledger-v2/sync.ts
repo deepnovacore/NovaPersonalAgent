@@ -1,5 +1,5 @@
 import type {Json, JsonObject} from './primitives.js'
-import {LEDGER_VERSION, emptyCheckpoint, isCheckpoint, isValidOp, opEnvelope, redact, replayFrom, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {LEDGER_VERSION, dropErasedMergeCopies, emptyCheckpoint, isCheckpoint, isValidOp, opEnvelope, redact, replayFrom, type Checkpoint, type LedgerState, type Op} from './replay.js'
 
 // 11-sync-spec.md: one Space ledger kept in step with the others through a blind hub log.
 // The engine is transport-agnostic: the hub, the keys and the storage are injected.
@@ -150,6 +150,14 @@ function decodeBase64(data: string): Buffer | null {
 /** Base64 size of `n` raw bytes. */
 const b64Size = (n: number): number => 4 * Math.ceil(n / 3)
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
+
+/** 11 §13: the Space capacity on the hub unless the options say otherwise. */
+export const DEFAULT_CAPACITY = 256 * 1024 * 1024
+
+/** 11 §1: whether a payload is over a quarter of the Space capacity, base64 encoded (refused at write time). */
+export function payloadTooLarge(payload: unknown, capacity: number = DEFAULT_CAPACITY): boolean {
+  return b64Size(bytes(payload)) > capacity / 4
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -380,7 +388,7 @@ export class SyncLedger {
     this.foldAt = options.foldAt ?? 128
     this.snapshotEvery = options.snapshotEvery ?? 512
     this.snapshotBytes = options.snapshotBytes ?? 1024 * 1024
-    this.capacity = options.capacity ?? 256 * 1024 * 1024
+    this.capacity = options.capacity ?? DEFAULT_CAPACITY
     this.pageSize = options.pageSize ?? 256
     this.reserved = this.counters.read()
     if (this.reserved !== null) {
@@ -475,9 +483,16 @@ export class SyncLedger {
 
   /** One file-local value (not synced); null removes it. */
   setLocal(key: string, value: Json | null): void {
+    this.setLocalAll({[key]: value})
+  }
+
+  /** File-local values (null removes) in one save. */
+  setLocalAll(local: Record<string, Json | null>): void {
     const next = {...this.file.local}
-    if (value === null) delete next[key]
-    else next[key] = clone(value)
+    for (const [key, value] of Object.entries(local)) {
+      if (value === null) delete next[key]
+      else next[key] = clone(value)
+    }
     this.file.local = next
     this.save()
   }
@@ -583,7 +598,7 @@ export class SyncLedger {
 
   /** 11 §1: a payload may use at most a quarter of the Space capacity, base64 encoded. */
   private tooLarge(payload: unknown): boolean {
-    return b64Size(bytes(payload)) > this.capacity / 4
+    return payloadTooLarge(payload, this.capacity)
   }
 
   private hasCheckpointContent(): boolean {
@@ -603,8 +618,11 @@ export class SyncLedger {
 
   /** 11 §9: keep checkpoint, confirmed and pending free of text that an unconfirmed erase removes. */
   private reErase(): void {
+    const before = this.file.checkpoint
     for (const op of this.pendingErases()) this.file.checkpoint = preErase(this.file.checkpoint, op)
-    const all = redact([...this.file.confirmed, ...this.file.pending], this.file.checkpoint) as Op[]
+    // A merge copy skipped as identical to an item just blanked would no longer match it (11 §10.4).
+    const ops = dropErasedMergeCopies([...this.file.confirmed, ...this.file.pending], before, this.file.checkpoint)
+    const all = redact(ops, this.file.checkpoint) as Op[]
     this.file.confirmed = all.slice(0, this.file.confirmed.length)
     this.file.pending = all.slice(this.file.confirmed.length)
   }

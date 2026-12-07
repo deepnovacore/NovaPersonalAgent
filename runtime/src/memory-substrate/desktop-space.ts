@@ -8,7 +8,7 @@ import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
-import {clearJoinPlan, hasJoinContent, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
+import {clearJoinPlan, hasJoinContent, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, mergeTooLarge, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
 import type {LedgerState} from '../ledger-v2/replay.js'
 import type {SyncFile} from '../ledger-v2/sync.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
@@ -104,6 +104,10 @@ export class DesktopSpace {
     if (this.sync !== null && this.ledger.available && this.ledger.syncLedger === null) {
       if (this.sync.chain.creator === this.sync.device) this.ledger.startSync(this.sync)
       else this.resumeJoin(this.sync)
+    } else if (this.sync !== null && this.ledger.available && this.ledger.syncLedger?.local.pending_merge === undefined &&
+      !joinPending(this.directory) && loadJoinPlan(this.directory) !== null) {
+      // Joined, but stopped before the merge plan was saved with it (an older build saved it separately).
+      this.resumeJoin(this.sync)
     }
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
     this.ledger.onChange(() => this.written())
@@ -456,6 +460,11 @@ export class DesktopSpace {
    */
   private resumeJoin(sync: SpaceSync): void {
     const decided = joinPending(this.directory) ? null : loadJoinPlan(this.directory)
+    if (this.ledger.syncLedger !== null) {
+      if (decided !== null) this.ledger.restoreJoinPlan(decided.plan)
+      clearJoinPlan(this.directory)
+      return
+    }
     try {
       if (decided === null) throw new Error('join_unresolved')
       this.ledger.startSync(sync, {plan: decided.plan, peeked: decided.peeked})
@@ -498,11 +507,18 @@ export class DesktopSpace {
     if (joined === null || joined.peeked === null) return {error: 'not_joining'}
     if (!this.ledger.available) return {error: 'ledger_unavailable'}
     const mine = this.ledger.state()
+    // This device may have written since an empty Space was read: it can take nothing then (as peekJoin says).
+    if (!joined.peeked.genesis && hasJoinContent(mine)) {
+      joined.peeked = null
+      return {admitted: true, unread: true, reason: 'space_without_genesis'}
+    }
     const conflicts = joinConflicts(joined.peeked.state, mine)
     if (conflicts.some(c => !Object.hasOwn(choices, c.key) || !c.options.includes(choices[c.key]!))) {
       return {admitted: true, changed: true, conflicts: conflicts as unknown as JsonValue}
     }
     const plan = joinPlan(joined.peeked.state, mine, choices)
+    // 11 §1: a merge the ledger would refuse at write time is refused before it is saved.
+    if (plan.merge !== null && mergeTooLarge(joined.sync.device, plan.merge)) return {error: 'payload_too_large'}
     saveJoinPlan(this.directory, plan, joined.peeked.file)
     markJoinPending(this.directory, false)
     this.joined = null

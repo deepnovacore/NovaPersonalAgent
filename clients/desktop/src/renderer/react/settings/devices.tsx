@@ -349,6 +349,9 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    setError(null)
    // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
    if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:true});return}
+   // Nothing was merged: an emptied Space, or a read that failed, is said as after the first read, never as joined.
+   if(r?.reason==='space_without_genesis'){setStage({kind:'empty'});return}
+   if(r?.unread===true){setStage({kind:'unread'});return}
    waiting.current=false;close.current()
   }finally{if(alive.current)setBusy(false)}
  }

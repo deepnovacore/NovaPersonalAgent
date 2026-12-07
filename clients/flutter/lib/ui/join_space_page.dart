@@ -50,7 +50,7 @@ Future<SpaceSync?> openJoinSpace(
 );
 
 /// After the approval: the Space is being read, or could not be.
-enum _Stage { reading, unread }
+enum _Stage { reading, unread, empty }
 
 class _JoinSpacePage extends StatefulWidget {
   const _JoinSpacePage({
@@ -232,7 +232,10 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         language: widget.language,
       );
       if (review == null) {
-        setState(() => stage = _Stage.unread);
+        // A Space whose content was deleted from the server can take nothing
+        // of this phone's: only leaving is left (a retry reads it the same).
+        final emptied = !peeked.genesis && mine != null && hasJoinContent(mine);
+        setState(() => stage = emptied ? _Stage.empty : _Stage.unread);
         return;
       }
       var choices = const <String, JoinSide>{};
@@ -252,6 +255,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         mine: mine,
         choices: choices,
         settings: review.settings,
+        device: sync.device,
       );
       if (!mounted || !live()) {
         // Left while saving: the binding is going, the decision with it.
@@ -360,6 +364,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         child: switch (stage) {
           _Stage.reading => _reading(),
           _Stage.unread => _unread(current),
+          _Stage.empty => _empty(),
           null => _waiting(current),
         },
       );
@@ -367,46 +372,10 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     return _scan();
   }
 
-  Widget _center(List<Widget> children) => NovaPage(
-    title: '',
-    body: SafeArea(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: children),
-        ),
-      ),
-    ),
-  );
+  Widget _center(List<Widget> children) => _joinCenter(children);
 
-  Widget _orb({required bool spinning, required Color color}) => SizedBox(
-    width: 84,
-    height: 84,
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        if (spinning)
-          SizedBox(
-            width: 84,
-            height: 84,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.5,
-              color: Nova.accent,
-              backgroundColor: Nova.accent.withValues(alpha: 0.14),
-            ),
-          ),
-        Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.13),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Icon(Icons.cloud_outlined, size: 30, color: color),
-        ),
-      ],
-    ),
-  );
+  Widget _orb({required bool spinning, required Color color}) =>
+      _joinOrb(spinning: spinning, color: color);
 
   Widget _reading() => _center([
     _orb(spinning: true, color: Nova.accent),
@@ -463,6 +432,11 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       child: Text(t('取消加入', 'Cancel joining')),
     ),
   ]);
+
+  Widget _empty() => JoinEmptiedView(
+    language: widget.language,
+    onLeave: () => unawaited(_leave()),
+  );
 
   Widget _waiting(PendingJoin current) {
     return NovaPage(
@@ -547,5 +521,92 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         ),
       ),
     );
+  }
+}
+
+Widget _joinCenter(List<Widget> children) => NovaPage(
+  title: '',
+  body: SafeArea(
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: children),
+      ),
+    ),
+  ),
+);
+
+Widget _joinOrb({required bool spinning, required Color color}) => SizedBox(
+  width: 84,
+  height: 84,
+  child: Stack(
+    alignment: Alignment.center,
+    children: [
+      if (spinning)
+        SizedBox(
+          width: 84,
+          height: 84,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.5,
+            color: Nova.accent,
+            backgroundColor: Nova.accent.withValues(alpha: 0.14),
+          ),
+        ),
+      Container(
+        width: 64,
+        height: 64,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Icon(Icons.cloud_outlined, size: 30, color: color),
+      ),
+    ],
+  ),
+);
+
+/// 11 §10.1: the Space joined has no content on the server (deleted there)
+/// while this phone has its own: nothing can be merged, so the only way on
+/// is to cancel (a retry would read the same). Desktop says the same.
+class JoinEmptiedView extends StatelessWidget {
+  const JoinEmptiedView({
+    super.key,
+    required this.language,
+    required this.onLeave,
+  });
+  final String language;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => language == 'zh' ? zh : en;
+    return _joinCenter([
+      _joinOrb(spinning: false, color: Nova.amber),
+      const SizedBox(height: 18),
+      Text(
+        t(
+          '这个 Space 的内容已从服务器删除',
+          'This Space’s content was deleted from the server',
+        ),
+        key: const ValueKey('join.empty'),
+        style: NovaText.heading,
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        t(
+          '这部手机上的东西没法并进去。取消后一切照旧；可以新建一个 Space，或在还有内容的设备上重新邀请。',
+          'What’s on this phone can’t be merged into it. Cancel and everything stays as it was; you can create a new Space, or be invited again from a device that still has its content.',
+        ),
+        style: NovaText.body.copyWith(color: Nova.secondary),
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 28),
+      TextButton(
+        key: const ValueKey('join.leave'),
+        onPressed: onLeave,
+        child: Text(t('取消加入', 'Cancel joining')),
+      ),
+    ]);
   }
 }

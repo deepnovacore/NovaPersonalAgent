@@ -740,15 +740,13 @@ class Ledger extends ChangeNotifier {
           sync = peeked == null
               ? SyncLedger.join(setupNow.hubSpace, options)
               : SyncLedger.open(peeked, options);
-          for (final e in _local.entries) {
-            sync.setLocal(e.key, e.value);
-          }
           final plan = join.plan;
-          if (plan != null && !plan.isEmpty) {
-            sync.setLocal('pending_merge', plan.toJson());
-          } else {
-            _saveSynced(sync.snapshotFile());
-          }
+          // One save: a stop between this device's values and the merge plan
+          // would join without the merge (11 §10.1).
+          sync.setLocalAll({
+            ..._local,
+            if (plan != null && !plan.isEmpty) 'pending_merge': plan.toJson(),
+          });
         } else {
           sync = SyncLedger.adopt(
             setupNow.hubSpace,
@@ -761,6 +759,20 @@ class Ledger extends ChangeNotifier {
         _adoptEngine(sync);
         _notify();
       });
+
+  /// 11 §10.1: a synced ledger without its join's pending mark while the
+  /// decided [plan] is still saved (an older build saved the file-local values
+  /// one by one and stopped in between): the merge is written as the user
+  /// decided.
+  Future<void> restoreJoinPlan(JoinPlan plan) => _serial(() async {
+    _requireWritable();
+    final sync = _sync;
+    if (sync == null || sync.local['pending_merge'] != null || plan.isEmpty) {
+      return;
+    }
+    sync.setLocal('pending_merge', plan.toJson());
+    _local = Map<String, dynamic>.from(sync.local);
+  });
 
   /// Turns a synced ledger back into a local one (this device was removed
   /// from its Space): what it shows now, its own pending writes included,

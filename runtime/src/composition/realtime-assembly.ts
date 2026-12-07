@@ -562,6 +562,8 @@ export class RealtimeAssembly {
       const choices = Object.entries((input.choices ?? {}) as Record<string, unknown>)
       this.#spaceLogs?.keepThisDeviceSettings(choices.filter(([key, side]) => key.startsWith(SETTING_PREFIX) && side === 'mine').map(([key]) => key.slice(SETTING_PREFIX.length)))
       input = {...input, choices: Object.fromEntries(choices.filter(([key]) => !key.startsWith(SETTING_PREFIX)))}
+    } else if (input.action === 'join_cancel') {
+      this.#spaceLogs?.keepThisDeviceSettings([])
     }
     let result = await memory.space(input)
     if ((input.action === 'join_peek' || input.action === 'join_resolve') && result.admitted === true && Array.isArray(result.conflicts)) {
@@ -570,14 +572,17 @@ export class RealtimeAssembly {
       try {
         settings = this.#joinSettings ??= this.#spaceLogs ? await this.#spaceLogs.joinSettings() : []
       } catch {
-        return {admitted: true, unread: true}
+        // A resolve the ledger asks again for cannot be shown without the settings rows: say so instead of a join.
+        return input.action === 'join_resolve' ? {error: 'unreachable'} : {admitted: true, unread: true}
       }
       const conflicts = [...result.conflicts as unknown[], ...settings.map(c => ({key: SETTING_PREFIX + c.key, kind: 'setting', id: c.key, space: c.space, mine: c.mine, options: ['space', 'mine']}))]
       if (input.action === 'join_resolve' || conflicts.length > 0) return {...result, conflicts}
+      // Nothing to decide: no setting is kept from this device.
+      this.#spaceLogs?.keepThisDeviceSettings([])
       result = await memory.space({action: 'join_resolve', choices: {}})
       if (Array.isArray(result.conflicts)) return result
     }
-    if (['join', 'join_cancel', 'recover', 'join_resolve'].includes(String(input.action)) && result.conflicts === undefined) this.#joinSettings = undefined
+    if (['join', 'join_cancel', 'recover', 'join_resolve'].includes(String(input.action)) && result.conflicts === undefined && result.error === undefined) this.#joinSettings = undefined
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner', 'join_resolve'].includes(String(input.action)) || (result.admitted === true && result.conflicts === undefined && result.unread === undefined && result.reading === undefined)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.

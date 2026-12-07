@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {equalJson, type Json, type JsonObject} from './primitives.js'
 import type {LedgerState} from './replay.js'
 import {writeFileAtomic} from './space-ledger.js'
-import type {SyncFile} from './sync.js'
+import {payloadTooLarge, type SyncFile} from './sync.js'
 
 // 11-sync-spec §10: what a joining device brings into the Space it joins. No side wins by default: every
 // difference becomes a conflict the user decides, and the decisions go into the `merge` body.
@@ -195,6 +195,15 @@ export function joinPlan(space: LedgerState, mine: LedgerState, choices: Record<
   }
   if (Object.keys(body).length > 0 && Object.keys(replace).length > 0) body.replace = replace as JsonObject
   return {merge: Object.keys(body).length === 0 ? null : body, forget, days: deleteDays}
+}
+
+/**
+ * 11 §1: whether the `merge` op this device would write for `merge` is over what one op may carry: the ledger refuses
+ * it at write time, so a plan with it is refused before it is saved. Counted with the widest envelope.
+ */
+export function mergeTooLarge(device: string, merge: JsonObject, capacity?: number): boolean {
+  const n = Number.MAX_SAFE_INTEGER
+  return payloadTooLarge({id: `${device}:${n}`, device, n, at: '0000-00-00T00:00:00.000Z', by: 'system', type: 'merge', body: merge}, capacity)
 }
 
 /** Whether this device has anything of its own a join would merge (no Space read needed to tell). */

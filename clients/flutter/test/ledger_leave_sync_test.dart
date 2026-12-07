@@ -1,19 +1,45 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:convert';
+
 import 'package:nova_mobile/ledger/ledger.dart';
-import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/ledger/replay.dart' show Json, emptyState;
 import 'package:nova_mobile/ledger/sync.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/space_sync.dart' show applyPendingMerge;
 
 import 'support/sync_fake_hub.dart';
 
 class _Memory implements LifePersistence {
   String? value;
+  final writes = <String>[];
   @override
   Future<String?> read() async => value;
   @override
-  Future<void> write(String next) async => value = next;
+  Future<void> write(String next) async {
+    writes.add(next);
+    value = next;
+  }
+}
+
+class _Shared implements LedgerSyncSetup {
+  _Shared(this.device, Keyring keys, {this.capacity = 256 * 1024 * 1024})
+    : identity = FakeIdentity(device, keys);
+  @override
+  final String device;
+  final FakeIdentity identity;
+  final int capacity;
+  final counters = MemoryCounters();
+  @override
+  String get hubSpace => 'hub-1';
+  @override
+  SyncOptions options(void Function(Json file) save) => SyncOptions(
+    identity: identity,
+    counters: counters,
+    save: save,
+    capacity: capacity,
+  );
 }
 
 class _Setup implements LedgerSyncSetup {
@@ -126,4 +152,73 @@ void main() {
       expect(_texts(local), ['juice', 'tea']);
     },
   );
+
+  test('11 §10.1: a join saves this phone\'s values and its merge plan in '
+      'one write', () async {
+    final file = _Memory();
+    final ledger = Ledger(file, space: 'local-1', syncSetup: _Setup('phoneB'));
+    await ledger.open();
+    await ledger.append(type: 'entry.put', by: 'user', body: _put('e1', 'tea'));
+    await ledger.setLocal('mark', true);
+    final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+    final before = file.writes.length;
+    await ledger.startSync(join: JoinStart(plan: plan));
+    expect(file.writes.length - before, 1);
+    final local = (jsonDecode(file.writes.last) as Map)['local'] as Map;
+    expect(local['mark'], true);
+    expect(local['pending_merge'], plan.toJson());
+  });
+
+  test('11 §10.1: a joined ledger missing its merge mark takes the saved '
+      'plan', () async {
+    final ledger = Ledger(
+      _Memory(),
+      space: 'local-1',
+      syncSetup: _Setup('phoneB'),
+    );
+    await ledger.open();
+    await ledger.append(type: 'entry.put', by: 'user', body: _put('e1', 'tea'));
+    final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+    await ledger.startSync(
+      join: const JoinStart(
+        plan: JoinPlan(merge: null, forget: [], days: []),
+      ),
+    );
+    expect(ledger.syncLedger!.local['pending_merge'], isNull);
+    await ledger.restoreJoinPlan(plan);
+    expect(ledger.syncLedger!.local['pending_merge'], plan.toJson());
+  });
+
+  test('a join merge too large to write is dropped once and said, not '
+      'retried every round', () async {
+    final hub = FakeHub('hub-1');
+    final keys = Keyring();
+    final a = Ledger(
+      _Memory(),
+      space: 'local-a',
+      syncSetup: _Shared('A', keys),
+    );
+    await a.open();
+    await a.startSync();
+    await a.runSync((engine) => engine.sync(hub.as('A')));
+    final b = Ledger(
+      _Memory(),
+      space: 'local-b',
+      syncSetup: _Shared('B', keys, capacity: 4000),
+    );
+    await b.open();
+    await b.append(type: 'entry.put', by: 'user', body: _put('e1', 'x' * 2000));
+    final plan = joinPlan(emptyState('hub-1'), b.state, const {});
+    expect(mergeTooLarge('B', plan.merge!, capacity: 4000), isTrue);
+    await b.startSync(join: JoinStart(plan: plan));
+    await b.runSync((engine) => engine.sync(hub.as('B')));
+    expect(b.syncLedger!.reachedGenesis, isTrue);
+    final first = await applyPendingMerge(b);
+    expect(first.wrote, isFalse);
+    expect(first.dropped, 'payload_too_large');
+    expect(b.syncLedger!.local['pending_merge'], isNull);
+    final second = await applyPendingMerge(b);
+    expect(second.dropped, isNull);
+    expect(b.entries, isEmpty);
+  });
 }

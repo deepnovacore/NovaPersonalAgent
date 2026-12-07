@@ -120,7 +120,7 @@ class SyncOptions {
     this.foldAt = 128,
     this.snapshotEvery = 512,
     this.snapshotBytes = 1024 * 1024,
-    this.capacity = 256 * 1024 * 1024,
+    this.capacity = defaultCapacity,
     this.pageSize = 256,
   });
 
@@ -175,6 +175,14 @@ bool _same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
 /// Base64 size of [n] raw bytes.
 int _b64Size(int n) => 4 * ((n + 2) ~/ 3);
+
+/// 11 §13: the Space capacity on the hub unless the options say otherwise.
+const defaultCapacity = 256 * 1024 * 1024;
+
+/// 11 §1: whether a payload is over a quarter of the Space capacity, base64
+/// encoded (refused at write time).
+bool payloadTooLarge(Object? payload, {int capacity = defaultCapacity}) =>
+    _b64Size(_bytes(payload)) > capacity / 4;
 
 final _base64 = RegExp(
   r'^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$',
@@ -695,6 +703,14 @@ class SyncLedger {
     _save();
   }
 
+  /// File-local values (null removes) in one save.
+  void setLocalAll(Map<String, Object?> values) {
+    for (final e in values.entries) {
+      _setLocalValue(e.key, e.value);
+    }
+    _save();
+  }
+
   void _setLocalValue(String key, Object? value) {
     final next = {...local};
     if (value == null) {
@@ -842,7 +858,7 @@ class SyncLedger {
   /// 11 §1: a payload may use at most a quarter of the Space capacity,
   /// base64 encoded.
   bool _tooLarge(Object? payload) =>
-      _b64Size(_bytes(payload)) > _options.capacity / 4;
+      payloadTooLarge(payload, capacity: _options.capacity);
 
   List<Json> _redact(List<Json> ops) => redact(
     ops,
@@ -863,11 +879,19 @@ class SyncLedger {
   /// 11 §9: keep checkpoint, confirmed and pending free of text that an
   /// unconfirmed erase removes.
   void _reErase() {
+    final before = _checkpoint;
     for (final op in _pendingErases()) {
       _checkpoint = preErase(_checkpoint, op);
     }
     final count = _confirmed.length;
-    final all = _redact([..._confirmed, ..._pending]);
+    // A merge copy skipped as identical to an item just blanked would no
+    // longer match it (11 §10.4).
+    final ops = dropErasedMergeCopies(
+      [..._confirmed, ..._pending],
+      before,
+      _checkpoint,
+    ).map((op) => Map<String, dynamic>.from(op as Map)).toList();
+    final all = _redact(ops);
     _confirmed = all.sublist(0, count);
     _pending = all.sublist(count);
   }

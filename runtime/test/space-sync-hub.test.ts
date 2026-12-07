@@ -1,4 +1,4 @@
-import {joinConflicts, joinPlan} from '../src/ledger-v2/join-merge.js'
+import {joinConflicts, joinPlan, mergeTooLarge} from '../src/ledger-v2/join-merge.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
@@ -95,6 +95,42 @@ test('a round over a ledger that did not open fails instead of reporting a sync'
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('a join merge too large to write is dropped once; the round still decides owners and says why', async () => {
+  const local: Record<string, unknown> = {pending_merge: {merge: {memory: []}, forget: [], days: []}}
+  let owners = 0, syncs = 0
+  const ledger = {
+    available: true,
+    syncLedger: {get local() { return {...local} }, reachedGenesis: true},
+    runSync: async () => { syncs += 1 },
+    appendAll: () => { throw new Error('payload_too_large') },
+    setLocal: (key: string, value: unknown) => { if (value === null) delete local[key]; else local[key] = value },
+  }
+  const sync = Object.assign(Object.create(SpaceSync.prototype) as object, {
+    health: 'synced', lastError: null, lastSynced: null, notify: () => {}, refreshChain: async () => {},
+    session: {log: () => ({})}, decideOwners: async () => { owners += 1 },
+  })
+  Object.defineProperty(sync, 'removed', {value: false})
+  const round = (sync as unknown as {runRound(ledger: unknown): Promise<void>})
+  await round.runRound(ledger)
+  const after = sync as unknown as SpaceSync
+  assert.equal(after.health, 'failed')
+  assert.equal(after.lastError, 'payload_too_large')
+  assert.equal(owners, 1)
+  assert.equal(local.pending_merge, undefined)
+  assert.equal(syncs, 1)
+  // The next round no longer trips over it.
+  await round.runRound(ledger)
+  assert.equal(after.health, 'synced')
+  assert.equal(owners, 2)
+})
+
+test('a join plan whose merge the ledger would refuse is measured like the op it becomes', () => {
+  assert.equal(mergeTooLarge('dev', {memory: []}), false)
+  const big = {memory: [{text: 'x'.repeat(1000)}]}
+  assert.equal(mergeTooLarge('dev', big, 1000 * 4), true)
+  assert.equal(mergeTooLarge('dev', big, 1_000_000), false)
 })
 
 test('a hub session keeps its token past the stated expiry and logs in again only on 401', async () => {

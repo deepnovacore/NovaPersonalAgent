@@ -9,10 +9,13 @@ import {createInterface} from 'node:readline'
 import {DatabaseSync} from 'node:sqlite'
 import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import {MemoryLedgerStore, type LedgerDatabase} from '../src/memory-ledger/store.js'
-import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
+import {SpaceLedger, type LedgerSyncSetup} from '../src/ledger-v2/space-ledger.js'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {DesktopSpace} from '../src/memory-substrate/desktop-space.js'
-import {replayFrom} from '../src/ledger-v2/replay.js'
+import {emptyState, replayFrom} from '../src/ledger-v2/replay.js'
+import {joinPlan, loadJoinPlan, saveJoinPlan} from '../src/ledger-v2/join-merge.js'
+import type {SyncFile} from '../src/ledger-v2/sync.js'
+import {FakeIdentity, Keyring, MemoryCounters} from './support/sync-fake-hub.js'
 import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
 import {contentHash, type EntryRevision} from '../src/memory-substrate/store.js'
 import type {ExplicitMemoryReceipt} from '../src/memory/explicit-memory.js'
@@ -374,6 +377,53 @@ test('a binding left without startSync (the app stopped in between) is resumed o
   assert.notEqual(space.ledger.syncLedger, null)
   assert.equal(space.status().mode, 'synced')
   assert.equal((space.ledger.state().entries.e1!.content as {text: string}).text, 'Kept across the crash')
+})
+
+function fakeSetup(saves: SyncFile[]): LedgerSyncSetup {
+  const identity = new FakeIdentity('B', new Keyring()), counters = new MemoryCounters()
+  return {hubSpace: 's1', device: 'B', options: save => ({identity, counters, save: file => { saves.push(file); save(file) }})}
+}
+
+test('11 §10.1: a join saves this device\'s values and its merge plan in one write', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-save-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const ledger = new SpaceLedger(join(dir, 'ledger.json'), 'desktop')
+  ledger.open()
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+  ledger.setLocal('mark', true)
+  ledger.setLocal('other', 'kept')
+  const saves: SyncFile[] = []
+  const plan = joinPlan(emptyState('s1'), ledger.state(), {})
+  ledger.startSync(fakeSetup(saves), {plan, peeked: null})
+  assert.equal(saves.length, 1)
+  assert.deepEqual(saves[0]!.local, {mark: true, other: 'kept', pending_merge: plan as unknown as SyncFile['local'][string]})
+})
+
+test('11 §10.1: a joined ledger missing its merge mark while the decided plan is still saved writes the merge as decided', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-restore-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  space.ledger.open()
+  space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+  const plan = joinPlan(emptyState('s1'), space.ledger.state(), {})
+  // An older build: the values went out one save at a time and the app stopped before the plan's mark.
+  space.ledger.startSync(fakeSetup([]), {plan: {merge: null, forget: [], days: []}, peeked: null})
+  saveJoinPlan(dir, plan, null)
+  ;(space as unknown as {resumeJoin(sync: unknown): void}).resumeJoin({})
+  assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, plan)
+  assert.equal(loadJoinPlan(dir), null)
+})
+
+test('11 §10.1: a Space read empty takes nothing once this desktop has written since the read', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-empty-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  space.ledger.open()
+  Reflect.set(space, 'joined', {sync: {device: 'B'}, peeked: {genesis: false, state: emptyState('s1'), file: null}})
+  space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Written after the read'}, evidence: []}})
+  const result = await (space as unknown as {resolveJoin(choices: object): Promise<unknown>}).resolveJoin({})
+  assert.deepEqual(result, {admitted: true, unread: true, reason: 'space_without_genesis'})
+  assert.equal(loadJoinPlan(dir), null)
 })
 
 /** Fails the `nth` COMMIT the database sees from now on (a crash or failure at that point of the two-phase write). */

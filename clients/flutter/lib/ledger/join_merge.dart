@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'primitives.dart';
 import 'replay.dart';
+import 'sync.dart' show payloadTooLarge;
 
 // 11-sync-spec §10: what a joining device brings into the Space it joins. No
 // side wins by default: every difference becomes a conflict the user decides,
@@ -371,6 +372,25 @@ JoinPlan joinPlan(
     forget: forget,
     days: deleteDays,
   );
+}
+
+/// 11 §1: whether the `merge` op this device would write for [merge] is over
+/// what one op may carry: the ledger refuses it at write time, so a plan with
+/// it is refused before it is saved. Counted with the widest envelope.
+bool mergeTooLarge(String device, Json merge, {int? capacity}) {
+  const n = 9007199254740991;
+  final op = {
+    'id': '$device:$n',
+    'device': device,
+    'n': n,
+    'at': '0000-00-00T00:00:00.000Z',
+    'by': 'system',
+    'type': 'merge',
+    'body': merge,
+  };
+  return capacity == null
+      ? payloadTooLarge(op)
+      : payloadTooLarge(op, capacity: capacity);
 }
 
 /// Whether this device has anything of its own a join would merge (no Space

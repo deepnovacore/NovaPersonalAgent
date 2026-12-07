@@ -135,6 +135,8 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       if (ledger.syncLedger == null) {
         if (!await _startSaved(link, ledger)) return ledger;
         _checkActive();
+      } else {
+        await _restoreJoinPlan(link, ledger);
       }
       link.attach(ledger);
     }
@@ -405,8 +407,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    if (ledger.syncLedger == null && !await _startSaved(link, ledger)) {
-      return false;
+    if (ledger.syncLedger == null) {
+      if (!await _startSaved(link, ledger)) return false;
+    } else {
+      await _restoreJoinPlan(link, ledger);
     }
     _adopt(link, ledger);
     return true;
@@ -447,6 +451,18 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     );
     await clearJoinPlan(link.directory);
     return true;
+  }
+
+  /// A joined ledger whose pending mark is missing while the decided plan is
+  /// still saved beside the binding (an older build saved the file-local
+  /// values one by one and stopped in between): the merge goes in as the user
+  /// decided (11 §10.1).
+  Future<void> _restoreJoinPlan(SpaceSync link, Ledger ledger) async {
+    if (ledger.syncLedger?.local['pending_merge'] != null) return;
+    final decided = loadJoinPlan(link.directory);
+    if (decided == null) return;
+    await ledger.restoreJoinPlan(decided.plan);
+    await clearJoinPlan(link.directory);
   }
 
   void _adopt(SpaceSync link, Ledger ledger) {

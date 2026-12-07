@@ -2265,6 +2265,594 @@
       }
     },
     {
+      "name": "merge: a copy written over an empty day keeps its text when a drop names it; blanking it would make it identical and skip it (replay unchanged)",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "model",
+          "type": "diary.write",
+          "body": {
+            "day": "2026-11-20",
+            "text": "",
+            "sources": [],
+            "generated_at": "2026-12-02T08:00:01.000Z"
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "diary": {
+              "entries": [
+                {
+                  "id": "diary:2026-11-20",
+                  "day": "2026-11-20",
+                  "text": "brought day",
+                  "sources": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "system",
+          "type": "diary.drop",
+          "body": {
+            "day": "2026-11-20",
+            "write": "B:1"
+          }
+        }
+      ],
+      "redacted_ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "model",
+          "type": "diary.write",
+          "body": {
+            "day": "2026-11-20",
+            "text": "",
+            "sources": [],
+            "generated_at": "2026-12-02T08:00:01.000Z"
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "diary": {
+              "entries": [
+                {
+                  "id": "diary:2026-11-20",
+                  "day": "2026-11-20",
+                  "text": "brought day",
+                  "sources": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "system",
+          "type": "diary.drop",
+          "body": {
+            "day": "2026-11-20",
+            "write": "B:1"
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {},
+        "forgotten": {},
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {}
+        },
+        "dropped": 0
+      }
+    },
+    {
+      "name": "merge: a fork of an empty memory keeps its text when the fork is forgotten; blanking it would make it identical and skip it (replay unchanged)",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "user",
+          "type": "entry.put",
+          "body": {
+            "entry": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "content": {},
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought coffee"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e1",
+                    "quote": "brought coffee",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "hashes": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e1~B:1"
+          }
+        }
+      ],
+      "redacted_ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "user",
+          "type": "entry.put",
+          "body": {
+            "entry": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "content": {},
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought coffee"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e1",
+                    "quote": "brought coffee",
+                    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "hashes": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e1~B:1"
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {
+          "e1": {
+            "id": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": null,
+            "content": {},
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1"
+              }
+            ],
+            "hashes": [],
+            "valid_until": null,
+            "created_at": "2026-12-02T08:00:01.000Z",
+            "updated_at": "2026-12-02T08:00:01.000Z",
+            "op": "A:1"
+          },
+          "e1~B:1": {
+            "id": "e1~B:1",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": "user",
+            "content": {},
+            "evidence": [],
+            "hashes": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "valid_until": null,
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": "2026-12-02T08:00:03.000Z",
+            "op": "A:2"
+          }
+        },
+        "forgotten": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": true
+        },
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {}
+        },
+        "dropped": 0
+      }
+    },
+    {
+      "name": "merge: a merge whose id was already taken compares with nothing: a later forget still redacts the item it would have matched",
+      "space": "s1",
+      "ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "user",
+          "type": "entry.put",
+          "body": {
+            "entry": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "content": {
+              "text": "space one"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1",
+                "quote": "space one"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e2",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought two"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e2",
+                    "quote": "brought two",
+                    "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                ],
+                "hashes": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought one"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e1",
+                    "quote": "brought one",
+                    "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  }
+                ],
+                "hashes": [
+                  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:04.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e1"
+          }
+        }
+      ],
+      "redacted_ops": [
+        {
+          "id": "A:1",
+          "device": "A",
+          "n": 1,
+          "at": "2026-12-02T08:00:01.000Z",
+          "by": "user",
+          "type": "entry.put",
+          "body": {
+            "entry": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "content": {},
+            "evidence": [
+              {
+                "ref": "local:chat:c1:e1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:02.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e2",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought two"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e2",
+                    "quote": "brought two",
+                    "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                ],
+                "hashes": [
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "B:1",
+          "device": "B",
+          "n": 1,
+          "at": "2026-12-02T08:00:03.000Z",
+          "by": "system",
+          "type": "merge",
+          "body": {
+            "memory": [
+              {
+                "id": "e1",
+                "kind": "fact",
+                "origin": "stated",
+                "written_by": "user",
+                "deleted": null,
+                "content": {
+                  "text": "brought one"
+                },
+                "evidence": [
+                  {
+                    "ref": "local:chat:c9:e1",
+                    "quote": "brought one",
+                    "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                  }
+                ],
+                "hashes": [
+                  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                ],
+                "valid_until": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "id": "A:2",
+          "device": "A",
+          "n": 2,
+          "at": "2026-12-02T08:00:04.000Z",
+          "by": "user",
+          "type": "entry.forget",
+          "body": {
+            "entry": "e1"
+          }
+        }
+      ],
+      "state": {
+        "space": "s1",
+        "entries": {
+          "e1": {
+            "id": "e1",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": "user",
+            "content": {},
+            "evidence": [],
+            "hashes": [],
+            "valid_until": null,
+            "created_at": "2026-12-02T08:00:01.000Z",
+            "updated_at": "2026-12-02T08:00:04.000Z",
+            "op": "A:2"
+          },
+          "e2": {
+            "id": "e2",
+            "kind": "fact",
+            "origin": "stated",
+            "written_by": "user",
+            "deleted": null,
+            "content": {
+              "text": "brought two"
+            },
+            "evidence": [
+              {
+                "ref": "local:chat:c9:e2",
+                "quote": "brought two",
+                "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ],
+            "hashes": [
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "valid_until": null,
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": "2026-11-01T00:00:00Z",
+            "op": "B:1"
+          }
+        },
+        "forgotten": {},
+        "receipts": {},
+        "life": {
+          "todos": [],
+          "ideas": [],
+          "goals": [],
+          "profile": {
+            "about": "",
+            "version": 0
+          }
+        },
+        "life_receipts": {},
+        "diary": {
+          "entries": {},
+          "closed": {}
+        },
+        "dropped": 0
+      }
+    },
+    {
       "name": "merge: wrong author, empty body, forgotten entry, bad about or a replacement naming nothing brought are refused whole",
       "space": "s1",
       "ops": [

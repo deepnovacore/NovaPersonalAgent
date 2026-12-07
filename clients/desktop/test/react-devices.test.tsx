@@ -327,6 +327,19 @@ test('a Space whose content was deleted from the server only offers to leave',as
  await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
 })
 
+test('a merge answered with an emptied Space or a failed read is said so, never closed as joined',async()=>{
+ for(const [answer,title] of [[{admitted:true,unread:true,reason:'space_without_genesis'},'这个 Space 的内容已从服务器删除'],[{admitted:true,unread:true},'没能读到那边的内容']] as const){
+  const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>answer})
+  await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+  for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+  fireEvent.click(document.querySelector('#join-merge')!)
+  await waitFor(()=>ok(screen.getByText(title)))
+  fireEvent.click(document.querySelector('#devices-join-cancel')!)
+  await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+  cleanup()
+ }
+})
+
 test('a bad invitation is named and nothing waits',async()=>{
  const s=space({status:SOLO,join:{error:'invalid_invitation'}});const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))

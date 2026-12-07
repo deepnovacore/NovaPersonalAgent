@@ -74,6 +74,13 @@ test('§6 redact(ops) matches the hand-written redacted logs exactly', () => {
   assert.ok(checked >= 15)
 })
 
+test('§6 redact treats a checkpoint-shaped base that does not hold as the empty checkpoint', () => {
+  const c = (read('merge.json') as {cases: Case[]}).cases.find(item => item.redacted_ops && item.ops.some(op => (op as {type: string}).type === 'merge'))!
+  for (const base of [{state: {}, seen: {}}, {state: {space: 's1'}, seen: {}}, {state: emptyState('s1'), seen: 'x'}]) {
+    assert.deepEqual(redact(c.ops, base as unknown as Checkpoint), c.redacted_ops)
+  }
+})
+
 test('§6 redaction is idempotent and never changes replay, for every vector case', () => {
   let redactedSomething = false
   for (const file of scenarioFiles) {

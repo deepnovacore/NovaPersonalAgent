@@ -1489,28 +1489,47 @@ class _Landed {
   final days = <String>{};
 }
 
+/// The copies one `merge` skipped as identical, each with the op that wrote
+/// the item it matched (11 §10.4).
+class _Same {
+  final memory = <String, String>{};
+  final days = <String, String>{};
+}
+
+/// Whether the checkpoint [seen] ranges hold [op]'s id.
+bool _seenHasOp(Json seen, Json op) {
+  final ranges = seen[op['device']];
+  if (ranges is! List) return false;
+  final n = op['n'] as int;
+  return ranges.any((range) => (range as List)[0] <= n && n <= range[1]);
+}
+
 /// 11 §10.4: what a `merge` decides by comparing must decide the same after
 /// redaction. Replaying [list] from [base]: by op index where each merge's
-/// items landed, and `kept`, the items a merge compared with (`<op> <entry
-/// id>` or `<op> @<day>`, the op that wrote the Space's item at the time).
-({Map<int, _Landed> landed, Set<String> kept}) _mergeReplay(
-  List<Object?> list,
-  List<Json?> valid,
-  Json base,
-) {
+/// items landed (absent when skipped, or when blanking the copy would make it
+/// identical to the item it was compared with), and `kept`, the items a merge
+/// compared with (`<op> <entry id>` or `<op> @<day>`, the op that wrote the
+/// Space's item at the time); `same`, by op index, the copies a merge skipped
+/// as identical.
+({Map<int, _Landed> landed, Set<String> kept, Map<int, _Same> same})
+_mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
   final landed = <int, _Landed>{};
   final kept = <String>{};
+  final sameAt = <int, _Same>{};
   if (!valid.any((op) => op?['type'] == 'merge')) {
-    return (landed: landed, kept: kept);
+    return (landed: landed, kept: kept, same: sameAt);
   }
   var head = base;
   for (var i = 0; i < list.length; i += 1) {
     final op = valid[i];
-    final isMerge = op?['type'] == 'merge';
-    final body = isMerge ? op!['body'] as Json : const <String, dynamic>{};
+    // §3 step 2, §7.1: a merge whose id replay has already taken does nothing.
+    final isMerge =
+        op?['type'] == 'merge' && !_seenHasOp(head['seen'] as Json, op!);
+    final body = isMerge ? op['body'] as Json : const <String, dynamic>{};
     final memory = ((body['memory'] as List?) ?? const []).cast<Json>();
     final diary = (((body['diary'] as Json?)?['entries'] as List?) ?? const [])
         .cast<Json>();
+    final flips = <String>{};
     if (isMerge) {
       final state = head['state'] as Json;
       final entries = state['entries'] as Json;
@@ -1523,6 +1542,40 @@ class _Landed {
         final cur = days[entry['day']];
         if (cur is Map) kept.add('${cur['op']} @${entry['day']}');
       }
+      // Mirror the merge rule's comparisons (first copy of an id, forgotten
+      // hashes first).
+      final forgotten = <Object?>{
+        ...(state['forgotten'] as Json).keys,
+        ...((body['forgotten'] as List?) ?? const []),
+      };
+      final same = _Same();
+      final ids = <String>{};
+      for (final entry in memory) {
+        final id = entry['id'] as String;
+        if (!ids.add(id)) continue;
+        final cur = entries[id] as Json?;
+        if (cur == null || (entry['hashes'] as List).any(forgotten.contains)) {
+          continue;
+        }
+        if (_sameMemory(cur, entry)) {
+          same.memory[id] = cur['op'] as String;
+        } else if (_sameMemory(cur, _redactPut(entry))) {
+          flips.add(id);
+        }
+      }
+      final taken = <String>{};
+      for (final entry in diary) {
+        final day = entry['day'] as String;
+        if (!taken.add(day)) continue;
+        final cur = days[day] as Json?;
+        if (cur == null) continue;
+        if (cur['text'] == entry['text']) {
+          same.days[day] = cur['op'] as String;
+        } else if (cur['text'] == '') {
+          flips.add('@$day');
+        }
+      }
+      sameAt[i] = same;
     }
     head = replayFrom((head['state'] as Json)['space'] as String, head, [
       list[i],
@@ -1533,7 +1586,8 @@ class _Landed {
     final days = (state['diary'] as Json)['entries'] as Json;
     final into = _Landed();
     for (final entry in memory) {
-      final id = entry['id'] as String, forked = '$id~${op!['id']}';
+      final id = entry['id'] as String, forked = '$id~${op['id']}';
+      if (flips.contains(id)) continue;
       if ((entries[id] as Map?)?['op'] == op['id']) {
         into.memory[id] = id;
       } else if ((entries[forked] as Map?)?['op'] == op['id']) {
@@ -1541,13 +1595,103 @@ class _Landed {
       }
     }
     for (final entry in diary) {
-      if ((days[entry['day']] as Map?)?['op'] == op!['id']) {
-        into.days.add(entry['day'] as String);
+      final day = entry['day'] as String;
+      if (!flips.contains('@$day') && (days[day] as Map?)?['op'] == op['id']) {
+        into.days.add(day);
       }
     }
     landed[i] = into;
   }
-  return (landed: landed, kept: kept);
+  return (landed: landed, kept: kept, same: sameAt);
+}
+
+/// 11 §9: [erased] is [base] with some items' text blanked in place for an
+/// unconfirmed erase. A merge in [ops] that skipped a copy as identical to
+/// such an item would now see a different item and fork or append it, text
+/// and all. Drops those copies from the merge (and from its `replace`): they
+/// decided nothing, so every device replays the merge the same with or
+/// without them, and their text leaves this file. Never throws.
+List<Object?> dropErasedMergeCopies(List<Object?> ops, Json base, Json erased) {
+  final valid = [for (final raw in ops) _validOp(raw)];
+  final merges = _mergeReplay(ops, valid, base);
+  if (merges.same.isEmpty) return ops;
+  final before = base['state'] as Json, after = erased['state'] as Json;
+  final beforeEntries = before['entries'] as Json;
+  final afterEntries = after['entries'] as Json;
+  final beforeDays = (before['diary'] as Json)['entries'] as Json;
+  final afterDays = (after['diary'] as Json)['entries'] as Json;
+  bool memoryErased(String id, String op) {
+    final was = beforeEntries[id] as Json?, now = afterEntries[id] as Json?;
+    return was != null &&
+        was['op'] == op &&
+        now != null &&
+        !equalJson(was['content'], now['content']);
+  }
+
+  bool dayErased(String day, String op) {
+    final was = beforeDays[day] as Json?, now = afterDays[day] as Json?;
+    return was != null &&
+        was['op'] == op &&
+        now != null &&
+        was['text'] != now['text'];
+  }
+
+  return [
+    for (var i = 0; i < ops.length; i += 1)
+      () {
+        final same = merges.same[i];
+        if (same == null) return ops[i];
+        final ids = {
+          for (final e in same.memory.entries)
+            if (memoryErased(e.key, e.value)) e.key,
+        };
+        final days = {
+          for (final e in same.days.entries)
+            if (dayErased(e.key, e.value)) e.key,
+        };
+        if (ids.isEmpty && days.isEmpty) return ops[i];
+        final op = valid[i]!;
+        final body = <String, dynamic>{...op['body'] as Json};
+        if (ids.isNotEmpty) {
+          body['memory'] = [
+            for (final entry in (body['memory'] as List).cast<Json>())
+              if (!ids.contains(entry['id'])) entry,
+          ];
+        }
+        if (days.isNotEmpty) {
+          final diary = body['diary'] as Json;
+          body['diary'] = {
+            ...diary,
+            'entries': [
+              for (final entry in (diary['entries'] as List).cast<Json>())
+                if (!days.contains(entry['day'])) entry,
+            ],
+          };
+        }
+        if (body['replace'] != null) {
+          final replace = <String, dynamic>{...body['replace'] as Json};
+          for (final (key, gone) in [('memory', ids), ('diary', days)]) {
+            final map = replace[key] as Json?;
+            if (map == null) continue;
+            final rest = {
+              for (final e in map.entries)
+                if (!gone.contains(e.key)) e.key: e.value,
+            };
+            if (rest.isEmpty) {
+              replace.remove(key);
+            } else {
+              replace[key] = rest;
+            }
+          }
+          if (replace.isEmpty) {
+            body.remove('replace');
+          } else {
+            body['replace'] = replace;
+          }
+        }
+        return <String, dynamic>{...op, 'body': body};
+      }(),
+  ];
 }
 
 /// §6: a pure log -> log function. Every valid op that wrote an entry (or
@@ -1586,7 +1730,11 @@ List<Object?> redact(Object? ops, {Object? seen, Object? base}) {
   };
   final list = List<Object?>.of(ops);
   final valid = [for (final raw in list) _validOp(raw)];
-  final merges = _mergeReplay(list, valid, checkpoint ?? emptyCheckpoint(''));
+  final merges = _mergeReplay(
+    list,
+    valid,
+    checkpoint ?? {'state': emptyState(''), 'seen': seenRanges},
+  );
   bool kept(Json op, String item) => merges.kept.contains('${op['id']} $item');
   // A forget/delete only triggers redaction when replay would apply it: its id
   // must not have been taken by an earlier envelope-valid op (§3 step 2).

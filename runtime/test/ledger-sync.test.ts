@@ -164,6 +164,38 @@ test('forgetting offline leaves no text on this device, and the hub is compacted
   assert.equal(a.ledger.state().entries.e1!.deleted, 'user')
 })
 
+const mergeCopy = (id: string, text: string): Json => ({
+  id, kind: 'fact', origin: 'stated', written_by: 'user', deleted: null, content: {text},
+  evidence: [{ref: `local:chat:c9:${id}`, quote: text, hash: 'a'.repeat(64)}], hashes: ['a'.repeat(64)],
+  valid_until: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+})
+
+test('forgetting an item an unfolded merge skipped as identical forks no ghost and equals folding first', async () => {
+  for (const foldFirst of [false, true]) {
+    const hub = new FakeHub(SPACE)
+    const keys = new Keyring()
+    const a = makeDevice(hub, keys, 'A', 'create')
+    a.ledger.write(put('e1', 'SECRET-COFFEE'))
+    await a.ledger.sync(a.hub) // e1 is in the genesis checkpoint
+    const b = makeDevice(hub, keys, 'B', 'join', foldFirst ? {foldAt: 1} : {})
+    await settle([a, b], 3)
+    b.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [mergeCopy('e1', 'SECRET-COFFEE')]}})
+    await settle([a, b], 3)
+    assert.equal(b.saved!.confirmed.length, foldFirst ? 0 : 1)
+    hub.offline.add('B')
+    b.forbidden.add('SECRET-COFFEE')
+    b.ledger.write(forget('e1'))
+    assert.deepEqual(Object.keys(b.ledger.state().entries), ['e1'], `no ghost (foldFirst=${foldFirst})`)
+    assert.deepEqual(b.leaks, [])
+    hub.offline.clear()
+    await settle([a, b])
+    assertConverged([a, b])
+    assert.deepEqual(Object.keys(a.ledger.state().entries), ['e1'])
+    assert.equal(a.ledger.state().entries.e1!.deleted, 'user')
+    assert.deepEqual(b.leaks, [])
+  }
+})
+
 test('an erase after a lost ack drops the sealed bytes and never resends what already landed', async () => {
   const {hub, a, b} = await twoDevices()
   hub.dropAck.add('A')

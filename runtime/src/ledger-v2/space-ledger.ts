@@ -307,16 +307,25 @@ export class SpaceLedger {
     let sync: SyncLedger
     if (join !== null) {
       sync = join.peeked === null ? SyncLedger.join(setup.hubSpace, options) : SyncLedger.open(join.peeked, options)
-      for (const [key, value] of Object.entries(file.local)) sync.setLocal(key, value)
       const plan = join.plan
       const pending = plan !== null && (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0)
-      if (pending) sync.setLocal('pending_merge', plan as unknown as JsonObject)
-      else writeFileAtomic(this.path, JSON.stringify(sync.snapshotFile()))
+      // One save: a stop between this device's values and the merge plan would join without the merge (11 §10.1).
+      sync.setLocalAll({...file.local, ...(pending ? {pending_merge: plan as unknown as JsonObject} : {})})
     } else {
       sync = SyncLedger.adopt(setup.hubSpace, checkpoint, file.local, options)
     }
     this.adoptEngine(sync)
     this.notify()
+  }
+
+  /**
+   * 11 §10.1: a synced ledger without its join's pending mark while the decided plan is still saved (an older build
+   * saved the file-local values one by one and stopped in between): the merge is written as the user decided.
+   */
+  restoreJoinPlan(plan: JoinPlan): void {
+    this.requireOpen()
+    if (this.sync === null || this.sync.local.pending_merge !== undefined) return
+    if (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0) this.sync.setLocal('pending_merge', plan as unknown as JsonObject)
   }
 
   /** Leaves sync: the shown state becomes a local version 2 file again (this device removed, or sync turned off). */

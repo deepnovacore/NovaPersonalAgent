@@ -1000,14 +1000,16 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       }
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
-      // The join's merge goes out in the round that read the genesis, not
-      // one round later.
-      if (await _applyPendingMerge(ledger)) {
-        await ledger.runSync((engine) => engine.sync(hub));
-      }
       // One log stopping (capacity, a key not fetched yet) does not hold
       // back the others or the owner decision; the round still reports it.
       Object? stopped;
+      // The join's merge goes out in the round that read the genesis, not
+      // one round later. One the ledger refuses as too large can never go
+      // out: it is dropped and the round says so, without holding back the
+      // rest.
+      final merge = await applyPendingMerge(ledger);
+      stopped = merge.dropped;
+      if (merge.wrote) await ledger.runSync((engine) => engine.sync(hub));
       // A copy: logs attach and detach while a round awaits (the credentials
       // log after its keychain read).
       for (final log in logs.toList()) {
@@ -1037,42 +1039,6 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       lastError = '$error';
     }
     notifyListeners();
-  }
-
-  /// 11 §10.1: once the Space joined has been read, this device's own data
-  /// goes in as one `merge` op, as the user decided; then the deletions the
-  /// user chose, as the user's own forget and delete ops. One write with the
-  /// pending mark cleared, so a stop halfway never sends the merge twice.
-  /// True when it wrote.
-  Future<bool> _applyPendingMerge(Ledger ledger) async {
-    final engine = ledger.syncLedger;
-    final pending = engine?.local['pending_merge'];
-    if (engine == null || pending is! Map || !engine.reachedGenesis) {
-      return false;
-    }
-    final plan = JoinPlan.fromJson(Map<String, dynamic>.from(pending));
-    await ledger.appendAll(
-      [
-        if (plan.merge != null)
-          (type: 'merge', by: 'system', body: plan.merge!, at: null),
-        for (final entry in plan.forget)
-          (
-            type: 'entry.forget',
-            by: 'user',
-            body: <String, dynamic>{'entry': entry},
-            at: null,
-          ),
-        for (final day in plan.days)
-          (
-            type: 'diary.delete',
-            by: 'user',
-            body: <String, dynamic>{'day': day},
-            at: null,
-          ),
-      ],
-      local: const {'pending_merge': null},
-    );
-    return true;
   }
 
   /// 11 §10.1: the Space's ledger read once, read only, before this device's
@@ -1122,6 +1088,51 @@ class _MemoryCounters implements CounterStore {
   ({int n, int t})? read() => _value;
   @override
   void write(({int n, int t}) value) => _value = value;
+}
+
+/// 11 §10.1: once the Space joined has been read, this device's own data goes
+/// in as one `merge` op, as the user decided; then the deletions the user
+/// chose, as the user's own forget and delete ops. One write with the pending
+/// mark cleared, so a stop halfway never sends the merge twice. `wrote` when
+/// it wrote. A plan the ledger refuses as too large (11 §1) can never be
+/// written: it is dropped, and `dropped` says why, so the round goes on and
+/// reports it instead of failing on it forever.
+@visibleForTesting
+Future<({bool wrote, String? dropped})> applyPendingMerge(Ledger ledger) async {
+  final engine = ledger.syncLedger;
+  final pending = engine?.local['pending_merge'];
+  if (engine == null || pending is! Map || !engine.reachedGenesis) {
+    return (wrote: false, dropped: null);
+  }
+  final plan = JoinPlan.fromJson(Map<String, dynamic>.from(pending));
+  try {
+    await ledger.appendAll(
+      [
+        if (plan.merge != null)
+          (type: 'merge', by: 'system', body: plan.merge!, at: null),
+        for (final entry in plan.forget)
+          (
+            type: 'entry.forget',
+            by: 'user',
+            body: <String, dynamic>{'entry': entry},
+            at: null,
+          ),
+        for (final day in plan.days)
+          (
+            type: 'diary.delete',
+            by: 'user',
+            body: <String, dynamic>{'day': day},
+            at: null,
+          ),
+      ],
+      local: const {'pending_merge': null},
+    );
+  } on StateError catch (error) {
+    if (error.message != 'payload_too_large') rethrow;
+    await ledger.setLocal('pending_merge', null);
+    return (wrote: false, dropped: error.message);
+  }
+  return (wrote: true, dropped: null);
 }
 
 /// A device waiting for a member to admit it.

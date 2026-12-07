@@ -7,6 +7,7 @@ import 'package:nova_mobile/ledger/replay.dart' show emptyState;
 import 'package:nova_mobile/ui/glass.dart' show debugNovaGlass;
 import 'package:nova_mobile/ui/join_conflicts.dart';
 import 'package:nova_mobile/ui/join_settings.dart';
+import 'package:nova_mobile/ui/join_space_page.dart' show JoinEmptiedView;
 import 'package:nova_mobile/ui/theme.dart';
 
 // 11-sync-spec §10.1, board join-conflicts (phone): every difference is asked;
@@ -500,5 +501,63 @@ void main() {
       expect(fresh.conflicts, isEmpty);
       expect(fresh.items.single.key, 'setting:quiet_hours');
     });
+  });
+
+  test('a Space read empty while this phone has data is told apart from a '
+      'failed read', () {
+    final mine = emptyState('local');
+    (mine['life'] as Map)['todos'] = [
+      {'id': 't1', 'title': '买牛奶', 'version': 1},
+    ];
+    final empty = (file: const <String, dynamic>{}, state: emptyState('s'));
+    expect(
+      joinSpaceEmptied((
+        genesis: false,
+        file: empty.file,
+        state: empty.state,
+      ), mine),
+      isTrue,
+    );
+    expect(
+      joinSpaceEmptied((
+        genesis: true,
+        file: empty.file,
+        state: empty.state,
+      ), mine),
+      isFalse,
+    );
+    expect(
+      joinSpaceEmptied((
+        genesis: false,
+        file: empty.file,
+        state: empty.state,
+      ), null),
+      isFalse,
+    );
+    expect(
+      joinSpaceEmptied((
+        genesis: false,
+        file: empty.file,
+        state: empty.state,
+      ), emptyState('local')),
+      isFalse,
+    );
+  });
+
+  testWidgets('an emptied Space only offers to cancel; nothing to retry', (
+    tester,
+  ) async {
+    var left = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: JoinEmptiedView(language: 'zh', onLeave: () => left += 1),
+      ),
+    );
+    expect(find.text('这个 Space 的内容已从服务器删除'), findsOneWidget);
+    expect(find.byKey(const ValueKey('join.retry')), findsNothing);
+    expect(find.byKey(const ValueKey('join.unread')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('join.leave')));
+    expect(left, 1);
   });
 }
