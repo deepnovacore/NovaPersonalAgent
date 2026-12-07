@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'components.dart';
+
 /// Keep form controllers alive until the closing route has left the overlay.
 /// Navigator.pop resolves before the dialog's exit animation has finished.
 ///
@@ -75,24 +77,21 @@ class _UnsavedGuardState extends State<UnsavedGuard> {
     final navigator = Navigator.of(context), route = ModalRoute.of(context);
     if (widget.dirty()) {
       _asking = true;
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(t('还没保存', 'Not saved yet')),
-          actions: [
-            TextButton(
-              key: const ValueKey('unsaved.discard'),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('放弃修改', 'Discard')),
-            ),
-            FilledButton(
-              key: const ValueKey('unsaved.keep'),
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('继续编辑', 'Keep editing')),
-            ),
-          ],
-        ),
-      );
+      final discard =
+          await showNovaActions(
+            context,
+            language: widget.language,
+            title: t('还没保存', 'Not saved yet'),
+            cancelLabel: t('继续编辑', 'Keep editing'),
+            actions: [
+              (
+                value: 'discard',
+                label: t('放弃修改', 'Discard'),
+                destructive: true,
+              ),
+            ],
+          ) ==
+          'discard';
       _asking = false;
       if (discard != true || !mounted) return;
     }

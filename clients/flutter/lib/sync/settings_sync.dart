@@ -4,7 +4,9 @@ import '../ledger/replay.dart' show Json;
 import '../persona/persona.dart';
 import '../persona/user_name.dart';
 import '../space/notice_prefs.dart';
+import 'background_owner.dart';
 import 'op_log.dart';
+import 'owner_prefs.dart';
 
 // 14-conversation-sync-spec.md §3: the `settings` log. One op, `setting.set`;
 // per key the later one in hub order wins.
@@ -22,10 +24,18 @@ const syncedSettings = {
   'discovery',
   'news_rank_fallback',
   backgroundOwnerKey,
+  extractionOwnerKey,
 };
 
-/// S7 owner chooser: `auto` or a member device id.
+/// S7 owner chooser: `auto` or a member device id. This one covers the
+/// diary, schedules, news and profile.
 const backgroundOwnerKey = 'background.owner';
+
+/// The same for memory extraction alone.
+const extractionOwnerKey = 'background.owner.extraction';
+
+bool _ownerKey(Object? key) =>
+    key == backgroundOwnerKey || key == extractionOwnerKey;
 
 /// Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only
 /// by that device (14 §3.1).
@@ -232,9 +242,7 @@ bool validSettingOp(Json op) {
           (entry.tools
               ? DeviceTools.fromJson(op['value']) != null
               : DeviceInfo.fromJson(op['value']) != null)) &&
-      (op['key'] != backgroundOwnerKey ||
-          op['value'] == null ||
-          op['value'] is String);
+      (!_ownerKey(op['key']) || op['value'] == null || op['value'] is String);
 }
 
 /// Key order does not matter: both ends compare sorted JSON.
@@ -297,10 +305,14 @@ class SettingsSyncModel implements LogModel {
   /// This phone's `device.<id>.push`; null leaves it alone.
   DevicePush? noticeKey;
 
-  /// `auto` unless a member was chosen (S7, `SpaceSync.ownerPreference`).
-  String get backgroundOwner => _formal[backgroundOwnerKey] is String
-      ? _formal[backgroundOwnerKey] as String
-      : 'auto';
+  /// `auto` unless a member was chosen (S7, `SpaceSync.ownerPreferences`).
+  String get backgroundOwner => _choice(backgroundOwnerKey);
+
+  /// The same for memory extraction alone.
+  String get extractionOwner => _choice(extractionOwnerKey);
+
+  String _choice(String key) =>
+      _formal[key] is String ? _formal[key] as String : 'auto';
   final Json _state;
 
   /// The Space's values as this model last saw them.
@@ -329,7 +341,7 @@ class SettingsSyncModel implements LogModel {
   void pushLocal() => _state['push'] = true;
 
   static bool pushedKey(String key) =>
-      key != backgroundOwnerKey && !key.startsWith(deviceKeyPrefix);
+      !_ownerKey(key) && !key.startsWith(deviceKeyPrefix);
 
   /// Runs [change]; if it fails the state is as before, so the engine can
   /// apply the same ops again.
@@ -436,15 +448,22 @@ class SettingsSyncModel implements LogModel {
 /// the value leaves out. Quiet hours (`{start, end}` or null) decide how
 /// notices arrive here.
 class PhoneSettingsBinding implements SettingsBinding {
-  PhoneSettingsBinding(this.userName, this.persona, [this.notice]);
+  PhoneSettingsBinding(this.userName, this.persona, [this.notice, this.owners]);
   final UserNameStore userName;
   final PersonaStore persona;
   final NoticePrefsStore? notice;
+
+  /// The Space's owner choices as this phone keeps them (S7).
+  final OwnerPrefsStore? owners;
 
   @override
   Map<String, Object?> read() {
     final p = persona.persona;
     return {
+      if (owners case final o?) ...{
+        backgroundOwnerKey: o.of(BackgroundWork.all),
+        extractionOwnerKey: o.of(BackgroundWork.extraction),
+      },
       if (userName.loaded)
         'user_name': userName.name.isEmpty ? null : userName.name,
       if (notice case final n? when n.loaded)
@@ -472,6 +491,16 @@ class PhoneSettingsBinding implements SettingsBinding {
 
   @override
   Future<void> write(Map<String, Object?> values) async {
+    if (owners case final o?) {
+      for (final (key, work) in [
+        (backgroundOwnerKey, BackgroundWork.all),
+        (extractionOwnerKey, BackgroundWork.extraction),
+      ]) {
+        if (!values.containsKey(key)) continue;
+        final v = values[key];
+        await o.set(work, v is String ? v : 'auto');
+      }
+    }
     if (values.containsKey('user_name')) {
       final name = values['user_name'];
       try {

@@ -53,8 +53,8 @@ import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
-import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
@@ -77,6 +77,11 @@ import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
 import '../ui/nova_notice.dart';
+import '../sync/device_mention.dart';
+import '../sync/space_task_runner.dart' show DelegateTarget;
+import '../ui/approval_card.dart';
+import '../ui/failed_send.dart';
+import '../ui/pending_delete.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -170,6 +175,8 @@ class LocalChatPanel extends StatefulWidget {
     super.key,
     required this.host,
     required this.conversationId,
+    this.clears,
+    this.clearedThrough,
     this.language = 'zh',
     this.showProcess = true,
     this.voiceBusy = false,
@@ -187,6 +194,10 @@ class LocalChatPanel extends StatefulWidget {
     this.onUserName,
     this.headerCollapsed,
     this.onTaskText,
+    this.mentionTargets,
+    this.handOffTargets,
+    this.mentionDetail,
+    this.onMention,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -267,6 +278,15 @@ class LocalChatPanel extends StatefulWidget {
   final Widget? floating;
   final Widget? header;
   final AgentCoreHost host;
+
+  /// Conversations cleared inside their undo window: shown empty, and a
+  /// message sent there writes the clear first.
+  final PendingDelete? clears;
+
+  /// The messages a pending clear of a conversation takes (by
+  /// [messageClearKey]); others
+  /// stay shown.
+  final Set<String>? Function(String id)? clearedThrough;
   final VoidCallback? onExperienceCode;
   final AudioOwner? audioOwner;
   final AudioPort? dictationAudio;
@@ -286,6 +306,22 @@ class LocalChatPanel extends StatefulWidget {
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
   final Future<void> Function(String, ToolApproval)? onTaskText;
+
+  /// Space devices "@" can name (15 §P4); empty hides the dropdown.
+  final List<DelegateTarget> Function()? mentionTargets;
+
+  /// The devices an "@" actually hands a message to: [mentionTargets] less
+  /// this device (「@本机 叫我小明」 still goes to Nova here, so the name is
+  /// still taken). Null means all of [mentionTargets].
+  final List<DelegateTarget> Function()? handOffTargets;
+
+  /// What each "@" row says about its device (在线 / 2 小时前在线 · 上线后
+  /// 开始); null says phone or computer.
+  final String Function(DelegateTarget device)? mentionDetail;
+
+  /// Hands "@设备名 …" to that device; false when the text names none, and
+  /// the message then goes to the model as usual.
+  final Future<bool> Function(String conversationId, String text)? onMention;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -1042,16 +1078,40 @@ class LocalChatPanelState extends State<LocalChatPanel>
     _inputFocus.removeListener(_focusChanged);
     input.removeListener(_typed);
     input.removeListener(_draftEmptied);
+    // Unsent messages go back where they were typed, after whatever draft
+    // is there, so none is lost; then the drafts are written again.
+    final unsentByChat = <String, List<String>>{};
+    for (final unsent in _failed) {
+      // A resend that already reached its conversation is not lost.
+      if (unsent.sending && _reached(unsent)) continue;
+      final names = [
+        for (final file in unsent.files) file['path'] as String? ?? '',
+      ].where((p) => p.isNotEmpty);
+      final text = [
+        if (unsent.draft.isNotEmpty) unsent.draft,
+        if (names.isNotEmpty) '$localAttachmentHeader${names.join('\n')}',
+      ].join('\n\n');
+      if (text.isNotEmpty) {
+        unsentByChat.putIfAbsent(unsent.conversationId, () => []).add(text);
+      }
+    }
+    for (final MapEntry(key: id, value: texts) in unsentByChat.entries) {
+      final kept = drafts.text(id).trim();
+      drafts.put(id, [if (kept.isNotEmpty) kept, ...texts].join('\n\n'));
+    }
+    _saveDrafts();
     _inputFocus.dispose();
     input.dispose();
     scroll.dispose();
+    // Nobody is left to answer it.
+    _asking?.answer.complete(false);
     super.dispose();
   }
 
   /// The one approval path of this composer: typed, spoken and shared
   /// messages all reach tools through it, so a misheard utterance can change
   /// nothing on its own that a typed one could not.
-  Future<bool> _approve(ApprovalOffer offer) async {
+  Future<bool> _approve(ApprovalOffer offer, {String? owner}) async {
     if (!mounted) return false;
     // The dialog waits in the app; outside it nobody would see the request.
     String? noticeId;
@@ -1064,7 +1124,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
       unawaited(ScheduleWake.notify(notice.id, notice.title, notice.body));
       noticeId = notice.id;
     }
-    final action = toolLabel(offer.tool, language: widget.language);
     final args = offer.arguments;
     final target = switch (offer.tool) {
       'notion.append' => args['page'],
@@ -1091,88 +1150,121 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
       return false;
     }
+    final ask = approvalAskFor(
+      offer.tool,
+      args,
+      widget.language,
+      described: described,
+    );
+    // One request waits at a time; an older one still open is declined.
+    _asking?.answer.complete(false);
+    // The card belongs to the chat whose run asked, not the one on screen:
+    // only there can the user tell what they are allowing.
+    final chat =
+        owner ?? widget.host.activeConversationId ?? widget.conversationId;
+    final request = _InlineApproval(conversationId: chat, ask: ask);
+    setState(() => _asking = request);
+    if (chat == widget.conversationId) {
+      _toBottomSoon();
+    } else {
+      NovaFloatingNotice.show(
+        context,
+        title: t('另一段对话里有一步等你允许', 'A step in another chat needs your OK'),
+        detail: ask.title,
+        tone: NovaNoticeTone.warning,
+      );
+    }
+    final left = offer.expires.difference(DateTime.now());
+    final expiry = Timer(left.isNegative ? Duration.zero : left, () {
+      if (!request.answer.isCompleted) {
+        request.expired = true;
+        request.answer.complete(false);
+      }
+    });
     try {
-      return await showLocalDialog<bool>(
-            context: context,
-            builder: (context) => described != null
-                ? AlertDialog(
-                    title: Text(described.title),
-                    content: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            t('只对这一次有效', 'This time only'),
-                            textAlign: TextAlign.center,
-                          ),
-                          if (described.warning != null) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              described.warning!,
-                              key: const ValueKey('approval.prior_unknown'),
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                          ],
-                          if (described.preview.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: ConnectorPreviewText(
-                                card: described,
-                                language: widget.language,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        key: const ValueKey('approval.deny'),
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(t('不允许', 'Don’t allow')),
-                      ),
-                      FilledButton(
-                        key: const ValueKey('approval.allow'),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(described.verb),
-                      ),
-                    ],
-                  )
-                : AlertDialog(
-                    title: Text(t('允许「$action」？', 'Allow “$action”?')),
-                    content: SingleChildScrollView(
-                      child: Text(
-                        '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(t('拒绝', 'Deny')),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(t('允许一次', 'Allow once')),
-                      ),
-                    ],
-                  ),
-          ) ??
-          false;
+      final allowed = await request.answer.future;
+      if (mounted) {
+        setState(() {
+          if (identical(_asking, request)) _asking = null;
+          _approvalRecords.add((
+            conversationId: request.conversationId,
+            outcome: request.expired
+                ? ApprovalOutcome.expired
+                : allowed
+                ? ApprovalOutcome.allowed
+                : ApprovalOutcome.denied,
+            text: request.expired
+                ? t('已过期 · ${ask.title}', 'Expired · ${ask.title}')
+                : allowed
+                ? t('已允许 · ${ask.title}', 'Allowed · ${ask.title}')
+                : t('没允许 · ${ask.title}', 'Not allowed · ${ask.title}'),
+          ));
+        });
+      }
+      return allowed;
     } finally {
+      expiry.cancel();
       // Answered, expired or cancelled: the request no longer waits.
       if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
     }
   }
+
+  /// The approval waiting in this chat, drawn at the foot of the flow.
+  _InlineApproval? _asking;
+
+  /// This turn's answered approvals, one line each; a new message clears
+  /// them.
+  final _approvalRecords =
+      <({String conversationId, ApprovalOutcome outcome, String text})>[];
+
+  void _toBottomSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !scroll.hasClients) return;
+    unawaited(
+      scroll.animateTo(
+        scroll.position.maxScrollExtent,
+        duration: NovaMotion.base,
+        curve: NovaMotion.standard,
+      ),
+    );
+  });
+
+  List<Widget> _approvalRows() => [
+    for (final record in _approvalRecords)
+      if (record.conversationId == widget.conversationId)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: ApprovalRecord(outcome: record.outcome, text: record.text),
+        ),
+    if (_asking case final asking?
+        when asking.conversationId == widget.conversationId)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: NovaEnter(
+          animate: true,
+          child: ApprovalCard(
+            key: ObjectKey(asking),
+            ask: asking.ask,
+            language: widget.language,
+            onAllow: () {
+              if (!asking.answer.isCompleted) asking.answer.complete(true);
+            },
+            onDeny: () {
+              if (!asking.answer.isCompleted) asking.answer.complete(false);
+            },
+          ),
+        ),
+      ),
+  ];
+
+  /// How long a regenerate that repeats phone actions waits for an undo.
+  static const _regenerateWindow = Duration(seconds: 3);
+
+  /// The reply about to be regenerated, dimmed while it can be undone.
+  String? _regenerating;
+
+  bool get _clearing =>
+      widget.clears?.isHidden(conversationClearKey(widget.conversationId)) ??
+      false;
 
   bool get dictating => dictation?.busy == true;
   Future<void> cancelDictation() async => dictation?.cancel();
@@ -1290,13 +1382,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
       }
       return true;
     }
-    final change = await showLocalDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        key: const ValueKey('vision-unsupported'),
-        title: Text(t('当前模型看不了图片', 'This model can’t read images')),
-        content: Text(
-          model == null
+    final change =
+        await showNovaActions(
+          context,
+          language: widget.language,
+          title: model == null
               ? t(
                   '现在用的是体验服务，只支持文字。配置一个支持「看图」的模型后就能发图片了。',
                   'The trial service is text only. Set up a model with vision to send images.',
@@ -1305,21 +1395,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
                   '「$model」不支持识别图片。换一个支持「看图」的模型就能发图片了。',
                   '“$model” can’t read images. Switch to a model with vision to send them.',
                 ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('知道了', 'OK')),
-          ),
-          if (widget.onChooseModel != null)
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('换模型', 'Change model')),
-            ),
-        ],
-      ),
-    );
-    if (change == true && mounted) widget.onChooseModel?.call();
+          actions: [
+            if (widget.onChooseModel != null)
+              (
+                value: 'change',
+                label: t('换模型', 'Change model'),
+                destructive: false,
+              ),
+          ],
+        ) ==
+        'change';
+    if (change && mounted) widget.onChooseModel?.call();
     return false;
   }
 
@@ -1537,7 +1623,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     await widget.host.send(
       ConversationStore.mainId,
       text,
-      approve: _approve,
+      approve: (offer) => _approve(offer, owner: ConversationStore.mainId),
       language: widget.language,
     );
   }
@@ -1560,10 +1646,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
     atBottom = true;
     try {
+      final chat = widget.conversationId;
       await widget.host.send(
-        widget.conversationId,
+        chat,
         text,
-        approve: _approve,
+        approve: (offer) => _approve(offer, owner: chat),
         language: widget.language,
       );
     } catch (_) {
@@ -1571,6 +1658,99 @@ class LocalChatPanelState extends State<LocalChatPanel>
         tell('这条没发出去，等一下再试试。', 'That didn’t send. Try again in a moment.');
       }
     }
+  }
+
+  String? _mentionDismissed;
+
+  /// The "@" dropdown: the Space's other devices whose name starts with what
+  /// follows "@"; a tap puts "@名字 " in the draft.
+  Widget _mentionMenu(String draft) {
+    final targets = widget.mentionTargets!();
+    final candidates = _mentionDismissed == draft
+        ? const <DelegateTarget>[]
+        : mentionCandidates(draft, targets);
+    if (candidates.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('device-mention-menu'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      child: Container(
+        decoration: novaFloating(context, radius: 18),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        // Many devices or large text scroll inside, never past the composer.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .4,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t(
+                            '交给这台设备去做，结果会回到这里',
+                            'Hand it to this device; the result comes back here',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        tooltip: t('关闭', 'Close'),
+                        onPressed: () =>
+                            setState(() => _mentionDismissed = draft),
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final device in candidates)
+                  ListTile(
+                    key: ValueKey('device-mention:${device.device}'),
+                    dense: true,
+                    leading: Icon(
+                      device.kind == 'phone'
+                          ? LucideIcons.smartphone
+                          : LucideIcons.laptop,
+                      size: 18,
+                    ),
+                    title: Text(device.name),
+                    subtitle: Text(
+                      widget.mentionDetail?.call(device) ??
+                          (device.kind == 'phone'
+                              ? t('手机', 'Phone')
+                              : t('电脑', 'Computer')),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () {
+                      final next = '@${device.name} ';
+                      input.value = TextEditingValue(
+                        text: next,
+                        selection: TextSelection.collapsed(offset: next.length),
+                      );
+                      _inputFocus.requestFocus();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _send() async {
@@ -1602,7 +1782,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 '我还在说上一句，等我说完再发',
                 'I’m still finishing my last sentence',
               ),
-              detail: t('草稿给你留着', 'Send it once I’m done; your draft is kept'),
               tone: NovaNoticeTone.warning,
             );
           }
@@ -1614,8 +1793,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       NovaFloatingNotice.show(
         context,
         title: t(
-          '另一项任务正在处理，草稿已保留，请稍后发送。',
-          'Another task is running. Your draft is kept; send it when that task finishes.',
+          '另一项任务在跑，等它结束再发',
+          'Another task is running; send once it ends',
         ),
         tone: NovaNoticeTone.warning,
       );
@@ -1624,10 +1803,34 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    // Cleared a moment ago: the clear goes through first. What was sent is
+    // what the composer held at the tap; if the chat or the text changed
+    // meanwhile (its words or its attachments), nothing goes and the composer
+    // stays as it is.
+    if (widget.clears?.isHidden(conversationClearKey(origin)) ?? false) {
+      await widget.clears!.flush();
+      if (!mounted ||
+          widget.conversationId != origin ||
+          input.text.trim() != draft ||
+          attachments.length != files.length ||
+          !attachments.every(files.contains)) {
+        return;
+      }
+    }
     if (hintShown) unawaited(host.store.markLocalHintSeen());
     // A receipt belongs to the message that set the name.
     if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
-    final given = widget.onUserName == null || draft.isEmpty
+    // "@设备 叫我小明" is a task for that device, not this phone's name.
+    final mentioned =
+        widget.onTaskText == null &&
+        files.isEmpty &&
+        widget.mentionTargets != null &&
+        parseDeviceMention(
+              draft,
+              (widget.handOffTargets ?? widget.mentionTargets)!(),
+            ) !=
+            null;
+    final given = widget.onUserName == null || draft.isEmpty || mentioned
         ? null
         : userNameFrom(draft, askedName: _askedName(origin));
     if (given != null) {
@@ -1638,72 +1841,178 @@ class LocalChatPanelState extends State<LocalChatPanel>
       }
       if (!mounted) return;
     }
+    await _deliver(origin, draft, files, fromComposer: true);
+  }
+
+  /// Sends [draft] with [files] to [origin]. A message that never reaches the
+  /// conversation stays in the chat as a [FailedSend], never back in the
+  /// composer, which may already hold the next one.
+  ///
+  /// False when it never left (the chat changed, or the model cannot take
+  /// its photos); the caller keeps it.
+  Future<bool> _deliver(
+    String origin,
+    String draft,
+    List<Map<String, dynamic>> files, {
+    bool fromComposer = false,
+  }) async {
+    final host = widget.host;
+    // The lane of the chat it is sent from, taken before any wait.
+    final sendTask = widget.onTaskText;
     final images = files.where((file) => file['kind'] == 'image').toList();
-    final documents = files.where((file) => file['kind'] != 'image').toList();
     // The model may have changed since the photos were picked.
-    if (images.isNotEmpty && !await _visionAllowed()) return;
-    if (!mounted) return;
-    final text = [
-      if (draft.isNotEmpty) draft,
-      if (documents.isNotEmpty)
-        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
-    ].join('\n\n');
+    if (images.isNotEmpty && !await _visionAllowed()) return false;
+    if (!mounted || widget.conversationId != origin) return false;
+    final text = _composed(draft, files);
     atBottom = true;
+    _approvalRecords.removeWhere((r) => r.conversationId == origin);
+    // Cleared a moment ago: the clear goes through before this is added.
+    if (widget.clears?.isHidden(conversationClearKey(origin)) ?? false) {
+      await widget.clears!.flush();
+      if (!mounted || widget.conversationId != origin) return false;
+    }
     final before = (host.store.conversation(origin)['messages'] as List).length;
-    input.clear();
-    _mode.sent();
-    // Like the text, attachments leave the composer the moment they are sent
-    // and come back only if the message never reached the conversation.
-    attachmentDrafts[origin]?.removeWhere(files.contains);
-    _settleComposer();
+    if (fromComposer) {
+      input.clear();
+      _mode.sent();
+      // Like the text, attachments leave the composer the moment they are
+      // sent.
+      attachmentDrafts[origin]?.removeWhere(files.contains);
+      _settleComposer();
+    }
     setState(() {});
-    void restoreAttachments() {
-      final kept = attachmentDrafts.putIfAbsent(origin, () => []);
-      for (final file in files) {
-        if (!kept.contains(file)) kept.add(file);
-      }
-      if (mounted) setState(() {});
+    bool stored() => (host.store.conversation(origin)['messages'] as List)
+        .skip(before)
+        .any((m) => m is Map && m['role'] == 'user' && m['content'] == text);
+    void failed() {
+      if (!mounted) return;
+      setState(
+        () => _failed.add(
+          _Unsent(conversationId: origin, draft: draft, files: files),
+        ),
+      );
     }
 
     try {
-      final sendTask = widget.onTaskText;
-      if (sendTask == null) {
+      final mention = widget.onMention;
+      if (sendTask == null &&
+          mention != null &&
+          files.isEmpty &&
+          await mention(origin, text)) {
+        // Handed to another device; nothing for the model to answer.
+      } else if (sendTask == null) {
         await host.send(
           origin,
           text,
-          approve: _approve,
+          approve: (offer) => _approve(offer, owner: origin),
           images: images,
           language: widget.language,
         );
       } else {
-        await sendTask(text, _approve);
+        await sendTask(text, (offer) => _approve(offer, owner: origin));
       }
     } catch (_) {
-      restoreAttachments();
-      if (!mounted) return;
-      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: t(
-            '这条没发出去，草稿还在，等一下再试试。',
-            'That didn’t send. Your draft is still here; try again in a moment.',
-          ),
-          tone: NovaNoticeTone.error,
-        );
-      }
+      // Stored but unanswered: the reply's own error row says so.
+      if (!stored()) failed();
+      return true;
+    }
+    if (!stored()) failed();
+    return true;
+  }
+
+  /// The stored text of [draft] with its non-image [files] listed after it.
+  static String _composed(String draft, List<Map<String, dynamic>> files) {
+    final documents = files.where((file) => file['kind'] != 'image');
+    return [
+      if (draft.isNotEmpty) draft,
+      if (documents.isNotEmpty)
+        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
+    ].join('\n\n');
+  }
+
+  /// Messages that never reached their conversation, kept where they were
+  /// sent until resent; leaving puts them back as drafts.
+  final _failed = <_Unsent>[];
+
+  /// Whether a resend of [unsent] is already in its conversation.
+  bool _reached(_Unsent unsent) {
+    final text = _composed(unsent.draft, unsent.files);
+    final messages =
+        widget.host.store.conversation(unsent.conversationId)['messages']
+            as List;
+    // Only what was added since the resend began: the same words may have
+    // been sent long before.
+    return messages
+        .skip(unsent.from)
+        .any((m) => m is Map && m['role'] == 'user' && m['content'] == text);
+  }
+
+  void _resend(_Unsent unsent) {
+    if (widget.host.busy) {
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '另一项任务在跑，等它结束再发',
+          'Another task is running; send once it ends',
+        ),
+        tone: NovaNoticeTone.warning,
+      );
       return;
     }
-    // Preserve a message that could not reach the conversation store.
-    final messages = host.store.conversation(origin)['messages'] as List;
-    final stored = messages
-        .skip(before)
-        .any((m) => m['role'] == 'user' && m['content'] == text);
-    if (!stored) restoreAttachments();
-    if (!stored && mounted && host.error != null) {
-      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
+    if (unsent.sending) return;
+    // It stays listed while it goes, so closing the chat meanwhile still puts
+    // it back as a draft; a new failure lists it afresh.
+    setState(() {
+      unsent.sending = true;
+      unsent.from =
+          (widget.host.store.conversation(unsent.conversationId)['messages']
+                  as List)
+              .length;
+    });
+    unawaited(
+      _deliver(unsent.conversationId, unsent.draft, unsent.files).then((sent) {
+        if (!mounted) return;
+        setState(() {
+          unsent.sending = false;
+          if (sent) _failed.remove(unsent);
+        });
+      }),
+    );
+  }
+
+  Future<void> _copyUnsent(_Unsent unsent) async {
+    await Clipboard.setData(ClipboardData(text: unsent.draft));
+    if (mounted) {
+      NovaFloatingNotice.show(
+        context,
+        title: t('已复制', 'Copied'),
+        icon: LucideIcons.copy,
+      );
     }
   }
+
+  List<Widget> _unsentRows() => [
+    for (final unsent in _failed)
+      if (unsent.conversationId == widget.conversationId)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FailedSend(
+              key: ObjectKey(unsent),
+              text: unsent.draft,
+              attachments: [
+                for (final file in unsent.files)
+                  (file['path'] as String? ?? '').split('/').last,
+              ],
+              language: widget.language,
+              sending: unsent.sending,
+              onResend: () => _resend(unsent),
+              onCopy: () => unawaited(_copyUnsent(unsent)),
+            ),
+          ),
+        ),
+  ];
 
   /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
   /// done, and one tap changes or undoes it.
@@ -2398,30 +2707,34 @@ class LocalChatPanelState extends State<LocalChatPanel>
       } catch (_) {}
       break;
     }
+    // Phone actions cannot be taken back once done, so the undo comes
+    // before they start: three seconds, the old reply dimmed meanwhile.
     if (device || pendingDeviceCalls.isNotEmpty) {
-      final confirmed = await showLocalDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(t('重新生成？', 'Regenerate?')),
-          content: Text(
-            t(
-              '重新生成会再执行一次手机操作，确定吗？',
-              'Regenerating may execute the phone actions again. Continue?',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('重新生成', 'Regenerate')),
-            ),
-          ],
-        ),
+      // One waiting regenerate at a time: a second tap would slip past the
+      // undo of the first.
+      if (_regenerating != null) return;
+      final time = message['time'] as String;
+      final cancelled = Completer<bool>();
+      setState(() => _regenerating = time);
+      NovaFloatingNotice.show(
+        context,
+        title: t('马上重新生成', 'Regenerating in a moment'),
+        detail: t('会再操作一次手机', 'It will use your phone again'),
+        icon: LucideIcons.refreshCw,
+        actionLabel: t('撤销', 'Undo'),
+        onAction: () {
+          if (!cancelled.isCompleted) cancelled.complete(true);
+        },
+        duration: _regenerateWindow,
       );
-      if (confirmed != true) return;
+      final undone = await Future.any([
+        cancelled.future,
+        Future.delayed(_regenerateWindow, () => false),
+      ]);
+      if (mounted && _regenerating == time) {
+        setState(() => _regenerating = null);
+      }
+      if (undone) return;
     }
     if (!mounted ||
         id != widget.conversationId ||
@@ -2432,7 +2745,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     await widget.host.regenerate(
       id,
       message['time'] as String,
-      approve: _approve,
+      approve: (offer) => _approve(offer, owner: id),
       language: widget.language,
     );
   }
@@ -2730,11 +3043,19 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   Widget _message(Map message, {Widget? steps, List<Widget> after = const []}) {
+    final dimmed =
+        _regenerating != null &&
+        message['role'] == 'assistant' &&
+        message['time'] == _regenerating;
     final view = NovaEnter(
       claim: identical(message, _entering)
           ? () => _arrived.add(_enteringAt!)
           : null,
-      child: _messageView(message, steps: steps, after: after),
+      child: AnimatedOpacity(
+        opacity: dimmed ? .45 : 1,
+        duration: NovaMotion.quick,
+        child: _messageView(message, steps: steps, after: after),
+      ),
     );
     return _revealId != null && message['id'] == _revealId
         ? KeyedSubtree(key: _revealKey, child: view)
@@ -2836,7 +3157,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ? text.split(localAttachmentHeader).first.trimRight()
               : '')
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
-    final regenerate = actions?.regenerate == true && _canRegenerate;
+    final regenerate =
+        actions?.regenerate == true && _canRegenerate && _regenerating == null;
     final shown = parts.text;
     // A message Nova sent on its own says where it came from.
     final envelope = !user && validProactiveEnvelope(message['proactive'])
@@ -3255,6 +3577,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       widget.host.store,
       ?widget.phoneRun,
       ?widget.calls,
+      ?widget.clears,
       if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
@@ -3265,7 +3588,18 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // Nothing to dictate into while a call owns the composer.
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
-      final messages = conversation['messages'] as List;
+      final stored = conversation['messages'] as List;
+      final through = _clearing
+          ? widget.clearedThrough?.call(widget.conversationId)
+          : null;
+      final messages = !_clearing
+          ? stored
+          : through == null
+          ? const []
+          : [
+              for (final m in stored)
+                if (m is Map && keptAfterClear(m, through)) m,
+            ];
       final weatherReplies = _weatherReplies(messages);
       final localHint = _localHintShown =
           _onLocalModel == true && !host.store.localHintSeen;
@@ -3679,7 +4013,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 Expanded(
                   child: _floatOver(
                     widget.floating,
-                    messages.isEmpty && !host.busy
+                    messages.isEmpty &&
+                            !host.busy &&
+                            !_failed.any(
+                              (u) => u.conversationId == widget.conversationId,
+                            ) &&
+                            _asking?.conversationId != widget.conversationId
                         // The empty state settles in; the list needs no
                         // fade, since the first message rises into it.
                         ? NovaEnter(
@@ -3717,6 +4056,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                             ),
                             children: [
                               ...messageWidgets.reversed,
+                              ..._unsentRows(),
                               if (host.pendingUserText.isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
@@ -3868,6 +4208,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                                           ],
                                         ),
                                 ),
+                              ..._approvalRows(),
                             ],
                           ),
                   ),
@@ -4013,6 +4354,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     sends: _sendsOnRelease(
                       dictation!.busy ? _dictationBase : input.text,
                     ),
+                  ),
+                // Not while talking or with files attached: "@" then only
+                // goes to Nova here, so offering devices would mislead.
+                if (widget.onTaskText == null &&
+                    widget.onVoiceText == null &&
+                    attachments.isEmpty &&
+                    widget.mentionTargets != null)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: input,
+                    builder: (context, value, _) => _mentionMenu(value.text),
                   ),
                 SafeArea(
                   top: false,
@@ -4267,4 +4618,30 @@ class _GlassGrow extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// An approval asked in the chat, answered on its card.
+class _InlineApproval {
+  _InlineApproval({required this.conversationId, required this.ask});
+  final String conversationId;
+  final ApprovalAsk ask;
+  final answer = Completer<bool>();
+  bool expired = false;
+}
+
+/// A message that never reached its conversation.
+class _Unsent {
+  _Unsent({
+    required this.conversationId,
+    required this.draft,
+    required this.files,
+  });
+  final String conversationId, draft;
+  final List<Map<String, dynamic>> files;
+
+  /// A resend is under way.
+  bool sending = false;
+
+  /// How many messages its conversation held when the resend began.
+  int from = 0;
 }

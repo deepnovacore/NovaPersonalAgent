@@ -11,11 +11,11 @@ import '../call/call_platform.dart';
 import '../call/call_records.dart';
 import '../call/call_task.dart';
 import 'components.dart';
-import 'local_dialog.dart';
 import 'theme.dart';
 import '../call/call_sheet.dart' show callReasonCopy;
 import '../persona/user_name.dart';
 import 'nova_notice.dart';
+import 'pending_delete.dart';
 import 'motion.dart';
 
 /// Opens AI phone calls: answering, placing, and the call log.
@@ -74,16 +74,24 @@ class _CallsPageState extends State<CallsPage> {
     unawaited(widget.records?.open());
   }
 
+  @override
+  void dispose() {
+    _deletes.dispose();
+    super.dispose();
+  }
+
   Future<void> _refresh() async {
+    // Read once: the page may be gone by the time the platform answers.
+    final calls = _calls;
     CallAnsweringStatus? status;
     CallReadiness? readiness;
     try {
-      status = await _calls.platform.answeringStatus();
+      status = await calls.platform.answeringStatus();
     } catch (_) {}
     try {
-      readiness = await _calls.platform.status();
+      readiness = await calls.platform.status();
     } catch (_) {}
-    final voice = await (_calls.voiceReady?.call() ?? Future.value(true))
+    final voice = await (calls.voiceReady?.call() ?? Future.value(true))
         .catchError((Object _) => false);
     if (!mounted) return;
     setState(() {
@@ -236,36 +244,28 @@ class _CallsPageState extends State<CallsPage> {
       (
         CallAnswerMode.auto,
         _t('自动接听', 'Answer automatically'),
-        _t('响铃几秒后由 Nova 接起', 'Nova picks up after a few rings'),
+        _t(
+          '响铃 ${_config.waitSeconds} 秒后 Nova 接起，并说明自己是 AI 助手；接起前后你都能自己接',
+          'After ${_config.waitSeconds} seconds of ringing Nova picks up and says it is an AI assistant; you can take over any time',
+        ),
       ),
     ], _config.mode);
     if (mode == null || mode == _config.mode || !mounted) return;
-    if (mode == CallAnswerMode.auto) {
-      final ok = await showLocalDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(_t('让 Nova 自动接听？', 'Let Nova answer by itself?')),
-          content: Text(
-            _t(
-              '符合接听范围的来电，响铃 ${_config.waitSeconds} 秒后 Nova 会直接接起，并说明自己是 AI 助手。接起前你可以自己接，或在通知里点「我自己接」；接起后也能随时接管。',
-              'Calls in range are picked up after ${_config.waitSeconds} seconds of ringing, and Nova says it is an AI assistant. Until then you can answer yourself or tap I\'ll answer; after that you can take over at any time.',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(_t('取消', 'Cancel')),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(_t('开启', 'Turn on')),
-            ),
-          ],
-        ),
-      );
-      if (ok != true) return;
-    }
+    final before = _config.mode;
     await _update(_config.copyWith(mode: mode));
+    if (mode != CallAnswerMode.auto || !mounted || _config.mode != mode) return;
+    final calls = _calls;
+    NovaFloatingNotice.show(
+      context,
+      title: _t('已开启自动接听', 'Nova now answers by itself'),
+      icon: LucideIcons.phoneIncoming,
+      actionLabel: _t('撤销', 'Undo'),
+      // The notice outlives this page: undo through the controller itself.
+      onAction: () {
+        unawaited(calls.setAnswering(calls.answering.copyWith(mode: before)));
+        if (mounted) unawaited(_refresh());
+      },
+    );
   }
 
   Future<void> _chooseWait() async {
@@ -611,7 +611,10 @@ class _CallsPageState extends State<CallsPage> {
 
   List<Widget> _log() {
     final store = widget.records;
-    final records = store?.records ?? const <CallRecord>[];
+    final records = [
+      for (final r in store?.records ?? const <CallRecord>[])
+        if (_shown(r)) r,
+    ];
     if (records.isEmpty) {
       // Not empty, just unreadable for now (e.g. the phone is still locked).
       final unreadable = store?.damaged ?? false;
@@ -714,56 +717,56 @@ class _CallsPageState extends State<CallsPage> {
           builder: (_) => _RecordPage(
             record: r,
             language: widget.language,
-            onDelete: () async {
-              try {
-                await widget.records?.remove(r.id);
-                return true;
-              } catch (_) {
-                return false;
-              }
-            },
+            onDelete: widget.records == null ? null : () => _deleteRecord(r),
           ),
         ),
       ),
     );
   }
 
-  Future<void> _clearLog() async {
-    final ok = await showLocalDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_t('清空通话记录？', 'Clear the call log?')),
-        content: Text(
-          _t(
-            '所有通话的文字记录都会从这台手机删除，无法恢复。对话里的通话摘要不受影响。',
-            'Every call record is deleted from this phone. This can not be undone. Call summaries in your chats stay.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(_t('取消', 'Cancel')),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: Nova.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(_t('清空', 'Clear')),
-          ),
-        ],
-      ),
+  /// Deleted records still inside their undo window (and, after it, until
+  /// the store catches up).
+  final _deletes = PendingDelete();
+
+  /// What each clear took, by its key: a call logged during the window
+  /// stays.
+  final _cleared = <String, Set<String>>{};
+
+  bool _shown(CallRecord r) =>
+      !_deletes.isHidden(r.id) &&
+      !_cleared.entries.any(
+        (e) => _deletes.isHidden(e.key) && e.value.contains(r.id),
+      );
+
+  void _clearLog() {
+    final store = widget.records;
+    if (store == null) return;
+    final ids = {
+      for (final r in store.records)
+        if (_shown(r)) r.id,
+    };
+    if (ids.isEmpty) return;
+    final key = 'clear:${_cleared.length}';
+    _cleared[key] = ids;
+    _deletes.deleteWithUndo(
+      context,
+      key: key,
+      commit: () => store.removeAll(ids),
+      title: _t('已清空通话记录', 'Call log cleared'),
+      language: widget.language,
     );
-    if (ok != true) return;
-    try {
-      await widget.records?.clear();
-    } catch (_) {
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: _t('没能清空，请重试。', 'Could not clear. Please retry.'),
-          tone: NovaNoticeTone.error,
-        );
-      }
-    }
+  }
+
+  void _deleteRecord(CallRecord r) {
+    final store = widget.records;
+    if (store == null) return;
+    _deletes.deleteWithUndo(
+      context,
+      key: r.id,
+      commit: () => store.remove(r.id),
+      title: _t('已删除这条通话记录', 'Deleted this call record'),
+      language: widget.language,
+    );
   }
 
   // ── Readiness ──
@@ -824,7 +827,7 @@ class _CallsPageState extends State<CallsPage> {
         ),
         Expanded(
           child: ListenableBuilder(
-            listenable: Listenable.merge([_calls, ?widget.records]),
+            listenable: Listenable.merge([_calls, ?widget.records, _deletes]),
             builder: (context, _) => ListView(
               key: ValueKey('calls.list.${_segment.name}'),
               padding: EdgeInsets.only(
@@ -1142,7 +1145,8 @@ class _RecordPage extends StatelessWidget {
   final String language;
 
   /// False when the log could not be rewritten.
-  final Future<bool> Function()? onDelete;
+  /// Deletes with undo; the page leaves at once.
+  final VoidCallback? onDelete;
   String _t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
@@ -1158,44 +1162,9 @@ class _RecordPage extends StatelessWidget {
           IconButton(
             tooltip: _t('删除这条记录', 'Delete this record'),
             icon: Icon(LucideIcons.trash2, size: 21, color: Nova.red),
-            onPressed: () async {
-              final sure = await showLocalDialog<bool>(
-                context: context,
-                builder: (dialog) => AlertDialog(
-                  title: Text(_t('删除这条记录？', 'Delete this record?')),
-                  content: Text(
-                    _t(
-                      '这通电话的文字记录会从这台手机删除，无法恢复。',
-                      'This call\'s record is deleted from this phone. This can not be undone.',
-                    ),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(dialog, false),
-                      child: Text(_t('取消', 'Cancel')),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(dialog, true),
-                      child: Text(
-                        _t('删除', 'Delete'),
-                        style: TextStyle(color: Nova.red),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-              if (sure != true || !context.mounted) return;
-              final deleted = await onDelete!();
-              if (!context.mounted) return;
-              if (deleted) {
-                Navigator.pop(context);
-              } else {
-                NovaFloatingNotice.show(
-                  context,
-                  title: _t('没能删除，请重试。', 'Could not delete. Please retry.'),
-                  tone: NovaNoticeTone.error,
-                );
-              }
+            onPressed: () {
+              onDelete!();
+              Navigator.pop(context);
             },
           ),
       ],

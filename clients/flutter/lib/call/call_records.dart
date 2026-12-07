@@ -162,6 +162,12 @@ class CallRecordStore extends ChangeNotifier {
     await _replace([..._records.where((r) => r.id != id)]);
   });
 
+  /// Removes [ids] only, so a call logged meanwhile stays.
+  Future<void> removeAll(Set<String> ids) => _serial(() async {
+    await _writable();
+    await _replace([..._records.where((r) => !ids.contains(r.id))]);
+  });
+
   /// Throws when the log could not be rewritten; the records then stay.
   Future<void> clear() => _serial(() async {
     await _writable();

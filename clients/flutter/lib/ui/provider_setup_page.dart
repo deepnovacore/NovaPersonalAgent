@@ -19,8 +19,8 @@ import '../settings/model_settings_backend.dart';
 import 'components.dart';
 import 'provider_logo.dart';
 import 'credential_ui.dart';
-import 'local_dialog.dart';
 import 'provider_setup_copy.dart';
+import 'pending_delete.dart';
 import 'theme.dart';
 import 'motion.dart';
 
@@ -166,6 +166,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   @override
   void initState() {
     super.initState();
+    providerDeletes.addListener(_deletesChanged);
     _refreshSaved(initial: true);
     _refreshKeyStatus();
     _showMergeNotice();
@@ -181,8 +182,22 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     }
   }
 
+  void _deletesChanged() {
+    if (!mounted) return;
+    setState(() {});
+    // Any write or undo, even under another delete's window: the saved list
+    // catches up, so a written provider never shows from the cached list.
+    unawaited(_refreshSaved());
+  }
+
+  List<SavedProvider> get _shownSaved => [
+    for (final p in _saved)
+      if (!providerDeletes.isHidden(providerDeleteKey(p.id))) p,
+  ];
+
   @override
   void dispose() {
+    providerDeletes.removeListener(_deletesChanged);
     _billingTimer?.cancel();
     _endpoint.dispose();
     _key.dispose();
@@ -687,11 +702,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                 ),
                 key: const ValueKey('provider.mergeNotice'),
               ),
-            if (_saved.isNotEmpty)
+            if (_shownSaved.isNotEmpty)
               NovaSection(
                 header: copy.providers,
                 children: [
-                  for (final p in _saved)
+                  for (final p in _shownSaved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
                       leadingSize: 30,
@@ -1136,6 +1151,14 @@ String _shortUrl(String url) {
 
 /// One connected provider: status, address, whether a key is stored, a few of
 /// its models with capability tags, and removal.
+/// Providers deleted and still inside their undo window.
+final providerDeletes = PendingDelete();
+
+/// Its key in [providerDeletes]. Settings pages make a new backend each time
+/// they open, so the key is the provider alone; it is hidden only inside its
+/// window (the list reloads once it is written).
+String providerDeleteKey(String id) => id;
+
 class ProviderDetailPage extends StatefulWidget {
   const ProviderDetailPage({
     super.key,
@@ -1396,35 +1419,19 @@ class _ProviderDetailPageState extends State<ProviderDetailPage> {
     if (saved == true && mounted) await _load();
   }
 
-  Future<void> _delete() async {
-    final copy = _copy;
-    final confirmed = await showLocalDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          copy.deleteTitle(widget.provider.labelFor(widget.language)),
-        ),
-        content: Text(copy.deleteBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(copy.cancel),
-          ),
-          TextButton(
-            key: const ValueKey('provider.delete.confirm'),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(copy.deleteConfirm, style: TextStyle(color: Nova.red)),
-          ),
-        ],
-      ),
+  /// Leaves at once; the provider is deleted after the undo window.
+  void _delete() {
+    final backend = widget.backend, id = widget.provider.id;
+    final name = widget.provider.labelFor(widget.language);
+    providerDeletes.deleteWithUndo(
+      context,
+      key: providerDeleteKey(id),
+      reveal: true,
+      commit: () => backend.deleteProvider(id),
+      title: _copy.t('已删除 $name 的设置', 'Deleted $name'),
+      language: widget.language,
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      await widget.backend.deleteProvider(widget.provider.id);
-      if (mounted) Navigator.of(context).pop();
-    } catch (_) {
-      if (mounted) setState(() => _message = copy.actionFailed);
-    }
+    Navigator.of(context).pop();
   }
 
   @override

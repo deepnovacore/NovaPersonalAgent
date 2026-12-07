@@ -261,6 +261,47 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('device names and the device filter follow the Space', (
+    tester,
+  ) async {
+    final space = ValueNotifier(0);
+    addTearDown(space.dispose);
+    var names = {'d1': 'MacBook'};
+    String? filter = 'd1';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationHome(
+            changes: ValueNotifier(0),
+            conversations: () => [
+              {'id': 'chat:a', 'title': 'Handed over', 'preview': 'x'},
+              {'id': 'chat:b', 'title': 'Done here', 'preview': 'y'},
+            ],
+            showSchedules: false,
+            onNew: null,
+            onOpen: (_) {},
+            deviceOf: (c) => c == 'chat:a' ? 'd1' : null,
+            deviceName: (d) => names[d] ?? d,
+            deviceFilter: () => filter,
+            deviceChanges: space,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Handed over'), findsOneWidget);
+    expect(find.text('Done here'), findsNothing);
+    expect(find.textContaining('MacBook ·'), findsOneWidget);
+
+    // Renamed, then removed (the filter falls back to all): no rebuild from
+    // above, only the Space's change.
+    names = {'d1': 'Work Mac'};
+    filter = null;
+    space.value++;
+    await tester.pump();
+    expect(find.textContaining('Work Mac ·'), findsOneWidget);
+    expect(find.text('Done here'), findsOneWidget);
+  });
+
   testWidgets('a Space client still has no phone-only segments', (
     tester,
   ) async {

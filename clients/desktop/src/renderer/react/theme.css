@@ -756,7 +756,13 @@ body.nova-window-settings footer {
 /* Composer tray. */
 .workbench .composer{box-sizing:border-box;align-self:center;width:min(calc(100% - 40px),880px);margin:6px auto 16px;padding:5px;border:0;border-radius:var(--nova-radius-sheet);background:var(--nova-inset);box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim);transition:none}
 .workbench .composer:focus-within{border:0;box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim)}
-.workbench .composer-page{padding:10px 14px 6px}
+.workbench .composer-page{position:relative;padding:10px 14px 6px}
+/* "@" device dropdown, above the draft. */
+.workbench .device-mention-menu{position:absolute;left:8px;bottom:calc(100% + 6px);z-index:5;min-width:220px;max-width:min(360px,100%);padding:4px;border-radius:12px;background:var(--nova-surface);box-shadow:var(--nova-level-lifted),0 0 0 .6px var(--nova-rim)}
+.workbench .device-mention-hint{margin:4px 8px 6px;font-size:11px;color:var(--nova-ink-faint)}
+.workbench .device-mention-option{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--nova-ink);font-size:13px;text-align:left;cursor:pointer}
+.workbench .device-mention-option[data-active="true"]{background:var(--nova-accent-wash);color:var(--nova-accent-ink)}
+.workbench .device-mention-kind{margin-left:auto;font-size:11px;color:var(--nova-ink-dim)}
 .workbench .composer textarea{box-sizing:border-box;width:100%;min-height:48px;max-height:40vh;padding:2px 0 4px;border:0;background:transparent;resize:none;font-size:15px;line-height:1.6;color:var(--ink);outline:0}
 .workbench .composer textarea:focus-visible{outline:0}
 .workbench .composer textarea::placeholder{color:var(--ink-faint)}
