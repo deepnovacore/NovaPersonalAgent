@@ -4549,6 +4549,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 bottomNavigationBar: HomeTabBarSlot(
                   tab: _tab,
                   language: language,
+                  avatar: petAvatarStore,
                   onTap: (tab) {
                     FocusManager.instance.primaryFocus?.unfocus();
                     setState(() => _tab = tab);

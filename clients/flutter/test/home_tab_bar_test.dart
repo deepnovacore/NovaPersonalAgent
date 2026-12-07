@@ -87,9 +87,7 @@ void main() {
     });
   }
 
-  testWidgets('Nova is a raised disc that does not grow the bar', (
-    tester,
-  ) async {
+  testWidgets('Nova is its own face, within the glyph slot', (tester) async {
     for (final selected in [HomeTab.chat, HomeTab.me]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -103,27 +101,31 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
       final badge = find.byKey(const ValueKey('home-chat-badge'));
       expect(badge, findsOneWidget);
       final capsule = tester.getRect(
         find.byKey(const ValueKey('home-capsule')),
       );
       expect(capsule.height, 62);
-      // The 46 pt disc (40 pt plus its ring) rises above the other glyphs.
-      final disc = tester.getRect(
-        find.descendant(of: badge, matching: find.byType(Container)).first,
-      );
-      expect(disc.size, const Size(46, 46));
+      // No longer lifted out of the slot: it starts with the other glyphs
+      // and stays inside the capsule, where the selection droplet is.
+      final face = tester.getRect(find.byKey(const ValueKey('home-chat-face')));
+      expect(face.size, const Size(27, 27));
       final me = tester.getRect(find.byType(CustomPaint).last);
-      expect(disc.top, lessThan(me.top));
-      expect(
-        tester
-            .widget<Opacity>(
-              find.descendant(of: badge, matching: find.byType(Opacity)),
-            )
-            .opacity,
-        selected == HomeTab.chat ? 1 : .85,
-      );
+      expect(face.top, greaterThanOrEqualTo(me.top - .5));
+      expect(face.top, greaterThan(capsule.top));
+      final border =
+          (tester
+                      .widget<Container>(
+                        find.byKey(const ValueKey('home-chat-face')),
+                      )
+                      .decoration!
+                  as BoxDecoration)
+              .border!
+              .top;
+      expect(border.color.a, selected == HomeTab.chat ? 1 : 0);
+      expect(tester.takeException(), isNull);
     }
   });
 
