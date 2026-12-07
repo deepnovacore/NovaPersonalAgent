@@ -1987,7 +1987,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// 「新建任务」: straight into an empty task chat; with another device in
   /// the Space, the task bar says where it will run (board task-entry-1207 B).
-  Future<void> _newTask() => _newChat();
+  Future<void> _newTask() async {
+    await _newChat();
+    // Ready to type, as a new message would be.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _taskOpen) localConversation.currentState?.focusInput();
+  }
 
   /// Where each new, still empty task goes once its first message is sent:
   /// `auto`, `''` for this device, or a device id.

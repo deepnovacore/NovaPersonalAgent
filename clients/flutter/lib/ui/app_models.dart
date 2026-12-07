@@ -84,6 +84,18 @@ extension _ModelRoutes on _WorkbenchShellState {
       return ('ChatGPT', model);
     }
     final endpoint = draft['endpoint'] as String? ?? '';
+    // The saved provider names it best (「DeepSeek 账号」 as the key page
+    // says), then the preset of its address, then the address itself.
+    final credential = draft['credentialId'] as String?;
+    try {
+      final saved = await LocalModelSettingsBackend(settings).savedProviders();
+      final match =
+          saved.where((p) => p.id == credential).firstOrNull ??
+          saved.where((p) => p.endpoint == endpoint).firstOrNull;
+      if (match != null) return (match.labelFor(language), model);
+    } catch (_) {
+      // Falls back to the address below.
+    }
     final preset = ModelPreset.forEndpoint(endpoint);
     final provider = preset == null
         ? (Uri.tryParse(endpoint)?.host ?? endpoint)
