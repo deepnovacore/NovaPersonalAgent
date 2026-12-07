@@ -61,6 +61,10 @@ class ConversationHome extends StatefulWidget {
     this.workspace,
     this.onCreateArtifact,
     this.segment,
+    this.deviceOf,
+    this.deviceName,
+    this.deviceFilter,
+    this.deviceChanges,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
@@ -90,6 +94,16 @@ class ConversationHome extends StatefulWidget {
   /// The section, when the shell shows [homeSegments] on its page bar;
   /// otherwise the page shows its own control.
   final HomeSegment? segment;
+
+  /// The other device a conversation's task was handed to (board
+  /// cross-device-1206 ②), null when it ran here; and that device's name.
+  final String? Function(String conversation)? deviceOf;
+  final String Function(String device)? deviceName;
+
+  /// Only the tasks of this device: an id, or `''` for this one; null for
+  /// all.
+  final String? deviceFilter;
+  final Listenable? deviceChanges;
 
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
@@ -163,7 +177,11 @@ class _ConversationHomeState extends State<ConversationHome> {
   Widget build(BuildContext context) => ListenableBuilder(
     // The list is drawn from the store alone. Listening to the host as well
     // rebuilt this page, hidden behind the chat, for every streamed token.
-    listenable: Listenable.merge([?widget.host?.store, ?widget.changes]),
+    listenable: Listenable.merge([
+      ?widget.host?.store,
+      ?widget.changes,
+      ?widget.deviceChanges,
+    ]),
     builder: (context, _) {
       // Opening a composer is not yet a conversation in the history.
       // Keep empty records intact, including any active in-memory draft.
@@ -181,9 +199,13 @@ class _ConversationHomeState extends State<ConversationHome> {
 
       final fallbackTitle = t('新任务', 'New task');
       final fallbackPreview = t('从一句话开始', 'Start with a message');
+      final filter = widget.deviceFilter;
       final visible = rows
           .where(
             (row) =>
+                (filter == null ||
+                    (widget.deviceOf?.call(row['id'] as String) ?? '') ==
+                        filter) &&
                 '${_title(row, fallbackTitle)} ${_preview(row, fallbackPreview)}'
                     .toLowerCase()
                     .contains(query.toLowerCase()),
@@ -386,14 +408,26 @@ class _ConversationHomeState extends State<ConversationHome> {
 
   Widget _taskRow(Map<String, dynamic> row) {
     final messages = row['messages'] as List? ?? [];
+    final device = widget.deviceOf?.call(row['id'] as String);
+    final preview = _preview(row, t('从一句话开始', 'Start with a message'));
     return NovaTile(
       title: _title(row, t('新任务', 'New task')),
       titleLines: 1,
-      subtitle: Text(
-        _preview(row, t('从一句话开始', 'Start with a message')),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: device == null
+          ? Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis)
+          : Row(
+              children: [
+                Icon(LucideIcons.laptop, size: 13, color: Nova.secondary),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '${widget.deviceName?.call(device) ?? device} · $preview',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
       leading: Container(
         width: 38,
         height: 38,

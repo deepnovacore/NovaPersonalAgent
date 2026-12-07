@@ -36,6 +36,13 @@ void main() {
       // Advanced, chosen before sync is on (board official-hub-1205 A①).
       expect(find.textContaining('连不上'), findsNothing);
       expect(find.byKey(const ValueKey('devices.server')), findsOneWidget);
+      // Alone, there is nobody to hand background work to (board
+      // cross-device-1206 ①D).
+      expect(find.byKey(const ValueKey('devices.owner.all')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('devices.owner.extraction')),
+        findsNothing,
+      );
     });
   }
 

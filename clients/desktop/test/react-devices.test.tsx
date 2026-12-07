@@ -33,26 +33,30 @@ test('⓪ not synced: one card, Add device and Join an existing Space',async()=>
 })
 
 test('① synced: members with this computer first, last-online times, background owner, and hover-only removal',async()=>{
- const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extraction:'phone1',all:'phone1'}})});const v=mount(s.api)
+ const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'phone1'}})});const v=mount(s.api)
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  const rows=[...v.container.querySelectorAll('.device-row')].map(r=>r.textContent)
  assert.deepEqual(rows.map(r=>r!.replace('移除','')),['MacBook Pro这台电脑','iPhone 155 分钟前','iPad3 天前'])
  assert.equal(v.container.querySelector('[data-device="mac1"] .device-remove'),null,'this computer cannot remove itself')
  ok(v.container.querySelector('[data-device="phone1"] .device-remove'))
- const owner=v.container.querySelector('#devices-owner') as HTMLSelectElement
+ // Board cross-device-1206 ①: memories and scheduled work are chosen apart.
+ const extraction=v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement
+ assert.equal(extraction.selectedOptions[0].textContent,'自动 · MacBook Pro')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
  assert.equal(owner.selectedOptions[0].textContent,'自动 · MacBook Pro')
  assert.deepEqual([...owner.options].map(o=>o.value),['auto','mac1','phone1','pad1'])
  fireEvent.change(owner,{target:{value:'phone1'}})
- await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',preference:'phone1'}))
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'phone1'}))
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  // A chosen device: "自动" no longer names who works now, that is the chosen one.
- assert.equal((v.container.querySelector('#devices-owner option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement).value,'auto','memories keep their own choice')
 })
 
 test('the background row stays away while this computer is the only member',async()=>{
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))
- assert.equal(v.container.querySelector('#devices-owner'),null)
+ assert.equal(v.container.querySelector('[id^="devices-owner"]'),null)
  assert.equal(v.container.querySelector('#devices-server')?.textContent,'同步服务器加密服务器')
 })
 
@@ -313,8 +317,8 @@ test('a synced status carrying the last round\'s sync failure is not an error: t
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
  ok(v.getByText('连不上同步服务器（已 3 小时）。这台电脑照常可用，联网后自动补上。'))
- fireEvent.change(v.container.querySelector('#devices-owner')!,{target:{value:'phone1'}})
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ fireEvent.change(v.container.querySelector('#devices-owner-all')!,{target:{value:'phone1'}})
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  assert.equal(v.container.querySelector('.devices-error'),null)
 })
 
@@ -380,7 +384,7 @@ test('a damaged local ledger is named, not offered as a fresh computer to add de
 test('a synced computer whose ledger did not open warns, and keeps the page for leaving or removing',async()=>{
  const v=mount(space({status:synced({available:false,unavailable:'ledger_damaged'})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步。')))
- ok(v.container.querySelector('#devices-owner'))
+ ok(v.container.querySelector('#devices-owner-all'))
 })
 
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
@@ -388,6 +392,6 @@ test('a synced computer that learns no memories says memories sync but are not l
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
  cleanup()
  const learning=mount(space({status:synced()}).api)
- await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
+ await waitFor(()=>ok(learning.container.querySelector('#devices-owner-all')))
  assert.equal(learning.queryByText(/没有启用本地记忆学习/),null)
 })

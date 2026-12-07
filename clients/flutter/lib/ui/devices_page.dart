@@ -6,9 +6,12 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/life_host.dart';
 import '../sync/background_owner.dart';
+import '../sync/device_targets.dart';
+import '../sync/owner_prefs.dart';
 import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
+import 'device_picker_sheet.dart';
 import 'join_space_page.dart';
 import 'local_tasks.dart';
 import 'motion.dart';
@@ -284,6 +287,92 @@ class _DevicesPageState extends State<DevicesPage> {
     );
   }
 
+  /// Board cross-device-1206 ①: who does [work]. A tap picks Automatic or a
+  /// device; one that cannot (no memory models) is greyed with why.
+  Widget _ownerTile(
+    SpaceSync link,
+    List<SpaceDevice> devices,
+    BackgroundWork work, {
+    required IconData icon,
+    required String title,
+  }) {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    final chosen = prefs.of(work);
+    final owner = link.ownerOf(work);
+    String name(String d) => deviceLabel(link, d, widget.language);
+    final known = devices.any((d) => d.device == chosen);
+    return NovaTile(
+      key: ValueKey('devices.owner.${work.name}'),
+      leading: NovaIconTile(icon, color: NovaHue.conversation),
+      title: title,
+      titleDetail: chosen == 'auto' || !known
+          ? t('自动', 'Automatic')
+          : name(chosen),
+      subtitle: switch (owner) {
+        final o? => Text(
+          work == BackgroundWork.all
+              ? t(
+                  '现在由 ${name(o)} 负责，日记和新闻也跟着它',
+                  'Now on ${name(o)}, with the diary and news',
+                )
+              : t('现在由 ${name(o)} 负责', 'Now on ${name(o)}'),
+        ),
+        null => null,
+      },
+      trailing: const CupertinoListTileChevron(),
+      onTap: () => unawaited(_pickOwner(link, devices, work, title)),
+    );
+  }
+
+  Future<void> _pickOwner(
+    SpaceSync link,
+    List<SpaceDevice> devices,
+    BackgroundWork work,
+    String title,
+  ) async {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    final owner = link.ownerOf(work);
+    final picked = await pickDeviceSheet(
+      context,
+      title: work == BackgroundWork.extraction
+          ? t('记忆整理交给', 'Memories handled by')
+          : t('定时任务交给', 'Scheduled tasks handled by'),
+      keyPrefix: 'devices.owner.${work.name}',
+      current: prefs.of(work),
+      footer: work == BackgroundWork.extraction
+          ? t(
+              '整理记忆比较耗电，交给常开的电脑更合适。',
+              'Sorting memories uses power: an always-on computer suits it best.',
+            )
+          : t(
+              '单条定时任务里选「自动」的，都按这里来。',
+              'Scheduled tasks set to Automatic follow this.',
+            ),
+      options: [
+        automaticOption(
+          widget.language,
+          owner == null ? null : deviceLabel(link, owner, widget.language),
+        ),
+        for (final d in devices)
+          deviceOption(
+            d,
+            widget.language,
+            title: deviceLabel(link, d.device, widget.language),
+            disabled:
+                work == BackgroundWork.extraction &&
+                    link.extractionOff.contains(d.device)
+                ? t('没装本地记忆模型，做不了', 'No memory models here')
+                : null,
+          ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    await prefs.set(work, picked);
+    link.ownerPreferences = prefs.all;
+    link.roundNow();
+    _changed();
+  }
+
   Widget _build(BuildContext context) {
     // Removed and still leaving: already shown as the local Space it becomes.
     final link = host.sync?.removed == true ? null : host.sync;
@@ -296,6 +385,7 @@ class _DevicesPageState extends State<DevicesPage> {
             for (final d in link.chain.members.keys)
               if (d != link.device) d,
           ];
+    final devices = devicesOf(link);
     return NovaPage(
       title: t('设备', 'Devices'),
       body: SafeArea(
@@ -330,19 +420,29 @@ class _DevicesPageState extends State<DevicesPage> {
                       ),
                       confirmDismiss: (_) => _remove(link, d),
                       child: NovaTile(
-                        leading: const NovaIconTile(
-                          LucideIcons.monitorSmartphone,
-                        ),
+                        leading: NovaIconTile(switch (devices
+                            .where((x) => x.device == d)
+                            .firstOrNull) {
+                          final x? => deviceIcon(x.kind),
+                          null => LucideIcons.monitorSmartphone,
+                        }, color: NovaHue.devices),
                         title: deviceLabel(link, d, widget.language),
-                        subtitle: switch (joinedAt(link.chain, d)) {
-                          final at? => Text(
+                        subtitle: switch ((
+                          devices.where((x) => x.device == d).firstOrNull,
+                          joinedAt(link.chain, d),
+                        )) {
+                          (final x?, _) when x.seen != null => PresenceText(
+                            x,
+                            language: widget.language,
+                          ),
+                          (_, final at?) => Text(
                             t('加入于 ', 'Joined ') +
                                 relativeTime(
                                   at.toIso8601String(),
                                   widget.language,
                                 ),
                           ),
-                          null => null,
+                          _ => null,
                         },
                       ),
                     ),
@@ -370,22 +470,28 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                 ],
               ),
-            if (link != null && link.chain.members.length > 1)
+            if (link != null && hasOtherDevices(devices))
               NovaSection(
-                header: t('后台整理与定时', 'BACKGROUND WORK'),
+                header: t('后台工作交给', 'BACKGROUND WORK'),
+                footer: t(
+                  '选的设备离线后，其他在线设备会接手：记忆整理 30 分钟后，其余 2 天后。',
+                  'If the chosen device goes offline, another takes over: '
+                      'memories after 30 minutes, the rest after 2 days.',
+                ),
                 children: [
-                  NovaTile(
-                    leading: const NovaIconTile(LucideIcons.clock),
-                    title: t('交给', 'Handled by'),
-                    titleDetail: t('自动', 'Automatic'),
-                    subtitle: switch (link.ownerOf(BackgroundWork.all)) {
-                      final owner? => Text(
-                        t('现在由', 'Now on ') +
-                            deviceLabel(link, owner, widget.language) +
-                            t('负责', ''),
-                      ),
-                      null => null,
-                    },
+                  _ownerTile(
+                    link,
+                    devices,
+                    BackgroundWork.extraction,
+                    icon: LucideIcons.brain,
+                    title: t('记忆整理', 'Memories'),
+                  ),
+                  _ownerTile(
+                    link,
+                    devices,
+                    BackgroundWork.all,
+                    icon: LucideIcons.clock,
+                    title: t('定时任务', 'Scheduled tasks'),
                   ),
                 ],
               ),
@@ -394,7 +500,7 @@ class _DevicesPageState extends State<DevicesPage> {
               children: [
                 NovaTile(
                   leading: const NovaIconTile(LucideIcons.circlePlay),
-                  title: t('任务与执行记录', 'Tasks and activity'),
+                  title: t('执行记录', 'Activity'),
                   trailing: const CupertinoListTileChevron(),
                   onTap: () => Navigator.push<void>(
                     context,

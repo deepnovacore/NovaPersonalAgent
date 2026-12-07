@@ -96,7 +96,10 @@ import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
+import 'device_picker_sheet.dart' show devicePresence;
 import 'local_tasks.dart';
+import 'new_task_sheet.dart';
+import 'task_device_filter.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
@@ -182,6 +185,9 @@ import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
 import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
+import '../sync/device_mention.dart' show mentionReply;
+import '../sync/device_targets.dart';
+import '../sync/owner_prefs.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -1841,29 +1847,129 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
   bool? _agentBusy;
 
-  /// Other member devices that can take a task (phones publish tools with
-  /// their kind, 15 §P3).
-  List<DelegateTarget> _delegateTargets() {
+  /// The Space's devices, this one first (board cross-device-1206); empty
+  /// without a synced Space. Phones publish their kind with their tools
+  /// (15 §P3).
+  List<SpaceDevice> _spaceDevices() {
     final logs = _spaceLogs, settings = logs?.settings;
     if (logs == null || settings == null) return const [];
-    final members = logs.sync.chain.members.keys.toSet();
+    return devicesOf(
+      logs.sync,
+      kinds: {
+        for (final e in settings.deviceTools.entries) e.key: e.value.kind,
+      },
+      models: {
+        for (final e in settings.deviceNames.entries) e.key: e.value.model,
+      },
+    );
+  }
+
+  /// Other member devices that can take a task.
+  List<DelegateTarget> _delegateTargets() => delegateTargets(_spaceDevices());
+
+  /// "@" in the chat (board cross-device-1206 ③): the other devices, and on
+  /// a phone 「本机」 too, meaning "operate this phone"; nothing while this
+  /// device is alone. 「@本机 …」 names no other device, so it goes to Nova
+  /// here like any message.
+  List<DelegateTarget> _mentionTargets() {
+    final others = _delegateTool.mentionTargets();
+    if (others.isEmpty) return const [];
+    final self = _spaceLogs?.sync.device;
     return [
-      for (final MapEntry(key: device, value: info)
-          in settings.deviceNames.entries)
-        if (device != logs.sync.device && members.contains(device))
-          (
-            device: device,
-            name: info.name.isEmpty ? device : info.name,
-            kind:
-                settings.deviceTools[device]?.kind ??
-                (RegExp(
-                      'iphone|ipad|android|phone',
-                      caseSensitive: false,
-                    ).hasMatch(info.model)
-                    ? 'phone'
-                    : 'desktop'),
-          ),
+      if (self != null && thisDeviceKind == 'phone')
+        (device: self, name: _t('本机', 'This phone'), kind: 'phone'),
+      ...others,
     ];
+  }
+
+  String _mentionDetail(DelegateTarget target) {
+    final d = _spaceDevices()
+        .where((d) => d.device == target.device)
+        .firstOrNull;
+    if (d == null) return '';
+    if (d.here) return _t('操控这台手机上的 App', 'Use the apps on this phone');
+    final presence = devicePresence(d, language);
+    return deviceOnline(d)
+        ? presence
+        : '$presence · ${_t('上线后开始', 'starts once online')}';
+  }
+
+  /// The Tasks tab's device filter: null for all, `''` for this device.
+  String? _taskDevice;
+
+  /// The other device the task of [conversation] went to, if any: the latest
+  /// one this device handed over from it.
+  String? _conversationDevice(String conversation) {
+    String? device;
+    for (final card in _tasks.cards()) {
+      if (card.mine && card.conversation == conversation) {
+        device = card.executor;
+      }
+    }
+    return device;
+  }
+
+  /// 「新建任务」: with another device in the Space, asks what and where
+  /// (board cross-device-1206 ②); alone, a new conversation here as before.
+  Future<void> _newTask() async {
+    final devices = _spaceDevices();
+    if (!hasOtherDevices(devices) || _tasks.model == null) {
+      return _newChat();
+    }
+    final request = await showNewTaskSheet(
+      context,
+      devices: devices,
+      language: language,
+    );
+    if (request == null || !mounted) return;
+    final here = devices.firstWhere((d) => d.here);
+    final target = request.target == 'auto'
+        ? autoTarget(devices)
+        : devices.where((d) => d.device == request.target).firstOrNull;
+    if (target == null || target.here || request.target == here.device) {
+      final acceptance = request.acceptance.isEmpty
+          ? ''
+          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join('；')}';
+      return _newChat(send: '${request.goal}$acceptance');
+    }
+    await _handToDevice(request.goal, request.acceptance, target);
+  }
+
+  /// A new task conversation whose work runs on [target]: the request and the
+  /// hand-over reply are written at once, its card shows the progress and
+  /// the result comes back to it.
+  Future<void> _handToDevice(
+    String goal,
+    List<String> acceptance,
+    SpaceDevice target,
+  ) async {
+    final store = agentCore?.store;
+    if (store == null) return;
+    final id = await store.create();
+    final title = goal.length > 40 ? goal.substring(0, 40) : goal;
+    await store.setAutoTitle(id, title);
+    await store.append(id, {'role': 'user', 'content': goal});
+    String? error;
+    try {
+      _tasks.create(
+        goal: goal,
+        acceptance: acceptance,
+        title: title,
+        conversation: id,
+        executor: target.device,
+      );
+    } on StateError catch (e) {
+      error = e.message;
+    }
+    await store.append(id, {
+      'role': 'assistant',
+      'content': mentionReply(goal, target.name, error),
+    });
+    if (!mounted) return;
+    setState(() {
+      taskChatId = id;
+      _taskOpen = true;
+    });
   }
 
   void _attachSpaceLogs() {
@@ -1892,11 +1998,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
+        OwnerPrefsStore.of(sync.directory),
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
+        OwnerPrefsStore.of(sync.directory),
       ]),
       self: SpaceLogs.thisDevice(),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
@@ -3670,6 +3778,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bool floating = false,
     bool settings = false,
     bool call = false,
+    Widget? leading,
     Widget? trailing,
     Widget? bottom,
   }) => NovaHomeHeader(
@@ -3686,7 +3795,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             language: language,
             onPressed: () => unawaited(_settings()),
           )
-        : null,
+        : leading,
     onCall: call ? _openVoice : null,
     trailing: trailing,
     bottom: bottom,
@@ -3702,6 +3811,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return switch (_tab) {
       HomeTab.me => _homeBar(settings: true),
       HomeTab.tasks when host != null => _homeBar(
+        leading: switch (_spaceDevices()) {
+          final devices
+              when hasOtherDevices(devices) &&
+                  _taskSegment == HomeSegment.all =>
+            TaskDeviceFilter(
+              devices: devices,
+              value: _taskDevice,
+              language: language,
+              onChanged: (v) => setState(() => _taskDevice = v),
+            ),
+          _ => null,
+        },
         trailing: WorksKey(
           language: language,
           onPressed: host.tools?.registry.workspace == null
@@ -4108,10 +4229,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           _scheduleSpaceChanges,
                                       permissions: _permissions,
                                       workspace: host.tools?.registry.workspace,
-                                      onNew: _newChat,
+                                      onNew: () => unawaited(_newTask()),
                                       onCreateArtifact: (draft) =>
                                           unawaited(_newChat(draft: draft)),
                                       segment: _taskSegment,
+                                      deviceOf: _conversationDevice,
+                                      deviceName: (d) =>
+                                          _spaceLogs?.sync.deviceNames[d] ?? d,
+                                      deviceFilter:
+                                          hasOtherDevices(_spaceDevices())
+                                          ? _taskDevice
+                                          : null,
+                                      deviceChanges: _tasks,
                                       onOpen: (id) => setState(() {
                                         taskChatId = id;
                                         _taskOpen = true;
@@ -4142,8 +4271,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   if (hasChat)
                                     LocalChatPanel(
                                       key: localConversation,
-                                      mentionTargets:
-                                          _delegateTool.mentionTargets,
+                                      mentionTargets: _mentionTargets,
+                                      mentionDetail: _mentionDetail,
                                       onMention: (id, text) {
                                         final store = agentCore?.store;
                                         return store == null

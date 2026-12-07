@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
 import '../agent_core/chatgpt_accounts.dart';
+import 'background_owner.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
 import 'op_log.dart';
@@ -118,7 +119,10 @@ class SpaceLogs {
     void adopt() {
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
-      sync.ownerPreference = model.backgroundOwner;
+      sync.ownerPreferences = {
+        BackgroundWork.all: model.backgroundOwner,
+        BackgroundWork.extraction: model.extractionOwner,
+      };
       sync.extractionOff = model.extractionOff;
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,

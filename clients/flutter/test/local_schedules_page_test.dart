@@ -132,7 +132,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Tasks and activity'), findsOneWidget);
+    expect(find.text('Activity'), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
   });
 

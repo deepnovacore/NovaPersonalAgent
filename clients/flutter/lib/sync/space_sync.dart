@@ -567,9 +567,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   // ---- background work (S7) ----
 
-  /// 'auto' or a member's device id; the Space's setting, set from the
-  /// settings log (S6).
-  String ownerPreference = 'auto';
+  /// 'auto' or a member's device id, per kind of work: the Space's
+  /// `background.owner` (everything but extraction) and
+  /// `background.owner.extraction` settings, set from the settings log (S6).
+  Map<BackgroundWork, String> ownerPreferences = const {};
 
   /// Members whose `device.<id>` says they learn no memories: never the
   /// extraction owner.
@@ -717,7 +718,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _owners[work] = backgroundOwner(
         members: chain.members.keys,
         seen: seen,
-        preference: ownerPreference,
+        preference: ownerPreferences[work] ?? 'auto',
         now: now,
         work: work,
         extractionOff: extractionOff,

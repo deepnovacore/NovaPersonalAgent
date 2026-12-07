@@ -210,10 +210,14 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
   await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
   // A new background owner preference is elected at once, not on the minute timer.
-  const before = (await a.store.space({action: 'status'})).owner as {all: string}
+  const before = (await a.store.space({action: 'status'})).owner as {all: string, extraction: string}
   const other = (status.members as string[]).find(d => d !== before.all)!
+  // Choosing who runs schedules and the diary leaves memory extraction on its own (automatic) choice.
   const chosen = await a.store.space({action: 'owner', preference: other})
-  assert.deepEqual(chosen.owner, {preference: other, extraction: other, all: other})
+  assert.deepEqual(chosen.owner, {preference: other, extractionPreference: 'auto', extraction: before.extraction, all: other})
+  // Memory extraction is chosen on its own and leaves everything else where it was.
+  const extraction = await a.store.space({action: 'owner', work: 'extraction', preference: before.all})
+  assert.deepEqual(extraction.owner, {preference: other, extractionPreference: before.all, extraction: before.all, all: other})
 })
 
 test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {

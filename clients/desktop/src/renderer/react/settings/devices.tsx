@@ -7,7 +7,7 @@ import {message,shown,t} from '../../locale.mjs'
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
 
 type Space={action(input:Record<string,unknown>):Promise<any>}
-type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
+type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
@@ -103,7 +103,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     :<><LeaveSpace onLeave={async()=>{if(await act({action:'leave'}))setPage('main')}} busy={busy}/><p className="hint">{t('要删除服务器上的数据，先移除其他设备。')}</p></>}
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
   </section>
-  const ownerNow=status.owner?.all,preference=status.owner?.preference??'auto'
+  const owners=[{work:'extraction' as const,label:t('记忆整理'),hint:t('整理对话里的记忆'),now:status.owner?.extraction,preference:status.owner?.extractionPreference??'auto'},{work:'all' as const,label:t('定时任务'),hint:t('定时任务、日记和新闻'),now:status.owner?.all,preference:status.owner?.preference??'auto'}]
   const lastSynced=status.lastSynced?Date.parse(status.lastSynced):NaN,offlineHours=status.health==='offline'&&Number.isFinite(lastSynced)?Math.floor((Date.now()-lastSynced)/3_600_000):0
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
@@ -119,13 +119,13 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     </li>)}
    </ul>
    <div className="devices-card devices-rows">
-    {others.length>0&&<label className="devices-row" htmlFor="devices-owner">
-     <span className="device-copy"><span>{t('后台整理')}</span><small>{t('整理记忆、写日记、跑定时任务的设备')}</small></span>
-     <select id="devices-owner" value={preference} disabled={busy} onChange={event=>void act({action:'owner',preference:event.target.value})}>
-      <option value="auto">{preference==='auto'&&ownerNow?t('自动 · {0}',nameOf(status,ownerNow)):t('自动')}</option>
+    {others.length>0&&owners.map(({work,label,hint,now,preference})=><label key={work} className="devices-row" htmlFor={`devices-owner-${work}`}>
+     <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
+     <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
+      <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>
       {[self,...others].map(device=><option key={device} value={device}>{nameOf(status,device)}</option>)}
      </select>
-    </label>}
+    </label>)}
     <ServerRow hub={status.hub??''} onOpen={()=>{setError(null);setPage('server')}}/>
    </div>
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}

@@ -3,7 +3,7 @@ import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto'
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
-import {cachedShared} from '../ledger-v2/background-owner.js'
+import {cachedShared, readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
 import {logHintChannel} from '../ledger-v2/live-channel.js'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
@@ -13,7 +13,7 @@ import {sealNotice, type Notice} from '../ledger-v2/push-notice.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
-import {BACKGROUND_OWNER_KEY, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
 
 // 14 §4.2 on the desktop: the `conversations` and `settings` logs run beside the personal host, on the main
 // thread. The memory worker owns the Space binding (13 §6) and is its only writer; this side only reads it each
@@ -22,7 +22,7 @@ import {BACKGROUND_OWNER_KEY, SettingsSyncModel, type DeviceInfo, type SettingsB
 /** The local Space id the desktop's binding is stored under (memory-substrate/desktop-space.ts). */
 const DESKTOP_SPACE = 'desktop'
 /** S7: written by the `owner` action, read by the memory worker every round. */
-export const OWNER_PREFERENCE_FILE = 'owner-preference.json'
+export {OWNER_PREFERENCE_FILE} from '../ledger-v2/background-owner.js'
 
 export interface SpaceLogsLink {
   hubSpace: string
@@ -67,23 +67,22 @@ export function useThisDeviceSettings(directory: string): void {
 /** What this desktop says about itself on the devices page. */
 export const thisDesktop = (): DeviceInfo => ({name: hostname(), model: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows PC' : 'Linux PC'})
 
-/** The S7 owner choice kept in the Space directory: the `background.owner` setting's place on the desktop. */
+/** The S7 owner choices kept in the Space directory: the `background.owner*` settings' place on the desktop. */
 function ownerBinding(directory: string, inner: SettingsBinding): SettingsBinding {
-  const path = join(directory, OWNER_PREFERENCE_FILE)
+  const choice = (v: unknown): string => typeof v === 'string' ? v : 'auto'
   return {
     read: () => {
-      const values = inner.read()
-      try {
-        const v = JSON.parse(readFileSync(path, 'utf8')) as {preference?: unknown}
-        values[BACKGROUND_OWNER_KEY] = typeof v.preference === 'string' ? v.preference : 'auto'
-      } catch {
-        values[BACKGROUND_OWNER_KEY] = 'auto'
-      }
+      const values = inner.read(), owners = readOwnerPreferences(directory)
+      values[BACKGROUND_OWNER_KEY] = owners.all
+      values[EXTRACTION_OWNER_KEY] = owners.extraction
       return values
     },
     write: async values => {
-      const {[BACKGROUND_OWNER_KEY]: owner, ...rest} = values
-      if (BACKGROUND_OWNER_KEY in values) writeFileAtomic(join(directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: typeof owner === 'string' ? owner : 'auto'}))
+      const {[BACKGROUND_OWNER_KEY]: all, [EXTRACTION_OWNER_KEY]: extraction, ...rest} = values
+      if (BACKGROUND_OWNER_KEY in values || EXTRACTION_OWNER_KEY in values) {
+        const owners = readOwnerPreferences(directory)
+        writeOwnerPreferences(directory, {all: BACKGROUND_OWNER_KEY in values ? choice(all) : owners.all, extraction: EXTRACTION_OWNER_KEY in values ? choice(extraction) : owners.extraction})
+      }
       if (Object.keys(rest).length > 0) await inner.write(rest)
     },
   }

@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {writeFileAtomic} from './space-ledger.js'
 
 // S7 (D13, D26): which device of a synced Space does background work, mirroring
 // clients/flutter/lib/sync/background_owner.dart. Memory extraction moves after the owner has been away about half an
@@ -94,3 +95,22 @@ export function cachedPresence(directory: string, now = Date.now()): {owner: str
     return null
   }
 }
+
+/** Where a desktop keeps the Space's owner choices (the `background.owner*` settings). */
+export const OWNER_PREFERENCE_FILE = 'owner-preference.json'
+
+/** The S7 owner choices as kept in the Space directory: `preference` for everything but memory extraction,
+ * `extraction` for that alone; `auto` when unset. */
+export interface OwnerPreferences {all: string, extraction: string}
+export function readOwnerPreferences(directory: string): OwnerPreferences {
+  try {
+    const v = JSON.parse(readFileSync(join(directory, OWNER_PREFERENCE_FILE), 'utf8')) as {preference?: unknown, extraction?: unknown}
+    return {all: typeof v.preference === 'string' ? v.preference : 'auto', extraction: typeof v.extraction === 'string' ? v.extraction : 'auto'}
+  } catch {
+    return {all: 'auto', extraction: 'auto'}
+  }
+}
+export function writeOwnerPreferences(directory: string, owners: OwnerPreferences): void {
+  writeFileAtomic(join(directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: owners.all, extraction: owners.extraction}))
+}
+

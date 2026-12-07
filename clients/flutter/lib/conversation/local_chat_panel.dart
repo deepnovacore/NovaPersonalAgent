@@ -187,6 +187,7 @@ class LocalChatPanel extends StatefulWidget {
     this.headerCollapsed,
     this.onTaskText,
     this.mentionTargets,
+    this.mentionDetail,
     this.onMention,
     this.onOpenTask,
     this.externalTaskBusy = false,
@@ -281,6 +282,10 @@ class LocalChatPanel extends StatefulWidget {
 
   /// Space devices "@" can name (15 §P4); empty hides the dropdown.
   final List<DelegateTarget> Function()? mentionTargets;
+
+  /// What each "@" row says about its device (在线 / 2 小时前在线 · 上线后
+  /// 开始); null says phone or computer.
+  final String Function(DelegateTarget device)? mentionDetail;
 
   /// Hands "@设备名 …" to that device; false when the text names none, and
   /// the message then goes to the model as usual.
@@ -1550,10 +1555,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                     size: 18,
                   ),
                   title: Text(device.name),
-                  trailing: Text(
-                    device.kind == 'phone'
-                        ? t('手机', 'Phone')
-                        : t('电脑', 'Computer'),
+                  subtitle: Text(
+                    widget.mentionDetail?.call(device) ??
+                        (device.kind == 'phone'
+                            ? t('手机', 'Phone')
+                            : t('电脑', 'Computer')),
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,

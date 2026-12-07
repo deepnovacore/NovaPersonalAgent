@@ -24,7 +24,7 @@ class LifeControls extends StatelessWidget {
       children: [
         NovaTile(
           leading: const NovaIconTile(LucideIcons.circlePlay),
-          title: t('任务与执行记录', 'Tasks and activity'),
+          title: t('执行记录', 'Activity'),
           trailing: const CupertinoListTileChevron(),
           onTap: host.repo == null
               ? null

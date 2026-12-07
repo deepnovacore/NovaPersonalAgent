@@ -36,7 +36,7 @@ test('two desktop hosts share conversations, settings, names and the owner choic
       state.items.find(i => i.id === 'chat:main')!.messages.push({id: 'a:1', conversation_id: 'chat:main', role: 'user', text: 'my cat is Mochi', created_at: new Date().toISOString()})
     })
     await a.host.syncSettings().write({user_name: '小雨'})
-    await writeFile(join(a.directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: 'b'}))
+    await writeFile(join(a.directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: 'b', extraction: 'a'}))
     await a.logs.round()
     assert.equal(a.logs.lastError, null)
     await b.logs.round()
@@ -45,8 +45,9 @@ test('two desktop hosts share conversations, settings, names and the owner choic
     assert.deepEqual(seen.map(m => m.text), ['my cat is Mochi'])
     assert.equal(b.host.syncSettings().read().user_name, '小雨')
     // The owner choice lands where the memory worker reads it.
-    assert.deepEqual(JSON.parse(await readFile(join(b.directory, OWNER_PREFERENCE_FILE), 'utf8')), {preference: 'b'})
+    assert.deepEqual(JSON.parse(await readFile(join(b.directory, OWNER_PREFERENCE_FILE), 'utf8')), {preference: 'b', extraction: 'a'})
     assert.equal(b.logs.settings?.backgroundOwner, 'b')
+    assert.equal(b.logs.settings?.extractionOwner, 'a')
     assert.equal(b.logs.settings?.deviceNames.a?.name, 'a mac')
 
     await b.host.syncConversations().edit(state => {
