@@ -373,7 +373,7 @@ class LocalModelClient extends ModelClient {
     List<Map<String, dynamic>> messages, {
     List<Map<String, dynamic>> tools = const [],
   }) => configuration.isLocal
-      ? _local(configuration, messages)
+      ? countedModelStream(configuration, _local(configuration, messages))
       : cloud.stream(configuration, messages, tools: tools);
 
   Stream<Map<String, dynamic>> _local(

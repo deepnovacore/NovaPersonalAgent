@@ -176,6 +176,49 @@ class ModelConfiguration {
           ['qwen-flash', 'qwen3-vl-plus'].contains(model);
 }
 
+/// [source], with the time to its first output and any failure counted for
+/// usage statistics (provider preset, failure class; nothing else). Every
+/// model path goes through it: cloud, the iOS native transfer, on-device.
+Stream<Map<String, dynamic>> countedModelStream(
+  ModelConfiguration configuration,
+  Stream<Map<String, dynamic>> source,
+) {
+  final provider = telemetryProviderOf(configuration);
+  final started = Stopwatch()..start();
+  var first = true;
+  // A transformer, not a generator: [source] is listened to at once, as
+  // callers counting activity from the listen expect.
+  return source.transform(
+    StreamTransformer.fromHandlers(
+      handleData: (delta, sink) {
+        if (first) {
+          first = false;
+          Telemetry.instance.count('latency', {
+            'provider': provider,
+            'bucket': telemetryLatencyBucket(started.elapsed),
+          });
+        }
+        sink.add(delta);
+      },
+      handleError: (error, stack, sink) {
+        if (error is AgentFailure && error.code != 'cancelled') {
+          final (kind, httpClass) = telemetryModelFailure(
+            error.code,
+            error is ModelRequestFailure ? error.status : null,
+          );
+          Telemetry.instance.count('model_error', {
+            'provider': provider,
+            'http_class': httpClass,
+            'kind': kind,
+            'phase': first ? 'connect' : 'stream',
+          });
+        }
+        sink.addError(error, stack);
+      },
+    ),
+  );
+}
+
 /// The provider as usage statistics name it: a preset id from this
 /// repository, or `experience`, `chatgpt`, `local` or `custom`; never the
 /// endpoint or the model name.
@@ -224,46 +267,15 @@ class ModelClient {
   }
 
   /// [_stream], with the time to the first output and any failure counted
-  /// for usage statistics (provider preset, failure class; nothing else).
+  /// for usage statistics (see [countedModelStream]).
   Stream<Map<String, dynamic>> stream(
     ModelConfiguration configuration,
     List<Map<String, dynamic>> messages, {
     List<Map<String, dynamic>> tools = const [],
-  }) async* {
-    final provider = telemetryProviderOf(configuration);
-    final started = Stopwatch()..start();
-    var first = true;
-    try {
-      await for (final delta in _stream(
-        configuration,
-        messages,
-        tools: tools,
-      )) {
-        if (first) {
-          first = false;
-          Telemetry.instance.count('latency', {
-            'provider': provider,
-            'bucket': telemetryLatencyBucket(started.elapsed),
-          });
-        }
-        yield delta;
-      }
-    } on AgentFailure catch (failure) {
-      if (failure.code != 'cancelled') {
-        final (kind, httpClass) = telemetryModelFailure(
-          failure.code,
-          failure is ModelRequestFailure ? failure.status : null,
-        );
-        Telemetry.instance.count('model_error', {
-          'provider': provider,
-          'http_class': httpClass,
-          'kind': kind,
-          'phase': first ? 'connect' : 'stream',
-        });
-      }
-      rethrow;
-    }
-  }
+  }) => countedModelStream(
+    configuration,
+    _stream(configuration, messages, tools: tools),
+  );
 
   Stream<Map<String, dynamic>> _stream(
     ModelConfiguration configuration,

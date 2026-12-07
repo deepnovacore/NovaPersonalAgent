@@ -15,6 +15,7 @@ void main() {
   late List<(Uri, Map<String, dynamic>)> posts;
   late DateTime now;
   var accept = true;
+  Future<void> Function()? onPost;
 
   Future<Telemetry> open({
     String url = 'https://example.org/t',
@@ -26,6 +27,7 @@ void main() {
       now: () => now,
       post: (uri, body) async {
         posts.add((uri, jsonDecode(body) as Map<String, dynamic>));
+        await onPost?.call();
         return accept;
       },
     );
@@ -42,6 +44,7 @@ void main() {
     posts = [];
     now = DateTime(2026, 12, 7, 10);
     accept = true;
+    onPost = null;
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
@@ -228,5 +231,24 @@ void main() {
       ),
       'deepseek',
     );
+  });
+
+  test('switching usage off mid-send stops sending, without failing', () async {
+    final t = await open(prefs: {'telemetry.daily_active': false});
+    await t.setUsage(true);
+    t.count('usage', {'group': 'tab', 'key': 'chat'});
+    now = now.add(const Duration(days: 1));
+    t.count('usage', {'group': 'tab', 'key': 'chat'});
+    now = now.add(const Duration(days: 1));
+    onPost = () => t.setUsage(false);
+    await t.foreground();
+    expect(posts, hasLength(1), reason: 'the second day is dropped');
+  });
+
+  test('the daily active signal is what was sent last', () async {
+    final t = await open();
+    await t.foreground();
+    final (_, body) = posts.single;
+    expect(jsonDecode(t.lastSent!), body);
   });
 }

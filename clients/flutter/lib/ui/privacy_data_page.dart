@@ -33,11 +33,15 @@ Future<void> openPrivacyData(
 Future<void> _openContent(
   BuildContext context,
   Telemetry telemetry,
-  String language,
-) => Navigator.of(context).push<void>(
+  String language, {
+  bool asking = false,
+}) => Navigator.of(context).push<void>(
   CupertinoPageRoute(
-    builder: (_) =>
-        TelemetryContentPage(telemetry: telemetry, language: language),
+    builder: (_) => TelemetryContentPage(
+      telemetry: telemetry,
+      language: language,
+      asking: asking,
+    ),
   ),
 );
 
@@ -150,9 +154,13 @@ class TelemetryContentPage extends StatefulWidget {
     super.key,
     required this.telemetry,
     required this.language,
+    this.asking = false,
   });
   final Telemetry telemetry;
   final String language;
+
+  /// Opened from the first ask: shows what turning statistics on sends.
+  final bool asking;
   @override
   State<TelemetryContentPage> createState() => _TelemetryContentPageState();
 }
@@ -167,7 +175,7 @@ class _TelemetryContentPageState extends State<TelemetryContentPage> {
     builder: (context, _) {
       final body = _sent
           ? widget.telemetry.lastSent
-          : widget.telemetry.preview();
+          : widget.telemetry.preview(asking: widget.asking);
       return NovaPage(
         title: _t('发送内容', 'What is sent'),
         actions: [
@@ -344,7 +352,8 @@ class _TelemetryAsk extends StatelessWidget {
             child: TextButton(
               key: const ValueKey('telemetry.ask.content'),
               style: TextButton.styleFrom(padding: EdgeInsets.zero),
-              onPressed: () => _openContent(context, telemetry, language),
+              onPressed: () =>
+                  _openContent(context, telemetry, language, asking: true),
               child: Text(_t('看看具体发什么 ›', 'See exactly what is sent ›')),
             ),
           ),

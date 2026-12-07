@@ -17,6 +17,10 @@ import '../agent_core/model_client.dart' show AgentFailure;
 import '../conversation/local_conversation_store.dart';
 import '../protocol/request_id.dart';
 import '../protocol/wire.dart';
+import 'cascaded/cascaded_voice_provider.dart' show CascadedVoiceProvider;
+import 'providers/gemini_live_voice_provider.dart' show GeminiLiveVoiceProvider;
+import 'providers/qwen_realtime_voice_provider.dart'
+    show QwenRealtimeVoiceProvider;
 import 'providers/realtime_socket.dart';
 import 'voice_provider.dart';
 import 'voice_media.dart';
@@ -462,10 +466,11 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     final transport = provider is VoiceProviderDecorator
         ? (provider as VoiceProviderDecorator).inner
         : provider;
-    _telemetryProvider = switch (transport.runtimeType.toString()) {
-      'QwenRealtimeVoiceProvider' => 'qwen_realtime',
-      'GeminiLiveVoiceProvider' => 'gemini_live',
-      'CascadedVoiceProvider' => 'cascaded',
+    // By type, not by name: release builds obfuscate class names.
+    _telemetryProvider = switch (transport) {
+      QwenRealtimeVoiceProvider() => 'qwen_realtime',
+      GeminiLiveVoiceProvider() => 'gemini_live',
+      CascadedVoiceProvider() => 'cascaded',
       _ => 'other',
     };
     _telemetryStarted = Stopwatch()..start();

@@ -172,12 +172,16 @@ class Telemetry extends ChangeNotifier {
       'install_id': installId,
       'platform': Platform.operatingSystem,
       'app_version': appVersion,
-      'os_major':
-          int.tryParse(
-            RegExp(r'\d+').firstMatch(Platform.operatingSystemVersion)?[0] ??
-                '',
-          )?.clamp(0, 999) ??
-          0,
+      // Android reports its kernel here, not its release: 0 says unknown.
+      'os_major': Platform.isAndroid
+          ? 0
+          : int.tryParse(
+                  RegExp(
+                        r'\d+',
+                      ).firstMatch(Platform.operatingSystemVersion)?[0] ??
+                      '',
+                )?.clamp(0, 999) ??
+                0,
       'lang': _lang,
       'form': desktop
           ? 'desktop'
@@ -207,11 +211,12 @@ class Telemetry extends ChangeNotifier {
     'day': dayKey,
   };
 
-  /// What today would send, for the page that shows it.
-  String? preview() {
+  /// What today would send, for the page that shows it; [asking]: what it
+  /// would send with usage statistics on, while the user decides.
+  String? preview({bool asking = false}) {
     if (!opened || !configured) return null;
     final today = day(_now());
-    if (usage) return _pretty(eventsBody(today));
+    if (usage || asking) return _pretty(eventsBody(today));
     if (dailyActive) return _pretty(activeBody(today));
     return null;
   }
@@ -230,22 +235,29 @@ class Telemetry extends ChangeNotifier {
     if (prefs == null || !configured) return;
     final today = day(_now());
     if (dailyActive && prefs.getString(_lastActiveKey) != today) {
-      if (await _deliver('active', activeBody(today))) {
+      final body = activeBody(today);
+      if (await _deliver('active', body)) {
         await prefs.setString(_lastActiveKey, today);
+        await prefs.setString(_lastSentKey, _pretty(body));
       }
     }
     if (!usage) return;
     final cutoff = day(_now().subtract(const Duration(days: _keepDays)));
     _days.removeWhere((k, _) => k.compareTo(cutoff) < 0);
     for (final past in _days.keys.where((k) => k != today).toList()..sort()) {
-      if (_days[past]!.isEmpty) {
+      // Switched off while a day was being sent: the rest is gone, not sent.
+      final events = _days[past];
+      if (!usage || events == null) break;
+      if (events.isEmpty) {
         _days.remove(past);
         continue;
       }
       final body = eventsBody(past);
       if (!await _deliver('events', body)) break;
-      _days.remove(past);
+      // Sent is sent, even if switched off while it was on its way.
       await prefs.setString(_lastSentKey, _pretty(body));
+      if (!usage) break;
+      _days.remove(past);
     }
     await _save();
     notifyListeners();

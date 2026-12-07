@@ -90,7 +90,7 @@ export function telemetryCrash(error, root) {
 
 /** POST a JSON body; any non-2xx, redirect, timeout or network error is a failure. */
 export async function telemetryPost(url, body, fetcher = fetch) {
-  const response = await fetcher(url, {method: 'POST', headers: {'content-type': 'application/json'}, body, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS)})
+  const response = await fetcher(url, {method: 'POST', headers: {'content-type': 'application/json'}, body, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS)})
   try { await response.body?.cancel?.() } catch {}
   return response.status >= 200 && response.status < 300
 }
@@ -173,16 +173,23 @@ export function createTelemetry({url = '', directory, envelope, post = telemetry
   async function send() {
     if (!configured) return
     const today = telemetryDay(now())
-    if (state.dailyActive && state.lastActiveDay !== today && await deliver('active', activeBody(today))) saveState({lastActiveDay: today})
+    if (state.dailyActive && state.lastActiveDay !== today) {
+      const body = activeBody(today)
+      if (await deliver('active', body)) saveState({lastActiveDay: today, lastSent: pretty(body)})
+    }
     if (!state.usage) return
     const cutoff = new Date(now()); cutoff.setDate(cutoff.getDate() - KEEP_DAYS)
     for (const day of [...days.keys()]) if (day < telemetryDay(cutoff)) days.delete(day)
     for (const day of [...days.keys()].filter(day => day !== today).sort()) {
+      // Switched off while a day was being sent: the rest is gone, not sent.
+      if (!state.usage || !days.has(day)) break
       if (!days.get(day).size) { days.delete(day); continue }
       const body = eventsBody(day)
       if (!await deliver('events', body)) break
-      days.delete(day)
+      // Sent is sent, even if switched off while it was on its way.
       saveState({lastSent: pretty(body)})
+      if (!state.usage) break
+      days.delete(day)
     }
     savePending()
   }
