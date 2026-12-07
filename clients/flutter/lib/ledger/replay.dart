@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'ledger_life.dart';
 import 'primitives.dart';
 
@@ -472,13 +474,25 @@ bool _isMergeBody(Object? value) {
   return true;
 }
 
-/// §10.3: two memories that say the same thing (no conflict).
-bool _sameMemory(Json a, Json b) =>
+/// §10.3: two memories that say the same thing (no conflict). [hash]: [a]'s
+/// content was blanked by a pre-erase (11 §9) and this is the hash of what it
+/// said, compared instead.
+bool _sameMemory(Json a, Json b, [String? hash]) =>
     a['deleted'] == null &&
     a['kind'] == b['kind'] &&
     a['origin'] == b['origin'] &&
-    equalJson(a['content'], b['content']) &&
+    (hash == null
+        ? equalJson(a['content'], b['content'])
+        : erasedMemoryHash(b['content']) == hash) &&
     equalJson(a['valid_until'], b['valid_until']);
+
+/// 11 §9: the comparison hash a pre-erase keeps for a blanked memory's
+/// content.
+String erasedMemoryHash(Object? content) => fingerprint(content);
+
+/// 11 §9: the comparison hash a pre-erase keeps for a blanked diary day's
+/// text.
+String erasedDayHash(String text) => h(text);
 
 // ---- incremental application ----
 
@@ -527,8 +541,9 @@ typedef _Rule = ({
   bool Function(Object? body) body,
 
   /// Throws [Rejected] (or anything) to refuse, returns null for an accepted
-  /// op with no effect, else the commit. Never mutates [state].
-  _Commit? Function(Json state, Json op) plan,
+  /// op with no effect, else the commit. Never mutates [state]. [erased]: the
+  /// checkpoint's local table of items a pre-erase blanked (11 §9).
+  _Commit? Function(Json state, Json op, Json? erased) plan,
 });
 
 /// What [LedgerReplayer.apply] did with one op (§3).
@@ -649,7 +664,7 @@ final Map<String, _Rule> _rules = {
   'entry.put': (
     by: _by,
     body: (body) => _isPutBody(body, false),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final evidence = body['evidence'] as List<dynamic>;
       final hashes = _sourceHashesOf(evidence);
@@ -667,7 +682,7 @@ final Map<String, _Rule> _rules = {
         _isObject(body) &&
         _keysWithin(body as Json, ['entry']) &&
         _nonEmpty(body['entry']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final id = (op['body'] as Json)['entry'] as String;
       final cur = _existing(state, id);
       if (cur['deleted'] == 'user') return null;
@@ -697,7 +712,7 @@ final Map<String, _Rule> _rules = {
         _keysWithin(body as Json, ['entry', 'base']) &&
         _nonEmpty(body['entry']) &&
         _nonEmpty(body['base']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final id = body['entry'] as String;
       final cur = _existing(state, id);
@@ -720,7 +735,7 @@ final Map<String, _Rule> _rules = {
   'extract.commit': (
     by: const ['model'],
     body: _isCommitBody,
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final sources = (body['sources'] as List).cast<Json>();
       final receipts = state['receipts'] as Json;
@@ -775,7 +790,7 @@ final Map<String, _Rule> _rules = {
         _keysWithin(body as Json, ['request', 'input']) &&
         _nonEmpty(body['request']) &&
         _isObject(body['input']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final request = body['request'] as String;
       final input = body['input'] as Json;
@@ -826,7 +841,7 @@ final Map<String, _Rule> _rules = {
         ) &&
         _isDiaryFields(body) &&
         isTimestamp(body['generated_at']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final day = body['day'] as String;
       final diary = state['diary'] as Json;
@@ -849,7 +864,7 @@ final Map<String, _Rule> _rules = {
         _isObject(body) &&
         _keysWithin(body as Json, ['day']) &&
         isDay(body['day']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final day = (op['body'] as Json)['day'] as String;
       final diary = state['diary'] as Json;
       final entries = diary['entries'] as Json;
@@ -868,7 +883,7 @@ final Map<String, _Rule> _rules = {
         _keysWithin(body as Json, ['day', 'write']) &&
         isDay(body['day']) &&
         _nonEmpty(body['write']),
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final day = body['day'] as String;
       final entries = (state['diary'] as Json)['entries'] as Json;
@@ -880,7 +895,7 @@ final Map<String, _Rule> _rules = {
   'import': (
     by: const ['system'],
     body: _isImportBody,
-    plan: (state, op) {
+    plan: (state, op, _) {
       final body = op['body'] as Json;
       final memory = ((body['memory'] as List?) ?? const []).cast<Json>();
       final entries = _entries(state);
@@ -960,7 +975,7 @@ final Map<String, _Rule> _rules = {
   'merge': (
     by: const ['system'],
     body: _isMergeBody,
-    plan: (state, op) {
+    plan: (state, op, erased) {
       final body = op['body'] as Json;
       final replace = (body['replace'] as Json?) ?? const <String, dynamic>{};
       Object? replaces(String key, String id) {
@@ -969,6 +984,15 @@ final Map<String, _Rule> _rules = {
       }
 
       String forked(String id) => '$id~${op['id']}';
+      // 11 §9: an item a pre-erase blanked compares by the hash of what it
+      // said, while its op still wrote it.
+      String? blanked(String key, String id, Json cur) {
+        final item = (erased?[key] as Json?)?[id] as Json?;
+        return item != null && item['op'] == cur['op']
+            ? item['hash'] as String
+            : null;
+      }
+
       return (tx) {
         final forgotten = state['forgotten'] as Json;
         for (final hash in ((body['forgotten'] as List?) ?? const [])) {
@@ -984,7 +1008,7 @@ final Map<String, _Rule> _rules = {
           final cur = entries[id] as Json?;
           if (cur == null) {
             tx.set(entries, id, <String, dynamic>{...entry, 'op': op['id']});
-          } else if (_sameMemory(cur, entry)) {
+          } else if (_sameMemory(cur, entry, blanked('memory', id, cur))) {
             continue;
           } else if (replaces('memory', id) == cur['op']) {
             tx.set(entries, id, <String, dynamic>{...entry, 'op': op['id']});
@@ -1058,7 +1082,14 @@ final Map<String, _Rule> _rules = {
           final day = entry['day'] as String;
           if (!written.add(day)) continue;
           final cur = days[day] as Json?;
-          if (cur != null && cur['text'] == entry['text']) continue;
+          if (cur != null) {
+            final hash = blanked('diary', day, cur);
+            if (hash == null
+                ? cur['text'] == entry['text']
+                : erasedDayHash(entry['text'] as String) == hash) {
+              continue;
+            }
+          }
           if (cur == null || replaces('diary', day) == cur['op']) {
             tx.set(days, day, <String, dynamic>{...entry, 'op': op['id']});
           } else {
@@ -1093,6 +1124,7 @@ const ledgerVersion = 3;
 class LedgerReplayer {
   LedgerReplayer(String space)
     : state = emptyState(space),
+      erased = null,
       _base = <String, List<List<int>>>{},
       _seen = {};
 
@@ -1100,6 +1132,7 @@ class LedgerReplayer {
   /// [checkpointOf] accepted; the replayer takes ownership of it.
   LedgerReplayer.resume(Json checkpoint)
     : state = checkpoint['state'] as Json,
+      erased = checkpoint['erased'] as Json?,
       _base = {
         for (final e in (checkpoint['seen'] as Json).entries)
           e.key: [
@@ -1111,6 +1144,11 @@ class LedgerReplayer {
 
   /// The live state. Owned by the replayer; it changes in place.
   final Json state;
+
+  /// 11 §9: the checkpoint's local table of items a pre-erase blanked, with
+  /// the op that wrote each and the hash of what it said. A `merge` compares
+  /// with that hash while the item's op still matches.
+  final Json? erased;
 
   /// Ids seen before the last [fold], as §7.1 ranges, and the ones since.
   Map<String, List<List<int>>> _base;
@@ -1192,7 +1230,7 @@ class LedgerReplayer {
       if (rule == null) return LedgerOutcome.skipped;
       if (!rule.by.contains(op['by'])) return _drop(tx, 'by');
       if (!rule.body(op['body'])) return _drop(tx, 'body');
-      final commit = rule.plan(state, op);
+      final commit = rule.plan(state, op, erased);
       if (commit == null) return LedgerOutcome.unchanged;
       try {
         commit(tx);
@@ -1274,7 +1312,41 @@ Json replayFrom(String space, Object? checkpoint, Object? ops) {
   for (final raw in ops is List ? ops : const []) {
     replayer.apply(raw);
   }
-  return {'state': replayer.state, 'seen': replayer.seen};
+  // 11 §9: `erased` goes along unchanged; an entry a later op rewrote no
+  // longer matches its op.
+  return {
+    'state': replayer.state,
+    'seen': replayer.seen,
+    if (replayer.erased != null) 'erased': replayer.erased,
+  };
+}
+
+/// [checkpoint] without its local `erased` table (11 §9): what may be sent,
+/// shown or exported.
+Json withoutErased(Json checkpoint) => checkpoint.containsKey('erased')
+    ? ({...checkpoint}..remove('erased'))
+    : checkpoint;
+
+bool _isErased(Object? value) {
+  if (!_isObject(value) ||
+      !_keysWithin(value as Json, [], ['memory', 'diary'])) {
+    return false;
+  }
+  bool items(String name, bool Function(String id) key) {
+    if (!value.containsKey(name)) return true;
+    final map = value[name];
+    return _isObject(map) &&
+        (map as Json).entries.every(
+          (e) =>
+              key(e.key) &&
+              _isObject(e.value) &&
+              _keysWithin(e.value as Json, ['op', 'hash']) &&
+              _nonEmpty(e.value['op']) &&
+              _isHash(e.value['hash']),
+        );
+  }
+
+  return items('memory', (id) => id.isNotEmpty) && items('diary', isDay);
 }
 
 bool _inRanges(List<List<int>>? ranges, int n) {
@@ -1358,7 +1430,10 @@ Json? checkpointOf(String space, Object? value) {
     } on _Invalid {
       return null;
     }
-    if (!_keysWithin(checkpoint, ['state', 'seen'])) return null;
+    if (!_keysWithin(checkpoint, ['state', 'seen'], ['erased'])) return null;
+    if (checkpoint.containsKey('erased') && !_isErased(checkpoint['erased'])) {
+      return null;
+    }
     final state = checkpoint['state'];
     if (!_isObject(state) || !_isSeen(checkpoint['seen'])) return null;
     final s = state as Json;
@@ -1489,13 +1564,6 @@ class _Landed {
   final days = <String>{};
 }
 
-/// The copies one `merge` skipped as identical, each with the op that wrote
-/// the item it matched (11 §10.4).
-class _Same {
-  final memory = <String, String>{};
-  final days = <String, String>{};
-}
-
 /// Whether the checkpoint [seen] ranges hold [op]'s id.
 bool _seenHasOp(Json seen, Json op) {
   final ranges = seen[op['device']];
@@ -1504,20 +1572,20 @@ bool _seenHasOp(Json seen, Json op) {
   return ranges.any((range) => (range as List)[0] <= n && n <= range[1]);
 }
 
-/// 11 §10.4: what a `merge` decides by comparing must decide the same after
-/// redaction. Replaying [list] from [base]: by op index where each merge's
-/// items landed (absent when skipped, or when blanking the copy would make it
-/// identical to the item it was compared with), and `kept`, the items a merge
-/// compared with (`<op> <entry id>` or `<op> @<day>`, the op that wrote the
-/// Space's item at the time); `same`, by op index, the copies a merge skipped
-/// as identical.
-({Map<int, _Landed> landed, Set<String> kept, Map<int, _Same> same})
+/// 11 §10.4: replaying [list] from [base], for each `merge` replay applies
+/// (by op index): where its items landed (the id each brought memory ended up
+/// under, absent when skipped, and the diary days it wrote); `heads`, the
+/// checkpoint it was replayed from; `kept`, the items a merge compared with
+/// (`<op> <entry id>` or `<op> @<day>`, the op that wrote the Space's item at
+/// the time): blanking those would change the comparison. Their text leaves
+/// with the compaction the erase triggers (§9).
+({Map<int, _Landed> landed, Map<int, Json> heads, Set<String> kept})
 _mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
   final landed = <int, _Landed>{};
+  final heads = <int, Json>{};
   final kept = <String>{};
-  final sameAt = <int, _Same>{};
   if (!valid.any((op) => op?['type'] == 'merge')) {
-    return (landed: landed, kept: kept, same: sameAt);
+    return (landed: landed, heads: heads, kept: kept);
   }
   var head = base;
   for (var i = 0; i < list.length; i += 1) {
@@ -1529,7 +1597,6 @@ _mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
     final memory = ((body['memory'] as List?) ?? const []).cast<Json>();
     final diary = (((body['diary'] as Json?)?['entries'] as List?) ?? const [])
         .cast<Json>();
-    final flips = <String>{};
     if (isMerge) {
       final state = head['state'] as Json;
       final entries = state['entries'] as Json;
@@ -1542,40 +1609,7 @@ _mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
         final cur = days[entry['day']];
         if (cur is Map) kept.add('${cur['op']} @${entry['day']}');
       }
-      // Mirror the merge rule's comparisons (first copy of an id, forgotten
-      // hashes first).
-      final forgotten = <Object?>{
-        ...(state['forgotten'] as Json).keys,
-        ...((body['forgotten'] as List?) ?? const []),
-      };
-      final same = _Same();
-      final ids = <String>{};
-      for (final entry in memory) {
-        final id = entry['id'] as String;
-        if (!ids.add(id)) continue;
-        final cur = entries[id] as Json?;
-        if (cur == null || (entry['hashes'] as List).any(forgotten.contains)) {
-          continue;
-        }
-        if (_sameMemory(cur, entry)) {
-          same.memory[id] = cur['op'] as String;
-        } else if (_sameMemory(cur, _redactPut(entry))) {
-          flips.add(id);
-        }
-      }
-      final taken = <String>{};
-      for (final entry in diary) {
-        final day = entry['day'] as String;
-        if (!taken.add(day)) continue;
-        final cur = days[day] as Json?;
-        if (cur == null) continue;
-        if (cur['text'] == entry['text']) {
-          same.days[day] = cur['op'] as String;
-        } else if (cur['text'] == '') {
-          flips.add('@$day');
-        }
-      }
-      sameAt[i] = same;
+      heads[i] = head;
     }
     head = replayFrom((head['state'] as Json)['space'] as String, head, [
       list[i],
@@ -1587,7 +1621,6 @@ _mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
     final into = _Landed();
     for (final entry in memory) {
       final id = entry['id'] as String, forked = '$id~${op['id']}';
-      if (flips.contains(id)) continue;
       if ((entries[id] as Map?)?['op'] == op['id']) {
         into.memory[id] = id;
       } else if ((entries[forked] as Map?)?['op'] == op['id']) {
@@ -1596,102 +1629,34 @@ _mergeReplay(List<Object?> list, List<Json?> valid, Json base) {
     }
     for (final entry in diary) {
       final day = entry['day'] as String;
-      if (!flips.contains('@$day') && (days[day] as Map?)?['op'] == op['id']) {
-        into.days.add(day);
-      }
+      if ((days[day] as Map?)?['op'] == op['id']) into.days.add(day);
     }
     landed[i] = into;
   }
-  return (landed: landed, kept: kept, same: sameAt);
+  return (landed: landed, heads: heads, kept: kept);
 }
 
-/// 11 §9: [erased] is [base] with some items' text blanked in place for an
-/// unconfirmed erase. A merge in [ops] that skipped a copy as identical to
-/// such an item would now see a different item and fork or append it, text
-/// and all. Drops those copies from the merge (and from its `replace`): they
-/// decided nothing, so every device replays the merge the same with or
-/// without them, and their text leaves this file. Never throws.
-List<Object?> dropErasedMergeCopies(List<Object?> ops, Json base, Json erased) {
-  final valid = [for (final raw in ops) _validOp(raw)];
-  final merges = _mergeReplay(ops, valid, base);
-  if (merges.same.isEmpty) return ops;
-  final before = base['state'] as Json, after = erased['state'] as Json;
-  final beforeEntries = before['entries'] as Json;
-  final afterEntries = after['entries'] as Json;
-  final beforeDays = (before['diary'] as Json)['entries'] as Json;
-  final afterDays = (after['diary'] as Json)['entries'] as Json;
-  bool memoryErased(String id, String op) {
-    final was = beforeEntries[id] as Json?, now = afterEntries[id] as Json?;
-    return was != null &&
-        was['op'] == op &&
-        now != null &&
-        !equalJson(was['content'], now['content']);
-  }
-
-  bool dayErased(String day, String op) {
-    final was = beforeDays[day] as Json?, now = afterDays[day] as Json?;
-    return was != null &&
-        was['op'] == op &&
-        now != null &&
-        was['text'] != now['text'];
-  }
-
-  return [
-    for (var i = 0; i < ops.length; i += 1)
-      () {
-        final same = merges.same[i];
-        if (same == null) return ops[i];
-        final ids = {
-          for (final e in same.memory.entries)
-            if (memoryErased(e.key, e.value)) e.key,
-        };
-        final days = {
-          for (final e in same.days.entries)
-            if (dayErased(e.key, e.value)) e.key,
-        };
-        if (ids.isEmpty && days.isEmpty) return ops[i];
-        final op = valid[i]!;
-        final body = <String, dynamic>{...op['body'] as Json};
-        if (ids.isNotEmpty) {
-          body['memory'] = [
-            for (final entry in (body['memory'] as List).cast<Json>())
-              if (!ids.contains(entry['id'])) entry,
-          ];
-        }
-        if (days.isNotEmpty) {
-          final diary = body['diary'] as Json;
-          body['diary'] = {
-            ...diary,
-            'entries': [
-              for (final entry in (diary['entries'] as List).cast<Json>())
-                if (!days.contains(entry['day'])) entry,
-            ],
-          };
-        }
-        if (body['replace'] != null) {
-          final replace = <String, dynamic>{...body['replace'] as Json};
-          for (final (key, gone) in [('memory', ids), ('diary', days)]) {
-            final map = replace[key] as Json?;
-            if (map == null) continue;
-            final rest = {
-              for (final e in map.entries)
-                if (!gone.contains(e.key)) e.key: e.value,
-            };
-            if (rest.isEmpty) {
-              replace.remove(key);
-            } else {
-              replace[key] = rest;
-            }
-          }
-          if (replace.isEmpty) {
-            body.remove('replace');
-          } else {
-            body['replace'] = replace;
-          }
-        }
-        return <String, dynamic>{...op, 'body': body};
-      }(),
-  ];
+/// 11 §10.4: where replay put things, not what they say: every item's id
+/// with the op that wrote it.
+String _landing(Json state) {
+  final entries = state['entries'] as Json;
+  final days = (state['diary'] as Json)['entries'] as Json;
+  final life = state['life'] as Json;
+  return jsonEncode({
+    'memory': [
+      for (final id in entries.keys.toList()..sort())
+        [id, (entries[id] as Json)['op']],
+    ],
+    'life': [
+      for (final key in const ['todos', 'ideas', 'goals'])
+        [for (final row in (life[key] as List).cast<Json>()) row['id']],
+    ],
+    'about': (life['profile'] as Json)['version'],
+    'diary': [
+      for (final day in days.keys.toList()..sort())
+        [day, (days[day] as Json)['op']],
+    ],
+  });
 }
 
 /// §6: a pure log -> log function. Every valid op that wrote an entry (or
@@ -1842,7 +1807,20 @@ List<Object?> redact(Object? ops, {Object? seen, Object? base}) {
           ],
         };
       }
-      out[i] = {...op, 'body': next};
+      final redacted = <String, dynamic>{...op, 'body': next};
+      // 11 §10.4: a merge that would land differently with its copies blank
+      // (one now equal to the item it meets, or to a fork it made itself)
+      // keeps them; their text leaves with the compaction the erase
+      // triggers (§9).
+      final head = landed == null ? null : merges.heads[i];
+      if (head != null) {
+        final space = (head['state'] as Json)['space'] as String;
+        if (_landing(replayFrom(space, head, [list[i]])['state'] as Json) !=
+            _landing(replayFrom(space, head, [redacted])['state'] as Json)) {
+          continue;
+        }
+      }
+      out[i] = redacted;
     }
   }
   return out;

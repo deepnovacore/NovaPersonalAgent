@@ -6,7 +6,7 @@ import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
 import {type LedgerState} from './replay.js'
-import {JOIN_FILES, type JoinPlan} from './join-merge.js'
+import {JOIN_FILES, mergeTooLarge, type JoinPlan} from './join-merge.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
 
 /** Every log the hub keeps for a Space (12 §2.1). */
@@ -425,19 +425,12 @@ export class SpaceSync implements LedgerSyncSetup {
       // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
       if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
-      // The join's merge goes out in the round that read the genesis, not one round later. One the ledger refuses as
-      // too large can never go out: it is dropped and the round says so, without holding back the rest.
-      let stopped: string | null = null, merged = false
-      try {
-        merged = this.applyPendingMerge(ledger)
-      } catch (error) {
-        if (!(error instanceof Error && error.message === 'payload_too_large')) throw error
-        ledger.setLocal('pending_merge', null)
-        stopped = error.message
-      }
-      if (merged) await ledger.runSync(engine => engine.sync(hub))
+      // The join's merge goes out in the round that read the genesis, not one round later. One too large for an op is
+      // kept (it is this device's only copy of what it brings) and the round says so, without holding back the rest.
+      const merged = this.applyPendingMerge(ledger)
+      if (merged === true) await ledger.runSync(engine => engine.sync(hub))
       await this.decideOwners()
-      if (stopped !== null) throw new Error(stopped)
+      if (merged === 'too_large') throw new Error('merge_too_large')
       this.health = 'synced'
       this.lastError = null
       this.lastSynced = new Date()
@@ -461,10 +454,12 @@ export class SpaceSync implements LedgerSyncSetup {
    * decided; then the deletions the user chose, as the user's own forget and delete ops. One write with the pending
    * mark cleared, so a stop halfway never sends the merge twice.
    */
-  private applyPendingMerge(ledger: SpaceLedger): boolean {
+  private applyPendingMerge(ledger: SpaceLedger): boolean | 'too_large' {
     const engine = ledger.syncLedger
     const pending = engine?.local.pending_merge as unknown as JoinPlan | undefined
     if (engine === null || engine === undefined || pending === undefined || !engine.reachedGenesis) return false
+    // 11 §1: checked before any number is taken; the plan stays pending.
+    if (pending.merge !== null && mergeTooLarge(this.device, pending.merge, engine.payloadCapacity)) return 'too_large'
     ledger.appendAll([
       ...(pending.merge !== null ? [{type: 'merge', by: 'system' as const, body: pending.merge}] : []),
       ...pending.forget.map(entry => ({type: 'entry.forget', by: 'user' as const, body: {entry}})),

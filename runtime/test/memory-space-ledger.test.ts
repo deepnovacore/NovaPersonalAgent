@@ -394,9 +394,33 @@ test('11 §10.1: a join saves this device\'s values and its merge plan in one wr
   ledger.setLocal('other', 'kept')
   const saves: SyncFile[] = []
   const plan = joinPlan(emptyState('s1'), ledger.state(), {})
-  ledger.startSync(fakeSetup(saves), {plan, peeked: null})
+  ledger.startSync(fakeSetup(saves), {plan, peeked: null, planId: 'p1'})
   assert.equal(saves.length, 1)
-  assert.deepEqual(saves[0]!.local, {mark: true, other: 'kept', pending_merge: plan as unknown as SyncFile['local'][string]})
+  assert.deepEqual(saves[0]!.local, {mark: true, other: 'kept', pending_merge: plan as unknown as SyncFile['local'][string], join_plan_done: 'p1'})
+})
+
+test('11 §10.1: a plan file a stop left behind after the join was saved is deleted on open, never applied again', t => {
+  for (const mergedBeforeRestart of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-done-'))
+    t.after(() => rmSync(dir, {recursive: true, force: true}))
+    const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+    space.ledger.open()
+    space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+    const plan = {...joinPlan(emptyState('s1'), space.ledger.state(), {}), forget: ['e7']}
+    const planId = saveJoinPlan(dir, plan, null)
+    // The join saved its plan with the ledger, then the app stopped before the plan file was removed.
+    space.ledger.startSync(fakeSetup([]), {plan, peeked: null, planId})
+    assert.equal(space.ledger.syncLedger!.local.join_plan_done, planId)
+    // Restarted with the merge still pending, or after a round wrote it (the mark cleared, the file still here).
+    if (mergedBeforeRestart) space.ledger.syncLedger!.setLocal('pending_merge', null)
+    const resume = (space as unknown as {resumeJoin(sync: unknown): void})
+    resume.resumeJoin({})
+    assert.equal(loadJoinPlan(dir), null, 'the file is gone')
+    assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, mergedBeforeRestart ? undefined : plan)
+    // Another restart finds nothing to apply.
+    resume.resumeJoin({})
+    assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, mergedBeforeRestart ? undefined : plan)
+  }
 })
 
 test('11 §10.1: a joined ledger missing its merge mark while the decided plan is still saved writes the merge as decided', t => {
@@ -408,9 +432,10 @@ test('11 §10.1: a joined ledger missing its merge mark while the decided plan i
   const plan = joinPlan(emptyState('s1'), space.ledger.state(), {})
   // An older build: the values went out one save at a time and the app stopped before the plan's mark.
   space.ledger.startSync(fakeSetup([]), {plan: {merge: null, forget: [], days: []}, peeked: null})
-  saveJoinPlan(dir, plan, null)
+  const planId = saveJoinPlan(dir, plan, null)
   ;(space as unknown as {resumeJoin(sync: unknown): void}).resumeJoin({})
   assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, plan)
+  assert.equal(space.ledger.syncLedger!.local.join_plan_done, planId)
   assert.equal(loadJoinPlan(dir), null)
 })
 

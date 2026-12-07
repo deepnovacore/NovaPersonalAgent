@@ -49,8 +49,9 @@ Future<SpaceSync?> openJoinSpace(
   ),
 );
 
-/// After the approval: the Space is being read, or could not be.
-enum _Stage { reading, unread, empty }
+/// After the approval: the Space is being read, or could not be; or what
+/// this phone brings cannot go in (an emptied Space, too much for one merge).
+enum _Stage { reading, unread, empty, tooLarge }
 
 class _JoinSpacePage extends StatefulWidget {
   const _JoinSpacePage({
@@ -239,31 +240,57 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         return;
       }
       var choices = const <String, JoinSide>{};
-      if (review.items.isNotEmpty) {
-        final chosen = await chooseJoinConflicts(
-          context,
+      var items = review.items;
+      var changed = false;
+      for (;;) {
+        if (items.isNotEmpty) {
+          final chosen = await chooseJoinConflicts(
+            context,
+            language: widget.language,
+            items: items,
+            initial: choices,
+            changed: changed,
+          );
+          if (!mounted || !live()) return;
+          if (chosen == null) return await _leave();
+          choices = chosen;
+        }
+        // This phone is read again as the choices go in: what it wrote
+        // while they were made is merged or asked about, never lost.
+        final decision = await recordJoinDecision(
+          sync.directory,
+          peeked: peeked,
+          readMine: () => widget.localState?.call(),
+          choices: choices,
+          settings: review.settings,
+          hasContent: widget.hasContent,
           language: widget.language,
-          items: review.items,
+          device: sync.device,
         );
-        if (!mounted || !live()) return;
-        if (chosen == null) return await _leave();
-        choices = chosen;
+        if (!mounted || !live()) {
+          // Left while saving: the binding is going, the decision with it.
+          await clearJoinPlan(sync.directory);
+          return;
+        }
+        switch (decision.outcome) {
+          case JoinDecision.saved:
+            admitted = null;
+            Navigator.pop(context, sync);
+            return;
+          case JoinDecision.changed:
+            items = decision.review!.items;
+            changed = true;
+          case JoinDecision.emptied:
+            setState(() => stage = _Stage.empty);
+            return;
+          case JoinDecision.tooLarge:
+            setState(() => stage = _Stage.tooLarge);
+            return;
+          case JoinDecision.unread:
+            setState(() => stage = _Stage.unread);
+            return;
+        }
       }
-      await recordJoinDecision(
-        sync.directory,
-        peeked: peeked,
-        mine: mine,
-        choices: choices,
-        settings: review.settings,
-        device: sync.device,
-      );
-      if (!mounted || !live()) {
-        // Left while saving: the binding is going, the decision with it.
-        await clearJoinPlan(sync.directory);
-        return;
-      }
-      admitted = null;
-      Navigator.pop(context, sync);
     } catch (_) {
       if (mounted && live()) setState(() => stage = _Stage.unread);
     }
@@ -365,6 +392,10 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
           _Stage.reading => _reading(),
           _Stage.unread => _unread(current),
           _Stage.empty => _empty(),
+          _Stage.tooLarge => JoinTooLargeView(
+            language: widget.language,
+            onLeave: () => unawaited(_leave()),
+          ),
           null => _waiting(current),
         },
       );
@@ -564,6 +595,49 @@ Widget _joinOrb({required bool spinning, required Color color}) => SizedBox(
     ],
   ),
 );
+
+/// 11 §1, §10.1: what this phone brings is more than one merge op can carry:
+/// choosing again cannot change that, so the only way on is to cancel.
+/// Desktop says the same.
+class JoinTooLargeView extends StatelessWidget {
+  const JoinTooLargeView({
+    super.key,
+    required this.language,
+    required this.onLeave,
+  });
+  final String language;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => language == 'zh' ? zh : en;
+    return _joinCenter([
+      _joinOrb(spinning: false, color: Nova.amber),
+      const SizedBox(height: 18),
+      Text(
+        t('要带的内容太多，放不进一次合并', 'Too much to bring over in one merge'),
+        key: const ValueKey('join.too_large'),
+        style: NovaText.heading,
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        t(
+          '这部手机上的东西都还在，也没有动那边。取消后一切照旧。',
+          'Everything on this phone is still here, and nothing changed on the other side. Cancel and everything stays as it was.',
+        ),
+        style: NovaText.body.copyWith(color: Nova.secondary),
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 28),
+      TextButton(
+        key: const ValueKey('join.leave'),
+        onPressed: onLeave,
+        child: Text(t('取消加入', 'Cancel joining')),
+      ),
+    ]);
+  }
+}
 
 /// 11 §10.1: the Space joined has no content on the server (deleted there)
 /// while this phone has its own: nothing can be merged, so the only way on

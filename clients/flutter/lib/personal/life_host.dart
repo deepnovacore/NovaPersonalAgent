@@ -385,7 +385,11 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
         (throw const LedgerFailure('join_unresolved'));
     await ledger.startSync(
       setup: link,
-      join: JoinStart(plan: decided.plan, peeked: decided.peeked),
+      join: JoinStart(
+        plan: decided.plan,
+        peeked: decided.peeked,
+        planId: decided.id,
+      ),
     );
     await clearJoinPlan(link.directory);
     _adopt(link, ledger);
@@ -447,21 +451,25 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     await ledger.startSync(
       setup: link,
-      join: JoinStart(plan: decided.plan, peeked: decided.peeked),
+      join: JoinStart(
+        plan: decided.plan,
+        peeked: decided.peeked,
+        planId: decided.id,
+      ),
     );
     await clearJoinPlan(link.directory);
     return true;
   }
 
-  /// A joined ledger whose pending mark is missing while the decided plan is
-  /// still saved beside the binding (an older build saved the file-local
-  /// values one by one and stopped in between): the merge goes in as the user
-  /// decided (11 §10.1).
+  /// A joined ledger with the decided plan still saved beside the binding
+  /// (11 §10.1): a plan the ledger has pending or marked taken
+  /// (`join_plan_done`) is only deleted, never applied again; one it never saw
+  /// (an older build saved the file-local values one by one and stopped in
+  /// between) goes in as the user decided.
   Future<void> _restoreJoinPlan(SpaceSync link, Ledger ledger) async {
-    if (ledger.syncLedger?.local['pending_merge'] != null) return;
     final decided = loadJoinPlan(link.directory);
     if (decided == null) return;
-    await ledger.restoreJoinPlan(decided.plan);
+    await ledger.restoreJoinPlan(decided.plan, decided.id);
     await clearJoinPlan(link.directory);
   }
 

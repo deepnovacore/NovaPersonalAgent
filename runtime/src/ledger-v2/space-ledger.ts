@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {canonical, type Json, type JsonObject} from './primitives.js'
-import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, withoutErased, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
 import {SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
 import {hasJoinContent, type JoinPlan} from './join-merge.js'
 
@@ -296,7 +296,7 @@ export class SpaceLedger {
    * and write this device's data as the user decided (`plan`, 11 §10) once read. A join with something of this
    * device's to merge and no plan is refused: nothing is merged without the user's choices.
    */
-  startSync(setup: LedgerSyncSetup, join: {plan: JoinPlan | null, peeked: SyncFile | null} | null = null): void {
+  startSync(setup: LedgerSyncSetup, join: {plan: JoinPlan | null, peeked: SyncFile | null, planId?: string} | null = null): void {
     this.requireOpen()
     if (this.sync !== null) return
     const file = this.file!
@@ -309,8 +309,10 @@ export class SpaceLedger {
       sync = join.peeked === null ? SyncLedger.join(setup.hubSpace, options) : SyncLedger.open(join.peeked, options)
       const plan = join.plan
       const pending = plan !== null && (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0)
-      // One save: a stop between this device's values and the merge plan would join without the merge (11 §10.1).
-      sync.setLocalAll({...file.local, ...(pending ? {pending_merge: plan as unknown as JsonObject} : {})})
+      // One save: a stop between this device's values and the merge plan would join without the merge, and the plan's
+      // id marks it taken, so a plan file a stop left behind is not applied again (11 §10.1).
+      sync.setLocalAll({...file.local, ...(pending ? {pending_merge: plan as unknown as JsonObject} : {}),
+        ...(join.planId !== undefined && join.planId !== '' ? {join_plan_done: join.planId} : {})})
     } else {
       sync = SyncLedger.adopt(setup.hubSpace, checkpoint, file.local, options)
     }
@@ -319,22 +321,26 @@ export class SpaceLedger {
   }
 
   /**
-   * 11 §10.1: a synced ledger without its join's pending mark while the decided plan is still saved (an older build
-   * saved the file-local values one by one and stopped in between): the merge is written as the user decided.
+   * 11 §10.1: a synced ledger next to a saved plan it has neither pending nor marked taken (`join_plan_done`): an older
+   * build saved the file-local values one by one and stopped in between. The merge is written as the user decided.
    */
-  restoreJoinPlan(plan: JoinPlan): void {
+  restoreJoinPlan(plan: JoinPlan, id: string): void {
     this.requireOpen()
-    if (this.sync === null || this.sync.local.pending_merge !== undefined) return
-    if (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0) this.sync.setLocal('pending_merge', plan as unknown as JsonObject)
+    const local = this.sync?.local
+    if (this.sync === null || local === undefined || local.pending_merge !== undefined || (id !== '' && local.join_plan_done === id)) return
+    const pending = plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0
+    this.sync.setLocalAll({...(pending ? {pending_merge: plan as unknown as JsonObject} : {}), ...(id !== '' ? {join_plan_done: id} : {})})
   }
 
   /** Leaves sync: the shown state becomes a local version 2 file again (this device removed, or sync turned off). */
   stopSync(): void {
     if (this.sync === null) return
-    const head = this.sync.head()
+    // 11 §9: the local `erased` table belongs to the synced engine; a version 2 file has no merges to compare.
+    const head = withoutErased(this.sync.head())
     head.state.space = this.space
     const local = this.sync.local
     delete local.pending_merge
+    delete local.join_plan_done
     const file: FileV2 = {schema_version: 2, space: this.space, device: randomBytes(12).toString('base64url'), n: 0, checkpoint: head, ops: [], local}
     writeFileAtomic(this.path, JSON.stringify(file))
     this.sync = null

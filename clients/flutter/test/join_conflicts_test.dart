@@ -7,7 +7,8 @@ import 'package:nova_mobile/ledger/replay.dart' show emptyState;
 import 'package:nova_mobile/ui/glass.dart' show debugNovaGlass;
 import 'package:nova_mobile/ui/join_conflicts.dart';
 import 'package:nova_mobile/ui/join_settings.dart';
-import 'package:nova_mobile/ui/join_space_page.dart' show JoinEmptiedView;
+import 'package:nova_mobile/ui/join_space_page.dart'
+    show JoinEmptiedView, JoinTooLargeView;
 import 'package:nova_mobile/ui/theme.dart';
 
 // 11-sync-spec §10.1, board join-conflicts (phone): every difference is asked;
@@ -65,6 +66,8 @@ Future<Future<Map<String, JoinSide>?>> _open(
   Size size = const Size(1170, 2532),
   double ratio = 3,
   bool reduceMotion = false,
+  Map<String, JoinSide> initial = const {},
+  bool changed = false,
 }) async {
   late Future<Map<String, JoinSide>?> result;
   tester.view.physicalSize = size;
@@ -83,6 +86,8 @@ Future<Future<Map<String, JoinSide>?>> _open(
             context,
             language: 'zh',
             items: joinItems(_conflicts, _settings, 'zh'),
+            initial: initial,
+            changed: changed,
           ),
           child: const Text('join'),
         ),
@@ -413,13 +418,14 @@ void main() {
     );
 
     test('an empty decision is saved, and reads back as decided', () async {
-      await recordJoinDecision(
+      final saved = await recordJoinDecision(
         dir,
         peeked: peeked,
-        mine: null,
+        readMine: () => null,
         choices: const {},
         settings: const [],
       );
+      expect(saved.outcome, JoinDecision.saved);
       final loaded = loadJoinPlan(dir);
       expect(loaded, isNotNull);
       expect(loaded!.plan.isEmpty, isTrue);
@@ -429,7 +435,7 @@ void main() {
       await recordJoinDecision(
         dir,
         peeked: peeked,
-        mine: emptyState('local'),
+        readMine: () => emptyState('local'),
         choices: const {},
         settings: const [],
       );
@@ -440,7 +446,7 @@ void main() {
       await recordJoinDecision(
         dir,
         peeked: peeked,
-        mine: null,
+        readMine: () => null,
         choices: const {
           'setting:assistant': JoinSide.mine,
           'setting:user_name': JoinSide.space,
@@ -467,6 +473,131 @@ void main() {
         '["persona"]',
       );
     });
+
+    Map<String, dynamic> withTodo(String id, String title) {
+      final mine = emptyState('local');
+      (mine['life'] as Map)['todos'] = <dynamic>[
+        {'id': id, 'title': title, 'version': 1},
+      ];
+      return mine;
+    }
+
+    test('this phone is read again at submit: a write made while choosing '
+        'is merged, or asked about when it differs', () async {
+      final spaceTodos = emptyState('s');
+      (spaceTodos['life'] as Map)['todos'] = [
+        {'id': 't1', 'title': '买牛奶', 'version': 1},
+      ];
+      final read = (
+        file: <String, dynamic>{'f': 1},
+        state: spaceTodos,
+        genesis: true,
+      );
+      // When the sheet opened: one difference, answered.
+      final before = withTodo('t1', '买豆浆');
+      expect(joinConflicts(spaceTodos, before).map((c) => c.key), ['todos:t1']);
+      const choices = {'todos:t1': JoinSide.mine};
+      // Meanwhile a new to-do (no conflict) and a changed one (a new
+      // difference) were written here.
+      final now = withTodo('t1', '买豆浆');
+      ((now['life'] as Map)['todos'] as List).addAll([
+        {'id': 't2', 'title': '交电费', 'version': 1},
+      ]);
+      final merged = await recordJoinDecision(
+        dir,
+        peeked: read,
+        readMine: () async => now,
+        choices: choices,
+        settings: const [],
+        hasContent: true,
+      );
+      expect(merged.outcome, JoinDecision.saved);
+      final rows =
+          (loadJoinPlan(dir)!.plan.merge!['life'] as Map)['todos'] as List;
+      expect(rows.map((r) => (r as Map)['id']), containsAll(['t1', 't2']));
+      // A new difference: nothing saved, the new list comes back with the
+      // earlier answer still valid.
+      await clearJoinPlan(dir);
+      final memory = {
+        'id': 'e1',
+        'kind': 'fact',
+        'origin': 'stated',
+        'written_by': 'user',
+        'deleted': null,
+        'content': {'text': 'phone'},
+        'evidence': <dynamic>[],
+        'hashes': <dynamic>[],
+        'valid_until': null,
+        'created_at': '2026-12-01T00:00:00Z',
+        'updated_at': '2026-12-01T00:00:00Z',
+        'op': 'p:1',
+      };
+      (spaceTodos['entries'] as Map)['e1'] = {
+        ...memory,
+        'content': {'text': 'space'},
+        'op': 's:1',
+      };
+      (now['entries'] as Map)['e1'] = memory;
+      final changed = await recordJoinDecision(
+        dir,
+        peeked: read,
+        readMine: () async => now,
+        choices: choices,
+        settings: const [],
+        hasContent: true,
+      );
+      expect(changed.outcome, JoinDecision.changed);
+      expect(
+        changed.review!.conflicts.map((c) => c.key),
+        containsAll(['todos:t1', 'memory:e1']),
+      );
+      expect(
+        changed.review!.items.map((i) => i.key),
+        containsAll(['todos:t1', 'memory:e1']),
+      );
+      expect(loadJoinPlan(dir), isNull);
+    });
+
+    test(
+      'at submit, a Space read empty takes nothing once this phone has '
+      'something; an unreadable phone or too large a merge saves nothing',
+      () async {
+        final empty = (
+          file: <String, dynamic>{},
+          state: emptyState('s'),
+          genesis: false,
+        );
+        final emptied = await recordJoinDecision(
+          dir,
+          peeked: empty,
+          readMine: () async => withTodo('t1', '写于选择时'),
+          choices: const {},
+          settings: const [],
+          hasContent: true,
+        );
+        expect(emptied.outcome, JoinDecision.emptied);
+        final unread = await recordJoinDecision(
+          dir,
+          peeked: peeked,
+          readMine: () async => null,
+          choices: const {},
+          settings: const [],
+          hasContent: true,
+        );
+        expect(unread.outcome, JoinDecision.unread);
+        final tooLarge = await recordJoinDecision(
+          dir,
+          peeked: peeked,
+          readMine: () async => withTodo('t1', 'x' * 4000),
+          choices: const {},
+          settings: const [],
+          hasContent: true,
+          capacity: 4000,
+        );
+        expect(tooLarge.outcome, JoinDecision.tooLarge);
+        expect(loadJoinPlan(dir), isNull);
+      },
+    );
 
     test('nothing is decided without both sides read', () {
       final mine = emptyState('local');
@@ -542,6 +673,53 @@ void main() {
       ), emptyState('local')),
       isFalse,
     );
+  });
+
+  testWidgets('a merge too large for one op only offers to cancel', (
+    tester,
+  ) async {
+    var left = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: JoinTooLargeView(language: 'zh', onLeave: () => left += 1),
+      ),
+    );
+    expect(find.text('要带的内容太多，放不进一次合并'), findsOneWidget);
+    expect(find.byKey(const ValueKey('join.too_large')), findsOneWidget);
+    expect(find.byKey(const ValueKey('join.retry')), findsNothing);
+    expect(find.byKey(const ValueKey('join.unread')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('join.leave')));
+    expect(left, 1);
+  });
+
+  testWidgets('a list asked again after this phone changed keeps the answers '
+      'still valid and says why', (tester) async {
+    final result = await _open(
+      tester,
+      changed: true,
+      initial: const {
+        'diary:2026-12-03': JoinSide.both,
+        // No longer offered for this row: not kept.
+        'diary:2026-12-01': JoinSide.both,
+        'gone:x': JoinSide.mine,
+      },
+    );
+    expect(
+      find.byKey(const ValueKey('join.conflicts.changed')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 1 / 4'), findsOneWidget);
+    await _tap(tester, 'join.diary:2026-12-01.mine');
+    await _tap(tester, 'join.memory:e1.space');
+    await _tap(tester, 'join.setting:user_name.mine');
+    await _tap(tester, 'join.conflicts.merge');
+    expect(await result, {
+      'diary:2026-12-03': JoinSide.both,
+      'diary:2026-12-01': JoinSide.mine,
+      'memory:e1': JoinSide.space,
+      'setting:user_name': JoinSide.mine,
+    });
   });
 
   testWidgets('an emptied Space only offers to cancel; nothing to retry', (

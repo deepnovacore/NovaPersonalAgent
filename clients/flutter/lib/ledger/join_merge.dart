@@ -406,24 +406,35 @@ const joinPlanFile = 'join-plan.json';
 
 File _planFile(Directory dir) => File('${dir.path}/$joinPlanFile');
 
-Future<void> saveJoinPlan(Directory dir, JoinPlan plan, Json? peeked) async {
+/// Saves the decided join under a new id, which is returned: the ledger
+/// keeps it as `join_plan_done` once it has taken this plan.
+Future<String> saveJoinPlan(Directory dir, JoinPlan plan, Json? peeked) async {
   await dir.create(recursive: true);
+  final random = Random.secure();
+  final id = base64Url
+      .encode([for (var i = 0; i < 12; i++) random.nextInt(256)])
+      .replaceAll('=', '');
   final target = _planFile(dir);
   final temporary = File(
     '${target.path}.${DateTime.now().microsecondsSinceEpoch}',
   );
   await temporary.writeAsString(
-    jsonEncode({'plan': plan.toJson(), 'peeked': peeked}),
+    jsonEncode({'id': id, 'plan': plan.toJson(), 'peeked': peeked}),
     flush: true,
   );
   await temporary.rename(target.path);
+  return id;
 }
 
-({JoinPlan plan, Json? peeked})? loadJoinPlan(Directory dir) {
+/// The decided join as saved; a plan saved without an id (an older build)
+/// gets one no ledger has taken.
+({String id, JoinPlan plan, Json? peeked})? loadJoinPlan(Directory dir) {
   try {
     final data = _map(jsonDecode(_planFile(dir).readAsStringSync()));
     final peeked = data['peeked'];
+    final id = data['id'];
     return (
+      id: id is String ? id : '',
       plan: JoinPlan.fromJson(_map(data['plan'])),
       peeked: peeked == null ? null : _map(peeked),
     );

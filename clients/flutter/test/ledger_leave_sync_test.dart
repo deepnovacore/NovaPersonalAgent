@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'dart:convert';
@@ -162,11 +163,57 @@ void main() {
     await ledger.setLocal('mark', true);
     final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
     final before = file.writes.length;
-    await ledger.startSync(join: JoinStart(plan: plan));
+    await ledger.startSync(
+      join: JoinStart(plan: plan, planId: 'p1'),
+    );
     expect(file.writes.length - before, 1);
     final local = (jsonDecode(file.writes.last) as Map)['local'] as Map;
     expect(local['mark'], true);
     expect(local['pending_merge'], plan.toJson());
+    expect(local['join_plan_done'], 'p1');
+  });
+
+  test('11 §10.1: a plan file a stop left behind after the join was saved is '
+      'deleted on open, never applied again', () async {
+    for (final mergedBeforeRestart in [false, true]) {
+      final dir = Directory.systemTemp.createTempSync('join-plan-done-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final ledger = Ledger(
+        _Memory(),
+        space: 'local-1',
+        syncSetup: _Setup('phoneB'),
+      );
+      await ledger.open();
+      await ledger.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e1', 'tea'),
+      );
+      final base = joinPlan(emptyState('hub-1'), ledger.state, const {});
+      final plan = JoinPlan(merge: base.merge, forget: ['e7'], days: []);
+      final planId = await saveJoinPlan(dir, plan, null);
+      // The join saved its plan with the ledger, then the app stopped before
+      // the plan file was removed.
+      await ledger.startSync(
+        join: JoinStart(plan: plan, planId: planId),
+      );
+      expect(ledger.syncLedger!.local['join_plan_done'], planId);
+      // Restarted with the merge still pending, or after a round wrote it.
+      if (mergedBeforeRestart) await ledger.setLocal('pending_merge', null);
+      // What opening does with a joined ledger and a saved plan (LifeHost).
+      for (var restart = 0; restart < 2; restart++) {
+        final decided = loadJoinPlan(dir);
+        if (decided != null) {
+          await ledger.restoreJoinPlan(decided.plan, decided.id);
+          await clearJoinPlan(dir);
+        }
+        expect(loadJoinPlan(dir), isNull);
+        expect(
+          ledger.syncLedger!.local['pending_merge'],
+          mergedBeforeRestart ? isNull : plan.toJson(),
+        );
+      }
+    }
   });
 
   test('11 §10.1: a joined ledger missing its merge mark takes the saved '
@@ -185,12 +232,13 @@ void main() {
       ),
     );
     expect(ledger.syncLedger!.local['pending_merge'], isNull);
-    await ledger.restoreJoinPlan(plan);
+    await ledger.restoreJoinPlan(plan, 'p1');
     expect(ledger.syncLedger!.local['pending_merge'], plan.toJson());
+    expect(ledger.syncLedger!.local['join_plan_done'], 'p1');
   });
 
-  test('a join merge too large to write is dropped once and said, not '
-      'retried every round', () async {
+  test('a join merge too large to write is kept, takes no number and is '
+      'said every round', () async {
     final hub = FakeHub('hub-1');
     final keys = Keyring();
     final a = Ledger(
@@ -213,12 +261,15 @@ void main() {
     await b.startSync(join: JoinStart(plan: plan));
     await b.runSync((engine) => engine.sync(hub.as('B')));
     expect(b.syncLedger!.reachedGenesis, isTrue);
-    final first = await applyPendingMerge(b);
-    expect(first.wrote, isFalse);
-    expect(first.dropped, 'payload_too_large');
-    expect(b.syncLedger!.local['pending_merge'], isNull);
-    final second = await applyPendingMerge(b);
-    expect(second.dropped, isNull);
+    final next = b.syncLedger!.nextN;
+    for (var round = 0; round < 2; round++) {
+      final result = await applyPendingMerge(b);
+      expect(result.wrote, isFalse);
+      expect(result.stopped, 'merge_too_large');
+      // This phone's only copy of what it brings stays pending.
+      expect(b.syncLedger!.local['pending_merge'], plan.toJson());
+      expect(b.syncLedger!.nextN, next, reason: 'no number taken');
+    }
     expect(b.entries, isEmpty);
   });
 }

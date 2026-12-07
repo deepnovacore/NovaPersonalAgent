@@ -186,14 +186,61 @@ test('forgetting an item an unfolded merge skipped as identical forks no ghost a
     b.forbidden.add('SECRET-COFFEE')
     b.ledger.write(forget('e1'))
     assert.deepEqual(Object.keys(b.ledger.state().entries), ['e1'], `no ghost (foldFirst=${foldFirst})`)
-    assert.deepEqual(b.leaks, [])
+    // 11 §10.4: a merge copy that decided by comparing keeps its text until the erase is folded in.
+    if (foldFirst) assert.deepEqual(b.leaks, [])
+    else assert.doesNotMatch(reveal({...b.saved!, confirmed: []}), /SECRET-COFFEE/)
     hub.offline.clear()
     await settle([a, b])
     assertConverged([a, b])
     assert.deepEqual(Object.keys(a.ledger.state().entries), ['e1'])
     assert.equal(a.ledger.state().entries.e1!.deleted, 'user')
-    assert.deepEqual(b.leaks, [])
+    assert.doesNotMatch(reveal(b.saved), /SECRET-COFFEE/)
   }
+})
+
+test('11 §9: forgetting offline before an identical merge arrives forks no copy of the forgotten text', async () => {
+  const hub = new FakeHub(SPACE)
+  const keys = new Keyring()
+  const a = makeDevice(hub, keys, 'A', 'create')
+  a.ledger.write(put('e1', 'SECRET-TEA'))
+  await a.ledger.sync(a.hub)
+  const b = makeDevice(hub, keys, 'B', 'join')
+  await settle([a, b], 3)
+  // B forgets e1 offline: its checkpoint item is blanked before the merge is read.
+  hub.offline.add('B')
+  b.ledger.write(forget('e1'))
+  // A publishes a merge whose copy of e1 is identical: skipped on the formal log.
+  a.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [mergeCopy('e1', 'SECRET-TEA')]}})
+  await a.ledger.sync(a.hub)
+  hub.offline.clear()
+  await settle([a, b])
+  assertConverged([a, b])
+  assert.deepEqual(Object.keys(b.ledger.state().entries), ['e1'])
+  assert.equal(b.ledger.state().entries.e1!.deleted, 'user')
+  assert.doesNotMatch(reveal(b.saved), /SECRET-TEA/)
+  assert.equal(b.saved!.checkpoint.erased, undefined, 'the comparison hashes go once the erase is folded')
+})
+
+test('11 §9: forgetting offline keeps the fork a merge makes of a different copy', async () => {
+  const hub = new FakeHub(SPACE)
+  const keys = new Keyring()
+  const a = makeDevice(hub, keys, 'A', 'create')
+  a.ledger.write(put('e1', 'SECRET-MILK'))
+  await a.ledger.sync(a.hub)
+  const b = makeDevice(hub, keys, 'B', 'join')
+  await settle([a, b], 3)
+  const blank = {...(mergeCopy('e1', '') as Record<string, Json>), content: {}, evidence: [{ref: 'local:chat:c9:e1', hash: 'a'.repeat(64)}]}
+  hub.offline.add('B')
+  b.ledger.write(forget('e1'))
+  // Blanked in B's checkpoint, e1 now reads like this copy; on the formal log they differ and the merge forks.
+  a.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [blank]}})
+  await a.ledger.sync(a.hub)
+  const forked = Object.keys(a.ledger.state().entries).find(id => id.startsWith('e1~'))
+  assert.ok(forked !== undefined)
+  hub.offline.clear()
+  await settle([a, b])
+  assertConverged([a, b])
+  assert.deepEqual(Object.keys(b.ledger.state().entries).sort(), ['e1', forked])
 })
 
 test('an erase after a lost ack drops the sealed bytes and never resends what already landed', async () => {

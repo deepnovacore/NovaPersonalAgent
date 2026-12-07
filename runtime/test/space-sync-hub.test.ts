@@ -97,33 +97,33 @@ test('a round over a ledger that did not open fails instead of reporting a sync'
   }
 })
 
-test('a join merge too large to write is dropped once; the round still decides owners and says why', async () => {
-  const local: Record<string, unknown> = {pending_merge: {merge: {memory: []}, forget: [], days: []}}
-  let owners = 0, syncs = 0
+test('a join merge too large to write is kept, takes no number, and the round still decides owners and says why', async () => {
+  const plan = {merge: {memory: [{text: 'x'.repeat(4000)}]}, forget: ['e9'], days: []}
+  const local: Record<string, unknown> = {pending_merge: plan}
+  let owners = 0, syncs = 0, appended = 0
   const ledger = {
     available: true,
-    syncLedger: {get local() { return {...local} }, reachedGenesis: true},
+    syncLedger: {get local() { return {...local} }, reachedGenesis: true, payloadCapacity: 4000 * 4},
     runSync: async () => { syncs += 1 },
-    appendAll: () => { throw new Error('payload_too_large') },
+    appendAll: () => { appended += 1; return [] },
     setLocal: (key: string, value: unknown) => { if (value === null) delete local[key]; else local[key] = value },
   }
   const sync = Object.assign(Object.create(SpaceSync.prototype) as object, {
     health: 'synced', lastError: null, lastSynced: null, notify: () => {}, refreshChain: async () => {},
-    session: {log: () => ({})}, decideOwners: async () => { owners += 1 },
+    session: {log: () => ({})}, decideOwners: async () => { owners += 1 }, device: 'B',
   })
   Object.defineProperty(sync, 'removed', {value: false})
   const round = (sync as unknown as {runRound(ledger: unknown): Promise<void>})
-  await round.runRound(ledger)
   const after = sync as unknown as SpaceSync
-  assert.equal(after.health, 'failed')
-  assert.equal(after.lastError, 'payload_too_large')
-  assert.equal(owners, 1)
-  assert.equal(local.pending_merge, undefined)
-  assert.equal(syncs, 1)
-  // The next round no longer trips over it.
-  await round.runRound(ledger)
-  assert.equal(after.health, 'synced')
-  assert.equal(owners, 2)
+  for (const rounds of [1, 2]) {
+    await round.runRound(ledger)
+    assert.equal(after.health, 'failed')
+    assert.equal(after.lastError, 'merge_too_large')
+    assert.equal(owners, rounds)
+    assert.equal(syncs, rounds, 'the ledger log still syncs')
+    assert.equal(appended, 0, 'nothing written, no number taken')
+    assert.deepEqual(local.pending_merge, plan, 'this device\'s only copy of what it brings is kept')
+  }
 })
 
 test('a join plan whose merge the ledger would refuse is measured like the op it becomes', () => {

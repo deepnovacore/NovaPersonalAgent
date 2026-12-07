@@ -625,14 +625,110 @@ void main() {
         ['e1'],
         reason: 'no ghost (foldFirst=$foldFirst)',
       );
-      expect(b.leaks, isEmpty);
+      // 11 §10.4: a merge copy that decided by comparing keeps its text
+      // until the erase is folded in.
+      if (foldFirst) {
+        expect(b.leaks, isEmpty);
+      } else {
+        expect(
+          reveal({...b.saved!, 'confirmed': const []}),
+          isNot(contains('SECRET-COFFEE')),
+        );
+      }
       hub.offline.clear();
       await _settle([a, b], 12);
       _converged([a, b]);
       expect((a.ledger.state()['entries'] as Json).keys, ['e1']);
       expect(_entryOf(a, 'e1')['deleted'], 'user');
-      expect(b.leaks, isEmpty);
+      expect(reveal(b.saved), isNot(contains('SECRET-COFFEE')));
     }
+  });
+
+  Json mergeCopy(String id, Json content, {String? quote}) => {
+    'id': id,
+    'kind': 'fact',
+    'origin': 'stated',
+    'written_by': 'user',
+    'deleted': null,
+    'content': content,
+    'evidence': [
+      {'ref': 'local:chat:c9:$id', 'quote': ?quote, 'hash': 'a' * 64},
+    ],
+    'hashes': ['a' * 64],
+    'valid_until': null,
+    'created_at': '2026-11-01T00:00:00Z',
+    'updated_at': '2026-11-01T00:00:00Z',
+  };
+
+  test('11 §9: forgetting offline before an identical merge arrives forks no '
+      'copy of the forgotten text', () async {
+    final hub = FakeHub(_space);
+    final keys = Keyring();
+    final a = _make(hub, keys, 'A', 'create');
+    _write(a, _put('e1', 'SECRET-TEA'));
+    await a.ledger.sync(a.hub);
+    final b = _make(hub, keys, 'B', 'join');
+    await _settle([a, b], 3);
+    // B forgets e1 offline: its checkpoint item is blanked before the merge
+    // is read.
+    hub.offline.add('B');
+    _write(b, _forget('e1'));
+    // A publishes a merge whose copy of e1 is identical: skipped on the
+    // formal log.
+    _write(a, {
+      'by': 'system',
+      'type': 'merge',
+      'body': {
+        'memory': [
+          mergeCopy('e1', {'text': 'SECRET-TEA'}, quote: 'SECRET-TEA'),
+        ],
+      },
+    });
+    await a.ledger.sync(a.hub);
+    hub.offline.clear();
+    await _settle([a, b], 12);
+    _converged([a, b]);
+    expect((b.ledger.state()['entries'] as Json).keys, ['e1']);
+    expect(_entryOf(b, 'e1')['deleted'], 'user');
+    expect(reveal(b.saved), isNot(contains('SECRET-TEA')));
+    expect(
+      (b.saved!['checkpoint'] as Map).containsKey('erased'),
+      isFalse,
+      reason: 'the comparison hashes go once the erase is folded',
+    );
+  });
+
+  test('11 §9: forgetting offline keeps the fork a merge makes of a different '
+      'copy', () async {
+    final hub = FakeHub(_space);
+    final keys = Keyring();
+    final a = _make(hub, keys, 'A', 'create');
+    _write(a, _put('e1', 'SECRET-MILK'));
+    await a.ledger.sync(a.hub);
+    final b = _make(hub, keys, 'B', 'join');
+    await _settle([a, b], 3);
+    hub.offline.add('B');
+    _write(b, _forget('e1'));
+    // Blanked in B's checkpoint, e1 now reads like this copy; on the formal
+    // log they differ and the merge forks.
+    _write(a, {
+      'by': 'system',
+      'type': 'merge',
+      'body': {
+        'memory': [mergeCopy('e1', <String, dynamic>{})],
+      },
+    });
+    await a.ledger.sync(a.hub);
+    final forked = (a.ledger.state()['entries'] as Json).keys.firstWhere(
+      (id) => id.startsWith('e1~'),
+    );
+    hub.offline.clear();
+    await _settle([a, b], 12);
+    _converged([a, b]);
+    expect((b.ledger.state()['entries'] as Json).keys.toList()..sort(), [
+      'e1',
+      forked,
+    ]);
   });
 
   group('regressions from the S4 code review', () {

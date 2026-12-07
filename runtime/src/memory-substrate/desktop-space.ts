@@ -104,9 +104,8 @@ export class DesktopSpace {
     if (this.sync !== null && this.ledger.available && this.ledger.syncLedger === null) {
       if (this.sync.chain.creator === this.sync.device) this.ledger.startSync(this.sync)
       else this.resumeJoin(this.sync)
-    } else if (this.sync !== null && this.ledger.available && this.ledger.syncLedger?.local.pending_merge === undefined &&
-      !joinPending(this.directory) && loadJoinPlan(this.directory) !== null) {
-      // Joined, but stopped before the merge plan was saved with it (an older build saved it separately).
+    } else if (this.sync !== null && this.ledger.available && !joinPending(this.directory) && loadJoinPlan(this.directory) !== null) {
+      // Joined, and the plan file is still here: taken already (`join_plan_done`), or never saved with the ledger.
       this.resumeJoin(this.sync)
     }
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
@@ -461,13 +460,14 @@ export class DesktopSpace {
   private resumeJoin(sync: SpaceSync): void {
     const decided = joinPending(this.directory) ? null : loadJoinPlan(this.directory)
     if (this.ledger.syncLedger !== null) {
-      if (decided !== null) this.ledger.restoreJoinPlan(decided.plan)
+      // A plan the ledger has pending or marked taken is only deleted; one it never saw is written as decided.
+      if (decided !== null) this.ledger.restoreJoinPlan(decided.plan, decided.id)
       clearJoinPlan(this.directory)
       return
     }
     try {
       if (decided === null) throw new Error('join_unresolved')
-      this.ledger.startSync(sync, {plan: decided.plan, peeked: decided.peeked})
+      this.ledger.startSync(sync, {plan: decided.plan, peeked: decided.peeked, planId: decided.id})
       clearJoinPlan(this.directory)
     } catch {
       SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
@@ -519,10 +519,10 @@ export class DesktopSpace {
     const plan = joinPlan(joined.peeked.state, mine, choices)
     // 11 §1: a merge the ledger would refuse at write time is refused before it is saved.
     if (plan.merge !== null && mergeTooLarge(joined.sync.device, plan.merge)) return {error: 'payload_too_large'}
-    saveJoinPlan(this.directory, plan, joined.peeked.file)
+    const planId = saveJoinPlan(this.directory, plan, joined.peeked.file)
     markJoinPending(this.directory, false)
     this.joined = null
-    this.bind(joined.sync, {plan, peeked: joined.peeked.file})
+    this.bind(joined.sync, {plan, peeked: joined.peeked.file, planId})
     await this.round()
     return {admitted: true, ...this.status()}
   }

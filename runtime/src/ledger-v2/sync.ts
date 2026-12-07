@@ -1,5 +1,5 @@
 import type {Json, JsonObject} from './primitives.js'
-import {LEDGER_VERSION, dropErasedMergeCopies, emptyCheckpoint, isCheckpoint, isValidOp, opEnvelope, redact, replayFrom, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {LEDGER_VERSION, emptyCheckpoint, erasedDayHash, erasedMemoryHash, isCheckpoint, isValidOp, opEnvelope, redact, replayFrom, withoutErased, type Checkpoint, type ErasedItem, type LedgerState, type Op} from './replay.js'
 
 // 11-sync-spec.md: one Space ledger kept in step with the others through a blind hub log.
 // The engine is transport-agnostic: the hub, the keys and the storage are injected.
@@ -168,21 +168,52 @@ function opMaxN(seen: Checkpoint['seen'], device: string): number {
   return ranges.length === 0 ? 0 : ranges[ranges.length - 1]![1]
 }
 
-/** 11 §9: blank a forgotten entry's (or deleted day's) text inside a checkpoint without applying the erase itself. */
+/**
+ * 11 §9: blank a forgotten entry's (or deleted day's) text inside a checkpoint without applying the erase itself. The
+ * local `erased` table keeps the hash of what it said (once per op that wrote it), so a `merge` still compares with it.
+ */
 export function preErase(checkpoint: Checkpoint, op: Op): Checkpoint {
   const body = op.body as JsonObject
   const next = clone(checkpoint)
+  const record = (key: 'memory' | 'diary', id: string, item: JsonObject, hash: () => string): void => {
+    const table = next.erased ??= {}
+    const map: Record<string, ErasedItem> = table[key] ??= {}
+    if (Object.hasOwn(map, id) && map[id]!.op === item.op) return
+    Object.defineProperty(map, id, {value: {op: item.op as string, hash: hash()}, writable: true, enumerable: true, configurable: true})
+  }
   if (op.type === 'entry.forget' && typeof body.entry === 'string' && Object.hasOwn(next.state.entries, body.entry)) {
     const entry = next.state.entries[body.entry]!
+    record('memory', body.entry, entry, () => erasedMemoryHash(entry.content!))
     entry.content = {}
     entry.evidence = (entry.evidence as JsonObject[]).map(item => {
       const {quote: _quote, ...rest} = item
       return rest
     })
   } else if (op.type === 'diary.delete' && typeof body.day === 'string' && Object.hasOwn(next.state.diary.entries, body.day)) {
-    next.state.diary.entries[body.day]!.text = ''
+    const day = next.state.diary.entries[body.day]!
+    record('diary', body.day, day, () => erasedDayHash(day.text as string))
+    day.text = ''
   }
   return next
+}
+
+/**
+ * 11 §9: `erased` without the items the checkpoint no longer has as blanked (their erase was folded in, or another op
+ * wrote them since): a checkpoint with nothing left in it has no table.
+ */
+function pruneErased(checkpoint: Checkpoint): Checkpoint {
+  const erased = checkpoint.erased
+  if (erased === undefined) return checkpoint
+  const {entries, diary} = checkpoint.state
+  const keep = (map: Record<string, ErasedItem> | undefined, items: Record<string, JsonObject>): Record<string, ErasedItem> | undefined => {
+    if (map === undefined) return undefined
+    const kept = Object.fromEntries(Object.entries(map).filter(([id, item]) => Object.hasOwn(items, id) && items[id]!.op === item.op))
+    return Object.keys(kept).length === 0 ? undefined : kept
+  }
+  const memory = keep(erased.memory, entries), days = keep(erased.diary, diary.entries)
+  const next = withoutErased(checkpoint)
+  if (memory === undefined && days === undefined) return next
+  return {...next, erased: {...(memory === undefined ? {} : {memory}), ...(days === undefined ? {} : {diary: days})}}
 }
 
 // ---- record plaintext (11 §1) ----
@@ -308,7 +339,8 @@ function feedInner(reader: Reader, identity: SyncIdentity, entry: HubEntry): Exp
     }
     if (current.of === 'genesis') {
       if (!isCheckpoint(reader.space, payload)) return {kind: 'none'}
-      reader.checkpoint = payload
+      // 11 §9: `erased` is local only; one read from the hub says nothing.
+      reader.checkpoint = withoutErased(payload)
       reader.confirmed = []
       return {kind: 'none'}
     }
@@ -472,6 +504,11 @@ export class SyncLedger {
     return this.file.genesis.state === 'done'
   }
 
+  /** Space capacity on the hub: a single payload may use at most a quarter of it (11 §1). */
+  get payloadCapacity(): number {
+    return this.capacity
+  }
+
   /** The n the next own op will get. */
   get nextN(): number {
     return this.file.n + 1
@@ -602,7 +639,7 @@ export class SyncLedger {
   }
 
   private hasCheckpointContent(): boolean {
-    return JSON.stringify(this.file.checkpoint) !== JSON.stringify(emptyCheckpoint(this.file.space))
+    return JSON.stringify(withoutErased(this.file.checkpoint)) !== JSON.stringify(emptyCheckpoint(this.file.space))
   }
 
   private fold(): void {
@@ -618,11 +655,9 @@ export class SyncLedger {
 
   /** 11 §9: keep checkpoint, confirmed and pending free of text that an unconfirmed erase removes. */
   private reErase(): void {
-    const before = this.file.checkpoint
+    this.file.checkpoint = pruneErased(this.file.checkpoint)
     for (const op of this.pendingErases()) this.file.checkpoint = preErase(this.file.checkpoint, op)
-    // A merge copy skipped as identical to an item just blanked would no longer match it (11 §10.4).
-    const ops = dropErasedMergeCopies([...this.file.confirmed, ...this.file.pending], before, this.file.checkpoint)
-    const all = redact(ops, this.file.checkpoint) as Op[]
+    const all = redact([...this.file.confirmed, ...this.file.pending], this.file.checkpoint) as Op[]
     this.file.confirmed = all.slice(0, this.file.confirmed.length)
     this.file.pending = all.slice(this.file.confirmed.length)
   }
@@ -674,6 +709,8 @@ export class SyncLedger {
   // ---- genesis (11 §1, §2) ----
 
   private sealGenesis(gen: number): void {
+    // 11 §9: the genesis is the Space's checkpoint as sent, blanked items and all: nothing compares by hash after it.
+    this.file.checkpoint = withoutErased(this.file.checkpoint)
     const text = JSON.stringify(this.file.checkpoint)
     this.file.genesis = {state: 'sealed', gen}
     this.file.outbox = this.sealParts('genesis', text, gen).map(record => ({...record, kind: 'genesis' as const}))
@@ -1124,7 +1161,7 @@ export class SyncLedger {
       !value.open.every(group => isOpenGroup(this.file.space, group))) return null
     return {
       space: this.file.space,
-      checkpoint: value.checkpoint,
+      checkpoint: withoutErased(value.checkpoint),
       confirmed: [],
       open: value.open as OpenGroup[],
       cursor: snapshot.snapshotSeq,
@@ -1236,7 +1273,7 @@ export class SyncLedger {
   }
 
   private async putSnapshot(hub: Hub, at: {checkpoint: Checkpoint, open: OpenGroup[], cursor: number}): Promise<'ok' | 'stale'> {
-    const text = JSON.stringify({v: 1, ledger: LEDGER_VERSION, seq: at.cursor, checkpoint: at.checkpoint, open: at.open})
+    const text = JSON.stringify({v: 1, ledger: LEDGER_VERSION, seq: at.cursor, checkpoint: withoutErased(at.checkpoint), open: at.open})
     const epoch = this.identity.epoch()
     const head = {v: 1 as const, space: this.file.space, snapshotSeq: at.cursor, from: this.identity.device, epoch}
     // Cut the UTF-8 bytes on code point boundaries; every sealed part must fit the hub's record limit.

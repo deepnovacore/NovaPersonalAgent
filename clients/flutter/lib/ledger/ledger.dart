@@ -83,9 +83,12 @@ abstract interface class LedgerSyncSetup {
 /// when this device has nothing of its own to merge) and the Space's engine
 /// file read by the join flow ([peeked]; null starts from the hub).
 class JoinStart {
-  const JoinStart({this.plan, this.peeked});
+  const JoinStart({this.plan, this.peeked, this.planId});
   final JoinPlan? plan;
   final Json? peeked;
+
+  /// The saved plan's id, kept as `join_plan_done` with the plan (11 §10.1).
+  final String? planId;
 }
 
 /// Which legacy file a ledger's own persistence may still hold (see
@@ -740,12 +743,15 @@ class Ledger extends ChangeNotifier {
           sync = peeked == null
               ? SyncLedger.join(setupNow.hubSpace, options)
               : SyncLedger.open(peeked, options);
-          final plan = join.plan;
+          final plan = join.plan, planId = join.planId;
           // One save: a stop between this device's values and the merge plan
-          // would join without the merge (11 §10.1).
+          // would join without the merge, and the plan's id marks it taken,
+          // so a plan file a stop left behind is not applied again (11
+          // §10.1).
           sync.setLocalAll({
             ..._local,
             if (plan != null && !plan.isEmpty) 'pending_merge': plan.toJson(),
+            if (planId != null && planId.isNotEmpty) 'join_plan_done': planId,
           });
         } else {
           sync = SyncLedger.adopt(
@@ -760,17 +766,24 @@ class Ledger extends ChangeNotifier {
         _notify();
       });
 
-  /// 11 §10.1: a synced ledger without its join's pending mark while the
-  /// decided [plan] is still saved (an older build saved the file-local values
-  /// one by one and stopped in between): the merge is written as the user
-  /// decided.
-  Future<void> restoreJoinPlan(JoinPlan plan) => _serial(() async {
+  /// 11 §10.1: a synced ledger next to a saved [plan] it has neither pending
+  /// nor marked taken (`join_plan_done` equal to [id]): an older build saved
+  /// the file-local values one by one and stopped in between. The merge is
+  /// written as the user decided.
+  Future<void> restoreJoinPlan(JoinPlan plan, String id) => _serial(() async {
     _requireWritable();
     final sync = _sync;
-    if (sync == null || sync.local['pending_merge'] != null || plan.isEmpty) {
+    final local = sync?.local;
+    if (sync == null ||
+        local == null ||
+        local['pending_merge'] != null ||
+        (id.isNotEmpty && local['join_plan_done'] == id)) {
       return;
     }
-    sync.setLocal('pending_merge', plan.toJson());
+    sync.setLocalAll({
+      if (!plan.isEmpty) 'pending_merge': plan.toJson(),
+      if (id.isNotEmpty) 'join_plan_done': id,
+    });
     _local = Map<String, dynamic>.from(sync.local);
   });
 

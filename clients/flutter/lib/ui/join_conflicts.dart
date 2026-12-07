@@ -93,18 +93,67 @@ JoinReview? joinReview({
   );
 }
 
+/// What recording the user's choices came to (11 §10.1).
+enum JoinDecision {
+  /// The plan is saved: the join is decided.
+  saved,
+
+  /// This phone changed since the Space was read: the differences were
+  /// worked out again and some have no answer yet (the new list goes back to
+  /// the user, the answers still valid kept).
+  changed,
+
+  /// The Space shows no genesis and this phone now has something to merge:
+  /// it can take nothing.
+  emptied,
+
+  /// More than one merge op can carry (11 §1): choosing again cannot help.
+  tooLarge,
+
+  /// This phone's own state could not be read now: nothing is decided.
+  unread,
+}
+
 /// Saves the decision beside the binding: the settings kept from this phone
 /// (the push marker, always written so an older one cannot linger), then the
 /// join plan, empty when nothing is merged. The plan is what marks the join
 /// as decided ([LifeHost] drops a binding without one), so it goes last.
-Future<void> recordJoinDecision(
+///
+/// This phone may have written while the user chose: its state is read again
+/// here ([readMine]) and the differences worked out again, as the desktop
+/// does. When some have no valid answer the result is [JoinDecision.changed]
+/// with the new review; nothing is saved then.
+Future<({JoinDecision outcome, JoinReview? review})> recordJoinDecision(
   Directory directory, {
   required JoinPeek peeked,
-  required Json? mine,
+  required FutureOr<Json?> Function() readMine,
   required Map<String, JoinSide> choices,
   required List<JoinSettingRow> settings,
+  bool hasContent = false,
+  String language = 'zh',
   String device = '',
+  int? capacity,
 }) async {
+  final mine = await readMine();
+  if (hasContent && mine == null) {
+    return (outcome: JoinDecision.unread, review: null);
+  }
+  if (joinSpaceEmptied(peeked, mine)) {
+    return (outcome: JoinDecision.emptied, review: null);
+  }
+  final conflicts = mine == null
+      ? const <JoinConflict>[]
+      : joinConflicts(peeked.state, mine);
+  if (conflicts.any((c) => !c.options.contains(choices[c.key]))) {
+    return (
+      outcome: JoinDecision.changed,
+      review: (
+        conflicts: conflicts,
+        settings: settings,
+        items: joinItems(conflicts, settings, language),
+      ),
+    );
+  }
   final plan = mine == null
       ? const JoinPlan(merge: null, forget: [], days: [])
       : joinPlan(peeked.state, mine, {
@@ -113,14 +162,15 @@ Future<void> recordJoinDecision(
         });
   // 11 §1: a merge the ledger would refuse at write time is never saved.
   final merge = plan.merge;
-  if (merge != null && mergeTooLarge(device, merge)) {
-    throw StateError('payload_too_large');
+  if (merge != null && mergeTooLarge(device, merge, capacity: capacity)) {
+    return (outcome: JoinDecision.tooLarge, review: null);
   }
   SpaceLogs.useThisDeviceSettings(directory, [
     for (final row in settings)
       if (choices[row.key] == JoinSide.mine) ...row.keys,
   ]);
   await saveJoinPlan(directory, plan, peeked.file);
+  return (outcome: JoinDecision.saved, review: null);
 }
 
 String _text(Object? value) => value is String ? value : '';
@@ -280,6 +330,8 @@ Future<Map<String, JoinSide>?> chooseJoinConflicts(
   BuildContext context, {
   required String language,
   required List<JoinItem> items,
+  Map<String, JoinSide> initial = const {},
+  bool changed = false,
 }) => showNovaSheet<Map<String, JoinSide>>(
   context,
   isDismissible: false,
@@ -289,7 +341,12 @@ Future<Map<String, JoinSide>?> chooseJoinConflicts(
   shape: const RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
   ),
-  builder: (_) => _JoinConflictsSheet(language: language, items: items),
+  builder: (_) => _JoinConflictsSheet(
+    language: language,
+    items: items,
+    initial: initial,
+    changed: changed,
+  ),
 );
 
 class _Group {
@@ -333,15 +390,33 @@ final _groups = [
 ];
 
 class _JoinConflictsSheet extends StatefulWidget {
-  const _JoinConflictsSheet({required this.language, required this.items});
+  const _JoinConflictsSheet({
+    required this.language,
+    required this.items,
+    this.initial = const {},
+    this.changed = false,
+  });
   final String language;
   final List<JoinItem> items;
+
+  /// Answers from before this phone changed: kept where the difference is
+  /// still there with that option.
+  final Map<String, JoinSide> initial;
+
+  /// This phone changed since the Space was read and [items] is the new
+  /// list.
+  final bool changed;
   @override
   State<_JoinConflictsSheet> createState() => _JoinConflictsSheetState();
 }
 
 class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
-  final choices = <String, JoinSide>{};
+  late final choices = <String, JoinSide>{
+    for (final item in widget.items)
+      if (widget.initial[item.key] case final side?
+          when item.options.contains(side))
+        item.key: side,
+  };
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   /// Leaves without merging (the caller then leaves the Space); once some
@@ -462,6 +537,18 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
                     style: TextStyle(color: Nova.tertiary, fontSize: 12),
                   ),
                 ),
+                if (widget.changed)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Text(
+                      t(
+                        '刚才这部手机上又有了变化，已按最新内容重新对比；之前的选择还在。',
+                        'Something changed on this phone just now, so both sides were compared again; your earlier choices are kept.',
+                      ),
+                      key: const ValueKey('join.conflicts.changed'),
+                      style: NovaText.body.copyWith(color: Nova.secondary),
+                    ),
+                  ),
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),

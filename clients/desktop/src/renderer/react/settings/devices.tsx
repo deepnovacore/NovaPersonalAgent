@@ -310,7 +310,7 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
  const [text,setText]=useState(''),[code,setCode]=useState<string|null>(null),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
  // 11 §10.1: after the approval the Space is read once ('reading'), then every difference is asked ('conflicts');
  // a failed read waits for a retry ('unread'). Nothing is merged until the user has chosen.
- const [stage,setStage]=useState<{kind:'reading'|'unread'|'empty'}|{kind:'conflicts',conflicts:JoinConflict[],changed?:boolean}|null>(null)
+ const [stage,setStage]=useState<{kind:'reading'|'unread'|'empty'|'too_large'}|{kind:'conflicts',conflicts:JoinConflict[],changed?:boolean}|null>(null)
  // While a request is out: closing the dialog, or giving up, withdraws it, so a later approval binds nothing.
  const waiting=useRef(false),alive=useAlive()
  const withdraw=useCallback(()=>{if(!waiting.current)return;waiting.current=false;void space.action({action:'join_cancel'}).catch(()=>undefined)},[space])
@@ -345,6 +345,8 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
   try{
    const r=await space.action({action:'join_resolve',choices}).catch(()=>UNAVAILABLE)
    if(!alive.current)return
+   // More than one merge can carry: choosing again cannot help, so only cancelling is offered.
+   if(r?.error==='payload_too_large'){setError(null);setStage({kind:'too_large'});return}
    if(typeof r?.error==='string'){setError(failure(r.error));return}
    setError(null)
    // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
@@ -377,6 +379,11 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
     <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
     <Dialog.Title>{t('这个 Space 的内容已从服务器删除')}</Dialog.Title>
     <p className="devices-lead">{t('这台电脑上的东西没法并进去。取消后一切照旧；可以新建一个 Space，或在还有内容的设备上重新邀请。')}</p>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close></div>
+   </div>:stage?.kind==='too_large'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('要带的内容太多，放不进一次合并')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西都还在，也没有动那边。取消后一切照旧。')}</p>
     <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close></div>
    </div>:stage?.kind==='unread'?<div className="devices-center">
     <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>

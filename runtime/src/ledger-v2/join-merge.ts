@@ -223,13 +223,21 @@ const PLAN_FILE = 'join-plan.json'
 export const JOIN_PENDING = 'join-pending'
 export const JOIN_FILES = [PLAN_FILE, JOIN_PENDING]
 
-export function saveJoinPlan(directory: string, plan: JoinPlan, peeked: SyncFile | null): void {
-  writeFileAtomic(join(directory, PLAN_FILE), JSON.stringify({plan, peeked}))
+/** A decided join as saved: `id` names it, so the ledger can say it has taken this plan (`join_plan_done`). */
+export interface SavedJoinPlan {id: string, plan: JoinPlan, peeked: SyncFile | null}
+
+/** Saves the decided join under a new id, which is returned. */
+export function saveJoinPlan(directory: string, plan: JoinPlan, peeked: SyncFile | null): string {
+  const id = randomBytes(12).toString('base64url')
+  writeFileAtomic(join(directory, PLAN_FILE), JSON.stringify({id, plan, peeked}))
+  return id
 }
 
-export function loadJoinPlan(directory: string): {plan: JoinPlan, peeked: SyncFile | null} | null {
+export function loadJoinPlan(directory: string): SavedJoinPlan | null {
   try {
-    return JSON.parse(readFileSync(join(directory, PLAN_FILE), 'utf8')) as {plan: JoinPlan, peeked: SyncFile | null}
+    const saved = JSON.parse(readFileSync(join(directory, PLAN_FILE), 'utf8')) as Partial<SavedJoinPlan>
+    // A plan saved without an id (an older build) gets one that no ledger has taken.
+    return {id: typeof saved.id === 'string' ? saved.id : '', plan: saved.plan!, peeked: saved.peeked ?? null}
   } catch {
     return null
   }
