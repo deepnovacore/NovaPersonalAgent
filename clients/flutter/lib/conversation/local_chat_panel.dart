@@ -953,7 +953,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       _followQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _followQueued = false;
-        if (mounted && scroll.hasClients) {
+        // A finger may have taken the list since this was queued.
+        if (mounted && atBottom && scroll.hasClients) {
           scroll.jumpTo(scroll.position.maxScrollExtent);
         }
       });
