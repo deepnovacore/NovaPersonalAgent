@@ -85,7 +85,14 @@ class AssistantText extends StatelessWidget {
     // never Material's default body size or its extra letter spacing.
     final words = DefaultTextStyle.of(context).style.copyWith(letterSpacing: 0);
     // Set by a reply card that measured its paragraphs (see ReplyBubble).
-    final widths = ReplyParagraphWidths.of(context);
+    final blocks = replyBlocks(text);
+    var widths = ReplyParagraphWidths.of(context);
+    // Widths are measured one per plain line; when the card counted the
+    // reply differently (a fence it did not know), none of them line up.
+    if (widths != null &&
+        widths.length != blocks.where((b) => b != null && !b.fenced).length) {
+      widths = null;
+    }
     var paragraph = 0;
     Widget sized(Widget body) {
       final at = paragraph++;
@@ -143,7 +150,7 @@ class AssistantText extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final block in replyBlocks(text))
+        for (final block in blocks)
           if (block == null)
             // A blank line is a paragraph break.
             const SizedBox(height: 6)
@@ -151,7 +158,7 @@ class AssistantText extends StatelessWidget {
             markdown(block.text)
           else
             Padding(
-              padding: EdgeInsets.only(left: 18.0 * block.level),
+              padding: EdgeInsetsDirectional.only(start: 18.0 * block.level),
               child: sized(markdown(block.text)),
             ),
         for (final uri in mapLinks)
@@ -220,7 +227,9 @@ List<ReplyBlock?> replyBlocks(String text) {
   final indents = <int>[];
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
-    final fence = RegExp(r'^ {0,3}(`{3,}|~{3,})').firstMatch(line);
+    // A backtick fence's info string holds no backtick (CommonMark): a line
+    // like ```foo``` is inline code, not an opening fence.
+    final fence = RegExp(r'^ {0,3}(`{3,}(?=[^`]*$)|~{3,})').firstMatch(line);
     if (fence != null) {
       // An unclosed fence (mid-stream, say) runs to the end of the reply.
       var end = i + 1;

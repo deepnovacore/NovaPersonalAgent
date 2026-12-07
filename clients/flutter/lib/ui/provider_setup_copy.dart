@@ -24,11 +24,8 @@ class ProviderSetupCopy {
   String get payAsYouGoBilling => t('按量', 'Pay as you go');
 
   /// Says how the saved key will be paid for, where the provider sells both.
-  /// Command Code draws on plan credits, then bought ones: no single answer.
   String? billingNote(ModelPreset? preset) =>
-      switch (preset?.id == 'commandcode'
-      ? null
-      : ModelPreset.billingOf(preset?.id)) {
+      switch (ModelPreset.billingOf(preset?.id)) {
         Billing.plan => t(
           '按${preset!.label('zh')}的套餐额度用，不从余额扣费。',
           'Uses your ${preset.label('en')} quota, not your balance.',
@@ -55,6 +52,10 @@ class ProviderSetupCopy {
       t('不扣余额，点这里改成按量', 'Not your balance. Tap to use pay as you go');
   String billingPayDetected(String plan) =>
       t('这把 Key 没开 $plan，点这里改', 'This key has no $plan. Tap to change');
+  String billingUnknown(String plan) => t(
+    '没能确认这把 Key 有没有开 $plan，点这里手动选',
+    'Could not tell whether this key has $plan. Tap to choose',
+  );
   String billingPayChoose(String plan) =>
       t('开了 $plan 的点这里切换', 'Tap if you have $plan');
   String get planBadge => t('套餐', 'Plan');

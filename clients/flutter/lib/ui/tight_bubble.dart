@@ -124,7 +124,7 @@ bool _lonely(String line) {
 }
 
 final _block = RegExp(
-  r'^( {4}|\t)|^\s*([-*+]\s|\d+[.)]\s|>|\||```|!\[)|`|\]\(|https?://|nova-file:|amapuri:',
+  r'^( {4}|\t)|^\s*([-*+]\s|\d+[.)]\s|>|\||```|~~~|!\[)|`|\]\(|https?://|nova-file:|amapuri:',
   multiLine: true,
 );
 

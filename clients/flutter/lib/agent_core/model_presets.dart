@@ -120,12 +120,9 @@ class ModelPreset {
     'zhipu': 'zhipu-coding',
     'ark': 'ark-coding',
   };
-  static const _planOnly = {
-    'zai-coding',
-    'kimi-coding',
-    'opencode-go',
-    'commandcode',
-  };
+  // Command Code is left out: it draws on plan credits, then bought ones,
+  // so no single answer fits.
+  static const _planOnly = {'zai-coding', 'kimi-coding', 'opencode-go'};
 
   /// The pay-as-you-go preset whose chip [id] is folded into: a plan sold
   /// beside pay-as-you-go is one choice, and the key decides which address it

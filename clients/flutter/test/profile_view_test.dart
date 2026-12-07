@@ -145,7 +145,10 @@ void main() {
       expect([for (final item in view.memory) item.memoryId], ['c', 'b', 'a']);
       expect(view.memory.first.key, 'memory:c');
       expect(view.memory.first.quote, '原话c');
-      expect(view.hasContent, isTrue);
+      // Memories show on the assistant's page, not here: on their own they
+      // leave the profile empty, with its guide.
+      expect(view.hasContent, isFalse);
+      expect(view.isEmpty, isTrue);
     });
 
     test('only codes the user can clear ask for an action', () {

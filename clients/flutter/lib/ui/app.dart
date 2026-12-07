@@ -2875,7 +2875,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               assistantName: _assistantName,
               avatar: _progressAvatar,
             ),
-      diaryCount: diary?.entries.length,
+      diaryCount: diary == null ? null : () => diary.entries.length,
+      diaryChanges: diary,
       // The same profile the bottom bar's tab shows, kept current there.
       profile: _experience
           ? null

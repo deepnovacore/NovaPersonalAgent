@@ -121,6 +121,56 @@ void main() {
     expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
   });
 
+  testWidgets('a saved binding that cannot be read yet is never built over', (
+    tester,
+  ) async {
+    final host = _UnreadableBindingHost();
+    addTearDown(host.dispose);
+    await host.chooseHub('https://sync.example.org');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: DevicesPage(host: host),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('devices.add')));
+    await tester.pumpAndSettle();
+    expect(host.created, isFalse);
+    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+  });
+
+  testWidgets('the main buttons grow with large text instead of clipping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final host = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+    addTearDown(host.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 900),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: DevicesPage(host: host, language: 'en'),
+        ),
+      ),
+    );
+    await tester.pump();
+    final join = find.byKey(const ValueKey('devices.join'));
+    final label = find.descendant(of: join, matching: find.byType(Text));
+    expect(
+      tester.getSize(join).height,
+      greaterThanOrEqualTo(tester.getSize(label).height),
+    );
+    expect(tester.getSize(join).height, greaterThan(50));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an address is kept only once it answers like a hub', (
     tester,
   ) async {
@@ -137,10 +187,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: novaTheme(),
-        home: SyncServerPage(
-          host: host,
-          probe: (url) async => answers[url]!,
-        ),
+        home: SyncServerPage(host: host, probe: (url) async => answers[url]!),
       ),
     );
     await tester.tap(find.byKey(const ValueKey('server.own')));
@@ -162,34 +209,37 @@ void main() {
     );
   });
 
-  testWidgets('a check still out when the default is picked keeps the default',
-      (tester) async {
-    final host = LifeHost(
-      repository: LocalLife(MemoryLifePersistence()),
-      syncPrefs: MemoryBindingStore(),
-    );
-    addTearDown(host.dispose);
-    final answer = Completer<bool>();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: novaTheme(),
-        home: SyncServerPage(host: host, probe: (_) => answer.future),
-      ),
-    );
-    await tester.tap(find.byKey(const ValueKey('server.own')));
-    await tester.pump();
-    await tester.enterText(
-      find.byKey(const ValueKey('server.url')),
-      'https://sync.example.org',
-    );
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('server.default')));
-    await tester.pump();
-    answer.complete(true);
-    await tester.pump();
-    expect(host.hubChoice, isNull);
-  }, skip: configuredHub.isEmpty);
+  testWidgets(
+    'a check still out when the default is picked keeps the default',
+    (tester) async {
+      final host = LifeHost(
+        repository: LocalLife(MemoryLifePersistence()),
+        syncPrefs: MemoryBindingStore(),
+      );
+      addTearDown(host.dispose);
+      final answer = Completer<bool>();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: SyncServerPage(host: host, probe: (_) => answer.future),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('server.own')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('server.url')),
+        'https://sync.example.org',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('server.default')));
+      await tester.pump();
+      answer.complete(true);
+      await tester.pump();
+      expect(host.hubChoice, isNull);
+    },
+    skip: configuredHub.isEmpty,
+  );
 
   testWidgets('emptying the address forgets the one kept before', (
     tester,
@@ -335,4 +385,23 @@ class MemoryBindingStore implements BindingStore {
   @override
   Future<void> write(String key, String? value) async =>
       value == null ? values.remove(key) : values[key] = value;
+}
+
+/// A Space whose saved binding is there but cannot be adopted now (keychain
+/// locked, ledger not open).
+class _UnreadableBindingHost extends LifeHost {
+  _UnreadableBindingHost()
+    : super(
+        repository: LocalLife(MemoryLifePersistence()),
+        syncPrefs: MemoryBindingStore(),
+      );
+  bool created = false;
+  @override
+  Future<bool> adoptSavedBinding() async =>
+      throw StateError('ledger_unavailable');
+  @override
+  Future<String> createSyncedSpace(String hubUrl) async {
+    created = true;
+    throw StateError('created');
+  }
 }

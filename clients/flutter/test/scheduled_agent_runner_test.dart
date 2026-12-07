@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +49,20 @@ class FixtureSettings extends ModelSettings {
     model: 'fixture',
     key: 'fixture-key',
   );
+}
+
+/// Leaves the app while a request is in flight.
+class _Leaving extends ScheduleModel {
+  void Function()? leave;
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration config,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) {
+    leave?.call();
+    return super.stream(config, messages, tools: tools);
+  }
 }
 
 class ScheduleModel extends ModelClient {
@@ -461,6 +477,79 @@ void main() {
       'life_update',
     ];
 
+    // What NovaBackgroundExecution answers: no first lease off screen.
+    List<String> nativeLease({required bool onScreen}) {
+      const channel = MethodChannel('nova/execution/v1');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return call.method == 'begin'
+            ? {'mode': onScreen ? 'background_network' : 'foreground_required'}
+            : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return calls;
+    }
+
+    void onIos() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    }
+
+    for (final headless in [true, false]) {
+      test('an OS wake runs without a lease (headless: $headless)', () async {
+        onIos();
+        final calls = nativeLease(onScreen: false);
+        await create(null);
+        final value = runner(ScheduleModel(), headless: headless);
+        // The headless engine gets no lifecycle callbacks.
+        headless
+            ? value.start()
+            : value.didChangeAppLifecycleState(AppLifecycleState.paused);
+        now = DateTime.utc(2026, 10, 17, 9);
+        await value.osWake();
+        expect(repo.runs.single['status'], 'completed');
+        expect(calls, isEmpty);
+      });
+    }
+    for (final state in [
+      AppLifecycleState.resumed,
+      AppLifecycleState.inactive,
+    ]) {
+      test('a run started while ${state.name} takes the iOS lease', () async {
+        onIos();
+        final calls = nativeLease(onScreen: true);
+        await create(null);
+        final value = runner(ScheduleModel());
+        value.didChangeAppLifecycleState(state);
+        now = DateTime.utc(2026, 10, 17, 9);
+        await value.wake();
+        expect(calls.first, 'begin');
+        expect(calls.last, 'end');
+      });
+    }
+    test('off screen without an OS wake, a queued iOS run waits', () async {
+      onIos();
+      nativeLease(onScreen: true);
+      await create(null);
+      await create(null);
+      final model = _Leaving();
+      final value = runner(model);
+      model.leave = () =>
+          value.didChangeAppLifecycleState(AppLifecycleState.paused);
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(repo.runs.map((r) => r['status']), ['completed', 'claimed']);
+      // A Space sync wakes the runner off screen too.
+      await value.wake();
+      expect(repo.runs.last['status'], 'claimed');
+      model.leave = null;
+      value.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await value.wake();
+      expect(repo.runs.last['status'], 'completed');
+    });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);
       final model = ScheduleModel();
