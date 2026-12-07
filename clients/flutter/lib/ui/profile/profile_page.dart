@@ -377,7 +377,8 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _menu(ProfileView view) {
     final items = [
-      if (view.hasContent) ...[
+      // Memories are not shown here any more, yet the export still has them.
+      if (view.hasContent || view.memory.isNotEmpty) ...[
         (
           'markdown',
           LucideIcons.fileText,

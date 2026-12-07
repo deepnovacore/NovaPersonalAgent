@@ -36,7 +36,8 @@ Future<void> openAssistantHome(
   required String language,
   LocalMemoryStore? memory,
   Widget? diary,
-  int? diaryCount,
+  int Function()? diaryCount,
+  Listenable? diaryChanges,
   AssistantProfileScope? profile,
   VoidCallback? onEditUserName,
   VoidCallback? onEditPersona,
@@ -55,6 +56,7 @@ Future<void> openAssistantHome(
           memory: memory,
           diary: diary,
           diaryCount: diaryCount,
+          diaryChanges: diaryChanges,
           profile: profile,
           onEditUserName: onEditUserName,
           onEditPersona: onEditPersona,
@@ -89,6 +91,7 @@ class AssistantHomePage extends StatefulWidget {
     this.memory,
     this.diary,
     this.diaryCount,
+    this.diaryChanges,
     this.profile,
     this.onEditUserName,
     this.onEditPersona,
@@ -108,7 +111,9 @@ class AssistantHomePage extends StatefulWidget {
   final Widget? diary;
 
   /// How many entries [diary] holds, for its tab; no count when null.
-  final int? diaryCount;
+  /// Read again whenever [diaryChanges] fires.
+  final int Function()? diaryCount;
+  final Listenable? diaryChanges;
 
   /// The user's profile for 「关于阿哲」; that tab says there is none
   /// without it.
@@ -231,7 +236,8 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     // The tab is titled with the user's name, which 「关于阿哲」 can change.
-    listenable: UserNameStore.shared,
+    // The diary's count moves as entries are written or deleted.
+    listenable: Listenable.merge([UserNameStore.shared, ?widget.diaryChanges]),
     builder: (context, _) =>
         widget.profile?.call(context, _page) ?? _page(null),
   );
@@ -358,7 +364,7 @@ class _AssistantHomePageState extends State<AssistantHomePage> {
                     icon: LucideIcons.notebookPen,
                     label: t('日记', 'Diary'),
                     hue: Nova.voice,
-                    count: switch (widget.diaryCount) {
+                    count: switch (widget.diaryCount?.call()) {
                       final n? => _items(
                         n,
                         '篇',
