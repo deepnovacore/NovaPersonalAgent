@@ -57,11 +57,19 @@ import Network
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
     NovaSpacePush.shared.wake(completionHandler)
   }
+  // A reminder the user set rings with Nova on screen too; anything else is as before.
+  override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if notification.request.identifier.hasPrefix(NovaReminders.prefix) {
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+    super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+  }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
     let info = response.notification.request.content.userInfo
     var opened: [String: String] = [:]
-    for (key, field) in [("nova_task", "task"), ("nova_conversation", "conversation"), ("nova_message", "message")] {
+    for (key, field) in [("nova_task", "task"), ("nova_conversation", "conversation"), ("nova_message", "message"), ("nova_todo", "todo")] {
       if let value = info[key] as? String { opened[field] = value }
     }
     if !opened.isEmpty {

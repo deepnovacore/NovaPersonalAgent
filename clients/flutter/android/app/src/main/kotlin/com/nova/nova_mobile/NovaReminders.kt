@@ -142,7 +142,8 @@ object NovaReminders {
 
     /** "Snooze 10 min": books [entry]'s tag again at now + 10 min without waiting for Dart; returns that time. */
     @Synchronized fun snooze(app: Context, entry: ReminderEntry, now: Long): Long {
-        val again = entry.copy(at = now + NovaReminderPlan.SNOOZE_MS, snoozed = true)
+        // Whole seconds: Dart writes the todo's remind_at back to the second, and rebooks from it.
+        val again = entry.copy(at = (now + NovaReminderPlan.SNOOZE_MS) / 1000 * 1000, snoozed = true)
         prefs(app).edit().putString(again.tag, again.json()).apply()
         schedule(app, again)
         return again.at
@@ -154,7 +155,8 @@ object NovaReminders {
     /** Undo of a snooze: cancels the +10 min alarm if it is still the one booked for [tag]. */
     @Synchronized fun unsnooze(app: Context, tag: String, until: Long) {
         val prefs = prefs(app)
-        if (read(app, tag)?.at != until) return
+        // Compared to the second: Dart may have rebooked it from the remind_at it wrote.
+        if (read(app, tag)?.at?.div(1000) != until / 1000) return
         app.getSystemService(AlarmManager::class.java).cancel(alarm(app, tag))
         prefs.edit().remove(tag).apply()
     }

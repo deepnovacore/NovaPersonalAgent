@@ -19,11 +19,13 @@ const REMINDER_ACTION_PLATFORMS=new Set(['darwin','win32']),MOMENT=/^\d{4}-\d{2}
 const two=value=>String(value).padStart(2,'0')
 /** The instant on this machine's clock, whatever offset it was written with. */
 const localClock=moment=>{const date=new Date(moment);return `${two(date.getHours())}:${two(date.getMinutes())}`}
+/** A day that exists: Date.parse rolls 02-30 over to March instead of failing. */
+const realDay=moment=>{const [y,m,d]=moment.slice(0,10).split('-').map(Number);const day=new Date(Date.UTC(y,m-1,d));return !Number.isNaN(Date.parse(moment))&&day.getUTCFullYear()===y&&day.getUTCMonth()===m-1&&day.getUTCDate()===d}
 function parseReminders(payload){
  const items=payload?.items
  if(!Array.isArray(items)||items.length>1000)throw Error('invalid reminder payload')
  return items.map(item=>{
-  if(typeof item?.id!=='string'||!item.id||item.id.length>512||typeof item.todo_id!=='string'||!item.todo_id||item.todo_id.length>256||typeof item.title!=='string'||typeof item.remind_at!=='string'||!MOMENT.test(item.remind_at))throw Error('invalid reminder payload')
+  if(typeof item?.id!=='string'||!item.id||item.id.length>512||typeof item.todo_id!=='string'||!item.todo_id||item.todo_id.length>256||typeof item.title!=='string'||typeof item.remind_at!=='string'||!MOMENT.test(item.remind_at)||!realDay(item.remind_at))throw Error('invalid reminder payload')
   return {id:item.id,todo_id:item.todo_id,title:item.title.trim().slice(0,MAX_TITLE)||'Nova',remind_at:item.remind_at,fresh:item.fresh===true}
  })
 }
@@ -58,7 +60,7 @@ export function createSystemNotifier({Notification,platform=process.platform,isE
   * shown rings even with the workbench in front (it is what the user asked for, not a result to glance at); one the
   * list no longer carries was completed, cancelled or rescheduled somewhere, so its banner is withdrawn.
   */
- const reminders=new Map(),rung=new Set()
+ const reminders=new Map(),rung=new Set(),retried=new Set()
  function remind(payload){
   const items=parseReminders(payload),current=new Set(items.map(item=>item.id))
   for(const [id,notification] of reminders)if(!current.has(id)){reminders.delete(id);try{notification.close()}catch{/* already gone */}}
@@ -77,14 +79,14 @@ export function createSystemNotifier({Notification,platform=process.platform,isE
    const release=()=>{if(reminders.get(item.id)===notification)reminders.delete(item.id)}
    const target={todo_id:item.todo_id,remind_at:item.remind_at}
    notification.on('show',()=>{state='working';error=null})
-   notification.on('failed',(_event,reason)=>{release();rung.delete(item.id);reminderFailed();state='failed';error=String(reason??'unknown').slice(0,160);log('system_notification_failed')})
+   notification.on('failed',(_event,reason)=>{release();/* Offered once more; failing again (notifications off at the OS) it stays rung, or every snapshot would retry it. */if(!retried.has(item.id)){retried.add(item.id);while(retried.size>MAX_SEEN)retried.delete(retried.values().next().value);rung.delete(item.id);reminderFailed()}state='failed';error=String(reason??'unknown').slice(0,160);log('system_notification_failed')})
    notification.on('click',()=>{release();activate({})})
    notification.on('close',release)
    if(actions)notification.on('action',(event,index)=>{release();const chosen=event?.actionIndex??index;if(chosen===0||chosen===1)reminderAction({...target,action:chosen===0?'done':'snooze'})})
    notification.show()
    // Only a banner the OS took counts as rung; a failed one is offered again with the next list.
    reminders.set(item.id,notification);remember(item);shown++
-  }catch{failed++;log('system_notification_failed')}
+  }catch{failed++;log('system_notification_failed');/* Offered once more, like an async failure; then it counts as rung. */if(retried.has(item.id))remember(item);else{retried.add(item.id);while(retried.size>MAX_SEEN)retried.delete(retried.values().next().value)}}
   return !failed?'shown':shown?'partial':'failed'
  }
  async function openSystemSettings(){

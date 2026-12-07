@@ -2171,6 +2171,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         (_reminders?.todos != null) != todos) {
       final had = _reminders != null;
       _reminders?.dispose();
+      // The last set goes first (snoozed and overdue ones included): the new
+      // one books on creation, and a clear after it would undo that.
+      if (had) unawaited(ScheduleWake.remind(const [], clear: true));
       _reminders = repository == null && !todos
           ? null
           : ScheduleReminders(
@@ -2179,10 +2182,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               todos: todos ? _todoRowsReady : null,
               todoChanges: todos ? lifeHost : null,
             );
-      // Another Space, or none whose reminders ring here: they go too.
-      if (had && _reminders == null) {
-        unawaited(ScheduleWake.remind(const [], clear: true));
-      }
     }
     final work = repository == null ? null : _spaceLogs?.work;
     if (!identical(_remindersWork?.$1, work)) {

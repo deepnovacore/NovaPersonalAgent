@@ -136,28 +136,31 @@ enum NovaReminders {
     booking = true; queue.removeFirst()()
   }
   static func book(_ list: [[String: Any]], done: @escaping (Error?) -> Void) throws {
-    var parsed: [(String, String, String, Double, Bool)] = []
+    var parsed: [(String, String, String, Double, String?)] = []
     for item in list.prefix(60) {
       guard let tag = item["tag"] as? String, valid(tag), let title = item["title"] as? String, let body = item["body"] as? String, let at = item["at"] as? NSNumber else { throw Invalid() }
       // With `todo`: a reminder the owner set on a to-do (issue #44).
       let todo = item["todo"] as? String
       if let todo, todo.isEmpty || todo.count > 128 { throw Invalid() }
-      parsed.append((tag, title, body, at.doubleValue, todo != nil))
+      parsed.append((tag, title, body, at.doubleValue, todo))
     }
     queue.append { replace(parsed) { error in booking = false; done(error); next() } }
     next()
   }
-  private static func replace(_ list: [(String, String, String, Double, Bool)], done: @escaping (Error?) -> Void) {
+  private static func replace(_ list: [(String, String, String, Double, String?)], done: @escaping (Error?) -> Void) {
     let prefs = NovaPushCrypto.prefs()
     let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? true
     var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
     var local = Calendar.current; local.timeZone = .current
     var wanted: [String: UNNotificationRequest] = [:], due: [String: Double] = [:]
-    for (tag, title, body, at, personal) in list {
+    for (tag, title, body, at, todo) in list {
+      let personal = todo != nil
       let date = Date(timeIntervalSince1970: at / 1000)
       guard date > Date(), withdrawn(tag) != at else { continue }
       due[tag] = at
       let content = UNMutableNotificationContent()
+      // Opening it shows the to-do's day (Android passes the same id).
+      if let todo { content.userInfo = ["nova_todo": todo] }
       // T3 and quiet hours, as for the Space's notices (board B ⑤).
       if prefs.showContent { content.title = String(title.prefix(120)); content.body = String(body.prefix(240)) }
       else { (content.title, content.body) = NovaPushCrypto.generic("reminder", chinese: chinese) }

@@ -106,10 +106,10 @@ object NovaScheduleBridge {
                     }
                     "release" -> { if (owner === engine) release(); result.success(null) }
                     "requestNotifications" -> {
-                        activity.get()?.let { current ->
-                            if (Build.VERSION.SDK_INT >= 33 && current.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) { NovaPermissions.markAsked(current, "notifications"); current.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 48271) }
-                        }
-                        result.success(null)
+                        // Answers once the dialog is answered, so readiness is not read while it is still open.
+                        if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                            NovaPermissions.request(app, "notifications") { result.success(null) }
+                        } else result.success(null)
                     }
                     "notifyWaiting" -> { notifyWaiting(app); result.success(null) }
                     "cancelNotice" -> {
