@@ -43,4 +43,47 @@ void main() {
     expect(find.byType(Image), findsNothing);
     expect(find.text('A'), findsOneWidget);
   });
+
+  testWidgets('a bundled logo keeps its hairline on top of the artwork', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(child: ProviderLogo('openai')),
+      ),
+    );
+    final box = tester.widget<DecoratedBox>(
+      find
+          .ancestor(of: find.byType(Image), matching: find.byType(DecoratedBox))
+          .last,
+    );
+    expect(box.position, DecorationPosition.foreground);
+    final shape = (box.decoration as ShapeDecoration).shape;
+    expect((shape as OutlinedBorder).side.style, BorderStyle.solid);
+  });
+
+  testWidgets('the fallback letter keeps a whole grapheme', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(child: ProviderLogo(null, name: '👩‍💻 lab')),
+      ),
+    );
+    expect(find.text('👩‍💻'), findsOneWidget);
+  });
+
+  test('every bundled logo is declared in pubspec.yaml', () {
+    // The assets are listed file by file, so a new mark must be added there
+    // too or Image.asset fails at run time.
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    for (final file in providerLogoFiles.values.toSet()) {
+      expect(
+        pubspec,
+        contains('- assets/providers/$file.png'),
+        reason: '$file.png is not declared',
+      );
+      expect(File('assets/providers/$file.png').existsSync(), isTrue);
+    }
+  });
 }

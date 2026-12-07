@@ -60,21 +60,33 @@ class ProviderLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     final asset = assetFor(presetId);
     if (asset != null) {
-      return AppIconTile(
-        color: const Color(0xffffffff),
-        size: size,
-        glyph: 1,
-        child: Image.asset(
-          asset,
-          fit: BoxFit.cover,
-          filterQuality: FilterQuality.medium,
+      // The opaque white artwork fills the tile and would hide the hairline
+      // AppIconTile draws beneath it, so the hairline is drawn on top here.
+      return DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(size * .225),
+            side: const BorderSide(
+              color: Color(0xffdde2ea),
+              strokeAlign: BorderSide.strokeAlignInside,
+            ),
+          ),
+        ),
+        child: AppIconTile(
+          color: const Color(0xffffffff),
+          size: size,
+          glyph: 1,
+          child: Image.asset(
+            asset,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.medium,
+          ),
         ),
       );
     }
     final source = (name ?? presetId ?? '').trim();
-    final letter = source.isEmpty
-        ? '?'
-        : String.fromCharCode(source.runes.first).toUpperCase();
+    final letter = source.isEmpty ? '?' : source.characters.first.toUpperCase();
     return AppIconTile(
       color: Nova.inset,
       size: size,

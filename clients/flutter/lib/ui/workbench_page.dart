@@ -878,10 +878,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       VoidCallback? onTap,
       bool quiet = false,
     }) => Padding(
-      padding: const EdgeInsets.only(right: 10),
+      padding: const EdgeInsetsDirectional.only(end: 10),
+      // The ink below is hidden from the screen reader, so the action lives
+      // here.
       child: Semantics(
         button: true,
+        enabled: onTap != null,
         label: label,
+        onTap: onTap,
         child: ExcludeSemantics(
           child: Opacity(
             opacity: quiet ? .5 : 1,
@@ -893,7 +897,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               child: InkWell(
                 onTap: onTap,
                 child: SizedBox(
-                  width: 132,
+                  width: 140,
                   child: Padding(
                     padding: const EdgeInsets.all(14),
                     child: Column(
@@ -903,7 +907,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         const SizedBox(height: 8),
                         Text(
                           title,
-                          maxLines: 1,
+                          // A long English area takes a second line.
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Nova.text,
@@ -949,7 +954,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         ),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(16, 0, 6, 12),
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 6, 12),
           child: IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
