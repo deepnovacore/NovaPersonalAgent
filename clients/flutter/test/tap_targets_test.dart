@@ -61,7 +61,7 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    final label = find.text('Make it a goal');
+    final label = find.byTooltip('Make it a goal');
     final area = find.ancestor(
       of: label,
       matching: find.byWidgetPredicate(
@@ -70,9 +70,13 @@ void main() {
     );
     expect(tester.getSize(area.first).height, 44);
     final pill = find
-        .ancestor(of: label, matching: find.byType(Material))
+        .descendant(of: label, matching: find.byType(Material))
         .first;
     expect(tester.getSize(pill).height, 36);
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    expect(find.bySemanticsLabel(RegExp('Make it a goal')), findsOneWidget);
+    semantics.dispose();
     // Just above the drawn pill: still the button.
     await tester.tapAt(
       Offset(tester.getCenter(label).dx, tester.getTopLeft(pill).dy - 3),

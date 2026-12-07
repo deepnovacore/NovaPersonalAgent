@@ -297,6 +297,42 @@ void main() {
     );
   });
 
+  testWidgets('saved providers and chips show the provider logo', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      _Backend(
+        saved: [
+          const SavedProvider(
+            id: 'a',
+            endpoint: _openRouter,
+            label: 'OpenRouter',
+          ),
+          const SavedProvider(
+            id: 'b',
+            endpoint: 'https://llm.example.test/v1',
+            label: 'example',
+          ),
+        ],
+      ),
+    );
+    Iterable<String> assets(String key) => tester
+        .widgetList<Image>(
+          find.descendant(of: _key(key), matching: find.byType(Image)),
+        )
+        .map((i) => (i.image as AssetImage).assetName);
+    expect(assets('provider.saved.a'), ['assets/providers/openrouter.png']);
+    expect(assets('provider.saved.b'), isEmpty);
+    expect(
+      find.descendant(of: _key('provider.saved.b'), matching: find.text('E')),
+      findsOneWidget,
+    );
+    await tester.tap(_key('provider.add'));
+    await tester.pumpAndSettle();
+    expect(assets('provider.chip.deepseek'), ['assets/providers/deepseek.png']);
+  });
+
   testWidgets('English readers get English provider names', (tester) async {
     await _open(tester, _Backend(), language: 'en');
     for (final id in [

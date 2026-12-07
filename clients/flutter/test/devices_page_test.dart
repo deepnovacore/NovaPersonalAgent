@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/life_host.dart';
+import 'package:nova_mobile/ledger/ledger.dart' show LedgerFailure;
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/hub_client.dart';
 import 'package:nova_mobile/sync/sync_crypto.dart';
 import 'package:nova_mobile/ui/devices_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
@@ -45,6 +47,49 @@ void main() {
       );
     });
   }
+
+  test('a sync failure is named by what went wrong', () {
+    expect(
+      syncFailureText(const HubFailure('unreachable'), 'zh'),
+      '连不上同步服务器，联网后再试',
+    );
+    expect(
+      syncFailureText(const HubFailure('space_full', 409), 'zh'),
+      '同步服务器拒绝了请求（space_full）',
+    );
+    expect(
+      syncFailureText(StateError('ledger_unavailable'), 'zh'),
+      '本机数据还没准备好，稍后再试',
+    );
+    expect(
+      syncFailureText(const LedgerFailure('ledger_read_only'), 'en'),
+      'This device’s data isn’t ready yet. Try again shortly.',
+    );
+  });
+
+  testWidgets('a local failure to turn sync on is not reported as offline', (
+    tester,
+  ) async {
+    // An injected repository has no ledger: creating the Space fails here,
+    // with the hub never asked.
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: MemoryBindingStore(),
+    );
+    addTearDown(host.dispose);
+    await host.chooseHub('https://sync.example.org');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: DevicesPage(host: host),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('devices.add')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连不上'), findsNothing);
+    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+  });
 
   testWidgets('an address is kept only once it answers like a hub', (
     tester,

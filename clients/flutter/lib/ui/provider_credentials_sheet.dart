@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/model_client.dart';
 import 'components.dart';
+import 'provider_logo.dart';
 import 'credential_ui.dart';
 import 'theme.dart';
 
@@ -29,6 +30,25 @@ List<(String, String)> _orderedSpeechServices(String language) {
     ('ElevenLabs', ProviderCredentials.elevenLabsEndpoint),
   ];
   return isZh ? [volcengine, ...global] : [...global, volcengine];
+}
+
+/// The [ProviderLogo] id for a speech service or model provider's address.
+String? _serviceLogoId(String endpoint) {
+  String? scope;
+  try {
+    scope = ProviderCredentials.scopeForEndpoint(endpoint);
+  } on AgentFailure {
+    scope = null;
+  }
+  for (final address in [endpoint, ?scope]) {
+    if (address == ProviderCredentials.volcengineAsrEndpoint ||
+        address == ProviderCredentials.volcengineTtsEndpoint) {
+      return 'volcengine';
+    }
+    if (address == ProviderCredentials.elevenLabsEndpoint) return 'elevenlabs';
+    if (address == 'https://api.together.ai/v1') return 'together';
+  }
+  return ModelPreset.forEndpoint(scope ?? endpoint)?.id;
 }
 
 /// A readable name for a key's service: a known speech service or model
@@ -206,6 +226,14 @@ class _SpeechCredentialsPageState extends State<_SpeechCredentialsPage> {
                   NovaTile(
                     surface: Nova.sheetCell,
                     key: ValueKey('speech.key.${entry.id}'),
+                    leading: ProviderLogo(
+                      _serviceLogoId(entry.endpoint),
+                      name: _serviceName(
+                        entry.endpoint,
+                        widget.language,
+                        label: entry.label,
+                      ),
+                    ),
                     title: _serviceName(
                       entry.endpoint,
                       widget.language,
@@ -330,6 +358,13 @@ Future<String?> _editCredential(
                     ])
                       ChoiceChip(
                         key: ValueKey('credential.provider.$address'),
+                        avatar: address == 'custom'
+                            ? null
+                            : ProviderLogo(
+                                _serviceLogoId(address),
+                                name: name,
+                                size: 18,
+                              ),
                         label: Text(name),
                         selected: selection == address,
                         onSelected: busy

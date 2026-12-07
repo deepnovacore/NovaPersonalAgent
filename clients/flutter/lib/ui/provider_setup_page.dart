@@ -16,6 +16,7 @@ import '../agent_core/model_probe.dart';
 import '../agent_core/provider_credentials.dart';
 import '../settings/model_settings_backend.dart';
 import 'components.dart';
+import 'provider_logo.dart';
 import 'credential_ui.dart';
 import 'local_dialog.dart';
 import 'provider_setup_copy.dart';
@@ -536,7 +537,10 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   for (final p in _saved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
-                      leading: const NovaIconTile(LucideIcons.cloud),
+                      leading: ProviderLogo(
+                        p.presetId ?? ModelPreset.forEndpoint(p.endpoint)?.id,
+                        name: p.labelFor(widget.language),
+                      ),
                       title: p.labelFor(widget.language),
                       subtitle: Text(
                         _shortUrl(p.endpoint) +
@@ -595,6 +599,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                           _presetId == p.id)
                         ChoiceChip(
                           key: ValueKey('provider.chip.${p.id}'),
+                          avatar: ProviderLogo(
+                            p.id,
+                            name: p.label(widget.language),
+                            size: 18,
+                          ),
                           label: Text(p.label(widget.language)),
                           selected: _presetId == p.id,
                           onSelected: (_) => _choose(p.id),

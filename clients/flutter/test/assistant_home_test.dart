@@ -4,7 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/memory/memory_page.dart';
 import 'package:nova_mobile/ui/assistant_home_page.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/ui/diary_page.dart';
+import 'package:nova_mobile/ui/glass.dart' show debugNovaGlass;
+import 'package:nova_mobile/ui/home_header.dart' show HeaderKey;
+import 'package:nova_mobile/ui/profile/profile_view.dart';
 import 'package:nova_mobile/ui/profile/recency_group.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 
@@ -29,6 +33,9 @@ void main() {
     WidgetTester tester, {
     VoidCallback? onEdit,
     String language = 'zh',
+    ProfileView? profile,
+    VoidCallback? onEditName,
+    AssistantHomeSegment initial = AssistantHomeSegment.memory,
   }) async {
     final changes = ValueNotifier(0);
     addTearDown(changes.dispose);
@@ -44,6 +51,10 @@ void main() {
           language: language,
           memory: store,
           onEditPersona: onEdit,
+          initial: initial,
+          diaryCount: entries.length,
+          onEditUserName: onEditName,
+          profile: profile == null ? null : (context, child) => child(profile),
           diary: DiaryList(
             changes: changes,
             entries: () => entries,
@@ -87,7 +98,7 @@ void main() {
     expect(
       tester.getSemantics(find.text('日记')),
       matchesSemantics(
-        label: '日记',
+        label: '日记，2 篇',
         isButton: true,
         hasSelectedState: true,
         isSelected: true,
@@ -154,7 +165,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     final diary = tester.getSemantics(find.text('日记'));
     expect(diary.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
-    tester.semantics.tap(find.semantics.byLabel('日记'));
+    tester.semantics.tap(find.semantics.byLabel('日记，2 篇'));
     await tester.pumpAndSettle();
     expect(find.text('硬盘报警那晚他有点慌。'), findsOneWidget);
     semantics.dispose();
@@ -162,8 +173,8 @@ void main() {
     await store.close();
   });
 
-  testWidgets('the pencil and the segments take a 44 pt tap; the pencil '
-      'still looks 36', (tester) async {
+  testWidgets('the pencil badge and the segment cards take a 44 pt tap; the '
+      'badge looks 32', (tester) async {
     await open();
     var edits = 0;
     await pump(tester, onEdit: () => edits++);
@@ -178,10 +189,15 @@ void main() {
         (w) => w is Container && w.decoration is BoxDecoration,
       ),
     );
-    expect(tester.getSize(circle), const Size.square(36));
+    expect(tester.getSize(circle), const Size.square(32));
+    // It sits on the portrait's lower trailing edge, not in a header.
+    final portrait = tester.getRect(find.byKey(const ValueKey('pet')));
+    final badge = tester.getRect(circle);
+    expect(badge.center.dx, greaterThan(portrait.center.dx));
+    expect(badge.center.dy, greaterThan(portrait.center.dy));
     final segments = find.byKey(const ValueKey('assistant-home.segments'));
-    expect(tester.getSize(segments).height, 44);
-    // The top edge, above the 36 pt track, picks the segment under it.
+    expect(tester.getSize(segments).height, greaterThanOrEqualTo(44));
+    // The tray's edge, outside the card, picks the card over it.
     await tester.tapAt(
       Offset(
         tester.getCenter(find.text('日记')).dx,
@@ -207,6 +223,97 @@ void main() {
     expect(find.byType(MemoryPage), findsNothing);
     expect(find.bySemanticsLabel('记得 3 件关于你的事'), findsOneWidget);
     expect(find.text('养了一只猫'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('on iOS 26 the pencil stays on the portrait, not in the bar', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    addTearDown(() => debugNovaGlass = null);
+    await open();
+    var edits = 0;
+    await pump(tester, onEdit: () => edits++);
+    expect(find.byKey(const ValueKey('assistant-home.edit')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(HeaderKey),
+        matching: find.byIcon(LucideIcons.pencil),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('assistant-home.edit')));
+    expect(edits, 1);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('three tabs: about the user, memory and diary, with counts', (
+    tester,
+  ) async {
+    await open();
+    var renames = 0;
+    await pump(
+      tester,
+      onEditName: () => renames++,
+      initial: AssistantHomeSegment.about,
+      profile: ProfileView(
+        about: const ProfileItem(
+          section: 'about',
+          title: '介绍',
+          text: '做后端，说话直接。',
+        ),
+        interests: const [
+          ProfileItem(section: 'interests', title: '骑行', text: ''),
+        ],
+        coreTags: const [
+          ProfileItem(section: 'keywords', title: '端侧推理', text: ''),
+        ],
+      ).withRemark('一个把事情拆得很干净的人。'),
+    );
+    expect(find.text('关于你'), findsOneWidget);
+    expect(find.text('3 项'), findsOneWidget);
+    expect(find.text('2 条'), findsOneWidget);
+    expect(find.text('2 篇'), findsOneWidget);
+    expect(find.text('一个把事情拆得很干净的人。'), findsOneWidget);
+    expect(find.text('做后端，说话直接。'), findsOneWidget);
+    expect(find.text('骑行'), findsOneWidget);
+    expect(find.text('端侧推理'), findsOneWidget);
+    // The memories wait offstage.
+    expect(find.text('喜欢晨跑'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('about-user.name')));
+    expect(renames, 1);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('without a profile the about tab says so', (tester) async {
+    await open();
+    await pump(tester, initial: AssistantHomeSegment.about);
+    expect(find.text('还没有关于你的画像。'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('memory chips filter facts and preferences', (tester) async {
+    await open();
+    await pump(tester);
+    expect(find.text('住在杭州'), findsOneWidget);
+    expect(find.text('喜欢晨跑'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('memory.filter.preference')));
+    await tester.pumpAndSettle();
+    expect(find.text('住在杭州'), findsNothing);
+    expect(find.text('喜欢晨跑'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('memory.filter.fact')));
+    await tester.pumpAndSettle();
+    expect(find.text('住在杭州'), findsOneWidget);
+    expect(find.text('喜欢晨跑'), findsNothing);
+    // Each card says its kind in words, not by colour alone.
+    expect(find.textContaining('事实 · '), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('memory.filter.all')));
+    await tester.pumpAndSettle();
+    expect(find.text('喜欢晨跑'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await store.close();
   });
