@@ -27,6 +27,7 @@ const providerLogoFiles = <String, String>{
   'minimax': 'minimax',
   'minimax-global': 'minimax',
   'opencode-go': 'opencode',
+  'commandcode': 'commandcode',
   'stepfun': 'stepfun',
   'ark': 'ark',
   'ark-coding': 'ark',

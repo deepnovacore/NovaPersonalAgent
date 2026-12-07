@@ -140,6 +140,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                 "approval" -> Pair(if (chinese) "需要你确认" else "Needs your confirmation", open)
                 "reminder" -> Pair(if (chinese) "到点了" else "It's time", open)
                 "result" -> Pair(if (chinese) "有新结果" else "New result", open)
+                "message" -> Pair(if (chinese) "Nova 有新消息" else "New message from Nova", open)
                 else -> Pair("NearSide", open)
             }
         }
@@ -167,6 +168,8 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                 else NotificationChannel(channel, if (chinese) "结果与确认" else "Results and confirmations", NotificationManager.IMPORTANCE_DEFAULT))
             val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("nova_notification_id", tag).putExtra("nova_push_handle", handle)
+                // What opening it shows; only the values sealed inside the notice.
+                .putExtra("nova_message", decoded?.message).putExtra("nova_conversation", decoded?.conversation)
             // Extras are not part of PendingIntent identity: an opaque URI keeps distinct notifications distinct.
             intent.data = android.net.Uri.parse("nova-push://open/" + android.net.Uri.encode(handle) + "/" + android.net.Uri.encode(tag))
             val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -184,7 +187,11 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
             val event = mutableMapOf("type" to "open", "notificationId" to id)
             (vendor?.get("handle") as? String)?.let { event["handle"] = it }
             intent.getStringExtra("nova_push_handle")?.let { event["handle"] = it }
-            intent.removeExtra("nova_notification_id"); intent.removeExtra("nova_push_handle"); emit(event)
+            // The message it shows opens the way a task notification's does (`takeOpened`).
+            val message = intent.getStringExtra("nova_message"); val conversation = intent.getStringExtra("nova_conversation")
+            intent.removeExtra("nova_notification_id"); intent.removeExtra("nova_push_handle")
+            intent.removeExtra("nova_message"); intent.removeExtra("nova_conversation"); emit(event)
+            if (message != null) NovaScheduleBridge.openedMessage(message, conversation)
         }
     }
 }

@@ -205,7 +205,7 @@ void main() {
       expect(backend.credentialSaves.single.providerId, 'zhipu-coding');
       expect(backend.credentialSaves.single.endpoint, plan);
       expect(find.textContaining('套餐额度'), findsOneWidget);
-      expect(find.textContaining(' · 套餐'), findsOneWidget);
+      expect(find.text('套餐'), findsWidgets);
     });
 
     testWidgets('without a plan the key goes to pay as you go, and says so', (
@@ -213,13 +213,13 @@ void main() {
     ) async {
       final backend = zhipu((_) => noPlan);
       await _open(tester, backend);
-      await _chip(tester, 'zhipu-coding');
+      await _chip(tester, 'zhipu');
       await _type(tester, 'provider.key', 'abc.def');
       await _test(tester);
       expect(backend.credentialSaves.single.providerId, 'zhipu');
       expect(backend.credentialSaves.single.endpoint, pay);
       expect(find.textContaining('从账户余额扣'), findsOneWidget);
-      expect(find.textContaining(' · 按量'), findsOneWidget);
+      expect(find.text('按量'), findsOneWidget);
     });
 
     testWidgets('an unclear answer leaves the chosen address alone', (
@@ -233,6 +233,73 @@ void main() {
       await _type(tester, 'provider.key', 'abc.def');
       await _test(tester);
       expect(backend.credentialSaves.single.endpoint, pay);
+    });
+
+    testWidgets('one chip for Zhipu; the pasted key is checked before saving', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      expect(_key('provider.chip.zhipu-coding'), findsNothing);
+      await _chip(tester, 'zhipu');
+      expect(find.text('贴 Key 后自动判断扣套餐还是扣余额'), findsOneWidget);
+      await _type(tester, 'provider.key', 'abc.def');
+      expect(find.textContaining('正在确认'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      expect(_key('provider.planTips'), findsOneWidget);
+      // Still the Zhipu chip, now on the plan's address.
+      final chip = tester.widget<ChoiceChip>(_key('provider.chip.zhipu'));
+      expect(chip.selected, isTrue);
+      final probes = backend.probeCalls.length;
+      await _test(tester);
+      // Settled while typing: saving asks the plan address no second time.
+      // Only the model test itself; no second plan check.
+      expect(backend.probeCalls.length - probes, 1);
+      expect(backend.credentialSaves.single.endpoint, plan);
+    });
+
+    testWidgets('the billing row switches by hand and keeps the choice', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => noPlan);
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('按量付费 · 扣账户余额'), findsOneWidget);
+      expect(_key('provider.planTips'), findsNothing);
+      await tester.tap(_key('provider.billing'));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _test(tester);
+      // The plan refuses this key, but the hand-made choice is not undone.
+      expect(backend.credentialSaves.where((i) => i.endpoint == pay), isEmpty);
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+    });
+
+    testWidgets('Bailian plan keys are told apart by their prefix', (
+      tester,
+    ) async {
+      await _open(tester, _Backend());
+      expect(_key('provider.chip.bailian-coding'), findsNothing);
+      await _chip(tester, 'qwen');
+      await _type(tester, 'provider.key', 'sk-sp-abc');
+      expect(find.textContaining('Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _type(tester, 'provider.key', 'sk-abc');
+      expect(find.text('按量付费 · 扣账户余额'), findsOneWidget);
+    });
+
+    testWidgets('a plan-only provider says so without asking', (tester) async {
+      await _open(tester, _Backend());
+      await _chip(tester, 'opencode-go');
+      expect(find.text('OpenCode Go · 扣套餐额度'), findsOneWidget);
+      expect(_key('provider.planTips'), findsOneWidget);
+      await _chip(tester, 'deepseek');
+      expect(_key('provider.billing'), findsNothing);
+      expect(_key('provider.planTips'), findsNothing);
     });
 
     testWidgets('other providers send no plan request', (tester) async {
@@ -264,10 +331,14 @@ void main() {
     expect(wrap, findsOneWidget);
     expect(
       find.descendant(of: wrap, matching: find.byType(ChoiceChip)),
-      findsNWidgets(modelPresets.length + 1),
+      // Plans sold beside pay-as-you-go share their brand's chip.
+      findsNWidgets(
+        modelPresets.where((p) => ModelPreset.chipOf(p.id) == null).length + 1,
+      ),
     );
     for (final preset in modelPresets) {
-      expect(find.text(preset.name), findsWidgets, reason: preset.id);
+      if (ModelPreset.chipOf(preset.id) != null) continue;
+      expect(find.textContaining(preset.name), findsWidgets, reason: preset.id);
     }
     expect(_key('provider.baseUrl'), findsNothing);
     expect(_key('provider.model'), findsNothing);

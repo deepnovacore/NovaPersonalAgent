@@ -110,6 +110,7 @@ flutter:
     # see docs/ASSET_PUBLICATION.md.
     - assets/providers/anthropic.png
     - assets/providers/ark.png
+    - assets/providers/commandcode.png
     - assets/providers/deepseek.png
     - assets/providers/elevenlabs.png
     - assets/providers/gemini.png

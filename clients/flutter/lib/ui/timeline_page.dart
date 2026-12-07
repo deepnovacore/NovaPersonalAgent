@@ -8,7 +8,7 @@ import 'timeline_briefs.dart';
 import 'timeline_palette.dart';
 import 'motion.dart';
 
-/// Optional summary surface for the Today header.
+/// Optional summary surface for the Days header.
 ///
 /// The generated brief list implements this so the page can report how many
 /// brief entries belong to today without reading profile storage itself.
@@ -23,7 +23,7 @@ abstract interface class TimelineOpeningSource {
   String? timelineOpening();
 }
 
-/// Optional line said under the Today header while the generated brief is
+/// Optional line said under the Days header while the generated brief is
 /// being written (local results); null says nothing.
 abstract interface class TimelineProgressSource {
   Widget? timelineProgress();

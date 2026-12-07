@@ -58,26 +58,33 @@ async function host(dir:string,options:Record<string,unknown>={}){
 }
 const article=(n:number)=>({id:'a'+n,source_id:'bbc',title:'Voice model '+n,summary:'Voice models '+n+' improve latency',url:'https://example.com/n'+n,published_at:NOW.toISOString(),first_seen:NOW.toISOString(),content_hash:'h'+n,read:false,saved:false,ranking:null})
 const reason=(n:number)=>'与你关注的 Voice AI 相关（'+n+'）'
+const proactiveCount=(h:PersonalAgentHost)=>h.snapshot().conversations.messages.filter(m=>m.conversation_id==='chat:main'&&m.origin==='proactive').length
+// News waits for a digest slot by default; a snoozed item comes back on its own and goes through the news admission rules, so the tests below use it to reach them.
+const snoozeNews=async(h:PersonalAgentHost,until:string)=>{for(const row of h.snapshot().feed.filter(f=>f.subject_key.startsWith('news:')&&f.user_state!=='snoozed'))await h.action({id:row.id,action:'snooze',snooze_until:until})}
 
-test('an admitted article becomes one news feed item that reaches the main conversation, once',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-host-'));const h=await host(dir)
+test('an admitted article becomes one news feed item that waits for a digest, and reaches the main conversation once when it comes back',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-host-'));let current=NOW;const h=await host(dir,{now:()=>current})
  try{
   assert.equal(await h.admitNews(article(1),reason(1)),'admitted');assert.equal(await h.admitNews(article(1),reason(1)),'suppressed_duplicate')
   const feedItem=h.snapshot().feed.find(f=>f.subject_key==='news:a1')!;assert.equal(feedItem.kind,'notify');assert.equal(feedItem.title,'Voice model 1')
   assert.match(feedItem.prepared!.text,/example\.com\/n1/);assert.equal(feedItem.prepared!.trust,'untrusted_external')
+  assert.deepEqual([feedItem.arbitration?.tier,feedItem.arbitration?.reason],['digest','news_default']);assert.equal(proactiveCount(h),0,'news does not interrupt on its own')
+  await snoozeNews(h,'2026-09-20T12:00:00Z');current=new Date('2026-09-20T12:00:01Z');await h.flushNotifications();await h.flushNotifications()
   const main=h.snapshot().conversations.messages.filter(m=>m.conversation_id==='chat:main'&&m.origin==='proactive')
   assert.equal(main.length,1);assert.match(main[0]!.text,/Voice model 1/)
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
 })
 test('news has its own daily allowance and never uses up the one for briefs and suggestions',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-quota-'));const h=await host(dir)
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-quota-'));let current=NOW;const h=await host(dir,{now:()=>current})
  try{
   assert.equal(await h.admitNews(article(1),reason(1)),'admitted');assert.equal(await h.admitNews(article(2),reason(2)),'admitted')
   assert.equal(await h.admitNews(article(3),reason(3)),'capped','the third one today waits for tomorrow')
-  const messages=()=>h.snapshot().conversations.messages.filter(m=>m.conversation_id==='chat:main'&&m.origin==='proactive').length
+  const messages=()=>proactiveCount(h)
+  assert.equal(messages(),0,'both wait for a digest')
+  await snoozeNews(h,'2026-09-20T12:00:00Z');current=new Date('2026-09-20T12:00:01Z');await h.flushNotifications()
   assert.equal(messages(),2)
-  assert.equal(h.notifications.deliveredToday(['brief','suggestion'],'UTC',NOW.getTime()),0,'the shared proactive allowance is untouched')
-  assert.equal(h.notifications.deliveredToday(['news'],'UTC',NOW.getTime()),2)
+  assert.equal(h.notifications.deliveredToday(['brief','suggestion'],'UTC',current.getTime()),0,'the shared proactive allowance is untouched')
+  assert.equal(h.notifications.deliveredToday(['news'],'UTC',current.getTime()),2)
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
 })
 test('turning proactive discovery off silences news pushes too',async()=>{
@@ -88,11 +95,12 @@ test('turning proactive discovery off silences news pushes too',async()=>{
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
 })
 test('news keeps flowing when the shared allowance for briefs and suggestions is set to one',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-shared-'));const h=await host(dir)
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-shared-'));let current=NOW;const h=await host(dir,{now:()=>current})
  try{
   await h.command({type:'personal.command',request_id:'cap',method:'discovery.configure',params:{proactive_daily_cap:1}})
   assert.equal(await h.admitNews(article(1),reason(1)),'admitted');assert.equal(await h.admitNews(article(2),reason(2)),'admitted')
-  const delivered=h.snapshot().conversations.messages.filter(m=>m.conversation_id==='chat:main'&&m.origin==='proactive').length
+  await snoozeNews(h,'2026-09-20T12:00:00Z');current=new Date('2026-09-20T12:00:01Z');await h.flushNotifications()
+  const delivered=proactiveCount(h)
   assert.equal(delivered,2,'a shared cap of one would have deferred the second article')
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
 })
@@ -126,8 +134,16 @@ test('a next-day refresh pushes already-ranked fresh backlog without another mod
   await h.news.refresh();await hitCap;await new Promise(resolve=>setImmediate(resolve));await waitFor(2);assert.equal(news().length,2,'today admits only two');assert.equal(rankCalls,1)
   current=new Date('2026-09-21T09:00:00Z');await h.news.refresh();await waitFor(3)
   assert.equal(news().length,3,'the remaining article is still fresh after the daily allowance resets');assert.equal(rankCalls,1,'cached rankings do not need another model call')
-  assert.equal(h.snapshot().conversations.messages.filter(row=>row.conversation_id==='chat:main'&&row.origin==='proactive').length,3)
+  assert.equal(h.snapshot().conversations.messages.filter(row=>row.conversation_id==='chat:main'&&row.origin==='proactive').length,0,'news waits for a digest instead of interrupting')
+  assert.ok(news().every(row=>row.arbitration?.tier==='digest'),'every admitted article waits for a digest')
   await h.news.refresh();await h.flushNotifications();assert.equal(news().length,3,'a later refresh does not push the same article twice')
+  // The morning slot (08:30 UTC, half an hour ago) releases the backlog as separate news messages of one group, within the news allowance of two a day.
+  await h.scheduledTick();await h.flushNotifications()
+  const released=h.snapshot().conversations.messages.filter(row=>row.conversation_id==='chat:main'&&row.origin==='proactive')
+  assert.equal(released.length,2,'two of the three: the news allowance');assert.ok(released.every(row=>row.proactive?.kind==='news'&&row.proactive.group==='digest:UTC:2026-09-21:morning'),'each its own news message, one group')
+  assert.equal(released[0]!.text.split('\n')[0],'Voice model 3','today\'s article first, then the newer of yesterday\'s')
+  assert.equal(h.notifications.deliveredToday(['news'],'UTC',current.getTime()),2,'each article in the group uses the news allowance')
+  assert.equal(news().filter(row=>row.arbitration?.group===undefined).length,1,'the third waits for a later day')
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
 })
 test('a refresh recovers cached rankings after discovery is re-enabled and the host restarts',async()=>{
@@ -153,9 +169,11 @@ test('articles held back overnight cannot add up to more than the daily news all
   await h.command({type:'personal.command',request_id:'tz',method:'discovery.configure',params:{timezone:'UTC'}})
   const delivered=()=>h.snapshot().conversations.messages.filter(m=>m.conversation_id==='chat:main'&&m.origin==='proactive').length
   assert.equal(await h.admitNews(article(1),reason(1)),'admitted');assert.equal(await h.admitNews(article(2),reason(2)),'admitted')
+  await snoozeNews(h,'2026-09-19T23:30:00Z');current=new Date('2026-09-19T23:31:00Z');await h.flushNotifications()
   assert.equal(delivered(),0,'quiet hours hold both back')
   current=new Date('2026-09-20T09:00:00Z')
   assert.equal(await h.admitNews(article(3),reason(3)),'admitted');assert.equal(await h.admitNews(article(4),reason(4)),'admitted')
+  await snoozeNews(h,'2026-09-20T09:30:00Z');current=new Date('2026-09-20T09:31:00Z')
   await h.flushNotifications()
   assert.equal(delivered(),2,'four were admitted across two days, but only two may reach the user on one day')
  }finally{await h.close();await rm(dir,{recursive:true,force:true})}
@@ -196,7 +214,7 @@ test('news admitted during quiet hours is not delivered once discovery or news h
  for(const off of ['discovery','news'] as const){
   const f=await overnight()
   try{
-   assert.equal(await f.h.admitNews(at('2026-09-20T22:00:00Z'),reason(1)),'admitted');assert.equal(f.delivered(),0,'quiet hours hold it')
+   assert.equal(await f.h.admitNews(at('2026-09-20T22:00:00Z'),reason(1)),'admitted');await snoozeNews(f.h,'2026-09-20T23:00:00Z');f.at('2026-09-20T23:00:01Z');await f.h.flushNotifications();assert.equal(f.delivered(),0,'quiet hours hold it')
    if(off==='discovery')await f.h.command({type:'personal.command',request_id:'off',method:'discovery.configure',params:{enabled:false}})
    else await f.h.news.configure({enabled:false,interests:[],explore:false})
    f.at('2026-09-21T09:00:00Z');await f.h.flushNotifications()
@@ -209,7 +227,7 @@ test('news keeps the age it had when it was published, so a night in quiet hours
  try{
   assert.equal(await f.h.admitNews(at('2026-09-20T01:00:00Z'),reason(1)),'admitted','23 hours old at admission')
   assert.equal(f.h.snapshot().feed.find(x=>x.subject_key==='news:a1')!.expires_at,'2026-09-21T01:00:00.000Z','expires 24 hours after publication, not after admission')
-  f.at('2026-09-21T09:00:00Z');await f.h.flushNotifications()
+  await snoozeNews(f.h,'2026-09-20T23:00:00Z');f.at('2026-09-21T09:00:00Z');await f.h.flushNotifications()
   assert.equal(f.delivered(),0,'by the time quiet hours end it is 32 hours old and is dropped')
  }finally{await f.close()}
 })
@@ -230,7 +248,7 @@ test('blocking the source invalidates queued news before quiet hours end',async(
 for(const matches of [false,true])test(`interest edits hold queued news until current-profile ranking finishes (matches=${matches})`,async()=>{
  const f=await overnight()
  try{
-  await f.h.admitNews(at('2026-09-20T22:00:00Z'),reason(1))
+  await f.h.admitNews(at('2026-09-20T22:00:00Z'),reason(1));await snoozeNews(f.h,'2026-09-20T23:00:00Z')
   const message=feedNotification(f.h.snapshot().feed.find(x=>x.subject_key==='news:a1')!)
   await f.h.news.configure({enabled:true,interests:['Astronomy'],explore:false})
   assert.equal(f.h.news.pushEligibility('a1'),'pending')
@@ -259,4 +277,59 @@ test('disabled, expired and missing news is invalid even during quiet hours',asy
    await f.h.flushNotifications();assert.equal(f.delivered(),0)
   }finally{await f.close()}
  }
+})
+
+/**
+ * Runs the real push path once (the host's news store, its push candidates and the ranked hook) for one ranked article `a1`.
+ * `interests` are the stored interests and `matches` the article's ranking; `life` replaces the goal and todo rows. Returns the pushed item, if any.
+ */
+async function linkedPush(options:{interests?:{id:string;text:string;weight:number;seeded?:boolean}[];matches?:{interest_id:string;score:number;quote:string}[];goals?:Record<string,unknown>[];todos?:Record<string,unknown>[];discovery?:boolean}={}){
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-link-'))
+ const at='2026-09-01T00:00:00.000Z',row={note:'',version:1,created_at:at,updated_at:at}
+ // The news service judges freshness by the real clock.
+ const fresh=new Date().toISOString()
+ const goals=(options.goals??[{title:'Ship the Voice AI assistant'}]).map((g,i)=>({...row,id:'g'+i,status:'active',success_criteria:'',idea_id:null,cadence:'off',...g}))
+ const todos=(options.todos??[{title:'Voice AI demo prep'}]).map((t,i)=>({...row,id:'t'+i,status:'open',due:null,goal_id:null,idea_id:null,...t}))
+ await writeFile(join(dir,'state.json.life.json'),JSON.stringify({todos,ideas:[],goals,profile:{about:'',version:0},receipts:{}}),{mode:0o600})
+ await writeFile(join(dir,'state.json.news.json'),JSON.stringify({version:1,profile_version:1,enabled:true,explore:false,interests:options.interests??[{id:'voice',text:'Voice AI',weight:1}],blocked:[],sources:[],rank_error:null,items:[{...article(1),published_at:fresh,first_seen:fresh,ranking:{id:'a1',matches:options.matches??[{interest_id:'voice',score:1,quote:'Voice model 1'}],reason:reason(1),profile_version:1,ready_at:NOW.toISOString()}}]}),{mode:0o600})
+ const h=new PersonalAgentHost({discoveryWindow:{quietMs:0,maxMs:0},path:join(dir,'state.json'),userScope:'u',pool:new SuggestionPool(),memory:()=>undefined,evidence:()=>null,now:()=>NOW})
+ await h.open()
+ try{
+  if(options.discovery===false)await h.command({type:'personal.command',request_id:'off',method:'discovery.configure',params:{enabled:false}})
+  const candidates=h.news.pushCandidates().map(a=>a.id)
+  if(candidates.length){
+   const admit=h.admitNews.bind(h);let settle:()=>void=()=>undefined
+   h.admitNews=async(...args)=>{const result=await admit(...args);settle();return result}
+   const done=new Promise<void>(resolve=>{settle=resolve});h.news.options.ranked!();await done
+  }else{h.news.options.ranked!();await new Promise(resolve=>setTimeout(resolve,20))}
+  return {candidates,pushed:h.snapshot().feed.find(f=>f.subject_key==='news:a1')}
+ }finally{await h.close();await rm(dir,{recursive:true,force:true})}
+}
+test('an article matching a confirmed interest that an active goal names says so first, without naming the goal, and keeps the digest tier',async()=>{
+ const {candidates,pushed}=await linkedPush();assert.deepEqual(candidates,['a1']);assert.ok(pushed)
+ assert.equal(pushed.why_now,'和你手上在办的事有关。'+reason(1),'a fixed prefix: no goal or todo title is copied')
+ assert.doesNotMatch(JSON.stringify(pushed),/Ship the Voice AI assistant|Voice AI demo prep/u,'no title anywhere in the item')
+ assert.deepEqual([pushed.arbitration?.tier,pushed.arbitration?.reason],['digest','news_default'])
+})
+test('a todo the user wrote links when no goal does; one recorded from a message, a suggestion or a source does not',async()=>{
+ const {pushed}=await linkedPush({goals:[]});assert.equal(pushed?.why_now,'和你手上在办的事有关。'+reason(1))
+ for(const extra of [{auto_recorded:true,provenance_refs:['ev:1']},{provenance_refs:['ev:1']},{source_suggestion_id:'s1'}]){
+  const {pushed:other}=await linkedPush({goals:[{title:'Ship the Voice AI assistant',...extra}],todos:[{title:'Voice AI demo prep',...extra}]})
+  assert.equal(other?.why_now,reason(1),JSON.stringify(extra))
+ }
+})
+test('interests only seeded from the profile push nothing on the real path, and do not link an article pushed for a confirmed interest',async()=>{
+ const seededOnly=await linkedPush({interests:[{id:'voice',text:'Voice AI',weight:1,seeded:true}]})
+ assert.deepEqual([seededOnly.candidates,seededOnly.pushed],[[],undefined],'a seeded interest never authorizes a push')
+ const mixed=await linkedPush({interests:[{id:'lat',text:'Latency',weight:1},{id:'voice',text:'Voice AI',weight:1,seeded:true}],matches:[{interest_id:'voice',score:1,quote:'Voice model 1'},{interest_id:'lat',score:0.9,quote:'latency'}]})
+ assert.deepEqual(mixed.candidates,['a1'],'pushed for the confirmed interest');assert.equal(mixed.pushed?.why_now,reason(1),'the seeded interest names the goal, so no link')
+})
+test('a short interest is counted in CJK characters: one CJK character and a symbol do not link',async()=>{
+ const {pushed}=await linkedPush({interests:[{id:'i',text:'中!',weight:1}],matches:[{interest_id:'i',score:1,quote:'中'}],goals:[{title:'中!计划'}],todos:[]})
+ assert.equal(pushed?.why_now,reason(1))
+ const two=await linkedPush({interests:[{id:'i',text:'语音',weight:1}],matches:[{interest_id:'i',score:1,quote:'语音'}],goals:[{title:'语音助手上线'}],todos:[]})
+ assert.equal(two.pushed?.why_now,'和你手上在办的事有关。'+reason(1))
+})
+test('with discovery off no linked article is pushed',async()=>{
+ assert.equal((await linkedPush({discovery:false})).pushed,undefined)
 })

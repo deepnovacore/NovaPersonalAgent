@@ -24,8 +24,11 @@ class ProviderSetupCopy {
   String get payAsYouGoBilling => t('按量', 'Pay as you go');
 
   /// Says how the saved key will be paid for, where the provider sells both.
+  /// Command Code draws on plan credits, then bought ones: no single answer.
   String? billingNote(ModelPreset? preset) =>
-      switch (ModelPreset.billingOf(preset?.id)) {
+      switch (preset?.id == 'commandcode'
+      ? null
+      : ModelPreset.billingOf(preset?.id)) {
         Billing.plan => t(
           '按${preset!.label('zh')}的套餐额度用，不从余额扣费。',
           'Uses your ${preset.label('en')} quota, not your balance.',
@@ -36,6 +39,84 @@ class ProviderSetupCopy {
         ),
         null => null,
       };
+  // Billing row under the key field, for providers that sell a plan.
+  String get billingIdle => t(
+    '贴 Key 后自动判断扣套餐还是扣余额',
+    'Paste a key to see whether it uses a plan or your balance',
+  );
+  String billingChecking(String plan) =>
+      t('正在确认这把 Key 有没有开 $plan…', 'Checking whether this key has $plan…');
+  String billingPlan(String plan) =>
+      t('$plan · 扣套餐额度', '$plan · uses your plan quota');
+  String get billingPayTitle =>
+      t('按量付费 · 扣账户余额', 'Pay as you go · uses your balance');
+  String get billingPlanNoBalance => t('不扣余额', 'Not your balance');
+  String get billingPlanSwitch =>
+      t('不扣余额，点这里改成按量', 'Not your balance. Tap to use pay as you go');
+  String billingPayDetected(String plan) =>
+      t('这把 Key 没开 $plan，点这里改', 'This key has no $plan. Tap to change');
+  String billingPayChoose(String plan) =>
+      t('开了 $plan 的点这里切换', 'Tap if you have $plan');
+  String get planBadge => t('套餐', 'Plan');
+  String get planTipsTitle => t('开始前', 'Before you start');
+
+  /// Up to three things that trip people up with a plan, by preset id.
+  List<String> planTips(String? presetId) => switch (presetId) {
+    'zhipu-coding' => [
+      t(
+        '额度每 5 小时刷新一次，另有每周上限',
+        'Quota refreshes every 5 hours, with a weekly cap',
+      ),
+      t('只能用套餐里的 GLM 模型', 'Only the GLM models in the plan'),
+    ],
+    'zai-coding' => [
+      t(
+        '额度每 5 小时刷新一次，另有每周上限',
+        'Quota refreshes every 5 hours, with a weekly cap',
+      ),
+      t('Key 和国内站智谱不通用', 'Keys do not work on the China site'),
+    ],
+    'bailian-coding' => [
+      t('用 sk-sp- 开头的套餐专用 Key', 'Use the plan key that starts with sk-sp-'),
+      t('模型名要和套餐页上写的完全一致', 'Model names must match the plan page exactly'),
+    ],
+    'ark-coding' => [
+      t(
+        '一份套餐能用豆包、GLM、Kimi、MiniMax 等',
+        'One plan covers Doubao, GLM, Kimi, MiniMax and more',
+      ),
+      t('Agent Plan 是另一个地址，不能混用', 'The Agent Plan uses a different address'),
+    ],
+    'kimi-coding' => [
+      t(
+        '也可以直接用 Kimi 账号登录，不用填 Key',
+        'You can also sign in with your Kimi account',
+      ),
+    ],
+    'opencode-go' => [
+      t(
+        '在控制台 Account → API keys 里新建 Key',
+        'Create a key under Account → API keys in the console',
+      ),
+      t(
+        '不含 Opus、Sonnet；免费模型在这里调不了',
+        'No Opus or Sonnet; free models only work inside OpenCode',
+      ),
+      t(
+        '5 小时最多用掉月额度的 20%，每周 50%',
+        'Up to 20% of the monthly quota per 5 hours, 50% per week',
+      ),
+    ],
+    'commandcode' => [
+      t(
+        '要 GOAT 及以上套餐或另买的额度，\$1 的 Go 套餐不能用 API',
+        'Needs GOAT or higher, or purchased credits; the \$1 Go plan has no API access',
+      ),
+      t('Claude 系模型暂不可用', 'Claude models are not available yet'),
+    ],
+    _ => const [],
+  };
+
   String get manageCredentials => t('管理服务密钥', 'Manage provider credentials');
 
   // Form.

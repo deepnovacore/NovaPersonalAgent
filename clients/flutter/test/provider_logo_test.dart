@@ -72,4 +72,18 @@ void main() {
     );
     expect(find.text('👩‍💻'), findsOneWidget);
   });
+
+  test('every bundled logo is declared in pubspec.yaml', () {
+    // The assets are listed file by file, so a new mark must be added there
+    // too or Image.asset fails at run time.
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    for (final file in providerLogoFiles.values.toSet()) {
+      expect(
+        pubspec,
+        contains('- assets/providers/$file.png'),
+        reason: '$file.png is not declared',
+      );
+      expect(File('assets/providers/$file.png').existsSync(), isTrue);
+    }
+  });
 }
