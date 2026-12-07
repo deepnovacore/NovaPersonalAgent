@@ -39,6 +39,9 @@ class _Backend extends ModelSettingsBackend {
   ProbeResult Function(ModelSettingsInput) prober = (_) =>
       const ProbeToolCalled();
   Future<void>? gate;
+
+  /// Holds every probe until it completes, to catch one mid-flight.
+  Future<void>? probeGate;
   var mergeNotice = false;
 
   @override
@@ -69,6 +72,7 @@ class _Backend extends ModelSettingsBackend {
   @override
   Future<ProbeResult> probe(ModelSettingsInput input) async {
     probeCalls.add(input);
+    await probeGate;
     return prober(input);
   }
 
@@ -278,6 +282,76 @@ void main() {
       // The plan refuses this key, but the hand-made choice is not undone.
       expect(backend.credentialSaves.where((i) => i.endpoint == pay), isEmpty);
       expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+    });
+
+    testWidgets('saving straight after pasting asks the plan address once', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => noPlan);
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      // Well inside the pause that would start a check of its own.
+      await _test(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.probeCalls.where((i) => i.endpoint == plan), hasLength(1));
+      expect(backend.credentialSaves.single.endpoint, pay);
+    });
+
+    testWidgets('an answer for a provider left meanwhile is dropped', (
+      tester,
+    ) async {
+      final hold = Completer<void>();
+      final backend = zhipu((_) => const ProbeToolCalled())
+        ..probeGate = hold.future;
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      expect(backend.probeCalls, hasLength(1));
+      await _chip(tester, 'deepseek');
+      await _type(tester, 'provider.key', 'abc.def');
+      hold.complete();
+      await tester.pumpAndSettle();
+      final chip = tester.widget<ChoiceChip>(_key('provider.chip.deepseek'));
+      expect(chip.selected, isTrue);
+      expect(_key('provider.billing'), findsNothing);
+    });
+
+    testWidgets('clearing the key goes back to waiting for one', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _type(tester, 'provider.key', '');
+      await tester.pumpAndSettle();
+      expect(find.text('贴 Key 后自动判断扣套餐还是扣余额'), findsOneWidget);
+      expect(_key('provider.planTips'), findsNothing);
+    });
+
+    testWidgets('an unclear answer claims neither half', (tester) async {
+      final backend = zhipu(
+        (_) => const ProbeFailed(AgentFailure('network_unavailable')),
+      );
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('没能确认'), findsOneWidget);
+      expect(find.textContaining('扣套餐额度'), findsNothing);
+    });
+
+    testWidgets('Command Code makes no claim about billing', (tester) async {
+      await _open(tester, _Backend());
+      await _chip(tester, 'commandcode');
+      expect(_key('provider.billing'), findsNothing);
     });
 
     testWidgets('Bailian plan keys are told apart by their prefix', (
