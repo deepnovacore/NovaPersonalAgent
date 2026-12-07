@@ -8,25 +8,33 @@ Run Nova without Electron on Ubuntu 22.04+ x64 or macOS on Apple silicon using N
 
 ```sh
 npm install --global nova-personal-agent-server@latest
-mkdir -p "$HOME/.nova-remote"
-chmod 700 "$HOME/.nova-remote"
-export SERVER_PORT=19876
-export SERVER_TOKEN_FILE="$HOME/.nova-remote/client-token"
-npa-server token-init
-npa-server --env-file "$HOME/.nova-remote/server.env" start
+nearside onboard
 ```
 
-Use a private (0600) environment file with your model credentials, pipeline and absolute workspace paths; the service does not read desktop settings. It stays in the foreground and listens on loopback. See the [remote service guide](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/deployment/remote-server.md) for configuration and private WSS access.
+`onboard` creates `~/.nearside` (private), asks for the voice pipeline and its API keys, writes `~/.nearside/server.env` (0600), registers a background service (launchd on macOS, `systemd --user` on Linux) and can add your phone right away. Re-run it any time to change answers; an existing `~/.nova-remote/server.env` can be imported.
 
-With the service running, connect phones through an encrypted sync server (hub), using the same environment in a second interactive terminal:
+Day to day:
 
 ```sh
-npa-server --env-file "$HOME/.nova-remote/server.env" space create https://your-hub.example
-npa-server --env-file "$HOME/.nova-remote/server.env" space invite
+nearside gateway status            # service state and whether the port answers
+nearside gateway restart           # after changing configuration
+nearside logs -f                   # follow the gateway log
+nearside config set KEY VALUE      # edit server.env; `config list` masks secrets
+nearside doctor                    # check everything and print the fix for each problem
+nearside gateway run               # foreground instead of the service
+```
+
+Use `--home DIR` or `NEARSIDE_HOME` for another home. The gateway listens on loopback (port 19876 unless `SERVER_PORT` is set); the service does not read desktop settings. See the [remote service guide](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/deployment/remote-server.md) for configuration and private WSS access.
+
+Phones join through an encrypted sync server (hub):
+
+```sh
+nearside space create https://your-hub.example
+nearside space invite
 ```
 
 `space create` turns on sync (without an address it uses `NOVA_HUB_URL`) and shows the recovery code once. `space invite` shows a QR valid for 10 minutes: on the phone tap **Scan to join**, or **Settings › Devices › Join a Space from another device**, then type `y` when both show the same six digits. `space status` lists the devices and `space remove DEVICE` removes one. SSH needs a TTY (`ssh -t`); Ctrl+C cancels without stopping the service. See [Multiple devices](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/multi-device.md).
 
 ## Upgrading
 
-Install or update with `npm install --global nova-personal-agent-server@latest`, or pin `nova-personal-agent-server@0.4.0`. Stop the service and back up its data before upgrading; installing a different version changes the executable, not the persisted data.
+Install or update with `npm install --global nova-personal-agent-server@latest`, or pin `nova-personal-agent-server@0.4.0`. Run `nearside gateway stop` and back up `~/.nearside` before upgrading, then `nearside gateway restart`; installing a different version changes the executable, not the persisted data.
