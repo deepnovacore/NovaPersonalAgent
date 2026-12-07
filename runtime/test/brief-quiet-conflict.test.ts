@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {briefQuietConflicts,dueDailyBriefs} from '../src/personal-agent/daily-brief.js'
+import {briefForSlot,briefQuietConflicts} from '../src/personal-agent/daily-brief.js'
+import {dueDigestSlots} from '../src/personal-agent/arbitration.js'
+import type {PersonalSettings} from '../src/personal-agent/contracts.js'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 
 test('a brief is in conflict only when it is switched on and its time sits inside quiet hours',()=>{
- assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30}),[],'both off by default')
+ assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30}),[],'the outlook is on by default, at 08:30, after the default 08:00 end')
+ assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30,quiet_end:'09:00'}),[],'an outlook only on by default is skipped, not a conflict')
  assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30,briefing_outlook_enabled:true,briefing_outlook_time:'07:30'}),['outlook'],'07:30 is before the default 08:00 end')
  assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30,briefing_outlook_enabled:true,briefing_review_enabled:true}),[],'the defaults 08:30 and 18:30 are fine')
  assert.deepEqual(briefQuietConflicts({discovery_enabled:true,discovery_interval_minutes:30,briefing_review_enabled:true,briefing_review_time:'23:00'}),['review'],'23:00 is after the 22:00 start')
@@ -19,9 +22,10 @@ test('a brief is in conflict only when it is switched on and its time sits insid
 test('the conflict predicate agrees with the scheduler: a conflicting brief is never due, a clear one is',()=>{
  const base={discovery_enabled:true,discovery_interval_minutes:30,timezone:'UTC',briefing_outlook_enabled:true,briefing_weekdays:[1,2,3,4,5,6,7]}
  const noon=new Date('2026-09-23T07:35:00Z')
- assert.equal(dueDailyBriefs({...base,briefing_outlook_time:'07:30'},noon,[]).length,0,'quiet until 08:00, so never due')
+ const dueDailyBriefs=(input:PersonalSettings,now:Date)=>dueDigestSlots(input,now,[]).flatMap(slot=>{const brief=briefForSlot(input,slot);return brief?[brief]:[]})
+ assert.equal(dueDailyBriefs({...base,briefing_outlook_time:'07:30'},noon).length,0,'quiet until 08:00, so never due')
  assert.equal(briefQuietConflicts({...base,briefing_outlook_time:'07:30'}).length,1)
- assert.equal(dueDailyBriefs({...base,briefing_outlook_time:'07:30',quiet_end:'07:00'},noon,[]).length,1)
+ assert.equal(dueDailyBriefs({...base,briefing_outlook_time:'07:30',quiet_end:'07:00'},noon).length,1)
  assert.equal(briefQuietConflicts({...base,briefing_outlook_time:'07:30',quiet_end:'07:00'}).length,0)
 })
 
@@ -37,7 +41,14 @@ test('saving a brief inside quiet hours is refused, and nothing is stored',async
  try{
   const result=await f.configure({briefing_outlook_enabled:true,briefing_outlook_time:'07:30'})
   assert.equal(result.ok,false);assert.equal(result.error,'brief_in_quiet_hours')
-  const settings=f.host().snapshot().settings;assert.equal(settings.briefing_outlook_enabled,false,'still the default');assert.equal(settings.briefing_outlook_time,'08:30','still the default')
+  const settings=f.host().snapshot().settings;assert.equal(settings.briefing_outlook_enabled,true,'still the default, which is on');assert.equal(settings.briefing_outlook_time,'08:30','still the default')
+ }finally{await f.close()}
+})
+test('quiet hours may swallow the outlook that is only on by default: the save goes through',async()=>{
+ const f=await fixture()
+ try{
+  assert.equal((await f.configure({quiet_end:'09:00'})).ok,true)
+  assert.equal(f.host().snapshot().settings.quiet_end,'09:00')
  }finally{await f.close()}
 })
 test('moving quiet hours so they swallow an enabled brief is refused too',async()=>{

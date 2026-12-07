@@ -50,7 +50,7 @@ async function fixture(options:{frequency?:'never'|'sometimes'|'often'|'always';
  const f={dir,path,store,draws,voiceDir:path+'.voice',host:make(),setClock:(value:number)=>{clock=value},clock:()=>clock,
   files:async()=>(await readdir(path+'.voice').catch(()=>[] as string[])).sort(),
   async reopen(){await f.host.close();f.host=make();await f.host.open()},
-  async notify(summary='Reminder',whyNow='Evidence',ref='conversation:1'){await f.host.admit({kind:'notify',summary,why_now:whyNow,evidence_refs:[ref],memory_refs:[]},{...(await f.host.discoverySnapshot()),evidence_refs:[ref]});await f.host.flushNotifications();await f.host.flushNotifications()},
+  async notify(summary='Reminder',whyNow='Evidence',ref='conversation:1'){await f.host.admit({kind:'notify',summary,why_now:whyNow,evidence_refs:[ref],memory_refs:[],timing:'now'},{...(await f.host.discoverySnapshot()),evidence_refs:[ref]});await f.host.flushNotifications();await f.host.flushNotifications()},
   main:()=>f.host.conversationSnapshot().messages.filter(m=>m.conversation_id==='chat:main'),
   audio:(message_id:string,offset=0,client:string|null='desktop:local',conversation_id='chat:main')=>f.host.command({type:'personal.command',request_id:'audio-'+Math.random(),method:'voice_messages.audio',params:{conversation_id,message_id,offset}},client?{client_id:client}:undefined) as Promise<{ok:boolean;error?:string;data?:{data:string;next_offset:number|null;sample_rate:number}}>,
   async close(){await f.host.close();await rm(dir,{recursive:true,force:true})}}
@@ -131,7 +131,8 @@ test('a message that stops being valid or due while it is spoken is neither show
  let hook:(()=>Promise<void>)|undefined
  const speech=fakeSpeech({synth:async()=>{await hook?.();return pcmOf(48000)}}),f=await fixture({frequency:'always',speech:speech.port})
  try{
-  hook=async()=>{await f.host.command({type:'personal.command',request_id:'quiet',method:'discovery.configure',params:{quiet_start:'00:00',quiet_end:'23:59'}})}
+  // The outlook brief is on by default, and quiet hours may not swallow it: it is switched off with them.
+  hook=async()=>{assert.equal((await f.host.command({type:'personal.command',request_id:'quiet',method:'discovery.configure',params:{quiet_start:'00:00',quiet_end:'23:59',briefing_outlook_enabled:false}}) as {ok:boolean}).ok,true)}
   await f.notify();assert.equal(f.main().filter(m=>m.origin==='proactive').length,0,'deferred: not presented');assert.deepEqual(await f.files(),[])
   assert.equal(f.host.notifications.snapshot().counts.accepted,0);assert.equal(f.host.notifications.snapshot().counts.unknown,0,'a deferral is not a hard failure')
   hook=undefined;await f.host.command({type:'personal.command',request_id:'open',method:'discovery.configure',params:{quiet_start:'00:00',quiet_end:'00:00'}})

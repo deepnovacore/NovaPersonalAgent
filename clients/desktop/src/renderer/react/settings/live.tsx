@@ -12,16 +12,17 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Submits every scheduling field together, so one edited slot never clears the others. */
 export async function submitBriefing(configure: (params: any) => Promise<any>, settings: any, edited: any) {
     const draft = { ...settings, ...edited };
+    // The snapshot fills in defaults, so a switch is sent only when the user moved it: a brief that is merely on by default stays that way.
+    const switches = Object.fromEntries(['briefing_outlook_enabled', 'briefing_review_enabled'].filter(key => key in edited).map(key => [key, edited[key]]));
     const params: any = {
-        briefing_outlook_enabled: draft.briefing_outlook_enabled ?? false,
+        ...switches,
         briefing_outlook_time: draft.briefing_outlook_time ?? '08:30',
-        briefing_review_enabled: draft.briefing_review_enabled ?? false,
         briefing_review_time: draft.briefing_review_time ?? '18:30',
         briefing_weekdays: draft.briefing_weekdays ?? [1, 2, 3, 4, 5],
         quiet_start: draft.quiet_start ?? '22:00',
         quiet_end: draft.quiet_end ?? '08:00'
     };
-    if (!params.briefing_weekdays.length && (params.briefing_outlook_enabled || params.briefing_review_enabled))
+    if (!params.briefing_weekdays.length && ((draft.briefing_outlook_enabled ?? true) || draft.briefing_review_enabled))
         throw Error(t('请选择至少一天'));
     for (const key of ['briefing_outlook_time', 'briefing_review_time', 'quiet_start', 'quiet_end'])
         if (!TIME_PATTERN.test(params[key]))
@@ -66,10 +67,10 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
             <Card title="每日简报" description="在主对话中查看当天安排和进展。">
                 {BRIEF_SLOTS.map(([key, title, timeTitle, fallback]) => <div className="brief-slot" key={key}>
                     <label className="brief-toggle">
-                        <input type="checkbox" role="switch" aria-label={t(title)} checked={draft[key + '_enabled'] ?? false} disabled={!connected} onChange={(event: any) => change(key + '_enabled', event.target.checked)}/>
+                        <input type="checkbox" role="switch" aria-label={t(title)} checked={draft[key + '_enabled'] ?? key === 'briefing_outlook'} disabled={!connected} onChange={(event: any) => change(key + '_enabled', event.target.checked)}/>
                         <span>{t(title)}</span>
                     </label>
-                    <input type="time" aria-label={t(timeTitle)} value={draft[key + '_time'] ?? fallback} disabled={!connected || (draft[key + '_enabled'] ?? false) !== true} onChange={(event: any) => change(key + '_time', event.target.value)}/>
+                    <input type="time" aria-label={t(timeTitle)} value={draft[key + '_time'] ?? fallback} disabled={!connected || (draft[key + '_enabled'] ?? key === 'briefing_outlook') !== true} onChange={(event: any) => change(key + '_time', event.target.value)}/>
                 </div>)}
                 <div className="brief-days" role="group" aria-label={t('重复日期')}>
                     {WEEKDAY_LABELS.map((day, index) => <label className="day-chip" key={day}>

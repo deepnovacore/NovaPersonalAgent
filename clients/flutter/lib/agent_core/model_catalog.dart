@@ -387,6 +387,9 @@ class ModelCatalog {
       endpoint: endpoint,
       unsupportedApis: endpoint == null && api != null
           ? api.keys.toList()
+          : protocols != null && !protocols.any(speaks.contains)
+          // `supported_endpoints` names only routes the caller cannot call.
+          ? [for (final path in supported as List) '$path']
           : const [],
       protocols: protocols == null || protocols.isEmpty ? null : protocols,
       chat: chat,

@@ -943,7 +943,7 @@ void main() {
   group('session header', () {
     test('only providers that require one get a header name', () {
       final opencode = ModelConfiguration(
-        endpoint: 'https://opencode.ai/zen/go/v1/chat/completions',
+        endpoint: 'https://opencode.ai/inference/go/v1/chat/completions',
         model: 'm',
         key: 'k',
       );

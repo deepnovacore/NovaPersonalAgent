@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:flutter/widgets.dart';
@@ -15,12 +16,15 @@ import 'package:nova_mobile/agent_core/scheduled_agent_runner.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
+import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/conversation/proactive_inbox.dart';
+import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 /// 15 §3.2: a synced Space's decision, scripted.
 class _Gate implements ScheduleSpaceGate {
   String next = 'wait';
-  final reported = <(String, String)>[];
+  final reported = <(String, String?)>[];
   @override
   Future<String> gate(
     Map<String, dynamic> run, {
@@ -29,7 +33,7 @@ class _Gate implements ScheduleSpaceGate {
   @override
   Future<void> finished(
     Map<String, dynamic> run,
-    Future<String> Function() result,
+    Future<String?> Function() result,
   ) async {
     if (reported.any((r) => r.$1 == run['run_id'])) return;
     reported.add((run['run_id'] as String, await result()));
@@ -107,12 +111,15 @@ class RecordingWake extends ScheduleWake {
     String title,
     String body, {
     String? remind,
+    String? message,
   }) async {
     results.add((id, title, body));
     reminds.add(remind);
+    messages.add(message);
   }
 
   final reminds = <String?>[];
+  final messages = <String?>[];
 }
 
 const _writeFile = '{"path":"note.txt","content":"written"}';
@@ -276,6 +283,60 @@ void main() {
       );
       await runner.wake();
       expect(model.calls, 2);
+
+      final runId = repo.runs.single['run_id'] as String;
+      final (title, body) = scheduleOutcomeCopy(
+        repo.runs.single['definition'] as Map,
+        'outcome_unknown',
+      );
+      // Its stored result holds no answer, or is gone: the page shows a
+      // placeholder; the main conversation an unknown outcome and a shared
+      // Space's log nothing.
+      for (final empty in [true, false]) {
+        final stored = SecureContextPersistence('nova.schedule.task.$runId');
+        if (empty) {
+          await stored.write(
+            jsonEncode({
+              'conversations': [
+                {
+                  'messages': [
+                    {'role': 'user', 'content': 'Read local tasks'},
+                  ],
+                },
+              ],
+            }),
+          );
+        } else {
+          await stored.delete();
+        }
+        expect(await runner.storedResult(runId), isNull);
+        expect(
+          await runner.result(runId),
+          empty ? '尚无完整回答；请结合任务状态核对。' : '尚无持久化结果。',
+        );
+        BackgroundGate.shared = () => true;
+        addTearDown(BackgroundGate.reset);
+        final gate = _Gate();
+        runner.space = gate;
+        await runner.wake();
+        runner.space = null;
+        BackgroundGate.reset();
+        expect(gate.reported, [(runId, null)]);
+        final dir = Directory.systemTemp.createTempSync('inbox');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final store = ConversationStore(MemoryPersistence());
+        await store.open();
+        final inbox = ScheduledResultsInbox(
+          File('${dir.path}/proactive-delivered-v1.json'),
+          now: () => now,
+        );
+        await inbox.sync(store, repo.runs, runner.storedResult);
+        final message =
+            (store.conversation(ConversationStore.mainId)['messages'] as List)
+                .firstWhere((m) => m['id'] == 'scheduled-result:$runId');
+        expect(message['proactive']['kind'], 'task_outcome');
+        expect(message['content'], '$title\n$body');
+      }
       runner.dispose();
       life.dispose();
     },
@@ -594,6 +655,10 @@ void main() {
       expect(repo.runs.single['status'], 'completed');
       final (id, title, body) = wake.results.single;
       expect(id, 'schedule.${repo.runs.single['run_id']}');
+      expect(
+        wake.messages.single,
+        'scheduled-result:${repo.runs.single['run_id']}',
+      );
       expect(title, contains('Fixture'));
       expect(body, isNotEmpty);
       final failed = RecordingWake();

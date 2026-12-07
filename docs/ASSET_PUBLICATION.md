@@ -467,6 +467,7 @@ Official sites were tried first, but most only serve small favicons, full-bleed 
 | --- | --- | --- | --- |
 | `clients/flutter/assets/providers/anthropic.png` | `d22fabcdfd0554d92fc605d0b6744344ebbfff121269b57036fe60383de3f873` | [Anthropic](https://www.anthropic.com/) | `light/anthropic.png` |
 | `clients/flutter/assets/providers/ark.png` | `ea19a5b0322349fa9d18665c74856a9939545d38d4f2d8588526dfbfa638b28f` | [Volcengine (Ark, Volcengine Speech)](https://www.volcengine.com/) | `light/volcengine-color.png` |
+| `clients/flutter/assets/providers/commandcode.png` | `c2c3e8c68314fb13f7b4e1f83c512f1dcd48df48a70751d48ddc6a9a2e9592b0` | [Command Code](https://commandcode.ai/) | `light/commandcode.png` |
 | `clients/flutter/assets/providers/deepseek.png` | `18a967bfa315039f5a8107dc713579a4ea2e421262780c14d6fd2942608b7c42` | [DeepSeek](https://www.deepseek.com/) | `light/deepseek-color.png` |
 | `clients/flutter/assets/providers/elevenlabs.png` | `6c12b405f32fc5f7fdbc7f22f5d81ad769b1a44c2559d6906e374b882c86bda9` | [ElevenLabs](https://elevenlabs.io/) | `light/elevenlabs.png` |
 | `clients/flutter/assets/providers/gemini.png` | `6931aa59ecec7fddcba2cd2e2c837b9bbb08406c9824bbb916e43fa2b8b53034` | [Google Gemini](https://gemini.google.com/) | `light/gemini-color.png` |

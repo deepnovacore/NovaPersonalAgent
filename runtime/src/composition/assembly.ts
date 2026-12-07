@@ -513,7 +513,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       discoveryMemoryConsumer:()=>configuredDiscoveryConsumer(settings),
       discover: observeOperation('proactivity',async (snapshot,signal)=>{
         const {proposals,diagnostics}=await proactive.discoverDetailed(snapshot,signal)
-        try{options.telemetry?.record('discovery.candidates',{evidence_refs:snapshot.evidence_refs,snippet_refs:snapshot.retrieval?.snippets.map(row=>row.evidence_id)??[],memory_refs:snapshot.memory.map(row=>({entry_id:row.id,version:row.version})),daily_budget_remaining:snapshot.daily_budget_remaining??null,diagnostics:{...diagnostics},proposals})}catch{/* diagnostics must not change admission */}
+        try{options.telemetry?.record('discovery.candidates',{evidence_refs:snapshot.evidence_refs,snippet_refs:snapshot.retrieval?.snippets.map(row=>row.evidence_id)??[],memory_refs:snapshot.memory.map(row=>({entry_id:row.id,version:row.version})),daily_budget_remaining:snapshot.daily_budget_remaining??null,diagnostics:{...diagnostics},proposals:proposals.map(({timing,...proposal})=>timing?{...proposal,timing}:proposal)})}catch{/* diagnostics must not change admission */}
         return proposals
       }),
       proposeGoals: observeOperation('proactivity',(input:GoalProposerInput,signal:AbortSignal)=>proposeGoals(supportGateway,routedSettings.support_model,input,signal)),

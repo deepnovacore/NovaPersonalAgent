@@ -5,14 +5,20 @@ import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto'
 // service extension (iOS) or messaging service (Android) opens it. Mirrors clients/flutter/lib/sync/push_notice.dart;
 // shared vectors in tests/fixtures/push-notice/v1/vectors.json.
 
-/** The three kinds of notice (board B ⑤): a result, a request to confirm, a reminder that a slot is due. */
-export type NoticeKind = 'result' | 'approval' | 'reminder'
+/**
+ * The kinds of notice (board B ⑤): a result, a request to confirm, a reminder that a slot is due, and a message
+ * in a conversation.
+ */
+export type NoticeKind = 'result' | 'approval' | 'reminder' | 'message'
 /**
  * `tag` names what the notice replaces or withdraws on the phone (a schedule's reminder). It travels inside the
- * ciphertext: the copy beside it is only routing, and a hub or gateway could put any value there.
+ * ciphertext: the copy beside it is only routing, and a hub or gateway could put any value there. `conversation`
+ * and `message` name what opening the notice shows.
  */
-export interface Notice {kind: NoticeKind, title: string, body: string, tag?: string}
+export interface Notice {kind: NoticeKind, title: string, body: string, tag?: string, conversation?: string, message?: string}
 export const NOTICE_TAG = /^[A-Za-z0-9_-]{1,64}$/u
+/** A conversation or message id: printable ASCII that JSON leaves unescaped, so its bytes are its length. */
+export const NOTICE_ID = /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/u
 
 /** The one protected header, spelled one way on every end so the same input gives the same bytes. */
 const HEADER = Buffer.from('{"alg":"dir","enc":"A256GCM"}').toString('base64url')
@@ -22,8 +28,9 @@ export const NOTICE_MAX_BYTES = 3000
 export const TITLE_MAX = 120
 export const BODY_MAX = 1024
 const TITLE_BYTES = 360
-const BODY_BYTES = 1500
-const KINDS = new Set<string>(['result', 'approval', 'reminder'])
+const BODY_BYTES = 1400
+const KINDS = new Set<string>(['result', 'approval', 'reminder', 'message'])
+const optional = (value: unknown, pattern: RegExp): boolean => value === undefined || (typeof value === 'string' && pattern.test(value))
 
 /** UTF-8 bytes of [text] as it stands inside the JSON plaintext (escapes counted), so the JWE stays under the cap. */
 const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2
@@ -47,8 +54,9 @@ export function clip(text: string, units: number, bytes: number): string {
 
 /** The plaintext, clipped, as the JSON both ends produce: keys in this order, no spaces. */
 export function noticePlaintext(notice: Notice): string {
-  if (!KINDS.has(notice.kind) || (notice.tag !== undefined && !NOTICE_TAG.test(notice.tag))) throw Error('invalid_notice')
-  return JSON.stringify({kind: notice.kind, title: clip(notice.title, TITLE_MAX, TITLE_BYTES), body: clip(notice.body, BODY_MAX, BODY_BYTES), ...(notice.tag === undefined ? {} : {tag: notice.tag})})
+  const {kind, tag, conversation, message} = notice
+  if (!KINDS.has(kind) || !optional(tag, NOTICE_TAG) || !optional(conversation, NOTICE_ID) || !optional(message, NOTICE_ID)) throw Error('invalid_notice')
+  return JSON.stringify({kind, title: clip(notice.title, TITLE_MAX, TITLE_BYTES), body: clip(notice.body, BODY_MAX, BODY_BYTES), tag, conversation, message})
 }
 
 /** Encrypts [notice] to a phone's 32-byte notification key; [iv] is for the shared vectors only. */
@@ -75,10 +83,10 @@ export function openNotice(key: Uint8Array, compact: string): Notice | null {
     decipher.setAAD(Buffer.from(parts[0]!, 'ascii'))
     decipher.setAuthTag(tag)
     const plain = JSON.parse(Buffer.concat([decipher.update(Buffer.from(parts[3]!, 'base64url')), decipher.final()]).toString('utf8')) as Record<string, unknown>
-    const {kind, title, body, tag: noticeTag} = plain
+    const {kind, title, body, tag: noticeTag, conversation, message} = plain
     if (typeof kind !== 'string' || !KINDS.has(kind) || typeof title !== 'string' || typeof body !== 'string' || title.length > TITLE_MAX || body.length > BODY_MAX) return null
-    if (noticeTag !== undefined && (typeof noticeTag !== 'string' || !NOTICE_TAG.test(noticeTag))) return null
-    return {kind: kind as NoticeKind, title, body, ...(noticeTag === undefined ? {} : {tag: noticeTag})}
+    if (!optional(noticeTag, NOTICE_TAG) || !optional(conversation, NOTICE_ID) || !optional(message, NOTICE_ID)) return null
+    return {kind: kind as NoticeKind, title, body, ...(noticeTag === undefined ? {} : {tag: noticeTag as string}), ...(conversation === undefined ? {} : {conversation: conversation as string}), ...(message === undefined ? {} : {message: message as string})}
   } catch {
     return null
   }
