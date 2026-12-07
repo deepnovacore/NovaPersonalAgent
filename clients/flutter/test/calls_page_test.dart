@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/call/call_answering.dart';
 import 'package:nova_mobile/call/call_controller.dart';
 import 'package:nova_mobile/call/call_platform.dart';
@@ -106,8 +107,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('自动接听').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('开启'));
-    await tester.pumpAndSettle();
     expect(find.textContaining('没有开启横幅'), findsOneWidget);
   });
 
@@ -136,27 +135,32 @@ void main() {
     expect(calls.answering.never, isEmpty);
   });
 
-  testWidgets('automatic answering asks once before it is on', (tester) async {
+  testWidgets('automatic answering turns on at once, with undo', (
+    tester,
+  ) async {
     await open(tester);
     Future<void> pick() async {
       await tester.tap(row('mode'));
       await tester.pumpAndSettle();
+      // What it means is said on the choice itself.
+      expect(find.textContaining('说明自己是 AI 助手'), findsOneWidget);
       await tester.tap(find.text('自动接听').last);
       await tester.pumpAndSettle();
     }
 
     await pick();
-    expect(find.text('让 Nova 自动接听？'), findsOneWidget);
-    await tester.tap(find.text('取消'));
+    expect(calls.answering.mode, CallAnswerMode.auto);
+    expect(find.text('已开启自动接听'), findsOneWidget);
+    await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
     await tester.pumpAndSettle();
     expect(calls.answering.mode, CallAnswerMode.ask);
     expect(row('wait'), findsNothing);
 
     await pick();
-    await tester.tap(find.text('开启'));
-    await tester.pumpAndSettle();
     expect(calls.answering.mode, CallAnswerMode.auto);
     expect(platform.configs.last.toNative()['mode'], 'auto');
+    NovaFloatingNotice.dismiss();
+    await tester.pumpAndSettle();
 
     await tester.tap(row('wait'));
     await tester.pumpAndSettle();
@@ -224,20 +228,31 @@ void main() {
     expect(find.text('您好，我是 Nova'), findsOneWidget);
     await tester.tap(find.byTooltip('删除这条记录'));
     await tester.pumpAndSettle();
-    expect(find.text('删除这条记录？'), findsOneWidget);
-    await tester.tap(find.text('删除').last);
+    // Gone at once; written after the undo window.
+    expect(row('record.1'), findsNothing);
+    expect(find.text('已删除这条通话记录'), findsOneWidget);
+    await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
+    await tester.pumpAndSettle();
+    expect(row('record.1'), findsOneWidget);
+    await tester.tap(row('record.1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('删除这条记录'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(records.records.map((r) => r.id), ['2']);
     expect(row('record.1'), findsNothing);
 
     await tester.tap(row('clear'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('取消'));
+    expect(find.text('还没有通话记录'), findsOneWidget);
+    await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
     await tester.pumpAndSettle();
     expect(records.records, hasLength(1));
+    expect(row('record.2'), findsOneWidget);
     await tester.tap(row('clear'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('清空'));
+    await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(records.records, isEmpty);
     expect(find.text('还没有通话记录'), findsOneWidget);

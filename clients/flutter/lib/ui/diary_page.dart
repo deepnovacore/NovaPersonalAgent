@@ -4,10 +4,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart';
 import 'appear_once.dart';
-import 'local_dialog.dart';
 import 'nova_progress_line.dart';
 import 'theme.dart';
-import 'nova_notice.dart';
+import 'pending_delete.dart';
 import 'profile/recency_group.dart';
 
 export '../personal/local_diary.dart' show DiaryEntry;
@@ -192,9 +191,12 @@ class DiaryList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: changes,
+    listenable: Listenable.merge([changes, diaryDeletes]),
     builder: (context, _) {
-      final rows = entries();
+      final rows = [
+        for (final entry in entries())
+          if (!diaryDeletes.isHidden(_deleteKey(entry))) entry,
+      ];
       bool isWriting(DiaryEntry entry) => writing?.call(entry) ?? false;
       final live = rows.any(isWriting);
       // The newest finished day stays open; older days fold to a line.
@@ -257,44 +259,47 @@ class DiaryList extends StatelessWidget {
       if (paragraph.trim().isNotEmpty) paragraph.trim(),
   ];
 
-  Future<void> _delete(BuildContext context, DiaryEntry entry) async {
-    final confirmed = await showLocalDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(t('删除这篇日记？', 'Delete this entry?')),
-        content: Text(
-          t(
-            '删除后无法恢复，$assistantName 也不会重写这一天。',
-            'This cannot be undone, and $assistantName will not write about this day again.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: Nova.red),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('删除', 'Delete')),
-          ),
-        ],
-      ),
+  /// Day ids repeat across Spaces: the key names whose diary it is.
+  String _deleteKey(DiaryEntry entry) =>
+      '${identityHashCode(changes)}:${entry.id}';
+
+  /// Gone from the list at once, written after the undo window.
+  void _delete(BuildContext context, DiaryEntry entry) {
+    final delete = onDelete!;
+    final date = DateTime.tryParse(entry.day);
+    diaryDeletes.deleteWithUndo(
+      context,
+      key: _deleteKey(entry),
+      commit: () => delete(entry.id),
+      title: date == null
+          ? t('已删除这篇日记', 'Deleted this entry')
+          : t(
+              '已删除 ${date.month}月${date.day}日的日记',
+              'Deleted the ${_monthName(date.month)} ${date.day} entry',
+            ),
+      language: language,
     );
-    if (confirmed != true) return;
-    try {
-      await onDelete!(entry.id);
-    } catch (_) {
-      if (context.mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: t('删除失败，请重试', 'Could not delete. Please retry.'),
-          tone: NovaNoticeTone.error,
-        );
-      }
-    }
   }
 }
+
+String _monthName(int month) => const [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+][month - 1];
+
+/// Diary days deleted and still inside their undo window, shared by every
+/// list that shows them.
+final diaryDeletes = PendingDelete();
 
 /// The colour a day's mood lends its date, the one place it shows. No
 /// mood is plain text.

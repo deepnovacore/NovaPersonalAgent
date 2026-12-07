@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
 import 'package:nova_mobile/memory/memory_page.dart';
-import 'package:nova_mobile/ui/profile/pending_forget.dart';
+import 'package:nova_mobile/ui/pending_delete.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 
 void main() {
@@ -145,7 +145,7 @@ void main() {
     tester,
   ) async {
     await open();
-    final pending = PendingForget();
+    final pending = PendingDelete();
     await tester.pumpWidget(
       MaterialApp(
         home: MemoryPage(store: store, language: 'zh', pending: pending),

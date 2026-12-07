@@ -218,9 +218,9 @@ void main() {
     expect(find.byKey(const ValueKey('browser-confirm-strip')), findsNothing);
     s.state.update(phase: BrowserPhase.needsConfirm, confirm: _submit);
     await tester.pumpAndSettle();
-    expect(find.text('在 example.com 提交「Place order」？'), findsOneWidget);
-    await tester.tap(find.text('拒绝'));
-    await tester.tap(find.text('允许一次'));
+    expect(find.text('在 example.com 提交「Place order」'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('approval.deny')));
+    await tester.tap(find.byKey(const ValueKey('approval.allow')));
     expect(s.calls, ['deny', 'allow']);
     s.state.update(
       phase: BrowserPhase.needsUser,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/sync/local_auth.dart';
 import 'package:nova_mobile/sync/space_approvals.dart';
 import 'package:nova_mobile/sync/work_log.dart';
@@ -127,7 +128,7 @@ void main() {
     await tester.pump();
     expect(find.text('MacBook Pro 想运行命令'), findsNothing);
     expect(find.text('已在iPad上允许 · 运行命令'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.close));
+    await tester.tap(find.byIcon(LucideIcons.x));
     await tester.pump();
     expect(find.textContaining('已在'), findsNothing);
   });

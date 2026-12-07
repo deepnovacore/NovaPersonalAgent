@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
@@ -106,7 +107,7 @@ void main() {
     },
   );
 
-  testWidgets('failed send returns draft to its origin after switching chats', (
+  testWidgets('a failed send stays in its own chat after switching chats', (
     tester,
   ) async {
     final store = ConversationStore(MemoryLifePersistence());
@@ -134,8 +135,12 @@ void main() {
     settings.gate.complete(null);
     await tester.pumpAndSettle();
     expect(key.currentState!.input.text, isEmpty);
+    expect(find.byType(FailedSend), findsNothing);
     await tester.pumpWidget(panel(first));
-    expect(key.currentState!.input.text, 'Original request');
+    await tester.pump();
+    // It stays in the chat it was sent from, ready to resend.
+    expect(key.currentState!.input.text, isEmpty);
+    expect(find.widgetWithText(FailedSend, 'Original request'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     host.dispose();
   });

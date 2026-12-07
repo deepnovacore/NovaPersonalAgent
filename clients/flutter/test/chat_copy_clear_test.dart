@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/cupertino.dart' show CupertinoActionSheet;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
@@ -206,73 +206,81 @@ void main() {
     },
   );
 
-  testWidgets('device rerun asks first and keeps the replay guard', (
-    tester,
-  ) async {
-    final store = ConversationStore(MemoryPersistence());
-    await store.open();
-    final id = await store.create();
-    var executions = 0;
-    final result = {
-      'status': 'outcome_unknown',
-      'reason': 'model_invalid_action_fields',
-      'dispatched_actions': 1,
-      'unresolved_actions': 0,
-      'action_in_flight': false,
-    };
-    final journal = ToolJournal(MemoryPersistence());
-    await journal.open();
-    final model = _Model()..device = true;
-    final host = AgentCoreHost(
-      store: store,
-      settings: await _settings(),
-      clientFactory: () => model,
-      tools: ToolRunner(
-        journal: journal,
-        registry: ToolRegistry(
-          snapshot: emptyLife,
-          mutate: (_, {required operationId}) async => {},
-          hasConflict: () => false,
-          fetch: (_) async => {},
-          requestDeviceTask: (_, id) async {
-            executions++;
-            return {...result, 'task_id': id};
-          },
+  testWidgets(
+    'device rerun waits for an undo first and keeps the replay guard',
+    (tester) async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final id = await store.create();
+      var executions = 0;
+      final result = {
+        'status': 'outcome_unknown',
+        'reason': 'model_invalid_action_fields',
+        'dispatched_actions': 1,
+        'unresolved_actions': 0,
+        'action_in_flight': false,
+      };
+      final journal = ToolJournal(MemoryPersistence());
+      await journal.open();
+      final model = _Model()..device = true;
+      final host = AgentCoreHost(
+        store: store,
+        settings: await _settings(),
+        clientFactory: () => model,
+        tools: ToolRunner(
+          journal: journal,
+          registry: ToolRegistry(
+            snapshot: emptyLife,
+            mutate: (_, {required operationId}) async => {},
+            hasConflict: () => false,
+            fetch: (_) async => {},
+            requestDeviceTask: (_, id) async {
+              executions++;
+              return {...result, 'task_id': id};
+            },
+          ),
         ),
-      ),
-    );
-    addTearDown(host.dispose);
-    await host.send(id, 'open app', approve: (_) async => true);
-    expect(executions, 1);
-    expect(journal.hasUnresolved, isTrue);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LocalChatPanel(host: host, conversationId: id, language: 'en'),
+      );
+      addTearDown(host.dispose);
+      await host.send(id, 'open app', approve: (_) async => true);
+      expect(executions, 1);
+      expect(journal.hasUnresolved, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LocalChatPanel(
+              host: host,
+              conversationId: id,
+              language: 'en',
+            ),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Dispatched steps are accounted for'),
-      findsOneWidget,
-    );
-    await hold(tester, find.byType(MessageHold).last, 'Regenerate');
-    expect(find.text('Regenerate?'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(executions, 1);
-    await hold(tester, find.byType(MessageHold).last, 'Regenerate');
-    await tester.tap(find.widgetWithText(TextButton, 'Regenerate'));
-    await tester.pumpAndSettle();
-    expect(executions, 1);
-    expect(journal.hasUnresolved, isTrue);
-    expect(
-      jsonEncode(store.conversation(id)),
-      contains('blocked_by_unresolved_prior_action'),
-    );
-    expect(find.text('I checked it; it can run again'), findsOneWidget);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Dispatched steps are accounted for'),
+        findsOneWidget,
+      );
+      await hold(tester, find.byType(MessageHold).last, 'Regenerate');
+      // Phone actions cannot be taken back, so the undo comes first.
+      expect(find.text('Regenerating in a moment'), findsOneWidget);
+      await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(executions, 1);
+      expect(find.text('I checked it; it can run again'), findsNothing);
+      await hold(tester, find.byType(MessageHold).last, 'Regenerate');
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(executions, 1);
+      expect(journal.hasUnresolved, isTrue);
+      expect(
+        jsonEncode(store.conversation(id)),
+        contains('blocked_by_unresolved_prior_action'),
+      );
+      expect(find.text('I checked it; it can run again'), findsOneWidget);
+    },
+  );
 
   test('regenerate reserves the lane while truncation persists', () async {
     final persistence = _GatedPersistence();
@@ -734,13 +742,14 @@ void main() {
         await tester.pump(const Duration(milliseconds: 10));
       }
       await openClearMain(tester);
-      expect(find.byType(CupertinoActionSheet), findsOneWidget);
+      expect(find.text('Main conversation cleared'), findsOneWidget);
       expect(
-        find.textContaining('Diary entries that cite it'),
+        find.textContaining('Diary entries citing it'),
         cited ? findsOneWidget : findsNothing,
       );
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
       await tester.pumpAndSettle();
+      expect(store.conversation(main)['messages'], isNotEmpty);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
     }
@@ -810,7 +819,7 @@ void main() {
     await tester.tap(find.text('Clear main conversation'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(find.text('Main conversation cleared'), findsNothing);
     await tester.pageBack();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
@@ -821,9 +830,10 @@ void main() {
     model.gate = null;
     model.requests.clear();
 
+    // Clearing happens at once; undo inside the window keeps everything.
     await openClearMain(tester);
-    expect(find.byType(CupertinoActionSheet), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    expect(find.text('Main conversation cleared'), findsOneWidget);
+    await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
     await tester.pumpAndSettle();
     expect(store.conversation(main)['messages'], isNotEmpty);
     await tester.pageBack();
@@ -831,17 +841,14 @@ void main() {
     expect(find.text('old reply'), findsOneWidget);
 
     await openClearMain(tester);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(CupertinoActionSheet),
-        matching: find.text('Clear main conversation'),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Main conversation cleared'), findsOneWidget);
-    await tester.pumpAndSettle();
     await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    // Shown empty inside the window, written only after it.
+    expect(find.text('old reply'), findsNothing);
+    expect(store.conversation(main)['messages'], isNotEmpty);
+    await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
 
     expect(find.text('old reply'), findsNothing);
