@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -48,6 +49,20 @@ class FixtureSettings extends ModelSettings {
     model: 'fixture',
     key: 'fixture-key',
   );
+}
+
+/// Leaves the app while a request is in flight.
+class _Leaving extends ScheduleModel {
+  void Function()? leave;
+  @override
+  Stream<Map<String, dynamic>> stream(
+    ModelConfiguration config,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) {
+    leave?.call();
+    return super.stream(config, messages, tools: tools);
+  }
 }
 
 class ScheduleModel extends ModelClient {
@@ -478,30 +493,62 @@ void main() {
       return calls;
     }
 
-    for (final headless in [true, false]) {
-      test(
-        'an iOS background wake finishes its run (headless: $headless)',
-        () async {
-          nativeLease(onScreen: false);
-          await create(null);
-          final model = ScheduleModel();
-          final value = runner(model, headless: headless);
-          value.didChangeAppLifecycleState(AppLifecycleState.paused);
-          now = DateTime.utc(2026, 10, 17, 9);
-          await value.wake();
-          expect(repo.runs.single['reason'], isNull);
-          expect(repo.runs.single['status'], 'completed');
-          expect(model.calls, 2);
-        },
-      );
+    void onIos() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
     }
-    test('a run started on screen still takes the iOS lease', () async {
-      final calls = nativeLease(onScreen: true);
+
+    for (final headless in [true, false]) {
+      test('an OS wake runs without a lease (headless: $headless)', () async {
+        onIos();
+        final calls = nativeLease(onScreen: false);
+        await create(null);
+        final value = runner(ScheduleModel(), headless: headless);
+        // The headless engine gets no lifecycle callbacks.
+        headless
+            ? value.start()
+            : value.didChangeAppLifecycleState(AppLifecycleState.paused);
+        now = DateTime.utc(2026, 10, 17, 9);
+        await value.osWake();
+        expect(repo.runs.single['status'], 'completed');
+        expect(calls, isEmpty);
+      });
+    }
+    for (final state in [
+      AppLifecycleState.resumed,
+      AppLifecycleState.inactive,
+    ]) {
+      test('a run started while ${state.name} takes the iOS lease', () async {
+        onIos();
+        final calls = nativeLease(onScreen: true);
+        await create(null);
+        final value = runner(ScheduleModel());
+        value.didChangeAppLifecycleState(state);
+        now = DateTime.utc(2026, 10, 17, 9);
+        await value.wake();
+        expect(calls.first, 'begin');
+        expect(calls.last, 'end');
+      });
+    }
+    test('off screen without an OS wake, a queued iOS run waits', () async {
+      onIos();
+      nativeLease(onScreen: true);
       await create(null);
+      await create(null);
+      final model = _Leaving();
+      final value = runner(model);
+      model.leave = () =>
+          value.didChangeAppLifecycleState(AppLifecycleState.paused);
       now = DateTime.utc(2026, 10, 17, 9);
-      await runner(ScheduleModel()).wake();
-      expect(calls.first, 'begin');
-      expect(calls.last, 'end');
+      await value.wake();
+      expect(repo.runs.map((r) => r['status']), ['completed', 'claimed']);
+      // A Space sync wakes the runner off screen too.
+      await value.wake();
+      expect(repo.runs.last['status'], 'claimed');
+      model.leave = null;
+      value.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await value.wake();
+      expect(repo.runs.last['status'], 'completed');
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);
