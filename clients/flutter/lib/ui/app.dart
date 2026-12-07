@@ -100,7 +100,7 @@ import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
 import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
-import 'new_task_sheet.dart';
+import 'device_menu.dart';
 import 'task_device_filter.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
@@ -1985,58 +1985,289 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return devices.any((d) => d.device == v && !d.here) ? v : null;
   }
 
-  /// 「新建任务」: with another device in the Space, asks what and where
-  /// (board cross-device-1206 ②); alone, a new conversation here as before.
-  Future<void> _newTask() async {
-    final devices = _spaceDevices();
-    if (!hasOtherDevices(devices) || _tasks.model == null) {
-      return _newChat();
+  /// 「新建任务」: straight into an empty task chat; with another device in
+  /// the Space, the task bar says where it will run (board task-entry-1207 B).
+  Future<void> _newTask() => _newChat();
+
+  /// Where each new, still empty task goes once its first message is sent:
+  /// `auto`, `''` for this device, or a device id.
+  final _taskTargets = <String, String>{};
+
+  /// Tasks being handed over right now, so a second tap cannot run them here.
+  final _handingOff = <String>{};
+
+  String get _taskSpace => SpaceStorage.active?.id ?? '';
+
+  /// The device choice for the new task [conversation]: the one picked for
+  /// it, else the last one picked in this Space, else automatic. Null when
+  /// it can only run here, or it is no longer new.
+  String? _taskTarget(String conversation) {
+    final devices = _tasks.model == null
+        ? const <SpaceDevice>[]
+        : _spaceDevices();
+    // Only a task: the main conversation always runs here.
+    if (!hasOtherDevices(devices) || conversation == ConversationStore.mainId) {
+      return null;
     }
-    final request = await showNewTaskSheet(
-      context,
-      devices: devices,
-      language: language,
-    );
-    if (request == null || !mounted) return;
-    // The Space may have changed while the sheet was open: pick from it now.
-    final now = _tasks.model == null ? const <SpaceDevice>[] : _spaceDevices();
-    final here = now.where((d) => d.here).firstOrNull;
-    final target = request.target == 'auto'
-        ? autoTarget(now)
-        : now.where((d) => d.device == request.target).firstOrNull;
-    if (target == null || target.here || request.target == here?.device) {
-      final acceptance = request.acceptance.isEmpty
-          ? ''
-          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join(_t('；', '; '))}';
-      return _newChat(send: '${request.goal}$acceptance');
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    if (row == null ||
+        row['source_todo'] != null ||
+        (row['messages'] as List? ?? []).isNotEmpty) {
+      return null;
     }
-    await _handToDevice(request.goal, request.acceptance, target);
+    bool ok(String v) =>
+        v == 'auto' ||
+        v.isEmpty ||
+        devices.any((d) => d.device == v && !d.here);
+    final picked = _taskTargets[conversation];
+    // A device picked for this task and gone since is not swapped for
+    // another behind the user's back: [_holdSend] asks for a new pick.
+    if (picked != null) return picked;
+    final last = preferences?.taskDevice(_taskSpace);
+    if (last != null && ok(last)) return last;
+    return 'auto';
   }
 
-  /// A new task conversation whose work runs on [target]: the request and the
-  /// hand-over reply are written at once, its card shows the progress and
-  /// the result comes back to it.
+  /// Why the first message of [conversation] cannot go yet, or null: the
+  /// device picked for it has left the Space, or attachments would go to
+  /// another device.
+  String? _holdSend(String conversation, bool files) {
+    final choice = _taskTarget(conversation);
+    if (choice == null) return null;
+    final devices = _spaceDevices();
+    if (choice != 'auto' &&
+        choice.isNotEmpty &&
+        !devices.any((d) => d.device == choice && !d.here)) {
+      return _t(
+        '选的设备已不在空间里，换一台再发',
+        'That device has left the Space. Pick another, then send.',
+      );
+    }
+    if (files && _resolveTarget(choice) != null) {
+      return _t(
+        '交给别的设备时先只发文字，附件稍后再发',
+        'Another device takes words only. Send the attachments afterwards.',
+      );
+    }
+    return null;
+  }
+
+  /// The device [choice] means now; null for this device.
+  SpaceDevice? _resolveTarget(String choice) {
+    final devices = _spaceDevices();
+    final target = choice == 'auto'
+        ? autoTarget(devices)
+        : devices.where((d) => d.device == choice).firstOrNull;
+    return target == null || target.here ? null : target;
+  }
+
+  /// The first message of a new task bound for another device: handed over
+  /// instead of answered here. False when it stays on this device.
+  Future<bool> _handOffFirst(String conversation, String text) async {
+    if (_handingOff.contains(conversation)) return true;
+    final choice = _taskTarget(conversation);
+    final target = choice == null ? null : _resolveTarget(choice);
+    if (target == null) return false;
+    _handingOff.add(conversation);
+    try {
+      await _handToDevice(text.trim(), target, conversation: conversation);
+    } finally {
+      _handingOff.remove(conversation);
+    }
+    return true;
+  }
+
+  /// Picks where the new task [conversation] runs, from the task bar.
+  Future<void> _pickTaskDevice(BuildContext anchor, String conversation) async {
+    final current = _taskTarget(conversation);
+    if (current == null) return;
+    final devices = _spaceDevices();
+    final auto = autoTarget(devices);
+    final here = devices.where((d) => d.here).firstOrNull;
+    final picked = await showDeviceMenu(
+      anchor,
+      keyPrefix: 'task.device',
+      current: current,
+      items: [
+        DeviceMenuItem(
+          value: 'auto',
+          icon: LucideIcons.sparkles,
+          title: _t('自动', 'Automatic'),
+          detail: auto == null
+              ? null
+              : _t('会交给 ${auto.name} 做', '${auto.name} will do it'),
+          divider: true,
+        ),
+        DeviceMenuItem(
+          value: '',
+          icon: deviceIcon(here?.kind ?? thisDeviceKind),
+          title: _t('本机', 'This device'),
+        ),
+        for (final d in devices)
+          if (!d.here) deviceMenuItem(d, language),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _taskTargets[conversation] = picked);
+    unawaited(preferences?.saveTaskDevice(_taskSpace, picked));
+  }
+
+  /// The line under a task's title: where it runs. A new task's is a pull-
+  /// down; once the first message is sent it only says where, since a task
+  /// does not move. Null when the Space has no other device.
+  Widget? _taskDeviceLine(String conversation) {
+    final devices = _tasks.model == null
+        ? const <SpaceDevice>[]
+        : _spaceDevices();
+    if (!hasOtherDevices(devices)) return null;
+    final choice = _taskTarget(conversation);
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    if (choice == null && row?['source_todo'] != null) return null;
+    final SpaceDevice? device;
+    final String name;
+    if (choice != null) {
+      device = _resolveTarget(choice);
+    } else {
+      final id = _conversationDevice(conversation);
+      device = devices.where((d) => d.device == id).firstOrNull;
+    }
+    // A pick whose device has since left the Space asks for another.
+    final gone =
+        choice != null &&
+        choice != 'auto' &&
+        choice.isNotEmpty &&
+        device == null;
+    name = gone
+        ? _t('选个设备', 'Pick a device')
+        : device?.name ?? _t('本机', 'This device');
+    final icon = deviceIcon(device?.kind ?? thisDeviceKind);
+    final text = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: Nova.secondary,
+    );
+    if (choice != null) {
+      return Builder(
+        builder: (anchor) => Semantics(
+          button: true,
+          label: _t('在 $name 做，点按更换', 'Runs on $name; tap to change'),
+          excludeSemantics: true,
+          onTap: () => unawaited(_pickTaskDevice(anchor, conversation)),
+          child: GestureDetector(
+            key: const ValueKey('task.device'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => unawaited(_pickTaskDevice(anchor, conversation)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: NovaGlass(
+                fallback: BoxDecoration(
+                  color: Nova.cell,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_t('在 ', 'On '), style: text),
+                      Icon(icon, size: 13, color: Nova.secondary),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.copyWith(color: Nova.text),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        LucideIcons.chevronDown,
+                        size: 13,
+                        color: Nova.secondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final online = device == null || deviceOnline(device);
+    return GestureDetector(
+      key: const ValueKey('task.device.fixed'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => NovaFloatingNotice.show(
+        context,
+        title: device == null
+            ? _t(
+                '在本机做，换设备请新建任务',
+                'Runs here. Start a new task to use another device.',
+              )
+            : _t(
+                '已交给 ${device.name}，换设备请新建任务',
+                'With ${device.name}. Start a new task to use another device.',
+              ),
+        tone: NovaNoticeTone.info,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: Nova.secondary),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text,
+              ),
+            ),
+            if (device != null) ...[
+              Text(' · ', style: text),
+              PresenceDot(online: online),
+              const SizedBox(width: 4),
+              Text(
+                online ? _t('在线', 'Online') : _t('上线后开始', 'Starts once online'),
+                style: text,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A task whose work runs on [target]: the request and the hand-over reply
+  /// are written at once into [conversation] (a new one when null), its card
+  /// shows the progress and the result comes back to it.
   Future<void> _handToDevice(
     String goal,
-    List<String> acceptance,
-    SpaceDevice target,
-  ) async {
+    SpaceDevice target, {
+    String? conversation,
+  }) async {
     final store = agentCore?.store;
     if (store == null) return;
-    final id = await store.create();
+    final id = conversation ?? await store.create();
     final title = goal.length > 40 ? goal.substring(0, 40) : goal;
     await store.setAutoTitle(id, title);
-    await store.append(id, {
-      'role': 'user',
-      'content': acceptance.isEmpty
-          ? goal
-          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join(_t('；', '; '))}',
-    });
+    await store.append(id, {'role': 'user', 'content': goal});
     String? error;
     try {
       _tasks.create(
         goal: goal,
-        acceptance: acceptance,
+        acceptance: const [],
         title: title,
         conversation: id,
         executor: target.device,
@@ -2048,7 +2279,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       'role': 'assistant',
       'content': mentionReply(goal, target.name, error),
     });
-    if (!mounted) return;
+    _taskTargets.remove(id);
+    // A task handed over from its own chat stays where the user is now.
+    if (!mounted || conversation != null) return;
     setState(() {
       taskChatId = id;
       _taskOpen = true;
@@ -4134,7 +4367,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// An open task keeps only the back affordance; the tab bar says “Tasks”.
   PreferredSizeWidget _taskBar() => AppBar(
-    toolbarHeight: 44,
+    // A second line under the title says where the task runs.
+    toolbarHeight: _tasks.model != null && hasOtherDevices(_spaceDevices())
+        ? 74
+        : 44,
     centerTitle: true,
     leadingWidth: 56,
     automaticallyImplyLeading: false,
@@ -4148,10 +4384,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             .firstOrNull;
         if (row == null) return const SizedBox.shrink();
         final hasMessage = (row['messages'] as List? ?? []).isNotEmpty;
-        return NovaSwitcher(
+        final title = NovaSwitcher(
           style: NovaSwitch.fade,
           child: !hasMessage && row['title'] is! String
-              ? const SizedBox.shrink()
+              ? Text(
+                  _t('新任务', 'New task'),
+                  key: const ValueKey('new'),
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                )
               : Text(
                   taskTitle(row, language),
                   key: ValueKey(row['title'] ?? 'first'),
@@ -4164,6 +4408,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   ),
                 ),
         );
+        final line = _taskDeviceLine(row['id'] as String);
+        if (line == null) return title;
+        return Column(mainAxisSize: MainAxisSize.min, children: [title, line]);
       },
     ),
     actions: [
@@ -4418,16 +4665,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         handOffTargets:
                                             _delegateTool.mentionTargets,
                                         mentionDetail: _mentionDetail,
-                                        onMention: (id, text) {
+                                        onMention: (id, text) async {
                                           final store = agentCore?.store;
-                                          return store == null
-                                              ? Future.value(false)
-                                              : _delegateTool.handOffMention(
-                                                  store,
-                                                  id,
-                                                  text,
-                                                );
+                                          if (store == null) return false;
+                                          // "@设备" first; else a new task
+                                          // bound for another device.
+                                          return await _delegateTool
+                                                  .handOffMention(
+                                                    store,
+                                                    id,
+                                                    text,
+                                                  ) ||
+                                              await _handOffFirst(id, text);
                                         },
+                                        holdSend: _holdSend,
                                         clears: _conversationClears,
                                         clearedThrough: (id) =>
                                             _clearedThrough[id],

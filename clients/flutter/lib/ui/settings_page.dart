@@ -47,6 +47,7 @@ Future<void> showSettingsPage(
   Listenable? changes,
   String Function()? title,
   Widget Function()? header,
+  List<Widget> Function()? actions,
   String routeName = 'settings',
 }) => Navigator.of(context).push<void>(
   CupertinoPageRoute(
@@ -58,6 +59,7 @@ Future<void> showSettingsPage(
       changes: changes,
       title: title,
       header: header,
+      actions: actions,
     ),
   ),
 );
@@ -71,10 +73,14 @@ class SettingsPage extends StatefulWidget {
     this.changes,
     this.title,
     this.header,
+    this.actions,
   });
 
   /// Above the groups, such as [SettingsIdentityCard]; rebuilt with them.
   final Widget Function()? header;
+
+  /// Keys at the right of the bar, such as switching Space.
+  final List<Widget> Function()? actions;
 
   /// Replaces "Settings" as the page title.
   final String Function()? title;
@@ -154,6 +160,7 @@ class _SettingsPageState extends State<SettingsPage> {
             widget.title?.call() ?? (zh ? '设置' : 'Settings'),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
+          actions: [...?widget.actions?.call(), const SizedBox(width: 12)],
         ),
         body: widget.changes == null
             ? list()
@@ -167,7 +174,7 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 /// The top of Settings: the companion's look, name and where it runs. A tap
-/// changes the look; a null [onTap] shows it as plain information.
+/// opens 「定制你的伙伴」; a null [onTap] shows it as plain information.
 class SettingsIdentityCard extends StatelessWidget {
   const SettingsIdentityCard({
     super.key,
@@ -202,7 +209,7 @@ class SettingsIdentityCard extends StatelessWidget {
       key: const ValueKey('settings.identity'),
       button: onTap != null,
       label: '$name, $status',
-      hint: onTap == null ? null : (zh ? '更换形象' : 'Change look'),
+      hint: onTap == null ? null : (zh ? '定制你的伙伴' : 'Make it yours'),
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: novaSurface(

@@ -257,6 +257,7 @@ class LocalChatPanel extends StatefulWidget {
     this.handOffTargets,
     this.mentionDetail,
     this.onMention,
+    this.holdSend,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -381,6 +382,10 @@ class LocalChatPanel extends StatefulWidget {
   /// Hands "@设备名 …" to that device; false when the text names none, and
   /// the message then goes to the model as usual.
   final Future<bool> Function(String conversationId, String text)? onMention;
+
+  /// Why a message to [conversation] cannot go yet (with [files] when it
+  /// carries attachments), or null; the draft stays in the composer.
+  final String? Function(String conversation, bool files)? holdSend;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -1862,6 +1867,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    if (widget.holdSend?.call(origin, files.isNotEmpty) case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
     // Cleared a moment ago: the clear goes through first. What was sent is
     // what the composer held at the tap; if the chat or the text changed
     // meanwhile (its words or its attachments), nothing goes and the composer

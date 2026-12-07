@@ -777,8 +777,9 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 6,
+                  // Each chip carries 3 points of hit area above and below.
+                  runSpacing: 0,
                   children: [
                     for (final p in _orderedProviders())
                       // Providers iOS cannot chat with stay hidden, unless it is
@@ -787,34 +788,36 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                       if (ModelPreset.chipOf(p.id) == null &&
                           (p.availableOn(defaultTargetPlatform) ||
                               _chipFor(_presetId) == p.id))
-                        ChoiceChip(
+                        _ProviderChip(
                           key: ValueKey('provider.chip.${p.id}'),
-                          avatar: ProviderLogo(
+                          logo: ProviderLogo(
                             p.id,
                             name: p.label(widget.language),
                             size: 18,
                           ),
-                          label: Text.rich(
-                            TextSpan(
-                              text: p.label(widget.language),
-                              children: [
-                                if (ModelPreset.billingOf(p.id) == Billing.plan)
-                                  WidgetSpan(
-                                    alignment: PlaceholderAlignment.middle,
-                                    child: _PlanBadge(copy.planBadge),
-                                  ),
-                              ],
-                            ),
-                          ),
+                          // The brand alone; the full name is read out and
+                          // titles the form once chosen.
+                          label: p.shortLabel(widget.language),
+                          semanticLabel: p.label(widget.language),
+                          badges: [
+                            if (p.international)
+                              _PlanBadge(
+                                widget.language == 'zh' ? '国际' : 'Intl',
+                                neutral: true,
+                              ),
+                            if (ModelPreset.billingOf(p.id) == Billing.plan)
+                              _PlanBadge(copy.planBadge),
+                          ],
                           selected: _chipFor(_presetId) == p.id,
-                          onSelected: (_) => _choose(p.id),
+                          onTap: () => _choose(p.id),
                         ),
                     if (_view.customEndpoint)
-                      ChoiceChip(
+                      _ProviderChip(
                         key: const ValueKey('provider.chip.custom'),
-                        label: Text(copy.custom),
+                        label: copy.custom,
+                        semanticLabel: copy.custom,
                         selected: _isCustom,
-                        onSelected: (_) => _choose(customProviderId),
+                        onTap: () => _choose(customProviderId),
                       ),
                   ],
                 ),
@@ -1745,23 +1748,96 @@ class _AllModelsPage extends StatelessWidget {
 
 /// The small 「套餐」 mark on a plan's chip.
 class _PlanBadge extends StatelessWidget {
-  const _PlanBadge(this.text);
+  const _PlanBadge(this.text, {this.neutral = false});
   final String text;
+
+  /// Grey rather than amber: a fact (which site), not a billing note.
+  final bool neutral;
 
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsetsDirectional.only(start: 4),
     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
     decoration: BoxDecoration(
-      color: Nova.amber.withValues(alpha: 0.12),
+      color: neutral ? Nova.inset : Nova.amber.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(4),
     ),
     child: Text(
       text,
       style: TextStyle(
-        color: Nova.amber,
+        color: neutral ? Nova.secondary : Nova.amber,
         fontSize: 10,
         fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+}
+
+/// One provider in the picker: logo, short name and any badges, 32 points
+/// tall so the whole list fits a screen; the hit area is 38 points.
+class _ProviderChip extends StatelessWidget {
+  const _ProviderChip({
+    super.key,
+    required this.label,
+    required this.semanticLabel,
+    required this.selected,
+    required this.onTap,
+    this.logo,
+    this.badges = const [],
+  });
+  final Widget? logo;
+  final String label, semanticLabel;
+  final List<Widget> badges;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: semanticLabel,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          height: 32,
+          padding: EdgeInsetsDirectional.only(
+            start: logo == null ? 12 : 6,
+            end: 10,
+          ),
+          decoration: ShapeDecoration(
+            color: selected ? Nova.wash : Nova.sheetCell,
+            shape: StadiumBorder(
+              side: selected
+                  ? BorderSide.none
+                  : BorderSide(color: Nova.separator, width: .8),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (logo != null) ...[logo!, const SizedBox(width: 6)],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? Nova.accentInk : Nova.text,
+                  ),
+                ),
+              ),
+              ...badges,
+            ],
+          ),
+        ),
       ),
     ),
   );

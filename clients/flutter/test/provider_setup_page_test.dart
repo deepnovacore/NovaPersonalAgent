@@ -171,6 +171,21 @@ Future<void> _open(
 }
 
 Finder _key(String name) => find.byKey(ValueKey(name));
+
+/// Whether the provider chip for [id] says it is the chosen one.
+bool _chipSelected(WidgetTester tester, String id) =>
+    tester
+        .widget<Semantics>(
+          find
+              .descendant(
+                of: _key('provider.chip.$id'),
+                matching: find.byType(Semantics),
+              )
+              .first,
+        )
+        .properties
+        .selected ==
+    true;
 Future<void> _type(WidgetTester tester, String name, String text) async {
   await tester.enterText(_key(name), text);
   await tester.pump();
@@ -265,8 +280,7 @@ void main() {
       expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
       expect(_key('provider.planTips'), findsOneWidget);
       // Still the Zhipu chip, now on the plan's address.
-      final chip = tester.widget<ChoiceChip>(_key('provider.chip.zhipu'));
-      expect(chip.selected, isTrue);
+      expect(_chipSelected(tester, 'zhipu'), isTrue);
       final probes = backend.probeCalls.length;
       await _test(tester);
       // Settled while typing: saving asks the plan address no second time.
@@ -325,8 +339,7 @@ void main() {
       await _type(tester, 'provider.key', 'abc.def');
       hold.complete();
       await tester.pumpAndSettle();
-      final chip = tester.widget<ChoiceChip>(_key('provider.chip.deepseek'));
-      expect(chip.selected, isTrue);
+      expect(_chipSelected(tester, 'deepseek'), isTrue);
       expect(_key('provider.billing'), findsNothing);
     });
 
@@ -430,7 +443,14 @@ void main() {
     );
     expect(wrap, findsOneWidget);
     expect(
-      find.descendant(of: wrap, matching: find.byType(ChoiceChip)),
+      find.descendant(
+        of: wrap,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('provider.chip.'),
+        ),
+      ),
       // Plans sold beside pay-as-you-go share their brand's chip.
       findsNWidgets(
         modelPresets.where((p) => ModelPreset.chipOf(p.id) == null).length + 1,
@@ -438,7 +458,11 @@ void main() {
     );
     for (final preset in modelPresets) {
       if (ModelPreset.chipOf(preset.id) != null) continue;
-      expect(find.textContaining(preset.name), findsWidgets, reason: preset.id);
+      expect(
+        find.text(preset.shortLabel('zh')),
+        findsWidgets,
+        reason: preset.id,
+      );
     }
     expect(_key('provider.baseUrl'), findsNothing);
     expect(_key('provider.model'), findsNothing);
@@ -573,10 +597,11 @@ void main() {
     ]) {
       final preset = ModelPreset.byId(id)!;
       expect(preset.nameEn, isNotNull, reason: id);
+      // Chips carry the brand alone, in English for English readers.
       expect(
         find.descendant(
           of: _key('provider.chip.$id'),
-          matching: find.text(preset.nameEn!),
+          matching: find.text(preset.shortLabel('en')),
         ),
         findsOneWidget,
         reason: id,
@@ -688,7 +713,7 @@ void main() {
         tester.widget<TextField>(_key('provider.key')).controller!.text,
         '',
       );
-      expect(find.text('阿里云百炼 (Qwen)'), findsOneWidget);
+      expect(find.text('Qwen'), findsOneWidget);
     },
   );
 

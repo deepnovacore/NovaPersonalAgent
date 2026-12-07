@@ -18,10 +18,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
         where: _whereNovaRuns,
         language: language,
         onDevice: _chatOnDevice.value,
-        onTap: preferences != null && _avatarAvailability.available
-            ? () => unawaited(_chooseLook())
-            : null,
+        // The companion's own page; the call look is chosen in a call.
+        onTap: () => unawaited(_openNova()),
       ),
+      actions: () => [
+        if (widget.space != null && widget.onSwitchSpace != null)
+          HeaderKey(
+            key: const ValueKey('settings.switchSpace'),
+            icon: LucideIcons.arrowLeftRight,
+            tooltip: _t('切换空间', 'Switch Space'),
+            onPressed: widget.onSwitchSpace,
+          ),
+      ],
       changes: Listenable.merge([
         _chatOnDevice,
         lifeHost,
@@ -71,12 +79,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
           'quick_entry',
           _t('分享到 NearSide', 'Share to NearSide'),
           LucideIcons.share,
-        ),
-      if (widget.space != null && widget.onSwitchSpace != null)
-        (
-          'switch_space',
-          _t('切换空间', 'Switch Space'),
-          LucideIcons.arrowLeftRight,
         ),
     ];
     return [
@@ -258,8 +260,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _devices();
       case 'clear_main':
         await _clearMain();
-      case 'switch_space':
-        widget.onSwitchSpace?.call();
       case 'phone_control':
         final channel = phoneChannel;
         if (channel != null && mounted) {

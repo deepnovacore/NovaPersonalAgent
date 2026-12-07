@@ -333,6 +333,12 @@ class _DictationPadState extends State<DictationPad> {
     }
   }
 
+  /// At rest the pad is a faint wash of the text colour, so the glass
+  /// composer shows through instead of a solid patch; off glass, the inset
+  /// grey of other wells.
+  Color get _idleFill =>
+      novaGlassAvailable ? Nova.text.withValues(alpha: .07) : Nova.inset;
+
   @override
   Widget build(BuildContext context) {
     final dictation = widget.dictation, mode = widget.mode;
@@ -386,8 +392,8 @@ class _DictationPadState extends State<DictationPad> {
                 : live
                 ? (mode.armed ? Nova.red : Nova.voice)
                 : dictation.transcribing
-                ? Nova.page.withValues(alpha: 0)
-                : Nova.page,
+                ? _idleFill.withValues(alpha: 0)
+                : _idleFill,
             // Concentric with the composer pill: 26 less its 6 padding.
             borderRadius: BorderRadius.circular(20),
           ),

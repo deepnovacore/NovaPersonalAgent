@@ -151,24 +151,12 @@ class _ConversationHomeState extends State<ConversationHome> {
     return time != null && DateUtils.isSameDay(time, DateTime.now());
   }
 
-  /// First user message to last message, as a compact session duration. Rows
-  /// with a single message keep the older relative-time label.
+  /// When the task last moved, as compactly as a list of messages says it.
   String _trailingLabel(Map<String, dynamic> row) {
-    final messages = row['messages'] as List? ?? [];
-    final fallback = relativeTime(
-      row['updated_at'] as String? ??
-          (messages.isEmpty ? null : messages.last['time'] as String?),
-      widget.language,
-    );
-    if (messages.length < 2) return fallback;
-    final user = messages.where((m) => m['role'] == 'user').firstOrNull;
-    final start = DateTime.tryParse(user?['time'] as String? ?? '');
-    final end = DateTime.tryParse(messages.last['time'] as String? ?? '');
-    if (start == null || end == null) return fallback;
-    final span = end.difference(start);
-    return span.isNegative
-        ? fallback
-        : formatSessionDuration(span, widget.language);
+    final at = DateTime.tryParse(_latestTime(row));
+    return at == null
+        ? ''
+        : compactUpdatedTime(at, DateTime.now(), widget.language);
   }
 
   void _selectSegment(HomeSegment value) {
@@ -327,6 +315,9 @@ class _ConversationHomeState extends State<ConversationHome> {
             ),
             child: TextField(
               autofocus: true,
+              // A tap anywhere else puts the keyboard away.
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
               onChanged: (value) => setState(() => query = value),
               decoration: InputDecoration(
                 hintText: t('搜索任务', 'Search tasks'),
@@ -452,31 +443,49 @@ class _ConversationHomeState extends State<ConversationHome> {
       );
 
   Widget _taskRow(Map<String, dynamic> row) {
-    final messages = row['messages'] as List? ?? [];
     final device = widget.deviceOf?.call(row['id'] as String);
     final preview = _preview(row, t('从一句话开始', 'Start with a message'));
+    final status = switch (row['delegate_status']) {
+      'dispatched' => (t('进行中', 'Running'), NovaTone.active),
+      'returned' => (t('已结束', 'Finished'), NovaTone.success),
+      'cancelled' => (t('已停止', 'Stopped'), NovaTone.neutral),
+      'process_interrupted_unknown' => (
+        t('已中断', 'Interrupted'),
+        NovaTone.warning,
+      ),
+      final String _ => (t('未完成', 'Incomplete'), NovaTone.warning),
+      _ => null,
+    };
+    final time = _trailingLabel(row);
     return NovaTile(
       title: _title(row, t('新任务', 'New task')),
       titleLines: 1,
-      subtitle: device == null
-          ? Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis)
-          : Row(
-              children: [
-                Icon(
-                  widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
-                  size: 13,
-                  color: Nova.secondary,
-                ),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    '${widget.deviceName?.call(device) ?? device} · $preview',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
+      // Status first, then where it runs, then the latest line.
+      subtitle: Row(
+        children: [
+          if (status case (final label, final tone)) ...[
+            NovaStatusChip(label, tone: tone),
+            const SizedBox(width: 6),
+          ],
+          if (device != null) ...[
+            Icon(
+              widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
+              size: 13,
+              color: Nova.secondary,
             ),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              device == null
+                  ? preview
+                  : '${widget.deviceName?.call(device) ?? device} · $preview',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
       leading: Container(
         width: 38,
         height: 38,
@@ -486,34 +495,38 @@ class _ConversationHomeState extends State<ConversationHome> {
         ),
         child: Icon(LucideIcons.messageSquare, color: Nova.accent, size: 19),
       ),
-      trailing: row['delegate_status'] is String
-          ? Text(switch (row['delegate_status']) {
-              'dispatched' => t('进行中', 'Running'),
-              'returned' => t('已结束', 'Finished'),
-              'cancelled' => t('已停止', 'Stopped'),
-              'process_interrupted_unknown' => t('已中断', 'Interrupted'),
-              _ => t('未完成', 'Incomplete'),
-            }, style: TextStyle(fontSize: 12, color: Nova.secondary))
-          : messages.isEmpty
+      trailing: time.isEmpty
           ? null
           : Text(
-              _trailingLabel(row),
-              style: TextStyle(fontSize: 12, color: Nova.secondary),
+              time,
+              style: TextStyle(
+                fontSize: 12,
+                color: Nova.secondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
       onTap: () => widget.onOpen(row['id'] as String),
     );
   }
 }
 
-/// `3分20秒` below an hour, `1小时5分` above it, and plain seconds under a
-/// minute. English mirrors the shape.
-String formatSessionDuration(Duration span, String language) {
+/// When something last moved, compact and by distance: 14:32 today,
+/// 昨天, a weekday within the week, 12/5 this year, 2025/12/5 before.
+String compactUpdatedTime(DateTime at, DateTime now, String language) {
   final zh = language == 'zh';
-  if (span.inHours >= 1) {
-    final hours = span.inHours, minutes = span.inMinutes % 60;
-    return zh ? '$hours小时$minutes分' : '${hours}h ${minutes}m';
+  final local = at.toLocal();
+  // Calendar days, counted in UTC so a daylight-saving night is still one.
+  final day = DateTime.utc(local.year, local.month, local.day);
+  final today = DateTime.utc(now.year, now.month, now.day);
+  final days = today.difference(day).inDays;
+  String two(int n) => n.toString().padLeft(2, '0');
+  if (days <= 0) return '${two(local.hour)}:${two(local.minute)}';
+  if (days == 1) return zh ? '昨天' : 'Yesterday';
+  if (days < 7) {
+    const zhDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return (zh ? zhDays : enDays)[local.weekday - 1];
   }
-  final minutes = span.inMinutes, seconds = span.inSeconds % 60;
-  if (minutes == 0) return zh ? '$seconds秒' : '${seconds}s';
-  return zh ? '$minutes分$seconds秒' : '${minutes}m ${seconds}s';
+  if (local.year == now.year) return '${local.month}/${local.day}';
+  return '${local.year}/${local.month}/${local.day}';
 }
