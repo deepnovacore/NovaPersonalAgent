@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../local_models/local_speech.dart';
+import '../agent_core/model_client.dart' show AgentFailure;
 import '../voice/audio_owner.dart';
 import '../voice/cascaded/ports.dart';
 import '../voice/speech_player.dart';
@@ -133,7 +134,13 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       final VoiceConfiguration? configuration;
       try {
         configuration = await readConfiguration();
-      } catch (_) {
+      } catch (error) {
+        // The trial's own trouble, not a missing setting.
+        if (error is AgentFailure &&
+            (error.code == 'experience_busy' ||
+                error.code == 'experience_inactive')) {
+          throw CascadeFailure(error.code);
+        }
         throw const CascadeFailure('dictation_settings_required');
       }
       if (!_owns(run)) return;
@@ -171,6 +178,8 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
                 [
                   'dictation_settings_required',
                   'microphone_denied',
+                  'experience_busy',
+                  'experience_inactive',
                 ].contains(error.code)
             ? error.code
             : error is StateError && error.message == 'audio_in_use'

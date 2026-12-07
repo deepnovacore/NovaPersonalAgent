@@ -98,6 +98,35 @@ void main() {
     expect(requests, 3);
   });
 
+  test(
+    'a code no longer honoured, or a busy gateway, is said as such',
+    () async {
+      var failure = 'enrollment_inactive';
+      final session = ExperienceSession(
+        request: (uri, body, bearer) async => throw ExperienceFailure(failure),
+      );
+      addTearDown(session.dispose);
+      FlutterSecureStorage.setMockInitialValues(_enrolled);
+      await expectLater(
+        experienceVoice(session, VoiceSlot.dictation),
+        throwsA(
+          isA<AgentFailure>().having(
+            (f) => f.code,
+            'code',
+            'experience_inactive',
+          ),
+        ),
+      );
+      failure = 'rate_limited';
+      await expectLater(
+        experienceVoice(session, VoiceSlot.speech),
+        throwsA(
+          isA<AgentFailure>().having((f) => f.code, 'code', 'experience_busy'),
+        ),
+      );
+    },
+  );
+
   group('priority', () {
     var installed = false;
     final asked = <VoiceSlot>[];
@@ -142,6 +171,23 @@ void main() {
         (await const FlutterSecureStorage().readAll()).values,
         isNot(contains(contains('short-lived'))),
       );
+    });
+
+    test('offline chosen with its pack gone never borrows', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        VoiceSettings.storageKey: jsonEncode(
+          const VoiceConfiguration()
+              .copyWith(
+                asrProvider: SpeechProvider.local,
+                ttsProvider: SpeechProvider.local,
+              )
+              .toJson(),
+        ),
+      });
+      final voice = settings();
+      await expectLater(voice.readForDictation(), throwsA(isA<AgentFailure>()));
+      await expectLater(voice.readForSpeech(), throwsA(isA<AgentFailure>()));
+      expect(asked, isEmpty);
     });
 
     test('without it the old answers stand', () async {

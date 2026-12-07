@@ -13,6 +13,10 @@ String? ttsFailureText(
     '体验朗读现在有点忙，过一会儿再试。',
     'Trial read-aloud is busy right now. Try again in a moment.',
   ),
+  'experience_inactive' => t(
+    '体验码已失效，朗读用不了了。可以在语音设置里填自己的服务。',
+    'The trial code is no longer active, so read-aloud is off. You can add your own service in voice settings.',
+  ),
   'tts_auth_failed' => t(
     '密钥无效或已被撤销，请重新配置密钥。',
     'The key is invalid or revoked. Configure the key again.',

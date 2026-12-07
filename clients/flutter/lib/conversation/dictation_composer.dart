@@ -498,6 +498,10 @@ class DictationStatus extends StatelessWidget {
       '体验听写现在有点忙，过一会儿再试。草稿给你留着。',
       'Trial dictation is busy right now. Try again in a moment. Your draft is kept.',
     ),
+    'experience_inactive' => t(
+      '体验码已失效，听写用不了了。可以在语音设置里填自己的服务。',
+      'The trial code is no longer active, so dictation is off. You can add your own service in voice settings.',
+    ),
     'audio_in_use' => t(
       '麦克风正被其他功能使用',
       'The microphone is in use by another feature',

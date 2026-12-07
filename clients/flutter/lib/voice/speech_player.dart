@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
 
+import '../agent_core/model_client.dart' show AgentFailure;
 import '../protocol/request_id.dart';
 import '../protocol/wire.dart';
 import 'audio_owner.dart';
@@ -190,15 +191,22 @@ class SpeechPlayer extends ChangeNotifier with WidgetsBindingObserver {
     const stopped = SpeechResult(SpeechOutcome.stopped);
     bool alive() => !run.stopped.isCompleted && !_disposed;
     var config = given;
+    String? unavailable;
     if (config == null) {
       try {
         config = await readConfiguration();
+      } on AgentFailure catch (failure) {
+        // The trial gateway's own trouble is told as such.
+        unavailable = failure.code;
+        config = null;
       } catch (_) {
         config = null;
       }
     }
     if (!alive()) return stopped;
-    if (config == null) return const SpeechResult(SpeechOutcome.unavailable);
+    if (config == null) {
+      return SpeechResult(SpeechOutcome.unavailable, unavailable);
+    }
     // Do not spend synthesis on audio somebody else holds.
     if (owner.busy) return const SpeechResult(SpeechOutcome.inUse);
     final key = id == null ? null : cacheKey(id, text, config);

@@ -705,8 +705,18 @@ class VoiceSettings {
         // Unusable as saved.
       }
     }
-    if (allowExperience) {
-      final config = await experience?.call(VoiceSlot.call);
+    // An offline call was chosen (recognition and voice on the phone): it is
+    // never put through the trial gateway instead, even when it cannot start.
+    final offline =
+        draft?.asrProvider == SpeechProvider.local &&
+        draft?.ttsProvider == SpeechProvider.local;
+    if (allowExperience && !offline) {
+      VoiceConfiguration? config;
+      try {
+        config = await experience?.call(VoiceSlot.call);
+      } on AgentFailure {
+        // A call falls back to its settings either way.
+      }
       if (config != null) {
         return config.copyWith(recordingCompatible: draft?.recordingCompatible);
       }
@@ -777,7 +787,11 @@ class VoiceSettings {
         asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
       );
     }
-    final borrowed = await experience?.call(VoiceSlot.dictation);
+    // Offline was chosen: its recordings never go to the trial gateway
+    // instead, even while the pack is missing.
+    final borrowed = draft?.asrProvider == SpeechProvider.local
+        ? null
+        : await experience?.call(VoiceSlot.dictation);
     if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('dictation_settings_required');
@@ -823,7 +837,11 @@ class VoiceSettings {
         ),
       );
     }
-    final borrowed = await experience?.call(VoiceSlot.speech);
+    // Offline was chosen: replies are never read out through the trial
+    // gateway instead, even while the pack is missing.
+    final borrowed = draft?.ttsProvider == SpeechProvider.local
+        ? null
+        : await experience?.call(VoiceSlot.speech);
     if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('speech_settings_required');
@@ -1054,12 +1072,21 @@ class VoiceSettings {
     final old = await readDraft();
     if (old == null) return;
     const stock = VoiceConfiguration();
+    // Without a key for the stock cloud voice the offline choice stays, so
+    // dictation and read-aloud ask for voice settings instead of quietly
+    // going through the trial gateway (as the delete confirmation says).
+    var cloudReady = false;
+    try {
+      cloudReady = await credentials.resolve(stock.asr.endpoint) != null;
+    } catch (_) {}
     var next = old;
-    if (old.asrProvider == SpeechProvider.local &&
+    if (cloudReady &&
+        old.asrProvider == SpeechProvider.local &&
         ids.contains(old.asr.model)) {
       next = next.copyWith(asrProvider: stock.asrProvider, asr: stock.asr);
     }
-    if (old.ttsProvider == SpeechProvider.local &&
+    if (cloudReady &&
+        old.ttsProvider == SpeechProvider.local &&
         ids.contains(old.tts.model)) {
       next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
     }

@@ -38,7 +38,10 @@ out of this configuration authority.
   sample persona's profile (persona id and source version), and send the text of that experience
   conversation to a hosted model. On the desktop, a text model you configured yourself is used first, and
   the hosted service only when none is set. Experience Spaces hold sample data, not yours, and cannot be
-  paired with a phone. Separately, the clients fetch a small public catalogue of conversation-starter
+  paired with a phone. On the phone, a redeemed code also lends voice when no usable voice service of your
+  own is set (and offline voice was not chosen): call audio, dictation recordings and read-aloud text go
+  through the gateway to Alibaba Cloud Model Studio, with the call's instructions and recent conversation;
+  the gateway logs durations and character counts only. Separately, the clients fetch a small public catalogue of conversation-starter
   topics for the interface language (`/nova/common/v1/ideas/{zh,en}.json`): a credential-less GET
   that sends no account or personal data beyond ordinary network metadata such as your IP address, with
   a 64 KiB size cap, no redirects and strict validation. Reports about either path sending more than this are in scope.
