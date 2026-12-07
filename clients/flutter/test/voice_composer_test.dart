@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
@@ -195,7 +196,9 @@ void main() {
       expect(host.errorConversationId, chat);
       expect(host.errorInTranscript, false);
       expect(store.conversation(chat)['messages'], previous);
-      expect(key.currentState!.input.text, 'Retry');
+      // Never reached the chat: it stays there to resend.
+      expect(key.currentState!.input.text, isEmpty);
+      expect(find.widgetWithText(FailedSend, 'Retry'), findsOneWidget);
       expect(find.text('网络暂时不可用，进度已保存。'), findsNWidgets(2));
       await tester.pumpWidget(const SizedBox());
       host.dispose();
@@ -285,7 +288,7 @@ void main() {
     host.dispose();
   });
 
-  testWidgets('task pre-store setup failure shows feedback and keeps draft', (
+  testWidgets('task pre-store setup failure shows feedback and keeps the message', (
     tester,
   ) async {
     final store = ConversationStore(MemoryPersistence());
@@ -316,7 +319,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.error, 'model_settings_required');
     expect(store.conversation(chat)['messages'], isEmpty);
-    expect(key.currentState!.input.text, 'Continue task');
+    // Never reached the chat: it stays there to resend.
+    expect(key.currentState!.input.text, isEmpty);
+    expect(find.widgetWithText(FailedSend, 'Continue task'), findsOneWidget);
     expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
     await tester.tap(find.text('配置密钥'));
     expect(settingsOpened, 1);
@@ -414,7 +419,7 @@ void main() {
       await tester.tap(find.byTooltip('发送'));
       await tester.pump();
       expect(key.currentState!.input.text, 'please keep my request');
-      expect(find.textContaining('草稿给你留着'), findsOneWidget);
+      expect(find.text('我还在说上一句，等我说完再发'), findsOneWidget);
       expect(store.conversation(chat)['messages'], isEmpty);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
@@ -478,7 +483,7 @@ void main() {
     },
   );
 
-  testWidgets('task continuation uses its lane and keeps failed draft', (
+  testWidgets('task continuation uses its lane and keeps the failed message', (
     tester,
   ) async {
     final store = ConversationStore(MemoryPersistence());
@@ -511,7 +516,12 @@ void main() {
     await tester.pump();
     expect(delivered, ['Add touch controls']);
     expect(host.delivered, isEmpty);
-    expect(key.currentState!.input.text, 'Add touch controls');
+    // Never reached the chat: it stays there to resend.
+    expect(key.currentState!.input.text, isEmpty);
+    expect(
+      find.widgetWithText(FailedSend, 'Add touch controls'),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox());
     host.dispose();
   });

@@ -2,7 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
 import 'nova_notice.dart';
+
+/// The [PendingDelete] key of clearing conversation [id].
+String conversationClearKey(String id) => 'conversation:$id';
 
 /// A delete takes effect on screen at once and is written only after the
 /// undo window: when it times out, when the next delete starts, when the
@@ -26,6 +31,7 @@ class PendingDelete extends ChangeNotifier {
   void Function(Object error)? onError;
 
   final _hidden = <String>{};
+  final _reveal = <String>{};
   String? _key;
   Future<void> Function()? _commit;
   Timer? _timer;
@@ -44,9 +50,15 @@ class PendingDelete extends ChangeNotifier {
   String? get pending => _key;
 
   /// Hides [key] and schedules [commit]; an earlier pending delete is
-  /// written first.
-  void delete(String key, Future<void> Function() commit) {
+  /// written first. With [reveal], [key] shows again once written: for a
+  /// container (a conversation) that stays and fills up anew.
+  void delete(
+    String key,
+    Future<void> Function() commit, {
+    bool reveal = false,
+  }) {
     unawaited(flush());
+    if (reveal) _reveal.add(key);
     _hidden.add(key);
     _key = key;
     _commit = commit;
@@ -61,6 +73,7 @@ class PendingDelete extends ChangeNotifier {
     _timer = null;
     _key = null;
     _commit = null;
+    _reveal.remove(key);
     _hidden.remove(key);
     _changed();
   }
@@ -87,7 +100,12 @@ class PendingDelete extends ChangeNotifier {
   Future<void> _write(String key, Future<void> Function() commit) async {
     try {
       await commit();
+      if (_reveal.remove(key)) {
+        _hidden.remove(key);
+        _changed();
+      }
     } catch (error) {
+      _reveal.remove(key);
       _hidden.remove(key);
       _changed();
       onError?.call(error);
@@ -102,9 +120,33 @@ class PendingDelete extends ChangeNotifier {
     required Future<void> Function() commit,
     required String title,
     required String language,
+    String? detail,
+    bool reveal = false,
   }) {
-    delete(key, commit);
-    showUndo(context, key: key, title: title, language: language);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    delete(key, () async {
+      try {
+        await commit();
+      } catch (_) {
+        // The item is back on screen; say so where the user still is.
+        if (overlay != null && overlay.mounted) {
+          NovaFloatingNotice.showIn(
+            overlay,
+            title: language == 'zh' ? '没删掉，已放回' : 'Not deleted; it’s back',
+            detail: language == 'zh' ? '稍后再试一次' : 'Try again in a moment',
+            tone: NovaNoticeTone.error,
+          );
+        }
+        rethrow;
+      }
+    }, reveal: reveal);
+    showUndo(
+      context,
+      key: key,
+      title: title,
+      language: language,
+      detail: detail,
+    );
   }
 
   /// The undo notice for the delete of [key] already under way.
@@ -113,12 +155,16 @@ class PendingDelete extends ChangeNotifier {
     required String key,
     required String title,
     required String language,
+    String? detail,
+    IconData icon = LucideIcons.trash2,
   }) => NovaFloatingNotice.show(
     context,
     title: title,
+    detail: detail,
     actionLabel: language == 'zh' ? '撤销' : 'Undo',
     onAction: () => undo(key),
     duration: window,
+    icon: icon,
   );
 
   void _changed() {

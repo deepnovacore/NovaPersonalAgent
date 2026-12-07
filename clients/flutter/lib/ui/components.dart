@@ -1000,6 +1000,7 @@ Future<String?> showNovaActions(
   required String language,
   String? title,
   required List<SheetAction> actions,
+  String? cancelLabel,
 }) => showCupertinoModalPopup<String>(
   context: context,
   builder: (context) => CupertinoTheme(
@@ -1010,7 +1011,7 @@ Future<String?> showNovaActions(
     child: CupertinoActionSheet(
       title: title == null
           ? null
-          : Text(title, maxLines: 4, overflow: TextOverflow.ellipsis),
+          : Text(title, maxLines: 10, overflow: TextOverflow.ellipsis),
       actions: [
         for (final action in actions)
           CupertinoActionSheetAction(
@@ -1022,7 +1023,7 @@ Future<String?> showNovaActions(
       cancelButton: CupertinoActionSheetAction(
         isDefaultAction: true,
         onPressed: () => Navigator.pop(context),
-        child: Text(tr(language, 'Cancel')),
+        child: Text(cancelLabel ?? tr(language, 'Cancel')),
       ),
     ),
   ),

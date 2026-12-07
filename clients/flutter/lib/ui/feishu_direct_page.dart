@@ -415,31 +415,23 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     await _loadProvider();
     if (!mounted || provider == null) throw StateError('model_required');
     final selectedProvider = provider!;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          t('允许模型使用这些消息？', 'Allow this model to use these messages?'),
-        ),
-        content: Text(
-          t(
-            '所选聊天中已同步的文字消息会发送给以下模型，用于生成近况和个人信息：\n\n$providerLabel\n\n新增消息会自动继续整理，可随时停止模型使用。此操作不会发送飞书消息。',
-            'Synced text from the selected chats will be sent to this model to generate updates and personal info:\n\n$providerLabel\n\nNew messages are processed automatically. You can stop model access at any time. This does not send Feishu messages.',
+    final accepted =
+        await showNovaActions(
+          context,
+          language: widget.language,
+          title: t(
+            '所选聊天中已同步的文字消息会发送给以下模型，用于生成近况和个人信息：\n$providerLabel\n新增消息会自动继续整理，可随时停止模型使用。此操作不会发送飞书消息。',
+            'Synced text from the selected chats will be sent to this model to generate updates and personal info:\n$providerLabel\nNew messages are processed automatically. You can stop model access at any time. This does not send Feishu messages.',
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('同意并继续', 'Allow and continue')),
-          ),
-        ],
-      ),
-    );
+          actions: [
+            (
+              value: 'allow',
+              label: t('同意并继续', 'Allow and continue'),
+              destructive: false,
+            ),
+          ],
+        ) ==
+        'allow';
     if (accepted == true) {
       await _requireProvider(selectedProvider);
       await host.sources.grantProcessing(selectedProvider, 'profile', true);
@@ -471,27 +463,16 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     }
   }
 
+  /// Asks on the one action sheet; [title] stays for callers' wording, the
+  /// sheet shows what happens ([body]) and names the action.
   Future<bool> _confirm(String title, String body, String action) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: Text(title),
-          content: Text(body),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            FilledButton(
-              key: const ValueKey('feishu.confirm'),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(action),
-            ),
-          ],
-        ),
+      await showNovaActions(
+        context,
+        language: widget.language,
+        title: body,
+        actions: [(value: 'go', label: action, destructive: true)],
       ) ==
-      true;
+      'go';
 
   Future<void> _removeChat(String id) async {
     if (!await _confirm(

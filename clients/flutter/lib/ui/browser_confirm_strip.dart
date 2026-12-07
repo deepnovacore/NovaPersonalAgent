@@ -4,6 +4,7 @@ import '../persona/persona.dart' show named;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import '../browser/browser_view_state.dart';
+import 'approval_card.dart';
 import 'reason_copy.dart';
 import 'theme.dart';
 
@@ -134,8 +135,8 @@ final _filled = FilledButton.styleFrom(
   ),
 );
 
-/// Inline "Allow once / Deny" strip above the composer. Not a modal: the chat
-/// stays readable and the PiP shows the page behind the question.
+/// The approval card for a browser step, above the composer: the chat stays
+/// readable and the PiP shows the page behind the question.
 class BrowserConfirmStrip extends StatelessWidget {
   const BrowserConfirmStrip({
     super.key,
@@ -151,22 +152,39 @@ class BrowserConfirmStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final confirm = state.confirm;
     if (confirm == null) return const SizedBox.shrink();
-    return _Strip(
-      key: const ValueKey('browser-confirm-strip'),
-      icon: LucideIcons.shieldCheck,
-      text: browserConfirmSentence(confirm, language),
-      margin: margin,
-      secondary: TextButton(
-        key: const ValueKey('browser-deny'),
-        onPressed: state.onDeny,
-        style: _quiet(Nova.secondary),
-        child: Text(t('拒绝', 'Deny')),
+    final sentence = browserConfirmSentence(confirm, language);
+    final (verb, effect) = switch (confirm.kind) {
+      'submit' => (
+        t('提交', 'Submit'),
+        t('网站会收到这次提交', 'The site receives this submission'),
       ),
-      primary: FilledButton(
-        key: const ValueKey('browser-allow-once'),
-        onPressed: state.onAllowOnce,
-        style: _filled,
-        child: Text(t('允许一次', 'Allow once')),
+      'new_site' => (
+        t('打开', 'Open'),
+        t('Nova 会去这个新网站继续', 'Nova continues on this new site'),
+      ),
+      'long_query' => (
+        t('发送', 'Send'),
+        t('这段内容会发给这个网站', 'This text is sent to the site'),
+      ),
+      _ => (
+        t('继续', 'Continue'),
+        t('Nova 会在这个网站继续操作', 'Nova keeps going on this site'),
+      ),
+    };
+    return Padding(
+      key: const ValueKey('browser-confirm-strip'),
+      padding: margin,
+      child: ApprovalCard(
+        ask: ApprovalAsk(
+          icon: LucideIcons.globe,
+          title: sentence.replaceAll(RegExp(r'[？?]$'), ''),
+          verb: verb,
+          facts: [(t('影响', 'Effect'), effect)],
+        ),
+        language: language,
+        scope: t('只对这一次', 'This time only'),
+        onAllow: state.onAllowOnce,
+        onDeny: state.onDeny,
       ),
     );
   }

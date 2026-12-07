@@ -159,8 +159,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('没能移除，请重试。'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('好'));
-      await tester.pumpAndSettle();
       // Nothing changed: the server is still listed.
       expect((await hub.customServers()).single.id, 'cabc123');
     });
