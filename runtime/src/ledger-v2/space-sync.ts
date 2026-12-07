@@ -205,8 +205,9 @@ export class SpaceSync implements LedgerSyncSetup {
 
   // ---- background work (S7) ----
 
-  /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
-  ownerPreference = 'auto'
+  /** 'auto' or a member's device id, per kind of work: the Space's `background.owner` (everything but extraction) and
+   * `background.owner.extraction` settings (S6). */
+  ownerPreferences: Record<BackgroundWork, string> = {extraction: 'auto', all: 'auto'}
   /** Members whose `device.<id>` setting says they learn no memories: never the extraction owner. */
   extractionOff: ReadonlySet<string> = new Set()
   private readonly owners = new Map<BackgroundWork, string | null>()
@@ -261,7 +262,7 @@ export class SpaceSync implements LedgerSyncSetup {
     const skew = Date.now() - now
     this.lastSeen = new Map([...devices].map(([d, v]) => [d, {at: v.at + skew, kind: v.kind}]))
     for (const work of BACKGROUND_WORKS) {
-      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work, extractionOff: this.extractionOff}))
+      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreferences[work], now, work, extractionOff: this.extractionOff}))
     }
     this.decidedAt = performance.now()
     this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))

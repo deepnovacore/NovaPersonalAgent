@@ -33,26 +33,88 @@ test('⓪ not synced: one card, Add device and Join an existing Space',async()=>
 })
 
 test('① synced: members with this computer first, last-online times, background owner, and hover-only removal',async()=>{
- const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extraction:'phone1',all:'phone1'}})});const v=mount(s.api)
+ const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'phone1'}})});const v=mount(s.api)
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  const rows=[...v.container.querySelectorAll('.device-row')].map(r=>r.textContent)
  assert.deepEqual(rows.map(r=>r!.replace('移除','')),['MacBook Pro这台电脑','iPhone 155 分钟前','iPad3 天前'])
  assert.equal(v.container.querySelector('[data-device="mac1"] .device-remove'),null,'this computer cannot remove itself')
  ok(v.container.querySelector('[data-device="phone1"] .device-remove'))
- const owner=v.container.querySelector('#devices-owner') as HTMLSelectElement
+ // Board cross-device-1206 ①: memories and scheduled work are chosen apart.
+ const extraction=v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement
+ assert.equal(extraction.selectedOptions[0].textContent,'自动 · MacBook Pro')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
  assert.equal(owner.selectedOptions[0].textContent,'自动 · MacBook Pro')
  assert.deepEqual([...owner.options].map(o=>o.value),['auto','mac1','phone1','pad1'])
  fireEvent.change(owner,{target:{value:'phone1'}})
- await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',preference:'phone1'}))
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'phone1'}))
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  // A chosen device: "自动" no longer names who works now, that is the chosen one.
- assert.equal((v.container.querySelector('#devices-owner option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement).value,'auto','memories keep their own choice')
+})
+
+test('a device without memory models is listed for memories but cannot be chosen',async()=>{
+ const v=mount(space({status:synced({extractionOff:['phone1']})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const phone=v.container.querySelector('#devices-owner-extraction option[value="phone1"]') as HTMLOptionElement
+ assert.equal(phone.disabled,true)
+ assert.match(phone.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="phone1"]') as HTMLOptionElement).disabled,false,'the rest of the work can still go there')
+})
+
+test('this computer without memory learning cannot be chosen for memories',async()=>{
+ const v=mount(space({status:synced({memoryLearning:false})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const mac=v.container.querySelector('#devices-owner-extraction option[value="mac1"]') as HTMLOptionElement
+ assert.equal(mac.disabled,true)
+ assert.match(mac.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="mac1"]') as HTMLOptionElement).disabled,false)
+})
+
+test('a choice of a removed device shows as removed, and picking 自动 changes it',async()=>{
+ const s=space({status:synced({owner:{preference:'gone1',extractionPreference:'auto',extraction:'mac1',all:null},names:{...synced().names,gone1:{name:'Old Mac',model:'Mac'}}}),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.value,'gone1')
+ assert.equal(owner.selectedOptions[0].textContent,'Old Mac（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+})
+
+test('the only other device removed while chosen: the choice still shows, so it can go back to 自动',async()=>{
+ const s=space({status:synced({members:['mac1'],seen:{},owner:{preference:'phone1',extractionPreference:'auto',extraction:'mac1',all:'mac1'}}),owner:(i:any)=>synced({members:['mac1'],seen:{},owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ assert.equal(v.container.querySelector('#devices-owner-extraction'),null,'memories never pointed elsewhere')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.selectedOptions[0].textContent,'iPhone 15（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+ await waitFor(()=>assert.equal(v.container.querySelector('#devices-owner-all'),null))
+})
+
+test('this computer and a peer with one name: both get a short id, as "@" names the peer',async()=>{
+ const v=mount(space({status:synced({members:['mac1','mac2x'],names:{mac1:{name:'Mac',model:'Mac'},mac2x:{name:'Mac',model:'Mac'}},seen:{}})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ assert.deepEqual([...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent),['Mac (MAC1)','Mac (MAC2)'])
+})
+
+test('two members with one name are told apart in the list, the choices and the remove dialog',async()=>{
+ const names={mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone',model:'iPhone'},pad1:{name:'iPhone',model:'iPhone'}}
+ const v=mount(space({status:synced({names})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ const rows=[...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent)
+ assert.deepEqual(rows,['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ assert.deepEqual([...(v.container.querySelector('#devices-owner-all') as HTMLSelectElement).options].map(o=>o.textContent).slice(1),['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ fireEvent.click(v.container.querySelector('[data-device="pad1"] .device-remove')!)
+ await waitFor(()=>ok(screen.getByText('移除 iPhone (PAD1)？')))
 })
 
 test('the background row stays away while this computer is the only member',async()=>{
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))
- assert.equal(v.container.querySelector('#devices-owner'),null)
+ assert.equal(v.container.querySelector('[id^="devices-owner"]'),null)
  assert.equal(v.container.querySelector('#devices-server')?.textContent,'同步服务器加密服务器')
 })
 
@@ -313,8 +375,8 @@ test('a synced status carrying the last round\'s sync failure is not an error: t
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
  ok(v.getByText('连不上同步服务器（已 3 小时）。这台电脑照常可用，联网后自动补上。'))
- fireEvent.change(v.container.querySelector('#devices-owner')!,{target:{value:'phone1'}})
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ fireEvent.change(v.container.querySelector('#devices-owner-all')!,{target:{value:'phone1'}})
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  assert.equal(v.container.querySelector('.devices-error'),null)
 })
 
@@ -380,7 +442,7 @@ test('a damaged local ledger is named, not offered as a fresh computer to add de
 test('a synced computer whose ledger did not open warns, and keeps the page for leaving or removing',async()=>{
  const v=mount(space({status:synced({available:false,unavailable:'ledger_damaged'})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步。')))
- ok(v.container.querySelector('#devices-owner'))
+ ok(v.container.querySelector('#devices-owner-all'))
 })
 
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
@@ -388,6 +450,6 @@ test('a synced computer that learns no memories says memories sync but are not l
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
  cleanup()
  const learning=mount(space({status:synced()}).api)
- await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
+ await waitFor(()=>ok(learning.container.querySelector('#devices-owner-all')))
  assert.equal(learning.queryByText(/没有启用本地记忆学习/),null)
 })

@@ -81,7 +81,7 @@ List<String> chineseOnScreen(WidgetTester tester) => [
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
-  testWidgets('English tasks page and request dialog show no Chinese', (
+  testWidgets('English activity page shows no Chinese and no new-task button', (
     tester,
   ) async {
     final agent = TestAgent()
@@ -96,12 +96,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Approve this step'), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
-    await tester.tap(find.text('New task'));
-    await tester.pumpAndSettle();
-    expect(find.text('Run on this phone'), findsOneWidget);
-    expect(chineseOnScreen(tester), isEmpty);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    // Board cross-device-1206 ④: tasks start from the Tasks tab or "@本机".
+    expect(find.text('New task'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('self GUI approval does not change the observed task card', (
@@ -192,48 +189,6 @@ void main() {
     expect(agent.savedModel!['protocol'], shared.protocol.name);
     expect(agent.savedModel!['model'], shared.model);
     expect(agent.savedModel!['key'], shared.key);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('cancelled local task request does not dispatch run', (
-    tester,
-  ) async {
-    final agent = TestAgent();
-    await tester.pumpWidget(MaterialApp(home: LocalTasksPage(agent: agent)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('委托任务'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(agent.runs, 0);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('confirmed local task request dispatches one native run', (
-    tester,
-  ) async {
-    final agent = TestAgent();
-    await tester.pumpWidget(MaterialApp(home: LocalTasksPage(agent: agent)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('委托任务'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('每一步操作由你确认'), findsNothing);
-    expect(find.textContaining('自动执行后续操作'), findsOneWidget);
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Fixture App').last);
-    await tester.pumpAndSettle();
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'Open the fixture');
-    await tester.enterText(fields.at(1), 'Fixture is open');
-    await tester.tap(find.byType(Checkbox));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('开始任务'));
-    await tester.pumpAndSettle();
-    expect(agent.runs, 1);
-    expect(agent.lastRun!['id'], isNotEmpty);
-    expect(agent.lastRun!['goal'], 'Open the fixture');
-    expect(agent.lastRun!.containsKey('todo_ref'), isFalse);
     await tester.pumpWidget(const SizedBox());
   });
 

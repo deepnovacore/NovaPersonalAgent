@@ -191,11 +191,16 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
       assert.equal(syncB.owns(work), owner === syncB.device)
       assert.equal(cachedOwns(a.dir, work), owner === syncA.device)
     }
-    syncB.ownerPreference = syncB.device
+    syncB.ownerPreferences = {extraction: 'auto', all: syncB.device}
     await syncB.syncLedger(b.ledger)
     await syncA.syncLedger(a.ledger)
     assert.equal(syncA.ownerOf('all'), syncA.device < syncB.device ? syncA.device : syncB.device, 'A has no preference set')
     assert.equal(syncB.owns('all'), true)
+    // Extraction has its own choice: the other work stays put.
+    syncB.ownerPreferences = {extraction: syncA.device, all: syncB.device}
+    await syncB.syncLedger(b.ledger)
+    assert.equal(syncB.ownerOf('extraction'), syncA.device)
+    assert.equal(syncB.ownerOf('all'), syncB.device)
 
     // A binding survives a restart.
     const reloaded = SpaceSync.load('a', a.context)!
