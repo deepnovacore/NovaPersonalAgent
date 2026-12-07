@@ -128,6 +128,10 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   var _billingPinned = false;
   Timer? _billingTimer;
 
+  /// Moves whenever an answer about the key would be stale: a new key, a
+  /// new provider, a hand-picked half or a save under way.
+  var _billingGen = 0;
+
   ProviderSetupCopy get _copy => ProviderSetupCopy(widget.language);
   ModelPreset? get _preset => ModelPreset.byId(_presetId);
 
@@ -225,6 +229,9 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   void _choose(String id, {bool keepKey = false}) {
     setState(() {
       if (_presetId == customProviderId) _customEndpoint = _endpoint.text;
+      // Moving between a brand's plan and pay-as-you-go halves is the same
+      // choice: a model typed by hand stays.
+      final sameBrand = keepKey && _chipFor(_presetId) == _chipFor(id);
       _presetId = id;
       final preset = _preset;
       if (preset != null) {
@@ -240,8 +247,10 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         _key.clear();
         _clearBilling();
       }
-      _model.clear();
-      _manual = false;
+      if (!sameBrand) {
+        _model.clear();
+        _manual = false;
+      }
       _noList = false;
       _hasSavedKey = false;
       _invalidate();
@@ -251,6 +260,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
 
   void _clearBilling() {
     _billingTimer?.cancel();
+    _billingGen++;
     _billing = null;
     _billingKey = null;
     _billingChecking = false;
@@ -264,10 +274,19 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     _invalidate();
     final key = _key.text.trim();
     _billingTimer?.cancel();
+    _billingGen++;
     if (key != _billingKey) {
       _billing = null;
       _billingChecking = false;
       _billingPinned = false;
+    }
+    if (key.isEmpty && !_billingPinned) {
+      // No key, no answer: back to the brand's pay-as-you-go half, where
+      // the next key starts out.
+      final pay = ModelPreset.chipOf(_presetId);
+      if (pay != null && ModelPreset.detectsBilling(_presetId)) {
+        _choose(pay, keepKey: true);
+      }
     }
     if (key.isEmpty || _billingPinned) return setState(() {});
     final plan = ModelPreset.planFor(_presetId, key);
@@ -298,6 +317,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
   Future<void> _checkBilling(String key) async {
     final check = ModelPreset.planCheckFor(_presetId);
     if (check == null || !mounted || _key.text.trim() != key) return;
+    final gen = _billingGen, brand = _chipFor(_presetId);
     ProbeResult result;
     try {
       result = await widget.backend.probe(
@@ -312,7 +332,15 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     } catch (_) {
       result = const ProbeFailed(AgentFailure('model_request_failed'));
     }
-    if (!mounted || _key.text.trim() != key || _billingPinned) return;
+    // Another key, provider or save since: this answer is about nothing
+    // on screen any more.
+    if (!mounted ||
+        gen != _billingGen ||
+        brand != _chipFor(_presetId) ||
+        _key.text.trim() != key ||
+        _billingPinned) {
+      return;
+    }
     final answer = planAnswer(result);
     switch (answer) {
       case PlanAnswer.hasPlan when _presetId != check.plan.id:
@@ -341,6 +369,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     _choose(other.id, keepKey: true);
     setState(() {
       _billingTimer?.cancel();
+      _billingGen++;
       _billingChecking = false;
       _billingPinned = true;
       _billingKey = key;
@@ -405,6 +434,11 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     if (!_canTest) return;
     // The keyboard would otherwise cover the result.
     FocusScope.of(context).unfocus();
+    // A check still waiting or under way would move the form mid-save; the
+    // save asks the plan's address itself below.
+    _billingTimer?.cancel();
+    _billingGen++;
+    _billingChecking = false;
     // A coding-plan key works only at its plan's address: move there rather
     // than fail on the pay-as-you-go one.
     // Already settled while the key was typed, or chosen by hand.
@@ -412,7 +446,8 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         _billingPinned || (_billingKey == _key.text.trim() && _billing != null);
     if (!settled) {
       final plan = ModelPreset.planFor(_preset?.id, _key.text);
-      if (plan != null) _choose(plan.id, keepKey: true);
+      final pay = ModelPreset.payFor(_preset?.id, _key.text);
+      if ((plan ?? pay) case final moved?) _choose(moved.id, keepKey: true);
       if (!await _settlePlan()) return;
     }
     final copy = _copy;
@@ -659,6 +694,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   for (final p in _saved)
                     NovaTile(
                       key: ValueKey('provider.saved.${p.id}'),
+                      leadingSize: 30,
                       leading: ProviderLogo(
                         p.presetId ?? ModelPreset.forEndpoint(p.endpoint)?.id,
                         name: p.labelFor(widget.language),
@@ -850,7 +886,12 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                     padding: const EdgeInsets.only(left: 8),
                     child: TextButton(
                       key: const ValueKey('provider.usePreset'),
-                      onPressed: () => _choose(suggestion.id, keepKey: true),
+                      onPressed: () {
+                        _choose(suggestion.id, keepKey: true);
+                        // A key already typed decides the half, as if typed
+                        // here; with none, the address chosen stands.
+                        if (_key.text.trim().isNotEmpty) _keyChanged();
+                      },
                       child: Text(
                         copy.usePreset(suggestion.label(widget.language)),
                       ),
@@ -963,6 +1004,14 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
         key: rowKey,
         checking: true,
         title: copy.billingChecking(planName),
+      );
+    }
+    if (detects && !_billingPinned && _billingKey == key && _billing == null) {
+      // Asked, but the plan's address gave no clear answer.
+      return _BillingRow(
+        key: rowKey,
+        title: copy.billingUnknown(planName),
+        onTap: _switchBilling,
       );
     }
     final billing = shared
@@ -1677,7 +1726,7 @@ class _PlanBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(left: 4),
+    margin: const EdgeInsetsDirectional.only(start: 4),
     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
     decoration: BoxDecoration(
       color: Nova.amber.withValues(alpha: 0.12),
@@ -1731,49 +1780,48 @@ class _BillingRow extends StatelessWidget {
           );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Material(
-        color: ground,
-        borderRadius: BorderRadius.circular(NovaRadius.control),
-        child: InkWell(
+      // Answers arrive after the key is typed: read them out when they do.
+      child: Semantics(
+        liveRegion: true,
+        child: Material(
+          color: ground,
           borderRadius: BorderRadius.circular(NovaRadius.control),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(
-              children: [
-                SizedBox(width: 22, child: Center(child: icon)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          color: plan ? Nova.ok : Nova.text,
-                          fontSize: 13,
-                          height: 1.35,
-                        ),
-                      ),
-                      if (detail != null)
+          child: InkWell(
+            borderRadius: BorderRadius.circular(NovaRadius.control),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  SizedBox(width: 22, child: Center(child: icon)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          detail!,
+                          title,
                           style: TextStyle(
-                            color: Nova.secondary,
-                            fontSize: 11.5,
+                            color: plan ? Nova.ok : Nova.text,
+                            fontSize: 13,
                             height: 1.35,
                           ),
                         ),
-                    ],
+                        if (detail != null)
+                          Text(
+                            detail!,
+                            style: TextStyle(
+                              color: Nova.secondary,
+                              fontSize: 11.5,
+                              height: 1.35,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                if (onTap != null)
-                  Icon(
-                    LucideIcons.chevronRight,
-                    size: 16,
-                    color: Nova.tertiary,
-                  ),
-              ],
+                  if (onTap != null) const CupertinoListTileChevron(),
+                ],
+              ),
             ),
           ),
         ),
