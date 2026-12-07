@@ -10,7 +10,11 @@ import 'package:flutter/material.dart';
 import 'avatar_contract.dart';
 import 'avatar_decoded_layer.dart';
 
-const _kScreen = Color(0xFF0B0F15);
+// The outer rim of the server's composed scene, so the video has no visible edge.
+const _kScreen = Color(0xFF0E171A);
+
+/// How much an enlarged avatar video is scaled past the screen width.
+const kAvatarZoom = 1.3;
 const _kFg = Color(0xFFEDEFF3);
 const _kDim = Color(0xFFA3ADBA);
 const _kGlass = Color(0x940A0F16);
@@ -27,10 +31,15 @@ class AvatarCallPage extends StatefulWidget {
     this.failureReason,
     this.voiceFallbackLabel,
     this.onLook,
+    this.zoom,
     this.language = 'zh',
   });
 
   final AvatarCallState state;
+
+  /// True enlarges the live video by [kAvatarZoom]; absent or false shows it
+  /// whole. Changes apply in place, without reconnecting.
+  final ValueListenable<bool>? zoom;
 
   /// Opens the look sheet; the same button as on the voice call screen.
   final VoidCallback? onLook;
@@ -78,6 +87,7 @@ class _AvatarCallPageState extends State<AvatarCallPage> {
                   children: [
                     _Backdrop(
                       state: state,
+                      zoom: widget.zoom,
                       showFrames:
                           (phase == AvatarCallPhase.live ||
                               phase == AvatarCallPhase.recovering) &&
@@ -146,9 +156,10 @@ String _t(BuildContext context, String zh, String en) =>
 /// over the screen would enlarge it far beyond the portrait, which reads as a
 /// zoom-in. When the speech ends the video fades back to the portrait.
 class _Backdrop extends StatelessWidget {
-  const _Backdrop({required this.state, required this.showFrames});
+  const _Backdrop({required this.state, required this.showFrames, this.zoom});
   final AvatarCallState state;
   final bool showFrames;
+  final ValueListenable<bool>? zoom;
 
   @override
   Widget build(BuildContext context) {
@@ -185,7 +196,10 @@ class _Backdrop extends StatelessWidget {
                   opacity: ready && showFrames ? 1 : 0,
                   child: ColoredBox(
                     color: _kScreen,
-                    child: surface.buildVideo(),
+                    child: _FramedVideo(
+                      zoom: zoom,
+                      child: surface.buildVideo(),
+                    ),
                   ),
                 ),
                 if (!ready || !showFrames) figure!,
@@ -208,6 +222,50 @@ class _Backdrop extends StatelessWidget {
       ],
     );
   }
+}
+
+final _wholeVideo = ValueNotifier<bool>(false);
+
+/// The square bot video, whole at the screen width or enlarged past it and
+/// cropped at the sides. The view is sized rather than transformed, so the
+/// native surface keeps its square and is never cropped by the SDK. One tree
+/// shape for both framings: toggling only moves the view, never recreates it.
+class _FramedVideo extends StatelessWidget {
+  const _FramedVideo({required this.zoom, required this.child});
+  final ValueListenable<bool>? zoom;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: zoom ?? _wholeVideo,
+    builder: (context, zoomed, video) => LayoutBuilder(
+      builder: (context, c) {
+        final side = math.min(
+          c.maxWidth * (zoomed ? kAvatarZoom : 1),
+          c.maxHeight,
+        );
+        return Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            AnimatedPositioned(
+              key: const ValueKey('avatar-framed-video'),
+              duration: NovaMotion.of(context).reduced
+                  ? Duration.zero
+                  : NovaMotion.base,
+              curve: NovaMotion.standard,
+              left: (c.maxWidth - side) / 2,
+              // Slightly above centre, leaving the lower part for captions.
+              top: math.max(0, (c.maxHeight - side) * .38),
+              width: side,
+              height: side,
+              child: video!,
+            ),
+          ],
+        );
+      },
+    ),
+    child: child,
+  );
 }
 
 class _Figure extends StatefulWidget {

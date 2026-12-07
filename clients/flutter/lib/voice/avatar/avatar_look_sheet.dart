@@ -1,5 +1,7 @@
 // The call look sheet: voice with the current persona, or one of the
-// characters the gateway lists. A tap applies the choice and closes it.
+// characters the gateway lists. A tap applies the choice and closes it. With a
+// character, the framing (whole or enlarged) switches in place and stays open.
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -18,6 +20,8 @@ Future<AvatarLookChoice?> showAvatarLookSheet(
   required PetAvatarStore petAvatar,
   required String language,
   required Future<ImageProvider?> Function(AvatarCharacter) portrait,
+  ValueListenable<bool>? zoom,
+  ValueChanged<bool>? onZoom,
 }) => showNovaSheet<AvatarLookChoice>(
   context,
   showDragHandle: true,
@@ -27,6 +31,8 @@ Future<AvatarLookChoice?> showAvatarLookSheet(
     petAvatar: petAvatar,
     language: language,
     portrait: portrait,
+    zoom: zoom,
+    onZoom: onZoom,
     onChoose: (id) => Navigator.of(context).pop((id: id)),
   ),
 );
@@ -40,6 +46,8 @@ class AvatarLookSheet extends StatelessWidget {
     required this.language,
     required this.portrait,
     required this.onChoose,
+    this.zoom,
+    this.onZoom,
   });
 
   final List<AvatarCharacter> characters;
@@ -49,13 +57,19 @@ class AvatarLookSheet extends StatelessWidget {
   final Future<ImageProvider?> Function(AvatarCharacter) portrait;
   final void Function(String? id) onChoose;
 
+  /// The enlarged-video choice; the framing row shows only with both set and
+  /// a character chosen.
+  final ValueListenable<bool>? zoom;
+  final ValueChanged<bool>? onZoom;
+
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
   @override
   Widget build(BuildContext context) {
     final current = characters.any((c) => c.id == selected) ? selected : null;
     return SafeArea(
-      child: Padding(
+      // The framing row can outgrow a short sheet (landscape, large text).
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -96,6 +110,38 @@ class AvatarLookSheet extends StatelessWidget {
                 ],
               ),
             ),
+            if (current != null && zoom != null && onZoom != null) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      t('画面', 'Framing'),
+                      style: const TextStyle(fontSize: 15),
+                    ),
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: zoom!,
+                    builder: (context, zoomed, _) => SegmentedButton<bool>(
+                      key: const ValueKey('avatar-look-framing'),
+                      showSelectedIcon: false,
+                      segments: [
+                        ButtonSegment(
+                          value: false,
+                          label: Text(t('完整', 'Whole')),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          label: Text(t('放大', 'Closer')),
+                        ),
+                      ],
+                      selected: {zoomed},
+                      onSelectionChanged: (value) => onZoom!(value.first),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             Text(
               t(

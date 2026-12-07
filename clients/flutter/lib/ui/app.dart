@@ -414,6 +414,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     origin: ExperienceSession.origin,
     cacheDirectory: getApplicationCacheDirectory,
   );
+
+  /// Avatar video enlarged rather than whole; restored with the preferences.
+  final _avatarZoom = ValueNotifier<bool>(false);
   late final _avatarAvailability = AvatarAvailability(
     enrolled: () async =>
         _canUseExperience && await _experienceSession.enrolled(),
@@ -1152,6 +1155,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           save: saved.saveAvatarHintSeen,
         );
       });
+      _avatarZoom.value = saved.avatarZoom;
       unawaited(_avatarAvailability.refresh());
       NovaAppearance.setLanguage(language);
       announceAssistantName(_assistantName);
@@ -2390,6 +2394,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       petAvatar: petAvatarStore,
       language: language,
       portrait: _avatarService.portrait,
+      zoom: _avatarZoom,
+      onZoom: (zoom) {
+        _avatarZoom.value = zoom;
+        unawaited(saved.saveAvatarZoom(zoom).catchError((_) {}));
+      },
     );
     if (choice == null || !mounted) return;
     try {
@@ -3839,6 +3848,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
+    _avatarZoom.dispose();
     _experienceSession.dispose();
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
@@ -4785,6 +4795,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       language: language,
                       onBack: _minimizePhoneVoice,
                       onHangUp: _dismissPhoneVoice,
+                      zoom: _avatarZoom,
                       onLook: _avatarAvailability.available
                           ? () => unawaited(_chooseLook())
                           : null,
