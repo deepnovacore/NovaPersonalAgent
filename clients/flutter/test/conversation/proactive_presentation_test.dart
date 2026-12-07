@@ -1,0 +1,732 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/conversation/local_chat_panel.dart';
+import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/conversation/proactive_message_view.dart';
+import 'package:nova_mobile/ui/components.dart';
+import 'package:nova_mobile/ui/theme.dart';
+
+import '../agent_core_test.dart' show MemoryPersistence;
+import '../scheduled_agent_runner_test.dart' show FixtureSettings;
+
+Map<String, dynamic> _envelope({
+  String kind = 'task_result',
+  String urgency = 'normal',
+  String type = 'schedule',
+  String? why,
+  String? group,
+}) => {
+  'v': 1,
+  'kind': kind,
+  'source': {'type': type, 'id': 's1', 'title': '晨报'},
+  'admission': 'exempt',
+  'urgency': urgency,
+  'why_now': ?why,
+  'group': ?group,
+};
+
+class _GatedPersistence extends MemoryPersistence {
+  Completer<void>? gate;
+  bool fail = false;
+  @override
+  Future<void> write(String data) async {
+    await gate?.future;
+    if (fail) throw StateError('disk unavailable');
+    await super.write(data);
+  }
+}
+
+const _like = ValueKey('message.feedback.like');
+const _dislike = ValueKey('message.feedback.dislike');
+const _regenerate = ValueKey('message.regenerate');
+
+/// Whether the open menu shows [item] as the chosen one.
+bool _chosen(ValueKey<String> item) => find
+    .descendant(of: find.byKey(item), matching: find.byIcon(LucideIcons.check))
+    .evaluate()
+    .isNotEmpty;
+
+Future<void> _hold(WidgetTester tester, String text) async {
+  await tester.longPress(find.text(text));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _choose(WidgetTester tester, ValueKey<String> item) async {
+  await tester.tap(find.byKey(item));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _closeMenu(WidgetTester tester) async {
+  await tester.tapAt(const Offset(4, 4));
+  await tester.pumpAndSettle();
+}
+
+Object? _feedback(ConversationStore store, String id) =>
+    (store.conversation(ConversationStore.mainId)['messages'] as List)
+        .cast<Map>()
+        .firstWhere((m) => m['id'] == id)['feedback'];
+
+/// The space under the row of the message reading [text].
+double _rowGap(WidgetTester tester, String text) {
+  final hold = find
+      .ancestor(of: find.text(text), matching: find.byType(MessageHold))
+      .first;
+  final row = find.ancestor(of: hold, matching: find.byType(Padding)).first;
+  return (tester.widget<Padding>(row).padding as EdgeInsets).bottom;
+}
+
+const _source = ValueKey('message.proactive.source');
+const _open = ValueKey('message.proactive.open');
+const _why = ValueKey('message.proactive.why');
+const _fold = ValueKey('message.proactive.fold');
+
+final _long = [for (var i = 0; i < 30; i++) 'line $i'].join('\n\n');
+
+/// A system text size that grows small text more than large text.
+class _Nonlinear extends TextScaler {
+  const _Nonlinear();
+  @override
+  double scale(double fontSize) => math.min(fontSize * 2, 30);
+  @override
+  double get textScaleFactor => 2;
+}
+
+Future<ConversationStore> _pump(
+  WidgetTester tester,
+  List<Map<String, dynamic>> messages, {
+  Set<String> Function()? scheduleIds,
+  ValueChanged<String>? onOpenSchedule,
+  ThemeData? theme,
+  double height = 800,
+  TextScaler? textScaler,
+  ValueNotifier<String>? conversation,
+  Future<void> Function(ConversationStore store)? prepare,
+  MemoryPersistence? persistence,
+}) async {
+  tester.view.physicalSize = Size(390, height);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final store = ConversationStore(persistence ?? MemoryPersistence());
+  await store.open();
+  await store.ensureMain();
+  for (final message in messages) {
+    await store.append(ConversationStore.mainId, message);
+  }
+  await prepare?.call(store);
+  final host = AgentCoreHost(store: store, settings: FixtureSettings());
+  addTearDown(host.dispose);
+  final id = conversation ?? ValueNotifier(ConversationStore.mainId);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      builder: textScaler == null
+          ? null
+          : (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+              child: child!,
+            ),
+      home: Scaffold(
+        body: ValueListenableBuilder(
+          valueListenable: id,
+          builder: (context, id, _) => LocalChatPanel(
+            host: host,
+            conversationId: id,
+            scheduleIds: scheduleIds,
+            onOpenSchedule: onOpenSchedule,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return store;
+}
+
+/// The cut text of the first folding message: the box the fade masks.
+Finder get _cut => find
+    .descendant(
+      of: find.byType(ProactiveFold),
+      matching: find.byType(ShaderMask),
+    )
+    .first;
+
+void main() {
+  testWidgets('the source line and why now show only where the envelope '
+      'has them', (tester) async {
+    await _pump(tester, [
+      {'id': 'u', 'role': 'user', 'content': 'hi'},
+      {'id': 'a', 'role': 'assistant', 'content': 'plain reply'},
+      {
+        'id': 'p1',
+        'role': 'assistant',
+        'content': 'no reason',
+        'proactive': _envelope(),
+      },
+      {
+        'id': 'p2',
+        'role': 'assistant',
+        'content': 'with reason',
+        'proactive': _envelope(type: 'calendar', why: '30 分钟后开始'),
+      },
+    ]);
+    expect(find.byKey(_source), findsNWidgets(2));
+    // No feedback keys under a message.
+    expect(find.text('有用'), findsNothing);
+    expect(find.text('没用'), findsNothing);
+    expect(find.text('定时任务 · 晨报'), findsOneWidget);
+    expect(find.text('日历 · 晨报'), findsOneWidget);
+    expect(find.byKey(_why), findsOneWidget);
+    expect(find.text('30 分钟后开始'), findsOneWidget);
+    // The reason sits between its source line and the message.
+    final why = tester.getTopLeft(find.byKey(_why)).dy;
+    expect(why, greaterThan(tester.getTopLeft(find.text('日历 · 晨报')).dy));
+    expect(why, lessThan(tester.getTopLeft(find.text('with reason')).dy));
+    // Not openable without a schedule this phone has.
+    expect(find.byKey(_open), findsNothing);
+    // Read aloud as sent on its own.
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '主动推送，定时任务 · 晨报',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('why now is one line', (tester) async {
+    await _pump(tester, [
+      {
+        'id': 'p',
+        'role': 'assistant',
+        'content': 'brief',
+        'proactive': _envelope(
+          why: List.filled(6, '今天下午有雨，你 17:00 要出门').join(),
+        ),
+      },
+    ]);
+    expect(tester.widget<Text>(find.byKey(_why)).maxLines, 1);
+    expect(tester.getSize(find.byKey(_why)).height, lessThan(13 * 1.4 * 1.5));
+  });
+
+  testWidgets('a plain reply gets none of it, even a long one', (tester) async {
+    await _pump(tester, [
+      {'id': 'u', 'role': 'user', 'content': 'hi'},
+      {'id': 'a', 'role': 'assistant', 'content': _long},
+    ]);
+    for (final key in [_source, _why, _fold]) {
+      expect(find.byKey(key), findsNothing);
+    }
+  });
+
+  testWidgets('a source this phone schedules opens it, also by screen '
+      'reader; others do not', (tester) async {
+    final opened = <String>[];
+    final handle = tester.ensureSemantics();
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'p1',
+          'role': 'assistant',
+          'content': 'from a schedule',
+          'proactive': _envelope(),
+        },
+        {
+          'id': 'p2',
+          'role': 'assistant',
+          'content': 'from the news',
+          'proactive': _envelope(type: 'news'),
+        },
+      ],
+      scheduleIds: () => {'s1'},
+      onOpenSchedule: opened.add,
+    );
+    expect(find.byKey(_open), findsOneWidget);
+    await tester.tap(find.byKey(_open));
+    expect(opened, ['s1']);
+    // The source is one button a screen reader can activate.
+    final node = find.semantics.byLabel('主动推送，定时任务 · 晨报');
+    expect(node, findsOne);
+    final data = node.evaluate().single.getSemanticsData();
+    expect(data.hasAction(SemanticsAction.tap), isTrue);
+    expect(data.flagsCollection.isButton, isTrue);
+    tester.semantics.tap(node);
+    await tester.pump();
+    expect(opened, ['s1', 's1']);
+    handle.dispose();
+  });
+
+  testWidgets('a deleted schedule is not openable', (tester) async {
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'p',
+          'role': 'assistant',
+          'content': 'from a schedule',
+          'proactive': _envelope(),
+        },
+      ],
+      scheduleIds: () => {},
+      onOpenSchedule: (_) => fail('opened'),
+    );
+    expect(find.byKey(_source), findsOneWidget);
+    expect(find.byKey(_open), findsNothing);
+  });
+
+  testWidgets('a schedule deleted after the line was drawn does not open', (
+    tester,
+  ) async {
+    final ids = {'s1'};
+    final opened = <String>[];
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'p',
+          'role': 'assistant',
+          'content': 'from a schedule',
+          'proactive': _envelope(),
+        },
+      ],
+      scheduleIds: () => {...ids},
+      onOpenSchedule: opened.add,
+    );
+    expect(find.byKey(_open), findsOneWidget);
+    ids.clear();
+    await tester.tap(find.byKey(_open));
+    await tester.pump();
+    expect(opened, isEmpty);
+    expect(find.byKey(_open), findsNothing);
+  });
+
+  testWidgets('schedules are read once per build, not once per message', (
+    tester,
+  ) async {
+    var reads = 0;
+    final store = await _pump(
+      tester,
+      [
+        for (var i = 0; i < 5; i++)
+          {
+            'id': 'p$i',
+            'role': 'assistant',
+            'content': 'from a schedule $i',
+            'proactive': _envelope(),
+          },
+      ],
+      scheduleIds: () {
+        reads++;
+        return {'s1'};
+      },
+      onOpenSchedule: (_) {},
+    );
+    expect(find.byKey(_open), findsNWidgets(5));
+    reads = 0;
+    // Any store write draws the conversation again.
+    await tester.runAsync(() => store.syncEdit((_) {}));
+    await tester.pump();
+    expect(reads, 1);
+  });
+
+  testWidgets('a long proactive message folds, opens and folds again', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {
+        'id': 'short',
+        'role': 'assistant',
+        'content': 'short',
+        'proactive': _envelope(),
+      },
+      {
+        'id': 'long',
+        'role': 'assistant',
+        'content': _long,
+        'proactive': _envelope(),
+      },
+    ], height: 2400);
+    // Only the long one has the fold.
+    expect(find.byKey(_fold), findsOneWidget);
+    expect(find.text('查看更多'), findsOneWidget);
+    double height() => tester.getSize(find.byType(ProactiveFold).last).height;
+    final folded = height();
+    // Eight lines of text: no fewer, no more.
+    expect(tester.getSize(_cut).height, closeTo(16 * 1.45 * 8, 0.5));
+    await tester.tap(find.byKey(_fold));
+    await tester.pumpAndSettle();
+    expect(find.text('收起'), findsOneWidget);
+    expect(find.text('查看更多'), findsNothing);
+    expect(height(), greaterThan(folded * 2));
+    await tester.tap(find.byKey(_fold));
+    await tester.pumpAndSettle();
+    expect(find.text('查看更多'), findsOneWidget);
+    expect(height(), folded);
+  });
+
+  testWidgets('eight lines are eight lines of the scaled text', (tester) async {
+    const scaler = _Nonlinear();
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'long',
+          'role': 'assistant',
+          'content': _long,
+          'proactive': _envelope(),
+        },
+      ],
+      height: 2400,
+      textScaler: scaler,
+    );
+    expect(
+      tester.getSize(_cut).height,
+      closeTo(scaler.scale(16) * 1.45 * proactiveFoldLines, 0.5),
+    );
+  });
+
+  testWidgets('a long message of one-character lines keeps its key whole', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {
+        'id': 'thin',
+        'role': 'assistant',
+        'content': List.filled(10, '字').join('\n\n'),
+        'proactive': _envelope(),
+      },
+    ], height: 2400);
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(_fold), findsOneWidget);
+    // One line, as wide as its words.
+    final key = tester.getSize(find.text('查看更多'));
+    expect(key.height, lessThan(15 * 1.5));
+    expect(key.width, greaterThan(15 * 3));
+  });
+
+  testWidgets('text cut off by the fold is not tapped', (tester) async {
+    await _pump(tester, [
+      {
+        'id': 'long',
+        'role': 'assistant',
+        'content': _long,
+        'proactive': _envelope(),
+      },
+    ], height: 2400);
+    // Under the cut, inside the full text, nothing is hit.
+    final cut = tester.renderObject<RenderProxyBox>(_cut).child!;
+    final text = (cut as RenderProxyBox).child!;
+    final below = Offset(4, cut.size.height + 40);
+    expect(text.size.height, greaterThan(below.dy));
+    expect(cut.hitTestChildren(BoxHitTestResult(), position: below), isFalse);
+  });
+
+  testWidgets('text cut off by the fold is not read aloud on its own', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProactiveFold(
+            open: false,
+            onToggle: () {},
+            style: const TextStyle(fontSize: 16, height: 1.45),
+            language: 'zh',
+            card: (text) => text,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (var i = 0; i < 30; i++) Text('line $i')],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('查看更多'), findsOneWidget);
+    expect(find.semantics.byLabel('line 0'), findsOne);
+    expect(find.semantics.byLabel('line 29'), findsNothing);
+    handle.dispose();
+  });
+
+  testWidgets('what was opened in one conversation is folded on return', (
+    tester,
+  ) async {
+    final conversation = ValueNotifier(ConversationStore.mainId);
+    late String other;
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'long',
+          'role': 'assistant',
+          'content': _long,
+          'proactive': _envelope(),
+        },
+      ],
+      height: 2400,
+      conversation: conversation,
+      prepare: (store) async => other = await store.create(),
+    );
+    await tester.tap(find.byKey(_fold));
+    await tester.pumpAndSettle();
+    expect(find.text('收起'), findsOneWidget);
+    conversation.value = other;
+    await tester.pumpAndSettle();
+    conversation.value = ConversationStore.mainId;
+    await tester.pumpAndSettle();
+    expect(find.text('查看更多'), findsOneWidget);
+  });
+
+  testWidgets('renders in dark mode', (tester) async {
+    Nova.dark = true;
+    addTearDown(() => Nova.dark = false);
+    await _pump(tester, [
+      {
+        'id': 'p',
+        'role': 'assistant',
+        'content': _long,
+        'proactive': _envelope(why: '今天下午有雨'),
+      },
+    ], theme: novaTheme(Brightness.dark));
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(_fold), findsOneWidget);
+    expect(find.byKey(_why), findsOneWidget);
+  });
+
+  testWidgets('holding a proactive message says whether it helped: chosen, '
+      'taken back and changed', (tester) async {
+    final store = await _pump(tester, [
+      {
+        'id': 'p',
+        'role': 'assistant',
+        'content': 'from a schedule',
+        'proactive': _envelope(),
+      },
+    ]);
+    await _hold(tester, 'from a schedule');
+    expect(find.text('有用'), findsOneWidget);
+    expect(find.text('没用'), findsOneWidget);
+    expect(_chosen(_like), isFalse);
+    expect(_chosen(_dislike), isFalse);
+    // Sent on its own: nothing to regenerate.
+    expect(find.byKey(_regenerate), findsNothing);
+    await _choose(tester, _like);
+    expect(_feedback(store, 'p'), 'like');
+
+    await _hold(tester, 'from a schedule');
+    expect(_chosen(_like), isTrue);
+    expect(_chosen(_dislike), isFalse);
+    // The chosen one again takes it back.
+    await _choose(tester, _like);
+    expect(_feedback(store, 'p'), isNull);
+
+    await _hold(tester, 'from a schedule');
+    expect(_chosen(_like), isFalse);
+    await _choose(tester, _like);
+    await _hold(tester, 'from a schedule');
+    // The other one changes it.
+    await _choose(tester, _dislike);
+    expect(_feedback(store, 'p'), 'dislike');
+    await _hold(tester, 'from a schedule');
+    expect(_chosen(_dislike), isTrue);
+    expect(_chosen(_like), isFalse);
+    await _closeMenu(tester);
+  });
+
+  testWidgets('a choice made while the last one is still being written is '
+      'dropped', (tester) async {
+    final persistence = _GatedPersistence();
+    final store = await _pump(tester, [
+      {
+        'id': 'p',
+        'role': 'assistant',
+        'content': 'from a schedule',
+        'proactive': _envelope(),
+      },
+    ], persistence: persistence);
+    persistence.gate = Completer<void>();
+    await _hold(tester, 'from a schedule');
+    await _choose(tester, _like);
+    // Still persisting: the menu shows nothing chosen, and the next choice
+    // is dropped rather than queued behind it.
+    await _hold(tester, 'from a schedule');
+    await _choose(tester, _dislike);
+    persistence.gate!.complete();
+    persistence.gate = null;
+    await tester.pumpAndSettle();
+    expect(_feedback(store, 'p'), 'like');
+    // Once written, choices are taken again.
+    await _hold(tester, 'from a schedule');
+    expect(_chosen(_like), isTrue);
+    await _choose(tester, _dislike);
+    expect(_feedback(store, 'p'), 'dislike');
+  });
+
+  testWidgets('a failed write keeps the stored choice', (tester) async {
+    final persistence = _GatedPersistence();
+    final store = await _pump(tester, [
+      {
+        'id': 'p',
+        'role': 'assistant',
+        'content': 'from a schedule',
+        'proactive': _envelope(),
+        'feedback': 'like',
+      },
+    ], persistence: persistence);
+    persistence.fail = true;
+    await _hold(tester, 'from a schedule');
+    await _choose(tester, _dislike);
+    expect(tester.takeException(), isNull);
+    expect(_feedback(store, 'p'), 'like');
+    persistence.fail = false;
+    await _hold(tester, 'from a schedule');
+    expect(_chosen(_like), isTrue);
+    await _choose(tester, _dislike);
+    expect(_feedback(store, 'p'), 'dislike');
+  });
+
+  testWidgets('a stored feedback that is neither word shows nothing chosen', (
+    tester,
+  ) async {
+    final store = await _pump(
+      tester,
+      [
+        {
+          'id': 'p',
+          'role': 'assistant',
+          'content': 'from a schedule',
+          'proactive': _envelope(),
+        },
+      ],
+      // Written past the store's own checks, as an old or foreign row.
+      prepare: (store) => store.syncEdit((rows) {
+        final messages =
+            rows.firstWhere(
+                  (r) => r['id'] == ConversationStore.mainId,
+                )['messages']
+                as List;
+        messages.cast<Map>().firstWhere((m) => m['id'] == 'p')['feedback'] =
+            'love';
+      }),
+    );
+    expect(_feedback(store, 'p'), 'love');
+    await _hold(tester, 'from a schedule');
+    expect(tester.takeException(), isNull);
+    expect(_chosen(_like), isFalse);
+    expect(_chosen(_dislike), isFalse);
+    await _choose(tester, _like);
+    expect(_feedback(store, 'p'), 'like');
+  });
+
+  testWidgets('a quiet progress note and a plain reply offer no feedback', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {'id': 'u', 'role': 'user', 'content': 'hi'},
+      {'id': 'a', 'role': 'assistant', 'content': 'plain reply'},
+      {
+        'id': 'progress',
+        'role': 'assistant',
+        'content': 'halfway there',
+        'proactive': _envelope(kind: 'task_progress', urgency: 'low'),
+      },
+    ]);
+    await _hold(tester, 'halfway there');
+    expect(find.text('复制'), findsOneWidget);
+    expect(find.byKey(_like), findsNothing);
+    expect(find.byKey(_dislike), findsNothing);
+    expect(find.byKey(_regenerate), findsNothing);
+    await _closeMenu(tester);
+    await _hold(tester, 'plain reply');
+    expect(find.text('复制'), findsOneWidget);
+    expect(find.byKey(_like), findsNothing);
+    expect(find.byKey(_dislike), findsNothing);
+    await _closeMenu(tester);
+  });
+
+  testWidgets('messages of one group sit closer; each keeps its own source '
+      'line and reason', (tester) async {
+    await _pump(tester, [
+      {
+        'id': 'a',
+        'role': 'assistant',
+        'content': 'morning 1',
+        'proactive': _envelope(group: 'morning', why: 'a'),
+      },
+      {
+        'id': 'b',
+        'role': 'assistant',
+        'content': 'morning 2',
+        'proactive': _envelope(group: 'morning', why: 'b'),
+      },
+      {
+        'id': 'c',
+        'role': 'assistant',
+        'content': 'morning 3',
+        'proactive': _envelope(group: 'morning', why: 'c'),
+      },
+      {
+        'id': 'd',
+        'role': 'assistant',
+        'content': 'evening 1',
+        'proactive': _envelope(group: 'evening', why: 'd'),
+      },
+      {
+        'id': 'e',
+        'role': 'assistant',
+        'content': 'loose 1',
+        'proactive': _envelope(why: 'e'),
+      },
+      {
+        'id': 'f',
+        'role': 'assistant',
+        'content': 'loose 2',
+        'proactive': _envelope(why: 'f'),
+      },
+    ]);
+    expect(find.byKey(_source), findsNWidgets(6));
+    expect(find.byKey(_why), findsNWidgets(6));
+    // The space under each row decides how close the next one sits.
+    expect(_rowGap(tester, 'morning 1'), 8);
+    expect(_rowGap(tester, 'morning 2'), 8);
+    // The last of a group, before another group or none.
+    expect(_rowGap(tester, 'morning 3'), 16);
+    expect(_rowGap(tester, 'evening 1'), 16);
+    expect(_rowGap(tester, 'loose 1'), 16);
+    // As drawn: one-line messages of the same shape, 8 closer in a group.
+    double top(String why) =>
+        tester.getTopLeft(find.text(why, findRichText: true)).dy;
+    final grouped = top('b') - top('a');
+    expect(top('c') - top('b'), grouped);
+    expect(top('d') - top('c'), grouped + 8);
+    expect(top('e') - top('d'), grouped + 8);
+    expect(top('f') - top('e'), grouped + 8);
+  });
+
+  testWidgets('a group split by a user message is not drawn together', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {
+        'id': 'a',
+        'role': 'assistant',
+        'content': 'before you wrote',
+        'proactive': _envelope(group: 'morning'),
+      },
+      {'id': 'u', 'role': 'user', 'content': 'hi'},
+      {
+        'id': 'b',
+        'role': 'assistant',
+        'content': 'after you wrote',
+        'proactive': _envelope(group: 'morning'),
+      },
+    ]);
+    expect(_rowGap(tester, 'before you wrote'), 16);
+  });
+}

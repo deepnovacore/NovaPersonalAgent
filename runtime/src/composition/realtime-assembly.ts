@@ -647,6 +647,7 @@ export class RealtimeAssembly {
       this.#spaceTasks = undefined
     }
     this.personalAgent.spaceSchedules = undefined
+    if (!this.#sharedPersonal) this.personalAgent.proactivePush = undefined
     if (this.#spaceApprovals === undefined) return
     this.personalAgent.setSpaceApprovals(undefined)
     this.#spaceApprovals.dispose()
@@ -737,7 +738,7 @@ export class RealtimeAssembly {
           authority: (id, context) => ({user_scope: scope, source: 'ui', origin_ref: 'space-schedule:' + id, source_refs: [], allowed_context: context}),
           logs: () => {
             const logs = this.#spaceLogs
-            return logs ? {work: logs.work, device: logs.device, members: logs.members, notifyPhones: (notice, tag) => logs.notifyPhones(notice, tag),
+            return logs ? {work: logs.work, device: logs.device, members: logs.members,
               deviceName: device => logs.settings?.deviceNames[device]?.name ?? device} : null
           }})
       }
@@ -748,6 +749,10 @@ export class RealtimeAssembly {
         const learns = learnsMemory(this.#personalMemory)
         this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
+        // Proactive messages reach the phones once the message is in the hub. round() joins a round already running, which may
+        // have read the conversations before this commit; the second round starts after the first ends, so it carries the message.
+        const pushLogs = this.#spaceLogs
+        this.personalAgent.proactivePush = async (notice, tag) => { await pushLogs.round(); await pushLogs.round(); return pushLogs.notifyPhones(notice, tag) }
         // 15 §P3: the other devices' published tools for the conversation loop.
         this.personalAgent.peerTools = {
           list: language => {

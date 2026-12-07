@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import '../generic/nova_opening.dart';
+import 'proactive_envelope.dart';
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
 
@@ -723,13 +724,15 @@ class ConversationStore extends ChangeNotifier {
     return true;
   });
 
-  Future<void> setFeedback(String id, String time, String? feedback) =>
+  /// Sets the feedback on assistant message [messageId] of conversation
+  /// [id] to [feedback]; null clears it.
+  Future<void> setFeedback(String id, String messageId, String? feedback) =>
       _write((data) {
         final item = (data['conversations'] as List).firstWhere(
           (e) => e['id'] == id,
         );
         final message = (item['messages'] as List)
-            .where((e) => e['time'] == time && e['role'] == 'assistant')
+            .where((e) => e['id'] == messageId && e['role'] == 'assistant')
             .firstOrNull;
         if (message == null) return;
         // Local feedback only; no backend reporting yet.
@@ -751,12 +754,21 @@ class ConversationStore extends ChangeNotifier {
           (m) =>
               m['role'] == 'assistant' &&
               (m['content'] as String).isNotEmpty &&
-              (m['tool_calls'] as List? ?? []).isEmpty,
+              (m['tool_calls'] as List? ?? []).isEmpty &&
+              !validProactiveEnvelope(m['proactive']),
         );
         if (user < 0 || reply <= user || messages[reply]['time'] != replyTime) {
           throw StateError('stale_regeneration');
         }
-        messages.removeRange(user, messages.length);
+        // Messages Nova sent on its own are not part of the turn: they stay,
+        // in their order, ahead of the question asked again.
+        final kept = [
+          for (final m in messages.skip(user))
+            if (validProactiveEnvelope(m['proactive'])) m,
+        ];
+        messages
+          ..removeRange(user, messages.length)
+          ..addAll(kept);
         item.remove('active_turn');
       });
 
@@ -854,6 +866,12 @@ class ConversationStore extends ChangeNotifier {
       (e) => e['id'] == id,
     );
     final messages = item['messages'] as List;
+    // A message with its own id is written once: a delivery and the
+    // conversation sync may both bring it, in either order.
+    final messageId = message['id'];
+    if (messageId is String && messages.any((m) => m['id'] == messageId)) {
+      return;
+    }
     if (external &&
         message['delegate_id'] != null &&
         message['delegate_status'] != 'dispatched' &&

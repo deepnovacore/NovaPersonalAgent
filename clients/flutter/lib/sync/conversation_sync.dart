@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../conversation/local_conversation_store.dart';
+import '../conversation/proactive_envelope.dart';
 import '../ledger/replay.dart' show Json;
 import 'op_log.dart';
 
@@ -62,6 +63,8 @@ Json? syncedMessage(Map message) {
     if (message['interrupted'] == true) 'interrupted': true,
     if (message['voice_item'] != null) 'voice': true,
     if (message['feedback'] is String) 'feedback': message['feedback'],
+    if (validProactiveEnvelope(message['proactive']))
+      'proactive': message['proactive'],
   };
 }
 
@@ -83,6 +86,8 @@ Json localMessage(Map synced) => {
   if (synced['tool_call_id'] is String) 'tool_call_id': synced['tool_call_id'],
   if (synced['interrupted'] == true) 'interrupted': true,
   if (synced['feedback'] is String) 'feedback': synced['feedback'],
+  if (validProactiveEnvelope(synced['proactive']))
+    'proactive': synced['proactive'],
 };
 
 String _hash(String text) =>
@@ -125,6 +130,8 @@ bool validConversationOp(Json op) {
     'session.delete' => true,
     'message.append' => _validMessage(op['message']),
     'message.more' => _id(op['message']) && op['text'] is String,
+    // Feedback is null or a string; any other value refuses the whole mark, as
+    // on the desktop.
     'message.mark' =>
       _id(op['message']) &&
           op['set'] is Map &&
@@ -135,7 +142,10 @@ bool validConversationOp(Json op) {
               'feedback',
               'removed',
             ].contains(k),
-          ),
+          ) &&
+          (!(op['set'] as Map).containsKey('feedback') ||
+              op['set']['feedback'] == null ||
+              op['set']['feedback'] is String),
     _ => false,
   };
 }
@@ -480,7 +490,9 @@ class ConversationSyncModel implements LogModel {
           }
           record[1] = set['interrupted'];
         }
-        if (set.containsKey('feedback')) {
+        // Feedback is a word or nothing; anything else is not applied.
+        if (set.containsKey('feedback') &&
+            (set['feedback'] == null || set['feedback'] is String)) {
           if (message['feedback'] == record[2]) {
             if (set['feedback'] == null) {
               message.remove('feedback');
@@ -574,8 +586,13 @@ class ConversationSyncModel implements LogModel {
               synced['interrupted'] == true) {
             message['interrupted'] = true;
           }
-          if (mine['feedback'] == record[2] && synced['feedback'] is String) {
-            message['feedback'] = synced['feedback'];
+          // As a mark: feedback missing from the formal state was cleared.
+          if (mine['feedback'] == record[2]) {
+            if (synced['feedback'] is String) {
+              message['feedback'] = synced['feedback'];
+            } else {
+              message.remove('feedback');
+            }
           }
         } else if (local != null) {
           message['content'] = synced['text'];

@@ -796,3 +796,14 @@ test('each card stores the newest source time of its verified references',async(
   assert.equal((brief.snapshot().cards[0] as {observed_at?:string}).observed_at,'2026-10-17T03:00:00Z','an unlabelled reference still counts')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
+test('after invalidate the timeline cannot tell which cards are current until its inputs are read again; an update with no inputs can',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-invalidate-loaded-'))
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve(reply),()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-17','Asia/Shanghai');await brief.refresh()
+  assert.notEqual(brief.snapshotFor('local'),null)
+  brief.invalidate();assert.equal(brief.snapshotFor('local'),null,'the inputs it dropped were not read as empty')
+  brief.update([input],'2026-10-17','Asia/Shanghai');assert.notEqual(brief.snapshotFor('local'),null,'read again')
+  brief.update([],'2026-10-17','Asia/Shanghai');assert.notEqual(brief.snapshotFor('local'),null,'a read that finds nothing is still a read')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})

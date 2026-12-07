@@ -52,9 +52,10 @@ test('setup requires only the conversation model key, tests keys, saves exact ch
 test('settings category panels are visible and run their exact personal and permission commands',async()=>{const calls:any[]=[];const b=bridge();b.api.personalCommand=async(method:string,params:any)=>{calls.push([method,params]);return {settings:{diary_enabled:true},capabilities:{discovery:true},sources:[],connectors:{available:false}}};const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));fireEvent.click(v.container.querySelector('#category-diary')!);await waitFor(()=>assert.ok(v.getByLabelText('写每日日记'),'diary controls should appear'));fireEvent.click(v.getByLabelText('写每日日记'));await waitFor(()=>assert.ok(calls.some(c=>c[0]==='discovery.configure'&&c[1].diary_enabled===false),'diary preference should be submitted'));fireEvent.click(v.container.querySelector('#category-connectors')!);await act(async()=>{});assert.ok(v.container.querySelector('#connectors-home'),'connectors entry page should appear');assert.ok(calls.some(c=>c[0]==='state'));fireEvent.click(v.container.querySelector('#category-privacy')!);assert.equal((v.container.querySelector('#privacy-section') as HTMLElement).hidden,false)})
 test('merged React brief form refuses a brief inside quiet hours before saving',async()=>{
  const calls:string[]=[];const b=bridge(base({focusCategory:'diary'}));
- b.api.personalCommand=async(method:string)=>{calls.push(method);return {settings:{briefing_outlook_enabled:true,briefing_outlook_time:'08:30',briefing_weekdays:[1],quiet_start:'22:00',quiet_end:'09:00'},capabilities:{discovery:true}}};
+ b.api.personalCommand=async(method:string)=>{calls.push(method);return {settings:{briefing_outlook_enabled:false,briefing_outlook_time:'08:30',briefing_weekdays:[1],quiet_start:'22:00',quiet_end:'09:00'},capabilities:{discovery:true}}};
  const v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.equal(v.container.querySelector<HTMLInputElement>('[aria-label="免打扰结束"]')?.value,'09:00'));
+ fireEvent.click(v.getByLabelText('早间简报'));
  fireEvent.click(v.getByRole('button',{name:'保存简报设置'}));
  await waitFor(()=>assert.ok(v.getByText('简报时间在免打扰时段内，不会发送。请调整简报时间或免打扰时段。')));
  assert.equal(calls.includes('discovery.configure'),false);
@@ -302,7 +303,7 @@ test('system notifications render through the settings bridge and toggle the per
 test('appearance form is a renderer-owned setting saved without a backend restart',async()=>{
  const b=bridge(base({focusCategory:'themes'}))
  const v=render(<SettingsApp bridge={b.bridge}/>)
- await waitFor(()=>assert.ok(v.container.querySelector('#orb-skin-section')))
+ await waitFor(()=>assert.ok(v.container.querySelector('#orb-skin-section'),'the appearance page is not up yet'))
  const select=[...v.container.querySelectorAll('#orb-skin-section select')].find((node:any)=>node.getAttribute('aria-label')==='形象') as HTMLSelectElement
  assert.ok(select,'appearance select should exist')
  assert.equal(select.value,'pet')

@@ -4,6 +4,8 @@ import { notificationStore } from './store.js';
 import { bindingSchema, notificationSchema, partSchema, type ChannelBinding, type Delivery, type DeliveryStatus, type NotificationInput, type NotificationState, type NotificationChannelAdapter, type SendOutcome } from './contracts.js';
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const terminal = new Set<DeliveryStatus>(['accepted', 'cancelled', 'expired', 'superseded']);
+/** A local send whose outcome was lost wrote nothing: the conversation write and its record of being said are one commit. */
+const lostLocally = (d: Delivery) => d.status === 'unknown' && d.binding.provider === 'nova';
 const uncertain = (d: Delivery) => d.status === 'sending' || d.status === 'unknown' || d.parts.some(p => p.receipt !== null);
 export interface NotificationOptions {
     path: string;
@@ -54,7 +56,14 @@ export class NotificationService {
         counts[d.status]++; return { primary_binding_id: this.#state.primary_binding_id, route_revision: this.#state.route_revision, local: this.local, configured: this.#state.configured, bindings: this.#state.bindings.map(b => ({id:b.id,provider:b.provider,user_scope:b.user_scope,generation:b.generation,status:b.status})), counts, deliveries: this.#state.deliveries.slice(-100).map(d => ({ id: d.id, title: d.notification.title, source: d.notification.source, status: d.status, error: d.error, binding_id: d.binding.id, updated_at: d.updated_at })) }; }
     /** Accepted is the only delivered terminal status; its `updated_at` is set when the final part's receipt is stored. */
     accepted(eventKey: string): boolean { return this.#state.deliveries.some(d => d.status === 'accepted' && d.notification.event_key === eventKey); }
-    deliveredToday(kinds: readonly NotificationInput['kind'][], timezone: string, now: number): number { const format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); const today = format.format(now); return this.#state.deliveries.filter(d => d.status === 'accepted' && kinds.includes(d.notification.kind) && format.format(d.updated_at) === today).length; }
+    /** How far an event may have reached the user: accepted (and when), `unknown` (sent but its outcome was lost), or `sending` right now; undefined when it never went out. */
+    reached(eventKey: string): { status: 'accepted' | 'unknown' | 'sending'; at: number } | undefined { const rows = this.#state.deliveries.filter(d => d.notification.event_key === eventKey && !lostLocally(d)); for (const status of ['accepted', 'unknown', 'sending'] as const) { const d = rows.find(row => row.status === status); if (d) return { status, at: d.updated_at }; } return undefined; }
+    /** Accepted deliveries of these kinds today; with `groups`, the messages of one `group` count once. */
+    deliveredToday(kinds: readonly NotificationInput['kind'][], timezone: string, now: number, groups = false): number { const format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); const today = format.format(now); return new Set(this.#state.deliveries.filter(d => d.status === 'accepted' && kinds.includes(d.notification.kind) && format.format(d.updated_at) === today).map(d => !groups || d.notification.group === undefined ? 'delivery\0' + d.id : 'group\0' + d.notification.group)).size; }
+    /** Whether a message of this group, of one of these kinds, was already accepted: the group is already counted against the daily allowance. */
+    groupAccepted(group: string, kinds: readonly NotificationInput['kind'][]): boolean { return this.#state.deliveries.some(d => d.status === 'accepted' && d.notification.group === group && kinds.includes(d.notification.kind)); }
+    /** Whether an event may still be (or was) delivered: some record of it is neither erased nor cancelled, expired or superseded, and not past its expiry while still unsent. */
+    live(eventKey: string): boolean { return this.#state.deliveries.some(d => d.notification.event_key === eventKey && !d.invalidated && d.status !== 'cancelled' && d.status !== 'expired' && d.status !== 'superseded' && !lostLocally(d) && !(['pending', 'retry_wait', 'blocked'].includes(d.status) && d.notification.expires_at !== null && d.notification.expires_at <= this.#now())); }
     /** True once this exact message reached delivery: sending (the local adapter presents it while sending) or accepted. */
     isAdmitted(key: { event_key: string; revision: string; occurrence: string }): boolean { return this.#state.deliveries.some(d => (d.status === 'accepted' || d.status === 'sending') && d.notification.event_key === key.event_key && d.notification.revision === key.revision && d.notification.occurrence === key.occurrence); }
     async bind(value: ChannelBinding) { const binding = bindingSchema.parse(value); if (binding.user_scope !== this.options.userScope)
@@ -76,7 +85,8 @@ export class NotificationService {
         return; await this.#mutate(s => { if (s.migrated)
         return; s.migrated = true; s.cutoff = this.#now() - 90 * 86400000; for (const n of delivered)
         s.dedupe[this.#messageKey(n)] = this.#now(); }); }
-    #messageKey(n: NotificationInput) { return digest([this.options.userScope, n.event_key, n.revision, n.occurrence]); }
+    /** A group is part of a message's identity: the same item released again by a later digest slot is a new message. */
+    #messageKey(n: NotificationInput) { return digest([this.options.userScope, n.event_key, n.revision, n.occurrence, ...(n.group === undefined ? [] : [n.group])]); }
     #enqueue(s: NotificationState, n: NotificationInput, binding: ChannelBinding) { const id = digest([this.#messageKey(n), binding.id, binding.generation, s.route_revision]); if (s.deliveries.some(d => d.id === id))
         return; s.deliveries.push({ id, notification: structuredClone(n), route_revision: s.route_revision, binding: structuredClone(binding), status: 'pending', parts: [], attempts: 0, next_attempt_at: n.not_before, updated_at: this.#now(), error: null, invalidated: false }); }
     async publish(input: NotificationInput) {

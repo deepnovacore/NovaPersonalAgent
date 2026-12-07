@@ -4,10 +4,11 @@ import {mkdtemp, readFile, readdir, realpath, stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {OpLog, opBudget, type LogModel, type LoggedOp, type Obj, type OpLogFile} from '../src/ledger-v2/op-log.js'
-import {ConversationSyncModel, type DesktopConversations} from '../src/personal-agent/conversation-sync.js'
+import {ConversationSyncModel, validConversationOp, type DesktopConversations} from '../src/personal-agent/conversation-sync.js'
 import {SettingsSyncModel, applyPersonalSettings, personalSettingsView, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
 import {createConversation, initialConversations, type ConversationsState} from '../src/personal-agent/conversations.js'
 import {PersonalStore, initialState} from '../src/personal-agent/store.js'
+import {proactiveEnvelopeSchema} from '../src/personal-agent/proactive-envelope.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14-conversation-sync-spec.md on the desktop, against the in-process hub.
@@ -479,4 +480,208 @@ test('a known sender\'s record with a bad or missing signature is passed over fo
   await b.round()
   assert.deepEqual(texts(b), ['user:good'])
   assert.equal(b.log.cursor, hub.lastSeq)
+})
+
+const envelope = {v: 1, kind: 'task_result', source: {type: 'task', id: 't1', title: '整理发票'}, admission: 'gated', urgency: 'normal', why_now: '任务刚完成', actions: [{type: 'open'}]}
+const proactiveSay = (store: MemoryConversations, proactive: unknown): Promise<void> =>
+  store.edit(state => { state.items[0]!.messages.push({id: `m-${++ids}`, conversation_id: 'chat:main', role: 'assistant', text: '发票整理好了', created_at: at(), origin: 'proactive', proactive} as never) })
+
+test('a proactive envelope travels with its message, over ops and snapshot, without extra ops', async () => {
+  const {a, b} = pair()
+  await proactiveSay(a.conversations, envelope)
+  await a.round()
+  await b.round()
+  const got = b.conversations.current.items[0]!.messages[0]!
+  assert.deepEqual(got.proactive, envelope)
+  assert.equal(got.origin, 'proactive')
+  await b.round()
+  assert.equal(b.log.hasUnsent, false)
+  const fresh = new MemoryConversations()
+  await new ConversationSyncModel(fresh, null).restore(a.log.model.snapshot())
+  assert.deepEqual(fresh.current.items[0]!.messages[0]!.proactive, envelope)
+  assert.deepEqual(await new ConversationSyncModel(fresh, null).changes().then(ops => ops.filter(o => o.type !== 'session.create' && o.type !== 'message.append')), [])
+})
+
+test('an invalid envelope is dropped, the message stays; a valid one gets origin back', async () => {
+  const store = new MemoryConversations(), model = new ConversationSyncModel(store, null)
+  const message = (id: string, proactive: unknown): Obj => ({type: 'message.append', session: 'chat:main', message: {id, role: 'assistant', text: id, at: at(), proactive}})
+  await model.apply([{op: message('bad', {...envelope, v: 2}), from: 'x', own: false}, {op: message('good', envelope), from: 'x', own: false}])
+  const [bad, good] = store.current.items[0]!.messages
+  assert.equal(bad!.text, 'bad')
+  assert.equal(bad!.proactive, undefined)
+  assert.equal(bad!.origin, undefined)
+  assert.equal(good!.origin, 'proactive')
+  assert.deepEqual(good!.proactive, envelope)
+  assert.deepEqual(await model.changes(), [])
+})
+
+test('the shared envelope cases validate as written', async () => {
+  const cases = JSON.parse(await readFile(join(process.cwd(), '..', 'tests/fixtures/proactive-envelope/v1/cases.json'), 'utf8')) as {valid: unknown[], invalid: {case: string, value: unknown}[]}
+  assert.ok(cases.valid.length >= 6 && cases.invalid.length >= 6)
+  for (const value of cases.valid) assert.equal(proactiveEnvelopeSchema.safeParse(value).success, true, JSON.stringify(value).slice(0, 120))
+  for (const {case: name, value} of cases.invalid) assert.equal(proactiveEnvelopeSchema.safeParse(value).success, false, name)
+})
+
+/** The desktop `a` beside a raw phone peer, with one phone message already synced. */
+async function withPhone(extra: Obj = {}): Promise<{hub: FakeHub, keys: Keyring, a: Device, phoneModel: RawModel, mark: (set: Obj) => Promise<void>, shown: () => Obj}> {
+  const {hub, keys, a} = pair()
+  const phoneModel = new RawModel()
+  const phone = OpLog.open({name: 'conversations', space: hub.space, model: phoneModel, options: {identity: new FakeIdentity('phone', keys), save: () => undefined}})
+  phoneModel.queued = [{type: 'session.create', session: 'chat:main', title: null}, {type: 'message.append', session: 'chat:main', message: {id: 'p:1', role: 'assistant', text: '发票整理好了', at: at(), ...extra}}]
+  await phone.sync(hub.as('phone'))
+  await a.round()
+  const mark = async (set: Obj): Promise<void> => {
+    phoneModel.queued = [{type: 'message.mark', session: 'chat:main', message: 'p:1', set}]
+    await phone.sync(hub.as('phone'))
+    await a.round()
+    await a.round()
+    await phone.sync(hub.as('phone'))
+  }
+  const shown = (): Obj => a.conversations.current.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1') as unknown as Obj
+  return {hub, keys, a, phoneModel, mark, shown}
+}
+const formalOf = (model: LogModel): Obj[] => (model.snapshot().sessions as Obj[]).find(s => s.id === 'chat:main')!.messages as Obj[]
+const marksSeen = (phone: RawModel): Obj[] => phone.seen.filter(op => op.type === 'message.mark')
+
+test('feedback marked on the phone lands on the desktop message, follows changes and clears, with nothing sent back', async () => {
+  const {a, phoneModel, mark, shown} = await withPhone()
+  assert.equal(shown().feedback, undefined)
+  await mark({feedback: 'like'})
+  assert.equal(shown().feedback, 'like')
+  await mark({feedback: 'dislike'})
+  assert.equal(shown().feedback, 'dislike')
+  assert.equal(formalOf(a.log.model).find(m => m.id === 'p:1')!.feedback, 'dislike')
+  await mark({feedback: null})
+  assert.equal('feedback' in shown(), false)
+  assert.equal(a.log.hasUnsent, false)
+  assert.deepEqual(await a.log.model.changes(), [])
+  // The phone reads back only its own marks, none from the desktop.
+  assert.equal(marksSeen(phoneModel).length, 3)
+})
+
+test('feedback carried by an append reaches the desktop and survives the snapshot and synced form without extra ops', async () => {
+  const {a, shown} = await withPhone({feedback: 'like'})
+  assert.equal(shown().feedback, 'like')
+  assert.deepEqual(await a.log.model.changes(), [])
+  const formal = formalOf(a.log.model)
+  assert.equal(formal[0]!.feedback, 'like')
+  const fresh = new MemoryConversations(), model = new ConversationSyncModel(fresh, null)
+  await model.restore(a.log.model.snapshot())
+  assert.equal(fresh.current.items[0]!.messages[0]!.feedback, 'like')
+  assert.deepEqual(await model.changes(), [])
+  assert.deepEqual(formalOf(model), formal)
+})
+
+test('a desktop feedback change not sent yet is not overwritten by the phone, and goes out as a mark', async () => {
+  const {a, shown} = await withPhone({feedback: 'like'})
+  await a.conversations.edit(state => { state.items[0]!.messages[0]!.feedback = 'dislike' })
+  await a.log.model.apply([{op: {type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: null}, n: 99, at: at()}, from: 'phone', own: false}])
+  assert.equal(shown().feedback, 'dislike')
+  assert.deepEqual(await a.log.model.changes(), [{type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: 'dislike'}}])
+  assert.deepEqual(await a.log.model.changes(), [])
+})
+
+test('a snapshot does not overwrite a feedback clear not sent yet', async () => {
+  const {a, shown} = await withPhone({feedback: 'like'})
+  const snapshot = a.log.model.snapshot()
+  await a.conversations.edit(state => { delete state.items[0]!.messages[0]!.feedback; delete state.items[0]!.messages[0]!.feedback_at })
+  await a.log.model.restore(snapshot)
+  assert.equal('feedback' in shown(), false)
+  assert.deepEqual(await a.log.model.changes(), [{type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: null}}])
+  assert.deepEqual(await a.log.model.changes(), [])
+  assert.equal('feedback' in shown(), false, 'the clear is not adopted back')
+})
+
+test('a snapshot does not overwrite a feedback change not sent yet', async () => {
+  const {a, shown} = await withPhone({feedback: 'like'})
+  const snapshot = a.log.model.snapshot()
+  await a.conversations.edit(state => { state.items[0]!.messages[0]!.feedback = 'dislike' })
+  await a.log.model.restore(snapshot)
+  assert.equal(shown().feedback, 'dislike')
+  assert.deepEqual(await a.log.model.changes(), [{type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: 'dislike'}}])
+})
+
+test('state from before the desktop held feedback: a synced like is written onto the message, not sent back as a clear', async () => {
+  const {a, phoneModel, mark} = await withPhone({feedback: 'like'})
+  // The same model state over a desktop store whose message has no feedback field, as the previous version left it.
+  const old = new MemoryConversations()
+  old.current = structuredClone(a.conversations.current)
+  const message = old.current.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1')!
+  delete message.feedback
+  delete message.feedback_at
+  const prior = structuredClone(a.log.model.state)
+  delete prior.feedback_adopted
+  const model = new ConversationSyncModel(old, prior)
+  assert.deepEqual(await model.changes(), [], 'no mark: in particular no feedback: null')
+  const adopted = old.current.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1')!
+  assert.equal(adopted.feedback, 'like')
+  assert.equal(adopted.feedback_at, adopted.created_at, 'timed by the message, not by the upgrade')
+  assert.equal(formalOf(model)[0]!.feedback, 'like')
+  assert.deepEqual(await model.changes(), [], 'converged')
+  // Adoption runs once: a clear made on the desktop afterwards is a clear, sent as one, not filled back in.
+  await old.edit(state => { const m = state.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1')!; delete m.feedback; delete m.feedback_at })
+  assert.deepEqual(await model.changes(), [{type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: null}}])
+  assert.equal('feedback' in old.current.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1')!, false)
+  assert.equal((model.state as {feedback_adopted?: boolean}).feedback_adopted, true)
+  // The live pair is untouched by it and the phone saw no mark from the desktop.
+  await mark({feedback: 'dislike'})
+  assert.equal(marksSeen(phoneModel).length, 1)
+})
+
+test('feedback adoption reaches the engine file even in a round with no ops: after a restart a local clear stays a clear', async () => {
+  const {hub, keys, a} = await withPhone({feedback: 'like'})
+  const old = new MemoryConversations()
+  old.current = structuredClone(a.conversations.current)
+  const message = (): Obj => old.current.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1') as unknown as Obj
+  delete message().feedback
+  delete message().feedback_at
+  const prior = structuredClone(a.log.model.state)
+  delete prior.feedback_adopted
+  // The engine file as the previous version left it; only `save` writes it.
+  let saved: OpLogFile = {...structuredClone(a.log.file), model: prior}
+  const options = {identity: new FakeIdentity('a', keys), save: (file: OpLogFile) => { saved = file }}
+  const log = OpLog.open({name: 'conversations', space: hub.space, model: new ConversationSyncModel(old, structuredClone(prior)), options, file: structuredClone(saved)})
+  await log.sync(hub.as('a'))
+  assert.equal(message().feedback, 'like', 'adopted')
+  assert.equal(log.hasUnsent, false, 'a round with nothing to send or read')
+  assert.equal((saved.model as {feedback_adopted?: boolean}).feedback_adopted, true, 'the flag is on disk')
+  // Cleared on the desktop, then a restart before the next round: the model comes back from the engine file.
+  await old.edit(state => { const m = state.items.find(i => i.id === 'chat:main')!.messages.find(m => m.id === 'p:1')!; delete m.feedback; delete m.feedback_at })
+  const restarted = new ConversationSyncModel(old, structuredClone(saved.model!))
+  assert.deepEqual(await restarted.changes(), [{type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: null}}], 'the clear goes out')
+  assert.equal('feedback' in message(), false, 'the old like is not adopted again')
+})
+
+test('a feedback mark that is neither null nor a string is refused whole and leaves both sides as they were', async () => {
+  assert.equal(validConversationOp({type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: 42}}), false)
+  assert.equal(validConversationOp({type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: {v: 'like'}}}), false)
+  assert.equal(validConversationOp({type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: 'meh'}}), true, 'an unknown string is kept as before')
+  assert.equal(validConversationOp({type: 'message.mark', session: 'chat:main', message: 'p:1', set: {feedback: null}}), true)
+  const {a, mark, shown} = await withPhone({feedback: 'like'})
+  await mark({feedback: 42, text: 'changed'})
+  assert.equal(shown().feedback, 'like', 'the visible feedback stays')
+  assert.equal(shown().text, '发票整理好了', 'nothing else of the mark applies either')
+  assert.equal(formalOf(a.log.model)[0]!.feedback, 'like', 'the model keeps the value it had')
+  assert.deepEqual(await a.log.model.changes(), [])
+})
+
+test('a feedback value the desktop cannot hold stays in the model only and is never sent back', async () => {
+  const {a, phoneModel, mark, shown} = await withPhone({feedback: 'love'})
+  assert.equal('feedback' in shown(), false)
+  assert.deepEqual(await a.log.model.changes(), [])
+  assert.equal(formalOf(a.log.model)[0]!.feedback, 'love')
+  await mark({feedback: 'like'})
+  assert.equal(shown().feedback, 'like')
+  await mark({feedback: 'meh'})
+  assert.equal('feedback' in shown(), false)
+  assert.equal(a.log.hasUnsent, false)
+  assert.deepEqual(await a.log.model.changes(), [])
+  assert.equal(marksSeen(phoneModel).length, 2)
+  assert.equal(formalOf(a.log.model)[0]!.feedback, 'meh')
+  // Restored elsewhere, the unknown value is kept for the snapshot, not written onto the message.
+  const fresh = new MemoryConversations(), model = new ConversationSyncModel(fresh, null)
+  await model.restore(a.log.model.snapshot())
+  assert.equal('feedback' in fresh.current.items[0]!.messages[0]!, false)
+  assert.deepEqual(await model.changes(), [])
+  assert.equal(formalOf(model)[0]!.feedback, 'meh')
 })

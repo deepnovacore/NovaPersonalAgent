@@ -65,7 +65,8 @@ class ScheduleWake {
     String title,
     String body, {
     String? remind,
-  }) => notify(id, title, body, remind: remind);
+    String? message,
+  }) => notify(id, title, body, remind: remind, message: message);
 
   /// Posts or replaces the system notification for task [id]. Unlike the
   /// scheduler calls this needs no ownership, and it never throws.
@@ -74,6 +75,7 @@ class ScheduleWake {
     String title,
     String body, {
     String? remind,
+    String? message,
   }) async {
     try {
       await channel.invokeMethod<void>('notify', {
@@ -81,6 +83,7 @@ class ScheduleWake {
         'title': title,
         'body': body,
         'remind': ?remind,
+        'message': ?message,
       });
     } on MissingPluginException {
       /* Foreground-only test hosts. */
@@ -124,10 +127,19 @@ class ScheduleWake {
     }
   }
 
-  /// The task whose notification opened Nova, once; null otherwise.
-  static Future<String?> takeOpened() async {
+  /// What the notification that opened Nova pointed at, once: a task, or a
+  /// conversation and a message in it. Null when nothing opened it.
+  static Future<({String? task, String? conversation, String? message})?>
+  takeOpened() async {
     try {
-      return await channel.invokeMethod<String>('takeOpened');
+      final raw = await channel.invokeMapMethod<String, dynamic>('takeOpened');
+      if (raw == null) return null;
+      String? text(String key) => raw[key] is String ? raw[key] : null;
+      return (
+        task: text('task'),
+        conversation: text('conversation'),
+        message: text('message'),
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {
