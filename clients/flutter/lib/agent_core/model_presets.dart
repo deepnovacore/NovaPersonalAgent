@@ -80,8 +80,15 @@ class ModelPreset {
     for (final preset in modelPresets) {
       if (_normalize(preset.endpoint) == wanted) return preset;
     }
-    return null;
+    final moved = _movedEndpoints[wanted];
+    return moved == null ? null : byId(moved);
   }
+
+  /// Addresses a provider has moved away from but still serves, by preset:
+  /// settings saved with them keep their preset (and its session header).
+  static const _movedEndpoints = {
+    'https://opencode.ai/zen/go/v1': 'opencode-go',
+  };
 
   /// A preset whose host equals the host of [url], whatever the path: someone
   /// who typed a vendor's official address is offered that preset.
@@ -180,6 +187,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'kimi-coding',
     'minimax-global',
     'opencode-go',
+    'commandcode',
     'stepfun',
     'zhipu',
     'zhipu-coding',
@@ -218,6 +226,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'zai-coding',
     'minimax-global',
     'opencode-go',
+    'commandcode',
   ];
   final order = language.toLowerCase().startsWith('zh')
       ? chinaOrder
@@ -497,13 +506,25 @@ const modelPresets = <ModelPreset>[
   ModelPreset(
     id: 'opencode-go',
     name: 'OpenCode Go',
-    endpoint: 'https://opencode.ai/zen/go/v1',
+    endpoint: 'https://opencode.ai/inference/go/v1',
     recommendedModels: [],
     keyUrl: 'https://opencode.ai/auth',
-    noteZh: '订阅制，一个 Key 用多家模型；每个请求都要带对话的会话号。',
+    noteZh:
+        '订阅制，一个 Key 用多家模型；每个请求都要带对话的会话号。Go 不含 Opus、Sonnet，免费模型只能在 OpenCode 里用。',
     noteEn:
-        'Subscription: one key for models from several vendors; every request carries a session id.',
+        'Subscription: one key for models from several vendors; every request carries a session id. Go has no Opus or Sonnet, and its free models work only inside OpenCode.',
     sessionHeader: 'x-opencode-session',
+  ),
+  ModelPreset(
+    id: 'commandcode',
+    name: 'Command Code',
+    endpoint: 'https://api.commandcode.ai/provider/v1',
+    recommendedModels: ['deepseek/deepseek-v4.1-flash'],
+    keyUrl: 'https://commandcode.ai/settings/keys',
+    noteZh:
+        '要 GOAT 及以上套餐或另买的额度，\$1 的 Go 套餐不能用 API；Claude 系模型只走 Messages 接口，暂时用不了。',
+    noteEn:
+        'Needs GOAT or higher, or purchased credits; the \$1 Go plan has no API access. Claude models are served only over the Messages API and are not available yet.',
   ),
   ModelPreset(
     id: 'mistral',

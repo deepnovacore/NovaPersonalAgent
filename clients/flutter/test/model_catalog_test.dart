@@ -278,6 +278,37 @@ void main() {
       ]);
     });
 
+    test(
+      'a model whose supported_endpoints Nova cannot call is unusable',
+      () async {
+        handler = (_) => (
+          status: 200,
+          body: {
+            'data': [
+              {
+                'id': 'claude',
+                'supported_endpoints': ['/messages'],
+              },
+              {
+                'id': 'gpt',
+                'supported_endpoints': ['/chat/completions', '/responses'],
+              },
+              {'id': 'plain'},
+            ],
+          },
+        );
+        final nova = models(
+          await catalog(
+            speaks: {WireProtocol.chatCompletions, WireProtocol.responses},
+          ).openAiCompat(base('/v1'), 'k'),
+        );
+        expect(nova[0].unsupportedApis, ['/messages']);
+        expect(nova[0].usable, isFalse);
+        expect(nova[1].usable, isTrue);
+        expect(nova[2].usable, isTrue);
+      },
+    );
+
     test('type and output modalities mark non-chat models', () async {
       handler = (_) => (
         status: 200,
