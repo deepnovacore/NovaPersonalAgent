@@ -226,6 +226,26 @@ void main() {
     expect(find.text('已复制'), findsOneWidget);
   });
 
+  testWidgets('memories alone leave the page empty, with its guide', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      view: ProfileView.local(
+        memory: [
+          LocalMemoryEntry(
+            id: 'm1',
+            kind: 'fact',
+            text: '住在杭州',
+            quote: '',
+            createdAt: DateTime.utc(2026, 11, 1),
+          ),
+        ],
+      ),
+    );
+    expect(find.byKey(const ValueKey('profile-empty')), findsOneWidget);
+  });
+
   testWidgets('one card, one action, only when the user has to act', (
     tester,
   ) async {
