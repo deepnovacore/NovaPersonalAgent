@@ -13,11 +13,19 @@ import 'sync_crypto.dart' show b64u, randomBytes, unb64u;
 // tests/fixtures/push-notice/v1/vectors.json. The native extension and
 // messaging service open it (NovaPushCrypto on both platforms).
 
-/// The three kinds (board B ⑤): a result, a request to confirm, a reminder.
-enum NoticeKind { result, approval, reminder }
+/// The kinds (board B ⑤): a result, a request to confirm, a reminder, and a
+/// message in a conversation.
+enum NoticeKind { result, approval, reminder, message }
 
 class Notice {
-  const Notice(this.kind, this.title, this.body, {this.tag});
+  const Notice(
+    this.kind,
+    this.title,
+    this.body, {
+    this.tag,
+    this.conversation,
+    this.message,
+  });
   final NoticeKind kind;
   final String title, body;
 
@@ -25,7 +33,17 @@ class Notice {
   /// ciphertext: the copy beside it is routing only, open to the hub.
   final String? tag;
 
-  Notice withTag(String? tag) => Notice(kind, title, body, tag: tag);
+  /// What opening the notice shows: a conversation and a message in it.
+  final String? conversation, message;
+
+  Notice withTag(String? tag) => Notice(
+    kind,
+    title,
+    body,
+    tag: tag,
+    conversation: conversation,
+    message: message,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -33,20 +51,34 @@ class Notice {
       other.kind == kind &&
       other.title == title &&
       other.body == body &&
-      other.tag == tag;
+      other.tag == tag &&
+      other.conversation == conversation &&
+      other.message == message;
   @override
-  int get hashCode => Object.hash(kind, title, body, tag);
+  int get hashCode =>
+      Object.hash(kind, title, body, tag, conversation, message);
   @override
-  String toString() => 'Notice(${kind.name}, $title, $body, $tag)';
+  String toString() =>
+      'Notice(${kind.name}, $title, $body, $tag, $conversation, $message)';
 }
 
 final noticeTagPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+/// A conversation or message id: printable ASCII that JSON leaves unescaped.
+final noticeIdPattern = RegExp(r'^[\x21\x23-\x5B\x5D-\x7E]{1,128}$');
+
+/// Absent, or a string matching [pattern] (a JSON `null` is not absent).
+bool _optional(Map value, String key, RegExp pattern) {
+  if (!value.containsKey(key)) return true;
+  final field = value[key];
+  return field is String && pattern.hasMatch(field);
+}
 
 /// `{"alg":"dir","enc":"A256GCM"}`, spelled one way on every end.
 const _header = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0';
 const noticeMaxBytes = 3000;
 const noticeTitleMax = 120, noticeBodyMax = 1024;
-const _titleBytes = 360, _bodyBytes = 1500;
+const _titleBytes = 360, _bodyBytes = 1400;
 final _gcm = DartAesGcm.with256bits();
 
 /// UTF-8 bytes of [text] inside the JSON plaintext (escapes counted).
@@ -72,15 +104,21 @@ String clipNotice(String text, int units, int bytes) {
 
 /// The clipped plaintext, keys in this order (the desktop's `JSON.stringify`).
 String noticePlaintext(Notice notice) {
-  final tag = notice.tag;
-  if (tag != null && !noticeTagPattern.hasMatch(tag)) {
+  final fields = {
+    'tag': ?notice.tag,
+    'conversation': ?notice.conversation,
+    'message': ?notice.message,
+  };
+  if (!_optional(fields, 'tag', noticeTagPattern) ||
+      !_optional(fields, 'conversation', noticeIdPattern) ||
+      !_optional(fields, 'message', noticeIdPattern)) {
     throw ArgumentError('invalid_notice');
   }
   return jsonEncode({
     'kind': notice.kind.name,
     'title': clipNotice(notice.title, noticeTitleMax, _titleBytes),
     'body': clipNotice(notice.body, noticeBodyMax, _bodyBytes),
-    'tag': ?tag,
+    ...fields,
   });
 }
 
@@ -129,8 +167,10 @@ Notice? openNotice(List<int> key, String compact) {
         .where((k) => k.name == value['kind'])
         .firstOrNull;
     final title = value['title'], body = value['body'], sealed = value['tag'];
-    if (sealed != null &&
-        (sealed is! String || !noticeTagPattern.hasMatch(sealed))) {
+    final conversation = value['conversation'], message = value['message'];
+    if (!_optional(value, 'tag', noticeTagPattern) ||
+        !_optional(value, 'conversation', noticeIdPattern) ||
+        !_optional(value, 'message', noticeIdPattern)) {
       return null;
     }
     if (kind == null ||
@@ -140,7 +180,14 @@ Notice? openNotice(List<int> key, String compact) {
         body.length > noticeBodyMax) {
       return null;
     }
-    return Notice(kind, title, body, tag: sealed as String?);
+    return Notice(
+      kind,
+      title,
+      body,
+      tag: sealed as String?,
+      conversation: conversation as String?,
+      message: message as String?,
+    );
   } catch (_) {
     return null;
   }

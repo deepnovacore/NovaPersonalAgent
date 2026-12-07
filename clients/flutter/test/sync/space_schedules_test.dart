@@ -2,11 +2,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
+import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/conversation/proactive_inbox.dart';
+import 'package:nova_mobile/sync/background_owner.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/sync/push_notice.dart';
 import 'package:nova_mobile/sync/space_schedules.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 
+import '../agent_core_test.dart' show MemoryPersistence;
 import '../local_life_test.dart' show MemoryLifePersistence;
 
 // 15 §3 (P6) on the phone: definitions mirrored through the `work` log in the
@@ -230,7 +234,15 @@ void main() {
       final key = scheduleKey('s1', run['slot']['scheduled_at']);
       expect(f.work.item(key)!['status'], 'done');
       expect(f.notices, [
-        (const Notice(NoticeKind.result, '晨间简报', '今天 3 个日程'), noticeTag('s1')),
+        (
+          Notice(
+            NoticeKind.result,
+            '晨间简报',
+            '今天 3 个日程',
+            message: 'scheduled-result:${run['run_id']}',
+          ),
+          noticeTag('s1'),
+        ),
       ]);
       // Another slot the desktop won is skipped; a stale one is missed.
       final next = {
@@ -254,6 +266,88 @@ void main() {
       f.members = {'iphone'};
       expect(await f.space.gate(later, foreground: false), 'run');
     });
+  });
+
+  test('a completed run without a stored answer reports no text and a '
+      'not-done notice', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {...desktopDef(), 'executor': 'iphone'},
+      });
+      await f.space.sync();
+      f.now = slot.millisecondsSinceEpoch + min;
+      final run = (await f.repository.claimDue()).single;
+      f.presence = (owner: 'mac', ownerSeen: f.now);
+      expect(await f.space.gate(run, foreground: true), 'wait');
+      await f.readBack();
+      expect(await f.space.gate(run, foreground: true), 'run');
+      await f.space.finished({...run, 'status': 'completed'}, () async => null);
+      await f.readBack();
+      final item = f.work.item(scheduleKey('s1', run['slot']['scheduled_at']))!;
+      expect(item['result'], {'outcome': 'completed', 'text': ''});
+      expect(f.notices.single.$1.body, '这次没有完成，打开 NearSide 查看。');
+    });
+  });
+
+  test('a push points at a message only when this phone writes one for the '
+      'run: not for a cancelled run or a missed slot', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    BackgroundGate.shared = () => true;
+    addTearDown(BackgroundGate.reset);
+    for (final status in [
+      'completed',
+      'failed',
+      'outcome_unknown',
+      'cancelled',
+      'missed',
+    ]) {
+      await withFixture((f) async {
+        await f.remote('mac', {
+          'type': 'schedule.define',
+          'schedule': 's1',
+          'def': {...desktopDef(), 'executor': 'iphone'},
+        });
+        await f.space.sync();
+        f.now = slot.millisecondsSinceEpoch + min;
+        final run = (await f.repository.claimDue()).single;
+        f.presence = (owner: 'mac', ownerSeen: f.now);
+        expect(await f.space.gate(run, foreground: true), 'wait');
+        await f.readBack();
+        expect(await f.space.gate(run, foreground: true), 'run');
+        final done = {...run, 'status': status};
+        await f.space.finished(done, () async => '今天 3 个日程');
+        final notice = f.notices.single.$1;
+
+        // What the inbox makes of the same run on this phone, opened for the
+        // first time only after the run ended (the notice came first).
+        final store = ConversationStore(MemoryPersistence());
+        await store.open();
+        await store.ensureMain();
+        f.now += 5 * min;
+        final inbox = ScheduledResultsInbox(
+          File('${f.dir.path}/proactive-delivered-v1.json'),
+          now: () => DateTime.fromMillisecondsSinceEpoch(f.now, isUtc: true),
+        );
+        Future<String> result(String _) async => '今天 3 个日程';
+        await inbox.sync(store, [done], result);
+        final ids = {
+          for (final m
+              in store.conversation(ConversationStore.mainId)['messages']
+                  as List)
+            m['id'],
+        };
+        if (status == 'cancelled' || status == 'missed') {
+          expect(notice.message, isNull, reason: status);
+        } else {
+          expect(notice.message, isNotNull, reason: status);
+        }
+        if (notice.message != null) {
+          expect(ids, contains(notice.message), reason: status);
+        }
+      });
+    }
   });
 
   test('auto: the desktop owner runs it; the phone takes over after 30 '

@@ -296,6 +296,13 @@ Future<void> deliverTaskResult(
     'id': message.id,
     'role': 'assistant',
     'content': message.text,
+    'proactive': {
+      'v': 1,
+      'kind': 'task_result',
+      'source': {'type': 'space_task', 'id': message.task},
+      'admission': 'exempt',
+      'urgency': 'low',
+    },
   }, external: true);
 }
 
