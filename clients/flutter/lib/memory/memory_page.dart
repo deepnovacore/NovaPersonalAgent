@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/agent_workspace.dart' show AgentWorkspace;
 import '../ui/components.dart';
+import '../ui/motion.dart';
 import '../ui/nova_notice.dart';
 import '../ui/profile/pending_forget.dart';
 import '../ui/profile/recency_group.dart';
@@ -359,13 +360,29 @@ class _MemoryListState extends State<MemoryList> {
     }
     final entries = visibleMemories(widget.store, _pending);
     if (entries.isEmpty) {
-      return EmptyNote(
+      final empty = EmptyNote(
         widget.emptyText ??
             t(
               '还没记住什么。聊天时说「记住……」，或者点右上角的 + 自己加一条。',
               'Nothing yet. Say “remember…” in a chat, or tap + to add one.',
             ),
         icon: LucideIcons.brain,
+      );
+      final trailing = widget.trailing;
+      if (trailing == null) return empty;
+      // The way to add one by hand stays reachable with nothing to list.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 6),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: trailing,
+            ),
+          ),
+          Expanded(child: empty),
+        ],
       );
     }
     final facts = entries.where((e) => e.kind != 'preference').length;
@@ -477,17 +494,21 @@ class _MemoryListState extends State<MemoryList> {
       button: true,
       selected: selected,
       label: '$label $count',
+      // Its own tap: the gesture below is hidden from assistive tech.
+      onTap: () => setState(() => _filter = filter),
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => setState(() => _filter = filter),
-        child: SizedBox(
-          height: 44,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
           child: Center(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 13),
+              duration: NovaMotion.of(context).reduced
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              constraints: const BoxConstraints(minHeight: 32),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
               decoration: BoxDecoration(
                 color: selected ? Nova.text : Nova.cell,
                 borderRadius: BorderRadius.circular(999),

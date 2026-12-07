@@ -230,8 +230,10 @@ class AboutUserBrief extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: 56,
+            // At least 56 so short labels line up; longer ones (large
+            // text, "Interests") widen it instead of breaking, up to 140.
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56, maxWidth: 140),
               child: Text(
                 label,
                 style: TextStyle(
