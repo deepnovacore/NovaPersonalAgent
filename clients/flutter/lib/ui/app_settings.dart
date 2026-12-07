@@ -90,9 +90,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
           if (trialOpen) experience,
           ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
         ],
+        // The model in use sits on the row's own line (模型服务 · qwen3.7-plus).
+        details: {'model_services': ?_conversationModelLabel},
         subtitles: {
           if (trialOpen) 'experience_code': _t('领取体验额度', 'Get trial access'),
-          'model_services': ?_conversationModelLabel,
         },
         disabled: locked,
         hue: NovaHue.models,

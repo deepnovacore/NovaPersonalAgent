@@ -142,7 +142,6 @@ class MyOverview extends StatelessWidget {
           _header(
             t('可连接', 'Available'),
             key: const ValueKey('my-overview.available'),
-            caption: t('连上后我能更懂你', 'Helps me know you'),
           ),
           _section([
             for (final item in available)
@@ -310,12 +309,12 @@ class MyDeviceCard extends StatelessWidget {
         ? null
         : status.online
         ? t(
-            '$assistantName可以在这台电脑上读写文件、跑浏览器、执行长任务。',
-            '$assistantName can read and write files, run a browser and do long tasks on this computer.',
+            '$assistantName可以在这台电脑上读写文件、跑浏览器。',
+            '$assistantName can use files and a browser on this computer.',
           )
         : t(
-            '电脑合盖或断网时，需要电脑的事会排队，等它回来再做。',
-            'While the computer sleeps or is offline, work that needs it waits until it’s back.',
+            '合盖或断网时，要用电脑的事会排队等它回来。',
+            'Asleep or offline: work that needs it waits.',
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
