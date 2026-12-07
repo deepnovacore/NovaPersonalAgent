@@ -353,13 +353,18 @@ void main() {
       await _pump(tester, channel);
       await tester.tap(_row('解除配对'));
       await tester.pumpAndSettle();
-      expect(find.text('解除配对？'), findsOneWidget);
+      expect(find.byType(CupertinoActionSheet), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(channel.calls, isNot(contains('unpair')));
       await tester.tap(_row('解除配对'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '解除'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CupertinoActionSheet),
+          matching: find.text('解除配对'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(channel.calls, contains('unpair'));
     });

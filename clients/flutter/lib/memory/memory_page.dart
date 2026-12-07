@@ -10,7 +10,7 @@ import '../agent_core/agent_workspace.dart' show AgentWorkspace;
 import '../ui/components.dart';
 import '../ui/motion.dart';
 import '../ui/nova_notice.dart';
-import '../ui/profile/pending_forget.dart';
+import '../ui/pending_delete.dart';
 import '../ui/profile/recency_group.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
@@ -27,7 +27,7 @@ Future<void> openMemoryPage(
   // Created here so the forget is written before this returns: the page is
   // disposed only after its exit animation, well after the caller has gone
   // on. The page disposes it then.
-  final pending = PendingForget();
+  final pending = PendingDelete();
   try {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -61,14 +61,14 @@ class MemoryPage extends StatefulWidget {
   /// The forget waiting out its undo window, when whoever opened the page
   /// writes it on leaving; otherwise the page keeps its own. Either way the
   /// page disposes it.
-  final PendingForget? pending;
+  final PendingDelete? pending;
 
   @override
   State<MemoryPage> createState() => _MemoryPageState();
 }
 
 class _MemoryPageState extends State<MemoryPage> {
-  late final _pending = widget.pending ?? PendingForget();
+  late final _pending = widget.pending ?? PendingDelete();
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -198,7 +198,7 @@ class _MemoryPageState extends State<MemoryPage> {
 /// window in [pending].
 List<LocalMemoryEntry> visibleMemories(
   LocalMemoryStore store,
-  PendingForget pending,
+  PendingDelete pending,
 ) => [
   for (final entry in store.active.reversed)
     if (!pending.hidden.contains(entry.id)) entry,
@@ -238,7 +238,7 @@ class MemoryList extends StatefulWidget {
     this.padding,
   });
   final LocalMemoryStore store;
-  final PendingForget pending;
+  final PendingDelete pending;
   final String language, assistantName;
 
   /// Above the first group, while there is something to show.
@@ -259,7 +259,7 @@ class MemoryList extends StatefulWidget {
 }
 
 class _MemoryListState extends State<MemoryList> {
-  PendingForget get _pending => widget.pending;
+  PendingDelete get _pending => widget.pending;
   var _filter = MemoryFilter.all;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -279,7 +279,7 @@ class _MemoryListState extends State<MemoryList> {
     }
   }
 
-  void _attach(PendingForget pending) {
+  void _attach(PendingDelete pending) {
     pending.onError = (_) => _notice(
       t('没能忘掉，再试一次？', 'Couldn’t forget that. Try again?'),
       tone: NovaNoticeTone.error,
@@ -339,7 +339,7 @@ class _MemoryListState extends State<MemoryList> {
   }
 
   void _forget(LocalMemoryEntry entry) {
-    _pending.forget(entry.id, () => widget.store.forget(entry.id));
+    _pending.delete(entry.id, () => widget.store.forget(entry.id));
     final short = entry.text.runes.length > 18
         ? '${String.fromCharCodes(entry.text.runes.take(18))}…'
         : entry.text;

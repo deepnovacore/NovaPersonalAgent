@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -1512,13 +1513,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_key('provider.delete'));
       await tester.pumpAndSettle();
-      expect(find.text('删除「Groq」？'), findsOneWidget);
-      await tester.tap(find.text('取消'));
+      // Leaves at once; deleted only after the undo window.
+      expect(find.byType(ProviderDetailPage), findsNothing);
+      expect(find.byKey(const ValueKey('provider.saved.b')), findsNothing);
+      await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
       await tester.pumpAndSettle();
       expect(backend.deleted, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('provider.saved.b')));
+      await tester.pumpAndSettle();
       await tester.tap(_key('provider.delete'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('provider.delete.confirm'));
+      await tester.pump(const Duration(seconds: 7));
       await tester.pumpAndSettle();
       expect(backend.deleted, ['b']);
       expect(find.byType(ProviderDetailPage), findsNothing);

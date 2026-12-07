@@ -25,6 +25,7 @@ import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
 import 'nova_notice.dart';
+import 'pending_delete.dart';
 
 /// Readable source messages behind a local profile [item], oldest first.
 /// Only references the repository still vouches for are opened.
@@ -94,6 +95,9 @@ String? timelineSourceCaption(EvidenceHub hub, Map entry, String language) {
   if (count == 1) return zh ? '来自$name' : 'From $name';
   return zh ? '来自$name · $count 条' : 'From $name · $count';
 }
+
+/// To-do candidates added and still inside their undo window.
+final todoAdoptions = PendingDelete();
 
 /// Local projection; only individually confirmed candidates enter the Life path.
 class LocalProfileResults extends StatelessWidget
@@ -798,74 +802,79 @@ class LocalProfileResults extends StatelessWidget
             ),
           )
         : Text(
-            t(
-              '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '相关' : ''}消息',
-              'From ${(entry['evidence_ids'] as List).length} messages',
-            ),
+            section == 'todo_candidate'
+                ? t(
+                    '${sourceTime(entry['observed_at'])} 的消息 · 来自 ${(entry['evidence_ids'] as List).length} 条消息',
+                    'Messages from ${sourceTime(entry['observed_at'])} · ${(entry['evidence_ids'] as List).length} messages',
+                  )
+                : t(
+                    '来自 ${(entry['evidence_ids'] as List).length} 条${section == 'profile' ? '相关' : ''}消息',
+                    'From ${(entry['evidence_ids'] as List).length} messages',
+                  ),
           ),
     trailing: section == 'todo_candidate' && adoptTodo != null
-        ? TextButton(
-            onPressed: value['historical'] == true
-                ? null
-                : () async {
-                    final accepted = await showDialog<bool>(
-                      context: context,
-                      builder: (dialog) => AlertDialog(
-                        scrollable: true,
-                        title: Text(t('加入待办', 'Add to to-dos')),
-                        content: Text(
-                          t(
-                            '${entry['text']}\n\n消息日期：${sourceTime(entry['observed_at'])}。请确认这件事仍需完成。加入后按当前待办设置同步。',
-                            '${entry['text']}\n\nMessage date: ${sourceTime(entry['observed_at'])}. Confirm this still needs doing. It will follow your current to-do sync settings.',
-                          ),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(dialog, false),
-                            child: Text(t('取消', 'Cancel')),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(dialog, true),
-                            child: Text(t('加入', 'Add')),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (accepted != true || !context.mounted) return;
-                    try {
-                      if (!host.ready) {
-                        throw StateError('connector_unavailable');
-                      }
-                      await profile.adoptTodo(
-                        entry['key'] as String,
-                        expectedText: entry['text'] as String,
-                        mutate: adoptTodo!,
-                      );
-                      if (context.mounted) {
-                        NovaFloatingNotice.show(
-                          context,
-                          title: t('已加入待办', 'Added to to-dos'),
-                          tone: NovaNoticeTone.success,
-                        );
-                      }
-                    } catch (_) {
-                      if (context.mounted) {
-                        NovaFloatingNotice.show(
-                          context,
-                          title: t(
-                            '未能加入待办，请确认原文仍可访问后重试。',
-                            'Could not add to to-dos. Check that the source messages are still available and retry.',
-                          ),
-                          tone: NovaNoticeTone.error,
-                        );
-                      }
-                    }
-                  },
-            child: Text(t('加入待办', 'Add to to-dos')),
+        ? ListenableBuilder(
+            listenable: todoAdoptions,
+            builder: (context, _) {
+              final key = entry['key'] as String;
+              final added = todoAdoptions.isHidden(
+                '${identityHashCode(profile)}:$key',
+              );
+              return TextButton(
+                onPressed: value['historical'] == true || added
+                    ? null
+                    : () => _adopt(context, profile, entry, key),
+                child: Text(
+                  added ? t('已加入', 'Added') : t('加入待办', 'Add to to-dos'),
+                ),
+              );
+            },
           )
         : null,
     onTap: () => _showSources(context, profile, entry),
   );
+
+  /// Shows as added at once; written (and synced) after the undo window.
+  void _adopt(
+    BuildContext context,
+    ProfileRepository profile,
+    Map entry,
+    String key,
+  ) {
+    final mutate = adoptTodo!;
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    // Keys repeat across Spaces: the pending one names whose profile.
+    final pending = '${identityHashCode(profile)}:$key';
+    todoAdoptions.delete(pending, () async {
+      try {
+        if (!host.ready) throw StateError('connector_unavailable');
+        await profile.adoptTodo(
+          key,
+          expectedText: entry['text'] as String,
+          mutate: mutate,
+        );
+      } catch (_) {
+        if (overlay != null && overlay.mounted) {
+          NovaFloatingNotice.showIn(
+            overlay,
+            title: t(
+              '没能加入待办，请确认原文仍可访问后重试。',
+              'Could not add to to-dos. Check that the source messages are still available and retry.',
+            ),
+            tone: NovaNoticeTone.error,
+          );
+        }
+        rethrow;
+      }
+    });
+    todoAdoptions.showUndo(
+      context,
+      key: pending,
+      title: t('已加入待办', 'Added to to-dos'),
+      language: language,
+      icon: LucideIcons.listPlus,
+    );
+  }
 
   Future<void> _showSources(
     BuildContext context,

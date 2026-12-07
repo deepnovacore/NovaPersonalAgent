@@ -58,13 +58,12 @@ class PhoneCopy {
   String get unpair => t('解除配对', 'Unpair');
   String get unpairSub =>
       t('删除配对，停止手机操作', 'Delete the pairing and stop phone control');
-  String get unpairTitle => t('解除配对？', 'Unpair?');
   String get unpairBody => t(
     'Nova 会删掉配对信息，停止在虚拟屏上操作 App。网页和文件类的事不受影响。以后要操作手机 App，需要重新配对一次。你也可以到系统的「无线调试 → 已配对的设备」里把 Nova 删掉。',
     'Nova will delete the pairing and stop using apps on the virtual screen. Web and file tasks aren’t affected. To use apps again later you’ll need to pair once more. You can also remove Nova under “Wireless debugging → Paired devices” in system settings.',
   );
   String get cancel => t('取消', 'Cancel');
-  String get unpairConfirm => t('解除', 'Unpair');
+  String get unpairConfirm => t('解除配对', 'Unpair');
   String get usageNote => t(
     '配对一次之后，Nova 的内置助手会常驻后台，断开 Wi-Fi 也能继续操作手机。手机重启后，连上 Wi-Fi 并打开「无线调试」，Nova 会自己重新连上，不用再输配对码。',
     'After pairing once, Nova’s built-in helper stays in the background and keeps working even without Wi-Fi. After a restart, join Wi-Fi and turn on “Wireless debugging” and Nova reconnects by itself, no new code needed.',
