@@ -52,7 +52,7 @@ void main() {
           memory: store,
           onEditPersona: onEdit,
           initial: initial,
-          diaryCount: entries.length,
+          diaryCount: () => entries.length,
           onEditUserName: onEditName,
           profile: profile == null ? null : (context, child) => child(profile),
           diary: DiaryList(
@@ -314,6 +314,58 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('memory.filter.all')));
     await tester.pumpAndSettle();
     expect(find.text('喜欢晨跑'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('a screen reader can pick a memory filter', (tester) async {
+    await open();
+    await pump(tester);
+    final semantics = tester.ensureSemantics();
+    tester.semantics.tap(find.semantics.byLabel('偏好 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('住在杭州'), findsNothing);
+    expect(find.text('喜欢晨跑'), findsOneWidget);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('with no memories, Manage all is still there', (tester) async {
+    store = LocalMemoryStore(MemoryPersistence());
+    await store.open();
+    await pump(tester);
+    expect(find.text('管理全部'), findsOneWidget);
+    await tester.tap(find.text('管理全部'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MemoryPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await store.close();
+  });
+
+  testWidgets('the diary count follows the diary', (tester) async {
+    await open();
+    final changes = ValueNotifier(0);
+    addTearDown(changes.dispose);
+    var count = 2;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AssistantHomePage(
+          avatar: const SizedBox(),
+          assistantName: '诺诺',
+          language: 'zh',
+          memory: store,
+          diaryCount: () => count,
+          diaryChanges: changes,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2 篇'), findsOneWidget);
+    count = 3;
+    changes.value++;
+    await tester.pump();
+    expect(find.text('3 篇'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await store.close();
   });
