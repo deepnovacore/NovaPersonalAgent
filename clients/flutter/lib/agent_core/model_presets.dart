@@ -120,7 +120,64 @@ class ModelPreset {
     'zhipu': 'zhipu-coding',
     'ark': 'ark-coding',
   };
-  static const _planOnly = {'zai-coding', 'kimi-coding'};
+  static const _planOnly = {
+    'zai-coding',
+    'kimi-coding',
+    'opencode-go',
+    'commandcode',
+  };
+
+  /// The pay-as-you-go preset whose chip [id] is folded into: a plan sold
+  /// beside pay-as-you-go is one choice, and the key decides which address it
+  /// goes to. Null for a preset that has its own chip.
+  static String? chipOf(String id) {
+    for (final MapEntry(key: pay, value: plan) in _planSiblings.entries) {
+      if (plan == id) return pay;
+    }
+    return null;
+  }
+
+  /// The other half of a folded pay-as-you-go and plan pair.
+  static ModelPreset? billingSibling(String? id) {
+    if (id == null) return null;
+    final plan = _planSiblings[id];
+    if (plan != null) return byId(plan);
+    final pay = chipOf(id);
+    return pay == null ? null : byId(pay);
+  }
+
+  /// Whether the app can tell from the key alone, or with one small request,
+  /// which half of the pair [id] belongs to a key.
+  static bool detectsBilling(String id) {
+    final pay = chipOf(id) ?? id;
+    return _planPrefixes.containsKey(pay) || planCheckFor(pay) != null;
+  }
+
+  /// The pay-as-you-go preset a plan key typed on the plan's preset belongs
+  /// to instead: a plan known by its key prefix whose key lacks the prefix.
+  static ModelPreset? payFor(String? presetId, String key) {
+    for (final MapEntry(key: pay, value: (prefix, plan))
+        in _planPrefixes.entries) {
+      if (plan != presetId) continue;
+      final k = key.trim();
+      return k.isEmpty || k.startsWith(prefix) ? null : byId(pay);
+    }
+    return null;
+  }
+
+  /// How a key at one address is paid for, where that address takes both
+  /// plan and pay-as-you-go keys and only the key tells them apart.
+  static Billing? billingOfKey(String? presetId, String key) {
+    final prefix = _sharedAddressPlanPrefixes[presetId];
+    final k = key.trim();
+    if (prefix == null || k.isEmpty) return null;
+    return k.startsWith(prefix) ? Billing.plan : Billing.payAsYouGo;
+  }
+
+  static const _sharedAddressPlanPrefixes = {
+    'minimax': 'sk-cp-',
+    'minimax-global': 'sk-cp-',
+  };
 
   /// How a preset is paid for, where its provider sells both a plan and
   /// pay-as-you-go; null where that question does not arise.
