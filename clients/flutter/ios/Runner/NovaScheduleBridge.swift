@@ -14,8 +14,9 @@ final class NovaScheduleBridge {
   private static var workspace: NovaWorkspaceBridge?
   private static var artifactHost: ArtifactWebHost?
   private static var ownerIsHeadless = false
-  /// The task whose notification was tapped last, until Dart takes it.
-  static var openedTask: String?
+  /// What the notification tapped last pointed at (`task`, `conversation`,
+  /// `message`), until Dart takes it.
+  static var opened: [String: String]?
   private static var ready = false
   private static var completion: ((Bool) -> Void)?
   private static var waitingOwner: (() -> Void)?
@@ -98,11 +99,13 @@ final class NovaScheduleBridge {
           center.removePendingNotificationRequests(withIdentifiers: ["nova.task.\(id)"])
           reply(nil)
         case "takeOpened":
-          reply(openedTask); openedTask = nil
+          reply(opened); opened = nil
         case "notify":
           // Task outcomes: one notification per task id, a newer one replaces it.
           guard let id = args["id"] as? String, !id.isEmpty, let title = args["title"] as? String, let body = args["body"] as? String else { throw Failure.invalid }
-          post("nova.task.\(id)", title: String(title.prefix(120)), body: String(body.prefix(240)), task: id)
+          // A result that names its chat message opens that message; any other notice opens its task.
+          let message = args["message"] as? String
+          post("nova.task.\(id)", title: String(title.prefix(120)), body: String(body.prefix(240)), task: message == nil ? id : nil, message: message)
           // The result stands in for the "time's up" reminder that fired for this run (15 §3.5).
           // A reminder for this run still pending (it fires late) is withdrawn too.
           if let remind = args["remind"] as? String, NovaReminders.valid(remind) {
@@ -119,11 +122,12 @@ final class NovaScheduleBridge {
       } catch { reply(FlutterError(code: "schedule_unavailable", message: "Schedule operation unavailable", details: nil)) }
     }
   }
-  private static func post(_ identifier: String, title: String, body: String, task: String? = nil) {
+  private static func post(_ identifier: String, title: String, body: String, task: String? = nil, message: String? = nil) {
     let content = UNMutableNotificationContent()
     content.title = title; content.body = body
     content.sound = .default
     if let task { content.userInfo = ["nova_task": task] }
+    if let message { content.userInfo = ["nova_message": message] }
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
   }
   private static func schedule() {

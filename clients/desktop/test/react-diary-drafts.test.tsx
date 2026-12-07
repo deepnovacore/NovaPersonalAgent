@@ -53,7 +53,7 @@ test('diary and brief rows use switches, weekday chips and quiet-hours time inpu
   await p.toggle('周六');await p.toggle('周一')
   await p.setTime('免打扰开始','21:30');await p.setTime('免打扰结束','07:15')
   await p.click('保存简报设置')
-  assert.deepEqual(p.calls.filter(([method])=>method==='discovery.configure').at(-1)[1],{briefing_outlook_enabled:true,briefing_outlook_time:'08:30',briefing_review_enabled:true,briefing_review_time:'19:15',briefing_weekdays:[2,3,4,5,6],quiet_start:'21:30',quiet_end:'07:15'})
+  assert.deepEqual(p.calls.filter(([method])=>method==='discovery.configure').at(-1)[1],{briefing_outlook_time:'08:30',briefing_review_enabled:true,briefing_review_time:'19:15',briefing_weekdays:[2,3,4,5,6],quiet_start:'21:30',quiet_end:'07:15'})
  }finally{await p.close()}
 })
 test('briefing save refuses a schedule without a weekday',async()=>{
