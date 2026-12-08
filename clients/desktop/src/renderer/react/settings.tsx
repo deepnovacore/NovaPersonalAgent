@@ -2,7 +2,7 @@ import {ExperienceSpacesPanel,useExperienceState} from './settings/experience-sp
 import {DevicesPanel} from './settings/devices';
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
-import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
+import { Settings, RefreshCw, Code2 } from 'lucide-react';
 import { t, currentLanguage, message, shown } from '../locale.mjs';
 import { createSettingsController, settingsButtonState } from '../settings-controller.mjs';
 import { useAssistantName } from './use-assistant-name';
@@ -48,6 +48,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     // Electron mirrors document.title onto the window. DesktopTheme writes the page's own title in an
     // effect that runs after this one (parents commit last), so the category title is set one task later.
     useEffect(() => { const timer = setTimeout(() => { document.title = categoryTitle(category); }); return () => clearTimeout(timer); }, [category, currentLanguage()]);
+    const endpointBase = useRef<Record<string, { field: string, value: any, origin: boolean }>>({});
     const mounted = useRef(true), secretInputs = useRef<Record<string, HTMLInputElement | null>>({}), secretRevisions = useRef<Record<string, number>>({}), secretWrites = useRef<any>(null), writeOutcome = useRef<any>(null), categoryButtons = useRef<Record<string, HTMLButtonElement | null>>({}), maintenanceLock = useRef(false), saveRoutes = useRef<any>(null), saveEverything = useRef<any>(null), currentView = useRef<any>({});
     currentView.current = snapshot.view;
     const controller = useMemo(() => createSettingsController({ api: { set: async (patch: any) => { const { capabilitiesDocument, capabilitiesBaseRevision, ...settingsPatch } = patch; if (secretWrites.current && Object.keys(secretWrites.current).length)
@@ -71,6 +72,30 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     const unsaved = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
     const unsavedNow = useRef(unsaved); unsavedNow.current = unsaved;
     useEffect(() => { api?.setDirty?.(unsaved); }, [api, unsaved]);
+    // Settings save themselves: a change is written as soon as the user is not in the middle of typing it (a focused
+    // text field waits for blur). It is keyed by what was edited, so a refused save is not sent again until the user
+    // changes something; a model the system picked for an unusable one waits for the user's own edit, as before.
+    // Briefing and news keep their own buttons.
+    const ownFields = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
+    // Fields and Space model routes save apart: one landing never re-sends the other. Each attempt reads the latest
+    // state, so a lane the system picked (reported a moment later) never writes by itself.
+    const fieldKey = JSON.stringify([snapshot.drafts, [...secretDirty].map(key => [key, secretRevisions.current[key]]), secretClears, idleText]);
+    const routeKey = routeDraft.hostDirty ? routeDraft.draftKey : '';
+    const latest = useRef({ ownFields, hostDirty: routeDraft.hostDirty }); latest.current = { ownFields, hostDirty: routeDraft.hostDirty };
+    const fieldTimer = useRef<any>(null), routeTimer = useRef<any>(null), waitingFor = useRef<Promise<any> | null>(null);
+    const typing = () => { const node = document.activeElement as HTMLElement | null; return Boolean(node?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea')); };
+    const schedule = (timer: React.MutableRefObject<any>, due: () => boolean, write: () => Promise<any>) => {
+        clearTimeout(timer.current);
+        const attempt = () => {
+            if (!due()) return;
+            if (typing() || controller.busy || secretWrites.current || maintenanceLock.current || waitingFor.current) { timer.current = setTimeout(attempt, 400); return; }
+            waitingFor.current = write().catch(() => undefined).finally(() => { waitingFor.current = null; });
+        };
+        timer.current = setTimeout(attempt, 400);
+        return () => clearTimeout(timer.current);
+    };
+    useEffect(() => schedule(fieldTimer, () => latest.current.ownFields, () => saveAll()), [fieldKey]);
+    useEffect(() => schedule(routeTimer, () => latest.current.hostDirty, async () => saveRoutes.current?.()), [routeKey]);
     // Main reports whether saved settings still wait for a backend restart; changes it applied live never ask for one.
     const restartPending = (view.settingsRestartPending === true || view.settingsApplyStatus === 'pending_restart') && !['saving', 'refreshing', 'restarting'].includes(view.settingsApplyStatus), restartBlocked = snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy;
     const buttons = settingsButtonState({ dirty: unsavedFields, controllerBusy: snapshot.busy, lifecycleBusy: view.managedWorkspaces?.lifecycleBusy === true, workspaceBusy: maintenance, managedHealth: view.managedWorkspaces?.health, managedRecoveryStatus: view.managedWorkspaces?.recoveryStatus, currentManagedAvailable: view.managedWorkspaces?.current?.available === true, allManagedAvailable: view.managedWorkspaces?.all?.available === true });
@@ -100,6 +125,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             if (!input.checkValidity()) { setStatus(input.validationMessage); setCategory('models'); setModelPane('routes'); input.reportValidity(); return { saved: false, status: 'invalid' }; }
         }
         const writes: any = {}, revisions: any = {}; for (const key of new Set([...secretDirty, ...Object.keys(secretClears)])) {
+        const base = endpointBase.current[key];
+        if (secretClears[key] === 'endpoint' && base && (base.origin ? endpointOrigin(view[base.field]) === endpointOrigin(base.value) : view[base.field] === base.value)) {
+            delete endpointBase.current[key]; setSecretClears(c => withoutKey(c, key)); if (!secretDirty.has(key)) continue;
+        }
         const value = secretInputs.current[key]?.value ?? '';
         if (!value.trim() && !secretClears[key]) continue;
         writes[key] = value.trim() ? value : '';
@@ -115,6 +144,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 setSecretDirty(s => without(s, key));
                 setSecretClears(c => withoutKey(c, key));
                 setSecretEditing(s => without(s, key));
+                delete endpointBase.current[key];
             }
         }
         if (writeOutcome.current?.rejected?.length)
@@ -150,10 +180,11 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (mounted.current)
             setMaintenance(false);
     } }
+    // The endpoint a key was cleared for is remembered, so changing it back before the save keeps the stored key.
     function endpointPatch(patch: any) { for (const { endpoint, secret } of COMPATIBLE_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) clearSecret(secret, 'endpoint');
+        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) { endpointBase.current[secret] ??= { field: endpoint, value: view[endpoint], origin: false }; clearSecret(secret, 'endpoint'); }
     } for (const { endpoint, secret } of SELF_HOSTED_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) clearSecret(secret, 'endpoint');
+        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) { endpointBase.current[secret] ??= { field: endpoint, value: view[endpoint], origin: true }; clearSecret(secret, 'endpoint'); }
     } stage(patch); }
     // 保存并关闭: every page's unsaved edits, stopping at the first that cannot be saved so the window stays on it.
     saveEverything.current = async () => {
@@ -177,6 +208,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     useEffect(() => api?.onSaveRequest?.((id: number) => { void (async () => {
         // What was just saved stops counting only once it has rendered.
         const settled = async () => { for (let i = 0; i < 20; i++) { await new Promise(done => setTimeout(done, i ? 25 : 0)); if (!unsavedNow.current) return; } };
+        // A save already on its way is waited for, not reported as a failure.
+        await waitingFor.current?.catch(() => undefined);
+        for (let i = 0; i < 200 && (controller.busy || secretWrites.current); i++) await new Promise(done => setTimeout(done, 25));
+        if (!unsavedNow.current) return true;
         const saved = await saveEverything.current() === true;
         if (!saved) return false;
         await settled();
@@ -487,5 +522,5 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         e.preventDefault();
         setCategory(next);
         categoryButtons.current[next]?.focus();
-    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</div>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'experience' || category === 'devices'}><div className="footer-copy">{restartPending && <p id="restart-pending" className="restart-pending" role="status"><span>{t('部分改动需重启后台后生效')}</span><button type="button" id="settings-restart-now" className="link-button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}>{t('立即重启')}</button></p>}{((notice && !(notice === 'complete' && restartPending)) || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
+    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</div>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'experience' || category === 'devices'}><div className="footer-copy">{restartPending && <p id="restart-pending" className="restart-pending" role="status"><span>{t((view.activeTasks ?? 0) > 0 ? '有 {0} 个任务在跑，跑完自动生效' : view.settingsAutoApply === 'tried' ? '还没生效' : '马上自动生效', view.activeTasks ?? 0)}</span><button type="button" id="settings-restart-now" className="link-button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}>{t('现在就换')}</button></p>}{((notice && !(notice === 'complete' && restartPending)) || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}</footer></>;
 }

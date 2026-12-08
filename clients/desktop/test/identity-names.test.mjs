@@ -13,6 +13,18 @@ test('runtime names replace the stored copy, and nothing crosses into an experie
  for(const early of [null,undefined,{defaultAvatar:'D'}])assert.equal(withRuntimeNames(early,controller('小星')),early,'a snapshot before the profile never builds half an identity')
 })
 
+test('the character picked on the first screen shows its portrait before the runtime has it; then the runtime decides',()=>{
+ const portraits={sprig:'sprig.webm',nova:'nova.webm'},picked=profile({avatar:undefined,preset:'sprig',assistantName:'Sprig'})
+ const early=withRuntimeNames(picked,controller('Nova',{snapshot:null}),portraits)
+ assert.equal(early.defaultLoop,'sprig.webm','no connection yet: the picked character, not Nova')
+ assert.equal(early.profile.assistantName,'Sprig')
+ assert.equal(withRuntimeNames(picked,controller('Sprig',{snapshot:{soul:{assistant_name:'Sprig'},settings:{}}}),portraits).defaultLoop,'sprig.webm','a runtime without a character yet keeps the pick')
+ assert.equal(withRuntimeNames(picked,controller('诺诺',{snapshot:{soul:{assistant_name:'诺诺',preset:'nova'},settings:{}}}),portraits).defaultLoop,undefined,'a character the runtime knows wins')
+ assert.equal(withRuntimeNames(profile({preset:'sprig'}),controller('Nova',{snapshot:null}),portraits).defaultLoop,undefined,'a portrait of the user own wins')
+ assert.equal(withRuntimeNames(picked,controller('Nova',{ordinarySpace:false,snapshot:null}),portraits),picked,'never inside an experience Space')
+ assert.equal(withRuntimeNames({...picked,profile:{...picked.profile,namesMigrated:true}},controller('自定义',{snapshot:{soul:{assistant_name:'自定义'},settings:{}}}),portraits).defaultLoop,undefined,'once handed over, a custom runtime persona does not bring the first pick back')
+})
+
 test('a desktop-only rename reaches a default runtime once; a runtime name always wins',async()=>{
  for(const [local,runtime,sent,kept] of [['小星','Nova',true,'小星'],['小星','小月',false,'小月'],['Nova','Nova',false,'Nova']]){
   const c=controller(runtime),saved=[],mirror=createNameMirror({controller:c,save:async value=>saved.push(value)})

@@ -58,10 +58,11 @@ export function wakeKeywordsFor(name) {
   const names = pair ?? [value]
   const lines = [], phrases = []
   for (const each of names) {
-    const zh = ZH[each] ?? pinyinTokens(each)
+    // Own entries only: a name like "constructor" must not find Object's prototype.
+    const zh = (Object.hasOwn(ZH, each) ? ZH[each] : null) ?? pinyinTokens(each)
     if (zh) { lines.push(line([...HELLO_ZH, ...zh], `你好${each}`)); phrases.push(`你好${each}`) }
     const upper = each.toUpperCase()
-    if (EN[upper]) { lines.push(line([...HELLO_EN, ...EN[upper]], `HI_${upper}`)); phrases.push(`Hi ${each}`) }
+    if (Object.hasOwn(EN, upper)) { lines.push(line([...HELLO_EN, ...EN[upper]], `HI_${upper}`)); phrases.push(`Hi ${each}`) }
   }
   if (!lines.length) return {...wakeKeywordsFor(DEFAULT_WAKE_NAME), name: value, fallback: value !== ''}
   return {keywords: lines.join('\n') + '\n', phrases, name: value, fallback: false}

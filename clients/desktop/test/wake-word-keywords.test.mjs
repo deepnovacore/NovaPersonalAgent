@@ -48,3 +48,22 @@ test('renaming rebuilds a running detector with the new phrases and no app resta
   runtime.setName('Mallow')
   assert.equal(workers.length, 2, 'the same character under its other name keeps the detector')
 })
+
+test('names that are also object properties are just names', () => {
+  for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const value = wakeKeywordsFor(name)
+    assert.equal(value.fallback, true)
+    assert.deepEqual(value.phrases, ['你好诺诺', 'Hi Nova'])
+  }
+})
+
+test('a new unsupported name shows without rebuilding the detector', () => {
+  const workers = []
+  class FakeWorker { constructor(url, options) { this.options = options; workers.push(this) } on() {} postMessage() {} terminate() {} }
+  const runtime = new WakeWordRuntime({modelRoot: '/tmp/none', WorkerClass: FakeWorker})
+  runtime.configure({wakeWordEnabled: true, autoHideSeconds: 60})
+  runtime.setName('Alex')
+  runtime.setName('Robin')
+  assert.equal(runtime.snapshot().name, 'Robin')
+  assert.equal(workers.length, 1)
+})

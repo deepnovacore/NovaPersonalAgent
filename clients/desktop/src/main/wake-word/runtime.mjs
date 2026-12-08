@@ -24,9 +24,11 @@ export class WakeWordRuntime {
   snapshot() { return {state: this.state, status: this.status, epoch: this.epoch, phrases: this.wakeWords.phrases, fallback: this.wakeWords.fallback, name: this.wakeWords.name} }
   /** The phrases follow the assistant's name; a running detector is rebuilt in place (no download, no app restart). */
   setName(name) {
-    const next = wakeKeywordsFor(name)
-    if (next.keywords === this.wakeWords.keywords && next.fallback === this.wakeWords.fallback) return
+    const next = wakeKeywordsFor(name), same = next.keywords === this.wakeWords.keywords
+    if (same && next.fallback === this.wakeWords.fallback && next.name === this.wakeWords.name) return
     this.wakeWords = next
+    // Only new phrases need a new detector; a new name alone just shows.
+    if (same) { this.publish(); return }
     if (this.worker) {
       this.stop()
       this.start()

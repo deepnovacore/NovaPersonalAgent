@@ -16,6 +16,8 @@ assert.ok(values['model-root'] && values.pcm && values['expect-hits'],
   '--model-root DIR --pcm FILE --expect-hits N [--app-root unpacked-app-or-app.asar]')
 const appRoot = values['app-root'] ?? resolve(import.meta.dirname, '..')
 const pcm = Buffer.concat([await readFile(values.pcm), Buffer.alloc(32000)])
+// The phrases the app wakes to by default; they follow the assistant name in the app itself.
+const {DEFAULT_WAKE_NAME, wakeKeywordsFor} = await import(pathToFileURL(resolve(appRoot, 'src/main/wake-word/keywords.mjs')))
 if (values.realtime) {
   const {WakeWordRuntime} = await import(pathToFileURL(resolve(appRoot, 'src/main/wake-word/runtime.mjs')))
   let hits = 0, offered = 0, accepted = 0
@@ -37,7 +39,7 @@ if (values.realtime) {
     await delay(150)
     assert.equal(runtime.status, 'ready', 'detector must remain healthy')
     assert.equal(hits, Number(values['expect-hits']))
-    console.log(JSON.stringify({engine: 'sherpa-onnx', keywords: ['你好星核', 'Hi Nova'], realtime: true,
+    console.log(JSON.stringify({engine: 'sherpa-onnx', keywords: wakeKeywordsFor(DEFAULT_WAKE_NAME).phrases, realtime: true,
       hits, offered, accepted, droppedFrames: runtime.droppedFrames, pcm: values.pcm, appRoot}))
   } finally { runtime.stop() }
   return
@@ -65,7 +67,7 @@ try {
     await consumed
   }
   assert.equal(hits, Number(values['expect-hits']))
-  console.log(JSON.stringify({engine: 'sherpa-onnx', keywords: ['你好星核', 'Hi Nova'], hits, pcm: values.pcm, appRoot}))
+  console.log(JSON.stringify({engine: 'sherpa-onnx', keywords: wakeKeywordsFor(DEFAULT_WAKE_NAME).phrases, hits, pcm: values.pcm, appRoot}))
 } finally {
   clearTimeout(timeout)
   await worker.terminate()

@@ -256,3 +256,14 @@ test('a task error already on the orb card switches language with the interface'
   assert.equal(error(),'The action timed out. Check the task status and try again.')
  }finally{setLanguage('zh-CN');v.unmount()}
 })
+
+test('a computer with nothing to grant skips the permissions step',async()=>{
+ const view:any={profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true,namesMigrated:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'granted',screen:'not_required',accessibility:'not_required'}},apiHost=hostApi(view)
+ const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}}
+ const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.equal(v.container.querySelector('#welcome-screen')?.hasAttribute('hidden'),true))
+ v.unmount()
+ const asks=render(<WelcomeScreen api={{...api,welcome:{...api.welcome,get:async()=>({...view,permissions:{...view.permissions,screen:'denied'}})}}} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.equal(asks.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false))
+ asks.unmount()
+})

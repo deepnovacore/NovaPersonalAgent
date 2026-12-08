@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
     chooseWorkspaceDirectory: () => ipcRenderer.invoke('nova:orch:workspace-directory'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
+    setActiveTasks: value => ipcRenderer.invoke('nova:personal:active-tasks', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
     remind: payload => ipcRenderer.invoke('nova:personal:remind', payload),
     onReminderAction: callback => {
