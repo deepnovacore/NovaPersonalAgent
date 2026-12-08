@@ -121,12 +121,13 @@ const sameEnv = (a, b) => {
  * from what parseEnv reads, without comments; a value that cannot be written that way stops the edit.
  */
 export function updateEnvText(text, changes) {
-  const expected = {...parseEnv(text)}
+  const expected = Object.assign(Object.create(null), parseEnv(text))
   for (const [key, value] of Object.entries(changes)) { if (value === undefined) delete expected[key]; else expected[key] = value }
   const pending = new Map(Object.entries(changes))
   const out = []
   for (const {key, lines} of entries(text)) {
-    if (key === undefined || !Object.hasOwn(changes, key)) { out.push(...lines); continue }
+    // A loop, not push(...lines): one huge multi-line value would overflow the argument list.
+    if (key === undefined || !Object.hasOwn(changes, key)) { for (const line of lines) out.push(line); continue }
     if (!pending.has(key)) continue
     const value = pending.get(key)
     pending.delete(key)
