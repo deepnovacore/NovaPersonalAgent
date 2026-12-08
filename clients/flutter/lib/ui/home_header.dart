@@ -244,6 +244,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                                     calling: calling,
                                     language: language,
                                     onDevice: onDevice?.value == true,
+                                    // Two keys on the right: the pill stays
+                                    // clear of both on a narrow phone.
+                                    side: speaker == null ? 44 : 92,
                                   )
                                 : _Presence(
                                     avatar: avatar,
@@ -562,6 +565,7 @@ class _Pill extends StatelessWidget {
     required this.language,
     this.onTap,
     this.onDevice = false,
+    this.side = 44,
   });
   final PetAvatarStore avatar;
   final String name;
@@ -570,13 +574,16 @@ class _Pill extends StatelessWidget {
   final String language;
   final bool onDevice;
 
+  /// Width of the keys on the wider side of the header.
+  final double side;
+
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: _presenceLabel(name, language, onDevice),
     child: ConstrainedBox(
       constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
+        maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + side + 10),
       ),
       child: _material(
         InkWell(

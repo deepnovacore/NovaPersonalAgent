@@ -1040,7 +1040,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
     );
     _credentialChanges = ProviderCredentials.changes.listen(
-      (_) => unawaited(_mcpKeyChanged().catchError((Object _) {})),
+      (_) {
+        unawaited(_mcpKeyChanged().catchError((Object _) {}));
+        // A removed key can take the read-aloud voice with it.
+        _readSpeechUsable();
+      },
     );
     _permissions.addListener(_onPermissionsChanged);
     unawaited(_permissions.refresh());

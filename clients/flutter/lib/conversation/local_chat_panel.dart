@@ -1103,7 +1103,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       oldWidget.host.store.removeListener(_changed);
       oldWidget.host.removeListener(_autoRead);
       widget.host.addListener(_autoRead);
-      _stopAutoRead();
+      // Opening a delegated task swaps the host; a reply being read aloud
+      // keeps going, as it does across conversations.
       _syncRunning();
       widget.host.addListener(_changed);
       widget.host.store.addListener(_changed);
