@@ -17,20 +17,21 @@ export function createProactiveNotifyDetector({now=Date.now}={}){
  const reset=()=>{seededAt=null;seen.clear();groups.clear()}
  function observe(snapshot,{connected}){
   if(!connected||!snapshot){reset();return null}
-  const unread=homeTranscript(snapshot.conversations).filter(message=>message.role==='assistant'&&message.origin==='proactive'&&message.read!==true)
-  const fresh=unread.filter(message=>!seen.has(message.id))
+  // Read messages still claim their digest group, as in the runtime: a group whose first message was read elsewhere stays quiet.
+  const proactive=homeTranscript(snapshot.conversations).filter(message=>message.role==='assistant'&&message.origin==='proactive')
   const seeding=seededAt===null,arrivals=[]
-  for(const message of fresh){
+  for(const message of proactive){
+   if(seen.has(message.id))continue
    seen.add(message.id)
-   const group=typeof message.proactive?.group==='string'?message.proactive.group:null,groupSeen=group!==null&&groups.has(group)
+   const raw=message.proactive?.group,group=typeof raw==='string'&&raw!==''?raw:null,groupSeen=group!==null&&groups.has(group)
    if(group!==null)groups.add(group)
-   if(!seeding&&!groupSeen&&message.proactive?.urgency!=='low'&&Date.parse(message.created_at)>=seededAt)arrivals.push(message)
+   if(!seeding&&!groupSeen&&message.read!==true&&message.proactive?.urgency!=='low'&&Date.parse(message.created_at)>=seededAt)arrivals.push(message)
   }
   if(seeding){seededAt=now();return null}
   if(!arrivals.length)return null
   return {items:arrivals.map(message=>{
    const text=String(message.text??''),source=typeof message.proactive?.source?.title==='string'?message.proactive.source.title.trim():''
-   if(source)return {id:message.id,title:source,body:(text.startsWith(source+'\n')?text.slice(source.length+1):text).replace(/\n/g,' ').trim()}
+   if(source)return {id:message.id,title:source,body:(text.trim()===source?'':text.startsWith(source+'\n')?text.slice(source.length+1):text).replace(/\n/g,' ').trim()}
    const [title='',...rest]=text.split('\n')
    return {id:message.id,title:title.trim()||'Nova',body:rest.join(' ').trim()}
   })}

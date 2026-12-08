@@ -78,3 +78,20 @@ test('the envelope source title names the banner and is not repeated in the body
  assert.deepEqual(d.observe(snapshot(message('2','每日新闻\n第一条\n第二条',{proactive:{urgency:'normal',source}}),message('3','没有标题行',{proactive:{urgency:'normal',source}})),connected).items,
   [{id:'2',title:'每日新闻',body:'第一条 第二条'},{id:'3',title:'每日新闻',body:'没有标题行'}])
 })
+test('a group whose first message was already read stays quiet for its later members, like the runtime',()=>{
+ const d=create(),p={urgency:'normal',group:'digest:2026-10-31:morning'}
+ d.observe(snapshot(),connected)
+ assert.equal(d.observe(snapshot(message('2','甲',{proactive:p,read:true})),connected),null)
+ assert.equal(d.observe(snapshot(message('2','甲',{proactive:p,read:true}),message('3','乙',{proactive:p})),connected),null)
+ const e=create();e.observe(snapshot(),connected)
+ assert.equal(e.observe(snapshot(message('2','甲',{proactive:p,read:true}),message('3','乙',{proactive:p})),connected),null,'same snapshot')
+})
+test('an empty group is no group: each such message announces on its own',()=>{
+ const d=create(),p={urgency:'normal',group:''};d.observe(snapshot(),connected)
+ assert.deepEqual(d.observe(snapshot(message('2','甲',{proactive:p}),message('3','乙',{proactive:p})),connected).items.map(item=>item.id),['2','3'])
+})
+test('a message that is only its source title does not repeat it in the body',()=>{
+ const d=create();d.observe(snapshot(),connected)
+ const source={type:'schedule',id:'s1',title:'每日新闻'}
+ assert.deepEqual(d.observe(snapshot(message('2',' 每日新闻 \n',{proactive:{urgency:'normal',source}})),connected).items,[{id:'2',title:'每日新闻',body:''}])
+})
