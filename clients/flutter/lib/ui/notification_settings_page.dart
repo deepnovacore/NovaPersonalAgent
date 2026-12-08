@@ -5,7 +5,7 @@ import 'components.dart';
 import 'theme.dart';
 import 'motion.dart';
 
-// 设置 › 通知 (board B ⑤, docs/design/unified-space-p3-board-b.svg): whether a
+// 设置 › 通知 (board B ⑤): whether a
 // notice shows its content (T3), and quiet hours. Notices are decrypted on
 // this phone (12-hub-spec §2.7.1).
 

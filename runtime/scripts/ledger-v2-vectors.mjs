@@ -1,5 +1,5 @@
-// Writes the ledger v1 vectors in tests/fixtures/personal-agent/v1/contract/ledger/
-// (docs/design/unified-space/09-ledger-spec.md §9). Reads a compiled build so it
+// Writes the ledger v1 vectors in tests/fixtures/personal-agent/v1/contract/ledger/.
+// Reads a compiled build so it
 // never touches a shared runtime/dist:
 //   node runtime/scripts/ledger-v2-vectors.mjs --dist <isolated-root>/runtime/dist
 // primitives.json is written from hand-derived expectations: only node:crypto's

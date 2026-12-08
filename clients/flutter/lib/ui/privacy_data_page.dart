@@ -11,8 +11,7 @@ import 'components.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-// 设置 › 隐私与数据, what it sends, and the one-time question
-// (docs/design/telemetry-1207-board).
+// 设置 › 隐私与数据, what it sends, and the one-time question.
 
 const telemetryDocsUrl =
     'https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/telemetry.md';

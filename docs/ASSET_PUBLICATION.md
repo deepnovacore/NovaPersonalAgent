@@ -489,7 +489,7 @@ Official sites were tried first, but most only serve small favicons, full-bleed 
 
 ## PENDING OWNER PUBLICATION REVIEW: Apple-owned artwork, NOT approved (2026-12-02)
 
-The Connectors page shows Apple's own app icons for the Maps, Calendar and Photos rows. These are Apple's artwork, not Nova's, and they have **not** been approved for public source, packages, screenshots or documentation. Review them (including Apple's icon and trademark terms) before any push or release that includes them; the release checklist must stop on these files until a recorded decision exists. The same icons are embedded in `docs/design/ios-apple-connectors-1202-board.svg` and `.png`.
+The Connectors page shows Apple's own app icons for the Maps, Calendar and Photos rows. These are Apple's artwork, not Nova's, and they have **not** been approved for public source, packages, screenshots or documentation. Review them (including Apple's icon and trademark terms) before any push or release that includes them; the release checklist must stop on these files until a recorded decision exists.
 
 Source: the `AppIcon` 1024x1024 `UIAppearanceAny` rendition in `Assets.car` of `Maps.app`, `MobileCal.app` and `Photos.app` in the local iOS 27.2 Simulator runtime, extracted unmodified and scaled down to 256x256. No other edit.
 
