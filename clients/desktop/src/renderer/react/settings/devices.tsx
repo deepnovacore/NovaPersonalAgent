@@ -182,10 +182,11 @@ export function ServerPage({space,onBack}:{space:Space,onBack:()=>void}){
   if(ok)pick(value)
   if(alive.current)setCheck(ok?'ok':'failed')
  }
- // Going back with the field still focused: the typed address is checked and kept all the same.
- const back=()=>{if(own)void save();onBack()}
+ // Going back with the field still focused: the typed address is checked and kept before the list reads it, so
+ // "Add device" right after uses it.
+ const back=async()=>{if(own)await save();onBack()}
  return <section className="setting-section devices-section" id="devices-section">
-  <button type="button" className="devices-back" onClick={back}><ChevronLeft size={16} aria-hidden="true"/>{t('设备')}</button>
+  <button type="button" className="devices-back" onClick={()=>void back()}><ChevronLeft size={16} aria-hidden="true"/>{t('设备')}</button>
   <h2>{t('同步服务器')}</h2>
   <div className="devices-card devices-rows">
    <label className="devices-row"><input type="radio" id="devices-server-default" name="devices-server" checked={!own} disabled={!DEVICE_HUB.configured} onChange={()=>{ticket.current++;setOwn(false);setCheck('idle');pick(null)}}/><span className="device-copy"><span>{t('加密服务器')}</span><small>{DEVICE_HUB.configured?t('默认 · 支持后台同步和通知'):t('这个版本没有内置')}</small></span></label>

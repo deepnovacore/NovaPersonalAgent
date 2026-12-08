@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {initializeMemory,memoryOperation} from '../src/memory-substrate/store.js'
-import {windowMessage,type DigestValue,type MessageWindowPage,type WindowMessage} from '../src/memory-substrate/message-window.js'
+import {MAX_DIGEST_REFS,windowMessage,type DigestValue,type MessageWindowPage,type WindowMessage} from '../src/memory-substrate/message-window.js'
 import {EvidenceRecordSchema} from '../src/memory-substrate/store.js'
 import {batchMessages,conversationLabel,digestBatch,digestWindow,foldMessages,type DigestSource,type MessageDigester} from '../src/personal-agent/message-digest.js'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
@@ -212,6 +212,19 @@ test('mail is read in full, batches are capped by message count, and a mixed bat
  const {source}=fakeSource([message('x1','late',"hi",50),message('y1','early','yo',1)],10)
  const result=await digestWindow({source,digester:fakeDigester().digester,recipients:['run'],since:iso(0),before:iso(60),budget:{used:0,limit:5}})
  assert.equal(result.items[0]!.from,iso(1));assert.equal(result.items[0]!.to,iso(50))
+})
+
+test('mail never folds and ranks with people; a folded alert stands for at most MAX_DIGEST_REFS copies',()=>{
+ const mail=(id:string,at:number):WindowMessage=>({evidence_id:id,kind:'mail',observed_at:iso(at),text:'Your bill for 12 is ready',group:'mail',sender:'unknown',sender_kind:'unknown',self:false})
+ const folded=foldMessages([mail('m1',0),mail('m2',1),message('a1','ops','Job 1 done',2,'system'),message('a2','ops','Job 2 done',3,'system')])
+ assert.deepEqual(folded.messages.map(m=>m.evidence_id),['m1','m2','a2'],'same-template mail keeps every copy')
+ const big=Array.from({length:20},(_,i)=>message('s'+i,'loud',String.fromCharCode(97+i).repeat(2000),i,'system'))
+ const order=batchMessages(foldMessages([...big,mail('m9',50)]).messages,'c',12000)
+ assert.equal(order[0]!.kind,'mail','mail goes before a busier app-only conversation');assert.ok(order[0]!.people)
+ const noisy=Array.from({length:MAX_DIGEST_REFS*2+1},(_,i)=>message('n'+i,'ops','Job '+i+' done',i,'system'))
+ const copies=foldMessages(noisy).messages
+ assert.deepEqual(copies.map(m=>m.folded_ids.length),[MAX_DIGEST_REFS,MAX_DIGEST_REFS,1])
+ assert.ok(batchMessages(copies,'c').every(b=>b.messages.reduce((n,m)=>n+m.folded_ids.length,0)<=MAX_DIGEST_REFS),'every batch can be cached')
 })
 
 test('window bounds compare as instants, whatever offset or precision a connector wrote',()=>{

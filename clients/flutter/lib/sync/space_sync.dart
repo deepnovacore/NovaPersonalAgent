@@ -476,6 +476,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// otherwise this fails with `not_sole`. The member chain stays: it holds
   /// public keys and wrapped keys, no content.
   Future<void> eraseHub() async {
+    // A device admitted elsewhere since the last round counts here too.
+    await refreshChain();
     if (chain.members.length != 1) throw const HubFailure('not_sole', 409);
     for (final name in hubLogs) {
       final log = session.log(name);
@@ -1003,6 +1005,15 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   // ---- rounds ----
 
   Future<void>? _round;
+
+  /// Waits until no round is in flight; once [detach]ed, none starts on its
+  /// own after. The `conversations`, `settings` and other logs sync inside
+  /// the same round.
+  Future<void> settle() async {
+    while (_round != null) {
+      await _round;
+    }
+  }
 
   /// One sync round of the ledger log (11 §4); concurrent calls share it.
   Future<void> syncLedger(Ledger ledger) =>

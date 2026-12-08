@@ -241,6 +241,82 @@ void main() {
     skip: configuredHub.isEmpty,
   );
 
+  testWidgets('going back with the field focused keeps the address once it '
+      'answers', (tester) async {
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: MemoryBindingStore(),
+    );
+    addTearDown(host.dispose);
+    final answer = Completer<bool>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    SyncServerPage(host: host, probe: (_) => answer.future),
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('server.own')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('server.url')),
+      'https://sync.example.org/',
+    );
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    var saved = false;
+    unawaited(host.hubSaving.then((_) => saved = true));
+    await tester.pump();
+    expect(saved, isFalse, reason: 'the opener waits for the check');
+    answer.complete(true);
+    await tester.pump();
+    expect(saved, isTrue);
+    expect(host.hubChoice, 'https://sync.example.org');
+  });
+
+  testWidgets(
+    'switching to the default while typing keeps the default',
+    (tester) async {
+      final host = LifeHost(
+        repository: LocalLife(MemoryLifePersistence()),
+        syncPrefs: MemoryBindingStore(),
+      );
+      addTearDown(host.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: SyncServerPage(host: host, probe: (_) async => true),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('server.own')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('server.url')),
+        'https://sync.example.org',
+      );
+      await tester.tap(find.byKey(const ValueKey('server.default')));
+      await tester.pumpAndSettle();
+      expect(host.hubChoice, isNull);
+    },
+    skip: configuredHub.isEmpty,
+  );
+
+  test('a source build with no server names none', () {
+    expect(hubName('', 'zh'), '');
+  });
+
   testWidgets('emptying the address forgets the one kept before', (
     tester,
   ) async {

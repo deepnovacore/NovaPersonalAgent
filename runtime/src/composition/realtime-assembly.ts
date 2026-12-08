@@ -592,7 +592,21 @@ export class RealtimeAssembly {
     } else if (input.action === 'join_cancel') {
       this.#spaceLogs?.keepThisDeviceSettings([])
     }
-    let result = await memory.space(input)
+    // Deleting the server's copy: the logs this thread syncs stop first, and a round in flight ends, so none of them
+    // uploads again after the worker's last erase. Restarted after, they find no binding and close.
+    const logs = input.action === 'erase' && this.#spaceLogs?.running === true ? this.#spaceLogs : undefined
+    let result: Record<string, unknown>
+    if (logs !== undefined) {
+      logs.stop()
+      try {
+        await logs.settle()
+        result = await memory.space(input)
+      } finally {
+        if (this.#spaceLogs === logs && this.#state === 'started') logs.start()
+      }
+    } else {
+      result = await memory.space(input)
+    }
     if ((input.action === 'join_peek' || input.action === 'join_resolve') && result.admitted === true && Array.isArray(result.conflicts)) {
       // Read once per join: a resolve that found the ledger changed asks again with the same settings rows.
       let settings: {key: string, space: unknown, mine: unknown}[] = []

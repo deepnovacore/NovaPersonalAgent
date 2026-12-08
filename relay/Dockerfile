@@ -13,9 +13,11 @@ RUN --mount=type=secret,id=relay_build_ca \
 COPY relay/tsconfig.json relay/tsconfig.json
 COPY relay/src relay/src
 RUN mkdir -p /build/relay && npx tsc -p relay/tsconfig.json --noEmit false --outDir /build/relay
+# relay/node_modules is empty once every relay dependency hoists; the COPY below still needs it.
 RUN --mount=type=secret,id=relay_build_ca \
     if [ -f /run/secrets/relay_build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/relay_build_ca; fi; \
-    npm prune --omit=dev --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=30000 --workspace @nova-personal-agent/relay --include-workspace-root
+    npm prune --omit=dev --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=30000 --workspace @nova-personal-agent/relay --include-workspace-root \
+    && mkdir -p relay/node_modules
 
 FROM node:24-alpine
 ENV NODE_ENV=production
