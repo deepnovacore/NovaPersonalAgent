@@ -644,6 +644,7 @@ class VoiceSettings {
     this.storage = const FlutterSecureStorage(),
     Future<bool> Function(String id)? localInstalled,
     this.experience,
+    this.experienceHeld,
   }) : modelSettings = ModelSettings(storage: storage),
        _localInstalled =
            localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
@@ -652,6 +653,10 @@ class VoiceSettings {
   /// Consulted when nothing the user set up (or, for dictation and speech,
   /// installed) can serve.
   final ExperienceVoice? experience;
+
+  /// Whether a trial code is held on this phone, read locally: lets
+  /// [dictationReady] answer without asking the gateway for a token.
+  final Future<bool> Function()? experienceHeld;
   final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
@@ -754,8 +759,23 @@ class VoiceSettings {
   Future<bool> deletingEndsLocalCalls(Set<String> ids) async =>
       ids.any(iosLocalLlmIds.contains) && await callLlm(without: ids) == null;
 
+  /// Whether dictation could start, from what is on the phone alone: no
+  /// trial token is asked for, so it is cheap to check on every resume.
+  Future<bool> dictationReady() async {
+    try {
+      return await _readForDictation(borrow: false) != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
-  Future<VoiceConfiguration?> readForDictation() async {
+  Future<VoiceConfiguration?> readForDictation() =>
+      _readForDictation(borrow: true);
+
+  /// Without [borrow], a held trial code answers with a placeholder (only
+  /// its presence counts) instead of leasing the gateway's recognizer.
+  Future<VoiceConfiguration?> _readForDictation({required bool borrow}) async {
     final VoiceConfiguration? draft;
     try {
       draft = await readDraft();
@@ -791,7 +811,11 @@ class VoiceSettings {
     // instead, even while the pack is missing.
     final borrowed = draft?.asrProvider == SpeechProvider.local
         ? null
-        : await experience?.call(VoiceSlot.dictation);
+        : borrow
+        ? await experience?.call(VoiceSlot.dictation)
+        : experience != null && await (experienceHeld?.call() ?? false)
+        ? const VoiceConfiguration()
+        : null;
     if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('dictation_settings_required');
