@@ -49,7 +49,7 @@ function stubHub(t: TestContext) {
     globalThis.fetch = original
   })
   return {
-    space: chain.space, code, joins,
+    space: chain.space, code, joins, records,
     hold: () => {
       gate = new Promise(done => open = done)
     },
@@ -88,6 +88,8 @@ test('a recovery cancelled while it runs writes no binding, and nothing else cla
   hub.release()
   assert.deepEqual(await recovering, {error: 'not_joining'})
   assert.equal(binding(), null)
+  // Nor was the hub's chain written: no member added, no key rotated for a device that is gone.
+  assert.equal(hub.records.length, 1)
   // Then a Space of its own is made, and its binding is the one kept.
   const created = await space.action({action: 'create', hubUrl: 'http://hub.invalid'})
   assert.equal(created.mode, 'synced', JSON.stringify(created))
@@ -129,6 +131,22 @@ test('an admission that arrives after a cancel writes no binding', async t => {
   hub.hold()
   const poll = space.action({action: 'join_poll'})
   await space.action({action: 'join_cancel'})
+  hub.release()
+  assert.deepEqual(await poll, {error: 'not_joining'})
+  assert.equal(binding(), null)
+})
+
+test('a second invitation replaces a join still waiting; the first admission binds nothing', async t => {
+  const hub = stubHub(t)
+  const {space, binding} = desktop(t)
+  const first = encodeInvitation({hub: 'http://hub.invalid', space: hub.space, id: 'inv-1', secret: 'secret-1'})
+  await space.action({action: 'join', invitation: first})
+  hub.admit()
+  hub.hold()
+  const poll = space.action({action: 'join_poll'})
+  const second = encodeInvitation({hub: 'http://hub.invalid', space: hub.space, id: 'inv-2', secret: 'secret-2'})
+  const asked = await space.action({action: 'join', invitation: second})
+  assert.equal(typeof asked.code, 'string', JSON.stringify(asked))
   hub.release()
   assert.deepEqual(await poll, {error: 'not_joining'})
   assert.equal(binding(), null)

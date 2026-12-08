@@ -224,6 +224,27 @@ void main() {
     ]);
   });
 
+  test('a pending day holds no more events than counting allows', () async {
+    File('${dir.path}/telemetry/pending.json')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'days': {
+            '2026-12-06': {
+              for (var i = 0; i < telemetryMaxEvents + 5; i++)
+                'usage|{"group":"tab","key":"k$i"}': 1,
+            },
+          },
+        }),
+      );
+    final t = await open(
+      prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
+    );
+    await t.foreground();
+    final (_, body) = posts.single;
+    expect(body['events'], hasLength(telemetryMaxEvents));
+  });
+
   test('a day after today (the clock moved back) waits', () async {
     final t = await open(
       prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},

@@ -352,6 +352,8 @@ export class RealtimeAssembly {
   #spaceLogs: SpaceLogs | undefined
   /** 11 §10.1: the settings rows of the join being decided, read once. */
   #joinSettings: {key: string, space: unknown, mine: unknown}[] | undefined
+  /** Bumped whenever the cached rows are dropped: a read begun for an earlier join is not kept for a later one. */
+  #joinSettingsEpoch = 0
   #spaceApprovals: SpaceApprovals | undefined
   #spaceTasks: SpaceTasks | undefined
   #spaceTasksHostOff: (() => void) | undefined
@@ -591,7 +593,14 @@ export class RealtimeAssembly {
       // Read once per join: a resolve that found the ledger changed asks again with the same settings rows.
       let settings: {key: string, space: unknown, mine: unknown}[] = []
       try {
-        settings = this.#joinSettings ??= this.#spaceLogs ? await this.#spaceLogs.joinSettings() : []
+        if (this.#joinSettings === undefined) {
+          const epoch = this.#joinSettingsEpoch
+          const read = this.#spaceLogs ? await this.#spaceLogs.joinSettings() : []
+          // Cancelled (or another join begun) while it was read: this join's rows are not those.
+          if (epoch !== this.#joinSettingsEpoch) return {error: 'not_joining'}
+          this.#joinSettings = read
+        }
+        settings = this.#joinSettings
       } catch {
         // A resolve the ledger asks again for cannot be shown without the settings rows: say so instead of a join.
         return input.action === 'join_resolve' ? {error: 'unreachable'} : {admitted: true, unread: true}
@@ -603,7 +612,10 @@ export class RealtimeAssembly {
       result = await memory.space({action: 'join_resolve', choices: {}})
       if (Array.isArray(result.conflicts)) return result
     }
-    if (['join', 'join_cancel', 'recover', 'join_resolve'].includes(String(input.action)) && result.conflicts === undefined && result.error === undefined) this.#joinSettings = undefined
+    if (['join', 'join_cancel', 'recover', 'join_resolve'].includes(String(input.action)) && result.conflicts === undefined && result.error === undefined) {
+      this.#joinSettings = undefined
+      this.#joinSettingsEpoch++
+    }
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner', 'join_resolve'].includes(String(input.action)) || (result.admitted === true && result.conflicts === undefined && result.unread === undefined && result.reading === undefined)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.

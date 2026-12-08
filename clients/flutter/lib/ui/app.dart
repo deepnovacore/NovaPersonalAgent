@@ -2602,13 +2602,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // Detached first, so its end is not taken for the call ending; the
       // room and the audio are let go only once it has really left (the
       // TRTC SDK holds one room at a time).
-      setState(() => _rtcCall = null);
-      await rtc.hangUp().catchError((Object _) {});
-      rtc.dispose();
-      await audioOwner.release(rtc, () async {});
-      // Hung up or closed while it left: nothing to dial again.
-      if (!mounted || !_phoneVoiceShown) return;
-      await _startPhoneVoice();
+      setState(() {
+        _rtcCall = null;
+        _swappingRtcLook = true;
+      });
+      try {
+        await rtc.hangUp().catchError((Object _) {});
+        rtc.dispose();
+        await audioOwner.release(rtc, () async {});
+        // Hung up or closed while it left: nothing to dial again.
+        if (!mounted || !_phoneVoiceShown) return;
+        await _startPhoneVoice();
+      } finally {
+        _swappingRtcLook = false;
+      }
       if (!muted || !mounted) return;
       if (_rtcCall case final next?) {
         next.setMicMuted(true);
@@ -3415,9 +3422,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// A TRTC call is being swapped for one with another look.
+  bool _swappingRtcLook = false;
+
   void _minimizePhoneVoice() {
-    // A TRTC call has no compact bar: it stays on screen until hung up.
-    if (_rtcCall != null) return;
+    // A TRTC call has no compact bar: it stays on screen until hung up,
+    // the gap while its look is swapped included.
+    if (_rtcCall != null || _swappingRtcLook) return;
     if (mounted) setState(() => _phoneVoiceExpanded = false);
   }
 

@@ -306,7 +306,8 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** 12 §1.1 `recover`: the recovery code admits this device and rekeys. */
-  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string, save?: boolean} & SpaceSyncContext): Promise<SpaceSync> {
+  /** `cancelled`, asked right before the chain is written: true throws `not_joining` and the hub is left as it was. */
+  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string, save?: boolean, cancelled?: () => boolean} & SpaceSyncContext): Promise<SpaceSync> {
     // As typed: case, spaces and dashes do not matter.
     const code = parseRecoveryCode(input.code)
     if (code === null) throw new ChainFailure('wrong_recovery_code')
@@ -322,6 +323,7 @@ export class SpaceSync implements LedgerSyncSetup {
       if (chain.space !== input.hubSpace) throw new ChainFailure('chain_forked')
       if (chain.recoverySigning.x !== recovery.signingPublic.x) throw new ChainFailure('wrong_recovery_code')
       const record = chain.recover({recovery, device: new ChainMember(device, keys.signingPublic, keys.encryptionPublic), newKey: randomKey()})
+      if (input.cancelled?.() === true) throw new Error('not_joining')
       try {
         await client.appendChain(record)
       } catch (error) {

@@ -81,14 +81,17 @@ class Telemetry extends ChangeNotifier {
       if (raw is Map && raw['days'] is Map) {
         for (final MapEntry(:key, :value) in (raw['days'] as Map).entries) {
           if (key is String && _dayPattern.hasMatch(key) && value is Map) {
-            _days[key] = {
-              for (final e in value.entries)
-                if (e.key is String &&
-                    e.value is int &&
-                    (e.value as int) >= 1 &&
-                    _validKey(e.key as String))
-                  e.key as String: min(telemetryCountMax, e.value as int),
-            };
+            final day = _days[key] = <String, int>{};
+            for (final e in value.entries) {
+              // No more per day than counting could have made.
+              if (day.length >= telemetryMaxEvents) break;
+              if (e.key is String &&
+                  e.value is int &&
+                  (e.value as int) >= 1 &&
+                  _validKey(e.key as String)) {
+                day[e.key as String] = min(telemetryCountMax, e.value as int);
+              }
+            }
           }
         }
       }
@@ -305,29 +308,23 @@ class Telemetry extends ChangeNotifier {
     }
   }
 
+  /// Written synchronously, every time: the file is small, and an async
+  /// write still in flight could land after (and undo) a crash written now.
   void _saveNow() {
     _saveTimer?.cancel();
     final file = _file;
     if (file == null) return;
     try {
+      if (_days.isEmpty) {
+        if (file.existsSync()) file.deleteSync();
+        return;
+      }
       file.parent.createSync(recursive: true);
       file.writeAsStringSync(jsonEncode({'days': _days}), flush: true);
     } catch (_) {}
   }
 
-  Future<void> _save() async {
-    _saveTimer?.cancel();
-    final file = _file;
-    if (file == null) return;
-    try {
-      if (_days.isEmpty) {
-        if (file.existsSync()) await file.delete();
-        return;
-      }
-      await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode({'days': _days}));
-    } catch (_) {}
-  }
+  Future<void> _save() async => _saveNow();
 }
 
 Future<bool> _httpPost(Uri url, String body) async {
