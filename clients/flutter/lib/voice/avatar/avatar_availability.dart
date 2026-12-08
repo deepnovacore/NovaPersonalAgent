@@ -89,6 +89,12 @@ const avatarAuthCodes = {
   'invalid_token',
 };
 
+/// Why a refused TRTC dial falls back to voice. A 403 means this identity may
+/// not use the avatar (the code still counts), so it is not told as an
+/// expired code and the look stays on offer; only a 401 says the code is gone.
+String rtcFallbackCode(String code, int? status) =>
+    status == 403 ? 'avatar_unavailable' : code;
+
 /// The notice for a call that fell back to voice.
 ({String title, String detail}) avatarFallbackCopy(String code, String lang) {
   String t(String zh, String en) => lang == 'zh' ? zh : en;

@@ -2758,14 +2758,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     } catch (error) {
       if (mounted && identical(_rtcCall, rtc)) setState(_releaseRtcCall);
       if (error case StateError(message: 'microphone_denied')) rethrow;
-      if (error case RtcCallFailure(:final code)) {
+      if (error case RtcCallFailure(:final code, :final status)) {
         if (code == 'cancelled') return (done: true, fallback: null);
-        if (avatarAuthCodes.contains(code) && mounted) {
+        final reason = rtcFallbackCode(code, status);
+        if (avatarAuthCodes.contains(reason) && mounted) {
           _avatarAvailability.clear();
         }
         // Busy (429 avatar_capacity), already in a call, warming up: the
         // call goes on as voice and the reason is told once it is up.
-        return (done: false, fallback: code);
+        return (done: false, fallback: reason);
       }
       return (done: false, fallback: 'avatar_unavailable');
     }

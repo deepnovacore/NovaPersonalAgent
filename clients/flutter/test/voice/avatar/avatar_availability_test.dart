@@ -124,6 +124,16 @@ void main() {
       }
     });
 
+    test('a 403 is not told as an expired code; a 401 is', () {
+      expect(rtcFallbackCode('unauthorized', 403), 'avatar_unavailable');
+      expect(
+        avatarFallbackCopy(rtcFallbackCode('unauthorized', 403), 'zh').title,
+        '数字人暂不可用，已切回语音',
+      );
+      expect(rtcFallbackCode('unauthorized', 401), 'unauthorized');
+      expect(rtcFallbackCode('avatar_capacity', 429), 'avatar_capacity');
+    });
+
     test('anything else is unavailable', () {
       for (final code in ['call_in_progress', 'http_503', 'network']) {
         expect(
