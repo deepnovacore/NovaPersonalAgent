@@ -42,3 +42,9 @@ test('the executor float is centered on the window, bounded, and carries a phase
  assert.match(css,/\.executor-float\[data-phase="working"\] \.executor-float-phase\{background:var\(--accent\)\}/u)
  assert.match(css,/\.executor-float\[data-phase="failed"\] \.executor-float-phase,[^{]*\{background:var\(--warn\)\}/u)
 })
+
+test('in forced colors the focused composer keeps a visible frame over the borderless card rule',async()=>{
+ const theme=await readFile(new URL('../src/renderer/react/theme.css',import.meta.url),'utf8')
+ assert.match(theme,/\.workbench \.composer:focus-within\{border:0\}/)
+ assert.match(theme,/@media\(forced-colors:active\)\{[^@]*\.workbench \.composer:focus-within\{border:1px solid Highlight;outline:1px solid Highlight\}/)
+})
