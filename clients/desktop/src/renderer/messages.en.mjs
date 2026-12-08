@@ -43,6 +43,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "这台电脑上的东西还没动": "Nothing on this computer has changed yet",
   "没能读到那边的内容": "Couldn’t read the other side",
   "要带的内容太多，放不进一次合并": "Too much to bring over in one merge",
+  "要带的内容太多，放不进一次合并。把一些改成保留 Space 的再试，或取消加入": "Too much to bring in one merge. Switch some to keep the Space's copy and try again, or cancel joining.",
   "这台电脑上的东西都还在，也没有动那边。取消后一切照旧。": "Everything on this computer is still here, and nothing changed on the other side. Cancel and everything stays as it is.",
   "已经加入，但还没合并。联网后再试，这台电脑上的东西都还在。": "Joined, but nothing is merged yet. Try again when online; everything on this computer is still here.",
   "加入后，两边不一样的地方会逐处问你留哪边；我自己推断的记忆会在那边重新整理一遍。": "After joining, you choose which side to keep wherever the two differ; memories I inferred are rebuilt there.",

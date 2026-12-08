@@ -298,7 +298,7 @@ test('supervisor reconnecting status is nonterminal and does not offer competing
   const handler=source.slice(start+'    onStatus: '.length,source.indexOf('\n    },\n  })',start)+6)
   const context=vm.createContext({computerOverlay:null,resetTrayUnreadForBackend:()=>{},tray:null,backendStatus:{state:'connected'},backendGeneration:0,runtimeCapabilities:null,
     sendToSettings:()=>{},settingsView:()=>({}),sendToOrb:()=>{},smokeChannel:null,backendEverConnected:false,
-    publishStartup:(stage,code)=>{context.startup={stage,code}},startup:{stage:'ready'}})
+    publishStartup:(stage,code)=>{context.startup={stage,code}},startup:{stage:'ready'},telemetry:{foreground:async()=>{}},askTelemetry:async()=>{}})
   const receive=vm.runInContext(`(${handler})`,context)
   receive({state:'reconnecting',diagnostic:'assembly_failed'})
   assert.equal(context.startup.stage,'backend','a launch that never connected is still starting, not reconnecting')
