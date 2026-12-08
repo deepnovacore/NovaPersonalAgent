@@ -294,7 +294,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return category === 'secrets' ? <ChatGptPanel key={key} api={bridge?.chatgpt}/> : null;
         if (id === 'voiceprint-settings' || (tag === 'section' && props['aria-label'] === '声纹验证'))
             return category === 'models' && modelPane === 'pipeline' ? <VoiceprintPanel key={key} api={api} view={view} drafts={snapshot.drafts} stage={stage}/> : null;
-        if (id === 'display-steps' || id === 'display-collapse')
+        if (id === 'display-steps' || id === 'display-collapse' || id === 'display-process')
             return <DisplayPanel key={key} id={id}/>;
         // The TTS custom-ID input sits on its own line below the service / voice / preview row.
         if (pickers[id])

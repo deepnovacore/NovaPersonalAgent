@@ -266,6 +266,14 @@
       <section class="setting-section" id="display-section">
         <h2>显示</h2>
         <div class="field">
+          <label for="display-process">消息显示</label>
+          <select id="display-process">
+            <option value="replies" selected>只看回复</option>
+            <option value="all">连同思考和步骤</option>
+          </select>
+          <small>只看回复时，工具调用收成一行，点开查看；执行卡片和审批始终显示。</small>
+        </div>
+        <div class="field">
           <label for="display-steps">工作步骤展示</label>
           <select id="display-steps">
             <option value="compact">简洁</option>

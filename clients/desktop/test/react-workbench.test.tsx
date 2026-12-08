@@ -155,7 +155,7 @@ test('the assistant opens from its portrait in the chat header, beside the four 
  const head=document.querySelector<HTMLButtonElement>('.chat-assistant');assert.ok(head);assert.equal(head.textContent,'小星')
  await act(async()=>fireEvent.click(head));assert.equal(head.getAttribute('aria-pressed'),'true');assert.ok(document.querySelector('.assistant-home'))
  assert.ok([...document.querySelectorAll('.workspace-tab')].every(tab=>tab.getAttribute('aria-selected')==='false'))
- await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('.assistant-home [role="tab"]')].find(b=>b.textContent==='人设')!));assert.ok(document.querySelector('.soul-card'))
+ await act(async()=>fireEvent.click(document.querySelector<HTMLButtonElement>('.assistant-home-portrait')!));assert.ok(document.querySelector('.soul-card'))
  const {setLanguage}=await import('../src/renderer/locale.mjs');try{await act(async()=>{setLanguage('en');view.identity({profile:{assistantName:'设置'}})});assert.equal(head.textContent,'设置','user names are displayed without translation')}finally{setLanguage('zh-CN')}
  await act(async()=>fireEvent.click(document.querySelector('[data-page="timeline"]')!));assert.equal(document.querySelector('[data-page="timeline"]')?.getAttribute('aria-selected'),'true');assert.equal(head.getAttribute('aria-pressed'),'false')
 })

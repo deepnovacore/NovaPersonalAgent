@@ -2,16 +2,20 @@ import {PermissionCards} from '../windows/welcome';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FilePlus2, FolderPlus, Monitor, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { Action, Card, Field, useCommand } from './controls';
+import { usePendingDelete } from '../ui/pending-delete';
 import { t, message, shown } from '../../locale.mjs';
 import { DEFAULT_SKIN, MAX_SKIN_BYTES, importSkin, removeSkin, selectedSkin } from '../../orb-skins.mjs';
 import { createSkinVisual } from '../../orb-skin-visual.mjs';
-import { readDisplayPreferences, writeDisplayPreferences, subscribeDisplayPreferences } from '../../view-preferences.mjs';
+import { readDisplayPreferences, writeDisplayPreferences, subscribeDisplayPreferences, readProcessPreference, writeProcessPreference, subscribeProcessPreference } from '../../view-preferences.mjs';
 const DISPLAY_OPTIONS: any = {
     'display-steps': { key: 'steps', label: '工作步骤展示', options: [['compact', '简洁'], ['standard', '标准'], ['detailed', '详细']] },
     'display-collapse': { key: 'collapse', label: '工作步骤收起时机', options: [['after_reply', '回答结束后'], ['manual', '手动']] },
 };
 /** Only the select is replaced; its label and hint stay in the page's own `.field` wrapper so the row lays out like every other setting. */
-export function DisplayPanel({ id }: { id: string }) { const [p, setP] = useState(readDisplayPreferences); useEffect(() => subscribeDisplayPreferences(setP), []); const spec = DISPLAY_OPTIONS[id]; return <select id={id} aria-label={t(spec.label)} value={(p as any)[spec.key]} onChange={e => writeDisplayPreferences({ [spec.key]: e.target.value })}>{spec.options.map(([value, label]: string[]) => <option key={value} value={value}>{t(label)}</option>)}</select>; }
+/** 消息显示: replies only (default), or replies with their thinking and steps — the same choice mobile offers. */
+function ProcessSelect({ id }: { id: string }) { const [value, setValue] = useState(readProcessPreference); useEffect(() => subscribeProcessPreference(setValue), []); return <select id={id} aria-label={t('消息显示')} value={value} onChange={e => setValue(writeProcessPreference(e.target.value))}><option value="replies">{t('只看回复')}</option><option value="all">{t('连同思考和步骤')}</option></select>; }
+export function DisplayPanel({ id }: { id: string }) { if (id === 'display-process') return <ProcessSelect id={id}/>; return <StepSelect id={id}/>; }
+function StepSelect({ id }: { id: string }) { const [p, setP] = useState(readDisplayPreferences); useEffect(() => subscribeDisplayPreferences(setP), []); const spec = DISPLAY_OPTIONS[id]; return <select id={id} aria-label={t(spec.label)} value={(p as any)[spec.key]} onChange={e => writeDisplayPreferences({ [spec.key]: e.target.value })}>{spec.options.map(([value, label]: string[]) => <option key={value} value={value}>{t(label)}</option>)}</select>; }
 export function VisorPanel({ api }: any) { const [p, setP] = useState<any>({}), [busy, setBusy] = useState(false), [status, setStatus] = useState(''); const lock = useRef(false); useEffect(() => { if (!api)
     return; let live = true; const refresh = () => { if (!lock.current)
     void api.snapshot().then((v: any) => { if (live)
@@ -72,12 +76,11 @@ catch {
  */
 export function KnowledgePanel({ api, view }: any) {
     const enabled = view.capabilities?.runtime?.modules?.knowledge?.enabled === true;
-    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<unknown>(() => message('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false), [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-    const epoch = useRef(0), lock = useRef(false);
+    const [state, setState] = useState<any>({}), [url, setUrl] = useState(''), [note, setNote] = useState<unknown>(() => message('点击刷新查看知识库。')), [tone, setTone] = useState('info'), [busy, setBusy] = useState(false);
+    const epoch = useRef(0), lock = useRef(false), pending = usePendingDelete();
     // Capture the new configuration before the toolbar can dispatch its first request.
     useLayoutEffect(() => {
         epoch.current++;
-        setConfirmRemove(null);
         setState({});
         setNote(message('点击刷新查看知识库。'));
         setTone('info');
@@ -88,7 +91,6 @@ export function KnowledgePanel({ api, view }: any) {
             return;
         const rev = epoch.current;
         lock.current = true;
-        setConfirmRemove(null);
         let ok = false;
         setBusy(true);
         setNote(message('处理中…'));
@@ -122,7 +124,12 @@ export function KnowledgePanel({ api, view }: any) {
         }
         return ok;
     }
-    const sources: any[] = (state.sources ?? []).slice(0, 100);
+    const sources: any[] = (state.sources ?? []).filter((source: any) => !pending.isHidden('knowledge:' + source.id)).slice(0, 100);
+    // The source goes after the undo window; a request still running finishes first.
+    const remove = (source: any) => pending.remove({ key: 'knowledge:' + source.id, title: source.title, commit: async () => {
+        while (lock.current) await new Promise(resolve => setTimeout(resolve, 100));
+        if (!await run({ action: 'remove', id: source.id })) throw Error('not removed');
+    } });
     return <div id="knowledge-panel" hidden={!enabled} aria-busy={busy}>
         <p className="hint">{t('支持文本、Markdown、代码、PDF、DOCX，单文件最多 10 MB。更换模型后需重建来源。')}</p>
         <div className="knowledge-actions" role="toolbar" aria-label={t('知识库操作')}>
@@ -145,10 +152,11 @@ export function KnowledgePanel({ api, view }: any) {
                     </div>
                     <div className="knowledge-source-actions">
                         <Action className="knowledge-source-action" aria-label={`${t('重建索引')} ${source.title}`} title={t('重建索引')} disabled={busy} action={() => run({ action: 'reindex', id: source.id })}><RotateCcw size={15} aria-hidden="true"/></Action>
-                        <Action className="knowledge-source-action destructive" data-armed={confirmRemove === source.id ? 'true' : undefined} aria-label={`${confirmRemove === source.id ? t('确认移除') : t('移除')} ${source.title}`} title={confirmRemove === source.id ? t('再点一次确认移除') : t('移除')} disabled={busy} action={async () => { if (confirmRemove !== source.id) { setConfirmRemove(source.id); return; } setConfirmRemove(null); await run({ action: 'remove', id: source.id }); }}><Trash2 size={15} aria-hidden="true"/></Action>
+                        <Action className="knowledge-source-action destructive" aria-label={`${t('移除')} ${source.title}`} title={t('移除')} disabled={busy} action={() => remove(source)}><Trash2 size={15} aria-hidden="true"/></Action>
                     </div>
                 </li>;
             })}
         </ul> : Array.isArray(state.sources) ? <p className="knowledge-empty">{t('还没有添加来源。')}</p> : null}
+        {pending.notice}
     </div>;
 }

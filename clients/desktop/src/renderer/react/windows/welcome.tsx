@@ -1,10 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react'
 import {ShieldCheck, Mic, Monitor, Accessibility, ExternalLink} from 'lucide-react'
 import {t,message,shown,currentLanguage} from '../../locale.mjs'
-import {assistantNameIn} from '../../persona-file.mjs'
+import {assistantNameIn,PERSONA_PRESETS,presetName,presetStoredName} from '../../persona-file.mjs'
+import {personaPresetChosen} from '../../accent-tint.mjs'
 import {startupMessage} from '../../startup-notice.mjs'
 import {OrbDragGesture} from '../../drag-gesture.mjs'
-import {CLIP_IDLE,CLIP_STAR} from '../pet-clips'
+import {CLIP_IDLE,CLIP_STAR,PERSONA_PORTRAITS} from '../pet-clips'
+import {KeyRound,Ticket,HardDriveDownload} from 'lucide-react'
 
 export function WindowChrome({api}: any) {
  const gesture = useRef(new OrbDragGesture())
@@ -46,6 +48,40 @@ function useReducedMotion(){
  useEffect(()=>{const query=reducedMotion();if(!query)return;const update=()=>setReduced(query.matches);update();query.addEventListener?.('change',update);return()=>query.removeEventListener?.('change',update)},[])
  return reduced
 }
+/** First screen, as on the phone: meet the assistant, pick one of the four characters, rename it in place. */
+function MeetStep({view,onDone}:{view:any,onDone:(patch:any)=>Promise<void>}){
+ const language=currentLanguage()==='en'?'en':'zh-CN'
+ const [preset,setPreset]=useState<string>(view?.profile?.preset||'nova'),[name,setName]=useState<string>(()=>assistantNameIn(view?.profile?.assistantName,language)),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false)
+ const choose=(id:string)=>{const item=PERSONA_PRESETS.find(p=>p.id===id)!;setPreset(id);setName(presetName(item,language))}
+ const chosen=PERSONA_PRESETS.find(p=>p.id===preset)!,shownName=name.trim()||presetName(chosen,language)
+ const start=async()=>{if(busy)return;setBusy(true);try{
+  // The default name is stored as Nova so it follows the interface language, like the phone.
+  const stored=shownName===presetName(chosen,language)?presetStoredName(chosen,language):shownName
+  personaPresetChosen(preset)
+  await onDone({assistantName:stored,preset,meetSeen:true})
+ }finally{setBusy(false)}}
+ return <div className="welcome-meet" data-welcome-meet="">
+  <img className="welcome-meet-portrait" src={PERSONA_PORTRAITS[preset]??PERSONA_PORTRAITS.nova} alt={t('{0} 的头像',shownName)}/>
+  {editing?<input className="welcome-meet-name" aria-label={t('编辑名字')} autoFocus maxLength={40} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>setEditing(false)} onKeyDown={e=>{if(e.key==='Enter'||e.key==='Escape')setEditing(false)}}/>
+   :<h1><button type="button" className="welcome-meet-hello" title={t('编辑名字')} onClick={()=>setEditing(true)}>{t('你好，我是{0}',shownName)}</button></h1>}
+  <div className="welcome-meet-presets" role="radiogroup" aria-label={t('先认识一下')}>{PERSONA_PRESETS.map(item=><button type="button" role="radio" aria-checked={item.id===preset} key={item.id} className="welcome-meet-preset" onClick={()=>choose(item.id)}><img src={PERSONA_PORTRAITS[item.id]} alt=""/><span>{presetName(item,language)}</span></button>)}</div>
+  <button type="button" className="welcome-primary" data-welcome-start="" disabled={busy} onClick={()=>void start()}>{t('开始')}</button>
+ </div>
+}
+/** No model can answer yet: the same four ways in as on the phone, the experience code first. */
+function ModelStep({api,experience,onSkip}:{api:any,experience:boolean,onSkip:()=>void}){
+ const rows:[string,string,string,React.ComponentType<any>,()=>void][]=[
+  ...(experience?[['code','输入体验码','免费云端模型 · 推荐',Ticket,()=>api.orbMenu.openSettings('experience')] as [string,string,string,React.ComponentType<any>,()=>void]]:[]),
+  ['key','用自己的 API key','DeepSeek、通义千问、豆包都行，语音可以一起配',KeyRound,()=>api.setup?.open?.()],
+  ['local','下载本地模型','不联网也能聊 · 不能用工具',HardDriveDownload,()=>api.orbMenu.openSettings('models')],
+ ]
+ return <div className="welcome-model" data-welcome-model="">
+  <h1>{t('接一个模型')}</h1>
+  {experience&&<p className="welcome-lead">{t('没想好就先用体验码')}</p>}
+  <div className="welcome-model-choices">{rows.map(([id,title,detail,Icon,open],index)=><button type="button" key={id} className="welcome-model-choice" data-recommended={index===0&&experience?'':undefined} data-choice={id} onClick={open}><span className="welcome-model-icon" aria-hidden="true"><Icon size={18}/></span><span className="welcome-model-text"><strong>{t(title)}</strong><span>{t(detail)}</span></span></button>)}</div>
+  <button type="button" className="welcome-quiet" data-welcome-later="" onClick={onSkip}>{t('先跳过')}</button>
+ </div>
+}
 export function WelcomeScreen({api,startup,onProfile,onVisible}:any) {
  const [view,setView]=useState<any>(null),[entered,setEntered]=useState(false),[skip,setSkip]=useState(false),[error,setError]=useState(false),[busy,setBusy]=useState(false)
  const enteredRef=useRef(entered);enteredRef.current=entered
@@ -54,7 +90,12 @@ export function WelcomeScreen({api,startup,onProfile,onVisible}:any) {
  const load=()=>api.welcome?.get().then(accept).catch(()=>{if(alive.current)setError(true)})
  useEffect(()=>{alive.current=true;void load();const stop=api.welcome?.onChanged(accept);const focus=()=>{if(!enteredRef.current)void load()};window.addEventListener('focus',focus);return()=>{alive.current=false;stop?.();window.removeEventListener('focus',focus)}},[api])
  const stage=skip?'ready':startup?.stage??'configuration'
- const base=entered||!api.welcome?'chat':stage==='failed'?'failed':stage!=='ready'||!view?'loading':view.profile.permissionsSeen?'chat':'permissions'
+ // Meeting the assistant needs nothing from the backend, so it shows as soon as the local profile is read; only a
+ // fresh profile meets it (someone who already went through the old welcome is not asked again).
+ const needsModel=startup?.stage==='failed'&&startup?.code==='configuration_required'
+ const [experience,setExperience]=useState(false)
+ useEffect(()=>{let live=true;api.experience?.list?.().then((value:any)=>{if(live)setExperience(value?.available===true)}).catch(()=>{});return()=>{live=false}},[api])
+ const base=entered||!api.welcome?'chat':view&&!view.profile.meetSeen&&!view.profile.permissionsSeen&&!view.profile.namesMigrated&&!skip?'meet':needsModel&&!skip?'model':stage==='failed'?'failed':stage!=='ready'||!view?'loading':view.profile.permissionsSeen?'chat':'permissions'
  // The default Nova loops its idle portrait while the workbench starts and
  // keeps it as the screen fades into the next step. A custom
  // avatar, reduced motion or a clip that cannot load keeps the still portrait
@@ -69,5 +110,5 @@ export function WelcomeScreen({api,startup,onProfile,onVisible}:any) {
  useEffect(()=>{visibleCallback.current(phase!=='chat');if(phase==='chat')setEntered(true)},[phase])
  const playing=clip&&(phase==='loading'||phase==='arriving')
  const status=phase==='arriving'?t('准备好了'):startupMessage({...startup,stage})
- return <section id="welcome-screen" className="welcome-screen" hidden={phase==='chat'} data-phase={phase} data-next={arriving?base:undefined} aria-label={t('开始使用 Nova')}><WindowChrome api={api}/><div className="welcome-loading" hidden={phase==='permissions'}><div className="welcome-portrait" data-clip={playing?'':undefined} data-stage={playing?stage:undefined}><span className="welcome-spinner" data-stage={stage} role="progressbar" aria-label={t('正在准备工作台')} hidden={phase==='failed'}/><img data-welcome-avatar="" src={playing?(phase==='arriving'?CLIP_STAR:CLIP_IDLE):view?.profile.avatar??view?.defaultAvatar} alt={t('助手头像')} onLoad={e=>{if(playing&&phase==='loading'&&e.currentTarget.src===CLIP_IDLE)setWaited(true)}} onError={()=>{if(playing)setBroken(true)}}/></div><h1 data-welcome-name="">{assistantNameIn(view?.profile.assistantName,currentLanguage())}</h1><p data-welcome-status="" role="status" aria-live="polite" data-stage={stage} hidden={!status}>{status}</p><div className="welcome-actions" hidden={phase!=='failed'}><button type="button" className="welcome-primary" data-welcome-settings="" hidden={phase!=='failed'} onClick={()=>api.orbMenu.openSettings()}>{t('打开设置')}</button><button type="button" className="welcome-quiet" data-welcome-skip="" hidden={phase!=='failed'} onClick={()=>setSkip(true)}>{t('先完成欢迎设置')}</button></div></div><div className="welcome-permissions" hidden={phase!=='permissions'}><div className="welcome-hero" aria-hidden="true"><ShieldCheck/></div><p className="welcome-eyebrow">{t('开始之前')}</p><h1>{t('让 Nova 按你的选择工作')}</h1><p className="welcome-lead">{t('选择要开放的权限。你可以随时在设置中调整，也可以稍后再说。')}</p><div data-permission-cards=""><PermissionCards api={api.welcome} value={view?.permissions} onChange={accept}/></div><p className="welcome-footnote">{t('授权屏幕录制后可能需要重启应用。')}</p><button type="button" className="welcome-primary" data-permission-continue="" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);try{accept(await api.welcome.save({permissionsSeen:true}))}catch{setError(true)}finally{setBusy(false)}}}>{t('继续，认识 Nova')}</button></div><div data-welcome-error="" className="welcome-error" role="alert" hidden={!error}>{t('暂时无法读取或保存设置，请重试。')}</div><button type="button" data-welcome-reload="" className="welcome-reload" hidden={!error} onClick={()=>void load()}>{t('重新读取设置')}</button><button type="button" hidden={!error} onClick={()=>setEntered(true)}>{t('暂时跳过欢迎设置')}</button></section>
+ return <section id="welcome-screen" className="welcome-screen" hidden={phase==='chat'} data-phase={phase} data-next={arriving?base:undefined} aria-label={t('开始使用 Nova')}><WindowChrome api={api}/><div className="welcome-loading" hidden={phase==='permissions'||phase==='meet'||phase==='model'}><div className="welcome-portrait" data-clip={playing?'':undefined} data-stage={playing?stage:undefined}><span className="welcome-spinner" data-stage={stage} role="progressbar" aria-label={t('正在准备工作台')} hidden={phase==='failed'}/><img data-welcome-avatar="" src={playing?(phase==='arriving'?CLIP_STAR:CLIP_IDLE):view?.profile.avatar??view?.defaultAvatar} alt={t('助手头像')} onLoad={e=>{if(playing&&phase==='loading'&&e.currentTarget.src===CLIP_IDLE)setWaited(true)}} onError={()=>{if(playing)setBroken(true)}}/></div><h1 data-welcome-name="">{assistantNameIn(view?.profile.assistantName,currentLanguage())}</h1><p data-welcome-status="" role="status" aria-live="polite" data-stage={stage} hidden={!status}>{status}</p><div className="welcome-actions" hidden={phase!=='failed'}><button type="button" className="welcome-primary" data-welcome-settings="" hidden={phase!=='failed'} onClick={()=>api.orbMenu.openSettings()}>{t('打开设置')}</button><button type="button" className="welcome-quiet" data-welcome-skip="" hidden={phase!=='failed'} onClick={()=>setSkip(true)}>{t('先完成欢迎设置')}</button></div></div>{phase==='meet'&&<MeetStep view={view} onDone={async patch=>{try{accept(await api.welcome.save(patch))}catch{setError(true)}}}/>}{phase==='model'&&<ModelStep api={api} experience={experience} onSkip={()=>setSkip(true)}/>}<div className="welcome-permissions" hidden={phase!=='permissions'}><div className="welcome-hero" aria-hidden="true"><ShieldCheck/></div><p className="welcome-eyebrow">{t('开始之前')}</p><h1>{t('让 Nova 按你的选择工作')}</h1><p className="welcome-lead">{t('选择要开放的权限。你可以随时在设置中调整，也可以稍后再说。')}</p><div data-permission-cards=""><PermissionCards api={api.welcome} value={view?.permissions} onChange={accept}/></div><p className="welcome-footnote">{t('授权屏幕录制后可能需要重启应用。')}</p><button type="button" className="welcome-primary" data-permission-continue="" disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);try{accept(await api.welcome.save({permissionsSeen:true}))}catch{setError(true)}finally{setBusy(false)}}}>{t('继续，认识 Nova')}</button></div><div data-welcome-error="" className="welcome-error" role="alert" hidden={!error}>{t('暂时无法读取或保存设置，请重试。')}</div><button type="button" data-welcome-reload="" className="welcome-reload" hidden={!error} onClick={()=>void load()}>{t('重新读取设置')}</button><button type="button" hidden={!error} onClick={()=>setEntered(true)}>{t('暂时跳过欢迎设置')}</button></section>
 }

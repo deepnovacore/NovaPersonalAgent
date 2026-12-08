@@ -1,4 +1,6 @@
 export {assistantNameIn} from './persona-file.mjs'
+import {PERSONA_PRESETS,presetStyle} from './persona-file.mjs'
+import {currentLanguage} from './locale.mjs'
 
 /**
  * The runtime owns both names. The desktop profile only keeps a copy for the startup screen, where no snapshot exists yet.
@@ -33,7 +35,15 @@ export function createNameMirror({controller,save}){
    busy=true
    try{
     let names=seen
-    if(adopt){
+    // A character picked on the first screen (before the runtime could take it) becomes the persona once, while the
+    // runtime still has the untouched default; a persona chosen since on another device stays.
+    const preset=PERSONA_PRESETS.find(item=>item.id===profile.preset&&item.id!=='nova'),soul=controller.snapshot?.soul
+    if(adopt&&preset&&!soul?.preset&&!soul?.role){
+     const language=currentLanguage()==='en'?'en':'zh-CN'
+     await controller.command('persona.apply',{assistant_name:profile.assistantName,style:presetStyle(preset,language),preset:preset.id,expected_version:soul?.version})
+     read=current()??seen
+     names={...read,assistantName:read.assistantName==='Nova'?profile.assistantName:read.assistantName}
+    }else if(adopt){
      // The runtime answers with the name it kept: one chosen since on another device stays.
      const kept=await controller.command('identity.configure',{assistant_name:profile.assistantName,if_default:true})
      read=current()??seen

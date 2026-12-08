@@ -110,3 +110,31 @@ button.welcome-primary{border-radius:999px;padding:13px 22px}
 .welcome-screen[data-phase=arriving][data-next=permissions] .welcome-loading{opacity:0;transition:opacity .4s var(--ease-standard) 1.4s}
 /* Keep the status line's space while the clip plays so 「准备好了」 does not shift the portrait. */
 .welcome-portrait[data-clip]~[data-welcome-status][hidden]{display:block!important;visibility:hidden;min-height:1.8em}
+
+/* First screen: meet the assistant (same four characters and in-place rename as the phone). */
+.welcome-meet{display:flex;flex-direction:column;align-items:center;gap:18px;width:min(560px,100%);text-align:center}
+.welcome-meet-portrait{width:168px;height:168px;object-fit:contain}
+.welcome-screen .welcome-meet h1{margin:0}
+.welcome-screen button.welcome-meet-hello{border:0;background:transparent;padding:2px 8px;font:inherit;font-size:28px;font-weight:650;letter-spacing:-.7px;border-radius:var(--radius-md)}
+.welcome-screen button.welcome-meet-hello:hover{background:var(--nova-inset)}
+.welcome-meet-name{font:inherit;font-size:24px;font-weight:650;text-align:center;width:min(320px,100%);padding:6px 10px;border:1px solid var(--nova-line-strong);border-radius:var(--radius-md);background:var(--nova-surface);color:var(--nova-ink)}
+.welcome-meet-presets{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.welcome-screen button.welcome-meet-preset{display:grid;justify-items:center;gap:6px;width:104px;padding:10px 6px;border-radius:var(--radius-xl);background:var(--nova-surface)}
+.welcome-screen button.welcome-meet-preset[aria-checked=true]{border-color:var(--nova-accent);box-shadow:0 0 0 1px var(--nova-accent);background:var(--nova-accent-wash)}
+.welcome-meet-preset img{width:72px;height:72px;object-fit:contain}
+.welcome-meet-preset span{font-size:13px}
+.welcome-meet>.welcome-primary{min-width:200px}
+
+/* No model yet: the phone's ways in, the experience code first. */
+.welcome-model{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(520px,100%);text-align:center}
+.welcome-screen .welcome-model h1{margin:0}
+.welcome-model .welcome-lead{margin:-6px 0 6px}
+.welcome-model-choices{display:grid;gap:10px;width:100%}
+.welcome-screen button.welcome-model-choice{display:flex;align-items:center;gap:14px;padding:14px 16px;text-align:left;border-radius:var(--radius-xl);background:var(--nova-surface)}
+.welcome-screen button.welcome-model-choice[data-recommended]{border-color:var(--nova-accent);box-shadow:0 0 0 1px var(--nova-accent)}
+.welcome-model-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--radius-md);background:var(--nova-accent-wash);color:var(--nova-accent);flex:none}
+.welcome-model-text{display:grid;gap:3px}
+.welcome-model-text strong{font-size:14px}
+.welcome-model-text span{font-size:12px;color:var(--nova-ink-dim)}
+.welcome-screen button.welcome-quiet{border:0;background:transparent;color:var(--nova-accent)}
+@media (prefers-reduced-motion:reduce){.welcome-meet-portrait{animation:none}}

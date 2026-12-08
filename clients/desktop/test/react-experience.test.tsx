@@ -32,12 +32,11 @@ test('ordinary pages render persona profile, readable sources and editable todo 
  const tab=(name:string)=>document.querySelector<HTMLButtonElement>(`[data-page="${name}"]`)!
  await act(async()=>fireEvent.click(document.querySelector<HTMLButtonElement>('.chat-assistant')!))
  assert.equal(document.querySelector('.chat-assistant')!.textContent!.includes('PRIVATE ASSISTANT'),false)
- await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('.assistant-home [role="tab"]')].find(b=>b.textContent==='人设')!))
+ await act(async()=>fireEvent.click(document.querySelector<HTMLButtonElement>('.assistant-home-portrait')!))
  assert.equal(document.querySelector('#workbench-panel')!.textContent!.includes('PRIVATE ASSISTANT'),false)
- const rename=[...document.querySelectorAll<HTMLButtonElement>('#workbench-panel button')].find(button=>button.textContent==='改名字')!
- assert.equal([...document.querySelectorAll<HTMLButtonElement>('#workbench-panel button')].find(button=>button.textContent==='去调整')!.disabled,true)
+ const rename=[...document.querySelectorAll<HTMLButtonElement>('#workbench-panel button')].find(button=>button.getAttribute('aria-label')==='改名字')!
  assert.equal(rename.disabled,true);await act(async()=>fireEvent.click(rename));assert.equal(welcomeWrites,0)
- await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('.assistant-home [role="tab"]')].find(b=>b.textContent==='关于你')!))
+ await act(async()=>fireEvent.click(document.querySelector<HTMLButtonElement>('.persona-back')!))
  assert.match(document.querySelector('#workbench-panel')!.textContent!,/Synthetic profile body/)
  const source=document.querySelector<HTMLButtonElement>('.profile-work-item .source-info')!
  await act(async()=>fireEvent.click(source))

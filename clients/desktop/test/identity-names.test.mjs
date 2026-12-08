@@ -68,3 +68,16 @@ test('a template other than Nova brings its portrait and loop until the user pic
  assert.equal(view({preset:'toString'}).defaultAvatar,'D')
  assert.equal(view({}).defaultLoop,undefined)
 })
+
+test('a character picked on the first screen becomes the persona once, only over the untouched default',async()=>{
+ const c=controller('Nova',{async command(method,payload){this.commands.push([method,payload]);if(method==='persona.apply')this.snapshot={...this.snapshot,soul:{assistant_name:payload.assistant_name,preset:payload.preset,role:payload.style}}}}),saved=[]
+ c.snapshot.soul.version=3
+ await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'芽芽',preset:'sprig'}))
+ assert.equal(c.commands.length,1);const [method,payload]=c.commands[0]
+ assert.equal(method,'persona.apply');assert.equal(payload.preset,'sprig');assert.equal(payload.assistant_name,'芽芽');assert.equal(payload.expected_version,3);assert.ok(payload.style.length>0)
+ assert.deepEqual(saved,[{assistantName:'芽芽',userName:'小林',namesMigrated:true}])
+ // A persona already chosen elsewhere (here: a style) is left alone; only the name is offered, as before.
+ const styled=controller('Nova');styled.snapshot.soul.role='已有设定'
+ await createNameMirror({controller:styled,save:async()=>{}}).sync(profile({assistantName:'芽芽',preset:'sprig'}))
+ assert.deepEqual(styled.commands.map(([m])=>m),['identity.configure'])
+})

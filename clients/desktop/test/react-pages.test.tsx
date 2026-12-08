@@ -11,8 +11,8 @@ async function mount(route:string,snapshot:any,handler:any=async()=>{}){
  const c={connected:true,everConnected:true,snapshot,command:async(m:any,p:any)=>{calls.push([m,p]);return handler(m,p)}}
  const props:any={page,c,run:async(fn:any)=>{try{await fn()}catch{}},api:{personal:{openArticle:async()=>{}}},discuss:async(...args:any[])=>calls.push(['discuss',...args]),startConversation:async(...args:any[])=>calls.push(['start',...args]),openTask:()=>{},openSettings:()=>{}}
  await act(async()=>{root.render(<WorkspacePage {...props}/>)});
- if(section){const tab=[...host.querySelectorAll('button')].find(n=>n.textContent===section);assert.ok(tab,`tab ${section}`);await act(async()=>{tab!.click()})}
- const click=async(text:string,scope:Element=host)=>{const node=[...scope.querySelectorAll('button')].find(n=>n.textContent===text);assert.ok(node,`button ${text}`);await act(async()=>{node!.click()})}
+ if(section){const tab=[...host.querySelectorAll('button')].find(n=>n.textContent===section||n.getAttribute('aria-label')===section);assert.ok(tab,`tab ${section}`);await act(async()=>{tab!.click()})}
+ const click=async(text:string,scope:Element=host)=>{const node=[...scope.querySelectorAll('button')].find(n=>n.textContent===text||n.getAttribute('aria-label')===text);assert.ok(node,`button ${text}`);await act(async()=>{node!.click()})}
  const input=async(label:string,value:string)=>{const node=host.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;assert.ok(node,label);await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype,'value')!.set!.call(node,value);node.dispatchEvent(new dom.window.Event('input',{bubbles:true}));node.dispatchEvent(new dom.window.Event('change',{bubbles:true}))})}
  return {host,c,calls,click,input,api:props.api,props,render:async()=>act(async()=>root.render(<WorkspacePage {...props}/>)),close:async()=>{await act(async()=>root.unmount());host.remove()}}
 }
@@ -78,7 +78,7 @@ test('saved empty lists beside suggestions explain that suggestions stay separat
  const p=await mount('ideas',{life:{...life,ideas:[]},workbench_context:{cards:[{id:'s1',tab:'ideas',title:'Suggestion',body:'Grounded suggestion'}]}});assert.equal(p.host.textContent?.includes('还没有保存想法'),false);assert.ok(p.host.textContent?.includes('不会自动加入'));await p.close()
 })
 test('soul conflicts retain the role draft and show the specific stale message',async()=>{
- const p=await mount('assistant#人设',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'Nova'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='编辑') as HTMLButtonElement).click()});await p.input('性格','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="性格"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
+ const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'Nova'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{(card.querySelector('.persona-row-button[aria-expanded]') as HTMLButtonElement).click()});await p.input('性格','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="性格"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
 })
 test('reading articles records read state only after successful opening',async()=>{
  const article={id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary',url:'https://example.com/news'};const p=await mount('feeds',{life,news:{enabled:true,items:[article],saved:[],interests:[],sources:[]}});await p.click('阅读原文');assert.deepEqual(p.calls[0],['news.action',{action:'read',id:'a1',value:true}]);await p.click('收藏',p.host.querySelector('.news-card')!);assert.deepEqual(p.calls[1],['news.action',{action:'save',id:'a1',value:true}]);await p.close()
@@ -150,21 +150,26 @@ test('personal profile contains neither assistant personality nor news preferenc
 })
 
 test('both names save through the runtime, keep a failed draft and let the user name be cleared',async()=>{
- let fail=true;const p=await mount('assistant#人设',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
+ let fail=true;const p=await mount('assistant#编辑人设',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
  await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星')
  assert.equal(p.host.querySelector('[role="alert"].soul-error')?.textContent,'保存失败：write_failed');await p.input('助手名字','小星 ');assert.equal(p.host.querySelector('[role="alert"].soul-error'),null,'editing clears the error')
  fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null)
  assert.deepEqual(p.calls,[['identity.configure',{assistant_name:'小星'}],['identity.configure',{assistant_name:'小星'}]],'one name never carries the other')
- await p.click('改称呼');await p.input('你的称呼','');await p.click('保存称呼');assert.deepEqual(p.calls.at(-1),['identity.configure',{user_name:''}])
  await p.close()
+ // What to call the user lives on 关于你, as on the phone.
+ const q=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}});await q.click('改称呼');await q.input('你的称呼','');await q.click('保存称呼');assert.deepEqual(q.calls.at(-1),['identity.configure',{user_name:''}]);await q.close()
 })
 
 test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
- const p=await mount('assistant#人设',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
- assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'));assert.equal(p.host.textContent?.includes('Old copy'),false);assert.ok(p.host.textContent?.includes('你还没告诉我该怎么称呼你'))
- for(const text of ['改名字','改称呼'])assert.equal([...p.host.querySelectorAll('button')].find(button=>button.textContent===text)!.disabled,true)
- assert.equal(p.host.textContent?.includes('语音对话里不会生效'),false);p.props.c.snapshot={...p.props.c.snapshot,capabilities:{native_full_duplex:true}};await p.render();assert.ok(p.host.textContent?.includes('语音对话里不会生效'))
+ const p=await mount('assistant#编辑人设',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
+ assert.ok(p.host.querySelector('.persona-row-value')?.textContent?.includes('小星'));assert.equal(p.host.textContent?.includes('Old copy'),false)
+ assert.equal([...p.host.querySelectorAll('button')].find(button=>button.getAttribute('aria-label')==='改名字')!.disabled,true)
  await p.close()
+ const q=await mount('assistant',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});q.props.identity={profile:{assistantName:'Old copy'}};q.props.c.ordinarySpace=false;await q.render()
+ assert.equal(q.host.querySelector('h2')?.textContent,'小星');assert.equal(q.host.textContent?.includes('Old copy'),false);assert.ok(q.host.textContent?.includes('你还没告诉我该怎么称呼你'))
+ assert.equal([...q.host.querySelectorAll('button')].find(button=>button.getAttribute('aria-label')==='改称呼')!.disabled,true)
+ assert.equal(q.host.textContent?.includes('语音对话里不会生效'),false);q.props.c.snapshot={...q.props.c.snapshot,capabilities:{native_full_duplex:true}};await q.render();assert.ok(q.host.textContent?.includes('语音对话里不会生效'))
+ await q.close()
 })
 
 
@@ -288,13 +293,14 @@ test('generated ideas stay reachable from the history block and can be kept or h
  }finally{await p.close()}
 })
 test('the assistant page offers the four templates with portraits and sets how much personality shows',async()=>{
- const p=await mount('assistant#人设',{life,soul:{available:true,role:'',version:3,assistant_name:'Nova',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
+ const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'',version:3,assistant_name:'Nova',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
  try{
-  const templates=[...p.host.querySelectorAll('.persona-template')]
+  const templates=[...p.host.querySelectorAll('.persona-char:not(.persona-char-own)')]
   assert.deepEqual(templates.map(node=>node.textContent),['诺诺','芽芽','棉棉','啾啾'])
-  assert.ok(templates.every(node=>node.querySelector('img.persona-template-portrait')),'each template shows its portrait')
+  assert.ok(templates.every(node=>node.querySelector('img')),'each template shows its portrait')
   assert.equal(templates[0]!.getAttribute('aria-pressed'),'true')
-  assert.ok(p.host.querySelector('.persona-hero strong')?.textContent==='诺诺','the default name reads 诺诺 in Chinese')
+  assert.equal(p.host.querySelector('.persona-row-value')?.textContent,'诺诺','the default name reads 诺诺 in Chinese')
+  assert.equal(p.host.querySelector('.persona-bubble')?.textContent,'明天上午 10 点提醒你交报销，记下了。','the preview speaks at the chosen strength')
   assert.equal(p.host.querySelector('.persona-strength [aria-pressed="true"]')?.textContent,'一点点')
   await p.click('满满');assert.deepEqual(p.calls.at(-1),['persona.configure',{strength:'standard',expected_version:3}])
   await p.click('芽芽')

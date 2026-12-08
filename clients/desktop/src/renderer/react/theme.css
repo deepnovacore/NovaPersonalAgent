@@ -731,14 +731,18 @@ body.nova-window-settings footer {
 .workbench .message.user>.message-body{max-width:min(78%,620px);padding:9px 15px;border-radius:var(--nova-radius-bubble) var(--nova-radius-bubble) var(--nova-radius-tail) var(--nova-radius-bubble);background:var(--nova-accent-wash);color:var(--ink);overflow-wrap:anywhere}
 .workbench .message.user>.message-body p{margin:0;white-space:pre-wrap}
 .workbench .message.user .message-reference{display:block;margin-top:4px;color:var(--ink-dim)}
-.workbench .message.user:is([data-generation="failed"],[data-generation="interrupted"])>.message-body{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
+.workbench .message.user[data-generation="failed"]>.message-body{background:var(--nova-cell);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nova-danger) 35%,transparent)}
+.workbench .message.user[data-generation="interrupted"]>.message-body{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 45%,transparent)}
 .workbench .message.message-pending>.message-body{opacity:.72}
 .workbench .message-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 8px;margin:0;font-size:12px;line-height:1.5;color:var(--ink-dim)}
 .workbench .message-status[data-tone="error"]{color:var(--warn)}
 .workbench .message-status svg{flex:none}
-.workbench .message-status .message-status-action{display:inline-flex;align-items:center;gap:4px;min-height:24px;height:24px;padding:0 10px;border:0;border-radius:999px;background:var(--warn-wash);color:var(--warn);font-size:12px;font-weight:600;box-shadow:none;cursor:pointer}
-.workbench .message-status .message-status-action:hover{background:color-mix(in srgb,var(--warn) 18%,transparent)}
-.workbench .message-status .message-status-action:not(.message-retry){background:transparent;color:var(--ink-dim);font-weight:500;text-decoration:underline;text-underline-offset:3px}
+.workbench .message-status{gap:4px}
+.workbench .message-status[data-tone="error"]{color:var(--nova-danger)}
+.workbench .message-status-separator{color:var(--ink-faint)}
+.workbench .message-status .message-status-action{display:inline-flex;align-items:center;gap:4px;min-height:24px;height:24px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--nova-accent);font-size:12px;font-weight:600;box-shadow:none;cursor:pointer}
+.workbench .message-status .message-status-action:hover{background:var(--nova-accent-wash)}
+.workbench .message-status .message-status-action.message-settings{color:var(--ink-dim);font-weight:500;text-decoration:underline;text-underline-offset:3px}
 .workbench .message-status[data-tone="working"] .nova-star{width:14px;height:14px;color:var(--star);animation:nova-star-turn 1.6s ease-in-out infinite}
 @keyframes nova-star-turn{0%{transform:scale(.55) rotate(0);opacity:.55}50%{transform:scale(1) rotate(90deg);opacity:1}100%{transform:scale(.55) rotate(180deg);opacity:.55}}
 
@@ -763,6 +767,10 @@ body.nova-window-settings footer {
 .workbench .chat-tool-trace-items{margin:6px 0 0;padding:6px 12px;border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
 .workbench .chat-tool-trace-item{border-top:0;font-size:12px}
 .workbench .chat-tool-trace-dot[data-state="running"],.workbench .chat-tool-trace-item[data-state="running"] .chat-tool-trace-dot{background:var(--star)}
+/* Replies only: the calls are one quiet line under the name, no pill; the dot shows only while running or failed. */
+.workbench .chat-tool-trace[data-quiet="true"]>.chat-tool-trace-summary{min-height:20px;padding:0;background:transparent;color:var(--ink-faint);font-size:12px;cursor:pointer}
+.workbench .chat-tool-trace[data-quiet="true"]>.chat-tool-trace-summary:hover{color:var(--ink-dim)}
+.workbench .chat-tool-trace[data-quiet="true"][data-state="ok"]>.chat-tool-trace-summary>.chat-tool-trace-dot{display:none}
 
 /* Markdown inside the card: code sits in a recessed well, no outlines. */
 .workbench .message .md code{border:0;border-radius:5px;background:var(--nova-inset)}

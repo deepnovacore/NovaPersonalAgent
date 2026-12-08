@@ -1688,7 +1688,8 @@ async function launchBackend(smokeChannel, onExit) {
     if (blocking && blocking.missing.length > 0) {
       runtimeCapabilities = Object.freeze({state: 'startup_failed', toolCount: null, toolBudget: 24,
         reason: 'configuration_required', pipeline: blocking.pipeline, missing: blocking.missing, generation, diskGeneration})
-      if (smokeChannel === null) void openSetupWindow()
+      // The startup screen offers the ways to connect a model (experience code, own key, local model, later);
+      // the key window opens from there or from Settings instead of popping up by itself.
       throw classifyBackendFailure('configuration_required')
     }
     await feishuSetupOwner.release()

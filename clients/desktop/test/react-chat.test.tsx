@@ -56,18 +56,31 @@ test('Shift Tab cycles once while IME and modified Shift Tab preserve mode',asyn
 test('the mode icon opens a menu of every mode and picks one',async()=>{
  const h=await mount();try{h.c.command=async(m:any,p:any)=>{h.calls.push([m,p]);if(m==='conversations.mode')h.c.selectedConversation.mode=p.mode;return{}};const trigger=document.querySelector('button.composer-mode') as HTMLElement;assert.equal(trigger.getAttribute('aria-label'),'对话模式：对话');assert.equal(trigger.getAttribute('aria-haspopup'),'menu');await h.click(trigger);const items=[...document.querySelectorAll('[role=menu] [role=menuitemradio]')] as HTMLElement[];assert.deepEqual(items.map(n=>n.textContent?.slice(0,2)),['对话','计划','执行','委派']);assert.equal(items[0]!.getAttribute('aria-checked'),'true');assert.equal(document.activeElement,items[0],'focus moves into the menu');await h.key(items[0]!,{key:'ArrowDown'});assert.equal(document.activeElement,items[1]);await h.click(items[3]!);assert.equal(document.querySelector('[role=menu]'),null,'picking closes the menu');assert.deepEqual(h.calls,[['conversations.mode',{id:'chat:main',mode:'plan'}]]);assert.equal(h.c.state().execution,'delegate');await h.click(trigger);await h.key(document.querySelector('[role=menuitemradio]')!,{key:'Escape'});assert.equal(document.querySelector('[role=menu]'),null);assert.equal(document.activeElement,trigger,'Escape returns focus to the icon')}finally{await h.close()}
 })
-test('a failed last request explains why under its bubble and resends it without touching the draft',async()=>{
+test('a failed last request stays in place as a quiet bubble with resend, copy and a settings link, without touching the draft',async()=>{
  const opened:any[]=[];const h=await mount({},{api:{orbMenu:{openSettings:(category:string)=>opened.push(category)}}});try{
   h.c.draft='half-written';h.c.submitText=async(...args:any[])=>{h.calls.push(['submitText',...args])}
   const refs=[{kind:'timeline',id:'card',version:'v1'}]
   h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'old question',generation_status:'completed',created_at:'2026-11-23T08:00:00Z'},{id:'u2',conversation_id:'chat:main',role:'user',text:'try again',references:refs,generation_status:'failed',failure_reason:'authentication',created_at:'2026-11-23T08:01:00Z'}]
   await h.render()
   const status=document.querySelector('[data-message-id="u2"] .message-status') as HTMLElement
-  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/没有收到回复（模型密钥无效）/)
+  assert.ok(status,'the failure sits under the failed bubble');assert.match(status.textContent??'',/^没发出去/);assert.equal(status.getAttribute('title'),'模型密钥无效','the cause stays available without a second line')
+  assert.equal(document.querySelector('[data-message-id="u2"]')!.getAttribute('data-generation'),'failed','the bubble itself stays, marked failed')
   assert.equal(document.querySelectorAll('.message-status').length,1,'only the failed request carries a status row')
-  const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['检查密钥','重新发送'])
-  await h.click(buttons[0]);assert.deepEqual(opened,['secrets'])
-  await h.click(buttons[1]);assert.deepEqual(h.calls.filter(([m]:any)=>m==='submitText'),[['submitText','try again','chat:main',refs]]);assert.equal(h.c.draft,'half-written')
+  const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['重发','复制','检查模型服务'])
+  const copied:string[]=[];const clipboard={writeText:async(text:string)=>{copied.push(text)}};for(const n of [h.dom.window.navigator,globalThis.navigator])Object.defineProperty(n,'clipboard',{value:clipboard,configurable:true})
+  await h.click(buttons[1]);assert.deepEqual(copied,['try again']);assert.equal(buttons[1].textContent,'已复制','the copy press answers')
+  await h.click(buttons[2]);assert.deepEqual(opened,['secrets'])
+  await h.click(buttons[0]);assert.deepEqual(h.calls.filter(([m]:any)=>m==='submitText'),[['submitText','try again','chat:main',refs]]);assert.equal(h.c.draft,'half-written')
+ }finally{await h.close()}
+})
+test('an interrupted reply reads 回复中断了 · 重试 and retries the same request',async()=>{
+ const h=await mount();try{
+  h.c.submitText=async(...args:any[])=>{h.calls.push(['submitText',...args])}
+  h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'go on',generation_status:'interrupted',created_at:'2026-11-23T08:01:00Z'}]
+  await h.render()
+  const status=document.querySelector('[data-message-id="u1"] .message-status') as HTMLElement
+  assert.match(status.textContent??'',/^回复中断了/);const buttons=[...status.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['重试'])
+  await h.click(buttons[0]);assert.deepEqual(h.calls.filter(([m]:any)=>m==='submitText'),[['submitText','go on','chat:main',[]]])
  }finally{await h.close()}
 })
 test('live captions render cumulative full text then retract without a state frame',async()=>{
