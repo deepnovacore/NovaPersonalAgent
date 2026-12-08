@@ -119,6 +119,17 @@ class AssistantText extends StatelessWidget {
           color: Nova.inset,
           borderRadius: BorderRadius.circular(NovaRadius.control),
         ),
+        // Columns as wide as their cells; a wide table slides sideways
+        // inside the card instead of squeezing every cell.
+        tableColumnWidth: const IntrinsicColumnWidth(),
+        tableHead: words.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
+        tableBody: words.copyWith(fontSize: 15),
+        tableBorder: TableBorder.all(color: Nova.separator, width: .5),
+        tableCellsPadding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: 6,
+        ),
+        tableScrollbarThumbVisibility: false,
       ),
       // Code wraps inside the card: no sideways scroll bar in a bubble.
       builders: {'pre': _WrappedCode()},
@@ -212,11 +223,12 @@ Future<void> _openMap(BuildContext context, Uri uri) async {
   );
 }
 
-/// One piece of a reply as [AssistantText] renders it.
+/// One piece of a reply as [AssistantText] renders it. [fenced] pieces (a
+/// fenced code block, a table) render whole and are not measured.
 typedef ReplyBlock = ({String text, int level, bool fenced});
 
 /// The reply's lines as rendered pieces: null for a blank line, a whole
-/// fenced code block as one piece, and every other line on its own with its
+/// fenced code block or table as one piece, and every other line on its own with its
 /// heading mark and indentation dropped. Rendered alone, an indented line
 /// would read as a code block; its indentation becomes a nesting [level]
 /// instead.
@@ -229,7 +241,7 @@ List<ReplyBlock?> replyBlocks(String text) {
     final line = lines[i];
     // A backtick fence's info string holds no backtick (CommonMark): a line
     // like ```foo``` is inline code, not an opening fence.
-    final fence = RegExp(r'^ {0,3}(`{3,}(?=[^`]*$)|~{3,})').firstMatch(line);
+    final fence = _fenceOpen.firstMatch(line);
     if (fence != null) {
       // An unclosed fence (mid-stream, say) runs to the end of the reply.
       var end = i + 1;
@@ -246,6 +258,27 @@ List<ReplyBlock?> replyBlocks(String text) {
         fenced: true,
       ));
       i = last;
+      continue;
+    }
+    // A table (a row of cells, then its delimiter row) renders whole, up to
+    // the first line without a cell break.
+    if (i + 1 < lines.length &&
+        line.contains('|') &&
+        _tableDelimiter.hasMatch(lines[i + 1])) {
+      var end = i + 2;
+      while (end < lines.length &&
+          lines[end].trim().isNotEmpty &&
+          lines[end].contains('|') &&
+          !_fenceOpen.hasMatch(lines[end])) {
+        end++;
+      }
+      blocks.add((
+        text: lines.sublist(i, end).join('\n'),
+        level: 0,
+        fenced: true,
+      ));
+      indents.clear();
+      i = end - 1;
       continue;
     }
     if (line.trim().isEmpty) {
@@ -273,6 +306,15 @@ List<ReplyBlock?> replyBlocks(String text) {
   }
   return blocks;
 }
+
+/// A line opening a fenced code block. A backtick fence's info string holds
+/// no backtick (CommonMark): a line like ```foo``` is inline code.
+final _fenceOpen = RegExp(r'^ {0,3}(`{3,}(?=[^`]*$)|~{3,})');
+
+/// A GFM table's delimiter row: `---`, `:--`, `--:` cells split by `|`.
+final _tableDelimiter = RegExp(
+  r'^ {0,3}(?=[^|]*\|)\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$',
+);
 
 /// Code that wraps in the reply card instead of scrolling sideways.
 class _WrappedCode extends MarkdownElementBuilder {
