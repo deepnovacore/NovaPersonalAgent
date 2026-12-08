@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {frontendInstructions, HOST_ACTIVATION_PREFIX, LOCAL_MODEL_INSTRUCTION} from '../src/realtime/frontend-instructions.js'
+import {frontendInstructions, HOST_ACTIVATION_PREFIX, LOCAL_MODEL_INSTRUCTION, NOVA_VOICE_IDENTITY, NOVA_TEXT_CONCISE_IDENTITY, NOVA_TEXT_DETAILED_IDENTITY} from '../src/realtime/frontend-instructions.js'
 import {cascadedNarrationInstructions, cascadedResponseGuidance} from '../src/realtime/cascaded/llm.js'
 import {ENGLISH_SYSTEM_PROMPTS} from '../src/realtime/system-prompts.en.js'
 import {parsePromptLanguage} from '../src/realtime/prompt-language.js'
@@ -94,4 +94,23 @@ test('scheduling instructions follow the mode: Chat gets the tool rule, Plan and
     assert.match(workbenchInstructions(mode, 'zh-CN'), /本会话不能创建或管理定时任务/u)
     assert.match(workbenchInstructions(mode, 'en'), /cannot create or manage scheduled tasks/u)
   }
+})
+
+test('text replies are concise in the main chat and detailed in a task conversation; voice keeps the spoken style', () => {
+  assert.ok(frontendInstructions({}).startsWith(NOVA_VOICE_IDENTITY))
+  assert.ok(frontendInstructions({replyStyle: 'concise'}).startsWith(NOVA_TEXT_CONCISE_IDENTITY))
+  assert.ok(frontendInstructions({replyStyle: 'detailed'}).startsWith(NOVA_TEXT_DETAILED_IDENTITY))
+  assert.doesNotMatch(frontendInstructions({replyStyle: 'detailed'}), /口播/u)
+  for (const style of ['concise', 'detailed'] as const) {
+    const zh = frontendInstructions({replyStyle: style})
+    for (const line of zh.split('\n')) assert.equal(typeof ENGLISH_SYSTEM_PROMPTS[line], 'string', line)
+    for (const allowTools of [true, false]) {
+      assert.doesNotMatch(cascadedResponseGuidance(allowTools, 'zh-CN', style), /口播/u)
+      const en = cascadedResponseGuidance(allowTools, 'en', style)
+      assert.doesNotMatch(en, /[\u3400-\u9fff]/u)
+      assert.doesNotMatch(en, /[.!?][A-Za-z]/u)
+    }
+  }
+  assert.match(cascadedResponseGuidance(true, 'en', 'detailed'), /complete and detailed/u)
+  assert.match(cascadedResponseGuidance(true), /口播/u)
 })
