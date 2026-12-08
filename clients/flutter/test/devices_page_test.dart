@@ -68,6 +68,12 @@ void main() {
       // Advanced, chosen before sync is on (board official-hub-1205 A①).
       expect(find.textContaining('连不上'), findsNothing);
       expect(find.byKey(const ValueKey('devices.server')), findsOneWidget);
+      // The phone's own task log lives with its tasks, not with devices.
+      expect(find.text(language == 'zh' ? '执行记录' : 'Activity'), findsNothing);
+      expect(
+        find.text(language == 'zh' ? '扫码连接电脑' : 'Scan to connect a computer'),
+        findsOneWidget,
+      );
       // Alone, there is nobody to hand background work to (board
       // cross-device-1206 ①D).
       expect(find.byKey(const ValueKey('devices.owner.all')), findsNothing);

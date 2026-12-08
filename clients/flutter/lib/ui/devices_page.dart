@@ -17,7 +17,6 @@ import 'components.dart';
 import 'device_picker_sheet.dart';
 import 'home_header.dart' show HeaderKey;
 import 'join_space_page.dart';
-import 'local_tasks.dart';
 import 'motion.dart';
 import 'my_overview.dart' show MyDeviceStatus;
 import 'sync_pages.dart';
@@ -175,6 +174,14 @@ class _DevicesPageState extends State<DevicesPage> {
       error = null;
     });
     try {
+      // Alone in a Space of its own: nothing else would lose it, so it goes
+      // first and this phone joins as a local one would. The join flow keeps
+      // its binding where this one is, so the two can't stand side by side;
+      // cancelling leaves this phone local, its content intact.
+      if (host.sync case final solo? when !solo.removed && _alone(solo)) {
+        await host.eraseSyncedSpace();
+        if (!mounted) return;
+      }
       final directory = await host.syncDirectory();
       // Opened now, before the join saves a binding: opening it afterwards
       // would find a binding without a decided plan and drop it.
@@ -231,6 +238,10 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   bool _removing = false;
+
+  /// No other device in [link]'s Space.
+  bool _alone(SpaceSync link) =>
+      link.chain.members.keys.every((d) => d == link.device);
 
   Future<bool> _remove(SpaceSync link, String device) async {
     final name = deviceLabel(link, device, widget.language);
@@ -369,7 +380,7 @@ class _DevicesPageState extends State<DevicesPage> {
 
   /// Board settings-C ②: this device as the page's one raised card, its
   /// sync state on a chip and the main way on as its buttons.
-  Widget _thisDevice(SpaceSync? link) {
+  Widget _thisDevice(SpaceSync? link, {required bool alone}) {
     final (label, tone) = switch (link?.health) {
       null ||
       SyncHealth.local => (t('只在本机', 'This device only'), NovaTone.neutral),
@@ -386,7 +397,6 @@ class _DevicesPageState extends State<DevicesPage> {
       SyncHealth.offline => (t('离线', 'Offline'), NovaTone.warning),
       SyncHealth.failed => (t('同步出错', 'Sync failed'), NovaTone.danger),
     };
-    final hue = NovaHue.devices;
     final adding = busy && !joining
         ? t('正在准备…', 'Preparing…')
         : t('添加设备', 'Add device');
@@ -402,15 +412,20 @@ class _DevicesPageState extends State<DevicesPage> {
             children: [
               Row(
                 children: [
+                  // Neutral: on this card colour is the sync state's alone.
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      color: hue.withValues(alpha: Nova.dark ? .18 : .12),
+                      color: Nova.inset,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: SizedBox(
                       width: 48,
                       height: 48,
-                      child: Icon(LucideIcons.smartphone, size: 24, color: hue),
+                      child: Icon(
+                        deviceIcon(thisDeviceKind),
+                        size: 24,
+                        color: Nova.text,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -432,7 +447,9 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                 ],
               ),
-              if (link == null) ...[
+              // Alone in its Space too: the computer shows the code, so the
+              // phone must be able to scan it.
+              if (alone) ...[
                 const SizedBox(height: 12),
                 Text(
                   t(
@@ -450,9 +467,7 @@ class _DevicesPageState extends State<DevicesPage> {
                   child: FilledButton(
                     key: const ValueKey('devices.join'),
                     onPressed: busy ? null : () => unawaited(_joinOther()),
-                    child: Text(
-                      t('加入另一台设备上的空间', 'Join a Space from another device'),
-                    ),
+                    child: Text(t('扫码连接电脑', 'Scan to connect a computer')),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -475,35 +490,6 @@ class _DevicesPageState extends State<DevicesPage> {
       ),
     );
   }
-
-  /// Board settings-C ②: what is seldom needed, as quiet rows at the foot.
-  Widget _quiet(
-    String title, {
-    Key? key,
-    String? detail,
-    VoidCallback? onTap,
-  }) => InkWell(
-    key: key,
-    onTap: onTap,
-    child: Container(
-      constraints: const BoxConstraints(minHeight: 44),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: Nova.separator, width: .5)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              detail == null ? title : '$title · $detail',
-              style: TextStyle(color: Nova.secondary, fontSize: 15),
-            ),
-          ),
-          const CupertinoListTileChevron(),
-        ],
-      ),
-    ),
-  );
 
   /// Board cross-device-1206 ①: who does [work]. A tap picks Automatic or a
   /// device; one that cannot (no memory models) is greyed with why.
@@ -646,7 +632,7 @@ class _DevicesPageState extends State<DevicesPage> {
           padding: const EdgeInsets.only(bottom: 28),
           children: [
             if (notice != null) _removedCard(notice),
-            _thisDevice(link),
+            _thisDevice(link, alone: others.isEmpty),
             if (problem != null) NovaNotice(problem, tone: NovaTone.warning),
             if (shownError != null) NovaNotice(shownError),
             if (link != null && recovery != null)
@@ -729,33 +715,30 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                 ],
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-              child: Column(
-                children: [
-                  _quiet(
-                    t('执行记录', 'Activity'),
-                    onTap: () => Navigator.push<void>(
-                      context,
-                      CupertinoPageRoute(
-                        builder: (_) => LocalTasksPage(
-                          life: host.repo,
-                          language: widget.language,
+            NovaSection(
+              children: [
+                NovaTile(
+                  key: const ValueKey('devices.server'),
+                  title: t('同步服务器', 'Sync server'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (switch (link?.hubUrl ?? host.chosenHub) {
+                            '' => null,
+                            final url => hubName(url, widget.language),
+                          }
+                          case final name?)
+                        Text(
+                          name,
+                          style: TextStyle(color: Nova.secondary, fontSize: 15),
                         ),
-                      ),
-                    ),
+                      const SizedBox(width: 6),
+                      const CupertinoListTileChevron(),
+                    ],
                   ),
-                  _quiet(
-                    t('同步服务器', 'Sync server'),
-                    key: const ValueKey('devices.server'),
-                    detail: switch (link?.hubUrl ?? host.chosenHub) {
-                      '' => null,
-                      final url => hubName(url, widget.language),
-                    },
-                    onTap: () => unawaited(_server().then((_) => _changed())),
-                  ),
-                ],
-              ),
+                  onTap: () => unawaited(_server().then((_) => _changed())),
+                ),
+              ],
             ),
           ],
         ),
