@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../sync/schedule_reminders.dart' show reminderDelivery, reminderMoment;
 import 'components.dart';
+import 'reminder_time.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -28,6 +32,7 @@ class _TodoEditorState extends State<TodoEditor> {
   late final note = TextEditingController(
     text: widget.row['note'] as String? ?? '',
   );
+  late String? remindAt = widget.row['remind_at'] as String?;
   late String? due = widget.row['due'] as String?,
       goal = widget.goals.any((g) => g['id'] == widget.row['goal_id'])
           ? widget.row['goal_id'] as String?
@@ -37,7 +42,7 @@ class _TodoEditorState extends State<TodoEditor> {
   @override
   void initState() {
     super.initState();
-    _dirty = editedSince([title, note], () => (due, goal));
+    _dirty = editedSince([title, note], () => (due, goal, remindAt));
     title.addListener(() => setState(() {}));
   }
 
@@ -98,6 +103,27 @@ class _TodoEditorState extends State<TodoEditor> {
     }
   }
 
+  void _save() => Navigator.pop(context, {
+    'title': title.text.trim(),
+    'note': note.text.trim(),
+    'due': due,
+    'goal_id': goal,
+    if (remindAt != widget.row['remind_at']) 'remind_at': remindAt,
+  });
+
+  Future<void> _pickReminder() async {
+    final current = DateTime.tryParse(remindAt ?? '')?.toLocal();
+    final picked = await pickReminderTime(
+      context,
+      initial: current ?? defaultReminderTime(due),
+      language: widget.language,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => remindAt = reminderMoment(picked));
+    // Setting a reminder is when notifications are needed: asked now.
+    if (current == null) unawaited(reminderDelivery());
+  }
+
   Future<void> _pickGoal() async {
     final value = await showNovaActions(
       context,
@@ -153,12 +179,18 @@ class _TodoEditorState extends State<TodoEditor> {
               done: t('Save'),
               onDone: title.text.trim().isEmpty
                   ? null
-                  : () => Navigator.pop(context, {
-                      'title': title.text.trim(),
-                      'note': note.text.trim(),
-                      'due': due,
-                      'goal_id': goal,
-                    }),
+                  : () {
+                      // Time passed while the sheet was open: pick again
+                      // rather than save a reminder that cannot ring.
+                      final at = DateTime.tryParse(remindAt ?? '');
+                      if (remindAt != widget.row['remind_at'] &&
+                          at != null &&
+                          !at.isAfter(DateTime.now())) {
+                        unawaited(_pickReminder());
+                        return;
+                      }
+                      _save();
+                    },
             ),
             const SizedBox(height: 8),
             _group([
@@ -185,6 +217,17 @@ class _TodoEditorState extends State<TodoEditor> {
                 urgent: label?.urgent == true,
                 onTap: _pickDue,
                 clear: due == null ? null : () => setState(() => due = null),
+              ),
+              _row(
+                LucideIcons.bell,
+                t('Reminder'),
+                remindAt == null
+                    ? t('No reminder')
+                    : reminderLabel(DateTime.parse(remindAt!), widget.language),
+                onTap: _pickReminder,
+                clear: remindAt == null
+                    ? null
+                    : () => setState(() => remindAt = null),
               ),
               _row(
                 LucideIcons.flag,
@@ -266,14 +309,23 @@ class _TodoEditorState extends State<TodoEditor> {
             ),
           ),
           if (clear != null)
-            GestureDetector(
+            // Its own 44pt target, so a tap beside it never opens the picker.
+            Semantics(
+              button: true,
+              label: '${t('Clear')} $label',
               onTap: clear,
-              child: Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: Icon(
-                  LucideIcons.circleX,
-                  size: 18,
-                  color: Nova.tertiary,
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: clear,
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Icon(
+                    LucideIcons.circleX,
+                    size: 18,
+                    color: Nova.tertiary,
+                  ),
                 ),
               ),
             )

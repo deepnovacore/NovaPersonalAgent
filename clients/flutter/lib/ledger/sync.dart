@@ -120,7 +120,7 @@ class SyncOptions {
     this.foldAt = 128,
     this.snapshotEvery = 512,
     this.snapshotBytes = 1024 * 1024,
-    this.capacity = 256 * 1024 * 1024,
+    this.capacity = defaultCapacity,
     this.pageSize = 256,
   });
 
@@ -176,6 +176,14 @@ bool _same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 /// Base64 size of [n] raw bytes.
 int _b64Size(int n) => 4 * ((n + 2) ~/ 3);
 
+/// 11 §13: the Space capacity on the hub unless the options say otherwise.
+const defaultCapacity = 256 * 1024 * 1024;
+
+/// 11 §1: whether a payload is over a quarter of the Space capacity, base64
+/// encoded (refused at write time).
+bool payloadTooLarge(Object? payload, {int capacity = defaultCapacity}) =>
+    _b64Size(_bytes(payload)) > capacity / 4;
+
 final _base64 = RegExp(
   r'^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$',
 );
@@ -219,17 +227,32 @@ Iterable<String> _validIds(Iterable<Object?> ops) sync* {
 }
 
 /// 11 §9: blank a forgotten entry's (or deleted day's) text inside a
-/// checkpoint without applying the erase itself.
+/// checkpoint without applying the erase itself. The local `erased` table
+/// keeps the hash of what it said (once per op that wrote it), so a `merge`
+/// still compares with it.
 Json preErase(Json checkpoint, Json op) {
   final body = op['body'] as Json;
   final next = _clone(checkpoint);
   final state = next['state'] as Json;
   final entries = state['entries'] as Json;
   final days = (state['diary'] as Json)['entries'] as Json;
+  void record(String key, String id, Json item, String Function() hash) {
+    final table = (next['erased'] ??= <String, dynamic>{}) as Json;
+    final map = (table[key] ??= <String, dynamic>{}) as Json;
+    if ((map[id] as Json?)?['op'] == item['op']) return;
+    map[id] = <String, dynamic>{'op': item['op'], 'hash': hash()};
+  }
+
   if (op['type'] == 'entry.forget' &&
       body['entry'] is String &&
       entries.containsKey(body['entry'])) {
     final entry = entries[body['entry']] as Json;
+    record(
+      'memory',
+      body['entry'] as String,
+      entry,
+      () => erasedMemoryHash(entry['content']),
+    );
     entry['content'] = <String, dynamic>{};
     entry['evidence'] = [
       for (final item in (entry['evidence'] as List).cast<Json>())
@@ -238,48 +261,46 @@ Json preErase(Json checkpoint, Json op) {
   } else if (op['type'] == 'diary.delete' &&
       body['day'] is String &&
       days.containsKey(body['day'])) {
-    (days[body['day']] as Json)['text'] = '';
+    final day = days[body['day']] as Json;
+    record(
+      'diary',
+      body['day'] as String,
+      day,
+      () => erasedDayHash(day['text'] as String),
+    );
+    day['text'] = '';
   }
   return next;
 }
 
-/// 11 §10, D18: what a joining device brings into the Space it joins: the
-/// user's own memories and forgets, life rows, the profile and the diary. The
-/// joined Space wins every collision (replay `merge`). null when nothing.
-Json? mergeBodyOf(Json state) {
-  Json strip(Object? value) =>
-      {...(value as Map).cast<String, dynamic>()}..remove('op');
-  final memory = [
-    for (final e in (state['entries'] as Map).values)
-      if ((e as Map)['written_by'] == 'user' && e['deleted'] == null) strip(e),
-  ];
-  final forgotten = [...(state['forgotten'] as Map).keys.cast<String>()];
-  final life = state['life'] as Json;
-  final lifeBody = <String, dynamic>{
-    for (final key in const ['todos', 'ideas', 'goals'])
-      if ((life[key] as List).isNotEmpty) key: _clone(life[key]),
-  };
-  final profile = life['profile'] as Json;
-  if ((profile['version'] as int) > 0) {
-    lifeBody['about'] = {
-      'about': profile['about'],
-      'version': profile['version'],
+/// 11 §9: `erased` without the items the checkpoint no longer has as blanked
+/// (their erase was folded in, or another op wrote them since): a checkpoint
+/// with nothing left in it has no table.
+Json _pruneErased(Json checkpoint) {
+  final erased = checkpoint['erased'] as Json?;
+  if (erased == null) return checkpoint;
+  final state = checkpoint['state'] as Json;
+  Json? keep(Object? map, Json items) {
+    if (map == null) return null;
+    final kept = <String, dynamic>{
+      for (final e in (map as Json).entries)
+        if ((items[e.key] as Json?)?['op'] == (e.value as Json)['op'])
+          e.key: e.value,
     };
+    return kept.isEmpty ? null : kept;
   }
-  final diary = state['diary'] as Json;
-  final days = [for (final e in (diary['entries'] as Map).values) strip(e)];
-  final closed = (diary['closed'] as Map).cast<String, dynamic>();
-  final body = <String, dynamic>{
-    if (memory.isNotEmpty) 'memory': memory,
-    if (forgotten.isNotEmpty) 'forgotten': forgotten,
-    if (lifeBody.isNotEmpty) 'life': lifeBody,
-    if (days.isNotEmpty || closed.isNotEmpty)
-      'diary': {
-        if (days.isNotEmpty) 'entries': days,
-        if (closed.isNotEmpty) 'closed': _clone(closed),
-      },
+
+  final memory = keep(erased['memory'], state['entries'] as Json);
+  final days = keep(
+    erased['diary'],
+    (state['diary'] as Json)['entries'] as Json,
+  );
+  final next = withoutErased(checkpoint);
+  if (memory == null && days == null) return next;
+  return {
+    ...next,
+    'erased': {'memory': ?memory, 'diary': ?days},
   };
-  return body.isEmpty ? null : body;
 }
 
 // ---- record plaintext (11 §1) ----
@@ -540,7 +561,8 @@ _Expanded? _feedInner(_Reader reader, SyncIdentity identity, HubEntry entry) {
     if (current['of'] == 'genesis') {
       final checkpoint = checkpointOf(reader.space, payload);
       if (checkpoint == null) return null;
-      reader.checkpoint = checkpoint;
+      // 11 §9: `erased` is local only; one read from the hub says nothing.
+      reader.checkpoint = withoutErased(checkpoint);
       reader.confirmed = [];
       return null;
     }
@@ -707,6 +729,11 @@ class SyncLedger {
 
   String? get broken => _file['broken'] as String?;
 
+  /// 11 §10.1: whether the last pull read the hub to its head, every record
+  /// opened (none stopped at a key not here yet or a newer version).
+  bool get readToHead => _complete;
+  bool _complete = false;
+
   bool get connected => _genesisState != 'none';
 
   /// Own ops or records not on the hub yet.
@@ -721,10 +748,30 @@ class SyncLedger {
   /// The n the next own op will get.
   int get nextN => (_file['n'] as int) + 1;
 
+  /// This file's device id (the author of its own ops).
+  String get device => _device;
+
+  /// Space capacity on the hub: a single payload may use at most a quarter
+  /// of it (11 §1).
+  int get payloadCapacity => _options.capacity;
+
   Map<String, dynamic> get local => _file['local'] as Json;
 
   /// One file-local value (not synced); null removes it.
   void setLocal(String key, Object? value) {
+    _setLocalValue(key, value);
+    _save();
+  }
+
+  /// File-local values (null removes) in one save.
+  void setLocalAll(Map<String, Object?> values) {
+    for (final e in values.entries) {
+      _setLocalValue(e.key, e.value);
+    }
+    _save();
+  }
+
+  void _setLocalValue(String key, Object? value) {
     final next = {...local};
     if (value == null) {
       next.remove(key);
@@ -732,7 +779,6 @@ class SyncLedger {
       next[key] = _clone(value);
     }
     _file['local'] = next;
-    _save();
   }
 
   /// The shown state with its seen ids, as a checkpoint.
@@ -799,9 +845,46 @@ class SyncLedger {
     required String type,
     required Object? body,
     required String at,
+  }) => writeAll([(by: by, type: type, body: body, at: at)]).single;
+
+  /// Appends [drafts] in order and sets the file-local values in [local]
+  /// (null removes) in one save: all of it or, when an op is refused, none of
+  /// it (its numbers stay used). 11 §10.1: a join's merge and its pending mark
+  /// go together.
+  List<Json> writeAll(
+    List<({String by, String type, Object? body, String at})> drafts, {
+    Map<String, Object?> local = const {},
   }) {
     if (broken != null) throw StateError('broken:$broken');
     if (_genesisState == 'disabling') throw StateError('disabling');
+    final before = _clone(_file);
+    final ops = <Json>[];
+    try {
+      for (final d in drafts) {
+        ops.add(_writeOne(by: d.by, type: d.type, body: d.body, at: d.at));
+      }
+    } catch (_) {
+      final n = _file['n'];
+      _file
+        ..clear()
+        ..addAll(before);
+      _file['n'] = n;
+      _save();
+      rethrow;
+    }
+    for (final e in local.entries) {
+      _setLocalValue(e.key, e.value);
+    }
+    _save();
+    return ops;
+  }
+
+  Json _writeOne({
+    required String by,
+    required String type,
+    required Object? body,
+    required String at,
+  }) {
     final n = _allocate('n');
     final device = _device;
     final op = <String, dynamic>{
@@ -813,17 +896,11 @@ class SyncLedger {
       'type': type,
       'body': _clone(body),
     };
-    if (opEnvelope(op) == null) {
-      // A malformed envelope could never be reconciled with its echo; the
-      // number stays used.
-      _save();
-      throw StateError('invalid_op');
-    }
-    if (_tooLarge(op)) {
-      // 11 §1: refused at write time; the number stays used.
-      _save();
-      throw StateError('payload_too_large');
-    }
+    // A malformed envelope could never be reconciled with its echo; the
+    // number stays used.
+    if (opEnvelope(op) == null) throw StateError('invalid_op');
+    // 11 §1: refused at write time; the number stays used.
+    if (_tooLarge(op)) throw StateError('payload_too_large');
     if (!connected) {
       final erase = _isErase(op);
       _confirmed = _redact([..._confirmed, op]);
@@ -835,21 +912,21 @@ class SyncLedger {
       _pending = [..._pending, op];
       if (_isErase(op)) _eraseNow();
     }
-    _save();
     return op;
   }
 
   /// 11 §1: a payload may use at most a quarter of the Space capacity,
   /// base64 encoded.
   bool _tooLarge(Object? payload) =>
-      _b64Size(_bytes(payload)) > _options.capacity / 4;
+      payloadTooLarge(payload, capacity: _options.capacity);
 
   List<Json> _redact(List<Json> ops) => redact(
     ops,
-    seen: _checkpoint['seen'],
+    base: _checkpoint,
   ).map((op) => Map<String, dynamic>.from(op as Map)).toList();
 
-  bool _hasCheckpointContent() => !_same(_checkpoint, emptyCheckpoint(_space));
+  bool _hasCheckpointContent() =>
+      !_same(withoutErased(_checkpoint), emptyCheckpoint(_space));
 
   void _fold() {
     _checkpoint = replayFrom(_space, _checkpoint, _confirmed);
@@ -863,6 +940,7 @@ class SyncLedger {
   /// 11 §9: keep checkpoint, confirmed and pending free of text that an
   /// unconfirmed erase removes.
   void _reErase() {
+    _checkpoint = _pruneErased(_checkpoint);
     for (final op in _pendingErases()) {
       _checkpoint = preErase(_checkpoint, op);
     }
@@ -958,6 +1036,9 @@ class SyncLedger {
   // ---- genesis (11 §1, §2) ----
 
   void _sealGenesis(int gen) {
+    // 11 §9: the genesis is the Space's checkpoint as sent, blanked items and
+    // all: nothing compares by hash after it.
+    _checkpoint = withoutErased(_checkpoint);
     final text = jsonEncode(_checkpoint);
     _setGenesis('sealed', gen);
     _outbox = [
@@ -1318,6 +1399,7 @@ class SyncLedger {
     bool checkErases = true,
     int? until,
   }) async {
+    _complete = false;
     final reader = _reader().copy();
     final mine = {for (final op in _pending) op['id']};
     final owedNew = <Json>[];
@@ -1428,6 +1510,7 @@ class SyncLedger {
       return _inSeen(_checkpoint, device, n);
     });
     _owed = [..._owed, ...owedNew];
+    _complete = reachedHead;
     if (reachedHead) {
       _uncertain = [];
       // Every accepted own record has been read now: an op still unread was
@@ -1586,7 +1669,7 @@ class SyncLedger {
     }
     return _Reader(
       space: _space,
-      checkpoint: checkpoint,
+      checkpoint: withoutErased(checkpoint),
       confirmed: [],
       open: [for (final group in open) Map<String, dynamic>.from(group as Map)],
       cursor: snapshot['snapshotSeq'] as int,
@@ -1740,7 +1823,7 @@ class SyncLedger {
       'v': 1,
       'ledger': ledgerVersion,
       'seq': cursor,
-      'checkpoint': checkpoint,
+      'checkpoint': withoutErased(checkpoint),
       'open': open,
     });
     final epoch = _identity.epoch();

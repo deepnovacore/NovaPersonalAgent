@@ -1,5 +1,5 @@
 import {fail, reduceLife, type LifeState} from './life.js'
-import {equalJson, fingerprint, isDay, isKind, isTimestamp, same, type Json, type JsonObject} from './primitives.js'
+import {equalJson, fingerprint, h, isDay, isKind, isTimestamp, same, type Json, type JsonObject} from './primitives.js'
 
 // §3-§6 of 09-ledger-spec.md. replay() is pure and never throws.
 
@@ -238,11 +238,12 @@ function isImportBody(value: Json): value is JsonObject {
 
 /** 11-sync-spec §10: the joining device's own data, merged into an existing Space. */
 function isMergeBody(value: Json): value is JsonObject {
-  if (!isObject(value) || !keysWithin(value, [], ['memory', 'forgotten', 'life', 'diary']) || Object.keys(value).length === 0) return false
+  if (!isObject(value) || !keysWithin(value, [], ['memory', 'forgotten', 'life', 'diary', 'replace'])) return false
+  if (!['memory', 'forgotten', 'life', 'diary'].some(key => has(value, key))) return false
   if (has(value, 'memory') && !(Array.isArray(value.memory) && value.memory.every(entry => isMemoryEntry(entry) && entry.deleted === null))) return false
   if (has(value, 'forgotten') && !(Array.isArray(value.forgotten) && value.forgotten.every(isHash))) return false
+  const life = has(value, 'life') ? value.life : {}
   if (has(value, 'life')) {
-    const life = value.life
     if (!isObject(life) || !keysWithin(life, [], ['todos', 'ideas', 'goals', 'about'])) return false
     for (const key of ['todos', 'ideas', 'goals']) if (has(life, key) && !isLifeRows(life[key])) return false
     if (has(life, 'about')) {
@@ -251,13 +252,48 @@ function isMergeBody(value: Json): value is JsonObject {
       if (typeof about.about !== 'string' || typeof about.version !== 'number' || about.version < 1) return false
     }
   }
+  const diary = has(value, 'diary') ? value.diary : {}
   if (has(value, 'diary')) {
-    const diary = value.diary
     if (!isObject(diary) || !keysWithin(diary, [], ['entries', 'closed'])) return false
     if (has(diary, 'entries') && !(Array.isArray(diary.entries) && diary.entries.every(isDiaryEntry))) return false
     if (has(diary, 'closed') && !(isObject(diary.closed) && Object.entries(diary.closed).every(([day, flag]) => isDay(day) && flag === true))) return false
   }
+  if (has(value, 'replace')) {
+    // §10.2: every replacement names an item the body brings, with the base it was decided against.
+    const replace = value.replace
+    if (!isObject(replace) || !keysWithin(replace, [], ['memory', 'todos', 'ideas', 'goals', 'about', 'diary']) || Object.keys(replace).length === 0) return false
+    const ids = (list: Json | undefined, key: string): Set<string> =>
+      new Set(Array.isArray(list) ? list.map(item => (item as JsonObject)[key] as string) : [])
+    const names = (map: Json | undefined, brought: Set<string>, base: (v: Json) => boolean): boolean =>
+      isObject(map) && Object.keys(map).length > 0 && Object.entries(map).every(([key, v]) => brought.has(key) && base(v))
+    const lifeObject = life as JsonObject, diaryObject = diary as JsonObject
+    if (has(replace, 'memory') && !names(replace.memory, ids(value.memory, 'id'), nonEmpty)) return false
+    for (const key of ['todos', 'ideas', 'goals']) {
+      if (has(replace, key) && !names(replace[key], ids(lifeObject[key], 'id'), v => typeof v === 'number' && v >= 1)) return false
+    }
+    if (has(replace, 'about') && !(has(lifeObject, 'about') && typeof replace.about === 'number' && replace.about >= 1)) return false
+    if (has(replace, 'diary') && !names(replace.diary, ids(diaryObject.entries, 'day'), nonEmpty)) return false
+  }
   return true
+}
+
+/**
+ * §10.3: two memories that say the same thing (no conflict). `hash`: `a`'s content was blanked by a pre-erase
+ * (11 §9) and this is the hash of what it said, compared instead.
+ */
+function sameMemory(a: JsonObject, b: JsonObject, hash?: string): boolean {
+  const content = hash === undefined ? equalJson(a.content!, b.content!) : fingerprint(b.content!) === hash
+  return a.deleted === null && a.kind === b.kind && a.origin === b.origin && content && equalJson(a.valid_until ?? null, b.valid_until ?? null)
+}
+
+/** 11 §9: the comparison hash a pre-erase keeps for a blanked memory's content. */
+export function erasedMemoryHash(content: Json): string {
+  return fingerprint(content)
+}
+
+/** 11 §9: the comparison hash a pre-erase keeps for a blanked diary day's text. */
+export function erasedDayHash(text: string): string {
+  return h(text)
 }
 
 // ---- §5 rules ----
@@ -265,7 +301,7 @@ function isMergeBody(value: Json): value is JsonObject {
 interface Rule {
   by: readonly By[]
   body: (body: Json) => boolean
-  apply: (state: LedgerState, op: Op) => void
+  apply: (state: LedgerState, op: Op, erased?: Erased) => void
 }
 
 type Verdict = 'stale' | 'rejected' | 'unchanged' | 'write'
@@ -464,52 +500,123 @@ const RULES: Record<string, Rule> = {
       }
     },
   },
-  // 11-sync-spec §10. The Space joined wins every collision; items are skipped one by one, never the whole op.
+  // 11-sync-spec §10.4. No side wins by default: the joining device's body says what replaces what (against a
+  // base), identical items are skipped, and every other collision keeps both sides.
   merge: {
     by: ['system'],
     body: isMergeBody,
-    apply(state, op) {
+    apply(state, op, erased) {
       const body = op.body as JsonObject
+      const replace = (body.replace ?? {}) as Record<string, Json>
+      const replaces = (key: string, id: string): Json | undefined => {
+        const map = replace[key] as Record<string, Json> | undefined
+        return map !== undefined && has(map, id) ? map[id] : undefined
+      }
+      const forked = (id: string): string => `${id}~${op.id}`
+      // 11 §9: an item a pre-erase blanked compares by the hash of what it said, while its op still wrote it.
+      const blanked = (key: 'memory' | 'diary', id: string, cur: JsonObject): string | undefined => {
+        const map = erased?.[key]
+        return map !== undefined && has(map, id) && map[id]!.op === cur.op ? map[id]!.hash : undefined
+      }
       for (const hash of (body.forgotten ?? []) as string[]) put(state.forgotten, hash, true)
+      const seen = new Set<string>()
       for (const entry of (body.memory ?? []) as JsonObject[]) {
         const id = entry.id as string
-        if (has(state.entries, id) || (entry.hashes as string[]).some(hash => has(state.forgotten, hash))) continue
-        put(state.entries, id, {...entry, op: op.id})
+        if (seen.has(id)) continue
+        seen.add(id)
+        if ((entry.hashes as string[]).some(hash => has(state.forgotten, hash))) continue
+        const cur = has(state.entries, id) ? state.entries[id]! : null
+        if (cur === null) put(state.entries, id, {...entry, op: op.id})
+        else if (sameMemory(cur, entry, blanked('memory', id, cur))) continue
+        else if (replaces('memory', id) === cur.op) put(state.entries, id, {...entry, op: op.id})
+        else if (!has(state.entries, forked(id))) put(state.entries, forked(id), {...entry, id: forked(id), op: op.id})
       }
       const life = (body.life ?? {}) as JsonObject
       for (const key of ['todos', 'ideas', 'goals'] as const) {
         const rows = state.life[key]
-        const ids = new Set(rows.map(row => row.id as string))
+        const taken = new Set<string>()
         for (const row of (life[key] ?? []) as JsonObject[]) {
-          if (ids.has(row.id as string)) continue
-          ids.add(row.id as string)
-          rows.push(row)
+          const id = row.id as string
+          if (taken.has(id)) continue
+          taken.add(id)
+          const at = rows.findIndex(item => item.id === id)
+          if (at < 0) { rows.push(row); continue }
+          const cur = rows[at]!
+          if (equalJson(cur, row)) continue
+          if (replaces(key, id) === cur.version) rows[at] = {...row, version: Math.max(cur.version as number, row.version as number) + 1}
+          else if (!rows.some(item => item.id === forked(id))) rows.push({...row, id: forked(id)})
         }
       }
       const about = life.about as {about: string, version: number} | undefined
-      if (about !== undefined && state.life.profile.version === 0) state.life.profile = {about: about.about, version: about.version}
+      const profile = state.life.profile as {about: string, version: number}
+      if (about !== undefined && about.about !== profile.about) {
+        if (profile.version === 0) state.life.profile = {about: about.about, version: about.version}
+        else {
+          const version = Math.max(profile.version, about.version) + 1
+          const text = replace.about === profile.version ? about.about : `${profile.about}\n\n${about.about}`
+          state.life.profile = {about: text, version}
+        }
+      }
       const diary = (body.diary ?? {}) as {entries?: JsonObject[], closed?: Record<string, true>}
-      for (const day of Object.keys(diary.closed ?? {})) put(state.diary.closed, day, true)
+      const days = state.diary.entries, closed = state.diary.closed
+      for (const day of Object.keys(diary.closed ?? {})) if (!has(days, day)) put(closed, day, true)
+      const written = new Set<string>()
       for (const entry of diary.entries ?? []) {
         const day = entry.day as string
-        if (has(state.diary.entries, day) || has(state.diary.closed, day)) continue
-        put(state.diary.entries, day, {...entry, op: op.id})
+        if (written.has(day)) continue
+        written.add(day)
+        const cur = has(days, day) ? days[day]! : null
+        if (cur !== null) {
+          const hash = blanked('diary', day, cur)
+          if (hash === undefined ? cur.text === entry.text : erasedDayHash(entry.text as string) === hash) continue
+        }
+        const base = replaces('diary', day)
+        if (cur === null || base === cur.op) {
+          put(days, day, {...entry, op: op.id})
+        } else {
+          const sources = [...(cur.sources as Json[])]
+          for (const source of entry.sources as Json[]) if (!sources.some(item => equalJson(item, source))) sources.push(source)
+          put(days, day, {...cur, text: `${cur.text as string}\n\n${entry.text as string}`, sources, op: op.id})
+        }
+        delete closed[day]
       }
     },
   },
 }
 
-/** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`. */
-export const LEDGER_VERSION = 2
+/** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`, decided item by item (§10). */
+export const LEDGER_VERSION = 3
 
 // ---- §7.1 checkpoints ----
 
 /** Seen ids per device as sorted, disjoint, non-touching closed ranges of n. */
 export type Seen = Record<string, [number, number][]>
 
+/**
+ * 11 §9: local only, never sent or shown. For each item a pre-erase blanked in the checkpoint: the op that wrote it
+ * then and the hash of what it said, so a `merge` compares with the item as the Space has it.
+ */
+export interface ErasedItem {op: string, hash: string}
+export interface Erased {memory?: Record<string, ErasedItem>, diary?: Record<string, ErasedItem>}
+
 export interface Checkpoint {
   state: LedgerState
   seen: Seen
+  erased?: Erased
+}
+
+/** `checkpoint` without its local `erased` table (11 §9): what may be sent, shown or exported. */
+export function withoutErased(checkpoint: Checkpoint): Checkpoint {
+  if (checkpoint.erased === undefined) return checkpoint
+  const {erased: _erased, ...rest} = checkpoint
+  return rest
+}
+
+function isErased(value: Json | undefined): boolean {
+  if (!isObject(value) || !keysWithin(value, [], ['memory', 'diary'])) return false
+  const items = (map: Json | undefined, key: (id: string) => boolean): boolean => map === undefined || (isObject(map) &&
+    Object.entries(map).every(([id, item]) => key(id) && isObject(item) && keysWithin(item, ['op', 'hash']) && nonEmpty(item.op) && isHash(item.hash)))
+  return items(value.memory, id => id !== '') && items(value.diary, isDay)
 }
 
 export function emptyCheckpoint(space: string): Checkpoint {
@@ -578,7 +685,8 @@ function isSeen(value: Json | undefined): value is JsonObject {
 
 /** §7.1: a checkpoint read back from storage holds for `space`. */
 export function isCheckpoint(space: string, value: unknown): value is Checkpoint {
-  if (!isObject(value) || !keysWithin(value, ['state', 'seen'])) return false
+  if (!isObject(value) || !keysWithin(value, ['state', 'seen'], ['erased'])) return false
+  if (has(value, 'erased') && !isErased(value.erased)) return false
   const {state, seen} = value
   // The state may nest one level deeper than an op.
   if (!isObject(state) || !isJson(state, 0) || !isSeen(seen)) return false
@@ -623,7 +731,7 @@ export function replayFrom(checkpoint: Checkpoint, ops: unknown): Checkpoint {
         continue
       }
       const next = copy(state)
-      rule.apply(next, op)
+      rule.apply(next, op, checkpoint.erased)
       state = next
     } catch {
       // A §3 step-6 refusal (Rejected) or a value too deep to inspect: replay never throws.
@@ -631,7 +739,10 @@ export function replayFrom(checkpoint: Checkpoint, ops: unknown): Checkpoint {
     }
   }
   state.dropped = dropped
-  return {state, seen: seenWith(checkpoint.seen, added)}
+  // 11 §9: `erased` goes along unchanged; an entry a later op rewrote no longer matches its op.
+  const next: Checkpoint = {state, seen: seenWith(checkpoint.seen, added)}
+  if (checkpoint.erased !== undefined) next.erased = checkpoint.erased
+  return next
 }
 
 /** §3 + §5: fold `ops` in the order given. Never throws. */
@@ -682,10 +793,81 @@ function validOp(raw: unknown): Op | null {
  * text, and an effective diary.drop blanks that day's text in the earlier op its
  * `write` names. Invalid ops are returned untouched. Never throws; idempotent.
  */
-export function redact(ops: unknown, seen: Seen = {}): unknown[] {
+/**
+ * 11 §10.4: replaying `list` from `base`, for each `merge` replay applies (by op index): the id each merged memory
+ * landed under (its own or `<id>~<op>`; absent when skipped) and the diary days it wrote; `heads`, the checkpoint it
+ * was replayed from; `kept`, the items a merge compared with (`<op> <entry id>` or `<op> @<day>`, the op that wrote the
+ * Space's item at the time): blanking those would change the comparison. Their text leaves with the compaction the
+ * erase triggers (§9).
+ */
+interface MergeReplay {
+  landed: Map<number, {memory: Map<string, string>, days: Set<string>}>
+  heads: Map<number, Checkpoint>
+  kept: Set<string>
+}
+
+function mergeReplay(list: unknown[], valid: (Op | null)[], base: Checkpoint): MergeReplay {
+  const out: MergeReplay = {landed: new Map(), heads: new Map(), kept: new Set()}
+  if (!valid.some(op => op?.type === 'merge')) return out
+  let head = base
+  for (const [index, raw] of list.entries()) {
+    const op = valid[index]
+    // §3 step 2, §7.1: a merge whose id replay has already taken does nothing.
+    const isMerge = op?.type === 'merge' && !seenHas(head.seen, op)
+    const body = isMerge ? op!.body as JsonObject : {}
+    const memory = (body.memory ?? []) as JsonObject[]
+    const diary = ((body.diary as JsonObject | undefined)?.entries ?? []) as JsonObject[]
+    if (isMerge) {
+      const entries = head.state.entries, days = head.state.diary.entries
+      for (const entry of memory) if (has(entries, entry.id as string)) out.kept.add(`${entries[entry.id as string]!.op as string} ${entry.id as string}`)
+      for (const entry of diary) if (has(days, entry.day as string)) out.kept.add(`${days[entry.day as string]!.op as string} @${entry.day as string}`)
+      out.heads.set(index, head)
+    }
+    head = replayFrom(head, [raw])
+    if (!isMerge) continue
+    const entries = head.state.entries, days = head.state.diary.entries
+    const landedMemory = new Map<string, string>()
+    for (const entry of memory) {
+      const id = entry.id as string, forked = `${id}~${op!.id}`
+      if (has(entries, id) && entries[id]!.op === op!.id) landedMemory.set(id, id)
+      else if (has(entries, forked) && entries[forked]!.op === op!.id) landedMemory.set(id, forked)
+    }
+    const landedDays = new Set<string>()
+    for (const entry of diary) if (has(days, entry.day as string) && days[entry.day as string]!.op === op!.id) landedDays.add(entry.day as string)
+    out.landed.set(index, {memory: landedMemory, days: landedDays})
+  }
+  return out
+}
+
+/** 11 §10.4: where replay put things, not what they say: every item's id with the op that wrote it. */
+function landing(state: LedgerState): string {
+  const life = state.life
+  return JSON.stringify({
+    memory: Object.keys(state.entries).sort().map(id => [id, state.entries[id]!.op]),
+    life: (['todos', 'ideas', 'goals'] as const).map(key => (life[key] as JsonObject[]).map(row => row.id)),
+    about: (life.profile as {version: number}).version,
+    diary: Object.keys(state.diary.entries).sort().map(day => [day, state.diary.entries[day]!.op]),
+  })
+}
+
+/**
+ * §6: blank the text a later effective forget, delete or drop erases, so that replaying the result from `base` gives
+ * the same state as replaying `ops`. `base` is the checkpoint `ops` follow (or only its `seen`, for logs without a
+ * `merge`): a `merge` decides by comparing with the state before it (11 §10.4).
+ */
+export function redact(ops: unknown, base: Checkpoint | Seen = {}): unknown[] {
   if (!Array.isArray(ops)) return []
   const list = ops as unknown[]
+  // A checkpoint-shaped base that does not hold is the empty checkpoint; anything else is a `seen` (or none).
+  const state = isObject(base as Json) ? (base as JsonObject).state : undefined
+  const space = isObject(state) ? state.space : undefined
+  const checkpoint: Checkpoint = isObject(state)
+    ? typeof space === 'string' && isCheckpoint(space, base) ? base as Checkpoint : emptyCheckpoint('')
+    : {state: emptyState(''), seen: isSeen(base as Json) ? base as Seen : {}}
+  const seen = checkpoint.seen
   const valid = list.map(validOp)
+  const merges = mergeReplay(list, valid, checkpoint)
+  const kept = (op: Op, item: string): boolean => merges.kept.has(`${op.id} ${item}`)
   // A forget/delete only triggers redaction when replay would apply it: its id
   // must not have been taken by an earlier envelope-valid op (§3 step 2).
   const taken = new Set<string>()
@@ -709,6 +891,8 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
   // "<op id> <day>" pairs named by an effective diary.drop.
   const dropped = new Set<string>()
   const named = (op: Op, day: Json | undefined): boolean => dropped.has(`${op.id} ${day as string}`)
+  const erasedDay = (op: Op, day: Json | undefined): boolean => (closed.has(day as string) || named(op, day)) && !kept(op, `@${day as string}`)
+  const erasedEntry = (op: Op, id: string): boolean => forgotten.has(id) && !kept(op, id)
   const out = list.slice()
   for (let index = list.length - 1; index >= 0; index -= 1) {
     const op = valid[index]
@@ -720,25 +904,37 @@ export function redact(ops: unknown, seen: Seen = {}): unknown[] {
       else dropped.add(`${body.write as string} ${body.day as string}`)
       continue
     }
-    if (op.type === 'entry.put' && forgotten.has(body.entry as string)) {
+    if (op.type === 'entry.put' && erasedEntry(op, body.entry as string)) {
       out[index] = {...op, body: redactPut(body)}
-    } else if (op.type === 'extract.commit' && (body.puts as JsonObject[]).some(item => forgotten.has(item.entry as string))) {
-      out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => forgotten.has(item.entry as string) ? redactPut(item) : item)}}
-    } else if (op.type === 'diary.write' && (closed.has(body.day as string) || named(op, body.day))) {
+    } else if (op.type === 'extract.commit' && (body.puts as JsonObject[]).some(item => erasedEntry(op, item.entry as string))) {
+      out[index] = {...op, body: {...body, puts: (body.puts as JsonObject[]).map(item => erasedEntry(op, item.entry as string) ? redactPut(item) : item)}}
+    } else if (op.type === 'diary.write' && erasedDay(op, body.day)) {
       out[index] = {...op, body: {...body, text: ''}}
     } else if (op.type === 'import' || op.type === 'merge') {
       const memory = body.memory as JsonObject[] | undefined
       const diary = body.diary as {entries?: JsonObject[], closed?: JsonObject} | undefined
-      const touchesMemory = memory?.some(entry => forgotten.has(entry.id as string)) ?? false
-      const blank = (day: Json | undefined): boolean => closed.has(day as string) || named(op, day)
+      // 11 §10.4: a merged item is erased where replay put it (its own id or `<id>~<op>`) and only where the merge
+      // wrote it: a skipped copy is not the Space's item.
+      const landed = op.type === 'merge' ? merges.landed.get(index) ?? {memory: new Map<string, string>(), days: new Set<string>()} : null
+      const gone = (entry: JsonObject): boolean => {
+        const at = landed === null ? entry.id as string : landed.memory.get(entry.id as string)
+        return at !== undefined && erasedEntry(op, at)
+      }
+      const blank = (day: Json | undefined): boolean => (landed === null || landed.days.has(day as string)) && erasedDay(op, day)
+      const touchesMemory = memory?.some(gone) ?? false
       const touchesDiary = diary?.entries?.some(entry => blank(entry.day)) ?? false
       if (!touchesMemory && !touchesDiary) continue
       const next: JsonObject = {...body}
-      if (memory !== undefined) next.memory = memory.map(entry => forgotten.has(entry.id as string) ? redactPut(entry) : entry)
+      if (memory !== undefined) next.memory = memory.map(entry => gone(entry) ? redactPut(entry) : entry)
       if (diary?.entries !== undefined) {
         next.diary = {...diary, entries: diary.entries.map(entry => blank(entry.day) ? {...entry, text: ''} : entry)}
       }
-      out[index] = {...op, body: next}
+      const redacted = {...op, body: next}
+      // 11 §10.4: a merge that would land differently with its copies blank (one now equal to the item it meets, or
+      // to a fork it made itself) keeps them; their text leaves with the compaction the erase triggers (§9).
+      const head = landed === null ? undefined : merges.heads.get(index)
+      if (head !== undefined && landing(replayFrom(head, [list[index]]).state) !== landing(replayFrom(head, [redacted]).state)) continue
+      out[index] = redacted
     }
   }
   return out

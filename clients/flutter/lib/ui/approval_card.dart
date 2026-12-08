@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -316,7 +318,8 @@ class _ApprovalCardState extends State<ApprovalCard> {
           text: TextSpan(text: text, style: style),
           maxLines: _previewLines,
           textDirection: Directionality.of(context),
-        )..layout(maxWidth: box.maxWidth - 24);
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: math.max(0, box.maxWidth - 24));
         final long = painter.didExceedMaxLines;
         painter.dispose();
         return Container(

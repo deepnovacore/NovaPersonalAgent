@@ -1,3 +1,5 @@
+import '../sync/reminder_misses.dart';
+import 'reminder_marks.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
@@ -118,7 +120,7 @@ class TimelinePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, ReminderMisses.shared]),
     builder: (context, _) {
       final current = (now ?? DateTime.now()).toLocal();
       final life = store.snapshot?.object('life') ?? <String, dynamic>{};
@@ -445,6 +447,12 @@ class TimelinePage extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (reminderBadge(row, language, now: now)
+                          case final badge?) ...[
+                        const Spacer(),
+                        badge,
+                        const SizedBox(width: 10),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 5),
@@ -457,6 +465,7 @@ class TimelinePage extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  ?reminderMissLine(row, language),
                   if (note.isNotEmpty) ...[
                     const SizedBox(height: 5),
                     Text(

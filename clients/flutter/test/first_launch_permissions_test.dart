@@ -70,32 +70,21 @@ Future<List<String>> _launch(
 }
 
 void main() {
-  testWidgets('a fresh iOS install asks for nothing at launch', (tester) async {
-    final calls = await _launch(tester, TargetPlatform.iOS);
-    expect(find.text('Continue'), findsNothing);
-    for (final method in [
-      'requestNotifications',
-      'preparePermissions',
-      'requestPermission',
-    ]) {
-      expect(calls, isNot(contains(method)), reason: method);
-    }
-    await tester.pumpWidget(const SizedBox());
-    debugDefaultTargetPlatformOverride = null;
-  });
-
-  testWidgets('Android keeps its one-time notification request', (
-    tester,
-  ) async {
-    final calls = await _launch(tester, TargetPlatform.android);
-    expect(calls.where((e) => e == 'requestNotifications'), hasLength(1));
-    expect(
-      (await SharedPreferences.getInstance()).getBool(
-        'notifications_requested_v1',
-      ),
-      isTrue,
-    );
-    await tester.pumpWidget(const SizedBox());
-    debugDefaultTargetPlatformOverride = null;
-  });
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('a fresh ${platform.name} install asks for nothing at launch', (
+      tester,
+    ) async {
+      final calls = await _launch(tester, platform);
+      expect(find.text('Continue'), findsNothing);
+      for (final method in [
+        'requestNotifications',
+        'preparePermissions',
+        'requestPermission',
+      ]) {
+        expect(calls, isNot(contains(method)), reason: method);
+      }
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 }

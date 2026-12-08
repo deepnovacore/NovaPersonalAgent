@@ -760,6 +760,284 @@
      ]
     }
    }
+  },
+  {
+   "name": "a merge compares an item a pre-erase blanked by the hash of what it said: identical copies are skipped, an empty copy of a blanked item still forks; the erased table goes along unchanged",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1",
+       "hash": "d1bf2cd0a5965a57601fd9c39870fea8e2b3fd65caa6c6e2c45c7ac0e735197f"
+      },
+      "e2": {
+       "op": "A:2",
+       "hash": "b7d13a50f443082c87d06f494e488f3742b50ff22e6e2b0af18cefe94385e2e4"
+      }
+     },
+     "diary": {
+      "2026-12-01": {
+       "op": "A:3",
+       "hash": "cc3f7063ec3197cfceda2d6c17abc0623fc8e6b31bc2ca029f993da3dc51a2ac"
+      }
+     }
+    }
+   },
+   "ops": [
+    {
+     "id": "B:1",
+     "device": "B",
+     "n": 1,
+     "at": "2026-12-02T08:00:04.000Z",
+     "by": "system",
+     "type": "merge",
+     "body": {
+      "memory": [
+       {
+        "id": "e1",
+        "kind": "fact",
+        "origin": "stated",
+        "written_by": "user",
+        "deleted": null,
+        "content": {
+         "text": "secret tea"
+        },
+        "evidence": [
+         {
+          "ref": "local:chat:c9:e1"
+         }
+        ],
+        "hashes": [],
+        "valid_until": null,
+        "created_at": "2026-11-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z"
+       },
+       {
+        "id": "e2",
+        "kind": "fact",
+        "origin": "stated",
+        "written_by": "user",
+        "deleted": null,
+        "content": {},
+        "evidence": [
+         {
+          "ref": "local:chat:c9:e2"
+         }
+        ],
+        "hashes": [],
+        "valid_until": null,
+        "created_at": "2026-11-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z"
+       }
+      ],
+      "diary": {
+       "entries": [
+        {
+         "id": "diary:2026-12-01",
+         "day": "2026-12-01",
+         "text": "secret diary",
+         "sources": [],
+         "generated_at": "2026-12-02T08:00:03.000Z"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      },
+      "e2~B:1": {
+       "id": "e2~B:1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c9:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-11-01T00:00:00Z",
+       "updated_at": "2026-11-01T00:00:00Z",
+       "op": "B:1"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ],
+     "B": [
+      [
+       1,
+       1
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1",
+       "hash": "d1bf2cd0a5965a57601fd9c39870fea8e2b3fd65caa6c6e2c45c7ac0e735197f"
+      },
+      "e2": {
+       "op": "A:2",
+       "hash": "b7d13a50f443082c87d06f494e488f3742b50ff22e6e2b0af18cefe94385e2e4"
+      }
+     },
+     "diary": {
+      "2026-12-01": {
+       "op": "A:3",
+       "hash": "cc3f7063ec3197cfceda2d6c17abc0623fc8e6b31bc2ca029f993da3dc51a2ac"
+      }
+     }
+    }
+   }
   }
  ],
  "redact": [
@@ -1423,6 +1701,105 @@
        4
       ]
      ]
+    }
+   }
+  },
+  {
+   "name": "a local erased table: blanked items with the op that wrote them and the hash of what they said",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {},
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1",
+       "hash": "d1bf2cd0a5965a57601fd9c39870fea8e2b3fd65caa6c6e2c45c7ac0e735197f"
+      },
+      "e2": {
+       "op": "A:2",
+       "hash": "b7d13a50f443082c87d06f494e488f3742b50ff22e6e2b0af18cefe94385e2e4"
+      }
+     },
+     "diary": {
+      "2026-12-01": {
+       "op": "A:3",
+       "hash": "cc3f7063ec3197cfceda2d6c17abc0623fc8e6b31bc2ca029f993da3dc51a2ac"
+      }
+     }
     }
    }
   }
@@ -4834,6 +5211,825 @@
       ]
      ]
     }
+   }
+  },
+  {
+   "name": "erased is not an object",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": []
+   }
+  },
+  {
+   "name": "erased has another key",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {},
+     "todos": {}
+    }
+   }
+  },
+  {
+   "name": "an erased memory item without its hash",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased memory item with another key",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1",
+       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "text": "x"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased item whose hash is not sha256 hex",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "A:1",
+       "hash": "ABC"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased item with an empty op",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "e1": {
+       "op": "",
+       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased diary key that is not a day",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "diary": {
+      "2026-13-01": {
+       "op": "A:3",
+       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased memory key that is empty",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": {
+     "memory": {
+      "": {
+       "op": "A:1",
+       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "an erased table that is null",
+   "space": "s1",
+   "checkpoint": {
+    "state": {
+     "space": "s1",
+     "entries": {
+      "e1": {
+       "id": "e1",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret tea"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e1"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:01.000Z",
+       "updated_at": "2026-12-02T08:00:01.000Z",
+       "op": "A:1"
+      },
+      "e2": {
+       "id": "e2",
+       "kind": "fact",
+       "origin": "stated",
+       "written_by": "user",
+       "deleted": null,
+       "content": {
+        "text": "secret milk"
+       },
+       "evidence": [
+        {
+         "ref": "local:chat:c1:e2"
+        }
+       ],
+       "hashes": [],
+       "valid_until": null,
+       "created_at": "2026-12-02T08:00:02.000Z",
+       "updated_at": "2026-12-02T08:00:02.000Z",
+       "op": "A:2"
+      }
+     },
+     "forgotten": {},
+     "receipts": {},
+     "life": {
+      "todos": [],
+      "ideas": [],
+      "goals": [],
+      "profile": {
+       "about": "",
+       "version": 0
+      }
+     },
+     "life_receipts": {},
+     "diary": {
+      "entries": {
+       "2026-12-01": {
+        "id": "diary:2026-12-01",
+        "day": "2026-12-01",
+        "text": "secret diary",
+        "sources": [],
+        "generated_at": "2026-12-02T08:00:03.000Z",
+        "op": "A:3"
+       }
+      },
+      "closed": {}
+     },
+     "dropped": 0
+    },
+    "seen": {
+     "A": [
+      [
+       1,
+       3
+      ]
+     ]
+    },
+    "erased": null
    }
   }
  ]

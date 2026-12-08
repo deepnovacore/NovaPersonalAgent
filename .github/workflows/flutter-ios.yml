@@ -84,6 +84,7 @@ jobs:
           # Deployment endpoints live only in repository secrets; empty on forks.
           NOVA_HUB_URL: ${{ secrets.NOVA_HUB_URL }}
           NOVA_PUSH_GATEWAY_URL: ${{ secrets.NOVA_PUSH_GATEWAY_URL }}
+          NOVA_TELEMETRY_URL: ${{ secrets.NOVA_TELEMETRY_URL }}
         run: bash clients/flutter/tool/ci/build_ios.sh
       - name: Upload build evidence
         if: always()

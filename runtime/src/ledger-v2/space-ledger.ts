@@ -2,8 +2,9 @@ import {randomBytes} from 'node:crypto'
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {canonical, type Json, type JsonObject} from './primitives.js'
-import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
-import {mergeBodyOf, SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
+import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, withoutErased, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
+import {hasJoinContent, type JoinPlan} from './join-merge.js'
 
 // The single writer of one Space's ledger file on the desktop (09 §7, 11 §2), mirroring the Dart `Ledger`:
 // a local Space keeps the version 2 file (checkpoint + ops + local); a synced Space's file is the engine's version 3.
@@ -196,7 +197,7 @@ export class SpaceLedger {
    * Appends `ops` in order through the single writer in one write (09 §7). A dropped or unchanged op is not
    * persisted and does not stop the rest. With `allOrNothing`, any op not applied means nothing is written.
    */
-  appendAll(specs: readonly LedgerOpSpec[], options: {allOrNothing?: boolean} = {}): LedgerAppend[] {
+  appendAll(specs: readonly LedgerOpSpec[], options: {allOrNothing?: boolean, local?: Record<string, Json | null>} = {}): LedgerAppend[] {
     this.requireOpen()
     if (this.running) throw new LedgerFailure('ledger_busy')
     const device = this.sync !== null ? this.syncSetup!.device : this.file!.device
@@ -232,19 +233,27 @@ export class SpaceLedger {
       results.push({id: op.id, outcome: 'applied', at, ...this.receipt(head, op)})
     }
     if (options.allOrNothing === true && results.some(r => r.outcome !== 'applied')) throw new LedgerFailure('batch_rejected')
-    if (stored.length === 0) return results
+    // `local`: file-local values (null removes) saved in the same write as the ops.
+    const local = options.local ?? {}
+    if (stored.length === 0) {
+      for (const [key, value] of Object.entries(local)) this.setLocal(key, value)
+      return results
+    }
     if (this.sync !== null) {
-      for (const op of stored) {
-        const written = this.sync.write({by: op.by, type: op.type, body: op.body, at: op.at})
-        if (written.id !== op.id) throw new Error('ledger_sync_id')
-      }
+      const written = this.sync.writeAll(stored.map(op => ({by: op.by, type: op.type, body: op.body, at: op.at})), local)
+      if (written.some((op, index) => op.id !== stored[index]!.id)) throw new Error('ledger_sync_id')
       this.head = this.sync.head()
     } else {
       const file = this.file!
       const ops = [...file.ops, ...stored]
       const fold = ops.length >= FOLD_AT || stored.some(op => REDACTING.has(op.type))
+      const nextLocal = {...file.local}
+      for (const [key, value] of Object.entries(local)) {
+        if (value === null) delete nextLocal[key]
+        else nextLocal[key] = clone(value)
+      }
       // 09 §6/§7.1: a forget, delete or drop folds the log, so no erased text stays on disk.
-      const nextFile: FileV2 = fold ? {...file, n, checkpoint: head, ops: []} : {...file, n, ops}
+      const nextFile: FileV2 = fold ? {...file, n, local: nextLocal, checkpoint: head, ops: []} : {...file, n, local: nextLocal, ops}
       writeFileAtomic(this.path, JSON.stringify(nextFile))
       this.file = nextFile
       this.head = head
@@ -283,22 +292,30 @@ export class SpaceLedger {
 
   /**
    * Turns this local ledger into a synced one: the whole state goes into the engine's checkpoint and becomes the
-   * genesis on the first connection. `join`: start from the hub instead and merge this device's data once read.
+   * genesis on the first connection. `join`: start from the Space read by the join flow (`peeked`, its engine file)
+   * and write this device's data as the user decided (`plan`, 11 §10) once read. A join with something of this
+   * device's to merge and no plan is refused: nothing is merged without the user's choices.
    */
-  startSync(setup: LedgerSyncSetup, join = false): void {
+  startSync(setup: LedgerSyncSetup, join: {plan: JoinPlan | null, peeked: SyncFile | null, planId?: string} | null = null): void {
     this.requireOpen()
     if (this.sync !== null) return
-    this.syncSetup = setup
     const file = this.file!
     const checkpoint = replayFrom(file.checkpoint, file.ops)
+    if (join !== null && join.plan === null && hasJoinContent(checkpoint.state)) throw new Error('join_unresolved')
+    this.syncSetup = setup
     const options = setup.options(next => this.saveSynced(next))
     let sync: SyncLedger
-    if (join) {
-      sync = SyncLedger.join(setup.hubSpace, options)
-      const merge = mergeBodyOf(checkpoint.state)
-      for (const [key, value] of Object.entries(file.local)) sync.setLocal(key, value)
-      if (merge !== null) sync.setLocal('pending_merge', merge)
-      if (merge === null && Object.keys(file.local).length === 0) writeFileAtomic(this.path, JSON.stringify(sync.snapshotFile()))
+    if (join !== null) {
+      // 11 §8: a Space read to its head just now knows this key's counters; without them stored, the first write or
+      // round would stop at `counter_unknown`.
+      if (join.peeked !== null && options.counters.read() === null) options.counters.write({n: join.peeked.n, t: join.peeked.t})
+      sync = join.peeked === null ? SyncLedger.join(setup.hubSpace, options) : SyncLedger.open(join.peeked, options)
+      const plan = join.plan
+      const pending = plan !== null && (plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0)
+      // One save: a stop between this device's values and the merge plan would join without the merge, and the plan's
+      // id marks it taken, so a plan file a stop left behind is not applied again (11 §10.1).
+      sync.setLocalAll({...file.local, ...(pending ? {pending_merge: plan as unknown as JsonObject} : {}),
+        ...(join.planId !== undefined && join.planId !== '' ? {join_plan_done: join.planId} : {})})
     } else {
       sync = SyncLedger.adopt(setup.hubSpace, checkpoint, file.local, options)
     }
@@ -306,13 +323,27 @@ export class SpaceLedger {
     this.notify()
   }
 
+  /**
+   * 11 §10.1: a synced ledger next to a saved plan it has neither pending nor marked taken (`join_plan_done`): an older
+   * build saved the file-local values one by one and stopped in between. The merge is written as the user decided.
+   */
+  restoreJoinPlan(plan: JoinPlan, id: string): void {
+    this.requireOpen()
+    const local = this.sync?.local
+    if (this.sync === null || local === undefined || local.pending_merge !== undefined || (id !== '' && local.join_plan_done === id)) return
+    const pending = plan.merge !== null || plan.forget.length > 0 || plan.days.length > 0
+    this.sync.setLocalAll({...(pending ? {pending_merge: plan as unknown as JsonObject} : {}), ...(id !== '' ? {join_plan_done: id} : {})})
+  }
+
   /** Leaves sync: the shown state becomes a local version 2 file again (this device removed, or sync turned off). */
   stopSync(): void {
     if (this.sync === null) return
-    const head = this.sync.head()
+    // 11 §9: the local `erased` table belongs to the synced engine; a version 2 file has no merges to compare.
+    const head = withoutErased(this.sync.head())
     head.state.space = this.space
     const local = this.sync.local
     delete local.pending_merge
+    delete local.join_plan_done
     const file: FileV2 = {schema_version: 2, space: this.space, device: randomBytes(12).toString('base64url'), n: 0, checkpoint: head, ops: [], local}
     writeFileAtomic(this.path, JSON.stringify(file))
     this.sync = null

@@ -8,6 +8,7 @@ import '../space/space_root.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
 import '../experience/experience_session.dart';
+import '../experience/experience_voice.dart';
 import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
@@ -18,6 +19,8 @@ import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
 import '../sync/space_schedules.dart';
+import '../sync/reminder_actions.dart';
+import '../sync/reminder_misses.dart';
 import '../sync/schedule_reminders.dart';
 import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import '../sync/work_log.dart' show WorkModel, scheduleKey;
@@ -66,8 +69,14 @@ import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
 import '../voice/avatar/avatar_availability.dart';
 import '../voice/avatar/avatar_call_page.dart';
+import '../voice/avatar/avatar_contract.dart' show AvatarLook;
 import '../voice/avatar/avatar_look_sheet.dart';
 import '../voice/avatar/avatar_service.dart';
+import '../voice/avatar/rtc/rtc_avatar_call.dart';
+import '../voice/avatar/rtc/rtc_call_api.dart';
+import '../voice/avatar/rtc/rtc_call_context.dart';
+import '../voice/avatar/rtc/rtc_config.dart';
+import '../voice/avatar/rtc/rtc_engine.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_run.dart';
@@ -104,6 +113,8 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../telemetry/telemetry.dart';
+import 'privacy_data_page.dart';
 import 'motion.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
@@ -408,20 +419,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     origin: ExperienceSession.origin,
     cacheDirectory: getApplicationCacheDirectory,
   );
+
+  /// Avatar video enlarged rather than whole; restored with the preferences.
+  final _avatarZoom = ValueNotifier<bool>(false);
   late final _avatarAvailability = AvatarAvailability(
     enrolled: () async =>
         _canUseExperience && await _experienceSession.enrolled(),
     fetch: _avatarService.characters,
   )..addListener(_avatarChanged);
   // A code redeemed anywhere (settings, the sample chooser, the chat) may
-  // open calls, and changes what Me says about the trial.
+  // open calls and dictation, and changes what Me says about the trial.
   late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
       .listen((_) {
         unawaited(_avatarAvailability.refresh());
         _readExperienceEnrolled();
+        // Composers re-check whether they can dictate.
+        VoiceSettings.saved.value++;
       });
   AvatarHint? _avatarHint;
   AvatarCallSetup? _avatarCall;
+
+  /// Where avatar calls go over TRTC; null keeps the WebSocket lease path.
+  static final _rtcOrigin = rtcOriginFromEnvironment();
+  RtcAvatarCall? _rtcCall;
+
+  /// The look [_rtcCall] shows.
+  String? _rtcCharacter;
   bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -454,7 +477,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
-  final voiceSettings = VoiceSettings();
+  late final voiceSettings = VoiceSettings(
+    experience: _canUseExperience
+        ? (slot) => experienceVoice(_experienceSession, slot)
+        : null,
+  );
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
 
@@ -466,6 +493,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The running call hears and speaks on the phone (the mint dot).
   bool _callOnDevice = false;
+
+  /// The running call goes through the experience gateway.
+  bool _callExperience = false;
 
   Future<CallClips?> _callClips() => callClipsFor(
     presetId: PersonaStore.shared.persona.preset,
@@ -670,6 +700,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
     _reminders?.refresh(force: true);
     unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
@@ -680,7 +712,48 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (_photos case final photos?) photos.recheck();
     // 15 §P4: tasks handed to the phone run only in the foreground.
     _tasks.poke();
+    unawaited(_reportSetup());
   });
+
+  /// Today's setup snapshot for usage statistics: which kind of model and
+  /// voice path is in use, never an address, key or model name.
+  Future<void> _reportSetup() async {
+    final telemetry = Telemetry.instance;
+    if (!telemetry.usage) return;
+    try {
+      final model = await (agentCore?.settings ?? ModelSettings()).read();
+      telemetry.setup(
+        'text_provider',
+        model == null ? 'none' : telemetryProviderOf(model),
+      );
+      final voice = await voiceSettings.read();
+      telemetry.setup(
+        'voice_mode',
+        voice == null
+            ? 'none'
+            : (voice.pipeline == VoicePipeline.integrated
+                      ? 'integrated_${voice.integratedProfile.name}'
+                      : 'cascaded_${voice.asrProvider.name}')
+                  .toLowerCase(),
+      );
+      telemetry.setup('space_mode', widget.space?.mode.name ?? 'standalone');
+    } catch (_) {}
+  }
+
+  /// Once, a moment after the shell first shows: the usage statistics
+  /// question (board ①). Waits for the counter to load its preferences.
+  Future<void> _askTelemetry() async {
+    final telemetry = Telemetry.instance;
+    for (var i = 0; i < 20 && !telemetry.opened; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted || !telemetry.shouldAsk) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    await askTelemetryOnce(context, language: language);
+    unawaited(_reportSetup());
+  }
+
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
@@ -756,10 +829,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final opened = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (!mounted || host == null) return;
-    if (openedMessage(opened) case final target?) {
+    final message = opened == null
+        ? null
+        : (
+            task: opened.task,
+            conversation: opened.conversation,
+            message: opened.message,
+          );
+    if (openedMessage(message) case final target?) {
       await _openMessage(target.conversation, target.message);
     } else if (opened?.task case final id?) {
       _openTask(id);
+    } else if (opened?.todo != null) {
+      // A todo's reminder: 朝暮 shows it on its day, with its reminder.
+      setState(() => _tab = HomeTab.timeline);
     }
   }
 
@@ -924,6 +1007,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_permissions.refresh());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_askTelemetry());
+    }
+    unawaited(_reportSetup());
   }
 
   void _initialize() {
@@ -976,14 +1063,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         records: records,
         language: () => language,
         present: _presentCall,
-        voiceReady: () async => await voiceSettings.read() != null,
+        // Never the experience voice here: the other party's audio would go
+        // through our gateway.
+        voiceReady: () async =>
+            await voiceSettings.read(allowExperience: false) != null,
         openVoiceSettings: () async {
           if (mounted) {
             await showVoiceSettings(context, voiceSettings, language: language);
           }
         },
         createProvider: () async {
-          final config = await voiceSettings.read();
+          final config = await voiceSettings.read(allowExperience: false);
           return config == null
               ? null
               : createVoiceProvider(config, language: language);
@@ -1070,13 +1160,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
     unawaited(_watchOfflineVoice());
-    // iOS asks nothing at launch: calendar, reminders and notifications are
-    // requested from Connectors or by the first task that needs them.
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_prepareStartupPermissions());
-      });
-    }
+    // Nothing is asked at launch: calendar, reminders and notifications are
+    // requested from Connectors or by the first task or reminder needing them.
+    _bindReminders();
+    ScheduleWake.onReminderAction(() => unawaited(_takeReminderActions()));
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
+  }
+
+  /// Reminders that could not show here, marked on their todos; the marks
+  /// go once the todo moves on or notifications are back.
+  Future<void> _takeReminderMisses() async {
+    final misses = ReminderMisses.shared;
+    await misses.load();
+    misses.add(await ScheduleWake.takeUndelivered());
+    final readiness = await ScheduleWake.reminderReadiness();
+    if (!mounted || lifeHost.store?.snapshot == null) return;
+    misses.prune(
+      _todoRows(),
+      notificationsOn: readiness?.notifications == 'granted',
+    );
   }
 
   OfflineVoiceAutoEnable? _offlineVoice;
@@ -1142,25 +1245,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           save: saved.saveAvatarHintSeen,
         );
       });
+      _avatarZoom.value = saved.avatarZoom;
       unawaited(_avatarAvailability.refresh());
       NovaAppearance.setLanguage(language);
+      Telemetry.instance.language = language;
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
-  }
-
-  /// Android only: the one-time notification request it has always made.
-  Future<void> _prepareStartupPermissions() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      if (preferences.getBool('notifications_requested_v1') != true) {
-        await ScheduleWake.requestNotifications();
-        await preferences.setBool('notifications_requested_v1', true);
-      }
-    } catch (_) {
-      // A native channel failure can be retried on the next app launch.
-    }
   }
 
   /// Standalone Space chat owns local execution.
@@ -1831,6 +1922,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    if (_reminderActionsWaiting) unawaited(_takeReminderActions());
+    if (lifeHost.store?.snapshot != null) {
+      ReminderMisses.shared.prune(_todoRows());
+    }
     _attachSpaceLogs();
     _showRemovedNotice();
     if (mounted) setState(() {});
@@ -2147,15 +2242,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
     }
     final repository = localSchedules?.repository;
-    if (!identical(_reminders?.repository, repository)) {
+    // A trial Space is someone else's sample: its todos never ring here.
+    final todos = !_experience;
+    if (_reminders == null ||
+        !identical(_reminders?.repository, repository) ||
+        (_reminders?.todos != null) != todos) {
+      final had = _reminders != null;
       _reminders?.dispose();
-      // Another Space, or none that runs tasks here: its reminders go too.
-      if (_reminders != null && repository == null) {
-        unawaited(ScheduleWake.remind(const []));
-      }
-      _reminders = repository == null
+      // The last set goes first (snoozed and overdue ones included): the new
+      // one books on creation, and a clear after it would undo that.
+      if (had) unawaited(ScheduleWake.remind(const [], clear: true));
+      _reminders = repository == null && !todos
           ? null
-          : ScheduleReminders(repository: repository, space: _reminderSpace);
+          : ScheduleReminders(
+              repository: repository,
+              space: _reminderSpace,
+              todos: todos ? _todoRowsReady : null,
+              todoChanges: todos ? lifeHost : null,
+            );
     }
     final work = repository == null ? null : _spaceLogs?.work;
     if (!identical(_remindersWork?.$1, work)) {
@@ -2173,6 +2277,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.refresh();
     _scheduleSpaceTick.value++;
   }
+
+  /// Buttons pressed on todo reminders, applied once life is open; kept
+  /// saved until written (see [ReminderActionInbox]).
+  bool _reminderActionsBusy = false, _reminderActionsWaiting = true;
+  final _reminderInbox = ReminderActionInbox();
+  Future<void> _takeReminderActions() async {
+    _reminderActionsWaiting = true;
+    if (_reminderActionsBusy || lifeHost.store?.snapshot == null) return;
+    _reminderActionsBusy = true;
+    try {
+      while (_reminderActionsWaiting) {
+        _reminderActionsWaiting = false;
+        final done = await _reminderInbox.drain(
+          row: (todo) => _todoRows()
+              .whereType<Map>()
+              .where((r) => r['id'] == todo)
+              .firstOrNull,
+          write: (update, opId) => lifeHost.mutate(update, operationId: opId),
+        );
+        // A stale press may have moved a native alarm: book the plan again.
+        _reminders?.refresh(force: true);
+        if (!done) {
+          // Life not ready for writes: the next life change tries again.
+          _reminderActionsWaiting = true;
+          break;
+        }
+      }
+    } finally {
+      _reminderActionsBusy = false;
+    }
+  }
+
+  /// Null until life is open: the planner then books nothing yet.
+  List<Object?>? _todoRowsReady() => lifeHost.store?.snapshot == null
+      ? null
+      : lifeHost.store!.snapshot!.object('life')['todos'] as List? ?? const [];
+
+  List<Object?> _todoRows() =>
+      lifeHost.store?.snapshot?.object('life')['todos'] as List? ?? const [];
 
   /// Board B ④: who else is in the Space, for the schedule pages.
   final _scheduleSpaceTick = ValueNotifier<int>(0);
@@ -2210,6 +2353,129 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (!mounted) return;
     setState(() {});
     _maybeShowAvatarHint();
+  }
+
+  void _releaseRtcCall() {
+    final rtc = _rtcCall;
+    if (rtc == null) return;
+    _rtcCall = null;
+    rtc.dispose();
+    unawaited(audioOwner.release(rtc, () async {}));
+  }
+
+  /// An avatar call over TRTC: the server bot listens to the microphone and
+  /// answers with this phone's persona and memory; the phone keeps the turns.
+  /// Returns false when the call should go ahead another way instead.
+  Future<bool> _startRtcCall(
+    AvatarCharacter character,
+    PhoneVoiceSession call,
+    String conversation,
+    String personal,
+  ) async {
+    final origin = _rtcOrigin;
+    if (origin == null) return false;
+    final memory = call.spaceMode == SpaceMode.standalone
+        ? call.localMemory?.summary() ?? ''
+        : '';
+    final recent = <RtcContextTurn>[
+      for (final m in call.store.conversation(conversation)['messages'] as List)
+        if (m is Map &&
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            m['tool_calls'] == null &&
+            m['nova_welcome'] != true &&
+            m['content'] is String)
+          RtcContextTurn(m['role'] as String, m['content'] as String),
+    ];
+    final portrait = await _avatarService
+        .portrait(character)
+        .timeout(const Duration(seconds: 2), onTimeout: () => null);
+    if (!mounted || chatId != conversation) return true;
+    late final RtcAvatarCall rtc;
+    rtc = RtcAvatarCall(
+      api: RtcCallApi(
+        origin: origin,
+        token: () async => _experienceSession.token(
+          await _experienceSession.enrolledTester(),
+          'avatar',
+        ),
+        echo: rtcPilotEcho,
+      ),
+      engine: TrtcEngine.create,
+      look: AvatarLook(name: character.name(language), portrait: portrait),
+      requestMicrophone: requestMicrophone,
+      context: buildRtcCallContext(
+        locale: language == 'zh' ? 'zh-CN' : 'en',
+        character: character.id,
+        assistantName: _assistantName,
+        persona: personaContext(
+          PersonaStore.shared.persona,
+          language: language,
+          userName: UserNameStore.shared.name,
+        ),
+        memorySummary: memory,
+        profile: personal,
+        recentTurns: recent,
+      ),
+      onTurn: (turn) {
+        final id = 'rtc:${rtc.callId}:${turn.turn}';
+        unawaited(
+          call.store
+              .upsertVoiceMessage(
+                conversation,
+                itemId: '$id:${turn.role}',
+                role: turn.role,
+                text: turn.text,
+                turnId: id,
+              )
+              .catchError((Object _) {}),
+        );
+      },
+      onEnded: (failure) {
+        if (!mounted || !identical(_rtcCall, rtc)) return;
+        setState(_releaseRtcCall);
+        _dismissPhoneVoice();
+        if (failure != null && failure != 'call_paused_by_system') {
+          NovaFloatingNotice.show(
+            context,
+            title: _t('数字人通话已结束', 'Avatar call ended'),
+            detail: avatarEndedReason(failure, language),
+            tone: NovaNoticeTone.warning,
+          );
+        }
+      },
+    );
+    // The call holds the phone's audio: read-aloud stops, and neither it nor
+    // dictation can take the session or the microphone while it lasts.
+    await speechPlayer.stop();
+    try {
+      await audioOwner.acquire(rtc, () async {});
+    } on StateError {
+      rtc.dispose();
+      return false;
+    }
+    if (!mounted || chatId != conversation) {
+      unawaited(audioOwner.release(rtc, () async {}));
+      rtc.dispose();
+      return true;
+    }
+    setState(() {
+      _rtcCall = rtc;
+      _rtcCharacter = character.id;
+    });
+    try {
+      await rtc.start();
+      return true;
+    } catch (error) {
+      if (mounted && identical(_rtcCall, rtc)) setState(_releaseRtcCall);
+      if (error case RtcCallFailure(:final code)) {
+        if (code == 'cancelled') return true;
+        if (avatarAuthCodes.contains(code) && mounted) {
+          _avatarAvailability.clear();
+        }
+      }
+      if (error case StateError(message: 'microphone_denied')) rethrow;
+      return false;
+    }
   }
 
   void _releaseAvatarCall() {
@@ -2263,8 +2529,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // it has already picked the saved look, which choosing must still change.
     final starting = _phoneVoiceStarting;
     final running =
+        _rtcCall != null ||
         call != null && (call.active || call.connecting || starting);
-    final current = running
+    final current = _rtcCall != null
+        ? _rtcCharacter
+        : running
         ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
         : saved.avatarCharacter;
     final choice = await showAvatarLookSheet(
@@ -2274,6 +2543,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       petAvatar: petAvatarStore,
       language: language,
       portrait: _avatarService.portrait,
+      // Framing applies to the TRTC video only: not offered where it would
+      // change nothing (no TRTC here, or a call on the older stream).
+      zoom: _rtcOrigin != null && _avatarCall == null ? _avatarZoom : null,
+      onZoom: (zoom) {
+        _avatarZoom.value = zoom;
+        unawaited(saved.saveAvatarZoom(zoom).catchError((_) {}));
+      },
     );
     if (choice == null || !mounted) return;
     try {
@@ -2282,6 +2558,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Not compared with the look shown when the sheet opened: a start may
     // since have fallen back to voice, so the call's real look decides below.
     if (!running || !mounted) return;
+    // A call still dialling finishes first: a restart would be refused while
+    // it does, and ending it then would leave no call at all.
+    while (_phoneVoiceStarting && mounted) {
+      await _phoneVoiceStarted?.future;
+    }
+    if (!mounted) return;
+    // A TRTC call: ended quietly (not as the call ending) and started again
+    // with the new look, or as a voice call when none was chosen; muted if
+    // it was.
+    if (_rtcCall case final rtc?) {
+      if (_rtcCharacter == choice.id ||
+          (choice.id != null && _avatarAvailability.byId(choice.id) == null)) {
+        return;
+      }
+      final muted = rtc.micMuted.value;
+      setState(_releaseRtcCall);
+      await rtc.hangUp().catchError((Object _) {});
+      if (!mounted) return;
+      await _startPhoneVoice();
+      if (!muted || !mounted) return;
+      if (_rtcCall case final next?) {
+        next.setMicMuted(true);
+      } else if (phoneVoice case final voice?
+          when voice.active && !voice.muted) {
+        try {
+          await voice.toggleMute();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (call == null) return;
     // A call still starting is let finish first: stopping it now would leave
     // the restart below refused while that start winds down, and the call
     // would simply end.
@@ -3028,7 +3335,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _openVoice() {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) {
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
       _expandPhoneVoice();
       return;
     }
@@ -3075,6 +3384,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _minimizePhoneVoice() {
+    // A TRTC call has no compact bar: it stays on screen until hung up.
+    if (_rtcCall != null) return;
     if (mounted) setState(() => _phoneVoiceExpanded = false);
   }
 
@@ -3087,7 +3398,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _voiceSettings() async {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) return;
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
+      return;
+    }
     await showVoiceSettings(
       context,
       voiceSettings,
@@ -3166,6 +3481,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         id == null ||
         call.active ||
         call.connecting ||
+        _rtcCall != null ||
         _phoneVoiceStarting) {
       return;
     }
@@ -3197,6 +3513,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           config.asrProvider == SpeechProvider.local &&
           config.ttsProvider == SpeechProvider.local;
       if (onDevice != _callOnDevice) setState(() => _callOnDevice = onDevice);
+      final experience = isExperienceCall(config);
+      if (experience != _callExperience) {
+        setState(() => _callExperience = experience);
+      }
       String personal = '';
       try {
         // User profile only; tool access retrieves other personal data on demand.
@@ -3219,6 +3539,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         unawaited(_avatarAvailability.refresh());
       }
       setState(_releaseAvatarCall);
+      if (character != null &&
+          _rtcCall == null &&
+          await _startRtcCall(character, call, id, personal)) {
+        return;
+      }
+      if (!mounted || chatId != id) return;
       final prepared = await prepareAvatarCall(
         character: character,
         voice: () => createVoiceProvider(voice, language: language),
@@ -3285,13 +3611,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         }
         unawaited(prepared.provider.close().catchError((Object _) {}));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(
-          () => _phoneVoiceStartError = _t(
-            '语音暂不可用，请检查配置或等待当前文字任务结束。',
-            'Voice unavailable. Check settings or wait for the text task.',
-          ),
+          () => _phoneVoiceStartError =
+              error is StateError && error.message == 'microphone_denied'
+              ? _t(
+                  '麦克风没有权限。去系统设置里允许 NearSide 使用麦克风，再重新开始通话。',
+                  'Microphone permission was denied. Allow NearSide to use the microphone in system settings.',
+                )
+              : _t(
+                  '语音暂不可用，请检查配置或等待当前文字任务结束。',
+                  'Voice unavailable. Check settings or wait for the text task.',
+                ),
         );
       }
     } finally {
@@ -3684,6 +4016,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
+    ScheduleWake.onReminderAction(null);
     _mcp.dispose();
     for (final account in _accounts) {
       account.dispose();
@@ -3710,9 +4043,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
     _releaseAvatarCall();
+    _releaseRtcCall();
     unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
+    _avatarZoom.dispose();
     _experienceSession.dispose();
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
@@ -4100,12 +4435,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       commit: () async {
         // A call or a run started inside the window: keep everything.
         if (_mainClearBlocked(host)) throw StateError('main_busy');
-        await host.clearConversation(
+        final cleared = await host.clearConversation(
           ConversationStore.mainId,
           only: taken,
           clearDerivedContext: () async => voiceDelegates
               ?.clearConversationContext(ConversationStore.mainId),
         );
+        // Refused (busy, closed): the messages stay, and the user is told.
+        if (!cleared) throw StateError('main_busy');
       },
       title: _t('已清空主对话', 'Main conversation cleared'),
       detail: cited
@@ -4175,6 +4512,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
     onDevice: _callOnDevice,
+    experience: _callExperience,
     session: phoneVoice!,
     language: language,
     compact: true,
@@ -4280,6 +4618,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   language: language,
                   onTap: (tab) {
                     FocusManager.instance.primaryFocus?.unfocus();
+                    Telemetry.instance.count('usage', {
+                      'group': 'tab',
+                      'key': tab.name,
+                    });
                     setState(() => _tab = tab);
                   },
                 ),
@@ -4441,6 +4783,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           ? _openExperienceCode
                                           : null,
                                       voiceBusy:
+                                          _rtcCall != null ||
                                           phoneVoice?.active == true ||
                                           phoneVoice?.connecting == true,
                                       audioOwner: audioOwner,
@@ -4652,13 +4995,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: _avatarCall != null
+              child: _rtcCall != null || _avatarCall != null
                   ? AvatarCallPage(
-                      key: ObjectKey(_avatarCall),
-                      state: _avatarCall!.controller,
+                      key: ObjectKey(_rtcCall ?? _avatarCall),
+                      state: _rtcCall ?? _avatarCall!.controller,
                       language: language,
                       onBack: _minimizePhoneVoice,
+                      minimizable: _rtcCall == null,
                       onHangUp: _dismissPhoneVoice,
+                      zoom: _avatarZoom,
                       onLook: _avatarAvailability.available
                           ? () => unawaited(_chooseLook())
                           : null,
@@ -4667,6 +5012,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       petAvatar: petAvatarStore,
                       callClips: _callClips,
                       onDevice: _callOnDevice,
+                      experience: _callExperience,
                       session: phoneVoice!,
                       startupError: _phoneVoiceStartError,
                       language: language,
