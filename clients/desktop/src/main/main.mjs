@@ -1220,6 +1220,10 @@ const systemNotifier = createSystemNotifier({
   windowState: () => ({visible: Boolean(mainWindow?.isVisible()) && presentationMode === 'workbench', focused: Boolean(mainWindow?.isFocused())}),
   activate: options => { requestPresentation('workbench', options) },
   log: message => console.warn(`[nova-personal-agent-desktop] ${message}`),
+  // A reminder's Done / Snooze goes back to the workbench, which owns the life.mutate command and the todo's version.
+  reminderAction: action => { sendToOrb('nova:personal:reminder-action', action) },
+  // The OS refused a banner after show() returned: the workbench resends the same list with its next snapshot.
+  reminderFailed: () => { sendToOrb('nova:personal:reminder-failed') },
 })
 
 function trayMenu() {
@@ -1922,6 +1926,10 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:notify', (event, payload) => {
     if (event.sender !== mainWindow.webContents) throw new Error('notify request rejected')
     return systemNotifier.notify(payload)
+  })
+  ipcMain.handle('nova:personal:remind', (event, payload) => {
+    if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('remind request rejected')
+    return systemNotifier.remind(payload)
   })
   ipcMain.handle('nova:personal:notifications-status', event => {
     if ((event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) || event.senderFrame !== event.sender.mainFrame) throw new Error('notifications status rejected')

@@ -117,7 +117,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     // now, so the platform (which takes calls in order and books one set at a
     // time) has it before anything the next Space's shell books.
     if (_booked != null && _booked != catalog.selectedId) {
-      unawaited(ScheduleWake.remind(const []));
+      unawaited(ScheduleWake.remind(const [], clear: true));
     }
     // Transitions run in selection order, so a slow one never lands last.
     final next = _scopeTail.then((_) => SpaceNativeScope.activate(selected));

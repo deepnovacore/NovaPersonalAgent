@@ -123,6 +123,23 @@ final _timestamp = RegExp(
 final _day = RegExp(r'^([0-9]{4})-([0-9]{2})-([0-9]{2})$');
 final _kind = RegExp(r'^[a-z_]{1,32}$');
 
+final _moment = RegExp(
+  r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$',
+);
+
+/// A todo's reminder: a wall-clock second with its offset, e.g.
+/// 2026-12-08T15:00:00+08:00.
+bool isMoment(Object? value) =>
+    value is String &&
+    _moment.hasMatch(value) &&
+    isDay(value.substring(0, 10)) &&
+    int.parse(value.substring(11, 13)) < 24 &&
+    int.parse(value.substring(14, 16)) < 60 &&
+    int.parse(value.substring(17, 19)) < 60 &&
+    (value.endsWith('Z') ||
+        (int.parse(value.substring(20, 22)) < 24 &&
+            int.parse(value.substring(23, 25)) < 60));
+
 bool isTimestamp(Object? value) =>
     value is String && _timestamp.hasMatch(value);
 

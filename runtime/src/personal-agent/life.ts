@@ -7,6 +7,7 @@ import {open} from 'node:fs/promises'
 import type {LifeResolution} from '../memory-substrate/resolution.js'
 import type {EvaluatedCandidate} from '../understanding/candidates.js'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
+import {isMoment} from '../ledger-v2/primitives.js'
 import {automaticWorkbenchMatter,workbenchMatterSchema,workbenchEvidenceSchema,workbenchRefSchema} from './workbench-evidence.js'
 export const newsArticleSchema=z.object({article_id:z.string().min(1).max(512),source_id:z.string().min(1).max(256),url:z.string().url().max(4096).refine(value=>['https:','http:'].includes(new URL(value).protocol),'news_web_url_required'),content_hash:z.string().min(1).max(256),title:z.string().max(300),summary:z.string().max(1500),published_at:z.string().nullable()}).strict()
 const newsSourceSchema=newsArticleSchema.extend({action:z.literal('user_conversion'),converted_at:z.string().datetime()})
@@ -14,7 +15,8 @@ const importanceSchema=z.enum(['normal','high'])
 const contextSourceSchema=z.object({candidate_id:z.string().min(1).max(128),refs:z.array(z.object({entry_id:z.string().min(1).max(600),version:z.union([z.string(),z.number()])}).strict()).min(1).max(8)}).strict()
 const workbenchSourceSchema=z.object({candidate_id:z.string().min(1).max(128),refs:z.array(workbenchRefSchema).min(1).max(8)}).strict()
 const fields={source_suggestion_id:z.string().max(128).optional(),suggestion_source:workbenchSourceSchema.optional(),workbench_source:contextSourceSchema.extend({refs:z.array(workbenchRefSchema.extend({quote:z.string().min(1).max(600).optional()})).min(1).max(8)}).optional(),context_source:contextSourceSchema.optional(),importance:importanceSchema.optional(),sources:z.array(sourceTagSchema).max(256).optional(),provenance_refs:z.array(z.string().max(600)).max(256).optional(),auto_recorded:z.boolean().optional(),source_changed:z.boolean().optional(),news_source:newsSourceSchema.optional(),id:z.string(),version:z.number().int().nonnegative(),title:z.string().trim().min(1).max(200),note:z.string().max(4000),created_at:z.string(),updated_at:z.string()}
-const todoSchema=z.object({...fields,status:z.enum(['open','doing','waiting','done','cancelled']),due:z.string().date().nullable(),goal_id:z.string().nullable(),idea_id:z.string().nullable()})
+const remindAtSchema=z.string().refine(isMoment,'invalid_remind_at')
+const todoSchema=z.object({...fields,status:z.enum(['open','doing','waiting','done','cancelled']),due:z.string().date().nullable(),remind_at:remindAtSchema.nullable().optional(),goal_id:z.string().nullable(),idea_id:z.string().nullable()})
 const ideaSchema=z.object({...fields,status:z.enum(['active','archived']),goal_id:z.string().nullable()})
 const goalSchema=z.object({...fields,status:z.enum(['active','paused','completed','archived']),success_criteria:z.string().max(2000),idea_id:z.string().nullable(),cadence:z.enum(['daily','progress','off']).default('off')})
 export const lifeStateSchema=z.object({todos:z.array(todoSchema).max(1000),ideas:z.array(ideaSchema).max(1000),goals:z.array(goalSchema).max(200),profile:z.object({about:z.string().max(5000),version:z.number().int().nonnegative()}),receipts:z.record(z.string(),z.object({hash:z.string(),result:z.object({id:z.string(),version:z.number()})}))})
@@ -34,8 +36,8 @@ export const lifeInputSchema=z.discriminatedUnion('op',[
  z.object({op:z.literal('from_workbench'),kind:z.enum(['idea','goal']),title:z.string().trim().min(1).max(200),note:z.string().max(4000),due:z.string().date().nullable(),success_criteria:z.string().max(2000),automatic:z.boolean(),source:workbenchSourceSchema,sources:z.array(sourceTagSchema).max(8),proof:workbenchMatterSchema.optional(),evidence:z.array(workbenchEvidenceSchema).min(1).max(8)}).strict(),
  z.object({op:z.literal('from_suggestion'),source:workbenchSourceSchema.optional(),kind:kind.default('todo'),suggestion_id:z.string().min(1).max(128),title:z.string().min(1).max(200),note:z.string().max(4000),due:z.string().date().nullable(),todo_id:z.string().nullable(),sources:z.array(sourceTagSchema).max(64),provenance_refs:z.array(z.string()).min(1).max(64)}).strict(),
  z.object({op:z.literal('from_news'),kind,title:z.string().trim().min(1).max(200),note:z.string().max(4000).default(''),article:newsArticleSchema}).strict(),
- z.object({op:z.literal('create'),kind,importance:importanceSchema.optional(),title:z.string().trim().min(1).max(200),note:z.string().max(4000).default(''),goal_id:z.string().nullable().optional(),due:z.string().date().nullable().optional(),success_criteria:z.string().max(2000).optional(),cadence:z.enum(['daily','progress','off']).optional()}).strict(),
- z.object({op:z.literal('update'),kind,id:z.string(),expected_version:z.number().int().nonnegative(),importance:importanceSchema.optional(),title:z.string().trim().min(1).max(200).optional(),note:z.string().max(4000).optional(),status:z.string().optional(),goal_id:z.string().nullable().optional(),due:z.string().date().nullable().optional(),success_criteria:z.string().max(2000).optional(),cadence:z.enum(['daily','progress','off']).optional()}).strict(),
+ z.object({op:z.literal('create'),kind,importance:importanceSchema.optional(),title:z.string().trim().min(1).max(200),note:z.string().max(4000).default(''),goal_id:z.string().nullable().optional(),due:z.string().date().nullable().optional(),remind_at:remindAtSchema.nullable().optional(),success_criteria:z.string().max(2000).optional(),cadence:z.enum(['daily','progress','off']).optional()}).strict(),
+ z.object({op:z.literal('update'),kind,id:z.string(),expected_version:z.number().int().nonnegative(),importance:importanceSchema.optional(),title:z.string().trim().min(1).max(200).optional(),note:z.string().max(4000).optional(),status:z.string().optional(),goal_id:z.string().nullable().optional(),due:z.string().date().nullable().optional(),remind_at:remindAtSchema.nullable().optional(),success_criteria:z.string().max(2000).optional(),cadence:z.enum(['daily','progress','off']).optional()}).strict(),
  z.object({op:z.literal('convert'),id:z.string(),target:z.enum(['todo','goal']),expected_version:z.number().int().nonnegative()}).strict(),
  z.object({op:z.literal('undo_create'),id:z.string(),kind:z.enum(['todo','goal']).optional(),expected_version:z.literal(1)}).strict(),
  z.object({op:z.literal('delete'),kind:z.literal('goal'),id:z.string(),expected_version:z.number().int().nonnegative()}).strict(),
@@ -53,6 +55,7 @@ export function applyLifeMutation(state:LifeState,raw:unknown,requestId:string,n
   const base=(title:string,note:string)=>({...('importance' in p&&p.importance?{importance:p.importance}:{}),id:hash(requestId),title,note,version:1,created_at:now,updated_at:now})
   if('kind'in p){
    if(p.kind!=='todo'&&'due'in p&&p.due)throw Error('due_only_for_todo')
+   if(p.kind!=='todo'&&'remind_at'in p)throw Error('remind_only_for_todo')
    if(p.kind!=='goal'&&'success_criteria'in p&&p.success_criteria)throw Error('criteria_only_for_goal')
    if(p.kind!=='goal'&&'cadence'in p&&p.cadence)throw Error('cadence_only_for_goal')
    if(p.kind==='goal'&&'goal_id'in p&&p.goal_id)throw Error('goal_cannot_parent')
@@ -97,7 +100,7 @@ export function applyLifeMutation(state:LifeState,raw:unknown,requestId:string,n
    }
   }else if(p.op==='create'){
    const b=base(p.title,p.note)
-   if(p.kind==='todo')next.todos.push({...b,status:'open',due:p.due??null,goal_id:p.goal_id??null,idea_id:null})
+   if(p.kind==='todo')next.todos.push({...b,status:'open',due:p.due??null,goal_id:p.goal_id??null,idea_id:null,...(p.remind_at?{remind_at:p.remind_at}:{})})
    if(p.kind==='idea')next.ideas.push({...b,status:'active',goal_id:p.goal_id??null})
    if(p.kind==='goal')next.goals.push({...b,status:'active',success_criteria:p.success_criteria??'',idea_id:null,cadence:p.cadence??'off'})
    result=b

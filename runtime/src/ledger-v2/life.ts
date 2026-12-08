@@ -1,4 +1,4 @@
-import {isDay, lifeId, trimWhitespace, type Json, type JsonObject} from './primitives.js'
+import {isDay, isMoment, lifeId, trimWhitespace, type Json, type JsonObject} from './primitives.js'
 
 // §5.5: a line-by-line mirror of reduceLife in
 // clients/flutter/lib/personal/life_reducer.dart, with the §5.5 deltas marked.
@@ -27,8 +27,8 @@ export interface LifeContext {
 }
 
 const ALLOWED: Record<string, readonly string[]> = {
-  create: ['op', 'kind', 'title', 'note', 'importance', 'goal_id', 'due', 'success_criteria'],
-  update: ['op', 'kind', 'id', 'expected_version', 'title', 'note', 'importance', 'status', 'goal_id', 'due', 'success_criteria'],
+  create: ['op', 'kind', 'title', 'note', 'importance', 'goal_id', 'due', 'remind_at', 'success_criteria'],
+  update: ['op', 'kind', 'id', 'expected_version', 'title', 'note', 'importance', 'status', 'goal_id', 'due', 'remind_at', 'success_criteria'],
   convert: ['op', 'id', 'target', 'expected_version'],
   undo_create: ['op', 'kind', 'id', 'expected_version'],
   profile: ['op', 'about', 'expected_version'],
@@ -92,12 +92,14 @@ export function reduceLife(state: LifeState, input: JsonObject, context: LifeCon
   text('about', 5000)
   if (Object.hasOwn(p, 'importance') && p.importance !== 'normal' && p.importance !== 'high') fail('invalid_importance')
   if (get(p, 'due') !== null && !isDay(p.due)) fail('invalid_due')
+  if (get(p, 'remind_at') !== null && !isMoment(p.remind_at)) fail('invalid_remind_at')
 
   const kind = get(p, 'kind')
   if (kind !== null && typeof kind !== 'string') fail('invalid_kind')
   if (kind !== null) {
     collection(state, kind)
     if (kind !== 'todo' && get(p, 'due') !== null) fail('due_only_for_todo')
+    if (kind !== 'todo' && Object.hasOwn(p, 'remind_at')) fail('remind_only_for_todo')
     const criteria = get(p, 'success_criteria')
     if (kind !== 'goal' && criteria !== null && criteria !== '') fail('criteria_only_for_goal')
     if (kind === 'goal' && get(p, 'goal_id') !== null) fail('goal_cannot_parent')
@@ -142,7 +144,7 @@ export function reduceLife(state: LifeState, input: JsonObject, context: LifeCon
     result = {id: 'profile', version: state.profile.version!}
   } else if (op === 'create') {
     const row = base(get(p, 'title'), get(p, 'note') ?? '')
-    if (kind === 'todo') Object.assign(row, {status: 'open', due: get(p, 'due'), goal_id: get(p, 'goal_id'), idea_id: null})
+    if (kind === 'todo') Object.assign(row, {status: 'open', due: get(p, 'due'), goal_id: get(p, 'goal_id'), idea_id: null}, get(p, 'remind_at') === null ? {} : {remind_at: p.remind_at})
     else if (kind === 'idea') Object.assign(row, {status: 'active', goal_id: get(p, 'goal_id')})
     else Object.assign(row, {status: 'active', success_criteria: get(p, 'success_criteria') ?? '', idea_id: null})
     collection(state, kind).push(row)
@@ -201,7 +203,7 @@ export function reduceLife(state: LifeState, input: JsonObject, context: LifeCon
         ? ['open', 'doing', 'waiting', 'done', 'cancelled']
         : kind === 'idea' ? ['active', 'archived'] : ['active', 'paused', 'completed', 'archived']
       if (Object.hasOwn(p, 'status') && !states.some(status => dartEq(get(p, 'status'), status))) fail('invalid_status')
-      if ((kind !== 'todo' && Object.hasOwn(p, 'due')) ||
+      if ((kind !== 'todo' && (Object.hasOwn(p, 'due') || Object.hasOwn(p, 'remind_at'))) ||
         (kind !== 'goal' && Object.hasOwn(p, 'success_criteria')) ||
         (kind === 'goal' && Object.hasOwn(p, 'goal_id'))) {
         fail('invalid_field')
