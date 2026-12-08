@@ -14,7 +14,7 @@ parentPort.on('message', message => {
     }
   } catch { parentPort.postMessage({type: 'error'}) }
 })
-createSherpaWakeWordDetector({modelRoot: workerData.modelRoot}).then(value => {
+createSherpaWakeWordDetector({modelRoot: workerData.modelRoot, keywords: workerData.keywords}).then(value => {
   detector = value
   parentPort.postMessage({type: 'ready'})
 }).catch(() => parentPort.postMessage({type: 'error'}))

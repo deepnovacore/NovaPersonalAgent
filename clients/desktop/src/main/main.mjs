@@ -272,6 +272,8 @@ const ENGINE_STOP_DEADLINE_MS = 6000
 let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
+// The assistant's name as last read from the local profile; the wake phrases follow it.
+let wakeName = 'Nova'
 let tray = null
 let presentationMode = 'workbench'
 function enterBackground(){
@@ -1845,6 +1847,7 @@ async function startSelectedCamera(camera, smokeChannel) {
       sendToSettings('nova:settings:changed', settingsView())
     },
   })
+  wakeWord.setName(wakeName)
   wakeWord.configure(acceptanceWakeSettings(currentSettings,!!acceptance))
 
   let personalCollapsed = false
@@ -2693,7 +2696,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
   ipcMain.handle('nova:language:get', () => currentLanguage())
-  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
+  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected',onProfile:profile=>{wakeName=profile?.assistantName||'Nova';wakeWord?.setName(wakeName)}})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadDataSpaceRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
     return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
