@@ -1,6 +1,6 @@
 import 'work_log.dart';
 
-// Board B ④ (docs/design/unified-space-p3-board-b.svg): what the schedule
+// Board B ④: what the schedule
 // list and detail say. Normally only the next time; which device runs a task
 // is in the detail, and on the list only when something went wrong.
 
