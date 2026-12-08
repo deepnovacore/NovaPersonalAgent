@@ -1,14 +1,15 @@
 /** The NearSide home: one private directory holding the service configuration, credential and data. */
 import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {isAbsolute, join, resolve} from 'node:path'
+import {join, resolve} from 'node:path'
 import {parseEnv} from 'node:util'
 
 export const DEFAULT_PORT = '19876'
 
 export function resolveHome(explicit, environment = process.env) {
   const chosen = explicit ?? (environment.NEARSIDE_HOME || defaultHome(environment))
-  return isAbsolute(chosen) ? chosen : resolve(chosen)
+  // resolve() also drops a trailing slash, so a symlinked home is seen as the link itself.
+  return resolve(chosen)
 }
 
 export const defaultHome = (environment = process.env) => join(environment.HOME || homedir(), '.nearside')
@@ -86,7 +87,7 @@ function quote(value) {
   return text
 }
 
-const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u
+const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/su
 
 /** Lines grouped by entry: a quoted value left open on its line continues until its closing quote, as parseEnv reads it. */
 function entries(text) {
@@ -101,6 +102,11 @@ function entries(text) {
       let close = index + 1
       while (close < lines.length && !lines[close].includes(quoteChar)) close++
       if (close < lines.length) end = close
+      else {
+        // Rewritten with the value parseEnv reads today, so a quote in a later line can never close it.
+        const value = parseEnv(lines[index])[match[1]]
+        if (value !== undefined && representable(value)) { out.push({key: match[1], lines: [`${match[1]}=${quote(value)}`]}); continue }
+      }
     }
     out.push({key: match?.[1], lines: lines.slice(index, end + 1)})
     index = end

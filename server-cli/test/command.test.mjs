@@ -57,11 +57,16 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   assert.equal(updateEnvText('A=1\r\nB=2\r\nA=3\r\n', {A: undefined}), 'B=2\n', 'CRLF lines match too')
   // parseEnv reads an unclosed quote as one line, so the edit must not swallow what follows.
   assert.equal(updateEnvText("NOTE='unfinished\nSERVER_PORT=19876\n", {NOTE: undefined}), 'SERVER_PORT=19876\n')
+  // ...and a quote written later must not close it.
+  assert.deepEqual({...parseEnv(updateEnvText("NOTE='unfinished\nSERVER_PORT=19876\n", {NAME: 'two words'}))},
+    {NOTE: "'unfinished", SERVER_PORT: '19876', NAME: 'two words'})
+  assert.equal(updateEnvText('A=a\u2028b\nB=1\n', {A: undefined}), 'B=1\n', 'U+2028 inside a value')
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
   assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: ''}), '/u/.nearside')
   assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: '/x'}), '/x')
+  assert.equal(resolveHome('/x/', {}), '/x', 'a trailing slash is dropped, so a symlinked home is not followed')
 })
 
 test('the home, data and logs directories end up private even when they already existed', () => {
