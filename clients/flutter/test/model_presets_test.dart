@@ -38,7 +38,7 @@ void main() {
         }
         expect(cjk.hasMatch(p.label('en')), isFalse, reason: p.id);
       }
-      expect(translated, 11);
+      expect(translated, 12);
       expect(ModelPreset.byId('deepseek')!.label('en'), 'DeepSeek');
       expect(ModelPreset.byId('zhipu')!.label('en'), 'Zhipu GLM');
     });
@@ -138,8 +138,8 @@ void main() {
       }
       // 18 Mika presets (local-only Ollama and LM Studio excluded: native
       // platforms require https), Nova's international Moonshot and MiniMax
-      // sites, five coding plans, and Command Code.
-      expect(modelPresets, hasLength(26));
+      // sites, five coding plans, Command Code, and Agnes's two sites.
+      expect(modelPresets, hasLength(28));
       expect(ModelPreset.byId('hunyuan')!.capabilities.contextTokens, 256000);
       expect(ModelPreset.byId('minimax')!.capabilities.vision, isTrue);
       expect(
@@ -207,6 +207,37 @@ void main() {
         ModelPreset.forEndpoint('https://api.anthropic.com/v1')?.id,
         'anthropic',
       );
+    });
+
+    test('Agnes has a China and an international site', () {
+      final cn = ModelPreset.byId('agnes-cn')!;
+      final global = ModelPreset.byId('agnes-global')!;
+      expect(cn.endpoint, 'https://api.agnes-ai.cn/v1');
+      expect(global.endpoint, 'https://apihub.agnes-ai.com/v1');
+      expect(cn.international, isFalse);
+      expect(global.international, isTrue);
+      for (final p in [cn, global]) {
+        expect(p.protocol, ModelProtocol.chatCompletions, reason: p.id);
+        expect(p.recommendedModels.first, 'agnes-3.0-flash', reason: p.id);
+        expect(p.capabilities.reasoning, isTrue, reason: p.id);
+        expect(p.capabilities.contextTokens, 512000, reason: p.id);
+        expect(p.shortLabel('zh'), 'Agnes', reason: p.id);
+        expect(ModelPreset.billingOf(p.id), isNull, reason: p.id);
+      }
+      expect(
+        ModelPreset.forEndpoint(
+          'https://api.agnes-ai.cn/v1/chat/completions',
+        )?.id,
+        'agnes-cn',
+      );
+      expect(
+        ModelPreset.forHost('https://apihub.agnes-ai.com/x')?.id,
+        'agnes-global',
+      );
+      for (final language in ['en', 'zh']) {
+        final ids = [for (final p in orderedModelPresets(language)) p.id];
+        expect(ids, containsAll(['agnes-cn', 'agnes-global']));
+      }
     });
 
     test('China and international Moonshot sites stay distinct', () {

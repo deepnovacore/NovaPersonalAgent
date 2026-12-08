@@ -50,6 +50,16 @@ void main() {
       ]);
     });
 
+    test('image and video models are not probed', () {
+      // Agnes lists its image and video models beside chat ones, untyped.
+      final options = [
+        _option('agnes-image-2.5-flash'),
+        _option('agnes-video-2.5'),
+        _option('agnes-3.0-flash'),
+      ];
+      expect(probeCandidates(options, ['agnes']), ['agnes-3.0-flash']);
+    });
+
     test('within the family newer versions go first, previews last', () {
       final options = [
         _option('deepseek-v2'),

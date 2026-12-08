@@ -249,6 +249,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'deepseek',
     'qwen',
     'moonshot-global',
+    'agnes-global',
     'zai-coding',
     'kimi-coding',
     'minimax-global',
@@ -260,6 +261,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'ark',
     'ark-coding',
     'moonshot-cn',
+    'agnes-cn',
     'minimax',
     'bailian-coding',
     'hunyuan',
@@ -278,6 +280,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'ark-coding',
     'stepfun',
     'minimax',
+    'agnes-cn',
     'hunyuan',
     'qianfan',
     'siliconflow',
@@ -289,6 +292,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'groq',
     'mistral',
     'moonshot-global',
+    'agnes-global',
     'zai-coding',
     'minimax-global',
     'opencode-go',
@@ -414,6 +418,33 @@ const modelPresets = <ModelPreset>[
     noteEn:
         'Keys from the China and international sites are not interchangeable.',
     familyTokens: ['kimi', 'moonshot'],
+  ),
+  // Agnes: the same models on two sites with separate accounts; the China
+  // site requires real-name verification. Thinking is off unless asked for.
+  ModelPreset(
+    id: 'agnes-cn',
+    name: 'Agnes AI (国内站)',
+    nameEn: 'Agnes AI (China)',
+    endpoint: 'https://api.agnes-ai.cn/v1',
+    recommendedModels: ['agnes-3.0-flash'],
+    keyUrl: 'https://platform.agnes-ai.cn/settings/apiKeys',
+    noteZh: '国内站账号需实名认证；国内站与国际站的密钥互不通用。',
+    noteEn:
+        'China-site accounts need real-name verification; keys from the China and international sites are not interchangeable.',
+    capabilities: ProviderCapabilities(contextTokens: 512000, reasoning: true),
+    familyTokens: ['agnes'],
+  ),
+  ModelPreset(
+    id: 'agnes-global',
+    name: 'Agnes AI (International)',
+    endpoint: 'https://apihub.agnes-ai.com/v1',
+    recommendedModels: ['agnes-3.0-flash'],
+    keyUrl: 'https://platform.agnes-ai.com',
+    noteZh: '国内站与国际站的密钥互不通用。',
+    noteEn:
+        'Keys from the China and international sites are not interchangeable.',
+    capabilities: ProviderCapabilities(contextTokens: 512000, reasoning: true),
+    familyTokens: ['agnes'],
   ),
   ModelPreset(
     id: 'zhipu',
@@ -629,6 +660,8 @@ const _shortNames = <String, (String, String)>{
   'bailian-coding': ('Qwen', 'Qwen'),
   'moonshot-cn': ('Kimi', 'Kimi'),
   'moonshot-global': ('Kimi', 'Kimi'),
+  'agnes-cn': ('Agnes', 'Agnes'),
+  'agnes-global': ('Agnes', 'Agnes'),
   'kimi-coding': ('Kimi Code', 'Kimi Code'),
   'zhipu': ('GLM', 'GLM'),
   'zhipu-coding': ('GLM', 'GLM'),
@@ -647,4 +680,9 @@ const _shortNames = <String, (String, String)>{
   'groq': ('Groq', 'Groq'),
 };
 
-const _international = {'moonshot-global', 'minimax-global', 'zai-coding'};
+const _international = {
+  'moonshot-global',
+  'agnes-global',
+  'minimax-global',
+  'zai-coding',
+};
