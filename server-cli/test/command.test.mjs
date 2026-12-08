@@ -61,6 +61,28 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   assert.deepEqual({...parseEnv(updateEnvText("NOTE='unfinished\nSERVER_PORT=19876\n", {NAME: 'two words'}))},
     {NOTE: "'unfinished", SERVER_PORT: '19876', NAME: 'two words'})
   assert.equal(updateEnvText('A=a\u2028b\nB=1\n', {A: undefined}), 'B=1\n', 'U+2028 inside a value')
+  // A value that starts with U+2028 is unquoted to parseEnv, so it does not swallow the lines after it.
+  const leading = "NOTE=\u2028'x\nSERVER_PORT=1\nNAME='two words'\n"
+  assert.deepEqual({...parseEnv(updateEnvText(leading, {SERVER_PORT: undefined}))}, {NOTE: "\u2028'x", NAME: 'two words'})
+  // An unclosed entry keeps the exact value parseEnv read, trailing blank included.
+  const open = "NOTE='abc \nB=1\n"
+  assert.equal({...parseEnv(updateEnvText(open, {B: '2'}))}.NOTE, {...parseEnv(open)}.NOTE)
+  // Whatever the line editor gets wrong is caught by reading the result back (cases from review):
+  // either the edit reads back exactly as intended, or the file cannot be rewritten safely and the edit is refused.
+  for (const [text, changes, saved] of [["NEARSIDE_SENTINEL='abc\nB=2\n", {B: undefined}, true], ["A='abc  \n\n", {B: '2'}, true],
+    ["NOTE='unfinished\nSERVER_PORT=1\n", {NAME: 'two words'}, true],
+    ['export\tA=keep\nA=real\n', {A: 'new'}, false], ["OTHER.NAME='start\nA=keep\nend'\nA=real\n", {A: 'new'}, false],
+    ["A=\r'start\nB=1\nend'\nB=2\n", {B: 'new'}, false]]) {
+    if (!saved) { assert.throws(() => updateEnvText(text, changes), {name: 'ServerConfigurationError'}, JSON.stringify(text)); continue }
+    const expected = {...parseEnv(text)}
+    for (const [key, value] of Object.entries(changes)) { if (value === undefined) delete expected[key]; else expected[key] = value }
+    assert.deepEqual({...parseEnv(updateEnvText(text, changes))}, expected, JSON.stringify(text))
+  }
+  assert.equal(parseEnv(updateEnvText('', {['__proto__']: 'x'}))['__proto__'], 'x', 'never silently dropped')
+  const huge = `A="\n${'x\n'.repeat(200000)}"\n`
+  assert.equal(updateEnvText(huge, {B: '1'}), `${huge}B=1\n`, 'a huge multi-line value does not overflow')
+  // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
+  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /手工修正/u})
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
@@ -97,6 +119,11 @@ test('config set/get/list/unset with secrets masked and a private file', async (
   assert.equal(await main(['--home', home, 'config', 'set', 'bad-key', 'x'], options), 2)
   assert.equal(await main(['--home', home, 'config', 'set', 'NOTE', 'two\nlines'], options), 2)
   assert.doesNotMatch(readFileSync(join(home, 'server.env'), 'utf8'), /NOTE/u)
+  writeFileSync(join(home, 'server.env'), "NOTE='a`\\n\nSERVER_PORT=1\n", {mode: 0o600})
+  const refused = collect()
+  assert.equal(await main(['--home', home, 'config', 'set', 'NAME', 'two words'], {...options, ...refused}), 2)
+  assert.match(refused.text(), /手工修正/u)
+  assert.equal(readFileSync(join(home, 'server.env'), 'utf8'), "NOTE='a`\\n\nSERVER_PORT=1\n")
 })
 
 test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', async () => {
@@ -308,6 +335,15 @@ test('onboard refuses a terminal whose output is redirected, so API keys are nev
   assert.equal(code, 2)
   assert.match(output.text(), /交互终端/u)
   assert.throws(() => statSync(join(home, 'server.env')))
+})
+
+test('onboard asks again for a key that server.env cannot hold', async () => {
+  const home = join(scratch(), 'home')
+  const io = scripted(['1', `a'b"c\`d`, 'good-key', '', '', 'n'])
+  assert.equal(await onboard({home, environment: {}, ...io, legacyEnvPath: undefined, service: {install: () => true},
+    ensureToken: () => {}, waitForPort: async () => true, space: async () => 0}), 0, io.text())
+  assert.match(io.text(), /无法写入/u)
+  assert.match(readFileSync(join(home, 'server.env'), 'utf8'), /DASHSCOPE_API_KEY=good-key/u)
 })
 
 test('onboard imports a legacy configuration and keeps its values', async () => {

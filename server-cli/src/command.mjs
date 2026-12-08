@@ -91,7 +91,8 @@ export async function main(argv, {
     }
     if (sub === 'set' && !representable(value)) { write('值不能含换行或 NUL，也不能同时含 \' " ` 三种引号。\n'); return 2 }
     ensureHome(home)
-    updateEnvFile(paths.env, {[key]: sub === 'set' ? value : undefined})
+    try { updateEnvFile(paths.env, {[key]: sub === 'set' ? value : undefined}) }
+    catch (error) { if (error?.name !== 'ServerConfigurationError') throw error; write(`${error.message}。\n`); return 2 }
     write(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside gateway restart\` 生效。\n`)
     return 0
   }

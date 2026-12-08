@@ -87,7 +87,8 @@ function quote(value) {
   return text
 }
 
-const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/su
+// Only spaces and tabs separate the parts: parseEnv keeps other whitespace (U+2028…) as part of the value.
+const ENTRY = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$/su
 
 /** Lines grouped by entry: a quoted value left open on its line continues until its closing quote, as parseEnv reads it. */
 function entries(text) {
@@ -97,16 +98,10 @@ function entries(text) {
     const match = ENTRY.exec(lines[index])
     const quoteChar = match && /^['"`]/u.test(match[2]) ? match[2][0] : undefined
     let end = index
-    // An open quote that never closes is read as an ordinary line, so it takes nothing after it.
     if (quoteChar && !match[2].slice(1).includes(quoteChar)) {
       let close = index + 1
       while (close < lines.length && !lines[close].includes(quoteChar)) close++
       if (close < lines.length) end = close
-      else {
-        // Rewritten with the value parseEnv reads today, so a quote in a later line can never close it.
-        const value = parseEnv(lines[index])[match[1]]
-        if (value !== undefined && representable(value)) { out.push({key: match[1], lines: [`${match[1]}=${quote(value)}`]}); continue }
-      }
     }
     out.push({key: match?.[1], lines: lines.slice(index, end + 1)})
     index = end
@@ -114,20 +109,40 @@ function entries(text) {
   return out
 }
 
-/** Edit KEY entries in place so comments and order survive; every duplicate of a changed key goes; `undefined` removes it. */
+const sameEnv = (a, b) => {
+  const sorted = env => JSON.stringify(Object.entries(env).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+  return sorted(a) === sorted(b)
+}
+
+/**
+ * Edit KEY entries in place so comments and order survive; every duplicate of a changed key goes; `undefined` removes it.
+ * The line editor only approximates parseEnv, so its result is checked against parseEnv: when an unusual file
+ * (unclosed quotes, stray carriage returns…) would read back differently, the file is rewritten one entry per line
+ * from what parseEnv reads, without comments; a value that cannot be written that way stops the edit.
+ */
 export function updateEnvText(text, changes) {
+  const expected = Object.assign(Object.create(null), parseEnv(text))
+  for (const [key, value] of Object.entries(changes)) { if (value === undefined) delete expected[key]; else expected[key] = value }
   const pending = new Map(Object.entries(changes))
   const out = []
   for (const {key, lines} of entries(text)) {
-    if (key === undefined || !Object.hasOwn(changes, key)) { out.push(...lines); continue }
+    // A loop, not push(...lines): one huge multi-line value would overflow the argument list.
+    if (key === undefined || !Object.hasOwn(changes, key)) { for (const line of lines) out.push(line); continue }
     if (!pending.has(key)) continue
     const value = pending.get(key)
     pending.delete(key)
     if (value !== undefined) out.push(`${key}=${quote(value)}`)
   }
   for (const [key, value] of pending) if (value !== undefined) out.push(`${key}=${quote(value)}`)
-  return out.length === 0 ? '' : `${out.join('\n')}\n`
+  const edited = out.length === 0 ? '' : `${out.join('\n')}\n`
+  if (sameEnv(parseEnv(edited), expected)) return edited
+  const entriesOut = Object.entries(expected)
+  const canonical = entriesOut.length === 0 ? '' : `${entriesOut.map(([key, value]) => `${key}=${quoted(value) ?? ''}`).join('\n')}\n`
+  if (validEnvKeys(expected) && entriesOut.every(([, value]) => representable(value)) && sameEnv(parseEnv(canonical), expected)) return canonical
+  throw Object.assign(new Error('server.env 有无法安全改写的内容（例如没有闭合的引号），请先手工修正'), {name: 'ServerConfigurationError'})
 }
+
+const validEnvKeys = env => Object.keys(env).every(key => /^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))
 
 /** Atomic, private write. */
 export function writeEnvText(path, text) {
