@@ -7,6 +7,7 @@ import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../persona/user_name.dart' show activeUserName, tabUserName;
 import 'glass.dart';
 import 'home_tab_icons.dart';
+import 'pet_avatar.dart';
 import 'theme.dart';
 
 /// The five destinations of both shells, in bar order.
@@ -45,10 +46,14 @@ class HomeTabBarSlot extends StatelessWidget {
     required this.tab,
     required this.onTap,
     this.language = 'zh',
+    this.avatar,
   });
   final HomeTab tab;
   final ValueChanged<HomeTab> onTap;
   final String language;
+
+  /// Nova's portrait for its key; the default bear without one.
+  final PetAvatarStore? avatar;
 
   @override
   Widget build(BuildContext context) =>
@@ -57,7 +62,12 @@ class HomeTabBarSlot extends StatelessWidget {
       // Its own layer: a page scrolling beneath does not repaint the bar,
       // and the bar's key animation does not repaint the page.
       : RepaintBoundary(
-          child: BottomAppBarTabs(tab: tab, onTap: onTap, language: language),
+          child: BottomAppBarTabs(
+            tab: tab,
+            onTap: onTap,
+            language: language,
+            avatar: avatar,
+          ),
         );
 }
 
@@ -67,10 +77,14 @@ class BottomAppBarTabs extends StatelessWidget {
     required this.tab,
     required this.onTap,
     this.language = 'zh',
+    this.avatar,
   });
   final HomeTab tab;
   final ValueChanged<HomeTab> onTap;
   final String language;
+
+  /// See [HomeTabBarSlot.avatar].
+  final PetAvatarStore? avatar;
 
   @override
   Widget build(BuildContext context) {
@@ -163,63 +177,49 @@ class BottomAppBarTabs extends StatelessWidget {
   /// The composer above shares it (see [novaFloating]).
   static Color get _surface => Nova.dark ? Nova.cell : Nova.page;
 
-  /// Nova's key: an accent disc raised a little above the other glyphs, a ring
-  /// of the bar's own surface round it, and the solid bubble on it with the
-  /// star knocked out. Selected or not it is the same disc; only the opacity
-  /// drops. It overflows the 27 pt glyph slot upward, so the bar stays as tall.
-  Widget _chatBadge(bool selected) {
-    final accent = Nova.accent;
-    final top = Color.lerp(accent, Colors.white, .18)!;
+  /// Nova's key is Nova's own face: the portrait from Settings, 23 pt, in
+  /// the same glyph slot as the other keys so the selection droplet holds it
+  /// and its label whole. Selected, an accent ring [value] fades in round it.
+  /// At this size the portrait holds still (see [petAvatarAnimatedMinSize]).
+  Widget _novaFace(double value) {
+    // Ring included it fills the 27 pt slot exactly, as tall as the glyphs.
+    const face = 23.0, ring = 2.0;
+    final avatar = this.avatar;
+    final portrait = avatar == null
+        ? ClipOval(
+            child: Image.asset(
+              petAvatarAsset,
+              width: face,
+              height: face,
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.medium,
+            ),
+          )
+        : PetAvatar(
+            store: avatar,
+            size: face,
+            borderRadius: BorderRadius.circular(face / 2),
+          );
     return SizedBox(
       key: const ValueKey('home-chat-badge'),
-      width: 46,
+      width: face + 2 * ring,
       height: 27,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            top: -8,
-            left: 0,
-            child: Opacity(
-              opacity: selected ? 1 : .85,
-              child: Container(
-                width: 46,
-                height: 46,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _surface,
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent.withValues(alpha: .3),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [top, accent],
-                    ),
-                  ),
-                  child: const HomeTabIcon(
-                    HomeTab.chat,
-                    color: Colors.white,
-                    fill: 1,
-                    size: 24,
-                  ),
-                ),
-              ),
+      child: Center(
+        child: Container(
+          key: const ValueKey('home-chat-face'),
+          // No padding of its own: Container already insets the child by
+          // the inside border's width, so the ring hugs the face.
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Nova.accent.withValues(alpha: value),
+              width: ring,
+              strokeAlign: BorderSide.strokeAlignInside,
             ),
           ),
-        ],
+          // The key's label already names Nova.
+          child: ExcludeSemantics(child: portrait),
+        ),
       ),
     );
   }
@@ -243,7 +243,7 @@ class BottomAppBarTabs extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 item == HomeTab.chat
-                    ? _chatBadge(selected)
+                    ? _novaFace(value)
                     : HomeTabIcon(item, color: color, fill: value),
                 const SizedBox(height: 9),
                 Text(

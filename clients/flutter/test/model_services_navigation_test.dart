@@ -55,7 +55,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Background model'), findsNothing);
       expect(find.text('Voice settings'), findsNothing);
-      expect(find.text('Configure keys'), findsOneWidget);
+      // Keys live inside 模型服务, the one place for models.
+      expect(find.text('Configure keys'), findsNothing);
       await tester.tap(find.text('Model services'));
       await tester.pumpAndSettle();
       expect(find.text('Conversation model'), findsOneWidget);
@@ -64,7 +65,8 @@ void main() {
       expect(find.text('Read aloud'), findsOneWidget);
       expect(find.text('Speech to text'), findsOneWidget);
       expect(find.text('Provider credentials'), findsNothing);
-      expect(find.text('Configure keys'), findsNothing);
+      // The row carries its provider count beside the title.
+      expect(find.textContaining('Keys', findRichText: true), findsOneWidget);
       expect(find.text('Separate model · organizer'), findsOneWidget);
       await tester.tap(find.text('Memory writing'));
       await tester.pumpAndSettle();
@@ -107,17 +109,18 @@ void main() {
         expect(find.text('Speech to text'), findsOneWidget);
       }
       expect(find.text('hidden-key'), findsNothing);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      // Back lands on settings, not on the page beneath it.
-      expect(find.text('Settings'), findsOneWidget);
-      await tester.tap(find.text('Configure keys'));
+      await tester.tap(find.textContaining('Keys', findRichText: true));
       await tester.pumpAndSettle();
       expect(find.text('Configure keys'), findsOneWidget);
       expect(find.text('Providers'), findsOneWidget);
       expect(find.text('hidden-key'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      // Back lands on 模型服务, then on settings.
+      expect(find.text('Model services'), findsWidgets);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Settings'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

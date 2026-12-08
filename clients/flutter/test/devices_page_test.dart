@@ -376,6 +376,32 @@ void main() {
       expect(later.lastSeen, now.subtract(const Duration(hours: 1)));
     });
   });
+  for (final (choice, removed) in [('移除', true), ('取消', false)]) {
+    testWidgets('removing a device asks first: $choice', (tester) async {
+      bool? answer;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => answer = await confirmDeviceRemoval(
+                context,
+                name: 'Mac',
+                language: 'zh',
+              ),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('移除「Mac」？'), findsOneWidget);
+      await tester.tap(find.text(choice));
+      await tester.pumpAndSettle();
+      expect(answer, removed);
+    });
+  }
 }
 
 class MemoryBindingStore implements BindingStore {

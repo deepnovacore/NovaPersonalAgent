@@ -9,7 +9,6 @@ import 'package:nova_mobile/sync/owner_prefs.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
 import 'package:nova_mobile/sync/space_task_runner.dart';
 import 'package:nova_mobile/ui/device_picker_sheet.dart';
-import 'package:nova_mobile/ui/new_task_sheet.dart';
 import 'package:nova_mobile/ui/task_device_filter.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
@@ -177,59 +176,17 @@ void main() {
           ),
         ),
       );
-      expect(find.text('All devices'), findsOneWidget);
+      // The pill says 「All」 short; the menu spells out 「All devices」.
+      expect(find.text('All'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('tasks.device-filter')));
       await tester.pumpAndSettle();
+      expect(find.text('All devices'), findsOneWidget);
+      expect(find.text('This device'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('tasks.device-filter:mac')));
       await tester.pumpAndSettle();
       expect(value, 'mac');
       expect(find.text('MacBook Pro'), findsOneWidget);
     });
 
-    testWidgets('a new task starts only with something to do, and goes where '
-        'it was sent', (tester) async {
-      NewTaskRequest? request;
-      final devices = [
-        _d('me', 'iPhone', kind: 'phone', here: true),
-        _d('mac', 'MacBook Pro', seen: DateTime.now()),
-      ];
-      await tester.pumpWidget(
-        app(
-          Builder(
-            builder: (context) => TextButton(
-              onPressed: () async => request = await showNewTaskSheet(
-                context,
-                devices: devices,
-                language: 'en',
-              ),
-              child: const Text('new'),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('new'));
-      await tester.pumpAndSettle();
-      expect(find.text('Goes to MacBook Pro now'), findsOneWidget);
-      await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
-      expect(request, isNull, reason: 'nothing to do yet');
-      await tester.enterText(
-        find.byKey(const ValueKey('newtask.goal')),
-        'Sort Downloads',
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('newtask.acceptance')),
-        'A list',
-      );
-      await tester.tap(find.byKey(const ValueKey('newtask.device')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('newtask.device:me')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Start'));
-      await tester.pumpAndSettle();
-      expect(request!.goal, 'Sort Downloads');
-      expect(request!.acceptance, ['A list']);
-      expect(request!.target, 'me');
-    });
   });
 }

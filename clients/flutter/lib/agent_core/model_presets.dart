@@ -67,6 +67,18 @@ class ModelPreset {
   /// The name in the reader's language (`zh` or `en`).
   String label(String language) => language == 'zh' ? name : nameEn ?? name;
 
+  /// The brand alone, for tight places such as the provider chips: 「Qwen」
+  /// for 阿里云百炼 (Qwen). [international] says which of a brand's two
+  /// sites this is; a plan says so through its own badge.
+  String shortLabel(String language) {
+    final short = _shortNames[id];
+    if (short == null) return label(language);
+    return language == 'zh' ? short.$1 : short.$2;
+  }
+
+  /// The overseas site of a brand that also has a mainland one.
+  bool get international => _international.contains(id);
+
   /// Whether Nova's chat on [platform] can use this provider. The session id
   /// header is sent only by the Dart model client; iOS chats through the native
   /// transfer (`IosModelClient`), which does not send it, so every request to a
@@ -604,3 +616,35 @@ enum Billing { plan, payAsYouGo }
 /// What a request to a coding plan's address said about the account: it has
 /// the plan, it has none (Zhipu's 429 with code 1113), or nothing certain.
 enum PlanAnswer { hasPlan, noPlan, unknown }
+
+/// Brand names short enough for a chip, by preset id: (中文, English).
+const _shortNames = <String, (String, String)>{
+  'openai': ('OpenAI', 'OpenAI'),
+  'openrouter': ('OpenRouter', 'OpenRouter'),
+  'anthropic': ('Claude', 'Claude'),
+  'gemini': ('Gemini', 'Gemini'),
+  'xai': ('Grok', 'Grok'),
+  'deepseek': ('DeepSeek', 'DeepSeek'),
+  'qwen': ('Qwen', 'Qwen'),
+  'bailian-coding': ('Qwen', 'Qwen'),
+  'moonshot-cn': ('Kimi', 'Kimi'),
+  'moonshot-global': ('Kimi', 'Kimi'),
+  'kimi-coding': ('Kimi Code', 'Kimi Code'),
+  'zhipu': ('GLM', 'GLM'),
+  'zhipu-coding': ('GLM', 'GLM'),
+  'zai-coding': ('GLM', 'GLM'),
+  'ark': ('豆包', 'Doubao'),
+  'ark-coding': ('豆包', 'Doubao'),
+  'siliconflow': ('SiliconFlow', 'SiliconFlow'),
+  'stepfun': ('阶跃', 'StepFun'),
+  'minimax': ('MiniMax', 'MiniMax'),
+  'minimax-global': ('MiniMax', 'MiniMax'),
+  'hunyuan': ('混元', 'Hunyuan'),
+  'qianfan': ('千帆', 'Qianfan'),
+  'opencode-go': ('OpenCode Go', 'OpenCode Go'),
+  'commandcode': ('Command Code', 'Command Code'),
+  'mistral': ('Mistral', 'Mistral'),
+  'groq': ('Groq', 'Groq'),
+};
+
+const _international = {'moonshot-global', 'minimax-global', 'zai-coding'};

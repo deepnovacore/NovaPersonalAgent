@@ -57,6 +57,15 @@ Future<void> _choose(WidgetTester tester, String choice) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('home.settings')));
   await tester.pumpAndSettle();
+  // Under 通用, below the fold on a short test screen.
+  await tester.scrollUntilVisible(
+    find.text('Message display'),
+    200,
+    scrollable: find.byType(Scrollable).last,
+  );
+  // Clear of the bottom edge, where the row would sit under the inset.
+  await tester.drag(find.byType(Scrollable).last, const Offset(0, -200));
+  await tester.pumpAndSettle();
   await tester.tap(find.text('Message display'));
   await tester.pumpAndSettle();
   expect(find.text('With thinking and steps'), findsOneWidget);

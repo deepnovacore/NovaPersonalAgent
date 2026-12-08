@@ -284,12 +284,21 @@ class _NoticeCardState extends State<_NoticeCard>
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final reduce = _reduce = media.disableAnimations;
-    final (toneIcon, fg, wash) = _look;
+    var (toneIcon, fg, wash) = _look;
     final icon = widget.icon ?? toneIcon;
     final detail = widget.detail;
     // iOS 26: regular glass, the one material of floating chrome; the action
     // stays monochrome, leaving tinted glass to a screen's primary action.
     final glass = novaGlassAvailable;
+    // On glass a coloured disc reads as a sticker: plain notes go
+    // monochrome, and only warnings and errors keep their colour.
+    final calm =
+        widget.tone == NovaNoticeTone.success ||
+        widget.tone == NovaNoticeTone.info;
+    if (glass && calm) {
+      fg = Nova.text;
+      wash = Nova.text.withValues(alpha: .08);
+    }
     final card = NovaGlass(
       radius: 20,
       fallback: BoxDecoration(
@@ -366,13 +375,29 @@ class _NoticeCardState extends State<_NoticeCard>
                       minWidth: 44,
                     ),
                     alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      widget.actionLabel!,
-                      style: TextStyle(
-                        color: glass ? Nova.text : Nova.accent,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
+                    padding: EdgeInsets.symmetric(horizontal: glass ? 2 : 8),
+                    // On glass the action is a translucent capsule; the hit
+                    // area stays 44 points either way.
+                    child: Container(
+                      padding: glass
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            )
+                          : EdgeInsets.zero,
+                      decoration: glass
+                          ? ShapeDecoration(
+                              color: Nova.text.withValues(alpha: .07),
+                              shape: const StadiumBorder(),
+                            )
+                          : null,
+                      child: Text(
+                        widget.actionLabel!,
+                        style: TextStyle(
+                          color: glass ? Nova.text : Nova.accent,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),

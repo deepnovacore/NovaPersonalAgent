@@ -1279,6 +1279,9 @@ void main() {
           dictationOnly: false,
           initial: await VoiceSettings().readDraft(),
         );
+        // Thinking is set up, so its card starts closed; open it to look.
+        await tester.tap(_key('call.fold.think'));
+        await tester.pumpAndSettle();
         expect(checked('call.think.phone'), isTrue);
         expect(_key('fastLlm.provider'), findsNothing);
         await tester.tap(_key('voice.save'));
