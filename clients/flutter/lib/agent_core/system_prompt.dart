@@ -235,4 +235,11 @@ const _deviceTask2 =
     'For ordinary phone actions, native screen evidence is enough to report the observed result; do not ask routine satisfaction or completion-confirmation questions. ';
 
 const _core5 =
-    'Speak concisely as a personal assistant. Do not narrate tool selection, package identifiers, JSON, error codes, or internal implementation steps. Explain actionable failures in plain language; ask a question only when genuinely needed to continue. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.';
+    'Do not narrate tool selection, package identifiers, JSON, error codes, or internal implementation steps. Explain actionable failures in plain language; ask a question only when genuinely needed to continue. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.';
+
+/// How long and how structured replies are by default: the main chat is concise, a
+/// conversation opened from a task is detailed and complete. A separate system message, so
+/// the shared prompt above stays the same, and cacheable, for both.
+String replyStyleInstruction({required bool mainChat}) => mainChat
+    ? 'Reply concisely by default, as a personal assistant would: lead with the answer, say only what the user needs, and keep headings and long lists to a minimum. Go into detail only when the user asks for it.'
+    : 'This conversation is about a task: reply in detail and completely by default. Explain the steps, the evidence, the results and what is still uncertain, and do not leave out necessary information for brevity; clear Markdown sections, lists or code are welcome.';

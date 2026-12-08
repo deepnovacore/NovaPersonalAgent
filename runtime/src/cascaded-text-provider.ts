@@ -4,7 +4,7 @@ import {requireSelectedCascadedLlmConfig} from './config/cascaded-realtime-confi
 import {capabilitiesFromSettings,type Settings} from './config/config.js'
 import type {Clock} from './core/clock.js'
 import {CascadedRealtimeAdapter,type CascadedRealtimeAdapterOptions} from './realtime/cascaded/adapter.js'
-import {frontendInstructions} from './realtime/frontend-instructions.js'
+import {frontendInstructions,type ReplyStyle} from './realtime/frontend-instructions.js'
 import type {CommittedConversationPair} from './realtime/history.js'
 import type {RealtimeProvider} from './realtime/protocol.js'
 import {usageReporterForEndpoint,type UsageReporter} from './realtime/usage.js'
@@ -32,14 +32,16 @@ export function buildCascadedTextProvider(options:{
   readonly chatToolPolicy?:boolean
   /** The conversation runs on an on-device model with the local tool set. */
   readonly localModel?:boolean
+  /** The main chat is concise, a task conversation detailed; unset keeps the spoken style. */
+  readonly replyStyle?:ReplyStyle
 }&Pick<CascadedRealtimeAdapterOptions,'prerecall'|'prerecallPolicy'|'prerecallMeta'|'captureFrame'|'telemetry'>,registry:CascadedProviderRegistries=cascadedProviderRegistries):RealtimeProvider {
   const selected=requireSelectedCascadedLlmConfig(options.settings)
   const capabilities=capabilitiesFromSettings(options.settings)
   const input={config:selected.config,clock:options.clock,ids:{next:options.idFactory},instructions:options.scheduledTask?scheduledTaskInstructions(options.settings.language):frontendInstructions({
-    ...(options.memoryTools ? {memoryTools:options.memoryTools} : {}),schedules:options.schedules===true,schedulesInChat:options.schedulesInChat===true,search:capabilities.modules.search.enabled,camera:options.captureFrame!==undefined,coding:capabilities.modules.coding.enabled,gui:options.localModel!==true&&options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled,chatToolPolicy:options.chatToolPolicy===true,localModel:options.localModel===true,
+    ...(options.memoryTools ? {memoryTools:options.memoryTools} : {}),schedules:options.schedules===true,schedulesInChat:options.schedulesInChat===true,search:capabilities.modules.search.enabled,camera:options.captureFrame!==undefined,coding:capabilities.modules.coding.enabled,gui:options.localModel!==true&&options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled,chatToolPolicy:options.chatToolPolicy===true,localModel:options.localModel===true,...(options.replyStyle&&!options.scheduledTask?{replyStyle:options.replyStyle}:{}),
   },options.executorApproval===true),...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,selected.config.baseUrl)!})}
   const factory=configuredTextLlm({...options,instructions:input.instructions},registry)
-  return new CascadedRealtimeAdapter({language:options.settings.language,textOnly:true,scheduledTask:options.scheduledTask===true,llm:factory.open(),llmFactory:factory,idFactory:options.idFactory,...(options.prerecall===undefined?{}:{prerecall:options.prerecall}),...(options.prerecallPolicy===undefined?{}:{prerecallPolicy:options.prerecallPolicy}),...(options.prerecallMeta===undefined?{}:{prerecallMeta:options.prerecallMeta}),...(options.captureFrame===undefined?{}:{captureFrame:options.captureFrame}),...(options.telemetry===undefined?{}:{telemetry:options.telemetry}),...(options.history===undefined?{}:{history:options.history})})
+  return new CascadedRealtimeAdapter({language:options.settings.language,textOnly:true,scheduledTask:options.scheduledTask===true,...(options.replyStyle&&!options.scheduledTask?{replyStyle:options.replyStyle}:{}),llm:factory.open(),llmFactory:factory,idFactory:options.idFactory,...(options.prerecall===undefined?{}:{prerecall:options.prerecall}),...(options.prerecallPolicy===undefined?{}:{prerecallPolicy:options.prerecallPolicy}),...(options.prerecallMeta===undefined?{}:{prerecallMeta:options.prerecallMeta}),...(options.captureFrame===undefined?{}:{captureFrame:options.captureFrame}),...(options.telemetry===undefined?{}:{telemetry:options.telemetry}),...(options.history===undefined?{}:{history:options.history})})
 }
 
 function scheduledTaskInstructions(language:'zh-CN'|'en'):string {
