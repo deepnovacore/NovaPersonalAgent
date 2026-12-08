@@ -3,12 +3,12 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {connect} from 'node:net'
-import {homedir} from 'node:os'
+import {userHome as accountHome} from './home.mjs'
 import {dirname, join, resolve} from 'node:path'
 import {homePaths} from './home.mjs'
 
 /** The default home keeps the plain names; any other `--home` gets its own, so several instances can be installed. */
-export function serviceNames(home, userHome = homedir()) {
+export function serviceNames(home, userHome = accountHome()) {
   const suffix = resolve(home) === resolve(userHome, '.nearside') ? '' : `-${createHash('sha256').update(resolve(home)).digest('hex').slice(0, 8)}`
   return {label: `nearside.gateway${suffix.replace('-', '.')}`, unit: `nearside-gateway${suffix}.service`}
 }
@@ -92,7 +92,8 @@ export function defaultRun(command, args, {inherit = false} = {}) {
 
 export function createService({
   platform = process.platform, home, node = process.execPath, bin, path = process.env.PATH ?? '/usr/bin:/bin',
-  userHome = homedir(), uid = process.getuid?.() ?? 0, run = defaultRun,
+  userHome = accountHome(), uid = process.getuid?.() ?? 0, run = defaultRun,
+  sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 } = {}) {
   if (platform !== 'darwin' && platform !== 'linux') return undefined
   const {label, unit} = serviceNames(home, userHome)
@@ -101,20 +102,35 @@ export function createService({
     const domain = `gui/${uid}`
     const target = `${domain}/${label}`
     const loaded = () => run('launchctl', ['print', target]).status === 0
-    const bootstrap = () => loaded() || run('launchctl', ['bootstrap', domain, file]).status === 0
+    // bootout returns before launchd has finished removing the job; wait (up to ~2 s) until it is gone.
+    const bootout = () => {
+      const ok = run('launchctl', ['bootout', target]).status === 0
+      for (let waited = 0; loaded() && waited < 2000; waited += 100) sleep(100)
+      return ok || !loaded()
+    }
+    // 5 (I/O error) and 37 (operation already in progress) come back while a bootout is still settling: retry.
+    const load = () => {
+      for (let attempt = 0; ; attempt++) {
+        const {status} = run('launchctl', ['bootstrap', domain, file])
+        if (status === 0) return true
+        if (attempt >= 2 || (status !== 5 && status !== 37)) return false
+        sleep(500)
+      }
+    }
+    const bootstrap = () => loaded() || load()
     return {
       kind: 'launchd', file,
       installed: () => existsSync(file),
       install() {
         mkdirSync(dirname(file), {recursive: true})
         mkdirSync(homePaths(home).logs, {recursive: true, mode: 0o700})
-        if (loaded()) run('launchctl', ['bootout', target])
+        if (loaded()) bootout()
         writeFileSync(file, launchdPlist({node, bin, home, path, label}), {mode: 0o644})
-        return bootstrap()
+        return load()
       },
-      uninstall() { if (loaded()) run('launchctl', ['bootout', target]); rmSync(file, {force: true}); return true },
+      uninstall() { if (loaded()) bootout(); rmSync(file, {force: true}); return true },
       start: () => bootstrap() && run('launchctl', ['kickstart', target]).status === 0,
-      stop: () => !loaded() || run('launchctl', ['bootout', target]).status === 0,
+      stop: () => !loaded() || bootout(),
       restart: () => (loaded() ? run('launchctl', ['kickstart', '-k', target]).status === 0 : bootstrap()),
       state() {
         const {status, stdout} = run('launchctl', ['print', target])
@@ -122,7 +138,11 @@ export function createService({
         const pid = /^\s*pid = (\d+)/mu.exec(stdout)?.[1]
         return {running: /^\s*state = running/mu.test(stdout), ...(pid ? {pid: Number(pid)} : {})}
       },
-      logs: ({follow}) => run('tail', ['-n', '200', ...(follow ? ['-f'] : []), join(homePaths(home).logs, 'gateway.log')], {inherit: true}).status,
+      logs({follow}) {
+        const log = join(homePaths(home).logs, 'gateway.log')
+        if (!existsSync(log)) { process.stdout.write('还没有日志：网关尚未运行过。先运行 `nearside gateway install` 或 `nearside gateway run`。\n'); return 0 }
+        return run('tail', ['-n', '200', ...(follow ? ['-f'] : []), log], {inherit: true}).status
+      },
     }
   }
   if (platform === 'linux') {

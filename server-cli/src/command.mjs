@@ -2,7 +2,7 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {
-  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, updateEnvFile, validKey,
+  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, updateEnvFile, userHome, validKey,
 } from './home.mjs'
 
 export const HELP = `Usage: nearside [--home DIR] <command>
@@ -112,7 +112,7 @@ export async function main(argv, {
 
   if (command === 'onboard') {
     return await runOnboard({
-      home, environment, legacyEnvPath: join(environment.HOME ?? '', '.nova-remote', 'server.env'),
+      home, environment, legacyEnvPath: join(userHome(environment), '.nova-remote', 'server.env'),
       service: target === undefined ? undefined : await service(), ensureToken, waitForPort, space,
     })
   }
