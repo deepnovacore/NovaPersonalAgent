@@ -543,6 +543,17 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       _changed();
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
+      // The system's time ran out before the first request: nothing has run,
+      // so it is parked and starts over in the foreground.
+      if (_expired) {
+        await repository.checkpoint(
+          id,
+          revision,
+          'deferred',
+          reason: 'wake_expired',
+        );
+        return;
+      }
       await host.send(
         taskId,
         language: language,

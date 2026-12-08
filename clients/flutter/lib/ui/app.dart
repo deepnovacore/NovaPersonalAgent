@@ -485,6 +485,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     experience: _canUseExperience
         ? (slot) => experienceVoice(_experienceSession, slot)
         : null,
+    experienceHeld: _canUseExperience ? _experienceSession.enrolled : null,
   );
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
@@ -720,17 +721,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   });
 
   /// Today's setup snapshot for usage statistics: which kind of model and
-  /// voice path is in use, never an address, key or model name.
+  /// voice path is in use, never an address, key or model name. Read from
+  /// what is saved on the device only: no token refresh, no trial lease.
   Future<void> _reportSetup() async {
     final telemetry = Telemetry.instance;
-    if (!telemetry.usage) return;
+    await telemetry.ready;
+    if (!telemetry.usage || !mounted) return;
     try {
-      final model = await (agentCore?.settings ?? ModelSettings()).read();
-      telemetry.setup(
-        'text_provider',
-        model == null ? 'none' : telemetryProviderOf(model),
-      );
-      final voice = await voiceSettings.read();
+      telemetry.setup('text_provider', await _savedTextProvider());
+      final voice = await voiceSettings.readDraft();
       telemetry.setup(
         'voice_mode',
         voice == null
@@ -742,6 +741,31 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
       telemetry.setup('space_mode', widget.space?.mode.name ?? 'standalone');
     } catch (_) {}
+  }
+
+  Future<String> _savedTextProvider() async {
+    final settings = agentCore?.settings ?? ModelSettings();
+    if (await settings.chatGpt.active() != null) return 'chatgpt';
+    final record = await settings.readConversationDraft();
+    if (record == null) return 'none';
+    final protocol = ModelProtocol.values.asNameMap()[record['protocol']];
+    final model = record['model'];
+    if (protocol == ModelProtocol.local) return 'local';
+    final endpoint = record['endpoint'];
+    if (model is! String || endpoint is! String) return 'custom';
+    try {
+      // Only classified: the placeholder key never leaves this method.
+      return telemetryProviderOf(
+        ModelConfiguration(
+          endpoint: endpoint,
+          model: model,
+          key: 'saved',
+          protocol: protocol ?? ModelProtocol.chatCompletions,
+        ),
+      );
+    } catch (_) {
+      return 'custom';
+    }
   }
 
   /// Once, a moment after the shell first shows: the usage statistics
@@ -2490,11 +2514,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         !identical(_reminders?.repository, repository) ||
         (_reminders?.todos != null) != todos) {
       final had = _reminders != null;
+      final off = repository == null && !todos;
       _reminders?.dispose();
-      // The last set goes first (snoozed and overdue ones included): the new
-      // one books on creation, and a clear after it would undo that.
-      if (had) unawaited(ScheduleWake.remind(const [], clear: true));
-      _reminders = repository == null && !todos
+      // Only turning reminders off clears what was booked. A replacement
+      // books its own set on creation (overdue and snoozed ones kept), and
+      // another Space's set is cleared by SpaceRoot before this shell opens.
+      if (had && off) unawaited(ScheduleWake.remind(const [], clear: true));
+      _reminders = off
           ? null
           : ScheduleReminders(
               repository: repository,
@@ -2815,9 +2841,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         return;
       }
       final muted = rtc.micMuted.value;
-      setState(_releaseRtcCall);
+      // Detached first, so its end is not taken for the call ending; the
+      // room and the audio are let go only once it has really left (the
+      // TRTC SDK holds one room at a time).
+      setState(() => _rtcCall = null);
       await rtc.hangUp().catchError((Object _) {});
-      if (!mounted) return;
+      rtc.dispose();
+      await audioOwner.release(rtc, () async {});
+      // Hung up or closed while it left: nothing to dial again.
+      if (!mounted || !_phoneVoiceShown) return;
       await _startPhoneVoice();
       if (!muted || !mounted) return;
       if (_rtcCall case final next?) {
@@ -4230,7 +4262,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   String? _leaveLoss() =>
-      phoneVoice?.active == true ||
+      _rtcCall != null ||
+          phoneVoice?.active == true ||
           phoneVoice?.connecting == true ||
           callController?.idle == false
       ? _t('正在进行的通话会挂断。', 'The call in progress will end.')
@@ -4857,10 +4890,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       canPop: !fullCall && (_tab == HomeTab.chat || host == null),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
+          // A TRTC call has no compact bar: back keeps it on screen.
+          if (fullCall) return _minimizePhoneVoice();
           setState(() {
-            if (fullCall) {
-              _phoneVoiceExpanded = false;
-            } else if (_tab == HomeTab.tasks && _taskOpen) {
+            if (_tab == HomeTab.tasks && _taskOpen) {
               _taskOpen = false;
             } else {
               _tab = HomeTab.chat;

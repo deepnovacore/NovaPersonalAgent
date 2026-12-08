@@ -548,6 +548,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         audio: widget.dictationAudio!,
         requestMicrophone: widget.requestMicrophone!,
         readConfiguration: _voiceSettings.readForDictation,
+        available: _voiceSettings.dictationReady,
         onText: (text) {
           _mode.transcribed();
           // Sent once capture has wound down, in the same frame, so the
@@ -751,15 +752,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (dictation == null) return;
     final check = ++_readyCheck;
     unawaited(
-      _voiceSettings
-          .readForDictation()
-          .then((config) => config != null, onError: (Object _) => false)
-          .then((ready) {
-            if (!mounted || check != _readyCheck) return;
-            final was = _dictationReady;
-            _dictationReady = ready;
-            if (ready && was != true) _settleComposer();
-          }),
+      _voiceSettings.dictationReady().then((ready) {
+        if (!mounted || check != _readyCheck) return;
+        final was = _dictationReady;
+        _dictationReady = ready;
+        if (ready && was != true) _settleComposer();
+      }),
     );
   }
 

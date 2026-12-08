@@ -51,6 +51,21 @@ export interface SpaceLogsHost {
 export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
+  return linkOf(sync)
+}
+
+/**
+ * For a join still being decided: the saved binding with the chain read again. The join's own read of the Space
+ * (peekLedger) does not save what it learned, so keys handed out since the admission are only on the hub.
+ */
+async function joiningLink(directory: string): Promise<SpaceLogsLink | null> {
+  const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
+  if (sync === null) return null
+  await sync.refreshChain(false)
+  return sync.removed ? null : linkOf(sync)
+}
+
+function linkOf(sync: SpaceSync): SpaceLogsLink {
   return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), members: new Set(sync.chain.members.keys()), log: name => sync.session.log(name),
     notify: async (device, ciphertext, tag) => String(((await sync.session.call('POST', '/v1/push/notify', {device, ciphertext, ...(tag ? {tag} : {})})) as {status?: unknown}).status)}
 }
@@ -320,7 +335,7 @@ export class SpaceLogs {
    * both sides set to different values. Throws when the Space cannot be read.
    */
   async joinSettings(): Promise<{key: string, space: unknown, mine: unknown}[]> {
-    const link = (this.options.link ?? (() => bindingLink(this.options.directory)))()
+    const link = this.options.link ? this.options.link() : await joiningLink(this.options.directory)
     if (link === null) throw new Error('not_joining')
     const model = new SettingsSyncModel({read: () => ({}), write: async () => {}})
     const log = OpLog.open({name: 'settings', space: link.hubSpace, model, options: {identity: link.identity, owner: false, ownerNow: () => false, save: () => {}}})
