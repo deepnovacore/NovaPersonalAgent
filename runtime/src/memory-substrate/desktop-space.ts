@@ -434,7 +434,7 @@ export class DesktopSpace {
         // A round elects the owners under the new preference now, not on the minute timer; one already running read the
         // old choice, so another follows it.
         if (this.sync !== null) {
-          const running = this.rounds > 0
+          const running = this.rounds.size > 0
           await this.round()
           if (running) await this.round()
         }
