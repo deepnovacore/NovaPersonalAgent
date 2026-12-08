@@ -1,13 +1,17 @@
 # Security & Privacy Architecture
 
-Nova Personal Agent is designed around local-first authority and explicit permission boundaries.
+NearSide is designed around keeping your data on your devices and explicit permission boundaries.
 
-## 1. Space / Host / Client encryption boundary
+## 1. Multi-device Space encryption boundary
 
-- **Host holds authority & keys:** All Space private keys, content encryption keys, model API keys, and authoritative personal data remain on the Host (`0700` private directories).
-- **Zero-knowledge relay:** The `relay` component only forwards end-to-end encrypted ciphertext between the Host and paired Clients. It never runs the agent or decrypts user content.
-- **Push metadata boundary:** `push-gateway` sees only device tokens, delivery timestamps, and ciphertext payload sizes required to wake mobile devices via APNs/FCM.
-- **Pairing verification:** Device pairing uses one-time QR codes and explicit full-fingerprint comparison on the Host before content keys are delivered.
+- **Every device holds the whole Space:** memory, chats, to-dos, diary and settings are kept in full on each device, in private local directories (`0700`). A Space with one device uploads nothing.
+- **Content is encrypted on the device:** content keys are generated on a device and handed only to member devices. Each record is encrypted on the device (AES-256-GCM) and signed with that device's key before upload.
+- **The sync server (hub) is blind:** it verifies signatures, orders and stores ciphertext, snapshots, the member chain and device public keys. It runs no model, cannot read content, and cannot write or join as a device. The metadata it does see (device count, join times, record kind and size, and so on) is listed in [PRIVACY.md](../../PRIVACY.md#syncing-between-your-devices).
+- **Member chain:** which devices belong to a Space is recorded in a chain signed by member devices. Removing a device rotates the keys at once, so it cannot read anything written later; the model keys and connector grants it already had stay with it, so replace them.
+- **Join verification:** a new device joins through a one-time QR code or invitation link (valid 10 minutes). Content keys are handed over only after both devices show the same six digits and the existing device approves.
+- **Credential sync:** model keys, ChatGPT accounts and connector tokens sync on a separate encrypted log and are sealed on each device with a key held in the system keychain.
+- **Push gateway:** `push-gateway` receives only push tokens, a one-time registration credential, notification ciphertext and a tag that replaces older notices about the same thing. It does not know which Space a device belongs to, and the hub never sees push tokens. Notifications are decrypted on the phone.
+- **Cross-device approvals:** when work on another device needs approval, any member device can answer; the first answer in hub order counts. A high-risk operation can’t be approved by the device that asked; it must be confirmed on another device with biometrics or the passcode.
 
 ## 2. Source access vs. model processing consent
 
@@ -24,3 +28,10 @@ Nova Personal Agent is designed around local-first authority and explicit permis
 - **Coding & Build:** Creating/switching workspaces, file edits, and shell commands are gated by host confirmation and per-action or session-scoped approvals.
 - **Computer Use & Mobile Use:** Desktop and phone GUI actions require explicit session admission and action-level approval (`ask` / `never` still requires Connect approval); screenshots are stored as owner-only local artifacts.
 - **Reporting vulnerabilities:** See [SECURITY.md](../../SECURITY.md).
+
+## 5. Anonymous statistics
+
+- Release builds send a daily active signal (on by default). Usage counts and error categories are sent only after you agree to a one-time question. Both can be turned off in **Settings › Privacy and data**, which also shows the exact JSON pending and last sent.
+- Values are enums, numbers and identifiers defined in this repository only: no text, model names, custom endpoints or error messages. Clients check every value before queuing or sending it. No third-party SDK is used.
+- Builds from source have no statistics address and send nothing.
+- Field reference: [telemetry.md](../telemetry.md); user-facing description: [PRIVACY.md](../../PRIVACY.md#anonymous-statistics).

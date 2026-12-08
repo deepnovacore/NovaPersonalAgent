@@ -22,12 +22,12 @@ Nova 运行在电脑上，通过语音与你交流，并把编码任务交给编
 
 ```bash
 npm install --global nova-personal-agent@latest
-npa
+nearside
 ```
 
-命令为 `npa`，`novapersonal` 仍可作为别名使用。升级时先退出 Nova，再运行同一条命令。如需固定版本，使用 `nova-personal-agent@1.0.2`。升级会保留本地设置与数据；改回旧版本不会回滚数据变化，请先备份 Nova 数据。升级后的安装继续使用 `~/.nova-audio-agent`；在 Nova 关闭时用 `npa migrate-data [--dry-run]` 迁移到 `~/.nova-personal-agent` 是可选操作（见[本地数据位置](configuration.md#本地数据位置)）。
+npm 包名仍是 `nova-personal-agent`，安装后的命令是 `nearside`；1.2.0 起旧命令 `npa`、`novapersonal`、`novaaudio` 已删除。升级时先退出 NearSide，再运行同一条命令。如需固定版本，使用 `nova-personal-agent@1.2.0`。升级会保留本地设置与数据；改回旧版本不会回滚数据变化，请先备份 Nova 数据。升级后的安装继续使用 `~/.nova-audio-agent`；在 NearSide 关闭时用 `nearside migrate-data [--dry-run]` 迁移到 `~/.nova-personal-agent` 是可选操作（见[本地数据位置](configuration.md#本地数据位置)）。
 
-Ubuntu 22.04+ x64 或 macOS（Apple 芯片）上的无头服务使用 `npm install --global nova-personal-agent-server@latest`。
+Ubuntu 22.04+ x64 或 macOS（Apple 芯片）上的无头服务使用 `npm install --global nova-personal-agent-server@latest`，命令是 `nearside-server`，见 [server-cli 说明](../../server-cli/README.md)（英文）。
 
 从源码开发：
 
@@ -103,24 +103,24 @@ Ark 可显式选择为级联 LLM，使用 `ARK_API_KEY`。条件式设置面板�
 
 - **个人记忆**默认开启，使用本地统一账本保存；可在 Workbench 的「Profile」页查看、纠正或忘记条目，也可显式选择 mem0。详见[个人记忆](personal-memory.md)。
 - **文档知识库**需在能力设置中启用。导入文件前会说明数据处理方式；生成向量会把文本发送给配置的模型服务。
-- **手机（NovaCore）**：见下方[手机和其他设备](#手机和其他设备)。
+- **手机（NearSide）**：见下方[手机和其他设备](#手机和其他设备)。
 
 ## 手机和其他设备
 
-iOS 与 Android 上的 NovaCore 可以独立运行，见[手机使用指南](iphone.md)。想让几台设备共用一个空间，用自己部署的同步服务器把它们连起来，见[多设备](multi-device.md)。电脑端的「设备」设置页还在设计中。
+iOS 与 Android 上的 NearSide 可以独立运行，见[手机使用指南](iphone.md)。想让几台设备共用一个空间，在任意一台的「设置 › 设备」点「添加设备」，另一台扫码或粘贴邀请链接加入。默认使用官方加密同步服务器，也可以换成自建服务器，见[多设备](multi-device.md)。电脑端在桌面设置的「设备」页完成同样的操作。
 
 ## 常见问题
 
 | 问题 | 检查方式 |
 |---|---|
-| macOS 提示应用「已损坏」 | 应用未签名，浏览器下载的文件带有隔离标记。拖到「应用程序」后运行 `xattr -dr com.apple.quarantine "/Applications/Nova Personal Agent.app"`，再重新打开 |
+| macOS 提示应用「已损坏」 | 应用未签名，浏览器下载的文件带有隔离标记。拖到「应用程序」后运行 `xattr -dr com.apple.quarantine "/Applications/NearSide.app"`，再重新打开 |
 | 语音连接失败 | 检查所选模式的密钥、服务权限和网络连接 |
 | 编码 Agent 无法执行 | 确认设置中所选的编码 Agent 已登录（只有选用 Codex 后端时才需要 Codex），项目目录可访问 |
-| 不确定缺哪些密钥 | 运行 `npa doctor`，它会检查你所选语音服务需要的密钥；加 `--online` 在线验证 |
+| 不确定缺哪些密钥 | 运行 `nearside doctor`，它会检查你所选语音服务需要的密钥；加 `--online` 在线验证 |
 | 保存后没有变化 | 查看是否提示「待重启」，点击重启后台 |
 | 搜索不可用 | 检查搜索服务密钥；使用百炼或其他 MCP 搜索时确认相应服务已开通 |
 | 找不到刚说过的记忆 | 记忆整理需要时间，在记忆面板查看学习状态 |
-| 手机无法配对 | 两台设备需登录同一 Tailscale 网络并开启 MagicDNS 与 HTTPS，或能访问你的 relay；二维码只能使用一次且会过期，请重新生成 |
+| 设备加入失败 | 二维码和邀请链接 10 分钟内有效，过期请在已有设备上重新添加；两边的 6 位数字不一致时点「不一样」，再重新添加；连不上时联网后再试。用自建服务器时，两台设备都要能访问它（例如都连着同一个 Tailscale 网络） |
 
 ## 高级配置
 
