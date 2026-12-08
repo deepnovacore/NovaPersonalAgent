@@ -5,6 +5,7 @@ import {PERSONA_FILE_MAX_BYTES,PERSONA_PRESETS,assistantNameIn,presetName,preset
 import {personaPresetChosen} from '../../accent-tint.mjs'
 import {Segmented} from '../ui/kit'
 import {PERSONA_PORTRAITS} from '../pet-clips'
+import {usePortrait} from '../use-portrait'
 /**
  * 编辑人设, as on the phone: the character is the subject (four templates and a portrait of your own), then three rows
  * — name, personality, how much of it shows — and one line in the assistant's voice. Import, export and the default
@@ -121,9 +122,9 @@ function PersonaImportPreview({soul}:any){
  * colour was chosen by hand. Nova stays stored as the default name, so it reads 诺诺 or Nova by language.
  */
 function PersonaTemplates({soul}:any){
- const apply=usePersonaApply(soul),{setLocal,identity}=usePage(),language=currentLanguage(),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar)
+ const apply=usePersonaApply(soul),{setLocal,identity}=usePage(),language=currentLanguage(),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),portrait=usePortrait()
  const current=(id:string)=>!custom&&(soul.preset===id||(!soul.preset&&id==='nova'&&!soul.role?.trim()&&(soul.assistant_name||'Nova')==='Nova'))
- return <div className="persona-chars" role="list" aria-label={t('形象')}>{PERSONA_PRESETS.map((preset:any)=>{const name=presetName(preset,language);return <Action key={preset.id} role="listitem" className={current(preset.id)?'persona-char selected':'persona-char'} aria-pressed={current(preset.id)} actionKey={`persona:preset:${preset.id}`} action={async()=>{try{setLocal('personaError',undefined);await apply({assistant_name:presetStoredName(preset,language),style:presetStyle(preset,language),preset:preset.id},name,null);personaPresetChosen(preset.id)}catch(error){setLocal('personaError',personaError(error));throw error}}}>{PERSONA_PORTRAITS[preset.id]&&<img src={PERSONA_PORTRAITS[preset.id]} alt="" aria-hidden="true"/>}<span>{name}</span></Action>})}
+ return <div className="persona-chars" role="list" aria-label={t('形象')}>{PERSONA_PRESETS.map((preset:any)=>{const name=presetName(preset,language);return <Action key={preset.id} role="listitem" className={current(preset.id)?'persona-char selected':'persona-char'} aria-pressed={current(preset.id)} actionKey={`persona:preset:${preset.id}`} action={async()=>{try{setLocal('personaError',undefined);await apply({assistant_name:presetStoredName(preset,language),style:presetStyle(preset,language),preset:preset.id},name,null);personaPresetChosen(preset.id)}catch(error){setLocal('personaError',personaError(error));throw error}}}>{PERSONA_PORTRAITS[preset.id]&&<img src={portrait(PERSONA_PORTRAITS[preset.id])} alt="" aria-hidden="true"/>}<span>{name}</span></Action>})}
   {pick&&<Action role="listitem" className={custom?'persona-char persona-char-own selected':'persona-char persona-char-own'} aria-pressed={custom} actionKey="persona:avatar" action={()=>pick(false)}>{custom&&identity?.profile?.avatar?<img src={identity.profile.avatar} alt="" aria-hidden="true"/>:<span className="persona-char-plus" aria-hidden="true">＋</span>}<span>{t('换头像')}</span></Action>}
  </div>
 }

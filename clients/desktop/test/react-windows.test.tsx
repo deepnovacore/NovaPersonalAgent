@@ -179,6 +179,18 @@ test('with no model the welcome offers the experience code first, the own-key wi
  v.unmount()
 })
 
+test('inside an experience Space the startup screen shows no private name or portrait, and activating one leaves the model step',async()=>{
+ const view:any={profile:{assistantName:'PRIVATE',avatar:'data:image/png;base64,PRIVATE',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,DEFAULT',permissions:{}},apiHost=hostApi(view)
+ let changed:any=()=>{}
+ const api:any={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true,active:null}),onChanged:(fn:any)=>{changed=fn;return()=>{}}},setup:{open(){}},orbMenu:{openSettings(){}},windowControls:{}}
+ const v=render(<WelcomeScreen api={api} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.ok(v.container.querySelector('[data-welcome-model]')))
+ await act(async()=>changed({available:true,active:'sample'}))
+ await waitFor(()=>assert.equal(v.container.querySelector('[data-welcome-model]'),null))
+ assert.equal(v.container.innerHTML.includes('PRIVATE'),false,'no private name or portrait while an experience is active')
+ v.unmount()
+})
+
 test('visor resizes its declarative armor and suspends canvas frames on reduced motion and unmount',async()=>{
  let change:any,scheduled=0,cancelled=0,raf=0
  const query={matches:false,addEventListener(_name:string,fn:any){change=fn},removeEventListener(){change=null}}

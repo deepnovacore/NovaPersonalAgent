@@ -1,6 +1,7 @@
 export {assistantNameIn} from './persona-file.mjs'
 import {PERSONA_PRESETS,presetStyle} from './persona-file.mjs'
 import {currentLanguage} from './locale.mjs'
+import {portraitFor} from './persona-stills.mjs'
 
 /**
  * The runtime owns both names. The desktop profile only keeps a copy for the startup screen, where no snapshot exists yet.
@@ -12,7 +13,8 @@ export function withRuntimeNames(value,controller,portraits={}){
  const snapshot=controller.ordinarySpace?controller.snapshot:null
  if(!value?.profile||!snapshot?.soul)return value
  const soul=snapshot.soul,portrait=!soul.avatar&&typeof soul.preset==='string'&&soul.preset!=='nova'&&Object.hasOwn(portraits,soul.preset)?portraits[soul.preset]:undefined
- return {...value,...(portrait?{defaultAvatar:portrait,defaultLoop:portrait}:{}),profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:snapshot.settings?.user_name??''}}
+ // The still is the template's first frame under Reduce Motion; the loop stays the animated file.
+ return {...value,...(portrait?{defaultAvatar:portraitFor(portrait),defaultLoop:portrait}:{}),profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:snapshot.settings?.user_name??''}}
 }
 
 /**
@@ -30,7 +32,10 @@ export function createNameMirror({controller,save}){
    const profile=value?.profile,seen=current()
    if(busy||!save||!profile||!seen||!controller.connected||!controller.presentationReady||(failed&&same(failed,seen)))return
    if(profile.namesMigrated&&same(profile,seen))return
-   const adopt=!profile.namesMigrated&&seen.assistantName==='Nova'&&profile.assistantName!=='Nova'
+   // A fresh profile is still meeting the assistant: its pick is applied once that screen saves it.
+   if(!profile.namesMigrated&&!profile.meetSeen&&!profile.permissionsSeen)return
+   const picked=!profile.namesMigrated&&seen.assistantName==='Nova'&&PERSONA_PRESETS.some(item=>item.id===profile.preset&&item.id!=='nova')
+   const adopt=picked||(!profile.namesMigrated&&seen.assistantName==='Nova'&&profile.assistantName!=='Nova')
    let read=seen
    busy=true
    try{

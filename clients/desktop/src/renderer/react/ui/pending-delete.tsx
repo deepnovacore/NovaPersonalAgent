@@ -43,7 +43,8 @@ const editable=(node:EventTarget|null)=>node instanceof HTMLElement&&(node.isCon
 
 export function usePendingDelete({windowMs=PENDING_DELETE_MS,onError}:{windowMs?:number,onError?:(error:unknown)=>void}={}){
  const [hidden,setHidden]=useState<ReadonlySet<string>>(()=>new Set())
- const [notice,setNotice]=useState<{kind:'undo',entry:Entry}|{kind:'failed',title:string}|null>(null)
+ // The undo notice and a failed earlier delete are separate: one failing never hides the next one's undo.
+ const [notice,setNotice]=useState<{kind:'undo',entry:Entry}|null>(null),[failed,setFailed]=useState<string|null>(null)
  const pending=useRef<Entry|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),writing=useRef<Promise<void>|null>(null)
  const generations=useRef(new Map<string,number>()),live=useRef(true),failTimer=useRef<ReturnType<typeof setTimeout>|null>(null),errorRef=useRef(onError)
  errorRef.current=onError
@@ -60,7 +61,7 @@ export function usePendingDelete({windowMs=PENDING_DELETE_MS,onError}:{windowMs?
    try{await entry.commit();if(latest()&&entry.reveal)show(entry.key)}
    catch(error){
     if(latest()){show(entry.key);entry.undo?.()}
-    if(live.current){setNotice({kind:'failed',title:entry.title});if(failTimer.current)clearTimeout(failTimer.current);failTimer.current=setTimeout(()=>{if(live.current)setNotice(current=>current?.kind==='failed'?null:current)},windowMs)}
+    if(live.current){setFailed(entry.title);if(failTimer.current)clearTimeout(failTimer.current);failTimer.current=setTimeout(()=>{if(live.current)setFailed(null)},windowMs)}
     errorRef.current?.(error)
    }
   }
@@ -97,19 +98,20 @@ export function usePendingDelete({windowMs=PENDING_DELETE_MS,onError}:{windowMs?
   return()=>document.removeEventListener('keydown',key)
  },[undoing,undo])
  const isHidden=useCallback((key:string)=>hidden.has(key),[hidden])
- const node=<UndoNotice notice={notice} onUndo={undo}/>
+ const node=<UndoNotice notice={notice} failed={failed} onUndo={undo}/>
  return {isHidden,hidden,remove,undo,flush,pending:notice?.kind==='undo'?notice.entry.key:null,notice:node}
 }
 
 /** One notice at the bottom of the window: 已删除「X」 · 撤销. A polite status, never a dialog that takes focus. */
-function UndoNotice({notice,onUndo}:{notice:any,onUndo:()=>void}){
- const body=notice?.kind==='undo'?<div className="nv-undo-notice" data-tone="neutral">
+function UndoNotice({notice,failed,onUndo}:{notice:any,failed:string|null,onUndo:()=>void}){
+ const undoBody=notice?.kind==='undo'?<div className="nv-undo-notice" data-tone="neutral">
   <Trash2 size={14} aria-hidden="true"/>
   <span className="nv-undo-copy"><span className="nv-undo-title">{t('已删除「{0}」',notice.entry.title)}</span>{notice.entry.detail&&<small className="nv-undo-detail">{notice.entry.detail}</small>}</span>
   <button type="button" className="nv-undo-action" onClick={onUndo} aria-keyshortcuts="Meta+Z Control+Z">{t('撤销')}</button>
- </div>:notice?.kind==='failed'?<div className="nv-undo-notice" data-tone="error">
+ </div>:null
+ const failedBody=failed!==null?<div className="nv-undo-notice" data-tone="error">
   <span className="nv-undo-copy"><span className="nv-undo-title">{t('没删掉，已放回')}</span><small className="nv-undo-detail">{t('稍后再试一次')}</small></span>
  </div>:null
- const region=<div className="nv-undo-region" role="status" aria-live="polite">{body}</div>
+ const region=<div className="nv-undo-region" role="status" aria-live="polite">{failedBody}{undoBody}</div>
  return typeof document==='undefined'?region:createPortal(region,document.body)
 }

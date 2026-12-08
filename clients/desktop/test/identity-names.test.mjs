@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import {withRuntimeNames,createNameMirror} from '../src/renderer/identity-names.mjs'
 
 const controller=(assistant_name,extra={})=>({ordinarySpace:true,connected:true,presentationReady:true,snapshot:{soul:{assistant_name},settings:{user_name:'小林'}},commands:[],async command(...args){this.commands.push(args)},...extra})
-const profile=(value={})=>({profile:{assistantName:'Nova',userName:'',avatar:'A',namesMigrated:false,...value},defaultAvatar:'D'})
+const profile=(value={})=>({profile:{assistantName:'Nova',userName:'',avatar:'A',namesMigrated:false,permissionsSeen:true,...value},defaultAvatar:'D'})
 
 test('runtime names replace the stored copy, and nothing crosses into an experience Space',()=>{
- assert.deepEqual(withRuntimeNames(profile(),controller('小星')).profile,{assistantName:'小星',userName:'小林',avatar:'A',namesMigrated:false})
+ assert.deepEqual(withRuntimeNames(profile(),controller('小星')).profile,{assistantName:'小星',userName:'小林',avatar:'A',namesMigrated:false,permissionsSeen:true})
  const stored=profile({assistantName:'副本'})
  assert.equal(withRuntimeNames(stored,controller('小星',{ordinarySpace:false})),stored)
  assert.equal(withRuntimeNames(stored,controller('小星',{snapshot:null})),stored)
@@ -80,4 +80,13 @@ test('a character picked on the first screen becomes the persona once, only over
  const styled=controller('Nova');styled.snapshot.soul.role='已有设定'
  await createNameMirror({controller:styled,save:async()=>{}}).sync(profile({assistantName:'芽芽',preset:'sprig'}))
  assert.deepEqual(styled.commands.map(([m])=>m),['identity.configure'])
+})
+
+test('a fresh profile still meeting the assistant is left alone until that screen saves the pick',async()=>{
+ const c=controller('Nova'),saved=[]
+ await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({permissionsSeen:false}))
+ assert.deepEqual([c.commands,saved],[[],[]])
+ // A picked character applies even when its name is left as Nova.
+ await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({permissionsSeen:false,meetSeen:true,preset:'pip',assistantName:'Nova'}))
+ assert.equal(c.commands[0]?.[0],'persona.apply');assert.equal(c.commands[0][1].preset,'pip')
 })

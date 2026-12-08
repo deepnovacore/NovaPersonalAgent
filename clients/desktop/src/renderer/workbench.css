@@ -1246,5 +1246,5 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .me-link-text{display:grid;gap:2px;flex:1;min-width:0}
 .me-link-text span{font-size:12px;color:var(--ink-faint)}
 /* The row already names the field; the input keeps its accessible name (aria-label), so the visible label text goes. */
-.persona-row-panel>label,.persona-row-edit>label{display:grid;font-size:0;gap:0}
-.persona-row-panel>label :is(textarea,input),.persona-row-edit>label :is(textarea,input){font-size:13px}
+.persona-row-panel>label,.persona-row-edit>label,.persona-idea>label{display:grid;font-size:0;gap:0}
+.persona-row-panel>label :is(textarea,input),.persona-row-edit>label :is(textarea,input),.persona-idea>label :is(textarea,input){font-size:13px}

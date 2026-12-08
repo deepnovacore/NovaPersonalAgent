@@ -89,7 +89,7 @@ button.nv-menu-item[aria-checked="true"] svg{color:var(--nova-accent-ink)}
 
 /* Undo notice (ui/pending-delete.tsx): one floating line at the foot of the window, 已删除「X」 · 撤销. It never takes
    focus; the region stays mounted so the polite status is announced when the line appears. */
-.nv-undo-region{position:fixed;left:50%;bottom:20px;z-index:1000;transform:translateX(-50%);max-width:calc(100vw - 32px);pointer-events:none}
+.nv-undo-region{position:fixed;left:50%;bottom:20px;z-index:1000;transform:translateX(-50%);max-width:calc(100vw - 32px);pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
 .nv-undo-notice{display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 6px 6px 14px;border-radius:999px;background:var(--nova-surface);color:var(--nova-ink);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-floating);font-size:13px;line-height:1.4;pointer-events:auto}
 .nv-undo-notice[data-tone="error"]{padding-right:14px;color:var(--nova-danger)}
 .nv-undo-notice>svg{flex:none;color:var(--nova-ink-dim)}
