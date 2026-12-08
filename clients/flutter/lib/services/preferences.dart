@@ -70,6 +70,12 @@ final class Preferences {
       _saveString('accent_choice', wire);
 
   /// `small`, `medium` or `large` for the browser picture-in-picture.
+  /// Where a new task in the Space [space] last went: `auto`, `''` for this
+  /// device, or a device id.
+  String? taskDevice(String space) => storage.getString('task_device:$space');
+  Future<void> saveTaskDevice(String space, String device) =>
+      _saveString('task_device:$space', device);
+
   String? get pipSize => storage.getString('pip_size');
   Future<void> savePipSize(String wire) => _saveString('pip_size', wire);
 

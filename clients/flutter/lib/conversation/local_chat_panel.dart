@@ -22,7 +22,11 @@ import '../agent_core/vision_support.dart';
 import 'message_images.dart';
 import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
-import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
+import '../ui/home_header.dart'
+    show
+        novaHomeHeaderCollapsedHeight,
+        novaScrollEdgeLength,
+        novaScrollEdgeStops;
 import '../ui/glass.dart';
 import '../ui/theme.dart';
 import '../ui/typing_bubble.dart';
@@ -53,6 +57,7 @@ import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
 import '../agent_core/agent_core_host.dart';
@@ -89,12 +94,7 @@ Future<void> showLocalModelSettings(
   ModelSettings settings, {
   String language = 'en',
   bool support = false,
-  bool experienceDefault = false,
 }) async {
-  final clearSelection =
-      !support && experienceDefault && await settings.hasConversationSelection()
-      ? () => clearConversationSelectionWithUndo(settings)
-      : null;
   final openRouter = OpenRouterAccount(settings);
   // Made once: the panel rebuilds while busy, and a cancel must reach the
   // very instance whose sign-in is running.
@@ -123,7 +123,6 @@ Future<void> showLocalModelSettings(
     context,
     LocalModelSettingsBackend(settings, support: support),
     language: language,
-    onClearSelection: clearSelection,
     onManageCredentials: (context) async {
       await showProviderCredentials(
         context,
@@ -153,6 +152,68 @@ Future<void> showLocalModelSettings(
 /// briefly. A failed Undo leaves the trial model in place. Null when nothing
 /// was selected. The snapshot is taken before the clear; if it cannot be read,
 /// nothing is cleared.
+/// 「改回体验模型」: puts the conversation back on the trial model at once
+/// and offers Undo for six seconds. Undo restores the exact selection (the
+/// provider, key and model) and never overwrites a model picked since.
+/// [onChanged] runs after the switch and after an Undo. False when the
+/// switch failed; the caller says so.
+Future<bool> revertToTrialModel(
+  BuildContext context,
+  ModelSettings settings, {
+  required String language,
+  VoidCallback? onChanged,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  // Taken now: the page may be gone before Undo is tapped.
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final Future<void> Function()? restore;
+  try {
+    restore = await clearConversationSelectionWithUndo(settings);
+  } catch (_) {
+    return false;
+  }
+  onChanged?.call();
+  if (overlay == null || !overlay.mounted) return true;
+  var undone = false;
+  NovaFloatingNotice.showIn(
+    overlay,
+    title: t('已改回体验模型', 'Back on the trial model'),
+    tone: NovaNoticeTone.success,
+    duration: const Duration(seconds: 6),
+    actionLabel: restore == null ? null : t('撤销', 'Undo'),
+    onAction: restore == null
+        ? null
+        : () async {
+            if (undone) return;
+            undone = true;
+            try {
+              await restore!();
+              onChanged?.call();
+            } catch (e) {
+              final stale =
+                  e is StateError &&
+                  e.message == 'conversation_selection_changed';
+              if (overlay.mounted) {
+                NovaFloatingNotice.showIn(
+                  overlay,
+                  title: stale
+                      ? t(
+                          '你已选了其他模型，没有撤销。',
+                          'You already picked another model, so nothing was undone.',
+                        )
+                      : t(
+                          '没能恢复，请重新选择模型。',
+                          'Could not restore it. Choose the model again.',
+                        ),
+                  tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
+                );
+              }
+            }
+          },
+  );
+  return true;
+}
+
 Future<Future<void> Function()?> clearConversationSelectionWithUndo(
   ModelSettings settings,
 ) async {
@@ -193,11 +254,13 @@ class LocalChatPanel extends StatefulWidget {
     this.onVoiceText,
     this.onUserName,
     this.headerCollapsed,
+    this.topCards,
     this.onTaskText,
     this.mentionTargets,
     this.handOffTargets,
     this.mentionDetail,
     this.onMention,
+    this.holdSend,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -305,6 +368,11 @@ class LocalChatPanel extends StatefulWidget {
   /// scroll up, and this says whether they have, so the header can fold its
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
+
+  /// How tall the shell's notices and cards over the top are (already in
+  /// MediaQuery's top padding). With a floating header, what floats under it
+  /// moves below them while there are any.
+  final ValueListenable<double>? topCards;
   final Future<void> Function(String, ToolApproval)? onTaskText;
 
   /// Space devices "@" can name (15 §P4); empty hides the dropdown.
@@ -322,6 +390,10 @@ class LocalChatPanel extends StatefulWidget {
   /// Hands "@设备名 …" to that device; false when the text names none, and
   /// the message then goes to the model as usual.
   final Future<bool> Function(String conversationId, String text)? onMention;
+
+  /// Why a message to [conversation] cannot go yet (with [files] when it
+  /// carries attachments), or null; the draft stays in the composer.
+  final String? Function(String conversation, bool files)? holdSend;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -483,6 +555,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         audio: widget.dictationAudio!,
         requestMicrophone: widget.requestMicrophone!,
         readConfiguration: _voiceSettings.readForDictation,
+        available: _voiceSettings.dictationReady,
         onText: (text) {
           _mode.transcribed();
           // Sent once capture has wound down, in the same frame, so the
@@ -686,15 +759,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (dictation == null) return;
     final check = ++_readyCheck;
     unawaited(
-      _voiceSettings
-          .readForDictation()
-          .then((config) => config != null, onError: (Object _) => false)
-          .then((ready) {
-            if (!mounted || check != _readyCheck) return;
-            final was = _dictationReady;
-            _dictationReady = ready;
-            if (ready && was != true) _settleComposer();
-          }),
+      _voiceSettings.dictationReady().then((ready) {
+        if (!mounted || check != _readyCheck) return;
+        final was = _dictationReady;
+        _dictationReady = ready;
+        if (ready && was != true) _settleComposer();
+      }),
     );
   }
 
@@ -1807,6 +1877,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    if (widget.holdSend?.call(origin, files.isNotEmpty) case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
     // Cleared a moment ago: the clear goes through first. What was sent is
     // what the composer held at the tap; if the chat or the text changed
     // meanwhile (its words or its attachments), nothing goes and the composer
@@ -1964,6 +2042,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
       return;
     }
     if (unsent.sending) return;
+    // Held as a first send would be (a task still being handed over, say).
+    if (widget.holdSend?.call(unsent.conversationId, unsent.files.isNotEmpty)
+        case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
     // It stays listed while it goes, so closing the chat meanwhile still puts
     // it back as a draft; a new failure lists it afresh.
     setState(() {
@@ -3490,6 +3578,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   bool get _floatingHeader => widget.headerCollapsed != null;
 
+  /// With a floating header, the strip under it (header, hand-over) moved
+  /// below the shell's top cards while any show.
+  bool get _stripBelowCards =>
+      _floatingHeader &&
+      (widget.header != null || widget.phoneRun != null) &&
+      (widget.topCards?.value ?? 0) > 0;
+
+  /// How tall that strip last laid out.
+  double _stripHeight = 0;
+
   /// How tall the list's fade into the composer is.
   static const _bottomMelt = 16.0;
 
@@ -3518,36 +3616,26 @@ class LocalChatPanelState extends State<LocalChatPanel>
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
             final height = rect.height <= 0 ? 1.0 : rect.height;
-            final from = (start / height).clamp(0.0, 1.0);
-            final to = ((start + 40) / height).clamp(from, 1.0);
+            // Nova's one scroll edge, ending where it always has: 40 points
+            // under the folded header.
+            final (colors, stops) = novaScrollEdgeStops(
+              height,
+              start + 40 - novaScrollEdgeLength,
+            );
             // And melt into the composer at the bottom rather than stop at a
             // hard line; the list's own bottom padding keeps the newest
             // message clear of it at rest.
             // Only on glass, where the composer lets the list show through.
-            if (!novaGlassAvailable) {
-              return LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: const [
-                  Color(0x00000000),
-                  Color(0x00000000),
-                  Color(0xFF000000),
-                ],
-                stops: [0, from, to],
-              ).createShader(rect);
+            if (novaGlassAvailable) {
+              final melt = (1 - _bottomMelt / height).clamp(stops.last, 1.0);
+              colors.addAll(const [Color(0xFF000000), Color(0x00000000)]);
+              stops.addAll([melt, 1]);
             }
-            final melt = (1 - _bottomMelt / height).clamp(to, 1.0);
             return LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: const [
-                Color(0x00000000),
-                Color(0x00000000),
-                Color(0xFF000000),
-                Color(0xFF000000),
-                Color(0x00000000),
-              ],
-              stops: [0, from, to, melt, 1],
+              colors: colors,
+              stops: stops,
             ).createShader(rect);
           },
           child: over,
@@ -3556,19 +3644,28 @@ class LocalChatPanelState extends State<LocalChatPanel>
         // under the folded header instead.
         if (widget.header != null || widget.phoneRun != null)
           Positioned(
-            top: start,
+            // Cards over the top sit at the bottom of the full header: below
+            // them, never under them, while they show.
+            top: _stripBelowCards ? MediaQuery.paddingOf(context).top : start,
             left: 0,
             right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?widget.header,
-                if (widget.phoneRun != null)
-                  PhoneHandoverStrip(
-                    tracker: widget.phoneRun!,
-                    language: widget.language,
-                  ),
-              ],
+            child: _HeightReport(
+              onHeight: (height) {
+                if (mounted && height != _stripHeight) {
+                  setState(() => _stripHeight = height);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?widget.header,
+                  if (widget.phoneRun != null)
+                    PhoneHandoverStrip(
+                      tracker: widget.phoneRun!,
+                      language: widget.language,
+                    ),
+                ],
+              ),
             ),
           ),
       ],
@@ -3576,7 +3673,29 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      _belowTopCards(context, _buildPanel(context));
+
+  /// Without the floating header the shell's body starts below its bar, so
+  /// the top padding here is only the notices and cards laid over the top of
+  /// the pages; start below them so they never cover the header, the
+  /// hand-over strip or the first message.
+  Widget _belowTopCards(BuildContext context, Widget panel) {
+    if (_floatingHeader) return panel;
+    final top = MediaQuery.paddingOf(context).top;
+    // The same tree with or without cards: a card coming or going must not
+    // remount the list (and lose where it was scrolled to).
+    return Padding(
+      padding: EdgeInsets.only(top: top),
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: panel,
+      ),
+    );
+  }
+
+  Widget _buildPanel(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       widget.host,
       widget.host.store,
@@ -4051,7 +4170,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
                               20 +
                                   (_floatingHeader
                                       ? MediaQuery.paddingOf(context).top
-                                      : 0),
+                                      : 0) +
+                                  // The strip moved below the cards sits
+                                  // where the list starts: start below it.
+                                  (_stripBelowCards ? _stripHeight : 0),
                               24,
                               10 +
                                   (_floatingHeader && novaGlassAvailable
@@ -4649,4 +4771,36 @@ class _Unsent {
 
   /// How many messages its conversation held when the resend began.
   int from = 0;
+}
+
+/// Reports its child's height after each layout that changes it.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReport render) =>
+      render.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _last) return;
+    _last = height;
+    // Not during layout; and not once this has left the tree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
+  }
 }

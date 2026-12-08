@@ -332,7 +332,9 @@ BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
 /// What Nova says: a plain card with no edge, a faint lift in light mode
 /// and none in dark; high contrast adds a hairline.
 BoxDecoration novaReplyCard(BuildContext context) => BoxDecoration(
-  color: Nova.dark ? Nova.cell : Nova.page,
+  // In dark the card is a step above [Nova.cell] and keeps a faint rim:
+  // cell on the chat ground (#171b21 on #0f1216) left no visible edge.
+  color: Nova.dark ? const Color(0xff222831) : Nova.page,
   borderRadius: const BorderRadius.only(
     topLeft: Radius.circular(NovaRadius.bubble),
     topRight: Radius.circular(NovaRadius.bubble),
@@ -341,6 +343,8 @@ BoxDecoration novaReplyCard(BuildContext context) => BoxDecoration(
   ),
   border: MediaQuery.highContrastOf(context)
       ? Border.all(color: Nova.separator, width: 1)
+      : Nova.dark
+      ? Border.all(color: const Color(0x1fffffff), width: 1)
       : null,
   boxShadow: Nova.dark
       ? null

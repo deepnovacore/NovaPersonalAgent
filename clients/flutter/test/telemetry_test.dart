@@ -190,6 +190,81 @@ void main() {
     expect(posts, hasLength(1));
   });
 
+  test('a crash is on disk before the call returns', () async {
+    final t = await open(prefs: {'telemetry.usage': true});
+    t.count('crash', {'type': 'StateError', 'frames': 'ui/app.dart:1'});
+    final saved = File('${dir.path}/telemetry/pending.json');
+    expect(saved.readAsStringSync(), contains('crash|'));
+  });
+
+  test('a damaged pending file keeps only what count could have made', () async {
+    File('${dir.path}/telemetry/pending.json')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'days': {
+            '2026-12-06': {
+              'usage|{"group":"tab","key":"chat"}': 3,
+              'usage|{"group":"tab","key":"Hello world"}': 1,
+              'nonsense': 1,
+              'sync_error|{"kind":"hub"}': 0,
+            },
+            'not a day': {'usage|{"group":"tab","key":"chat"}': 1},
+          },
+        }),
+      );
+    final t = await open(
+      prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
+    );
+    await t.foreground();
+    final (_, body) = posts.single;
+    expect(body['day'], '2026-12-06');
+    expect(body['events'], [
+      {'e': 'usage', 'group': 'tab', 'key': 'chat', 'count': 3},
+    ]);
+  });
+
+  test('a pending day holds no more events than counting allows', () async {
+    File('${dir.path}/telemetry/pending.json')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'days': {
+            '2026-12-06': {
+              for (var i = 0; i < telemetryMaxEvents + 5; i++)
+                'usage|{"group":"tab","key":"k$i"}': 1,
+            },
+          },
+        }),
+      );
+    final t = await open(
+      prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
+    );
+    await t.foreground();
+    final (_, body) = posts.single;
+    expect(body['events'], hasLength(telemetryMaxEvents));
+  });
+
+  test('a day after today (the clock moved back) waits', () async {
+    final t = await open(
+      prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
+    );
+    now = now.add(const Duration(days: 1));
+    t.count('sync_error', {'kind': 'hub'});
+    now = now.subtract(const Duration(days: 1));
+    await t.foreground();
+    expect(posts, isEmpty);
+  });
+
+  test('listeners hear about the active signal without usage stats', () async {
+    final t = await open();
+    var heard = 0;
+    t.addListener(() => heard++);
+    await t.foreground();
+    expect(t.lastSent, isNotNull);
+    expect(heard, greaterThan(0));
+  });
+
   test('crashes keep the type and own frames, never the message', () {
     final dims = telemetryCrash(
       StateError('secret user text'),

@@ -59,7 +59,8 @@ import Network
   }
   // A reminder the user set rings with Nova on screen too; anything else is as before.
   override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-    if notification.request.identifier.hasPrefix(NovaReminders.prefix) {
+    // A scheduled task's "time's up" shares the prefix: only the to-do's own reminder (it carries nova_todo) rings here.
+    if notification.request.identifier.hasPrefix(NovaReminders.prefix), notification.request.content.userInfo["nova_todo"] is String {
       completionHandler([.banner, .list, .sound])
       return
     }

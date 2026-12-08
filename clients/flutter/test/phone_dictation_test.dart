@@ -174,6 +174,80 @@ void main() {
     },
   );
   test(
+    'with a local readiness check, capture starts before a slow settings read',
+    () async {
+      input.dispose();
+      final settings = Completer<VoiceConfiguration?>();
+      input = PhoneDictation(
+        onText: output.add,
+        audio: audio,
+        audioOwner: owner,
+        requestMicrophone: () async => true,
+        available: () async => true,
+        readConfiguration: () => settings.future,
+        createAsr: (_) => asr,
+      );
+      await input.begin('zh');
+      // The first words are captured while the trial token is still coming.
+      expect(input.recording, true);
+      audio.pcm(Uint8List.fromList([1, 0, 2, 0]));
+      final ending = input.finish();
+      await Future<void>.delayed(Duration.zero);
+      expect(asr.inputs, isEmpty);
+      settings.complete(const VoiceConfiguration());
+      await until(() => asr.inputs.isNotEmpty);
+      expect(asr.inputs.single, [1, 0, 2, 0]);
+      asr.finalText();
+      await ending;
+      expect(output, ['你好 Nova']);
+    },
+  );
+  test(
+    'with a local readiness check, nothing set up asks for no microphone',
+    () async {
+      input.dispose();
+      var permissions = 0;
+      input = PhoneDictation(
+        onText: output.add,
+        audio: audio,
+        audioOwner: owner,
+        requestMicrophone: () async {
+          permissions++;
+          return true;
+        },
+        available: () async => false,
+        readConfiguration: () async => null,
+        createAsr: (_) => asr,
+      );
+      await input.begin('zh');
+      expect(input.notice, 'dictation_settings_required');
+      expect(permissions, 0);
+      expect(audio.startCount, 0);
+    },
+  );
+  test(
+    'a settings read that fails during capture ends it with its notice',
+    () async {
+      input.dispose();
+      final settings = Completer<VoiceConfiguration?>();
+      input = PhoneDictation(
+        onText: output.add,
+        audio: audio,
+        audioOwner: owner,
+        requestMicrophone: () async => true,
+        available: () async => true,
+        readConfiguration: () => settings.future,
+        createAsr: (_) => asr,
+      );
+      await input.begin('zh');
+      expect(input.recording, true);
+      settings.completeError(const AgentFailure('experience_inactive'));
+      await until(() => !input.busy);
+      expect(input.notice, 'experience_inactive');
+      expect(asr.inputs, isEmpty);
+    },
+  );
+  test(
     'missing ASR settings never request microphone or use system recognition',
     () async {
       input.dispose();

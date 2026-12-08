@@ -129,7 +129,7 @@ Only when you use one of these features:
 |---|---|---|
 | Cloud chat models (your API key, ChatGPT, OpenRouter, …) | The provider you chose | The conversation and the context the task needs (which may include memories, file contents or images you send) |
 | Experience code | Our gateway `api.deepnovacore.com`, which forwards to a model provider | Conversations during the trial |
-| Voice with an experience code (when you have no working voice service of your own) | Our gateway `api.deepnovacore.com`, which forwards to Alibaba Cloud Model Studio | Call and dictation audio, text read aloud, and call instructions with recent conversation (which can include your profile summary and tool results). The gateway records durations and character counts only, not audio or text |
+| Voice with an experience code (when you have no working voice service of your own and have not chosen offline voice) | Our gateway `api.deepnovacore.com`, which forwards to Alibaba Cloud Model Studio | Call and dictation audio, text read aloud, and call instructions with recent conversation (which can include your profile summary and tool results). The gateway records durations and character counts only, not audio or text |
 | Weather | Apple WeatherKit | Approximate location |
 | In-app browser | The sites you visit | Ordinary web requests, as in any browser |
 | Connectors, remote MCP, web search | The services you configured | The queries the task needs |

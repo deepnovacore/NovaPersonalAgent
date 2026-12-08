@@ -436,6 +436,25 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     activeRun = id;
     AgentCoreHost? agent;
     var deferred = false, granted = false;
+    // A model request has gone out: before that, nothing of the run happened.
+    // AgentCoreHost asks [beforeModel] once as the turn starts (before the
+    // message is written) and again right before each request, so the
+    // second call is the first request.
+    var checks = 0;
+    bool requested() => checks > 1;
+    // The system's time ran out before the first request: nothing has run,
+    // so it is parked and starts over in the foreground.
+    Future<bool> parkUnstarted() async {
+      if (!_expired || requested() || journal.hasUnresolved) return false;
+      await repository.checkpoint(
+        id,
+        revision,
+        'deferred',
+        reason: 'wake_expired',
+      );
+      return true;
+    }
+
     Future<void> park() async {
       await repository.checkpoint(
         id,
@@ -537,12 +556,14 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
               repository.run(id)['control_revision'] != revision) {
             throw StateError('authorization_changed');
           }
+          checks++;
         },
       );
       _active = host;
       _changed();
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
+      if (await parkUnstarted()) return;
       await host.send(
         taskId,
         language: language,
@@ -596,6 +617,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         await park();
         return;
       }
+      if (await parkUnstarted()) return;
       final outcome = journal.hasUnresolved
           ? 'outcome_unknown'
           : host.lastTurnCompleted
@@ -629,6 +651,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             (status == 'running' || status == 'waiting_approval') &&
             !journal.hasUnresolved) {
           await park();
+        } else if (status == 'running' && await parkUnstarted()) {
+          // Ended by the wake's expiry before its first request.
         } else {
           await repository.checkpoint(
             id,

@@ -54,6 +54,14 @@ class Telemetry extends ChangeNotifier {
 
   bool get configured => _url.isNotEmpty;
   bool get opened => _prefs != null;
+
+  /// Completes once [open] has run (whether or not the file could be read).
+  Future<void> get ready => _ready.future;
+  final _ready = Completer<void>();
+
+  /// The pending file has been read: until then nothing is written over it,
+  /// so a count made meanwhile is merged with it once, never instead of it.
+  bool _loaded = false;
   bool get dailyActive => _prefs?.getBool(_activeKey) ?? true;
   bool get usage => _prefs?.getBool(_usageKey) ?? false;
 
@@ -76,18 +84,54 @@ class Telemetry extends ChangeNotifier {
       final raw = jsonDecode(await _file!.readAsString());
       if (raw is Map && raw['days'] is Map) {
         for (final MapEntry(:key, :value) in (raw['days'] as Map).entries) {
-          if (key is String && value is Map) {
-            _days[key] = {
-              for (final e in value.entries)
-                if (e.key is String && e.value is int)
-                  e.key as String: e.value as int,
-            };
+          if (key is String && _dayPattern.hasMatch(key) && value is Map) {
+            // Merged into what was counted while the file was read (a
+            // crash at start-up), not put in its place.
+            final day = _days.putIfAbsent(key, () => <String, int>{});
+            for (final e in value.entries) {
+              if (e.key is! String ||
+                  e.value is! int ||
+                  (e.value as int) < 1 ||
+                  !_validKey(e.key as String)) {
+                continue;
+              }
+              final name = e.key as String;
+              // No more per day than counting could have made.
+              if (!day.containsKey(name) && day.length >= telemetryMaxEvents) {
+                continue;
+              }
+              day[name] = min(
+                telemetryCountMax,
+                (day[name] ?? 0) + (e.value as int),
+              );
+            }
           }
         }
       }
     } catch (_) {}
     if (!usage) _days.clear();
+    _loaded = true;
+    if (!_ready.isCompleted) _ready.complete();
     notifyListeners();
+  }
+
+  static final _dayPattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+  /// A saved `event|dims json` key that [count] could have made.
+  static bool _validKey(String key) {
+    final bar = key.indexOf('|');
+    if (bar < 1) return false;
+    try {
+      final dims = jsonDecode(key.substring(bar + 1));
+      return dims is Map &&
+          dims.values.every((v) => v is String) &&
+          telemetryDimsValid(
+            key.substring(0, bar),
+            dims.cast<String, String>(),
+          );
+    } catch (_) {
+      return false;
+    }
   }
 
   set language(String value) => _lang = value == 'zh' ? 'zh' : 'en';
@@ -150,6 +194,8 @@ class Telemetry extends ChangeNotifier {
     final today = _days.putIfAbsent(day(_now()), () => {});
     if (!today.containsKey(key) && today.length >= telemetryMaxEvents) return;
     today[key] = min(telemetryCountMax, (today[key] ?? 0) + by);
+    // A crash may be the last thing this process does: written now.
+    if (event == 'crash') return _saveNow();
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(seconds: 2), () => unawaited(_save()));
   }
@@ -241,10 +287,14 @@ class Telemetry extends ChangeNotifier {
         await prefs.setString(_lastSentKey, _pretty(body));
       }
     }
-    if (!usage) return;
+    if (!usage) {
+      notifyListeners();
+      return;
+    }
     final cutoff = day(_now().subtract(const Duration(days: _keepDays)));
     _days.removeWhere((k, _) => k.compareTo(cutoff) < 0);
-    for (final past in _days.keys.where((k) => k != today).toList()..sort()) {
+    for (final past
+        in _days.keys.where((k) => k.compareTo(today) < 0).toList()..sort()) {
       // Switched off while a day was being sent: the rest is gone, not sent.
       final events = _days[past];
       if (!usage || events == null) break;
@@ -272,19 +322,23 @@ class Telemetry extends ChangeNotifier {
     }
   }
 
-  Future<void> _save() async {
+  /// Written synchronously, every time: the file is small, and an async
+  /// write still in flight could land after (and undo) a crash written now.
+  void _saveNow() {
     _saveTimer?.cancel();
     final file = _file;
-    if (file == null) return;
+    if (file == null || !_loaded) return;
     try {
       if (_days.isEmpty) {
-        if (file.existsSync()) await file.delete();
+        if (file.existsSync()) file.deleteSync();
         return;
       }
-      await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode({'days': _days}));
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode({'days': _days}), flush: true);
     } catch (_) {}
   }
+
+  Future<void> _save() async => _saveNow();
 }
 
 Future<bool> _httpPost(Uri url, String body) async {

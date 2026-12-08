@@ -155,7 +155,8 @@ export class SpaceSync implements LedgerSyncSetup {
 
   // ---- persistence ----
 
-  private persist(): void {
+  /** Writes the binding. Public for callers that made one unsaved (`save: false`) and decide later whether it stands. */
+  persist(): void {
     const contentKeys: Record<string, string> = {}
     for (const [epoch, key] of this.identity.contentKeys) contentKeys[String(epoch)] = b64u(key)
     this.context.store.write(bindingKey(this.localSpace), JSON.stringify({
@@ -271,7 +272,8 @@ export class SpaceSync implements LedgerSyncSetup {
   // ---- create, join, recover ----
 
   /** A new Space on `hubUrl` from this device. Returns the binding and the recovery code, shown once. */
-  static async create(input: {localSpace: string, hubUrl: string, bootstrapToken?: string} & SpaceSyncContext): Promise<{sync: SpaceSync, code: string}> {
+  /** With `save: false` (all three) the binding is not written: the caller persists it once it knows it still stands. */
+  static async create(input: {localSpace: string, hubUrl: string, bootstrapToken?: string, save?: boolean} & SpaceSyncContext): Promise<{sync: SpaceSync, code: string}> {
     const device = newDevice()
     const keys = KeyPairs.generate()
     const code = newRecoveryCode()
@@ -283,7 +285,7 @@ export class SpaceSync implements LedgerSyncSetup {
     await new HubClient(input.hubUrl, input.fetch).createSpace(genesis, input.bootstrapToken)
     const chain = MemberChain.replay([genesis])
     const sync = new SpaceSync({localSpace: input.localSpace, hubUrl: input.hubUrl, hubSpace: chain.space, device, keys, chain, contentKeys: new Map([[1, contentKey]])}, input)
-    sync.persist()
+    if (input.save !== false) sync.persist()
     return {sync, code}
   }
 
@@ -297,14 +299,15 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** @internal PendingJoin's admission. */
-  static admitted(binding: Binding, context: SpaceSyncContext): SpaceSync {
+  static admitted(binding: Binding, context: SpaceSyncContext & {save?: boolean}): SpaceSync {
     const sync = new SpaceSync(binding, context)
-    sync.persist()
+    if (context.save !== false) sync.persist()
     return sync
   }
 
   /** 12 §1.1 `recover`: the recovery code admits this device and rekeys. */
-  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string} & SpaceSyncContext): Promise<SpaceSync> {
+  /** `cancelled`, asked right before the chain is written: true throws `not_joining` and the hub is left as it was. */
+  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string, save?: boolean, cancelled?: () => boolean} & SpaceSyncContext): Promise<SpaceSync> {
     // As typed: case, spaces and dashes do not matter.
     const code = parseRecoveryCode(input.code)
     if (code === null) throw new ChainFailure('wrong_recovery_code')
@@ -320,6 +323,7 @@ export class SpaceSync implements LedgerSyncSetup {
       if (chain.space !== input.hubSpace) throw new ChainFailure('chain_forked')
       if (chain.recoverySigning.x !== recovery.signingPublic.x) throw new ChainFailure('wrong_recovery_code')
       const record = chain.recover({recovery, device: new ChainMember(device, keys.signingPublic, keys.encryptionPublic), newKey: randomKey()})
+      if (input.cancelled?.() === true) throw new Error('not_joining')
       try {
         await client.appendChain(record)
       } catch (error) {
@@ -507,7 +511,7 @@ export class PendingJoin {
   }
 
   /** The binding once admitted; null while still waiting. */
-  async poll(input: {localSpace: string} & SpaceSyncContext): Promise<SpaceSync | null> {
+  async poll(input: {localSpace: string, save?: boolean} & SpaceSyncContext): Promise<SpaceSync | null> {
     const chain = MemberChain.replay(await this.client.readChain(this.invitation.space))
     if (chain.space !== this.invitation.space) throw new ChainFailure('chain_forked')
     if (!chain.members.has(this.device)) return null

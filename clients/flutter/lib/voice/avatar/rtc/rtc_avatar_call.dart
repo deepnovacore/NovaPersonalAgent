@@ -248,12 +248,26 @@ class RtcAvatarCall
   }
 
   @override
-  Widget buildVideo() => _engine?.videoView(_onView) ?? const SizedBox();
+  Widget buildVideo() => switch (_engine) {
+    final rtc? => _RtcVideoHost(
+      onDispose: _onViewGone,
+      child: rtc.videoView(_onView),
+    ),
+    null => const SizedBox(),
+  };
 
   void _onView(int id) {
     if (_ended) return;
     _viewId = id;
     _boundView = null;
+    _bindVideo();
+  }
+
+  /// The platform view went away (page closed, call minimised): the remote
+  /// stream must stop drawing into a view that no longer exists.
+  void _onViewGone() {
+    if (_viewId == null) return;
+    _viewId = null;
     _bindVideo();
   }
 
@@ -365,4 +379,25 @@ class RtcAvatarCall
       n.dispose();
     }
   }
+}
+
+/// Tells the call when the video view leaves the tree.
+class _RtcVideoHost extends StatefulWidget {
+  const _RtcVideoHost({required this.child, required this.onDispose});
+  final Widget child;
+  final VoidCallback onDispose;
+
+  @override
+  State<_RtcVideoHost> createState() => _RtcVideoHostState();
+}
+
+class _RtcVideoHostState extends State<_RtcVideoHost> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
