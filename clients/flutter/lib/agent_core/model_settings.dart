@@ -218,7 +218,54 @@ class ModelSettings {
         _changed();
       });
 
-  Future<ModelConfiguration?> read() => _read(retry: true);
+  Future<ModelConfiguration?> read() async {
+    final config = await _read(retry: true);
+    if (config == null || config.isLocal) return config;
+    return config.withThinking(
+      await thinkingFor(config.endpoint, config.model),
+    );
+  }
+
+  static const thinkingStorageKey = 'nova.thinking-level.v1';
+  final String _thinkingKey = SpaceStorage.secureKey(thinkingStorageKey);
+  static String _thinkingId(String endpoint, String model) =>
+      '${endpoint.trim()}|${model.trim()}';
+
+  /// Throws when storage cannot be read, so a write never replaces the other
+  /// models' levels with one entry.
+  Future<Map<String, dynamic>> _thinkingLevels() async {
+    final raw = await storage.read(key: _thinkingKey);
+    final value = raw == null ? null : jsonDecode(raw);
+    return value is Map ? Map<String, dynamic>.from(value) : {};
+  }
+
+  /// The thinking level the user chose for [model] at [endpoint]; auto when
+  /// none was chosen or it cannot be read.
+  Future<ThinkingLevel> thinkingFor(String endpoint, String model) async {
+    try {
+      return ThinkingLevel.parse(
+        (await _thinkingLevels())[_thinkingId(endpoint, model)],
+      );
+    } catch (_) {
+      return ThinkingLevel.auto;
+    }
+  }
+
+  Future<void> setThinking(
+    String endpoint,
+    String model,
+    ThinkingLevel level,
+  ) async {
+    final levels = await _thinkingLevels();
+    final id = _thinkingId(endpoint, model);
+    if (level == ThinkingLevel.auto) {
+      levels.remove(id);
+    } else {
+      levels[id] = level.name;
+    }
+    await storage.write(key: _thinkingKey, value: jsonEncode(levels));
+    _changed();
+  }
 
   Future<ModelConfiguration?> _read({
     required bool retry,

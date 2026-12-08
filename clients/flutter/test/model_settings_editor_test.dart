@@ -116,6 +116,23 @@ class _Discovery extends ModelSettingsBackend {
   Future<void> save(ModelSettingsInput input) async => saved = input;
 }
 
+class _Thinking extends _Backend {
+  @override
+  Future<ModelSettingsView> load() async {
+    final base = await super.load();
+    return ModelSettingsView(
+      providerId: base.providerId,
+      endpoint: base.endpoint,
+      model: base.model,
+      providers: base.providers,
+      customEndpoint: false,
+      modelDiscovery: false,
+      offersThinking: true,
+      thinking: ThinkingLevel.low,
+    );
+  }
+}
+
 Future<void> _pumpHost(
   WidgetTester tester,
   Future<void> Function(BuildContext) open, {
@@ -202,6 +219,28 @@ void main() {
       expect(find.text('Host chat model'), findsNothing);
     });
   }
+
+  testWidgets('the thinking row picks a level and saves it with the model', (
+    tester,
+  ) async {
+    final backend = _Thinking();
+    await _open(tester, backend);
+    expect(_key('model.thinking'), findsOneWidget);
+    expect(find.text('Low'), findsOneWidget);
+    await tester.tap(_key('model.thinking'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('High').last);
+    await tester.pumpAndSettle();
+    expect(find.text('High'), findsOneWidget);
+    await _save(tester);
+    expect(backend.saved!.thinking, ThinkingLevel.high);
+    expect(backend.saved!.model, 'host-model');
+  });
+
+  testWidgets('lanes that offer no thinking show no row', (tester) async {
+    await _open(tester, _Backend());
+    expect(_key('model.thinking'), findsNothing);
+  });
 
   testWidgets('following hides the form and saves through the backend', (
     tester,

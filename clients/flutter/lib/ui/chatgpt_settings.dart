@@ -6,7 +6,7 @@ import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
-import 'model_settings_editor.dart' show AccountActivity;
+import 'model_settings_editor.dart' show AccountActivity, showChoiceSheet;
 import 'theme.dart';
 
 enum _AccountNotice {
@@ -48,6 +48,9 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
   _AccountNotice? _message;
   StreamSubscription<void>? _changes;
 
+  /// The thinking level saved for the model in use.
+  var _thinking = ThinkingLevel.auto;
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   ModelSettings get _settings => widget.settings;
 
@@ -82,12 +85,53 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
     } catch (_) {
       _message = _AccountNotice.settingsUnavailable;
     }
+    final thinking = await _settings.thinkingFor(
+      chatGptResource,
+      _activeModel ?? '',
+    );
     if (!mounted) return;
-    setState(() => _data ??= {'accounts': <dynamic>[]});
+    setState(() {
+      _data ??= {'accounts': <dynamic>[]};
+      _thinking = thinking;
+    });
     widget.onActiveChanged?.call(_data!['active'] != null);
     // The account in use offers its models without being asked.
     if (catalogIfChanged && before == _data!['active']) return;
     await _loadCatalog();
+  }
+
+  /// The model of the account in use, if any.
+  String? get _activeModel {
+    final data = _data;
+    if (data == null) return null;
+    final active = data['active'];
+    return (data['accounts'] as List? ?? const [])
+            .where((a) => a['client_id'] == active)
+            .firstOrNull?['model']
+        as String?;
+  }
+
+  String _thinkingLabel(ThinkingLevel level) => switch (level) {
+    ThinkingLevel.auto => t('自动', 'Auto'),
+    ThinkingLevel.off => t('关', 'Off'),
+    ThinkingLevel.low => t('低', 'Low'),
+    ThinkingLevel.medium => t('中', 'Medium'),
+    ThinkingLevel.high => t('高', 'High'),
+  };
+
+  Future<void> _pickThinking(String model) async {
+    final picked = await showChoiceSheet(
+      context,
+      title: t('思考', 'Thinking'),
+      language: widget.language,
+      options: [
+        for (final level in ThinkingLevel.values)
+          (level, _thinkingLabel(level)),
+      ],
+      current: _thinking,
+    );
+    if (picked == null || !mounted || picked == _thinking) return;
+    await _run(() => _settings.setThinking(chatGptResource, model, picked));
   }
 
   void _forgetCatalog() {
@@ -152,10 +196,16 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
       } catch (_) {
         _message = _AccountNotice.settingsUnavailable;
       }
+      // A new model shows its own saved level.
+      final thinking = await _settings.thinkingFor(
+        chatGptResource,
+        _activeModel ?? '',
+      );
       if (mounted) {
         setState(() {
           _busy = false;
           _signingIn = false;
+          _thinking = thinking;
         });
         _report();
         widget.onActiveChanged?.call(_data?['active'] != null);
@@ -397,6 +447,22 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
                   ),
                 ],
               ),
+            ),
+          if (current['model'] case final String model)
+            NovaSection(
+              key: const ValueKey('chatgpt.thinking'),
+              surface: Nova.sheetCell,
+              children: [
+                NovaTile(
+                  surface: Nova.sheetCell,
+                  title: t('思考', 'Thinking'),
+                  trailing: Text(
+                    _thinkingLabel(_thinking),
+                    style: TextStyle(color: Nova.secondary, fontSize: 16),
+                  ),
+                  onTap: _busy ? null : () => _pickThinking(model),
+                ),
+              ],
             ),
         ],
         if (_message != null)

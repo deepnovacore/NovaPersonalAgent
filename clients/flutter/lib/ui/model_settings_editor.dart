@@ -44,6 +44,7 @@ Future<void> showModelSettingsEditor(
   AccountPanelBuilder? accounts,
   AccountRoute? accountInUse,
   LocalModelManager? localModels,
+  bool focusThinking = false,
 }) async {
   final view = await backend.load();
   if (!context.mounted) return;
@@ -59,6 +60,7 @@ Future<void> showModelSettingsEditor(
         accounts: accounts,
         accountInUse: accountInUse,
         localModels: localModels,
+        focusThinking: focusThinking,
       ),
     ),
   );
@@ -101,8 +103,12 @@ class ModelSettingsPage extends StatefulWidget {
     this.accounts,
     this.accountInUse,
     this.localModels,
+    this.focusThinking = false,
   });
   final ModelSettingsBackend backend;
+
+  /// Opened from the chat's thinking hint: the thinking row is picked out.
+  final bool focusThinking;
   final ModelSettingsView view;
   final String language;
   final String? title, description;
@@ -123,6 +129,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   late final _model = TextEditingController(text: widget.view.model);
   final _key = TextEditingController();
   late var _protocol = widget.view.protocol;
+  late var _thinking = widget.view.thinking;
   late String? _providerId = widget.view.providerId;
   late var _following = widget.view.canFollow && widget.view.following;
   // Opens on the provider in effect, in the order ModelSettings.read() uses:
@@ -186,7 +193,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _endpoint,
     _model,
     _key,
-  ], () => (_protocol, _providerId, _following));
+  ], () => (_protocol, _providerId, _following, _thinking));
 
   /// An account operation is running in the panel; a sign-in may still make
   /// that account the one in use, so nothing that competes with it may happen
@@ -232,6 +239,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     model: _model.text,
     protocol: _protocol,
     newKey: _key.text,
+    thinking: _thinking,
   );
 
   @override
@@ -396,6 +404,17 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       }
     });
     _refreshCredential();
+    _loadThinking();
+  }
+
+  /// Shows the level saved for the model now in the form, so saving never
+  /// carries the previous model's level over to it.
+  Future<void> _loadThinking() async {
+    if (!_view.offersThinking) return;
+    final endpoint = _endpoint.text, model = _model.text;
+    final level = await widget.backend.thinkingFor(endpoint, model);
+    if (!mounted || endpoint != _endpoint.text || model != _model.text) return;
+    setState(() => _thinking = level);
   }
 
   /// The account panel says which account route is in use now, after any
@@ -438,6 +457,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _endpoint.text = next.endpoint;
       _model.text = next.model;
       _protocol = next.protocol;
+      _thinking = next.thinking;
       _key.clear();
       _localModel = next.localModel;
       _localStored = _phoneLlmIds.contains(_localModel);
@@ -639,6 +659,21 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     _scheduleModels(now: true);
   }
 
+  String _thinkingLabel(ThinkingLevel level) => switch (level) {
+    ThinkingLevel.auto => t('自动', 'Auto'),
+    ThinkingLevel.off => t('关', 'Off'),
+    ThinkingLevel.low => t('低', 'Low'),
+    ThinkingLevel.medium => t('中', 'Medium'),
+    ThinkingLevel.high => t('高', 'High'),
+  };
+
+  Future<void> _pickThinking() async {
+    final picked = await _choose(t('思考', 'Thinking'), [
+      for (final level in ThinkingLevel.values) (level, _thinkingLabel(level)),
+    ], _thinking);
+    if (picked != null && mounted) setState(() => _thinking = picked);
+  }
+
   List<String> get _modelOptions =>
       _models.isNotEmpty ? _models : (_preset?.recommendedModels ?? const []);
 
@@ -646,7 +681,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final picked = await _choose(t('模型', 'Model'), [
       for (final id in _modelOptions) (id, id),
     ], _model.text);
-    if (picked != null && mounted) setState(() => _model.text = picked);
+    if (picked == null || !mounted) return;
+    setState(() => _model.text = picked);
+    _loadThinking();
   }
 
   // --- rows ----------------------------------------------------------------
@@ -659,9 +696,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     required Widget value,
     Widget? trailing,
     VoidCallback? onTap,
+    bool highlighted = false,
   }) => CupertinoListTile(
     key: key,
-    backgroundColor: Nova.sheetCell,
+    backgroundColor: highlighted ? Nova.wash : Nova.sheetCell,
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
     title: LayoutBuilder(
@@ -897,8 +935,24 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
                       ),
                     ),
             ),
+          if (_chosen && _view.offersThinking)
+            _row(
+              key: const ValueKey('model.thinking'),
+              label: t('思考', 'Thinking'),
+              value: Text(_thinkingLabel(_thinking)),
+              onTap: _locked ? null : _pickThinking,
+              highlighted: widget.focusThinking,
+            ),
         ],
       ),
+      if (_chosen && _view.offersThinking)
+        _caption(
+          t(
+            '调高后回答更好，但更慢、更耗额度。',
+            'Higher thinking gives better answers, but is slower and uses more quota.',
+          ),
+          key: const ValueKey('model.thinking.note'),
+        ),
       if (_listProblem != null)
         _caption(
           _listProblem!,

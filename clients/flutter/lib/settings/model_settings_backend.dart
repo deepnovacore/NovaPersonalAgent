@@ -29,8 +29,16 @@ class ModelSettingsView {
     this.securityText,
     this.localModel,
     this.credentialId,
+    this.offersThinking = false,
+    this.thinking = ThinkingLevel.auto,
   });
   final String? providerId;
+
+  /// Whether this lane offers the thinking row (the conversation model only).
+  final bool offersThinking;
+
+  /// The thinking level saved for [endpoint] and [model].
+  final ThinkingLevel thinking;
 
   /// The saved credential the selection uses, if any: two records may share
   /// an address (a pasted key beside an account sign-in).
@@ -123,10 +131,12 @@ class ModelSettingsInput {
     required this.model,
     required this.protocol,
     this.newKey = '',
+    this.thinking = ThinkingLevel.auto,
   });
   final String? providerId;
   final String endpoint, model, newKey;
   final ModelProtocol protocol;
+  final ThinkingLevel thinking;
 }
 
 /// One instance edits one model lane; transport and secure storage stay behind it.
@@ -135,6 +145,10 @@ abstract class ModelSettingsBackend {
   Future<bool> hasCredential(String? providerId, String endpoint);
   Future<void> save(ModelSettingsInput input);
   Future<void> follow() => throw UnsupportedError('follow');
+
+  /// The thinking level saved for [model] at [endpoint].
+  Future<ThinkingLevel> thinkingFor(String endpoint, String model) async =>
+      ThinkingLevel.auto;
 
   /// Makes the on-device model [modelId] the conversation model.
   Future<void> useLocal(String modelId) => throw UnsupportedError('local');
@@ -211,6 +225,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       address = fallback.endpoint;
       selected = fallback;
     }
+    final model =
+        draft['model'] as String? ??
+        (proposing && saved.isEmpty ? '' : 'openai/gpt-4.1-mini');
     return ModelSettingsView(
       providerId: credentialsOnly
           ? ModelPreset.forEndpoint(address)?.id
@@ -233,9 +250,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       customEndpoint: credentialsOnly,
       endpoint: address,
       // With no key saved yet there is no provider to name a model for.
-      model:
-          draft['model'] as String? ??
-          (proposing && saved.isEmpty ? '' : 'openai/gpt-4.1-mini'),
+      model: model,
       protocol: ModelProtocol.values.byName(
         draft['protocol'] as String? ?? 'chatCompletions',
       ),
@@ -244,6 +259,10 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
       allowKeyEntry: credentialsOnly,
       localModel: support ? null : localModel,
       credentialId: _draft?['credentialId'] as String?,
+      offersThinking: proposing,
+      thinking: proposing
+          ? await settings.thinkingFor(address, model)
+          : ThinkingLevel.auto,
     );
   }
 
@@ -282,6 +301,7 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
         credentialId: _credentialId(input.endpoint, input.providerId),
         protocol: input.protocol,
       );
+      await settings.setThinking(input.endpoint, input.model, input.thinking);
       return;
     }
     final credential = await settings.credentials.resolve(
@@ -299,6 +319,10 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
 
   @override
   Future<void> follow() => settings.resetSupport();
+
+  @override
+  Future<ThinkingLevel> thinkingFor(String endpoint, String model) =>
+      settings.thinkingFor(endpoint, model);
 
   @override
   Future<void> useLocal(String modelId) {

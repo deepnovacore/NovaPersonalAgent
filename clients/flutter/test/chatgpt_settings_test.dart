@@ -137,6 +137,40 @@ void main() {
     });
   }
 
+  testWidgets('the model in use takes a thinking level', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({
+      ChatGptAccounts.storageKey: jsonEncode({
+        'active': 'client-a',
+        'accounts': [
+          {
+            'client_id': 'client-a',
+            'email': 'a@example.com',
+            'access_token': 'token-a',
+            'model': 'a-model',
+          },
+        ],
+      }),
+    });
+    final settings = _Settings(
+      _Catalogs({
+        'client-a': () async => [_model('a-model')],
+      }),
+    );
+    await _open(tester, settings);
+    final row = find.byKey(const ValueKey('chatgpt.thinking'));
+    expect(row, findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
+    await tester.tap(find.text('思考'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高').last);
+    await tester.pumpAndSettle();
+    expect(
+      await settings.thinkingFor(chatGptResource, 'a-model'),
+      ThinkingLevel.high,
+    );
+    expect(find.text('高'), findsOneWidget);
+  });
+
   group('models belong to the account in use', () {
     void twoAccounts() => FlutterSecureStorage.setMockInitialValues({
       ChatGptAccounts.storageKey: jsonEncode({

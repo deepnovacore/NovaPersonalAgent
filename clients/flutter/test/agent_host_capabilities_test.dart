@@ -11,8 +11,19 @@ import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 import 'scheduled_agent_runner_test.dart' show FixtureSettings;
 
+class _ThinkingSettings extends ModelSettings {
+  @override
+  Future<ModelConfiguration?> read() async => ModelConfiguration(
+    endpoint: 'https://model.invalid',
+    model: 'fixture',
+    key: 'fixture-key',
+    thinking: ThinkingLevel.high,
+  );
+}
+
 class PromptModel extends ModelClient {
   String instructions = '';
+  ThinkingLevel? thinking;
   List<Map<String, dynamic>> sent = [];
   List<Map<String, dynamic>> advertised = [];
   String? model;
@@ -29,6 +40,7 @@ class PromptModel extends ModelClient {
     sent = messages;
     advertised = tools;
     model = config.model;
+    thinking = config.thinking;
     instructions = messages
         .where((m) => m['role'] == 'system')
         .map((m) => m['content'])
@@ -250,6 +262,23 @@ void main() {
       expect(prepared, greaterThan(0));
     },
   );
+
+  test('only the user\'s own turns think at the level they chose', () async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final id = await store.create();
+    final model = PromptModel();
+    final host = AgentCoreHost(
+      store: store,
+      settings: _ThinkingSettings(),
+      clientFactory: () => model,
+    );
+    addTearDown(host.dispose);
+    await host.send(id, 'Scheduled task', userAuthored: false);
+    expect(model.thinking, ThinkingLevel.auto);
+    await host.send(id, 'Hello');
+    expect(model.thinking, ThinkingLevel.high);
+  });
 
   test(
     'author quota failure is explicit and never changes the original model',

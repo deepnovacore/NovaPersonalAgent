@@ -648,6 +648,18 @@ class ConversationStore extends ChangeNotifier {
     data['local_hint_seen'] = true;
   });
 
+  /// Whether the "turn thinking up" hint was dismissed or acted on for the
+  /// model [id] (`endpoint|model`). Once per model, across conversations.
+  bool thinkingHintSeen(String id) =>
+      (_data['thinking_hint_seen'] as List? ?? const []).contains(id);
+
+  /// Records [thinkingHintSeen] for [id].
+  Future<void> markThinkingHintSeen(String id) => _write((data) {
+    final seen = (data['thinking_hint_seen'] as List? ?? const []).toList();
+    if (!seen.contains(id)) seen.add(id);
+    data['thinking_hint_seen'] = seen;
+  });
+
   /// Empties conversation [id]. With [only] (the [messageClearKey]s there
   /// when the user asked), just those go: what arrived later stays, whatever its
   /// timestamp.

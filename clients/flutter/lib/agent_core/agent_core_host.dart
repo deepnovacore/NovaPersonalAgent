@@ -623,7 +623,12 @@ class AgentCoreHost extends ChangeNotifier {
     String? stoppedError, stoppedDetail;
     final client = _active = clientFactory();
     try {
-      final selected = await settings.read();
+      // The thinking level is the user's choice for their own turns; a
+      // scheduled or other unattended run keeps the provider's default.
+      final read = await settings.read();
+      final selected = userAuthored
+          ? read
+          : read?.withThinking(ThinkingLevel.auto);
       experience = selected == null && userAuthored ? experienceModel : null;
       textOnly = experience != null && !experiencePersona;
       if (textOnly &&

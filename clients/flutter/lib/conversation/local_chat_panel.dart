@@ -94,6 +94,7 @@ Future<void> showLocalModelSettings(
   ModelSettings settings, {
   String language = 'en',
   bool support = false,
+  bool focusThinking = false,
 }) async {
   final openRouter = OpenRouterAccount(settings);
   // Made once: the panel rebuilds while busy, and a cancel must reach the
@@ -141,6 +142,7 @@ Future<void> showLocalModelSettings(
           ),
     accountInUse: accountInUse,
     localModels: localModels,
+    focusThinking: focusThinking,
   );
 }
 
@@ -244,6 +246,7 @@ class LocalChatPanel extends StatefulWidget {
     this.active = true,
     this.onModelSettings,
     this.onChooseModel,
+    this.onTuneThinking,
     this.onLocalModels,
     this.onExperienceCode,
     this.modelRevision = 0,
@@ -400,6 +403,10 @@ class LocalChatPanel extends StatefulWidget {
   final String conversationId;
   final String language;
   final VoidCallback? onModelSettings, onChooseModel;
+
+  /// Opens the conversation model page at its thinking row; offered by the
+  /// hint under a finished task while the model thinks at auto or off.
+  final VoidCallback? onTuneThinking;
 
   /// Opens the on-device chat models, offered when no model is set up.
   final VoidCallback? onLocalModels;
@@ -857,6 +864,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// records it as seen.
   bool _localHintShown = false;
 
+  /// The cloud model in use (`endpoint|model`) while it thinks at auto or
+  /// off, so the thinking hint may be offered; null otherwise.
+  String? _lowThinkingModel;
+
   /// The on-device model of this conversation, kept loaded while the chat is on screen so the
   /// first message does not wait for the weights (see [LocalRuntime.keepWarm]).
   String? _localModelId, _warmModelId;
@@ -875,12 +886,15 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final host = widget.host;
     final seq = ++_readSeq;
     bool? selected, onLocal;
-    String? localModel;
+    String? localModel, lowThinking;
     try {
       final value = await host.settings.read();
       selected = value != null;
       onLocal = value?.isLocal;
       if (value != null && value.isLocal) localModel = value.model;
+      if (value != null && !value.isLocal && !value.thinking.on) {
+        lowThinking = '${value.endpoint}|${value.model}';
+      }
     } catch (_) {
       if (host.experienceModel != null) {
         try {
@@ -894,6 +908,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       setState(() {
         hasCustomModel = selected;
         _onLocalModel = onLocal;
+        _lowThinkingModel = lowThinking;
       });
       _localModelId = localModel;
       _syncWarm();
@@ -2735,6 +2750,59 @@ class LocalChatPanelState extends State<LocalChatPanel>
     ),
   );
 
+  /// Whether the newest turn did work with tools and ended in a reply: the
+  /// kind of turn more thinking improves.
+  static bool _taskTurnEnded(List messages) {
+    if (messages.isEmpty) return false;
+    final last = messages.last;
+    if (last is! Map || last['role'] != 'assistant') return false;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (m is! Map) continue;
+      if (m['role'] == 'user') return false;
+      if (m['role'] == 'tool') return true;
+    }
+    return false;
+  }
+
+  /// One quiet line under a finished task: where to trade speed and cost for
+  /// a better result. Once per model; acting on it or closing it ends it.
+  Widget _thinkingHint(String model) {
+    final store = widget.host.store;
+    return Padding(
+      key: const ValueKey('chat.thinkingHint'),
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 0, 12),
+      child: Row(
+        children: [
+          Icon(LucideIcons.sparkles, size: 13, color: Nova.tertiary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              t('想要更好的效果，可以把「思考」调高', 'For better results, turn thinking up'),
+              style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+            ),
+          ),
+          LinkAction(
+            t('去调整', 'Adjust'),
+            key: const ValueKey('chat.thinkingHint.adjust'),
+            onPressed: () {
+              unawaited(store.markThinkingHintSeen(model));
+              widget.onTuneThinking?.call();
+            },
+          ),
+          const Spacer(),
+          CupertinoButton(
+            key: const ValueKey('chat.thinkingHint.dismiss'),
+            padding: const EdgeInsets.all(8),
+            minimumSize: const Size(32, 32),
+            onPressed: () => unawaited(store.markThinkingHintSeen(model)),
+            child: Icon(LucideIcons.x, size: 14, color: Nova.tertiary),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _weatherConnect(String reason) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: Align(
@@ -3900,6 +3968,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
         if (_weatherBlocked(messages) case final reason?) {
           messageWidgets.add(_weatherConnect(reason));
         }
+      }
+      // Under a finished task while the model thinks little: where to turn
+      // it up.
+      final lowThinking = _lowThinkingModel;
+      if (!runningHere &&
+          widget.onTuneThinking != null &&
+          lowThinking != null &&
+          !host.store.thinkingHintSeen(lowThinking) &&
+          _taskTurnEnded(messages)) {
+        messageWidgets.add(_thinkingHint(lowThinking));
       }
       // Under the reply whose skill needed a connection: connect it here.
       if (!runningHere && widget.onConnectSkill != null) {
