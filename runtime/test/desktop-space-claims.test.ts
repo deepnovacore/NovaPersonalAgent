@@ -24,6 +24,10 @@ function stubHub(t: TestContext) {
   const records = [genesis]
   let gate: Promise<void> = Promise.resolve()
   let open = () => {}
+  let writeGate: Promise<void> = Promise.resolve()
+  let openWrite = () => {}
+  let writing = () => {}
+  let written: Promise<void> = new Promise(done => writing = done)
   const joins: {device: string, signingPublicKey: Jwk, encryptionPublicKey: Jwk}[] = []
   const original = globalThis.fetch
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -40,6 +44,8 @@ function stubHub(t: TestContext) {
       return reply(200, {records: records.slice(after), length: records.length})
     }
     if (method === 'POST' && url.pathname.endsWith('/v1/chain')) {
+      writing()
+      await writeGate
       records.push((JSON.parse(String(init!.body)) as {record: string}).record)
       return reply(200, {length: records.length})
     }
@@ -54,6 +60,13 @@ function stubHub(t: TestContext) {
       gate = new Promise(done => open = done)
     },
     release: () => open(),
+    /** Chain writes reach the hub but wait for `releaseWrite` before they are answered. */
+    holdWrite: () => {
+      writeGate = new Promise(done => openWrite = done)
+      written = new Promise(done => writing = done)
+    },
+    releaseWrite: () => openWrite(),
+    writeSent: () => written,
     /** dev-a admits the last device that asked. */
     admit: () => {
       const request = joins.at(-1)!
@@ -76,7 +89,7 @@ function desktop(t: TestContext) {
   return {space, binding}
 }
 
-test('a recovery cancelled while it runs writes no binding, and nothing else claims the Space meanwhile', async t => {
+test('a recovery cancelled before its chain write writes no binding, and nothing else claims the Space meanwhile', async t => {
   const hub = stubHub(t)
   const {space, binding} = desktop(t)
   hub.hold()
@@ -150,4 +163,18 @@ test('a second invitation replaces a join still waiting; the first admission bin
   hub.release()
   assert.deepEqual(await poll, {error: 'not_joining'})
   assert.equal(binding(), null)
+})
+
+test('a recovery cancelled after its chain write went out completes, so the hub keeps no orphaned member', async t => {
+  const hub = stubHub(t)
+  const {space, binding} = desktop(t)
+  hub.holdWrite()
+  const recovering = space.action({action: 'recover', hubUrl: 'http://hub.invalid', hubSpace: hub.space, code: hub.code})
+  await hub.writeSent()
+  assert.equal((await space.action({action: 'join_cancel'})).mode, 'local')
+  hub.releaseWrite()
+  assert.deepEqual(await recovering, {admitted: true, reading: true})
+  assert.equal(hub.records.length, 2)
+  assert.equal(binding()?.hubSpace, hub.space)
+  assert.equal(binding()?.chain.members.has(binding()!.device), true)
 })
