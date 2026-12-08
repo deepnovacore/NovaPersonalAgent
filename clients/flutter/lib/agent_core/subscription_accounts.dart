@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/app_version.dart';
 import 'browser_return.dart';
 import 'model_client.dart';
 import 'model_presets.dart';
@@ -28,7 +29,7 @@ const kimiAuthOrigin = 'https://auth.kimi.com';
 // The public client of MoonshotAI/kimi-cli (src/kimi_cli/auth/oauth.py).
 const kimiClientId = '17e5f671-d194-4dfb-9706-5516cb48c098';
 const deepSeekPlatformOrigin = 'https://platform.deepseek.com';
-const _appVersion = '1.2.0';
+const _appVersion = appVersion;
 const _browserChannel = MethodChannel('nova/chatgpt_browser/v1');
 
 /// The HTTP status and decoded JSON body (null when it is not JSON).

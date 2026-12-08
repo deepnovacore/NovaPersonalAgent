@@ -18,6 +18,7 @@ import '../persona/stage_directions.dart';
 import 'background_execution.dart';
 import 'model_settings.dart';
 import 'vision_support.dart';
+import '../telemetry/telemetry.dart';
 
 /// Application-owned, not recreated when the chat tab changes.
 /// Base64 bytes of photos sent with one request. iOS hands the whole body to
@@ -480,14 +481,22 @@ class AgentCoreHost extends ChangeNotifier {
     String? language,
     bool userAuthored = true,
     List<Map<String, dynamic>> images = const [],
-  }) => _send(
-    conversationId,
-    text,
-    approve: approve,
-    language: language,
-    userAuthored: userAuthored,
-    images: images,
-  );
+  }) {
+    if (userAuthored) {
+      Telemetry.instance.count('usage', {
+        'group': 'message',
+        'key': images.isEmpty ? 'text' : 'image',
+      });
+    }
+    return _send(
+      conversationId,
+      text,
+      approve: approve,
+      language: language,
+      userAuthored: userAuthored,
+      images: images,
+    );
+  }
 
   Future<void> regenerate(
     String conversationId,

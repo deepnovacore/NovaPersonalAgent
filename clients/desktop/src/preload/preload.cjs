@@ -263,6 +263,19 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
       return () => ipcRenderer.removeListener('nova:bubble-layout', listener)
     },
   }),
+  // Daily active signal and usage statistics; main owns the switches, the queue and every send.
+  telemetry: Object.freeze({
+    state: () => ipcRenderer.invoke('nova:telemetry:state'),
+    set: (key, value) => ipcRenderer.invoke('nova:telemetry:set', key, value),
+    preview: () => ipcRenderer.invoke('nova:telemetry:preview'),
+    openDocs: () => ipcRenderer.invoke('nova:telemetry:docs'),
+    onChanged: callback => {
+      if (typeof callback !== 'function') return () => {}
+      const listener = () => callback()
+      ipcRenderer.on('nova:telemetry:changed', listener)
+      return () => ipcRenderer.removeListener('nova:telemetry:changed', listener)
+    },
+  }),
   settings: Object.freeze({
     systemNotifications: () => ipcRenderer.invoke('nova:personal:notifications-status'),
     setSystemNotifications: value => ipcRenderer.invoke('nova:personal:notifications-enabled', value),

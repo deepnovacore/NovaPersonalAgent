@@ -29,6 +29,7 @@ import {FeishuConnector, MODEL_CATALOG, VISION_MODELS} from '@nova-personal-agen
 import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './desktop-identity.mjs'
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
+import {createTelemetry, telemetryCrash, telemetryOsMajor, telemetryPlatform, telemetryPost, TELEMETRY_DOCS_URL} from './telemetry.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceActions} from './space-actions.mjs'
 import {createSpaceApproval, touchIdAvailable} from './space-approval.mjs'
@@ -71,7 +72,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile, open } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, release as osRelease } from 'node:os'
 import path, { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
@@ -303,6 +304,36 @@ let releaseSmokeChannel = null
 // Settings and debug boards are main-owned IPC surfaces. Neither relays through
 // the orb renderer or shares the realtime voice socket.
 const frontendUsage = createFrontendUsage({file: resolve(app.getPath('userData'), 'frontend-usage.json')})
+// The statistics address is written by the renderer build (empty in public source); acceptance and smoke runs never send or ask.
+const telemetryQuiet = Boolean(acceptance || process.env.RELEASE_SMOKE || process.env.RELEASE_CAMERA_SMOKE || process.argv.includes('--nova-source-startup-smoke-v1'))
+const telemetry = createTelemetry({
+  url: telemetryQuiet ? '' : (() => { try { return JSON.parse(readFileSync(resolve(rendererRoot, 'build-config.json'), 'utf8')).telemetryUrl ?? '' } catch { return '' } })(),
+  directory: resolve(app.getPath('userData'), 'telemetry'),
+  post: (url, body) => telemetryPost(url, body, (...args) => net.fetch(...args)),
+  envelope: () => ({
+    platform: telemetryPlatform(process.platform),
+    app_version: app.getVersion().match(/^\d+\.\d+\.\d+/u)?.[0] ?? app.getVersion(),
+    os_major: telemetryOsMajor(process.platform === 'darwin' ? process.getSystemVersion() : osRelease()),
+    lang: currentLanguage() === 'en' ? 'en' : 'zh',
+  }),
+  onChange: () => sendToSettings('nova:telemetry:changed'),
+})
+// A monitor only observes: whatever Electron does with an uncaught error stays unchanged.
+process.on('uncaughtExceptionMonitor', error => { try { telemetry.count('crash', telemetryCrash(error, packageRoot), {flush: true}) } catch {} })
+let telemetryAsked = false
+// Once, after first-run setup, when the workbench is in front: the same choice the phone asks.
+async function askTelemetry() {
+  if (telemetryAsked || !telemetry.shouldAsk() || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return
+  telemetryAsked = true
+  const {response} = await dialog.showMessageBox(mainWindow, {
+    type: 'none', buttons: [t('发送使用统计'), t('不用了')], defaultId: 0, cancelId: 1, noLink: true,
+    title: t('帮 NearSide 变得更好？'), message: t('帮 NearSide 变得更好？'),
+    detail: [t('发送匿名的使用统计和错误类型，帮我们找到 bug、决定先做什么。'), '', `✓ ${t('功能用了几次、哪里出错、响应快不快')}`, `✕ ${t('对话、记忆、文件、照片、联系人，或任何你写的文字')}`, '', t('每天另有一次活跃信号，只含随机编号、版本和平台。两项都可在 设置 › 隐私与数据 中更改。')].join('\n'),
+  }).catch(() => ({response: 1}))
+  // Closing without a choice is no; usage stays off and the question is not asked again.
+  if (response === 0) telemetry.setUsage(true)
+  else telemetry.markAsked()
+}
 let usageRefreshTimer
 let usageRefreshInFlight=false
 let usageRefreshAgain=false
@@ -1902,6 +1933,24 @@ async function startSelectedCamera(camera, smokeChannel) {
     if ((currentSettings.systemNotifications !== false) !== value) await accessCredentials(() => settingsWriter({systemNotifications: value}, undefined, {preserveSecrets: true}))
     return currentSettings.systemNotifications !== false
   })
+  const telemetrySender = event => (event.sender === mainWindow.webContents || event.sender === settingsWindow?.webContents) && event.senderFrame === event.sender.mainFrame
+  ipcMain.handle('nova:telemetry:state', event => {
+    if (!telemetrySender(event)) throw new Error('telemetry request rejected')
+    return telemetry.view()
+  })
+  ipcMain.handle('nova:telemetry:set', (event, key, value) => {
+    if (!telemetrySender(event) || !['dailyActive', 'usage'].includes(key) || typeof value !== 'boolean') throw new Error('telemetry setting rejected')
+    if (telemetry.configured) key === 'usage' ? telemetry.setUsage(value) : telemetry.setDailyActive(value)
+    return telemetry.view()
+  })
+  ipcMain.handle('nova:telemetry:preview', event => {
+    if (!telemetrySender(event)) throw new Error('telemetry request rejected')
+    return telemetry.preview()
+  })
+  ipcMain.handle('nova:telemetry:docs', async event => {
+    if (!telemetrySender(event)) throw new Error('telemetry request rejected')
+    await shell.openExternal(TELEMETRY_DOCS_URL)
+  })
   ipcMain.handle('nova:personal:notifications-settings', event => {
     if ((event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) || event.senderFrame !== event.sender.mainFrame) throw new Error('notifications settings rejected')
     return systemNotifier.openSystemSettings()
@@ -1985,6 +2034,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   // assigned, which would throw on a const in its temporal dead zone.
   const bindPresentationShow = mainWindow => {
     mainWindow.on('show', () => { if (personalCollapsed) orbWindow.setDormant(false) })
+    mainWindow.on('show', () => { if (backendEverConnected) void askTelemetry() })
   }
   for (const window of windowsPresentation?.windows ?? [mainWindow]) bindPresentationShow(window)
   for (const window of windowsPresentation?.windows ?? [mainWindow]) bindWindowShortcuts(window, {toggleMicrophone: () => sendToOrb('nova:microphone:toggle'), sleep: sleepOrb})
@@ -2823,7 +2873,7 @@ async function startSelectedCamera(camera, smokeChannel) {
       }
       if (runtimeCapabilities?.state === 'running' && status.state !== 'connected') runtimeCapabilities = {...runtimeCapabilities, state: 'stopped'}
       sendToSettings('nova:settings:changed', settingsView())
-      if (status.state === 'connected') { backendEverConnected = true; publishStartup('ready') }
+      if (status.state === 'connected') { backendEverConnected = true; publishStartup('ready'); void telemetry.foreground(); void askTelemetry() }
       else if (status.state === 'reconnecting') publishStartup(backendEverConnected ? 'reconnecting' : 'backend', status.diagnostic)
       else if (!['starting', 'stopped'].includes(status.state)) publishStartup('failed', status.diagnostic, status.startupConfiguration)
       sendToOrb('nova:backend-status', {...status, startup})
@@ -3050,5 +3100,7 @@ app.on('before-quit', event => {
 })
 
 app.on('window-all-closed', event => event.preventDefault?.())
+app.on('browser-window-focus', () => void telemetry.foreground())
+app.on('will-quit', () => telemetry.flush())
 
 app.on('will-quit',()=>{if(acceptanceFailure)app.exit(1)})

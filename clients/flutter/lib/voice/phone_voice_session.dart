@@ -17,11 +17,16 @@ import '../agent_core/model_client.dart' show AgentFailure;
 import '../conversation/local_conversation_store.dart';
 import '../protocol/request_id.dart';
 import '../protocol/wire.dart';
+import 'cascaded/cascaded_voice_provider.dart' show CascadedVoiceProvider;
+import 'providers/gemini_live_voice_provider.dart' show GeminiLiveVoiceProvider;
+import 'providers/qwen_realtime_voice_provider.dart'
+    show QwenRealtimeVoiceProvider;
 import 'providers/realtime_socket.dart';
 import 'voice_provider.dart';
 import 'voice_media.dart';
 import 'voice_delegate.dart';
 import 'voice_companion.dart';
+import '../telemetry/telemetry.dart';
 
 const voiceDelegateTools = <Map<String, dynamic>>[
   {
@@ -259,6 +264,8 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<VoiceDelegateUpdate>? _delegateEvents;
   StreamSubscription<VoiceEvent>? _providerEvents;
   VoiceProvider? _provider;
+  String _telemetryProvider = 'other';
+  Stopwatch? _telemetryStarted;
   int _epoch = 0, _capture = 0, _playbackEpoch = 0;
 
   /// Prefix of every stored voice message id. Epochs and turn serials start again at 1 with each
@@ -459,6 +466,18 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
     final transport = provider is VoiceProviderDecorator
         ? (provider as VoiceProviderDecorator).inner
         : provider;
+    // By type, not by name: release builds obfuscate class names.
+    _telemetryProvider = switch (transport) {
+      QwenRealtimeVoiceProvider() => 'qwen_realtime',
+      GeminiLiveVoiceProvider() => 'gemini_live',
+      CascadedVoiceProvider() => 'cascaded',
+      _ => 'other',
+    };
+    _telemetryStarted = Stopwatch()..start();
+    Telemetry.instance.count('usage', {
+      'group': 'voice',
+      'key': _telemetryProvider,
+    });
     if (transport is RealtimeSocketProvider) {
       // A running task will still narrate its result on this call.
       transport.holdOpen = () => delegates?.busy == true;
@@ -1536,6 +1555,17 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
+    final started = _telemetryStarted;
+    _telemetryStarted = null;
+    if (started != null) {
+      Telemetry.instance.count('voice_end', {
+        'provider': _telemetryProvider,
+        'reason': telemetryKey(
+          error ?? 'stopped',
+        ).replaceAll(RegExp(r'[.-]'), '_'),
+        'duration': telemetryDurationBucket(started.elapsed),
+      });
+    }
     active = connecting = false;
     _resetInputLevel();
     _interruptNow('stop');

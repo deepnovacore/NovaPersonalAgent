@@ -79,6 +79,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
       ], hue: NovaHue.conversation),
+      SettingsSection(_t('隐私与数据', 'Privacy and data'), [
+        (
+          'privacy_data',
+          _t('隐私与数据', 'Privacy and data'),
+          LucideIcons.shieldCheck,
+        ),
+      ], hue: NovaHue.conversation),
       SettingsSection(
         appearanceSectionTitle(language),
         appearanceSettingsRows(language, browser: browser != null),
@@ -249,6 +256,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
+      case 'privacy_data':
+        await openPrivacyData(context, language: language);
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);
@@ -399,6 +408,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       if (mounted) {
         _update(() => language = selected);
         NovaAppearance.setLanguage(selected);
+        Telemetry.instance.language = selected;
         announceAssistantName(_assistantName);
       }
     } catch (_) {
