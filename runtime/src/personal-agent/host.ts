@@ -101,7 +101,7 @@ import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './schedu
 import {noticeTag,type SpaceSchedules} from './space-schedules.js';
 import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
 import type {ProactiveEnvelope} from './proactive-envelope.js';
-import {DIGEST_MAX_ITEMS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
+import {DIGEST_MAX_ITEMS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,FEEDBACK_WINDOW_MS,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
 import {deadlineCandidates,deadlineFeedItem,deadlineTodosCurrent,discussedTodoIds,newlySaid,recentlySaidTodoIds,saidOrWaiting,recentUserTexts,DEADLINE_STALE_DAYS,type DeadlineCandidate,type DeadlineMemoryRef} from './deadline-triage.js';
 import {timelineCardCurrent,timelineFresh,timelineHighlights,timelineMessageOnly,timelineMessageRefs,timelineSaidKey,timelineSpokenRefs,TIMELINE_MAX_EVIDENCE,type TimelineCardView} from './timeline-digest.js';
 import {linkedNewsReason,newsLifeLink} from '../news/news-link.js';
@@ -355,6 +355,9 @@ export class PersonalAgentHost {
     spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
     /** The user's "@设备名 …" message and the hand-over reply, stored as one completed exchange. */
     #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{
+        // As a plain message's own step: closed, or the conversation cleared while this waited, nothing is handed over.
+        if(!this.#opened)throw Error('unavailable');
+        if(this.#clearingConversations.has(id))throw Error('conversation_clearing');
         const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===id);
         if(!item)throw Error('conversation_not_found');
         if(requestId&&item.messages.some(message=>message.request_id===requestId))return;
@@ -2314,13 +2317,13 @@ export class PersonalAgentHost {
                 if(controller.signal.aborted||briefForSlot(this.#state.settings,digest)?.dedupe_key!==slot.dedupe_key||!dueDigestSlots(this.#state.settings,this.#now(),[]).some(s=>s.dedupe_key===digest.dedupe_key))throw Error('brief_slot_expired');
                 const timeline_cards=[...new Set(prepared.covered?.timeline_cards??[])].flatMap(id=>{const card=sources?.cards.get(id);return card?[card.ref]:[]});
                 const deadline_todos=[...new Set(prepared.covered?.due_todos??[])].flatMap(id=>{const todo=sources?.todos.get(id);return todo?[todo]:[]});
-                const result=await this.#admit({kind:'notify',summary:slot.kind==='outlook'?'今日前瞻':'今日回顾',why_now:slot.kind==='outlook'?'根据当前可用信息准备的今日前瞻':'根据当前可用信息准备的今日回顾',evidence_refs:[...new Set([...prepared.prepared.evidence_refs,...timeline_cards.flatMap(ref=>sources!.cards.get(ref.id)!.refs)])],memory_refs:[...new Map([...prepared.memory_refs,...deadline_todos.map(todo=>sources!.mirrors.get(todo.todo_id)!)].map(ref=>[ref.entry_id,ref])).values()]},snapshot,prepared,{key:slot.dedupe_key,group:digest.dedupe_key,scheduled_at:digest.scheduled_at,timeline_cards,deadline_todos});
+                const result=await this.#admit({kind:'notify',summary:slot.kind==='outlook'?'今日前瞻':'今日回顾',why_now:slot.kind==='outlook'?'根据当前可用信息准备的今日前瞻':'根据当前可用信息准备的今日回顾',evidence_refs:[...new Set([...timeline_cards.flatMap(ref=>sources!.cards.get(ref.id)!.refs),...prepared.prepared.evidence_refs])].slice(0,16),memory_refs:[...new Map([...deadline_todos.map(todo=>sources!.mirrors.get(todo.todo_id)!),...prepared.memory_refs].map(ref=>[ref.entry_id,ref])).values()].slice(0,16)},snapshot,prepared,{key:slot.dedupe_key,group:digest.dedupe_key,scheduled_at:digest.scheduled_at,timeline_cards,deadline_todos});
                 if(result!=='admitted')await this.#finishBrief(slot.dedupe_key,'failed');
             }catch{await this.#finishBrief(slot.dedupe_key,'failed')}
         }
     }
     /** A brief's reads share the model call's bound: one that never returns must not hold the slot's other messages. */
-    async #boundedRead<T>(read:Promise<T>):Promise<T>{let timer:ReturnType<typeof setTimeout>|undefined;try{return await Promise.race([read,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('brief_read_timeout')),30000)})])}finally{clearTimeout(timer)}}
+    async #boundedRead<T>(read:Promise<T>):Promise<T>{let timer:ReturnType<typeof setTimeout>|undefined;try{return await Promise.race([read,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('brief_read_timeout')),30000);timer.unref?.()})])}finally{clearTimeout(timer)}}
     async #generationMemories(ids:readonly string[]):Promise<(MemoryEntry|null)[]> {
         const memory=this.#productMemory();
         if(memory?.getMany)return memory.getMany(ids);
@@ -3253,7 +3256,7 @@ export class PersonalAgentHost {
         }
         else if (command.method === 'feed.action')
             data = await this.action(p);
-        else if(command.method==='proactive.arbitration.reset'){const q=z.object({class:z.string().min(1).max(256)}).strict().parse(p);await this.#serial(async()=>{const next=structuredClone(this.#state);next.arbitration_resets[q.class]=this.#now().toISOString();await this.#commit(next)});data=this.#arbitrationView()}
+        else if(command.method==='proactive.arbitration.reset'){const q=z.object({class:z.string().min(1).max(256)}).strict().parse(p);await this.#serial(async()=>{const now=this.#now().getTime();if(!downgradedClasses(feedbackSignals(this.#state,now),now).has(q.class))return;/* Only a class held down now: any other key would only fill `arbitration_resets` (256 at most). */const next=structuredClone(this.#state),resets=next.arbitration_resets;/* A reset older than the feedback window no longer hides any signal; full anyway (keys an older build let in), the oldest goes. */for(const [key,at] of Object.entries(resets))if(Date.parse(at)<=now-FEEDBACK_WINDOW_MS)delete resets[key];if(!(q.class in resets)&&Object.keys(resets).length>=256){const oldest=Object.entries(resets).sort((a,b)=>Date.parse(a[1])-Date.parse(b[1]))[0];if(oldest)delete resets[oldest[0]]}resets[q.class]=this.#now().toISOString();await this.#commit(next)});data=this.#arbitrationView()}
         else if (command.method.startsWith('connector.')) {
             if (!this.#connectors) throw Error('unsupported');
             data = await this.#connectors.command(command.method, p);

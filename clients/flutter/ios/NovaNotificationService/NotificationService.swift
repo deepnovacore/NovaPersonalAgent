@@ -20,7 +20,7 @@ final class NotificationService: UNNotificationServiceExtension {
     else { copy.title = generic.0; copy.body = generic.1 }
     // What opening it shows, read where the tap is handled. Only the values sealed inside the notice count: a key of
     // the same name in the payload came from the hub or gateway, so it is dropped.
-    for (field, key) in [("message", "nova_message"), ("conversation", "nova_conversation")] { copy.userInfo[key] = decoded?[field] }
+    for (field, key) in [("task", "nova_task"), ("message", "nova_message"), ("conversation", "nova_conversation")] { copy.userInfo[key] = decoded?[field] }
     // Quiet hours (synced `quiet_hours`, this phone's wall clock): delivered silently, into Notification Center only.
     let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
     if NovaPushCrypto.quiet(prefs, minute: (now.hour ?? 0) * 60 + (now.minute ?? 0)) {

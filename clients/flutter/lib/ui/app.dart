@@ -4435,12 +4435,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       commit: () async {
         // A call or a run started inside the window: keep everything.
         if (_mainClearBlocked(host)) throw StateError('main_busy');
-        await host.clearConversation(
+        final cleared = await host.clearConversation(
           ConversationStore.mainId,
           only: taken,
           clearDerivedContext: () async => voiceDelegates
               ?.clearConversationContext(ConversationStore.mainId),
         );
+        // Refused (busy, closed): the messages stay, and the user is told.
+        if (!cleared) throw StateError('main_busy');
       },
       title: _t('已清空主对话', 'Main conversation cleared'),
       detail: cited

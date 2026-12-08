@@ -232,6 +232,8 @@ export class SpaceLogs {
 
   stop(): void {
     this.#epoch++
+    // The round queued before stop() is dropped; a call after start() queues its own.
+    this.#again = null
     if (this.#timer !== null) clearInterval(this.#timer)
     if (this.#debounce !== null) clearTimeout(this.#debounce)
     this.#timer = this.#debounce = null
@@ -265,10 +267,11 @@ export class SpaceLogs {
     if (this.#again === null) {
       // A round that failed still lets the queued one run; one queued before stop() never does.
       const epoch = this.#epoch
-      this.#again = this.#round.catch(() => undefined).then(() => {
-        this.#again = null
+      const again: Promise<void> = this.#round.catch(() => undefined).then(() => {
+        if (this.#again === again) this.#again = null
         return epoch === this.#epoch ? this.round() : undefined
       })
+      this.#again = again
     }
     return this.#again
   }

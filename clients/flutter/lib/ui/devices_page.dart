@@ -501,9 +501,12 @@ class _DevicesPageState extends State<DevicesPage> {
       key: ValueKey('devices.owner.${work.name}'),
       leading: NovaIconTile(icon, color: NovaHue.conversation),
       title: title,
-      titleDetail: chosen == 'auto' || !known
+      titleDetail: chosen == 'auto'
           ? t('自动', 'Automatic')
-          : name(chosen),
+          : known
+          ? name(chosen)
+          // A device removed since: said so, so picking another is a change.
+          : t('${name(chosen)}（已移除）', '${name(chosen)} (removed)'),
       subtitle: switch (owner) {
         final o? => Text(
           work == BackgroundWork.all
@@ -518,6 +521,16 @@ class _DevicesPageState extends State<DevicesPage> {
       trailing: const CupertinoListTileChevron(),
       onTap: () => unawaited(_pickOwner(link, devices, work, title)),
     );
+  }
+
+  /// A choice still names a device removed since: kept in view so it can be
+  /// set back to Automatic.
+  bool _choosesRemoved(SpaceSync link, List<SpaceDevice> devices) {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    return [BackgroundWork.extraction, BackgroundWork.all].any((work) {
+      final chosen = prefs.of(work);
+      return chosen != 'auto' && !devices.any((d) => d.device == chosen);
+    });
   }
 
   Future<void> _pickOwner(
@@ -562,7 +575,11 @@ class _DevicesPageState extends State<DevicesPage> {
           ),
       ],
     );
+    // Left or switched Space while the sheet was open: not this one's choice.
     if (picked == null || !mounted) return;
+    if (!identical(host.sync, link) || link.removed) return;
+    // A device removed while the sheet was open is not chosen.
+    if (picked != 'auto' && !link.chain.members.containsKey(picked)) return;
     await prefs.set(work, picked);
     link.ownerPreferences = prefs.all;
     link.roundNow();
@@ -647,7 +664,8 @@ class _DevicesPageState extends State<DevicesPage> {
                     ),
                 ],
               ),
-            if (link != null && hasOtherDevices(devices))
+            if (link != null &&
+                (hasOtherDevices(devices) || _choosesRemoved(link, devices)))
               NovaSection(
                 header: t('后台工作交给', 'BACKGROUND WORK'),
                 footer: t(
