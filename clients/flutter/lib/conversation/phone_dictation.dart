@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../local_models/local_speech.dart';
+import '../agent_core/model_client.dart' show AgentFailure;
 import '../voice/audio_owner.dart';
 import '../voice/cascaded/ports.dart';
 import '../voice/speech_player.dart';
@@ -133,7 +134,13 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       final VoiceConfiguration? configuration;
       try {
         configuration = await readConfiguration();
-      } catch (_) {
+      } catch (error) {
+        // The trial's own trouble, not a missing setting.
+        if (error is AgentFailure &&
+            (error.code == 'experience_busy' ||
+                error.code == 'experience_inactive')) {
+          throw CascadeFailure(error.code);
+        }
         throw const CascadeFailure('dictation_settings_required');
       }
       if (!_owns(run)) return;
@@ -171,6 +178,8 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
                 [
                   'dictation_settings_required',
                   'microphone_denied',
+                  'experience_busy',
+                  'experience_inactive',
                 ].contains(error.code)
             ? error.code
             : error is StateError && error.message == 'audio_in_use'
@@ -260,8 +269,12 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         onText(text);
       }
-    } catch (_) {
-      if (_owns(run)) notice = 'dictation_unavailable';
+    } catch (error) {
+      if (_owns(run)) {
+        notice = error is CascadeFailure && _experienceRefusal(error.code)
+            ? error.code
+            : 'dictation_unavailable';
+      }
     } finally {
       run.cancel.cancel();
       run.pcm.clear();
@@ -274,12 +287,19 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  static bool _experienceRefusal(String code) =>
+      code == 'experience_quota_exhausted' || code == 'experience_busy';
+
   Future<String> _transcribe(_DictationRun run, Uint8List pcm) async {
     final done = Completer<String>();
     var text = '', count = 0;
-    void fail() {
+    void fail([Object? error]) {
       if (!done.isCompleted) {
-        done.completeError(const CascadeFailure('dictation_unavailable'));
+        done.completeError(
+          error is CascadeFailure && _experienceRefusal(error.code)
+              ? error
+              : const CascadeFailure('dictation_unavailable'),
+        );
       }
     }
 
@@ -307,7 +327,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
                 done.complete(text);
               }
             },
-            onError: (Object _) => fail(),
+            onError: (Object error) => fail(error),
             onDone: fail,
           );
       return await done.future;

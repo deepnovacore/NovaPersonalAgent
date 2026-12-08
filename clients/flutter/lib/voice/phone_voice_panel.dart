@@ -35,6 +35,7 @@ class PhoneVoicePanel extends StatefulWidget {
     this.phoneRun,
     this.callClips,
     this.onDevice = false,
+    this.experience = false,
     this.onLook,
     this.lookDot = false,
   });
@@ -51,6 +52,9 @@ class PhoneVoicePanel extends StatefulWidget {
 
   /// Recognition and speech both run on the phone: a mint dot by the name.
   final bool onDevice;
+
+  /// The call uses the experience gateway: no key of the user's to check.
+  final bool experience;
 
   /// While a phone task runs on the virtual screen, its live picture is shown
   /// next to the character.
@@ -797,6 +801,35 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
   );
 
   String get _errorText => switch (session.error) {
+    'provider_experience_quota_exhausted' => t(
+      '今天的体验通话时长用完了，明天恢复；也可以在语音设置里填自己的服务。',
+      'Today’s trial call time is used up. It comes back tomorrow, or add your own service in voice settings.',
+    ),
+    'provider_experience_busy' => t(
+      '体验通话现在有点忙，过一会儿再打。',
+      'Trial calls are busy right now. Try again in a moment.',
+    ),
+    'provider_experience_replaced' => t(
+      '体验通话在别处重新接起了，这一通已结束。',
+      'A newer trial call took over, so this one ended.',
+    ),
+    'provider_experience_revoked' => t(
+      '体验码已停用；可以在语音设置里填自己的服务。',
+      'This experience code is no longer active. You can add your own service in voice settings.',
+    ),
+    'provider_experience_upstream_unavailable' ||
+    'provider_experience_invalid_request' => t(
+      '体验通话暂时用不了，请稍后再试。',
+      'Trial calls are unavailable right now. Try again later.',
+    ),
+    final code
+        when widget.experience &&
+            code != null &&
+            code.startsWith('connection_http_') =>
+      t(
+        '体验通话没接通，请稍后再试；也可以在语音设置里填自己的服务。',
+        'The trial call didn’t connect. Try again later, or add your own service in voice settings.',
+      ),
     'audio_playback_stalled' => t(
       '音频播放暂时卡住，请重新开始通话。',
       'Audio playback stalled. Please restart the call.',
