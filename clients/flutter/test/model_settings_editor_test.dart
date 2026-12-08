@@ -133,6 +133,57 @@ class _Thinking extends _Backend {
   }
 }
 
+/// Levels saved per model: the opening model "host-model" thinks high, "b"
+/// is off. With [hold], each read waits for the test to answer it.
+class _PerModelThinking extends _Backend {
+  final levels = {'host-model': ThinkingLevel.high, 'b': ThinkingLevel.off};
+  final reads = <String, Completer<ThinkingLevel>>{};
+  var hold = false;
+
+  @override
+  Future<ModelSettingsView> load() async {
+    final base = await super.load();
+    return ModelSettingsView(
+      providerId: base.providerId,
+      endpoint: base.endpoint,
+      model: base.model,
+      providers: base.providers,
+      customEndpoint: false,
+      modelDiscovery: false,
+      offersThinking: true,
+      thinking: levels[base.model]!,
+    );
+  }
+
+  @override
+  Future<ThinkingLevel> thinkingFor(String endpoint, String model) {
+    final level = levels[model] ?? ThinkingLevel.auto;
+    if (!hold) return Future.value(level);
+    return (reads[model] = Completer<ThinkingLevel>()).future;
+  }
+}
+
+/// [_Discovery] on the conversation lane, where the suggested model has its
+/// own saved level.
+class _DiscoveryThinking extends _Discovery {
+  @override
+  Future<ModelSettingsView> load() async {
+    final base = await super.load();
+    return ModelSettingsView(
+      providerId: base.providerId,
+      endpoint: base.endpoint,
+      model: base.model,
+      providers: base.providers,
+      customEndpoint: false,
+      offersThinking: true,
+    );
+  }
+
+  @override
+  Future<ThinkingLevel> thinkingFor(String endpoint, String model) async =>
+      model == 'alpha-large' ? ThinkingLevel.high : ThinkingLevel.auto;
+}
+
 Future<void> _pumpHost(
   WidgetTester tester,
   Future<void> Function(BuildContext) open, {
@@ -235,6 +286,61 @@ void main() {
     await _save(tester);
     expect(backend.saved!.thinking, ThinkingLevel.high);
     expect(backend.saved!.model, 'host-model');
+  });
+
+  testWidgets('a typed model shows and saves its own stored level', (
+    tester,
+  ) async {
+    final backend = _PerModelThinking();
+    await _open(tester, backend);
+    expect(find.text('High'), findsOneWidget);
+    await tester.enterText(_key('model.name'), 'b');
+    await tester.pumpAndSettle();
+    expect(find.text('Off'), findsOneWidget);
+    await _save(tester);
+    expect(backend.saved!.model, 'b');
+    expect(backend.saved!.thinking, ThinkingLevel.off);
+  });
+
+  testWidgets('saving before the new model\'s level is read writes no level', (
+    tester,
+  ) async {
+    final backend = _PerModelThinking()..hold = true;
+    await _open(tester, backend);
+    await tester.enterText(_key('model.name'), 'b');
+    await tester.pump();
+    await _save(tester);
+    expect(backend.saved!.model, 'b');
+    // Not the previous model's high: the stored level stays as it is.
+    expect(backend.saved!.thinking, isNull);
+  });
+
+  testWidgets('a late read does not undo a level picked meanwhile', (
+    tester,
+  ) async {
+    final backend = _PerModelThinking()..hold = true;
+    await _open(tester, backend);
+    await tester.enterText(_key('model.name'), 'b');
+    await tester.pump();
+    await tester.tap(_key('model.thinking'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Medium').last);
+    await tester.pumpAndSettle();
+    backend.reads['b']!.complete(ThinkingLevel.off);
+    await tester.pumpAndSettle();
+    expect(find.text('Medium'), findsOneWidget);
+    await _save(tester);
+    expect(backend.saved!.thinking, ThinkingLevel.medium);
+  });
+
+  testWidgets('a suggested model brings its own stored level', (tester) async {
+    final backend = _DiscoveryThinking();
+    await _open(tester, backend);
+    expect(_text(tester, 'model.name').text, 'alpha-large');
+    expect(find.text('High'), findsOneWidget);
+    await _save(tester);
+    expect(backend.saved!.model, 'alpha-large');
+    expect(backend.saved!.thinking, ThinkingLevel.high);
   });
 
   testWidgets('lanes that offer no thinking show no row', (tester) async {

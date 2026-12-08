@@ -492,6 +492,36 @@ test('the executor keeps its steps to itself, answers progressOf with the latest
   }
 })
 
+test('progress: the creator asks the executor; an executor too old for the call is told apart from an unreachable one', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})
+  const task = phone.tasks.create({...spec, executor: 'mac'})
+  await phone.round()
+  await mac.round()
+  await mac.round()
+  mac.executor!.runs[0]!.input.progress('读取文件：package.json')
+  await phone.round()
+  const asked: string[] = []
+  const live = await phone.tasks.progress(task, (executor, id) => { asked.push(executor); return Promise.resolve({value: mac.tasks.progressOf(id)}) })
+  assert.deepEqual(asked, ['mac'])
+  assert.ok('ok' in live && live.steps.length === 1 && live.steps[0]!.text === '读取文件：package.json')
+  assert.deepEqual(await mac.tasks.progress(task, () => Promise.reject(new Error('not asked'))), {ok: true, steps: mac.tasks.progressOf(task)!.steps}, 'the executor answers itself')
+  assert.deepEqual(await phone.tasks.progress(task, () => Promise.resolve({error: 'offline'})), {error: 'unreachable'})
+  assert.deepEqual(await phone.tasks.progress(task, () => Promise.reject(new Error('closed'))), {error: 'unreachable'})
+  assert.deepEqual(await phone.tasks.progress(task, () => Promise.resolve({error: 'unknown_task'})), {error: 'not_found'})
+  assert.deepEqual(await phone.tasks.progress('nope', () => Promise.resolve({value: {steps: []}})), {error: 'not_found'})
+  // An executor from before 2026-12-07 has no `task.progress` call: reachable, but too old to answer.
+  assert.deepEqual(await phone.tasks.progress(task, () => Promise.resolve({error: 'unknown_method'})), {error: 'unsupported', steps: []})
+  // Under the old rule it wrote its steps to the log, and the model still applies them: those are shown.
+  assert.ok(mac.model.write({type: 'task.progress', task, step: '运行命令：npm install'}))
+  await mac.round()
+  await phone.round()
+  const old = await phone.tasks.progress(task, () => Promise.resolve({error: 'unknown_method'}))
+  assert.ok('error' in old && old.error === 'unsupported')
+  assert.deepEqual(old.steps.map(p => p.text), ['运行命令：npm install'])
+  assert.ok(old.steps[0]!.at, 'with the time it was written')
+})
+
 test('a result ends the steps: a finished task answers no progress', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})

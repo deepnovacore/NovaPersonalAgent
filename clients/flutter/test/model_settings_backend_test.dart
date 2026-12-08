@@ -612,4 +612,34 @@ void main() {
     expect(await storage.read(key: ProviderCredentials.storageKey), before);
     expect(await storage.read(key: ModelSettings.storageKey), isNull);
   });
+
+  test(
+    'a save without a level leaves the model\'s stored level alone',
+    () async {
+      final settings = ModelSettings(native: _Native());
+      final backend = LocalModelSettingsBackend(settings);
+      const endpoint = 'https://example.com/v1';
+      await settings.setThinking(endpoint, 'b', ThinkingLevel.off);
+      await backend.save(
+        const ModelSettingsInput(
+          providerId: null,
+          endpoint: endpoint,
+          model: 'b',
+          protocol: ModelProtocol.chatCompletions,
+          newKey: 'private-key',
+        ),
+      );
+      expect(await settings.thinkingFor(endpoint, 'b'), ThinkingLevel.off);
+      await backend.save(
+        const ModelSettingsInput(
+          providerId: null,
+          endpoint: endpoint,
+          model: 'b',
+          protocol: ModelProtocol.chatCompletions,
+          thinking: ThinkingLevel.high,
+        ),
+      );
+      expect(await settings.thinkingFor(endpoint, 'b'), ThinkingLevel.high);
+    },
+  );
 }

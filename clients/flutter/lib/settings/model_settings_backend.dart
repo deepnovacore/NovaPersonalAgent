@@ -131,12 +131,15 @@ class ModelSettingsInput {
     required this.model,
     required this.protocol,
     this.newKey = '',
-    this.thinking = ThinkingLevel.auto,
+    this.thinking,
   });
   final String? providerId;
   final String endpoint, model, newKey;
   final ModelProtocol protocol;
-  final ThinkingLevel thinking;
+
+  /// The level to store for [model]; null leaves the saved one as it is
+  /// (a form that never read it must not reset it).
+  final ThinkingLevel? thinking;
 }
 
 /// One instance edits one model lane; transport and secure storage stay behind it.
@@ -301,7 +304,9 @@ class LocalModelSettingsBackend extends ModelSettingsBackend {
         credentialId: _credentialId(input.endpoint, input.providerId),
         protocol: input.protocol,
       );
-      await settings.setThinking(input.endpoint, input.model, input.thinking);
+      if (input.thinking case final thinking?) {
+        await settings.setThinking(input.endpoint, input.model, thinking);
+      }
       return;
     }
     final credential = await settings.credentials.resolve(

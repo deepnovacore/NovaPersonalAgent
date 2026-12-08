@@ -125,13 +125,29 @@ void main() {
     });
 
     test('a 403 is not told as an expired code; a 401 is', () {
-      expect(rtcFallbackCode('unauthorized', 403), 'avatar_unavailable');
+      expect(rtcFailureReason('unauthorized', 403), 'avatar_unavailable');
+      expect(rtcFailureReason('http_403', 403), 'avatar_unavailable');
       expect(
-        avatarFallbackCopy(rtcFallbackCode('unauthorized', 403), 'zh').title,
+        avatarFallbackCopy(rtcFailureReason('unauthorized', 403), 'zh').title,
         '视频没连上，先语音聊着',
       );
-      expect(rtcFallbackCode('unauthorized', 401), 'unauthorized');
-      expect(rtcFallbackCode('avatar_capacity', 429), 'avatar_capacity');
+      expect(
+        avatarEndedReason(rtcFailureReason('unauthorized', 403), 'zh'),
+        isNot('体验码过期了'),
+      );
+      expect(rtcFailureReason('unauthorized', 401), 'unauthorized');
+      expect(
+        rtcFailureReason('enrollment_inactive', 401),
+        'enrollment_inactive',
+      );
+      expect(rtcFailureReason('avatar_capacity', 429), 'avatar_capacity');
+    });
+
+    test('a 401 without a detail is still an expired code', () {
+      final reason = rtcFailureReason('http_401', 401);
+      expect(avatarAuthCodes, contains(reason));
+      expect(avatarFallbackCopy(reason, 'zh').title, '体验码过期了，先语音聊着');
+      expect(avatarEndedReason(reason, 'zh'), '体验码过期了');
     });
 
     test('anything else is unavailable', () {

@@ -72,28 +72,44 @@ export const PROGRESS_REFRESH_MS=15_000
 
 /**
  * The executor's latest steps, asked of it now (board A ②③). An executor that cannot be reached says so without an
- * error or a retry button, and the next ask fills it in once it is back (board B ④⑤).
+ * error or a retry button, and the next ask fills it in once it is back (board B ④⑤); one too old to answer says that
+ * instead, with any steps the log still holds from it. Cut off from the runtime there is nobody to ask: it says so at
+ * once, stops asking, and keeps the steps it last got with the time it got them, never "just now".
  */
 function TaskProgress({task,where,unknown,api,connected}:{task:string,where:string,unknown:boolean,api:any,connected:boolean}){
- const [state,setState]=useState<{steps:any[]}|'loading'|'unreachable'>('loading')
+ const [state,setState]=useState<{steps:any[],at:number,unsupported?:boolean}|'loading'|'unreachable'>('loading')
  useEffect(()=>{
+  if(!connected)return
   let live=true
   const ask=async()=>{
    try{
     const result=await api?.space?.task?.({task,action:'progress'})
     if(!live)return
-    setState(Array.isArray(result?.steps)?{steps:result.steps}:'unreachable')
+    setState(result?.error==='unsupported'?{steps:Array.isArray(result.steps)?result.steps:[],at:Date.now(),unsupported:true}
+     :Array.isArray(result?.steps)?{steps:result.steps,at:Date.now()}:'unreachable')
    }catch{if(live)setState('unreachable')}
   }
-  if(connected)void ask()
-  const timer=setInterval(()=>{if(connected)void ask()},PROGRESS_REFRESH_MS)
+  void ask()
+  const timer=setInterval(()=>{void ask()},PROGRESS_REFRESH_MS)
   return()=>{live=false;clearInterval(timer)}
  },[task,api,connected])
+ const steps=(list:any[])=><ol className="space-task-steps" aria-label={t('最近几步')}>{list.map((step:any,i:number)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{step.text}</span></li>)}</ol>
+ if(!connected){
+  const kept=typeof state==='object'&&state.steps.length?state:null
+  return <div className="space-task-progress"><p className="space-task-note">{t('和本机服务断开了，暂时看不到进展。连上后自动刷新。')}</p>
+   {kept&&<>{steps(kept.steps)}<p className="space-task-meta">{kept.unsupported?t('{0} 早先报告的步骤',where):t('来自 {0} · {1} 更新',where,clock(new Date(kept.at).toISOString()))}</p></>}</div>
+ }
  if(state==='loading')return <div className="space-task-progress" aria-busy="true"><p className="space-task-note"><span className="space-task-spinner" aria-hidden="true"/>{t('正在问 {0}…',where)}</p></div>
  if(state==='unreachable')return <div className="space-task-progress"><p className="space-task-note">{unknown?t('{0} 上线后可以在这里看它做到了哪一步。',where):t('{0} 暂时连不上，看不到进展。任务还在它那里继续做，做完结果会发回这里。',where)}</p>{!unknown&&<p className="space-task-meta">{t('{0} 上线后自动刷新',where)}</p>}</div>
+ if(state.unsupported)return <div className="space-task-progress">
+  <p className="space-task-note">{unknown?t('{0} 的版本较旧，看不到它做到了哪一步。',where):t('{0} 的版本较旧，看不到实时进展。任务还在它那里继续做，做完结果会发回这里。',where)}</p>
+  {state.steps.length>0&&<>{steps(state.steps)}<p className="space-task-meta">{t('{0} 早先报告的步骤',where)}</p></>}
+ </div>
  return <div className="space-task-progress">
-  {state.steps.length?<ol className="space-task-steps" aria-label={t('最近几步')}>{state.steps.map((step:any,i:number)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{step.text}</span></li>)}</ol>:<p className="space-task-note">{t('还没有可以看的步骤')}</p>}
-  <p className="space-task-meta"><span className="space-task-live" aria-hidden="true"/>{t('来自 {0} · 刚刚',where)}</p>
+  {state.steps.length?steps(state.steps):<p className="space-task-note">{t('还没有可以看的步骤')}</p>}
+  {/* Back from a disconnect, the kept steps show until the next answer: "just now" only for a recent one. */}
+  {Date.now()-state.at<2*PROGRESS_REFRESH_MS?<p className="space-task-meta"><span className="space-task-live" aria-hidden="true"/>{t('来自 {0} · 刚刚',where)}</p>
+   :<p className="space-task-meta">{t('来自 {0} · {1} 更新',where,clock(new Date(state.at).toISOString()))}</p>}
  </div>
 }
 

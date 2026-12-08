@@ -17,7 +17,7 @@ async function mount(cards:any[],selectedId='chat:main',progress:(input:any)=>an
  const buttons=()=>[...document.querySelectorAll('button')].map(b=>b.textContent)
  const press=async(text:string)=>{const b=[...document.querySelectorAll('button')].find(n=>n.textContent===text) as HTMLButtonElement;assert.ok(b,`no button ${text}: ${buttons()}`);await act(async()=>{b.click()});await act(async()=>{})}
  const text=()=>document.querySelector('.space-tasks')?.textContent??''
- return {sent,buttons,press,text,update:async(next:any[])=>{c.snapshot={space_tasks:next};await act(async()=>{render()})},close:async()=>{await act(async()=>root.unmount());dom.window.close()}}
+ return {sent,buttons,press,text,update:async(next:any[])=>{c.snapshot={space_tasks:next};await act(async()=>{render()})},connect:async(v:boolean)=>{c.connected=v;await act(async()=>{render()});await act(async()=>{})},close:async()=>{await act(async()=>root.unmount());dom.window.close()}}
 }
 
 const card=(over:any={})=>({task:'t1',by:'phone',executor:'mac',executor_name:'MacBook Pro',title:'升级 nova-site 依赖',conversation:'chat:main',state:'running',created:new Date(Date.now()-3*3600000).toISOString(),expires:'2026-12-05T08:00:00.000Z',since:new Date(Date.now()-3*60000).toISOString(),cancelRequested:false,mine:true,others:[{device:'pad',name:'iPad'}],...over})
@@ -83,5 +83,43 @@ test('查看进展 asks the executor when opened, again while open, and stops wh
   // Finished: no progress at all.
   await h.update([card({state:'expired'})])
   assert.equal(document.querySelector('.space-task-progress'),null)
+ }finally{await h.close()}
+})
+
+test('查看进展 on an executor too old to answer says so, with the steps it still wrote to the log',async()=>{
+ let answer:any={error:'unsupported',steps:[]}
+ const h=await mount([card()],'chat:main',()=>answer);try{
+  await h.press('查看进展')
+  assert.match(h.text(),/MacBook Pro 的版本较旧，看不到实时进展。/)
+  assert.doesNotMatch(h.text(),/暂时连不上|刚刚/)
+  assert.equal(document.querySelector('.space-task-steps'),null)
+  await h.press('收起进展')
+  answer={error:'unsupported',steps:[{text:'运行命令：npm install'}]}
+  await h.press('查看进展')
+  assert.match(h.text(),/运行命令：npm install.*MacBook Pro 早先报告的步骤/)
+  await h.update([card({state:'unknown'})])
+  assert.match(h.text(),/MacBook Pro 的版本较旧，看不到它做到了哪一步。/)
+ }finally{await h.close()}
+})
+
+test('cut off from the runtime, 查看进展 says so at once, stops asking, and dates the steps it kept',async(t)=>{
+ t.mock.timers.enable({apis:['setInterval']})
+ const steps=[{text:'读取文件：package.json',at:'2026-12-04T03:01:00.000Z'}]
+ const h=await mount([card()],'chat:main',()=>({ok:true,steps}));try{
+  await h.connect(false)
+  await h.press('查看进展')
+  assert.match(h.text(),/和本机服务断开了，暂时看不到进展。/)
+  assert.doesNotMatch(h.text(),/正在问/)
+  assert.equal(h.sent.length,0,'nobody to ask')
+  t.mock.timers.tick(60_000)
+  assert.equal(h.sent.length,0,'no polling while disconnected')
+  await h.connect(true)
+  assert.equal(h.sent.length,1,'asked as soon as it is back')
+  assert.match(h.text(),/读取文件：package\.json.*来自 MacBook Pro · 刚刚/)
+  await h.connect(false)
+  assert.match(h.text(),/和本机服务断开了.*读取文件：package\.json.*来自 MacBook Pro · \d\d:\d\d 更新/)
+  assert.doesNotMatch(h.text(),/刚刚/)
+  t.mock.timers.tick(60_000)
+  assert.equal(h.sent.length,1,'polling stopped')
  }finally{await h.close()}
 })

@@ -149,20 +149,35 @@ void main() {
         Map<String, dynamic>.from(request['encryptionPublicKey'] as Map),
       );
       expect(codeOnA, pending.code);
+      // What makes room for the binding runs only once admitted.
+      var madeRoom = 0;
+      Future<void> beforeBind() async {
+        expect(
+          await b.bindings.read('nova.sync.binding.b'),
+          isNot(contains(invitation.space)),
+          reason: 'not yet saved',
+        );
+        madeRoom++;
+      }
+
       expect(
         await pending.poll(
           localSpace: 'b',
           store: b.bindings,
           directory: b.dir,
+          beforeBind: beforeBind,
         ),
         isNull,
       );
+      expect(madeRoom, 0);
       await syncA.admit(request);
       final syncB = (await pending.poll(
         localSpace: 'b',
         store: b.bindings,
         directory: b.dir,
+        beforeBind: beforeBind,
       ))!;
+      expect(madeRoom, 1);
       b.sync = syncB;
       await b.reopen();
       // 11 §10.1: B reads the Space once and decides (no conflicts here).
