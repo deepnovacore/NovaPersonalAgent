@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="../../assets/brand/npa-header.svg" alt="Nova Personal Agent — 使用文档" width="100%">
+<img src="../../assets/brand/npa-header.svg" alt="NearSide — 使用文档" width="100%">
 
-<a href="../en/README.md"><ins>English</ins></a> | <a href="README.md"><ins>简体中文</ins></a> · <a href="../../README.zh-CN.md">仓库首页</a>
+<a href="../en/README.md"><ins>English</ins></a> | <a href="README.md"><ins>简体中文</ins></a> · <a href="../../README.md">仓库首页</a>
 
-[![Version](https://img.shields.io/badge/Version-v1.0.2-0f172a.svg)](../releases/v1.0.2.md)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-0f172a.svg)](../releases/v1.2.0.md)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](../../package.json)
 
-**Nova Personal Agent（`v1.0.2`）使用与开发文档** — 双脑实时语音与文本交互、账本权威个人记忆、多执行器协同，以及桌面端与移动端（**NovaCore**）之间的端到端加密 Space 连接。
+**NearSide（`v1.2.0`）使用与开发文档** — Nova 的双脑实时语音与文本交互、账本权威个人记忆、多执行器协同，以及手机和电脑共用的端到端加密 Space。
 
-[上手指南](getting-started.md) · [工作原理](architecture.md) · [支持矩阵](support-matrix.md) · [安全与隐私](security.md) · [v1.0.2 版本说明](../releases/v1.0.2.md)
+[上手指南](getting-started.md) · [工作原理](architecture.md) · [支持矩阵](support-matrix.md) · [安全与隐私](security.md) · [v1.2.0 版本说明（英文）](../releases/v1.2.0.md)
 
 </div>
 
@@ -20,13 +20,13 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/architecture/system-overview.zh-CN.dark.svg">
-  <img src="../../assets/architecture/system-overview.zh-CN.light.svg" alt="Nova Personal Agent 系统与 Monorepo 架构" width="100%">
+  <img src="../../assets/architecture/system-overview.zh-CN.light.svg" alt="NearSide 系统与 Monorepo 架构" width="100%">
 </picture>
 
 - **双脑协同运行时：** **前脑**保持实时语音与文本响应，**后脑**编排持久化任务循环、证据核验与随时接管/交还控制。
 - **本地权威：** 模型密钥、权限审批、信息源连接与个人记忆全部保留在你的设备上（`0700` 私密目录）；记忆内容永远不具备指令授权效力。
-- **多执行器门控调度：** 在统一的宿主准入与审批门控下，调度代码执行（Codex + ACP）、桌面操作（Computer Use）、手机操作（`mobile.run`）与独立视觉监控（Loop Camera，仅运行时；v1.0 桌面应用暂不提供）。
-- **端到端加密的多设备空间：** 手机（**NovaCore**，iOS 与 Android）和电脑共用一个空间，经自托管的零知识同步服务器同步，服务器只存密文。
+- **多执行器门控调度：** 在统一的宿主准入与审批门控下，调度代码执行（Codex + ACP）、桌面操作（Computer Use）、手机操作（`mobile.run`）与独立视觉监控（Loop Camera，仅运行时；桌面应用暂不提供）。
+- **端到端加密的多设备空间：** 手机（iOS 与 Android 上的 NearSide）和电脑共用一个空间。每台设备都保存完整数据；同步服务器默认用官方的，也可以自建，只存密文。
 
 ---
 
@@ -40,7 +40,7 @@
         <li><a href="getting-started.md"><strong>上手指南</strong></a> — 安装、配置密钥与源码启动。</li>
         <li><a href="features.md"><strong>功能概览</strong></a> — 核心能力、使用边界与交互方式。</li>
         <li><a href="support-matrix.md"><strong>支持矩阵</strong></a> — 集成与级联语音管线、大模型、视觉与连接器。</li>
-        <li><a href="../releases/v1.0.0.md"><strong>v1.0.0 版本说明</strong></a> — 新版亮点与 Space 升级说明（<a href="../releases/v0.4.0.md">v0.4.0</a>）。</li>
+        <li><a href="../releases/v1.2.0.md"><strong>v1.2.0 版本说明（英文）</strong></a> — 新版亮点与升级说明（更早：<a href="../releases/v1.1.0.md">v1.1.0</a>、<a href="../releases/v1.0.0.md">v1.0.0</a>、<a href="../releases/v0.4.0.md">v0.4.0</a>）。</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -58,10 +58,14 @@
     <td width="50%" valign="top">
       <h3>3. 移动端与 Space（iOS / Android）</h3>
       <ul>
-        <li><a href="iphone.md"><strong>NovaCore 手机使用指南</strong></a> — iOS 与 Android 上的 Client 与独立 Space 模式。</li>
-        <li><a href="multi-device.md"><strong>多设备</strong></a> — 扫码加入、恢复码、移除设备与后台工作归属。</li>
-        <li><a href="deployment/remote-server.md"><strong>同步服务器</strong></a> — 部署 hub 与它的职责边界。</li>
-        <li><a href="../../relay/README.md"><strong>自托管 Relay（英文）</strong></a> — Docker、TLS 与零知识密文转发。</li>
+        <li><a href="iphone.md"><strong>在手机上使用 NearSide</strong></a> — iOS 与 Android 上能做什么、有哪些限制。</li>
+        <li><a href="days-and-widgets.md"><strong>朝暮与小组件</strong></a> — 朝暮页与桌面小组件。</li>
+        <li><a href="proactive-messages.md"><strong>主动消息</strong></a> — Nova 什么时候主动开口，怎么调。</li>
+        <li><a href="reminders.md"><strong>提醒</strong></a> — 在每台设备上准时响的提醒。</li>
+        <li><a href="experience-code.md"><strong>体验码</strong></a> — 用体验码打电话、听写和数字人视频通话。</li>
+        <li><a href="multi-device.md"><strong>多设备</strong></a> — 添加设备、扫码或粘贴链接加入、恢复码、移除设备与后台工作归属。</li>
+        <li><a href="deployment/self-hosted-hub.md"><strong>自建同步服务器</strong></a> — 用 Tailscale 搭自己的 hub（可选）。</li>
+        <li><a href="deployment/remote-server.md"><strong>同步服务器</strong></a> · <a href="../../relay/README.md"><strong>hub 参考（英文）</strong></a> — hub 的职责、Docker 与 TLS。</li>
         <li><a href="../../push-gateway/README.md"><strong>推送网关（英文）</strong></a> — APNs 与 FCM 唤醒投递。</li>
       </ul>
     </td>

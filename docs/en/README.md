@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="../../assets/brand/npa-header.svg" alt="Nova Personal Agent — Documentation" width="100%">
+<img src="../../assets/brand/npa-header.svg" alt="NearSide — Documentation" width="100%">
 
 <a href="README.md"><ins>English</ins></a> | <a href="../zh-CN/README.md"><ins>简体中文</ins></a> · <a href="../../README.md">Repository Home</a>
 
-[![Version](https://img.shields.io/badge/Version-v1.0.2-0f172a.svg)](../releases/v1.0.2.md)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-0f172a.svg)](../releases/v1.2.0.md)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](../../package.json)
 
-**Documentation for Nova Personal Agent (`v1.0.2`)** — dual-brain realtime voice & text interaction, ledger-authoritative personal memory, specialist executors, and end-to-end encrypted Space connectivity across desktop and mobile (**NovaCore**).
+**Documentation for NearSide (`v1.2.0`)** — Nova's dual-brain realtime voice & text interaction, ledger-authoritative personal memory, specialist executors, and one end-to-end encrypted Space shared by your phones and computers.
 
-[Getting Started](getting-started.md) · [Architecture](architecture.md) · [Support Matrix](support-matrix.md) · [Security & Privacy](security.md) · [v1.0.2 Release Notes](../releases/v1.0.2.md)
+[Getting Started](getting-started.md) · [Architecture](architecture.md) · [Support Matrix](support-matrix.md) · [Security & Privacy](security.md) · [v1.2.0 Release Notes](../releases/v1.2.0.md)
 
 </div>
 
@@ -20,13 +20,13 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/architecture/system-overview.en.dark.svg">
-  <img src="../../assets/architecture/system-overview.en.light.svg" alt="Nova Personal Agent System & Monorepo Architecture" width="100%">
+  <img src="../../assets/architecture/system-overview.en.light.svg" alt="NearSide system & monorepo architecture" width="100%">
 </picture>
 
 - **Dual-Brain Runtime:** The **Front Brain** stays responsive in realtime voice/text while the **Back Brain** orchestrates durable background tasks, evidence checks, and take-over/hand-back controls.
 - **Local Authority:** Model keys, permissions, source connectors, and personal memory stay on your devices (`0700` private storage); retrieved memories never grant execution authority.
-- **Specialist Executors:** Delegate coding (`Codex` + `ACP` agents), desktop GUI (`Computer Use`), phone automation (`mobile.run`), and independent `Loop Camera` monitoring (runtime only; deferred in the v1.0 desktop app) under unified host approval gates.
-- **E2EE Multi-device Spaces:** Phones (**NovaCore**, iOS and Android) and computers share one Space through a self-hosted zero-knowledge sync server that stores only ciphertext.
+- **Specialist Executors:** Delegate coding (`Codex` + `ACP` agents), desktop GUI (`Computer Use`), phone automation (`mobile.run`), and independent `Loop Camera` monitoring (runtime only; not offered in the desktop app) under unified host approval gates.
+- **E2EE Multi-device Spaces:** Phones (NearSide on iOS and Android) and computers share one Space. Every device keeps the whole Space; the sync server — ours by default, or one you host — stores only ciphertext.
 
 ---
 
@@ -40,7 +40,7 @@
         <li><a href="getting-started.md"><strong>Getting Started</strong></a> — Install, configure credentials, and run from source.</li>
         <li><a href="features.md"><strong>Features</strong></a> — Core capabilities, limits, and interaction model.</li>
         <li><a href="support-matrix.md"><strong>Support Matrix</strong></a> — Integrated &amp; cascaded voice pipelines, LLMs, vision, and connectors.</li>
-        <li><a href="../releases/v1.0.0.md"><strong>v1.0.0 Release Notes</strong></a> — Highlights and Space upgrade notes (<a href="../releases/v0.4.0.md">v0.4.0</a>).</li>
+        <li><a href="../releases/v1.2.0.md"><strong>v1.2.0 Release Notes</strong></a> — Highlights and upgrade notes (earlier: <a href="../releases/v1.1.0.md">v1.1.0</a>, <a href="../releases/v1.0.0.md">v1.0.0</a>, <a href="../releases/v0.4.0.md">v0.4.0</a>).</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -58,10 +58,14 @@
     <td width="50%" valign="top">
       <h3>3. Mobile &amp; Space (iOS / Android)</h3>
       <ul>
-        <li><a href="iphone.md"><strong>NovaCore Mobile Guide</strong></a> — Client Space vs. Standalone Space on iOS &amp; Android.</li>
-        <li><a href="multi-device.md"><strong>Multiple Devices</strong></a> — Scan to join, recovery code, removing devices, background work.</li>
-        <li><a href="deployment/remote-server.md"><strong>Sync Server</strong></a> — Deploying the hub and what it does.</li>
-        <li><a href="../../relay/README.md"><strong>Self-Hosted Hub</strong></a> — Docker, TLS, and ciphertext-only storage.</li>
+        <li><a href="iphone.md"><strong>NearSide on your phone</strong></a> — What runs on iOS &amp; Android, and its limits.</li>
+        <li><a href="days-and-widgets.md"><strong>Days &amp; widgets</strong></a> — The Days page and home-screen widgets.</li>
+        <li><a href="proactive-messages.md"><strong>Proactive messages</strong></a> — When Nova speaks up, and how to tune it.</li>
+        <li><a href="reminders.md"><strong>Reminders</strong></a> — Reminders that ring on every device.</li>
+        <li><a href="experience-code.md"><strong>Experience code</strong></a> — Calls, dictation and avatar video calls with a code.</li>
+        <li><a href="multi-device.md"><strong>Multiple Devices</strong></a> — Add a device, join by code or link, recovery code, removing devices, background work.</li>
+        <li><a href="deployment/self-hosted-hub.md"><strong>Self-hosted sync server</strong></a> — Run your own hub over Tailscale (optional).</li>
+        <li><a href="deployment/remote-server.md"><strong>Sync server</strong></a> · <a href="../../relay/README.md"><strong>Hub reference</strong></a> — What the hub does, Docker and TLS.</li>
         <li><a href="../../push-gateway/README.md"><strong>Push Gateway</strong></a> — APNs &amp; FCM wakeup delivery.</li>
       </ul>
     </td>

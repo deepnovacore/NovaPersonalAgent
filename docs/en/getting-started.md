@@ -22,12 +22,12 @@ Desktop targets macOS arm64, Windows x64, and Ubuntu 22.04+ x64.
 
 ```bash
 npm install --global nova-personal-agent@latest
-npa
+nearside
 ```
 
-The command is `npa`; `novapersonal` remains an alias. To upgrade, quit Nova and run the same command. Pin a version with `nova-personal-agent@1.0.2`. Upgrades keep your local settings and data; moving back to an older version does not roll back data changes, so back up your Nova data first. An upgraded install keeps using `~/.nova-audio-agent`; moving it to `~/.nova-personal-agent` with `npa migrate-data [--dry-run]` (with Nova closed) is optional (see [Local data location](configuration.md#local-data-location)).
+The npm package is still `nova-personal-agent`; the command it installs is `nearside`. From 1.2.0 the old `npa`, `novapersonal` and `novaaudio` commands are gone. To upgrade, quit NearSide and run the same command. Pin a version with `nova-personal-agent@1.2.0`. Upgrades keep your local settings and data; moving back to an older version does not roll back data changes, so back up your Nova data first. An upgraded install keeps using `~/.nova-audio-agent`; moving it to `~/.nova-personal-agent` with `nearside migrate-data [--dry-run]` (with NearSide closed) is optional (see [Local data location](configuration.md#local-data-location)).
 
-For a headless host on Ubuntu 22.04+ x64 or macOS (Apple silicon), use `npm install --global nova-personal-agent-server@latest`.
+For a headless host on Ubuntu 22.04+ x64 or macOS (Apple silicon), use `npm install --global nova-personal-agent-server@latest`; its command is `nearside-server` (see the [server CLI readme](../../server-cli/README.md)).
 
 For development from source:
 
@@ -101,24 +101,24 @@ Desktop launches into one of three views, controlled by the `startupView` settin
 
 - **Personal memory** is on by default and stored locally in the unified memory ledger; inspect, correct or forget entries from the Workbench's Profile page. mem0 remains available as an explicit alternative. See [personal memory](personal-memory.md).
 - **Document knowledge** is enabled in capability settings. Review the data-processing notice before importing files; embedding sends text to your configured model service.
-- **Phones (NovaCore)**: see [Phones and other devices](#phones-and-other-devices) below.
+- **Phones (NearSide)**: see [Phones and other devices](#phones-and-other-devices) below.
 
 ## Phones and other devices
 
-NovaCore on iOS and Android runs on its own; see the [mobile guide](iphone.md). To use one Space on several devices, connect them through your own sync server; see [Multiple devices](multi-device.md). The desktop Devices settings page is still being designed.
+NearSide on iOS and Android runs on its own; see the [mobile guide](iphone.md). To use one Space on several devices, tap **Add device** in Settings › Devices on one of them and scan the code or paste the invitation link on the other. Our encrypted sync server is the default; you can switch to your own (see [Multiple devices](multi-device.md)). On the desktop, the Devices page in Settings does the same.
 
 ## Troubleshooting
 
 | Problem | What to check |
 |---|---|
-| macOS says the app is "damaged" | The app is unsigned and a browser download carries a quarantine flag. Move it to Applications, run `xattr -dr com.apple.quarantine "/Applications/Nova Personal Agent.app"`, then open it again |
+| macOS says the app is "damaged" | The app is unsigned and a browser download carries a quarantine flag. Move it to Applications, run `xattr -dr com.apple.quarantine "/Applications/NearSide.app"`, then open it again |
 | Voice cannot connect | Credentials, service access and connectivity for the selected mode |
 | The coding agent cannot run | Sign-in of the agent selected in Settings (Codex only if it is the selected backend) and access to the project directory |
-| Unsure which keys are missing | Run `npa doctor`; it checks the keys your selected voice providers need, and `--online` tests them |
+| Unsure which keys are missing | Run `nearside doctor`; it checks the keys your selected voice providers need, and `--online` tests them |
 | Saved settings have no effect | Look for the pending-restart notice and restart the backend |
 | Search is unavailable | Search credentials; Bailian or other MCP search also needs the selected service enabled |
 | A recent fact is missing | Learning takes time; check its state in the memory panel |
-| The phone does not pair | Both devices on the same Tailscale network with MagicDNS and HTTPS enabled, or a reachable relay; the QR code is single-use and expires, so create a new one |
+| A device cannot join | The code and invitation link last 10 minutes; if expired, add the device again from the existing one. If the six digits differ, tap **Different** and add it again. If it cannot connect, retry once online. With your own sync server, both devices must reach it (for example, both on the same Tailscale network) |
 
 ## Advanced configuration
 

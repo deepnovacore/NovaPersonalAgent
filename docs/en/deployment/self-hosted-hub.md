@@ -128,7 +128,7 @@ As a quick check, open `https://<machine>.<tailnet>.ts.net/v1/chain` in the phon
 
 On the first device (the one you already use), **switch the server first, then add a device**:
 
-1. Open **Settings › Devices › Advanced › Sync server**, choose **Your own server** and enter the address from step 3:
+1. Open **Settings › Devices › Sync server**, choose **Your own server** and enter the address from step 3:
 
    ```text
    https://<machine>.<tailnet>.ts.net
@@ -151,7 +151,12 @@ See [Multiple devices › Adding a second device](../multi-device.md#adding-a-se
 
 ## Limitations
 
-- **No official push.** A self-hosted hub cannot use the official push service, so a phone is not woken in the background when another device writes. New data syncs when you open the app.
+- **No push.** The official push gateway accepts only grants signed by a trusted hub, so a self-hosted hub can’t use it. As a result:
+  - A phone is not woken in the background when another device writes. New data syncs when you open the app.
+  - Scheduled-task results, approvals waiting for you and proactive messages are not pushed to the phone; you see them when you open the app.
+  - A reminder set on another device is booked on this phone only once the phone has synced it.
+- **Reminders on the device still ring.** Each device books reminders with its own system alarm or local notification, so once a reminder has synced, it rings on time without push.
+- **For push, run your own push gateway as well**, with your own APNs and FCM credentials; see the [push gateway README](../../../push-gateway/README.md). Release builds of the app talk only to our gateway, so this is mainly for people who build the app from source.
 - **256 MiB per Space.** All records and snapshots together are capped at 256 MiB (plus a 1 MiB grace). The deployment config file cannot change this.
 - **No time-based cleanup.** The hub never deletes old records by age; a Space only shrinks when devices upload a snapshot and compact older records. Do not delete the database files to "free space": it breaks sync for every device.
 - **Devices must be on Tailscale.** While Tailscale is off the app keeps working offline and catches up once it reconnects.

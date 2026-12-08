@@ -1,5 +1,7 @@
 # Run the Mac Local Voice Stack with Docker
 
+> **Note for 1.2.0:** 1.2.0 removed the MiniCPM-o native voice provider and the on-device MiniCPM-V model. This stack uses the self-hosted cascaded route (separate speech recognition, conversation model and speech synthesis), which is unaffected; the steps below still work. You can also swap the conversation model for any OpenAI-compatible local model by changing the model name in settings.
+
 On an Apple Silicon Mac, one install command gives you Chinese speech recognition, chat, speech synthesis and text embeddings behind a single address. A Docker container provides the gateway and dashboard; the install script starts the model processes on macOS so Ollama and MLX can use the Mac's GPU. The public image is started with the command below; no Compose file is needed.
 
 ## Install and start
@@ -24,9 +26,9 @@ curl -fsS http://127.0.0.1:18134/health
 
 A healthy stack returns HTTP 200 with top-level `ready` and `asr`, `tts`, `embedding`, `llm` and `llm_replica` under `services` all `true`. The gateway listens on loopback only and needs no API key.
 
-## Connect Nova Personal Agent desktop
+## Connect the NearSide desktop app
 
-1. On the same Mac that runs the stack, open Nova Personal Agent and go to **Settings → Models → Voice pipeline**.
+1. On the same Mac that runs the stack, open NearSide and go to **Settings → Models → Voice pipeline**.
 2. Click **Import voice preset** and choose [mac-local-voice-preset.json](../../zh-CN/deployment/mac-local-voice-preset.json). If you are reading this on the web, download the raw JSON to your Mac first.
 3. After the "Preset imported. Save to apply." note appears, confirm that the pipeline is cascaded, that speech recognition, the conversation model and speech synthesis are all self-hosted, that all three endpoints point to `127.0.0.1:18134`, and that the conversation model is `openbmb/minicpm-v4.7:1b`. Leave the API key empty for the local gateway. Click **Save** and restart when the settings page asks.
 4. Open the [local dashboard](http://127.0.0.1:18134/), start a new voice session in Nova and say "你好，请用一句话介绍自己" ("Hi, introduce yourself in one sentence"). Confirm that Nova shows the transcript and speaks a reply, and that the dashboard shows new ASR, LLM and TTS requests for this turn. That confirms the turn went through the local gateway.

@@ -26,7 +26,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 
 ### 在你的设备之间同步
 
-在「设置 › 设备」里添加另一台手机或电脑后，这些设备组成一个 Space，经同步服务器保持一致。默认使用我们运营的加密服务器（`api.deepnovacore.com`），也可以在「高级」里换成你自己部署的服务器。
+在「设置 › 设备」里添加另一台手机或电脑后，这些设备组成一个 Space，经同步服务器保持一致。默认使用我们运营的加密服务器（`api.deepnovacore.com`），也可以在设备页的「同步服务器」里换成你自己部署的服务器。
 
 - **同步什么**：对话、长期记忆和画像、日记、时间线、待办、定时任务和执行记录、同步类设置，以及模型 API Key、ChatGPT 账号令牌和连接器令牌。
 - **怎么保护**：内容密钥在你的设备上生成，只交给这个 Space 里的设备，服务器拿不到。每条内容先在设备上加密（AES-256-GCM）、用这台设备的密钥签名，再上传。服务器只做验签、排序和存储，读不到内容，也不能冒充你的设备写入。
@@ -68,7 +68,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 
 ### 删除数据
 
-在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响。要删除加密服务器上的密文，先在「设置 › 设备」里移除其他设备，再在「高级 › 同步服务器」里点「删除服务器上的数据」：服务器上这个 Space 的全部内容和快照会立即删除，同步随之关闭，本机内容保留。服务器只保留成员记录（设备公钥和包好的密钥，不含任何内容），恢复码因此仍能找回成员资格，但找不回内容。已经发送给第三方服务的内容，需要按对方的规则删除。
+在 App 里删除一个 Space，会删除这个 Space 在本机的全部数据。卸载 App 会删除所有本机数据。同步过的 Space，其他设备上的副本不受影响。要删除加密服务器上的密文，先在「设置 › 设备」里移除其他设备，再在设备页的「同步服务器」里点「删除服务器上的数据」：服务器上这个 Space 的全部内容和快照会立即删除，同步随之关闭，本机内容保留。服务器只保留成员记录（设备公钥和包好的密钥，不含任何内容），恢复码因此仍能找回成员资格，但找不回内容。已经发送给第三方服务的内容，需要按对方的规则删除。
 
 ### 儿童
 
@@ -102,7 +102,7 @@ Calendar, Reminders, Photos, microphone and location are granted through iOS per
 
 ### Syncing between your devices
 
-When you add another phone or computer in Settings › Devices, your devices form a Space and stay in step through a sync server. By default this is the encrypted server we run (`api.deepnovacore.com`); under Advanced you can use a server you host yourself.
+When you add another phone or computer in Settings › Devices, your devices form a Space and stay in step through a sync server. By default this is the encrypted server we run (`api.deepnovacore.com`); on the Devices page, **Sync server** lets you use a server you host yourself.
 
 - **What syncs**: chats, long-term memory and profile, diary, timeline, to-dos, schedules and activity, synced settings, and model API keys, ChatGPT account tokens and connector tokens.
 - **How it is protected**: content keys are created on your devices and shared only with devices in the Space; the server never gets them. Each item is encrypted on the device (AES-256-GCM) and signed with that device's key before upload. The server checks signatures, orders and stores items; it cannot read them or write as one of your devices.
@@ -144,7 +144,7 @@ How third parties (model providers, Apple, websites) handle data is governed by 
 
 ### Deleting data
 
-Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected. To delete the ciphertext on our encrypted server, remove your other devices in Settings › Devices, then tap "Delete data on the server" under Advanced › Sync server: all of the Space's content and snapshots on the server are deleted at once, sync turns off, and the content on your device stays. The server keeps only the membership records (device public keys and wrapped keys, no content), so the recovery code can still restore membership but no content. Content already sent to a third party must be deleted under that party's rules.
+Deleting a Space in the app deletes all of that Space's data on the device. Uninstalling the app deletes all local data. For a synced Space, copies on your other devices are not affected. To delete the ciphertext on our encrypted server, remove your other devices in Settings › Devices, then tap "Delete data on the server" under **Sync server** on the Devices page: all of the Space's content and snapshots on the server are deleted at once, sync turns off, and the content on your device stays. The server keeps only the membership records (device public keys and wrapped keys, no content), so the recovery code can still restore membership but no content. Content already sent to a third party must be deleted under that party's rules.
 
 ### Children
 

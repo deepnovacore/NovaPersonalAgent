@@ -31,8 +31,8 @@ out of this configuration authority.
   validated before use; reports about bypasses of those validations are in scope.
 - Home Assistant and AutoGLM are removed: legacy settings for them (including `AUTOGLM_*` and `EXECUTORS=autoglm`) fail closed before any client
   is constructed, and a configuration that still reaches one of those endpoints is a bug.
-- Optional experience mode. Three features contact `api.deepnovacore.com`; nothing else in the clients does.
-  Experience Spaces (sample personas, desktop Settings → Devices and the NovaCore Space list) only talk to
+- Optional experience mode. Several features contact `api.deepnovacore.com`: experience mode, the conversation-starter catalogue and anonymous statistics described here, and by default the encrypted sync server and push gateway (see [PRIVACY.md](PRIVACY.md)); nothing else in the clients does.
+  Experience Spaces (sample personas, desktop Settings → Devices and the NearSide Space list) only talk to
   it after you redeem an experience code. Redeeming sends the code and a random per-installation secret
   (kept in OS-encrypted storage, never in the renderer); later calls request short-lived tokens, refresh a
   sample persona's profile (persona id and source version), and send the text of that experience
@@ -42,7 +42,7 @@ out of this configuration authority.
   own is set (and offline voice was not chosen): call audio, dictation recordings and read-aloud text go
   through the gateway to Alibaba Cloud Model Studio, with the call's instructions and recent conversation;
   the gateway logs durations and character counts only. Separately, the clients fetch a small public catalogue of conversation-starter
-  topics for the interface language (`/nova/common/v1/ideas/{zh,en}.json`): a credential-less GET
+  topics for the interface language: a credential-less GET
   that sends no account or personal data beyond ordinary network metadata such as your IP address, with
   a 64 KiB size cap, no redirects and strict validation. Third, official release builds send the anonymous
   statistics described in PRIVACY.md (a daily active signal, on by default, and usage statistics, off until the
