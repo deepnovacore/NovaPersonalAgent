@@ -57,6 +57,7 @@ import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
 import '../agent_core/agent_core_host.dart';
@@ -3577,6 +3578,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   bool get _floatingHeader => widget.headerCollapsed != null;
 
+  /// With a floating header, the strip under it (header, hand-over) moved
+  /// below the shell's top cards while any show.
+  bool get _stripBelowCards =>
+      _floatingHeader &&
+      (widget.header != null || widget.phoneRun != null) &&
+      (widget.topCards?.value ?? 0) > 0;
+
+  /// How tall that strip last laid out.
+  double _stripHeight = 0;
+
   /// How tall the list's fade into the composer is.
   static const _bottomMelt = 16.0;
 
@@ -3635,21 +3646,26 @@ class LocalChatPanelState extends State<LocalChatPanel>
           Positioned(
             // Cards over the top sit at the bottom of the full header: below
             // them, never under them, while they show.
-            top: (widget.topCards?.value ?? 0) > 0
-                ? MediaQuery.paddingOf(context).top
-                : start,
+            top: _stripBelowCards ? MediaQuery.paddingOf(context).top : start,
             left: 0,
             right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?widget.header,
-                if (widget.phoneRun != null)
-                  PhoneHandoverStrip(
-                    tracker: widget.phoneRun!,
-                    language: widget.language,
-                  ),
-              ],
+            child: _HeightReport(
+              onHeight: (height) {
+                if (mounted && height != _stripHeight) {
+                  setState(() => _stripHeight = height);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?widget.header,
+                  if (widget.phoneRun != null)
+                    PhoneHandoverStrip(
+                      tracker: widget.phoneRun!,
+                      language: widget.language,
+                    ),
+                ],
+              ),
             ),
           ),
       ],
@@ -3667,7 +3683,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
   Widget _belowTopCards(BuildContext context, Widget panel) {
     if (_floatingHeader) return panel;
     final top = MediaQuery.paddingOf(context).top;
-    if (top == 0) return panel;
+    // The same tree with or without cards: a card coming or going must not
+    // remount the list (and lose where it was scrolled to).
     return Padding(
       padding: EdgeInsets.only(top: top),
       child: MediaQuery.removePadding(
@@ -4153,7 +4170,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
                               20 +
                                   (_floatingHeader
                                       ? MediaQuery.paddingOf(context).top
-                                      : 0),
+                                      : 0) +
+                                  // The strip moved below the cards sits
+                                  // where the list starts: start below it.
+                                  (_stripBelowCards ? _stripHeight : 0),
                               24,
                               10 +
                                   (_floatingHeader && novaGlassAvailable
@@ -4751,4 +4771,36 @@ class _Unsent {
 
   /// How many messages its conversation held when the resend began.
   int from = 0;
+}
+
+/// Reports its child's height after each layout that changes it.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReport render) =>
+      render.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _last) return;
+    _last = height;
+    // Not during layout; and not once this has left the tree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
+  }
 }

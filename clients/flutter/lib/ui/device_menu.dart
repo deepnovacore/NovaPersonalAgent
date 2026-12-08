@@ -121,19 +121,23 @@ class _DeviceMenuRoute extends PopupRoute<String> {
     final left = alignEnd
         ? (anchor.right - width).clamp(12.0, maxLeft)
         : anchor.left.clamp(12.0, maxLeft);
-    // Room below the anchor, above the keyboard and the home indicator.
+    // Room below the anchor, above the keyboard and the home indicator; when
+    // too little is left there (landscape with the keyboard up), above it.
     final media = MediaQuery.of(context);
-    final room =
+    final below =
         size.height -
         media.viewInsets.bottom -
         media.padding.bottom -
         (anchor.bottom + 6) -
         12;
-    final maxHeight = room.clamp(0.0, size.height * .6);
+    final above = anchor.top - 6 - media.padding.top - 12;
+    final up = below < 120 && above > below;
+    final maxHeight = (up ? above : below).clamp(0.0, size.height * .6);
     return Stack(
       children: [
         Positioned(
-          top: anchor.bottom + 6,
+          top: up ? null : anchor.bottom + 6,
+          bottom: up ? size.height - anchor.top + 6 : null,
           left: left,
           width: width,
           // Driven, not wrapped: a CurvedAnimation made in build would stay
@@ -141,7 +145,12 @@ class _DeviceMenuRoute extends PopupRoute<String> {
           child: FadeTransition(
             opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
             child: ScaleTransition(
-              alignment: alignEnd ? Alignment.topRight : Alignment.topLeft,
+              alignment: switch ((up, alignEnd)) {
+                (false, false) => Alignment.topLeft,
+                (false, true) => Alignment.topRight,
+                (true, false) => Alignment.bottomLeft,
+                (true, true) => Alignment.bottomRight,
+              },
               scale: animation.drive(
                 Tween(
                   begin: .92,

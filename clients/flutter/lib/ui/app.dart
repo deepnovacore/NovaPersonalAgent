@@ -3038,19 +3038,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         true),
           )
           .toList();
+      // Where the user was when asking: moved elsewhere while the new chat
+      // was written, they are not pulled back to it.
+      final from = (_tab, _taskOpen);
       final id = send != null
           ? await host.store.create()
           : empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
                     as String? ??
                 (empty.lastOrNull?['id'] as String?) ??
                 await host.store.create();
-      if (mounted) {
-        setState(() {
-          taskChatId = id;
-          _taskOpen = true;
-          _tab = HomeTab.tasks;
-        });
-      }
+      if (!mounted) return;
+      // A plain new task only; one carrying a draft or a message to send is
+      // still shown, so nothing goes out unseen.
+      // The empty task it made is the one reused next time.
+      if ((_tab, _taskOpen) != from && send == null && draft == null) return;
+      setState(() {
+        taskChatId = id;
+        _taskOpen = true;
+        _tab = HomeTab.tasks;
+      });
       if (draft != null) {
         await WidgetsBinding.instance.endOfFrame;
         if (mounted && chatId == id) {
