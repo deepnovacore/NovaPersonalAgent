@@ -356,6 +356,8 @@ export class DesktopSpace {
         if (invitation === null) return {error: 'invalid_invitation'}
         return this.claim(async () => {
           const ticket = ++this.joinTicket
+          // A join still waiting for approval gives way: its admission, if it comes, binds nothing.
+          this.pending = null
           this.dropJoin()
           markJoinPending(this.directory, true)
           const pending = await SpaceSync.requestJoin(invitation).catch((error: unknown) => {
@@ -392,7 +394,8 @@ export class DesktopSpace {
           markJoinPending(this.directory, true)
           let sync: SpaceSync
           try {
-            sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, save: false, ...this.context})
+            // Cancelled while the chain was read: nothing is written to the hub either.
+            sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, save: false, cancelled: () => ticket !== this.joinTicket, ...this.context})
           } catch (error) {
             if (ticket === this.joinTicket) markJoinPending(this.directory, false)
             throw error
@@ -453,8 +456,9 @@ export class DesktopSpace {
     // Cancelled while the answer was on its way: never written, so the Space is not joined behind the user's back.
     if (this.pending !== pending) return {error: 'not_joining'}
     if (sync === null) return {admitted: false, code: pending.code}
-    this.pending = null
+    // Written before the request is let go: a failed write leaves it to poll again.
     sync.persist()
+    this.pending = null
     return this.startJoin(sync)
   }
 
