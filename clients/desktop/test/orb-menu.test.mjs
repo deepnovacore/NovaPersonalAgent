@@ -10,6 +10,7 @@ import {
   mcpServerStatusLabel,
   toolCountLabel,
 } from '../src/main/orb-menu.mjs'
+import {presentationItems} from '../src/main/app-menu.mjs'
 
 test('orb restart applies saved settings through the shared transaction and reports failure', async () => {
   const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
@@ -22,7 +23,7 @@ test('orb restart applies saved settings through the shared transaction and repo
     const context = {
       t: value => value,
       Menu: {buildFromTemplate: value => { rows = value; return {popup() {}} }},
-      mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: coordinator,
+      mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: coordinator, presentationItems,
       activeMcpSubmenu: () => [],
       toggleVisor: () => {},
       applyDesktopSettings: async (patch, restart) => {
@@ -55,7 +56,7 @@ test('the orb menu offers all presentation modes through the shared transition',
   const context = {
     t: value => value,
     Menu: {buildFromTemplate: value => { rows = value; return {popup() {}} }},
-    mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: {busy: false},
+    mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: {busy: false}, presentationItems,
     activeMcpSubmenu: () => [],
     requestPresentation: mode => requested.push(mode),
     toggleVisor() {},
@@ -64,7 +65,7 @@ test('the orb menu offers all presentation modes through the shared transition',
     context.presentationMode=mode
     runInNewContext(`${menuSource}\nshowOrbMenu('test')`, context)
     const modes=rows.find(row=>row.label==='显示模式').submenu
-    assert.deepEqual([...modes.map(row=>row.label)],['工作台','悬浮球','隐藏'])
+    assert.deepEqual([...modes.map(row=>row.label)],['工作台','悬浮球','藏到后台'])
     assert.equal(modes.filter(row=>row.checked).length,1)
     for(const [index,row] of modes.entries()){
       assert.equal(row.type,'radio')

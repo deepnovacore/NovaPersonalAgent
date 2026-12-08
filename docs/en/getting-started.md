@@ -64,7 +64,7 @@ A project is a directory containing your files. A session is an ongoing conversa
 
 ## 4. Change settings
 
-Choose Chinese or English in Settings for the interface and AI system prompts. When local wake detection is enabled, both “你好星核” and “Hi Nova” are available.
+Choose Chinese or English in Settings for the interface and AI system prompts. When local wake detection is enabled, say “你好” plus the assistant’s name to wake it (by default “你好诺诺”, or “Hi Nova”); the wake phrase follows a rename, and the current one is shown under Voice wake in Settings.
 
 Right-click the orb and open Settings.
 

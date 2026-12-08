@@ -7,6 +7,7 @@ import { WakeAudioRouter } from '../src/renderer/wake-audio.mjs'
 import { normalizeSettings, applySettingsUpdate, orbSettings } from '../src/main/settings-store.mjs'
 import { shouldOpenSettings } from '../src/main/launch-command.mjs'
 import { trayClickAction } from '../src/main/tray-unread.mjs'
+import { presentationItems } from '../src/main/app-menu.mjs'
 import { bindWindowShortcuts } from '../src/main/window-shortcuts.mjs'
 
 class Worker extends EventEmitter {
@@ -339,7 +340,7 @@ test('tray and shortcut request workbench on explicit return', () => {
   const handlers=[],requests=[];let menu,visible=true,hidden=0
   class Tray{setToolTip(){}setContextMenu(value){menu=value}on(event,callback){if(event==='click')handlers.push(callback)}}
   const window={isVisible:()=>visible}
-  new Function('Tray','trayImage','Menu','app','mainWindow','requestPresentation','hideOrb','t','backendStatus','trayUnread','trayClickAction','DESKTOP_PRODUCT_NAME',trayBody)(Tray,()=>null,{buildFromTemplate:value=>value},{},window,mode=>requests.push(mode),()=>hidden++,value=>value,{state:'connected'},0,trayClickAction,'NPA')
+  new Function('choosePresentation','presentationItems','presentationMode','Tray','trayImage','Menu','app','mainWindow','requestPresentation','hideOrb','t','backendStatus','trayUnread','trayClickAction','DESKTOP_PRODUCT_NAME',trayBody)(mode=>requests.push(mode),presentationItems,'workbench',Tray,()=>null,{buildFromTemplate:value=>value},{},window,mode=>requests.push(mode),()=>hidden++,value=>value,{state:'connected'},0,trayClickAction,'NPA')
   for(const item of menu.filter(item=>item.label&&item.label!=='退出'))item.click()
   assert.deepEqual(requests,['workbench','orb','background']);requests.length=0
   const shortcut=source.match(/globalShortcut\.register\('CommandOrControl\+Shift\+Space', \(\) => \{([\s\S]*?)\n  \}\)/)[1]
@@ -405,7 +406,7 @@ test('a workbench reached from a sleeping orb wakes the detector without re-show
     assert.equal(s.runtime.sleep('bubble'), true)
     const shown = s.shown(), sender = {}
     let handler
-    new Function('ipcMain', 'mainWindow', 'setPersonalCollapsed', 'wakeWord', `let presentationMode='orb';const settingsReady=false,settingsWriter=null,currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)(
+    new Function('ipcMain', 'mainWindow', 'setPersonalCollapsed', 'wakeWord', `let presentationMode='orb';const presentationChanged=()=>{},resumeHiddenStartup=()=>{},settingsReady=false,settingsWriter=null,currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)(
       {handle: (_name, callback) => { handler = callback }}, {webContents: sender, isVisible: () => true, show() {}, focus() {}}, () => {}, s.runtime)
     await handler({sender}, mode, false)
     assert.equal(s.runtime.state, expected, mode)
