@@ -8,7 +8,9 @@ import {PassThrough} from 'node:stream'
 import {fileURLToPath} from 'node:url'
 import {main, parse} from '../src/command.mjs'
 import {parseEnv} from 'node:util'
-import {composeEnvironment, derivedDefaults, ensureHome, missingKeys, resolveHome, updateEnvText} from '../src/home.mjs'
+import {composeEnvironment, derivedDefaults, ensureHome, missingKeys, resolveHome, updateEnvText, userHome, writeEnvText} from '../src/home.mjs'
+import {readdirSync} from 'node:fs'
+import {userInfo} from 'node:os'
 import {createService, defaultRun, launchdPlist, serviceNames, systemdUnit} from '../src/service.mjs'
 import {doctor} from '../src/doctor.mjs'
 import {onboard} from '../src/onboard.mjs'
@@ -83,6 +85,27 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   assert.equal(updateEnvText(huge, {B: '1'}), `${huge}B=1\n`, 'a huge multi-line value does not overflow')
   // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
   assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /手工修正/u})
+})
+
+test('an empty HOME falls back to the account home instead of the current directory', () => {
+  assert.equal(userHome({HOME: ''}), userInfo().homedir)
+  assert.equal(resolveHome(undefined, {HOME: ''}), join(userInfo().homedir, '.nearside'))
+})
+
+test('an empty SERVER_PORT in server.env falls back to the default port', () => {
+  const home = scratch()
+  writeFileSync(join(home, 'server.env'), 'SERVER_PORT=\nEMPTY=\n')
+  const env = composeEnvironment(home, {})
+  assert.equal(env.SERVER_PORT, '19876')
+  assert.equal(env.EMPTY, '')
+})
+
+test('server.env is written through a fresh private temporary file and leaves none behind', () => {
+  const home = scratch(), path = join(home, 'server.env')
+  writeEnvText(path, 'A=1\n'); writeEnvText(path, 'A=2\n')
+  assert.equal(readFileSync(path, 'utf8'), 'A=2\n')
+  assert.equal(statSync(path).mode & 0o777, 0o600)
+  assert.deepEqual(readdirSync(home), ['server.env'])
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
@@ -251,6 +274,38 @@ test('launchd manager bootstraps, reports pid and boots out', () => {
   assert.ok(commands.includes(`launchctl bootstrap gui/501 ${manager.file}`))
   assert.ok(commands.includes('launchctl bootout gui/501/nearside.gateway'))
   assert.equal(createService({platform: 'win32'}), undefined)
+})
+
+test('launchd install waits for an asynchronous bootout and retries a bootstrap that races it', () => {
+  const userHome = scratch()
+  const commands = [], sleeps = []
+  let lingering = 0, loaded = true, failures = [5, 37]
+  const run = (command, args) => {
+    commands.push(args[0])
+    if (args[0] === 'print') { if (!loaded && lingering > 0) { lingering--; return {status: 0, stdout: ''} } return {status: loaded ? 0 : 113, stdout: ''} }
+    if (args[0] === 'bootout') { loaded = false; lingering = 3 }
+    if (args[0] === 'bootstrap') { const status = failures.shift(); if (status) return {status, stdout: ''}; loaded = true }
+    return {status: 0, stdout: ''}
+  }
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, uid: 501, run, sleep: ms => sleeps.push(ms)})
+  assert.equal(manager.install(), true)
+  // Still listed right after bootout: install polls instead of skipping bootstrap because the old job looks loaded.
+  assert.deepEqual(commands, ['print', 'bootout', 'print', 'print', 'print', 'print', 'bootstrap', 'bootstrap', 'bootstrap'])
+  assert.deepEqual(sleeps, [100, 100, 100, 500, 500])
+  failures = [5, 5, 5]
+  loaded = false
+  assert.equal(manager.install(), false, 'gives up after two retries')
+  failures = [1]
+  assert.equal(manager.install(), false, 'other errors are not retried')
+})
+
+test('launchd logs explain a missing log instead of failing in tail', () => {
+  const userHome = scratch()
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, run: () => assert.fail('tail ran')})
+  const writes = [], write = process.stdout.write
+  process.stdout.write = text => { writes.push(String(text)); return true }
+  try { assert.equal(manager.logs({follow: true}), 0) } finally { process.stdout.write = write }
+  assert.match(writes.join(''), /还没有日志/u)
 })
 
 test('doctor names each problem with its fix', async () => {

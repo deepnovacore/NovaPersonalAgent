@@ -1,6 +1,7 @@
 /** The NearSide home: one private directory holding the service configuration, credential and data. */
 import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
-import {homedir} from 'node:os'
+import {homedir, userInfo} from 'node:os'
+import {randomBytes} from 'node:crypto'
 import {join, resolve} from 'node:path'
 import {parseEnv} from 'node:util'
 
@@ -12,7 +13,10 @@ export function resolveHome(explicit, environment = process.env) {
   return resolve(chosen)
 }
 
-export const defaultHome = (environment = process.env) => join(environment.HOME || homedir(), '.nearside')
+/** The account's home: an empty HOME makes os.homedir() return '' (and paths fall into the current directory). */
+export const userHome = (environment = process.env) => environment.HOME || homedir() || userInfo().homedir
+
+export const defaultHome = (environment = process.env) => join(userHome(environment), '.nearside')
 
 export function homePaths(home) {
   return {home, env: join(home, 'server.env'), token: join(home, 'token'), data: join(home, 'data'), logs: join(home, 'logs')}
@@ -58,9 +62,10 @@ export function readEnvFile(path) {
 
 /** Process environment > server.env > derived defaults. Mutates and returns `environment`. */
 export function composeEnvironment(home, environment = process.env) {
-  const file = readEnvFile(homePaths(home).env)
-  for (const [key, value] of Object.entries({...derivedDefaults(home), ...file})) {
-    if (environment[key] === undefined || environment[key] === '') environment[key] = value
+  const file = readEnvFile(homePaths(home).env), derived = derivedDefaults(home)
+  // An empty value counts as unset at every level (`SERVER_PORT=` falls back to the default port).
+  for (const key of new Set([...Object.keys(derived), ...Object.keys(file)])) {
+    if (environment[key] === undefined || environment[key] === '') environment[key] = file[key] || derived[key] || file[key]
   }
   return environment
 }
@@ -146,8 +151,8 @@ const validEnvKeys = env => Object.keys(env).every(key => /^[A-Za-z_][A-Za-z0-9_
 
 /** Atomic, private write. */
 export function writeEnvText(path, text) {
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, text, {mode: 0o600})
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  writeFileSync(temporary, text, {mode: 0o600, flag: 'wx'})
   chmodSync(temporary, 0o600)
   renameSync(temporary, path)
 }

@@ -79,10 +79,10 @@ export async function onboard({
     }
     for (const [key, label] of PIPELINES[pipeline].keys) await askKey(key, label, true)
     for (const [key, label] of OPTIONAL) await askKey(key, label, false)
-    const port = current.SERVER_PORT ?? DEFAULT_PORT
+    const port = current.SERVER_PORT || DEFAULT_PORT
     for (;;) {
       const answer = await io.ask(`本机监听端口 [${port}]：`)
-      if (answer === '') { if (current.SERVER_PORT === undefined) changes.SERVER_PORT = port; break }
+      if (answer === '') { if (!current.SERVER_PORT) changes.SERVER_PORT = port; break }
       if (/^[0-9]+$/u.test(answer) && Number(answer) >= 1 && Number(answer) <= 65535) { changes.SERVER_PORT = answer; break }
       say('  端口须为 1–65535 的整数。\n')
     }
