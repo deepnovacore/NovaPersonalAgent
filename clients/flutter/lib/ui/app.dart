@@ -2107,13 +2107,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 「新建任务」: straight into an empty task chat; with another device in
   /// the Space, the task bar says where it will run (board task-entry-1207 B).
   Future<void> _newTask() async {
-    await _newChat();
+    final id = await _newChat();
+    if (id == null) return;
     // Ready to type, as a new message would be.
     await WidgetsBinding.instance.endOfFrame;
-    // Still looking at that task: not after a switch of tab, nor under a
-    // call that took the whole screen meanwhile.
+    // Still looking at that task: not another one opened meanwhile, not
+    // after a switch of tab, nor under a call that took the whole screen.
     final fullCall = _phoneVoiceExpanded && phoneVoice != null;
-    if (mounted && _tab == HomeTab.tasks && _taskOpen && !fullCall) {
+    if (mounted &&
+        _tab == HomeTab.tasks &&
+        _taskOpen &&
+        chatId == id &&
+        !fullCall) {
       localConversation.currentState?.focusInput();
     }
   }
@@ -3026,9 +3031,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Opens an empty task, optionally with [draft] waiting in its composer for
   /// the user to finish and send. [send] instead goes out at once, always in
   /// a chat of its own (the developer test cases).
-  Future<void> _newChat({String? draft, String? send}) async {
+  /// The chat it opened; null when none was (the user moved on meanwhile).
+  Future<String?> _newChat({String? draft, String? send}) async {
     final host = agentCore;
-    if (host == null || _creatingChat) return;
+    if (host == null || _creatingChat) return null;
     setState(() => _creatingChat = true);
     try {
       final empty = host.store.conversations
@@ -3056,11 +3062,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     as String? ??
                 (empty.lastOrNull?['id'] as String?) ??
                 await host.store.create();
-      if (!mounted) return;
+      if (!mounted) return null;
       // A plain new task only; one carrying a draft or a message to send is
       // still shown, so nothing goes out unseen.
       // The empty task it made is the one reused next time.
-      if ((_tab, _taskOpen) != from && send == null && draft == null) return;
+      if ((_tab, _taskOpen) != from && send == null && draft == null) {
+        return null;
+      }
       setState(() {
         taskChatId = id;
         _taskOpen = true;
@@ -3076,6 +3084,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // The turn may run for minutes and reports its own failures; the
       // chat is open either way, so it is not awaited here.
       if (send != null) unawaited(_sendWhenShown(id, send));
+      return id;
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(
@@ -3084,6 +3093,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           tone: NovaNoticeTone.error,
         );
       }
+      return null;
     } finally {
       if (mounted) setState(() => _creatingChat = false);
     }
