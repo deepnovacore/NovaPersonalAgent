@@ -69,6 +69,14 @@ export class DesktopSpace {
   /** Bumped by `join` and `join_cancel`: a join request answered after a cancel is dropped, not adopted. */
   private joinTicket = 0
   /**
+   * `create`, `recover` or `join` under way: each makes this device's one binding, so they never overlap. Answers
+   * (a create, a recovery, an admission) are written only after checking they still stand, so a cancelled one leaves
+   * the binding of whatever came after it alone.
+   */
+  private claiming = false
+  /** The `join_poll` in flight: a second poll shares it instead of racing it. */
+  private polling: Promise<JsonRecord> | null = null
+  /**
    * The new Space's recovery code until the page confirms it saved (board official-hub-1205 A④: a card on the devices
    * page, after the first device joined). Kept with the device keys in the binding store, so a restart before it is
    * saved does not lose it.
@@ -295,12 +303,15 @@ export class DesktopSpace {
       case 'create': {
         // A join under way (or waiting for approval) is this device's Space-to-be: not two at once.
         // A join still asking (marked before its request returns) counts too.
-        if (this.sync !== null || this.joined !== null || this.pending !== null || joinPending(this.directory)) return {error: 'space_already_synced'}
-        const {sync, code} = await SpaceSync.create({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, ...(value.bootstrapToken ? {bootstrapToken: value.bootstrapToken} : {}), ...this.context})
-        this.recoveryCode = code
-        this.bind(sync)
-        await this.round()
-        return this.status()
+        if (this.claiming || this.sync !== null || this.joined !== null || this.pending !== null || joinPending(this.directory)) return {error: 'space_already_synced'}
+        return this.claim(async () => {
+          const {sync, code} = await SpaceSync.create({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, ...(value.bootstrapToken ? {bootstrapToken: value.bootstrapToken} : {}), save: false, ...this.context})
+          sync.persist()
+          this.recoveryCode = code
+          this.bind(sync)
+          await this.round()
+          return this.status()
+        })
       }
       case 'probe':
         // A relay refuses a Space nobody created with the JSON error space_unknown (12 §4); any other answer, page or
@@ -340,35 +351,28 @@ export class DesktopSpace {
         await this.round()
         return this.status()
       case 'join': {
-        if (this.sync !== null) return {error: 'space_already_synced'}
+        if (this.claiming || this.sync !== null) return {error: 'space_already_synced'}
         const invitation = decodeInvitation(value.invitation)
         if (invitation === null) return {error: 'invalid_invitation'}
-        const ticket = ++this.joinTicket
-        this.dropJoin()
-        markJoinPending(this.directory, true)
-        const pending = await SpaceSync.requestJoin(invitation).catch((error: unknown) => {
-          // Nothing was bound: no join waits here.
-          if (ticket === this.joinTicket) markJoinPending(this.directory, false)
-          throw error
+        return this.claim(async () => {
+          const ticket = ++this.joinTicket
+          this.dropJoin()
+          markJoinPending(this.directory, true)
+          const pending = await SpaceSync.requestJoin(invitation).catch((error: unknown) => {
+            // Nothing was bound: no join waits here.
+            if (ticket === this.joinTicket) markJoinPending(this.directory, false)
+            throw error
+          })
+          // Cancelled while the request was out: nothing waits for it, so a later approval binds nothing.
+          if (ticket !== this.joinTicket) return {error: 'not_joining'}
+          this.pending = pending
+          return {code: pending.code}
         })
-        // Cancelled while the request was out: nothing waits for it, so a later approval binds nothing.
-        if (ticket !== this.joinTicket) return {error: 'not_joining'}
-        this.pending = pending
-        return {code: pending.code}
       }
-      case 'join_poll': {
-        const pending = this.pending
-        if (pending === null) return {error: 'not_joining'}
-        const sync = await pending.poll({localSpace: LOCAL_SPACE, ...this.context})
-        // Cancelled while the answer was on its way: drop the binding so the Space is not joined behind the user's back.
-        if (this.pending !== pending) {
-          if (sync !== null) SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
-          return {error: 'not_joining'}
-        }
-        if (sync === null) return {admitted: false, code: pending.code}
-        this.pending = null
-        return this.startJoin(sync)
-      }
+      case 'join_poll':
+        return this.polling ??= this.pollJoin().finally(() => {
+          this.polling = null
+        })
       case 'join_peek':
         return this.peekJoin()
       case 'join_resolve':
@@ -380,23 +384,24 @@ export class DesktopSpace {
         markJoinPending(this.directory, false)
         return this.status()
       case 'recover': {
-        if (this.sync !== null || this.joined !== null) return {error: 'space_already_synced'}
-        const ticket = ++this.joinTicket
-        markJoinPending(this.directory, true)
-        let sync: SpaceSync
-        try {
-          sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
-        } catch (error) {
-          if (ticket === this.joinTicket) markJoinPending(this.directory, false)
-          throw error
-        }
-        // Cancelled while recovering: drop the binding, as for an approval that arrives after a cancel; unless a Space
-        // made or joined since owns it now.
-        if (ticket !== this.joinTicket) {
-          if (this.sync === null && this.joined === null && this.pending === null) SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
-          return {error: 'not_joining'}
-        }
-        return this.startJoin(sync)
+        if (this.claiming || this.sync !== null || this.joined !== null) return {error: 'space_already_synced'}
+        return this.claim(async () => {
+          const ticket = ++this.joinTicket
+          // A join still waiting for approval gives way: its admission, if it comes, binds nothing.
+          this.pending = null
+          markJoinPending(this.directory, true)
+          let sync: SpaceSync
+          try {
+            sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, save: false, ...this.context})
+          } catch (error) {
+            if (ticket === this.joinTicket) markJoinPending(this.directory, false)
+            throw error
+          }
+          // Cancelled while recovering: never written, so whatever was made since keeps its binding.
+          if (ticket !== this.joinTicket) return {error: 'not_joining'}
+          sync.persist()
+          return this.startJoin(sync)
+        })
       }
       case 'sync':
         await this.round()
@@ -430,6 +435,27 @@ export class DesktopSpace {
         this.leave()
         return this.status()
     }
+  }
+
+  private async claim(body: () => Promise<JsonRecord>): Promise<JsonRecord> {
+    this.claiming = true
+    try {
+      return await body()
+    } finally {
+      this.claiming = false
+    }
+  }
+
+  private async pollJoin(): Promise<JsonRecord> {
+    const pending = this.pending
+    if (pending === null) return {error: 'not_joining'}
+    const sync = await pending.poll({localSpace: LOCAL_SPACE, save: false, ...this.context})
+    // Cancelled while the answer was on its way: never written, so the Space is not joined behind the user's back.
+    if (this.pending !== pending) return {error: 'not_joining'}
+    if (sync === null) return {admitted: false, code: pending.code}
+    this.pending = null
+    sync.persist()
+    return this.startJoin(sync)
   }
 
   /** Sync off here: the ledger goes local, the binding and the unsaved recovery code go. */

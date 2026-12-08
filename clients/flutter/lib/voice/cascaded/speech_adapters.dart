@@ -518,6 +518,10 @@ CascadeFailure _compatibleFailure(int status, Uint8List body) {
     if (code == 'experience_quota_exhausted' || code == 'experience_busy') {
       return CascadeFailure(code as String);
     }
+    // The code was switched off: told as the inactive trial, not a failure.
+    if (code == 'experience_revoked') {
+      return const CascadeFailure('experience_inactive');
+    }
   } catch (_) {}
   return const CascadeFailure('speech_http_failed');
 }

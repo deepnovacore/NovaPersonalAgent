@@ -178,6 +178,23 @@ void main() {
     c.dispose();
   });
 
+  testWidgets('the remote view is unbound when the video leaves the tree', (
+    tester,
+  ) async {
+    final c = call();
+    await tester.runAsync(c.start);
+    engine.emit(const RtcEntered(1));
+    engine.emit(const RtcRemoteMedia('bot', video: true, on: true));
+    await tester.pumpWidget(c.buildVideo());
+    engine.onView!(42);
+    expect(engine.log.last, 'video:bot:42');
+    await tester.pumpWidget(const SizedBox());
+    expect(engine.log.last, 'video:bot:null');
+    expect(c.videoReady.value, isFalse);
+    await tester.runAsync(c.hangUp);
+    c.dispose();
+  });
+
   test('a refused dial throws and frees the engine', () async {
     api.createError = const RtcCallFailure('avatar_capacity', 429);
     final c = call();

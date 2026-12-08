@@ -191,7 +191,8 @@ Stream<Map<String, dynamic>> countedModelStream(
   return source.transform(
     StreamTransformer.fromHandlers(
       handleData: (delta, sink) {
-        if (first) {
+        // The on-device model still loading is not its first word.
+        if (first && !delta.containsKey(localWakingDelta)) {
           first = false;
           Telemetry.instance.count('latency', {
             'provider': provider,

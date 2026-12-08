@@ -17,6 +17,9 @@ class _DictationRun {
   final pcm = BytesBuilder(copy: true);
   final cancel = CascadeCancellation();
   CascadeAsr? asr;
+
+  /// Settings read and recognizer made; runs while the microphone captures.
+  Future<void>? ready;
   bool startSubmitted = false, accepting = false;
   Future<void>? stopping;
 }
@@ -71,6 +74,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     Future<VoiceConfiguration?> Function()? readConfiguration,
     CascadeAsr Function(VoiceConfiguration)? createAsr,
     Future<bool> Function()? localAsrInstalled,
+    this.available,
   }) : _audio = OwnedAudioPort(
          audio is OwnedAudioPort ? audio.native : audio,
          audioOwner,
@@ -91,6 +95,11 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
   }
   final ValueChanged<String> onText;
   final Future<bool> Function() requestMicrophone;
+
+  /// Whether dictation is set up at all, answered from the phone alone. With
+  /// it, the full read (which may lease a trial token) runs alongside the
+  /// capture; without it, the read finishes before the microphone is asked.
+  final Future<bool> Function()? available;
   final Future<VoiceConfiguration?> Function() readConfiguration;
   final CascadeAsr Function(VoiceConfiguration) createAsr;
   final OwnedAudioPort _audio;
@@ -131,27 +140,29 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       await SpeechPlayer.yieldAudio();
       if (!_owns(run)) return;
       if (_teardownFailed) throw const CascadeFailure('dictation_unavailable');
-      final VoiceConfiguration? configuration;
-      try {
-        configuration = await readConfiguration();
-      } catch (error) {
-        // The trial's own trouble, not a missing setting.
-        if (error is AgentFailure &&
-            (error.code == 'experience_busy' ||
-                error.code == 'experience_inactive')) {
-          throw CascadeFailure(error.code);
+      final ready = run.ready = _prepare(run);
+      final check = available;
+      if (check == null) {
+        await ready;
+      } else {
+        // Read alongside the capture, not before it: a trial token can take
+        // seconds, and the first words come as soon as the pad lights up.
+        // Nothing set up still fails before any microphone prompt.
+        unawaited(
+          ready.then<void>(
+            (_) {},
+            onError: (Object error) {
+              if (!_owns(run)) return;
+              notice = _beginNotice(error);
+              unawaited(cancel());
+            },
+          ),
+        );
+        if (!await check()) {
+          throw const CascadeFailure('dictation_settings_required');
         }
-        throw const CascadeFailure('dictation_settings_required');
       }
       if (!_owns(run)) return;
-      if (configuration == null) {
-        throw const CascadeFailure('dictation_settings_required');
-      }
-      try {
-        run.asr = createAsr(configuration);
-      } catch (_) {
-        throw const CascadeFailure('dictation_settings_required');
-      }
       if (!await requestMicrophone()) {
         throw const CascadeFailure('microphone_denied');
       }
@@ -173,20 +184,45 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       _changed();
     } catch (error) {
       if (_owns(run)) {
-        notice =
-            error is CascadeFailure &&
-                [
-                  'dictation_settings_required',
-                  'microphone_denied',
-                  'experience_busy',
-                  'experience_inactive',
-                ].contains(error.code)
-            ? error.code
-            : error is StateError && error.message == 'audio_in_use'
-            ? 'audio_in_use'
-            : 'dictation_unavailable';
+        notice = _beginNotice(error);
         await cancel();
       }
+    }
+  }
+
+  static String _beginNotice(Object error) =>
+      error is CascadeFailure &&
+          [
+            'dictation_settings_required',
+            'microphone_denied',
+            'experience_busy',
+            'experience_inactive',
+          ].contains(error.code)
+      ? error.code
+      : error is StateError && error.message == 'audio_in_use'
+      ? 'audio_in_use'
+      : 'dictation_unavailable';
+
+  Future<void> _prepare(_DictationRun run) async {
+    final VoiceConfiguration? configuration;
+    try {
+      configuration = await readConfiguration();
+    } catch (error) {
+      // The trial's own trouble, not a missing setting.
+      if (error is AgentFailure &&
+          (error.code == 'experience_busy' ||
+              error.code == 'experience_inactive')) {
+        throw CascadeFailure(error.code);
+      }
+      throw const CascadeFailure('dictation_settings_required');
+    }
+    if (configuration == null) {
+      throw const CascadeFailure('dictation_settings_required');
+    }
+    try {
+      run.asr = createAsr(configuration);
+    } catch (_) {
+      throw const CascadeFailure('dictation_settings_required');
     }
   }
 
@@ -262,6 +298,8 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
         notice = 'dictation_empty';
         return;
       }
+      await run.ready;
+      if (!_owns(run)) return;
       final text = (await _transcribe(run, pcm)).trim();
       if (!_owns(run)) return;
       if (text.isEmpty) {
@@ -273,7 +311,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       if (_owns(run)) {
         notice = error is CascadeFailure && _experienceRefusal(error.code)
             ? error.code
-            : 'dictation_unavailable';
+            : _beginNotice(error);
       }
     } finally {
       run.cancel.cancel();
@@ -288,7 +326,9 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static bool _experienceRefusal(String code) =>
-      code == 'experience_quota_exhausted' || code == 'experience_busy';
+      code == 'experience_quota_exhausted' ||
+      code == 'experience_busy' ||
+      code == 'experience_inactive';
 
   Future<String> _transcribe(_DictationRun run, Uint8List pcm) async {
     final done = Completer<String>();
