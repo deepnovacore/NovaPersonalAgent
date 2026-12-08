@@ -8,6 +8,12 @@
 // file is `{timeline: {cards, opening?}, profile: {draft: {keywords, interests}}}`
 // (the same file the desktop card preview takes); it may hold private
 // content, so both it and the output stay outside the repository.
+// `timeline.entries` (published repository entries) may stand in for cards.
+//
+// NOVA_PREVIEW_AS_OF=<ISO time> renders as of that moment instead of now.
+// NOVA_PREVIEW_REVIEW=1 renders Chinese at 390 only and writes manifest.json
+// with where each card (and each profile line) sits in its image, for the
+// experiment review page.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -21,6 +27,7 @@ import 'package:nova_mobile/ui/profile_tags.dart';
 import 'package:nova_mobile/ui/strings.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/timeline_briefs.dart';
+import 'package:nova_mobile/ui/timeline_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _contract = '../../tests/fixtures/personal-agent/v1/contract/valid';
@@ -50,7 +57,7 @@ Map<String, dynamic> _entry(Map card, int index) => {
   },
 };
 
-({List<Map> cards, Object? opening, Map profile}) _load() {
+({List<Map> cards, List<Map> entries, Object? opening, Map profile}) _load() {
   final path = Platform.environment['NOVA_PREVIEW_DATA'];
   if (path != null && path.isNotEmpty) {
     final data = _json(path);
@@ -60,6 +67,11 @@ Map<String, dynamic> _entry(Map card, int index) => {
       cards: [
         for (final card in timeline['cards'] is List ? timeline['cards'] : [])
           if (card is Map) card,
+      ],
+      entries: [
+        for (final entry
+            in timeline['entries'] is List ? timeline['entries'] : [])
+          if (entry is Map) entry,
       ],
       opening: timeline['opening'],
       profile: profile['draft'] is Map ? profile['draft'] as Map : profile,
@@ -73,6 +85,7 @@ Map<String, dynamic> _entry(Map card, int index) => {
       for (final file in files)
         if (name(file).startsWith('card-')) _json(file.path),
     ],
+    entries: const [],
     opening: _json('$_contract/feed-with-opening.json')['opening'],
     profile: _json('$_contract/profile-full.json'),
   );
@@ -80,7 +93,7 @@ Map<String, dynamic> _entry(Map card, int index) => {
 
 /// The profile sections as the workbench page lays them out (its `_profile`
 /// is private to a store-bound page): about, recent work, then the tags.
-Widget _profilePage(Map profile, String language) {
+Widget _profilePage(Map profile, String language, DateTime now) {
   String t(String text) => tr(language, text);
   final raw = profile['about'];
   final about = '${raw is Map ? raw['text'] ?? '' : raw ?? ''}'.trim();
@@ -137,6 +150,7 @@ Widget _profilePage(Map profile, String language) {
               child: ProfileTags(
                 key: UniqueKey(),
                 scope: 'preview',
+                now: now,
                 keywords: profileKeywordItems(profile['keywords']),
                 interests: profileInterestItems(
                   profile['interest_items'] is List &&
@@ -154,9 +168,29 @@ Widget _profilePage(Map profile, String language) {
   );
 }
 
+/// The lines of the profile page the review page can point at.
+List<String> _profileTexts(Map profile) {
+  String text(Object? value) => '${value ?? ''}'.trim();
+  List items(String key) => profile[key] is List ? profile[key] as List : [];
+  return [
+    for (final item in items('work'))
+      if (item is Map && text(item['title']).isNotEmpty) text(item['title']),
+    for (final item in items('keywords'))
+      if (item is Map && text(item['text']).isNotEmpty) text(item['text']),
+    for (final item in items('interests'))
+      if (item is Map && text(item['label']).isNotEmpty) text(item['label']),
+  ];
+}
+
 void main() {
   final out = Platform.environment['NOVA_PREVIEW_OUT'] ?? '';
+  final review = Platform.environment['NOVA_PREVIEW_REVIEW'] == '1';
+  final asOf = DateTime.tryParse(
+    Platform.environment['NOVA_PREVIEW_AS_OF'] ?? '',
+  );
+  final now = asOf ?? DateTime.now();
   final shots = <({String file, String page, String language, double width})>[];
+  final manifest = <Map<String, Object?>>[];
 
   setUpAll(() async {
     final face = _fonts.map(File.new).firstWhere((file) => file.existsSync());
@@ -208,6 +242,8 @@ void main() {
     required String page,
     required String language,
     required double width,
+    List<String> cardKeys = const [],
+    List<String> texts = const [],
   }) async {
     final boundary = GlobalKey();
     tester.view.devicePixelRatio = 2;
@@ -234,6 +270,37 @@ void main() {
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final file = '$page-$language-${width.toInt()}.png';
+    if (review) {
+      Map<String, double>? rect(Finder finder) {
+        if (finder.evaluate().isEmpty) return null;
+        final box = tester.renderObject<RenderBox>(finder.first);
+        final at = render.globalToLocal(box.localToGlobal(Offset.zero));
+        return {
+          'top': at.dy,
+          'left': at.dx,
+          'width': box.size.width,
+          'height': box.size.height,
+        };
+      }
+
+      manifest.add({
+        'file': file,
+        'page': page,
+        'width': render.size.width,
+        'height': render.size.height,
+        'cards': [
+          for (final key in cardKeys)
+            if (rect(find.byKey(ValueKey('timeline-card-$key'))) case final r?)
+              {'key': key, ...r},
+        ],
+        'texts': [
+          for (final text in texts)
+            if (rect(find.textContaining(text, findRichText: true))
+                case final r?)
+              {'text': text, ...r},
+        ],
+      });
+    }
     await tester.runAsync(() async {
       final image = await render.toImage(pixelRatio: 2);
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -270,20 +337,30 @@ void main() {
     final data = _load();
     // Ordered as the page orders them, then paged for the screenshots.
     final entries = TimelineBriefs.order([
+      ...data.entries,
       for (final (index, card) in data.cards.indexed) _entry(card, index),
-    ], DateTime.now());
-    for (final language in ['zh', 'en']) {
-      for (final width in _widths) {
+    ], now);
+    for (final language in review ? ['zh'] : ['zh', 'en']) {
+      for (final width in review ? [390.0] : _widths) {
         for (var start = 0; start < entries.length; start += _pageSize) {
+          final page = entries.skip(start).take(_pageSize).toList();
           await shoot(
             tester,
-            TimelineBriefs(
-              key: UniqueKey(),
-              entries: entries.skip(start).take(_pageSize).toList(),
-              language: language,
-              opening: start == 0 ? data.opening : null,
-              onAction: (_) {},
+            // The page's own clock hook: today, ordering and countdowns.
+            TimelineTodos(
+              rows: const [],
+              now: now,
+              card: (context, row) => const SizedBox.shrink(),
+              folded: (context, row) => const SizedBox.shrink(),
+              child: TimelineBriefs(
+                key: UniqueKey(),
+                entries: page,
+                language: language,
+                opening: start == 0 ? data.opening : null,
+                onAction: (_) {},
+              ),
             ),
+            cardKeys: [for (final entry in page) '${entry['key']}'],
             page:
                 'timeline-${(start ~/ _pageSize + 1).toString().padLeft(2, '0')}',
             language: language,
@@ -292,12 +369,16 @@ void main() {
         }
         await shoot(
           tester,
-          _profilePage(data.profile, language),
+          _profilePage(data.profile, language, now),
+          texts: review ? _profileTexts(data.profile) : const [],
           page: 'profile',
           language: language,
           width: width,
         );
       }
+    }
+    if (review) {
+      File('$out/manifest.json').writeAsStringSync(jsonEncode(manifest));
     }
     final list = jsonEncode([
       for (final shot in shots)

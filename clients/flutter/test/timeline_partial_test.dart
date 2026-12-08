@@ -14,7 +14,7 @@ void main() {
         final pipeline = TimelinePipeline(
           cacheScope: 'partial',
           authorize: () async {},
-          saveCheckpoint: (_, value) async {
+          saveCheckpoint: (_, value, _) async {
             saved.add(value);
           },
           onPublish: (result) async {
@@ -153,7 +153,7 @@ void main() {
         cacheScope: 'cached',
         authorize: () async {},
         loadCheckpoint: (key) async => cache[key],
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value));
         },
         complete: (stage, instructions, input) async {

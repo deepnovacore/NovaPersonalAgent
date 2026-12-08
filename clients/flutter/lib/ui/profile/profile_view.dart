@@ -2,6 +2,7 @@ import '../../context/display_contract.dart' show profileEntryKey;
 import '../../context/profile_entries.dart';
 import '../../memory/local_memory_store.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
+import '../../persona/user_name.dart' show addressUser;
 import '../profile_tags.dart' show profileInterestItems, profileKeywordItems;
 
 /// The one thing the user can do to let the profile move on again.
@@ -309,6 +310,7 @@ class ProfileView {
     String? code,
     bool reconnect = false,
   }) {
+    value = addressUser(value);
     final entries = [
       for (final entry in value?['entries'] as List? ?? const [])
         if (entry is Map && (entry['kind'] ?? 'profile') == 'profile') entry,

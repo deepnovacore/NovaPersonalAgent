@@ -2,10 +2,25 @@ import 'display_contract.dart' show profileEntryIds, profileEntryKey;
 import 'profile_text.dart';
 
 /// Appended profile sections and their display-contract id prefixes.
-const profileItemSections = {'work': 'w', 'interests': 'i', 'keywords': 'k'};
+const profileItemSections = {
+  'work': 'w',
+  'interests': 'i',
+  'keywords': 'k',
+  'style': 's',
+};
+
+/// Sections kept only in the profile state: observed and compacted like the
+/// others, never published as an entry. Style is shown only through the
+/// about's second paragraph.
+const profileInternalSections = {'style'};
 
 /// Display caps; compaction converges each section to these.
-const profileDisplayCaps = {'work': 6, 'interests': 8, 'keywords': 6};
+const profileDisplayCaps = {
+  'work': 6,
+  'interests': 8,
+  'keywords': 6,
+  'style': 5,
+};
 
 /// Appended items kept per section between compactions. Compaction is due
 /// long before this (at twice the display cap); it only bounds storage when
@@ -18,12 +33,14 @@ const profileSectionLabels = {
   'work': '工作',
   'interests': '兴趣偏好',
   'keywords': '关键词',
+  'style': '风格',
 };
 
 const _textLimits = {
   'work': {'title': 80, 'text': 500},
   'interests': {'label': 24, 'detail': 120},
   'keywords': {'text': 24},
+  'style': {'text': 160},
 };
 
 /// The field whose normalized text identifies an item (runtime projection:

@@ -63,6 +63,9 @@ class ProfileGenerationCoordinator extends ChangeNotifier
     this.onExplicitRetry,
     this.yieldTo,
     this.yieldPoll = const Duration(seconds: 5),
+    this.refreshHostCards,
+    this.gatedPoll = const Duration(minutes: 10),
+    this.allowsRun,
   }) : now = now ?? DateTime.now,
        processedRecords = processedRecords ?? (() => 0);
   final LifePersistence persistence;
@@ -95,6 +98,22 @@ class ProfileGenerationCoordinator extends ChangeNotifier
   /// [yieldPoll].
   final bool Function()? yieldTo;
   final Duration yieldPoll;
+
+  /// Publishes the cards the host writes without a model (calendar,
+  /// reminders, to-dos). It runs even while another device owns background
+  /// work: the ownership gate holds model rounds only.
+  final Future<void> Function()? refreshHostCards;
+
+  /// How soon a device that does not own background work checks again, so its
+  /// host cards stay current and it notices when ownership comes back.
+  final Duration gatedPoll;
+
+  /// Whether model rounds may run on this device (D14): the Space's owner
+  /// decision, or the user's choice to update here too. Defaults to the
+  /// owner decision alone.
+  final bool Function()? allowsRun;
+
+  DateTime? _hostCardsAt;
 
   /// Whether the app left the foreground at any point of the round under
   /// way. A failure of such a round is the system's doing, not the model's.
@@ -213,7 +232,27 @@ class ProfileGenerationCoordinator extends ChangeNotifier
 
   Future<void> poll() async {
     if (!_opened || _disposed || !_foreground || _checking) return;
-    if (!BackgroundGate.allows(BackgroundWork.all)) return;
+    if (!(allowsRun?.call() ?? BackgroundGate.allows(BackgroundWork.all))) {
+      // The 30 s heartbeat wakes this often; the host cards need no more
+      // than one refresh a minute.
+      final at = now();
+      if (_hostCardsAt == null ||
+          at.difference(_hostCardsAt!) >= const Duration(minutes: 1)) {
+        _hostCardsAt = at;
+        _checking = true;
+        try {
+          await refreshHostCards?.call();
+        } catch (_) {
+          // Host cards are a head start; the owner's run covers the records.
+        } finally {
+          _checking = false;
+        }
+      }
+      if (_disposed || !_foreground || !autoSchedule) return;
+      _timer?.cancel();
+      _timer = Timer(gatedPoll, () => unawaited(poll()));
+      return;
+    }
     if (manuallyPaused) {
       phase = ProfileGenerationPhase.paused;
       _notify();

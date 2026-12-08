@@ -30,7 +30,7 @@ void main() {
           cacheScope: 'same-source',
           authorize: () async {},
           loadCheckpoint: (key) async => checkpoints[key],
-          saveCheckpoint: (key, value) async {
+          saveCheckpoint: (key, value, _) async {
             checkpoints[key] = value;
           },
           complete: (_, _, input) async {

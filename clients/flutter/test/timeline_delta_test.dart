@@ -80,10 +80,16 @@ void main() {
               authorize: () async {},
               complete: (stage, instructions, input) async {
                 final context = input['context'] as Map;
-                expect(context['prior_cards'], isNotEmpty);
                 expect(context.containsKey('new_input_ids'), false);
                 expect(instructions, isNot(contains(timelineDeltaRules)));
-                expect(instructions, contains('prior_id'));
+                if (mode == 'different') {
+                  // 07: a card none of whose originals are in this batch's
+                  // groups is not this batch's to revise, so it is not shown.
+                  expect(context.containsKey('prior_cards'), false);
+                } else {
+                  expect(context['prior_cards'], isNotEmpty);
+                  expect(instructions, contains('prior_id'));
+                }
                 final response = await normalComplete(
                   stage,
                   instructions,
@@ -108,7 +114,13 @@ void main() {
                       : ['durable_original'],
                 },
                 if (mode == 'ambiguous') prior('timeline_duplicate', ['e0']),
-                if (mode == 'prior_wins') prior('timeline_other', ['foreign']),
+                // Both cards are this group's; the one the reply names wins
+                // over the one it would infer.
+                if (mode == 'prior_wins')
+                  {
+                    ...prior('timeline_other', ['e0']),
+                    'identity_evidence_ids': ['durable_original'],
+                  },
               ],
             );
         final key = (jsonDecode(result.entries) as List).single['key'];
@@ -299,7 +311,7 @@ void main() {
   }
 
   test(
-    'prior summaries are bounded and a quote taken from them is dropped',
+    'a batch sees every prior card of its group, no cap, and a quote taken from them is dropped',
     () async {
       final data = fixture(1);
       final prior = List.generate(
@@ -316,8 +328,10 @@ void main() {
         cacheScope: 'summary-not-evidence',
         authorize: () async {},
         complete: (stage, instructions, input) async {
+          // 07: all 40 cards cite the batch's only message, so its group
+          // owns them all; the summaries are still cut to 120 characters.
           final cards = input['context']['prior_cards'] as List;
-          expect(cards, hasLength(32));
+          expect(cards, hasLength(40));
           expect(cards.first.keys.toSet(), {
             'id',
             'title',
@@ -569,7 +583,7 @@ void main() {
     };
 
     test(
-      'two writing batches claiming one prior card both get their own key',
+      'a prior card two groups could claim is inherited by one group only',
       () async {
         final data = fixture(4);
         final published = <String>[];
@@ -598,12 +612,23 @@ void main() {
         final keys = [
           for (final entry in jsonDecode(result.entries) as List) entry['key'],
         ];
+        // 07: the old card belongs to one group (a tie goes to the first
+        // group id); the other group's card gets a key of its own.
         expect(keys, hasLength(2));
         expect(keys.toSet(), hasLength(2));
-        expect(keys, isNot(contains('timeline_old')));
-        // No intermediate publication handed the old key to either card.
+        expect(keys.where((key) => key == 'timeline_old'), hasLength(1));
+        final holder = (jsonDecode(result.entries) as List).singleWhere(
+          (entry) => entry['key'] == 'timeline_old',
+        );
+        // e1 sorts before e3, so e1's group owns the old card.
+        expect(holder['evidence_ids'], contains('e1'));
         for (final entries in published) {
-          expect(entries, isNot(contains('timeline_old')));
+          expect(
+            (jsonDecode(entries) as List).where(
+              (entry) => entry['key'] == 'timeline_old',
+            ),
+            hasLength(lessThanOrEqualTo(1)),
+          );
         }
       },
     );

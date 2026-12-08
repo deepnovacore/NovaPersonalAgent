@@ -252,7 +252,7 @@ void main() {
             complete: complete,
             authorize: () async {},
             loadCheckpoint: (key) async => pipeline[key],
-            saveCheckpoint: (key, value) async {
+            saveCheckpoint: (key, value, _) async {
               pipeline[key] = value;
             },
           ),
@@ -327,10 +327,36 @@ void main() {
         } else {
           expect(await cache.load(messages), isNull);
         }
-        expect(disk.value, 'null');
+        expect(jsonDecode(disk.value!)['batches'], isEmpty);
       }
     },
   );
+  test('a batch past its own deadline goes, the others stay', () async {
+    final disk = MemoryLifePersistence();
+    final other = [
+      for (final message in messages)
+        {...message, 'text': 'other ${message['text']}'},
+    ];
+    final runEnd = expiry.add(const Duration(days: 30));
+    final store = ProfileObservationCheckpoint(
+      disk,
+      scope: 'exact-scope',
+      expiresAt: runEnd,
+      now: () => start,
+      authorize: () async {},
+    );
+    await store.save(messages, facts, expiresAt: expiry);
+    await store.save(other, facts, expiresAt: runEnd);
+    final next = ProfileObservationCheckpoint(
+      disk,
+      scope: 'exact-scope',
+      expiresAt: runEnd,
+      now: () => expiry.add(const Duration(hours: 1)),
+      authorize: () async {},
+    );
+    expect(await next.load(messages), isNull);
+    expect(await next.load(other), facts);
+  });
   test(
     'record text, order, identifiers and original ID mapping affect reuse',
     () async {

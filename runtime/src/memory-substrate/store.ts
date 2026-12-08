@@ -216,14 +216,14 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       }
       case 'profile_evidence':{
         const q=z.object({source_prefix:z.string().min(1).startsWith('personal:').endsWith(':'),provider:id,ids:z.array(id).max(256).optional(),participants:z.boolean().optional()}).strict().parse(input)
-        const records:EvidenceRecord[]=[],counts=new Map<string,number>()
+        const records:EvidenceRecord[]=[],buckets=new Map<string,EvidenceRecord[]>()
         if(q.ids?.some(value=>!value.startsWith(q.source_prefix)))throw Error('STORE_INVALID_OPERATION')
         const candidates=q.ids?q.ids.map(id=>({id})):db.prepare(`SELECT id FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('im','mail') AND (
           (json_extract(payload_json,'$.source_kind')='im' AND (json_extract(payload_json,'$.source_metadata.sender_id')=json_extract(payload_json,'$.source_metadata.recipient_id') OR json_extract(payload_json,'$.source_metadata.mention')='direct')) OR
           (json_extract(payload_json,'$.source_kind')='mail' AND json_extract(payload_json,'$.source_metadata.sender_id')=json_extract(payload_json,'$.source_metadata.account_id')))
-          ORDER BY json_extract(payload_json,'$.observed_at') DESC,id DESC LIMIT 1024`).all(q.source_prefix.length,q.source_prefix)
+          ORDER BY json_extract(payload_json,'$.observed_at') DESC,id DESC LIMIT 4096`).all(q.source_prefix.length,q.source_prefix)
         // Other people's messages are read only when the user switched that on, and from their own query so they never crowd out the user's messages.
-        const others=q.participants&&!q.ids?db.prepare(`SELECT id FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind')='im' AND json_extract(payload_json,'$.source_metadata.sender_id') IS NOT json_extract(payload_json,'$.source_metadata.recipient_id') AND json_extract(payload_json,'$.source_metadata.mention') IS NOT 'direct' ORDER BY json_extract(payload_json,'$.observed_at') DESC,id DESC LIMIT 1024`).all(q.source_prefix.length,q.source_prefix):[]
+        const others=q.participants&&!q.ids?db.prepare(`SELECT id FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind')='im' AND json_extract(payload_json,'$.source_metadata.sender_id') IS NOT json_extract(payload_json,'$.source_metadata.recipient_id') AND json_extract(payload_json,'$.source_metadata.mention') IS NOT 'direct' ORDER BY json_extract(payload_json,'$.observed_at') DESC,id DESC LIMIT 4096`).all(q.source_prefix.length,q.source_prefix):[]
         for(const row of [...candidates,...others]){
           const record=effectiveEvidence(db,String(row.id),{purpose:'extraction',provider:q.provider})
           const metadata=record?.source_metadata
@@ -232,11 +232,29 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           const bucket=record?.source_kind+':'+(own?'self':direct||record?.source_kind==='mail'?'addressed':'participant')
           const head=record&&db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(createHash('sha256').update(canonicalJson([record.source_id,record.locator])).digest('hex'))
           const superseded=head?head.evidence_id!==record?.id:record&&db.prepare("SELECT 1 FROM memory_evidence WHERE source_id=? AND json_extract(payload_json,'$.locator')=? AND rowid>(SELECT rowid FROM memory_evidence WHERE id=?) LIMIT 1").get(record.source_id,record.locator,record.id)
-          if(superseded||!record?.raw_text||!metadata||(!own&&!direct&&!(q.participants&&record.source_kind==='im'))||Date.parse(record.observed_at)>Date.now()||(!q.ids&&(counts.get(bucket)??0)>=32))continue
-          records.push(record);counts.set(bucket,(counts.get(bucket)??0)+1)
-          if(!q.ids&&records.length===(q.participants?128:96))break
+          if(superseded||!record?.raw_text||!metadata||(!own&&!direct&&!(q.participants&&record.source_kind==='im'))||Date.parse(record.observed_at)>Date.now())continue
+          if(q.ids)records.push(record)
+          else{const list=buckets.get(bucket)??[];list.push(record);buckets.set(bucket,list)}
         }
-        result=records;break
+        // Each kind keeps 32 messages spread over its whole window rather than only its newest 32: a profile is about what lasts,
+        // and the latest day alone would stand for a month. Each calendar day (UTC) keeps the message whose id hashes lowest,
+        // newest days first; places left over go to the next-lowest of the busiest days. Days never move, so a new message
+        // changes at most the pick of its own day, and the sample (and the profile inputs keyed on it) stays put.
+        if(!q.ids)for(const list of buckets.values()){
+          if(list.length<=32){records.push(...list);continue}
+          const rank=(record:EvidenceRecord)=>createHash('sha256').update(record.id).digest('hex')
+          const spans=new Map<number,EvidenceRecord[]>()
+          for(const record of list){const slot=Math.floor(Date.parse(record.observed_at)/86400000);const group=spans.get(slot)??[];group.push(record);spans.set(slot,group)}
+          for(const group of spans.values())group.sort((a,b)=>rank(a).localeCompare(rank(b)))
+          const picked:EvidenceRecord[]=[]
+          for(let depth=0;picked.length<32;depth++){
+           const next=[...spans.entries()].filter(([,group])=>group.length>depth).sort((a,b)=>depth?b[1].length-a[1].length||b[0]-a[0]:b[0]-a[0])
+           if(!next.length)break
+           for(const [,group] of next){if(picked.length===32)break;picked.push(group[depth]!)}
+          }
+          records.push(...picked)
+        }
+        result=q.ids?records:records.sort((a,b)=>b.observed_at.localeCompare(a.observed_at)||b.id.localeCompare(a.id));break
       }
       case 'im_context':{
         const q=z.object({source_prefix:z.string().min(1).startsWith('personal:').endsWith(':'),provider:id,account_id:id,chat_id:id}).strict().parse(input)
@@ -260,19 +278,20 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         break
       }
       case 'timeline_evidence':{
-        const q=z.object({source_prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,limit:z.number().int().min(1).max(5000).default(5000),since:z.string().datetime().optional(),retained_ids:z.array(id).max(20000).default([])}).strict().parse(input)
+        const q=z.object({source_prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,limit:z.number().int().min(1).optional(),since:z.string().datetime().optional(),retained_ids:z.array(id).max(20000).default([])}).strict().parse(input)
         const resultRows:EvidenceRecord[]=[]
         const since=q.since??new Date(Date.now()-14*86400000).toISOString()
         const candidates=db.prepare(`SELECT id FROM (SELECT id,json_extract(payload_json,'$.observed_at') at,
           row_number() OVER (PARTITION BY coalesce(json_extract(payload_json,'$.source_metadata.chat_id'),source_id) ORDER BY json_extract(payload_json,'$.observed_at') DESC,rowid DESC) rank
           FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im','mail') AND json_extract(payload_json,'$.observed_at')>=?
           AND (coalesce(json_extract(payload_json,'$.source_metadata.provider'),'')<>'github' OR json_extract(payload_json,'$.source_metadata.auto_capture')=1))
-          ORDER BY rank,at DESC LIMIT 20000`).all(q.source_prefix.length,q.source_prefix,since)
+          ORDER BY rank,at DESC`).all(q.source_prefix.length,q.source_prefix,since)
         const retained=new Set(q.retained_ids),seen=new Set<string>();let recentCount=0
         for(const candidate of [...candidates,...q.retained_ids.map(id=>({id}))]){
           if(seen.has(String(candidate.id)))continue
           seen.add(String(candidate.id))
-          if(recentCount>=q.limit&&!retained.has(String(candidate.id)))continue
+          // The two-week window bounds the pool; an explicit limit is only for callers that ask for one.
+          if(q.limit!==undefined&&recentCount>=q.limit&&!retained.has(String(candidate.id)))continue
           const record=effectiveEvidence(db,String(candidate.id),{purpose:'extraction',provider:q.provider})
           if(!record?.raw_text||!record.source_id.startsWith(q.source_prefix)||!['calendar','im','mail'].includes(record.source_kind)||Date.parse(record.observed_at)>Date.now()||!gitHubCaptured(db,record))continue
           const head=db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(sha256(canonicalJson([record.source_id,record.locator])))

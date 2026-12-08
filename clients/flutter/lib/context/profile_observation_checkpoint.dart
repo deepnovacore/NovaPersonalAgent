@@ -12,6 +12,11 @@ class ProfileObservationReuse {
 
 /// Only fully validated observations persist, separate from published profiles.
 /// All operations and invalidation share one queue across instances.
+///
+/// Each batch keeps its own deadline, the earliest access expiry of its
+/// records when it was observed; renewed access never extends it. A batch
+/// past it goes alone. [expiresAt] is this run's deadline: work stops at it,
+/// and a batch saved without its own deadline takes it.
 class ProfileObservationCheckpoint {
   ProfileObservationCheckpoint(
     this.persistence, {
@@ -24,7 +29,7 @@ class ProfileObservationCheckpoint {
   static const storageKey = 'nova.profile.observations.v1';
   // The legacy exact-snapshot cache stays untouched during this upgrade.
   static const incrementalStorageKey = 'nova.profile.observations.v2';
-  static const algorithm = 'profile-candidates-v5';
+  static const algorithm = 'profile-candidates-v6';
   static Future<void> _tail = Future.value();
   final LifePersistence persistence;
   final String scope;
@@ -55,20 +60,32 @@ class ProfileObservationCheckpoint {
     }
   }
 
-  Future<bool> _unexpired(Map<String, dynamic> data) async {
-    if (now().isBefore(DateTime.parse(data['expires_at'] as String))) {
-      return true;
+  static DateTime? _deadline(Map<String, dynamic> data, Object? key) {
+    final value = (data['expiry'] as Map)[key];
+    return value is String ? DateTime.tryParse(value) : null;
+  }
+
+  /// Drops batches past their deadline; true when any was dropped.
+  bool _prune(Map<String, dynamic> data) {
+    final batches = data['batches'] as Map;
+    final gone = [
+      for (final key in batches.keys)
+        if (!now().isBefore(_deadline(data, key)!)) key,
+    ];
+    for (final key in gone) {
+      batches.remove(key);
+      (data['expiry'] as Map).remove(key);
+      (data['manifests'] as Map?)?.remove(key);
     }
-    await persistence.write('null');
-    return false;
+    return gone.isNotEmpty;
   }
 
   Future<Map<String, dynamic>> _read() async {
     final empty = <String, dynamic>{
-      'version': 1,
+      'version': 2,
       'scope': scope,
-      'expires_at': expiresAt.toUtc().toIso8601String(),
       'batches': <String, dynamic>{},
+      'expiry': <String, dynamic>{},
     };
     final raw = await persistence.read();
     if (raw == null || raw == 'null') return empty;
@@ -77,18 +94,17 @@ class ProfileObservationCheckpoint {
         throw const FormatException('size');
       }
       final value = jsonDecode(raw);
-      final cachedExpiry = value is Map && value['expires_at'] is String
-          ? DateTime.tryParse(value['expires_at'] as String)
-          : null;
       if (value is! Map<String, dynamic> ||
-          value['version'] != 1 ||
+          value['version'] != 2 ||
           value['scope'] != scope ||
-          cachedExpiry == null ||
-          !now().isBefore(cachedExpiry) ||
-          cachedExpiry.isAfter(expiresAt) ||
-          value['batches'] is! Map<String, dynamic>) {
+          value['batches'] is! Map<String, dynamic> ||
+          value['expiry'] is! Map<String, dynamic> ||
+          !(value['batches'] as Map).keys.every(
+            (key) => _deadline(value, key) != null,
+          )) {
         throw const FormatException('scope');
       }
+      if (_prune(value)) await persistence.write(jsonEncode(value));
       return value;
     } catch (_) {
       await persistence.write('null');
@@ -127,23 +143,31 @@ class ProfileObservationCheckpoint {
     await _check();
     final data = await _read(), key = digest(messages);
     await _check();
-    if (!await _unexpired(data)) return null;
+    if (_prune(data)) await persistence.write(jsonEncode(data));
     final value = (data['batches'] as Map)[key];
     if (value == null) return null;
     final validated = _validated(value, messages);
     if (validated == null) {
       (data['batches'] as Map).remove(key);
+      (data['expiry'] as Map).remove(key);
       await persistence.write(jsonEncode(data));
       await _check();
-      if (!await _unexpired(data)) return null;
+    }
+    // Rechecked after authorization: the deadline may have passed meanwhile.
+    if (_prune(data)) {
+      await persistence.write(jsonEncode(data));
+      return null;
     }
     return validated;
   });
 
+  /// [expiresAt] is the batch's own deadline: the earliest access expiry of
+  /// its records.
   Future<void> save(
     List<Map<String, dynamic>> messages,
-    List<Map<String, dynamic>> facts,
-  ) => _serial(() async {
+    List<Map<String, dynamic>> facts, {
+    DateTime? expiresAt,
+  }) => _serial(() async {
     await _check();
     final valid = _validated(facts, messages);
     if (valid == null) throw StateError('invalid_profile_observations');
@@ -160,6 +184,7 @@ class ProfileObservationCheckpoint {
           )) {
         manifests.remove(key);
         (data['batches'] as Map).remove(key);
+        (data['expiry'] as Map).remove(key);
       }
     }
     final key = digest(messages);
@@ -167,6 +192,9 @@ class ProfileObservationCheckpoint {
     (data['batches'] as Map).remove(key);
     manifests.remove(key);
     (data['batches'] as Map)[key] = valid;
+    (data['expiry'] as Map)
+      ..remove(key)
+      ..[key] = (expiresAt ?? this.expiresAt).toUtc().toIso8601String();
     manifests[key] = [
       for (final record in messages)
         {'evidence_id': record['evidence_id'], 'digest': digest(record)},
@@ -179,6 +207,7 @@ class ProfileObservationCheckpoint {
       final oldest = batches.keys.first;
       batches.remove(oldest);
       manifests.remove(oldest);
+      (data['expiry'] as Map).remove(oldest);
       encoded = jsonEncode(data);
     }
     // Not even alone: what was saved before stays as it is.
@@ -227,6 +256,7 @@ class ProfileObservationCheckpoint {
         if (valid == null) {
           manifests.remove(key);
           (data['batches'] as Map).remove(key);
+          (data['expiry'] as Map).remove(key);
           changed = true;
           continue;
         }
@@ -241,11 +271,15 @@ class ProfileObservationCheckpoint {
       changed = true;
     }
     await _check();
-    if (!await _unexpired(data)) return ProfileObservationReuse({}, []);
     if (changed) {
       await persistence.write(jsonEncode(data));
       await _check();
-      if (!await _unexpired(data)) return ProfileObservationReuse({}, []);
+    }
+    // Rechecked after authorization: a deadline passing meanwhile is rare;
+    // this round then reuses nothing and observes again.
+    if (_prune(data)) {
+      await persistence.write(jsonEncode(data));
+      return ProfileObservationReuse({}, []);
     }
     return ProfileObservationReuse(covered, facts);
   });

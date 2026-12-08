@@ -5,8 +5,8 @@
  * profile prose. They may only be written outside this repository; never commit, paste or upload them.
  *
  *   node runtime/scripts/live/timeline-profile.mjs --data-root <copy> --out <dir outside repo> --label baseline
- *     [--only timeline|profile|pipeline] [--timezone Asia/Shanghai] [--profile-batches 3] [--ledger workspace-graph.sqlite]
- *     [--dist <isolated runtime/dist>]
+ *     [--only timeline|profile|pipeline] [--timezone Asia/Shanghai] [--profile-batches all|N] [--ledger workspace-graph.sqlite]
+ *     [--dist <isolated runtime/dist>] [--as-of <date the root was loaded for>]
  *   node runtime/scripts/live/timeline-profile.mjs --compare <out>/baseline <out>/after [--out <dir outside repo>]
  *
  * `--only pipeline` runs the product's source-processing pipeline and WRITES its observations, profile and products into
@@ -25,12 +25,12 @@ import {pathToFileURL} from 'node:url'
 import {parseArgs} from 'node:util'
 import {execFileSync} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
-import {repo, fail, inside, checkedOut, checkedDataRoot, feishuStatePath, errorCode} from './timeline-profile-common.mjs'
+import {repo, fail, inside, checkedOut, checkedDataRoot, feishuStatePath, errorCode, underAsOf, appendUsage} from './timeline-profile-common.mjs'
 
 const {values, positionals} = parseArgs({options: {
   'data-root': {type: 'string'}, out: {type: 'string'}, label: {type: 'string'}, only: {type: 'string'},
-  timezone: {type: 'string'}, 'profile-batches': {type: 'string', default: '3'}, ledger: {type: 'string', default: 'workspace-graph.sqlite'},
-  dist: {type: 'string'}, compare: {type: 'boolean'}, 'test-models': {type: 'string'},
+  timezone: {type: 'string'}, 'profile-batches': {type: 'string', default: 'all'}, ledger: {type: 'string', default: 'workspace-graph.sqlite'},
+  dist: {type: 'string'}, compare: {type: 'boolean'}, 'test-models': {type: 'string'}, 'as-of': {type: 'string'},
 }, allowPositionals: true})
 
 const write = async (path, text) => { await mkdir(dirname(path), {recursive: true, mode: 0o700}); await writeFile(path, text, {mode: 0o600}) }
@@ -38,10 +38,13 @@ const write = async (path, text) => { await mkdir(dirname(path), {recursive: tru
 // ---------------------------------------------------------------- run mode
 async function run() {
   if (!values['data-root']) fail('--data-root <copy of a data root> is required')
+  // Replay a dataset root as of the day it was loaded for (experiment-dataset-load.mjs): "now" is that moment.
+  const asOf = await underAsOf(values['as-of'])
   if (!/^[A-Za-z0-9._-]{1,64}$/u.test(values.label ?? '')) fail('--label must be 1-64 characters of [A-Za-z0-9._-]')
   if (values.only && !['timeline', 'profile', 'pipeline'].includes(values.only)) fail('--only must be timeline, profile or pipeline')
-  const batchesWanted = Number(values['profile-batches'])
-  if (!Number.isInteger(batchesWanted) || batchesWanted < 1 || batchesWanted > 50) fail('--profile-batches must be 1..50')
+  // Default: every profile source, in product-sized batches. A number samples the first N batches.
+  const batchesWanted = values['profile-batches'] === 'all' ? Infinity : Number(values['profile-batches'])
+  if (batchesWanted !== Infinity && (!Number.isInteger(batchesWanted) || batchesWanted < 1)) fail('--profile-batches must be a positive integer or all')
   if (process.env.NOVA_LIVE_ENV_FILE && !values['test-models']) process.loadEnvFile(process.env.NOVA_LIVE_ENV_FILE)
   const timezone = values.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   try { new Intl.DateTimeFormat('en-CA', {timeZone: timezone}) } catch { fail('--timezone is not a valid IANA time zone') }
@@ -67,7 +70,7 @@ async function run() {
     warning: 'Contains real message text and generated prose. Keep outside the repository; never commit or share.',
     status: 'running', started_at: new Date(started).toISOString(), provenance: await provenance(dist),
     config: {only: values.only ?? 'both', timezone, local_date: new Date().toLocaleDateString('en-CA', {timeZone: timezone}), data_root: dataRoot,
-      ledger: relative(dataRoot, ledger), profile_batches: batchesWanted, gateway: values['test-models'] ? 'test-stub' : 'configured'},
+      ledger: relative(dataRoot, ledger), profile_batches: batchesWanted, as_of: asOf, gateway: values['test-models'] ? 'test-stub' : 'configured'},
     inputs: {}, timeline: null, profile: null, model: {calls: []}, unavailable: [], limitations: [
       'Timeline runs on a fresh state and an empty stage cache (equivalent to a first full synthesis); the copy\'s timeline files are not used or changed.',
       'Desktop file sources (directory scanner) are not assembled headless: timeline file inputs are always 0.',
@@ -80,7 +83,19 @@ async function run() {
   const calls = report.model.calls, current = new AsyncLocalStorage(), phase = new AsyncLocalStorage()
   const onUsage = usage => { const call = current.getStore(); if (!call) return
     for (const [key, field] of [['input_tokens', 'inputTokens'], ['output_tokens', 'outputTokens'], ['reasoning_tokens', 'reasoningTokens'], ['cached_tokens', 'cachedTokens']]) if (typeof usage[field] === 'number') call[key] = usage[field] }
+  // Runaway guards for a paid run. The same request sent a fourth time is a loop, not a retry (a repair changes its input), and
+  // ends the run. NOVA_MAX_CALLS=<n> stops it after n calls; a rerun of the label resumes from its saved stages, so stopping
+  // costs nothing but time. Progress goes to stderr every 25 calls.
+  const maxCalls = Number(process.env.NOVA_MAX_CALLS ?? '') || Infinity, seen = new Map()
+  const guard = request => {
+    if (calls.length >= maxCalls) throw Object.assign(Error('call_limit_reached'), {code: 'call_limit_reached'})
+    const key = createHash('sha256').update(JSON.stringify([request.model, request.system, request.prompt])).digest('hex')
+    const times = (seen.get(key) ?? 0) + 1; seen.set(key, times)
+    if (times > 3) throw Object.assign(Error('repeated_request'), {code: 'repeated_request'})
+    if ((calls.length + 1) % 25 === 0) console.error(`[pc ${values.label}] ${calls.length + 1} calls`)
+  }
   const recorded = (inner, lane) => ({stream: request => inner.stream(request), async complete(request) {
+    guard(request)
     const context = {...currentUsageContext(), ...request.usage}
     const call = {seq: calls.length + 1, lane, phase: phase.getStore() ?? null, feature: context.feature ?? null, operation: context.operation ?? null,
       schema_keys: Object.keys(request.jsonSchema?.properties ?? {}).sort(), model: request.model, reasoning: request.reasoning ?? null,
@@ -115,12 +130,14 @@ async function run() {
     if (!values.only || values.only === 'profile') await phase.run('profile', () => profile())
     // Opt-in: it WRITES derived rows (observations, profile, products) into the copy's ledger, unlike the two phases above.
     if (values.only === 'pipeline') await phase.run('pipeline', () => pipeline())
-    report.status = report.timeline?.status === 'failed' || report.profile?.status === 'failed' || report.pipeline?.status === 'failed' ? 'failed' : 'completed'
+    report.status = report.timeline?.status === 'failed' || report.profile?.status === 'failed' || report.pipeline?.status === 'failed' ? 'failed' : report.timeline?.status === 'partial' ? 'partial' : 'completed'
   } catch (error) {
     report.status = 'failed'; report.failure = errorCode(error); console.error('FAIL', report.failure)
   } finally {
     try { await memory?.close() } catch (error) { report.cleanup_error = errorCode(error) }
     report.model.by_stage = stageSummary(calls); report.model.totals = totals(calls)
+    await appendUsage(Object.entries(report.model.by_stage).map(([stage, row]) => ({script: 'timeline-profile', label: values.label, as_of: asOf, side: 'pc', stage, model: report.config.models?.support?.model ?? null,
+      calls: row.calls, input_tokens: row.input_tokens, cached_tokens: row.cached_tokens, output_tokens: row.output_tokens, started_at: report.started_at})))
     report.finished_at = new Date().toISOString(); report.elapsed_ms = Date.now() - started
     await persist(); await write(join(outDir, 'report.md'), redact(markdown(report), secrets))
     console.log(`Report (PRIVATE, keep outside the repository): ${join(outDir, 'report.json')}`)
@@ -175,17 +192,38 @@ async function run() {
     const brief = new TimelineBrief(statePath, observeOperation('timeline', writer.generateTimeline), () => {}, {cache})
     await brief.open()
     brief.update(inputs, report.config.local_date, timezone, {scope: 'local', allowed: true, legacy_refs: []})
-    await brief.refresh({force: true})
+    // The product continues a backlog the call budget cut short, run after run (timeline-brief scheduleDelay); so does the
+    // evaluation, until no batch is pending or a run makes no progress. The first run is forced, the rest are incremental.
+    // A rerun of the label continues the saved state (and its stage cache) instead of recomposing everything.
+    // A refresh may hand back before a run it scheduled itself is over; the report and close() wait for it, so no request in flight
+    // is aborted (and paid for) at the end.
+    const settle = async () => { while (brief.snapshot().status === 'working') await new Promise(done => setTimeout(done, 500)) }
+    await brief.refresh({force: !existsSync(statePath)}); await settle()
+    if (process.env.NOVA_DEBUG_TIMELINE) { const s = brief.snapshot(); console.error('[debug timeline]', JSON.stringify({status: s.status, error: s.error, cards: s.cards.length, pending: s.diagnostics?.pending_batches, failed: s.diagnostics?.failed_batches})) }
+    let timelineRuns = 1
+    const runDiagnostics = []
+    for (let previous = Infinity; ; timelineRuns++) {
+      const saved = JSON.parse(await readFile(statePath, 'utf8').catch(() => 'null'))
+      if (saved?.diagnostics) runDiagnostics.push(saved.diagnostics)
+      const pending = saved?.diagnostics?.pending_batches ?? 0
+      if (!pending || saved?.failure || pending >= previous) break
+      previous = pending
+      // As the product continues a backlog: incremental, not a forced recomposition of everything.
+      await brief.refresh({force: false}); await settle()
+    }
     const snapshot = brief.snapshot()
     await brief.close(); await cache.flush()
     let state = null; try { state = JSON.parse(await readFile(statePath, 'utf8')) } catch { /* no generation was attempted */ }
     const diagnostics = state?.diagnostics ?? null
-    report.timeline = {status: state?.failure ? 'failed' : snapshot.status === 'ready' ? 'completed' : snapshot.status, error: snapshot.error, failure: state?.failure ?? null,
+    // Batches that failed or were never reached leave the result partial, whatever the last run's status says.
+    const unfinished = (diagnostics?.pending_batches ?? 0) + (diagnostics?.failed_batches?.length ?? 0)
+    report.timeline = {status: state?.failure ? 'failed' : unfinished ? 'partial' : snapshot.status === 'ready' ? 'completed' : snapshot.status, error: snapshot.error, failure: state?.failure ?? null,
+      runs: timelineRuns, run_diagnostics: runDiagnostics,
       elapsed_ms: Date.now() - t, card_count: snapshot.cards.length,
-      cards: snapshot.cards.map(card => ({id: card.id, kind: card.kind, category: card.category, status_label: card.status_label, title: card.title, why_now: card.why_now,
+      cards: snapshot.cards.map(card => ({id: card.id, kind: card.kind, category: card.category, status_label: card.status_label, title: card.title, why_now: card.why_now, actions: card.actions ?? [],
         anchor_basis: card.time?.anchor_basis ?? null, anchor_date: card.time?.anchor_date ?? null, temporal_kind: card.temporal?.kind ?? null,
         facts_count: card.facts.length, people_count: card.people.length, people: card.people.map(person => person.name),
-        facts: card.facts.map(fact => ({label: fact.label, tone: fact.tone, text: fact.text, quoted: fact.quote !== undefined})), refs_count: card.refs.length,
+        facts: card.facts.map(fact => ({label: fact.label, tone: fact.tone, text: fact.text, quoted: fact.quote !== undefined})), refs_count: card.refs.length, refs: [...card.refs],
         sources: [...new Set((card.sources ?? []).map(source => source.type))],
         // Companion fields exist only in builds after the display-contract change; absent means "not produced".
         question: card.question ?? null, closing: card.closing ?? null})),
@@ -303,10 +341,10 @@ async function run() {
       const {stats, ...rest} = result
       // A compaction keeps merged ids; new entries get theirs the way the store assigns them.
       const final = incremental ? entries.assignProfileIds(rest) : rest
-      const meta = item => incremental ? {id: item.id ?? null, added_at: item.added_at ?? null} : {}
+      const meta = item => ({...(incremental ? {id: item.id ?? null, added_at: item.added_at ?? null} : {}), ref_ids: (item.refs ?? []).map(ref => ref.entry_id ?? ref)})
       const interestText = item => item.label ? (item.detail ? `${item.label}：${item.detail}` : item.label) : item.text
       report.profile.compaction = {calls: calls.length - callsBefore, entries_before: stats?.entries_before ?? entryCount(draft), entries_after: stats?.entries_after ?? entryCount(final), stats: stats ?? null}
-      report.profile.draft = {about_length: final.about?.text.length ?? 0, about: final.about?.text ?? null, about_refs: final.about?.refs.length ?? 0,
+      report.profile.draft = {about_length: final.about?.text.length ?? 0, about: final.about?.text ?? null, about_refs: final.about?.refs.length ?? 0, about_ref_ids: (final.about?.refs ?? []).flatMap(ref => typeof ref === 'string' ? [ref] : typeof ref?.entry_id === 'string' ? [ref.entry_id] : []),
         work: final.work.map(item => ({...meta(item), title: item.title, text: item.text, refs: item.refs.length})),
         interests: final.interests.map(item => ({...meta(item), ...(item.label ? {label: item.label, detail: item.detail ?? ''} : {}), text: interestText(item), refs: item.refs.length})),
         keywords: (final.keywords ?? []).map(item => ({...meta(item), text: item.text, refs: item.refs.length}))}
@@ -390,8 +428,8 @@ const redact = (text, secrets) => secrets.filter(secret => typeof secret === 'st
 function stageKey(call) { return `${call.phase ?? '-'} · ${call.feature ?? '-'}/${call.operation ?? '-'}${call.schema_keys.length ? ' [' + call.schema_keys.join(',') + ']' : ''}` }
 function totals(calls) {
   const sum = key => calls.reduce((value, call) => value + (call[key] ?? 0), 0)
-  return {calls: calls.length, failed: calls.filter(call => !call.ok).length, input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'), reasoning_tokens: sum('reasoning_tokens'),
-    elapsed_ms: sum('elapsed_ms'), calls_without_token_usage: calls.filter(call => call.input_tokens === null).length}
+  return {calls: calls.length, failed: calls.filter(call => !call.ok).length, input_tokens: sum('input_tokens'), cached_tokens: sum('cached_tokens'), output_tokens: sum('output_tokens'), reasoning_tokens: sum('reasoning_tokens'),
+    cache_hit_rate: sum('input_tokens') ? +(sum('cached_tokens') / sum('input_tokens')).toFixed(3) : null, elapsed_ms: sum('elapsed_ms'), calls_without_token_usage: calls.filter(call => call.input_tokens === null).length}
 }
 function stageSummary(calls) {
   const groups = {}
@@ -403,7 +441,7 @@ function stageSummary(calls) {
 function markdown(report) {
   const lines = [`# Timeline / Profile live report: ${report.label}`, '', '> PRIVATE: contains real message-derived text. Keep outside the repository.', '',
     `- status: ${report.status}${report.failure ? ' (' + report.failure.code + ')' : ''}`, `- local date: ${report.config.local_date} (${report.config.timezone})`,
-    `- elapsed: ${Math.round((report.elapsed_ms ?? 0) / 1000)} s; model calls: ${report.model.totals?.calls ?? 0}, tokens in/out: ${report.model.totals?.input_tokens ?? 0}/${report.model.totals?.output_tokens ?? 0}`,
+    `- elapsed: ${Math.round((report.elapsed_ms ?? 0) / 1000)} s; model calls: ${report.model.totals?.calls ?? 0}, tokens in(cached)/out: ${report.model.totals?.input_tokens ?? 0}(${report.model.totals?.cached_tokens ?? 0})/${report.model.totals?.output_tokens ?? 0}`,
     `- models: support=${report.config.models?.support?.model ?? '-'}, extraction=${report.config.models?.extraction?.model ?? '-'}`, `- dist: ${report.provenance.dist_sha256.slice(0, 12)} (${report.provenance.dist})`, '']
   if (report.inputs.raw_evidence) lines.push(`Raw ledger evidence for this user: ${JSON.stringify(report.inputs.raw_evidence)}`, '')
   const t = report.timeline

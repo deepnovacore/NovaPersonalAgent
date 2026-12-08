@@ -1,0 +1,106 @@
+[
+  {
+    "id": "F01",
+    "category": "饮食",
+    "fact": "每天早上喝一杯热豆浆。",
+    "since": "2026-03-02",
+    "status": "changed",
+    "replaced_by": "F02"
+  },
+  {
+    "id": "F02",
+    "category": "饮食",
+    "fact": "从4月6日起早上改喝燕麦奶，因为豆浆喝了胀气。",
+    "since": "2026-04-06",
+    "status": "current"
+  },
+  {
+    "id": "F03",
+    "category": "通勤",
+    "fact": "骑共享单车上班，单程约二十分钟。",
+    "since": "2026-03-03",
+    "status": "changed",
+    "replaced_by": "F04"
+  },
+  {
+    "id": "F04",
+    "category": "通勤",
+    "fact": "公司5月搬到城北后改坐地铁上班，不再骑车。",
+    "since": "2026-05-11",
+    "status": "current"
+  },
+  {
+    "id": "F05",
+    "category": "宠物",
+    "fact": "家里养了一只橘猫，叫团子。",
+    "since": "2026-03-05",
+    "status": "changed",
+    "replaced_by": "F06"
+  },
+  {
+    "id": "F06",
+    "category": "宠物",
+    "fact": "4月底又领养了一只三花猫，现在家里有团子和年糕两只猫。",
+    "since": "2026-04-27",
+    "status": "current"
+  },
+  {
+    "id": "F07",
+    "category": "学习",
+    "fact": "每周二晚上去上吉他课。",
+    "since": "2026-03-10",
+    "status": "changed",
+    "replaced_by": "F08"
+  },
+  {
+    "id": "F08",
+    "category": "学习",
+    "fact": "吉他课从5月起改到每周六上午。",
+    "since": "2026-05-02",
+    "status": "current"
+  },
+  {
+    "id": "F09",
+    "category": "健康",
+    "fact": "曾说自己对花粉过敏，这是未经确认的说法。",
+    "since": "2026-03-12",
+    "status": "corrected",
+    "replaced_by": "F10"
+  },
+  {
+    "id": "F10",
+    "category": "健康",
+    "fact": "纠正：过敏原是尘螨而不是花粉，4月做过过敏原检测。",
+    "since": "2026-04-15",
+    "status": "current"
+  },
+  {
+    "id": "F11",
+    "category": "家庭",
+    "fact": "曾说妹妹在读大二。",
+    "since": "2026-03-14",
+    "status": "corrected",
+    "replaced_by": "F12"
+  },
+  {
+    "id": "F12",
+    "category": "家庭",
+    "fact": "纠正：妹妹在读大三，明年毕业。",
+    "since": "2026-03-21",
+    "status": "current"
+  },
+  {
+    "id": "F13",
+    "category": "兴趣",
+    "fact": "周末喜欢去郊外爬山。",
+    "since": "2026-03-07",
+    "status": "current"
+  },
+  {
+    "id": "F14",
+    "category": "阅读",
+    "fact": "习惯用电子书阅读器在睡前看书。",
+    "since": "2026-03-18",
+    "status": "current"
+  }
+]

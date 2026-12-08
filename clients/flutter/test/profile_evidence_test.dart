@@ -126,6 +126,61 @@ void main() {
       );
     },
   );
+  test('a record keeps its aliases when older records leave the window', () {
+    // Model requests carry these aliases, so their stage checkpoints only
+    // repeat when a sliding window leaves the remaining records' aliases as
+    // they were.
+    final older = source(
+      'old',
+      sender: 'ou_old',
+      kind: 'user',
+      extra: {'chat_id': 'chat-old'},
+    );
+    final kept = source('kept', kind: 'user');
+    final first = ProfileEvidence([older, kept]);
+    final before = first.records.last;
+    final next = ProfileEvidence([
+      kept,
+      source('new', sender: 'ou_new', kind: 'user'),
+    ], aliases: first.aliases);
+    final after = next.records.first;
+    expect(after['evidence_id'], before['evidence_id']);
+    expect(after['chat'], before['chat']);
+    expect(after['author'], before['author']);
+    // A newcomer never takes a number still held, nor one just released.
+    final newcomer = next.records.last;
+    expect(newcomer['evidence_id'], 'e3');
+    expect((newcomer['author'] as Map)['key'], 'p3');
+    // Only what this window still holds is carried forward.
+    expect(next.aliases.keys, isNot(contains('e:original-old')));
+    expect(next.aliases.keys, isNot(contains('c:chat-old')));
+    expect(
+      next.restoreCitations(
+        jsonEncode([
+          {
+            'evidence_ids': [after['evidence_id']],
+          },
+        ]),
+      ),
+      contains('original-kept'),
+    );
+  });
+  test('a malformed or clashing alias registry is ignored entry by entry', () {
+    final evidence = ProfileEvidence(
+      [source('a'), source('b')],
+      aliases: {
+        'e:original-a': 'e7',
+        'e:original-b': 'e7',
+        'c:chat': 'p1',
+        'p:ou_other': 'nonsense',
+      },
+    );
+    final records = evidence.records;
+    expect(records.first['evidence_id'], 'e7');
+    expect(records.last['evidence_id'], 'e8');
+    expect(records.first['chat'], 'c1');
+    expect((records.first['author'] as Map)['key'], 'p1');
+  });
   test(
     'checkpoint identities survive aliases but metadata changes invalidate',
     () {
@@ -382,5 +437,58 @@ void main() {
     );
     expect(() => evidence.page(-1), throwsStateError);
     expect(received.first['created_at'], '2026-10-17T00:00:00.000Z');
+  });
+
+  test('a published card handed back to the writer cites by alias', () {
+    // A prior card put back unchanged (a withdrawn revision) is published
+    // again: its facts and dates must name the same aliases as its sources.
+    final evidence = ProfileEvidence([source('a'), source('b'), source('c')]);
+    final card = {
+      'key': 'timeline_prior',
+      'kind': 'timeline',
+      'evidence_ids': ['original-a', 'original-b'],
+      'brief': {
+        'title': 'Prior',
+        'facts': [
+          {'text': 'Fact', 'ref': 'original-b'},
+        ],
+        'temporal': {
+          'kind': 'event',
+          'dates': [
+            {
+              'role': 'occurred',
+              'date': '2026-10-29',
+              'ref': 'original-a',
+              'quote': 'Message a',
+            },
+          ],
+        },
+      },
+    };
+    final aliased = evidence.aliasCard(card)!;
+    expect(aliased['evidence_ids'], isNot(contains('original-a')));
+    final restored =
+        jsonDecode(evidence.restoreCitations(jsonEncode([aliased]))) as List;
+    expect(restored.single, card);
+    // A card citing a source no longer available is not handed back.
+    expect(
+      evidence.aliasCard({
+        ...card,
+        'evidence_ids': ['original-a', 'original-gone'],
+      }),
+      isNull,
+    );
+    expect(
+      evidence.aliasCard({
+        ...card,
+        'brief': {
+          'title': 'Prior',
+          'facts': [
+            {'text': 'Fact', 'ref': 'original-gone'},
+          ],
+        },
+      }),
+      isNull,
+    );
   });
 }

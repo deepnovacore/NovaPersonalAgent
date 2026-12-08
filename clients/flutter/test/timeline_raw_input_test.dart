@@ -107,7 +107,9 @@ void main() {
             complete: (stage, instructions, input) async {
               calls++;
               expect(input['context']['local_date'], '2026-10-30');
-              expect(input['context']['recent_since'], '2026-10-16');
+              // The window start stays with the host; old originals are
+              // marked history_only instead (07).
+              expect(input['context'].containsKey('recent_since'), false);
               final messages = input['messages'] as List;
               expect(messages.map((r) => r['evidence_id']), [
                 'recent',
@@ -356,11 +358,12 @@ void main() {
           if (stage != 'timeline_select') return {'timeline': []};
           expect(input['records'], hasLength(1));
           expect(input['records'].single['text'], '我验证完成');
+          // Keys are batch-local: the only record of this batch is 0.
           return {
             'topics': [
               {
                 'title': '独立事项',
-                'observation_indices': [1],
+                'observation_indices': [0],
               },
             ],
           };

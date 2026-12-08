@@ -16,7 +16,7 @@ function reply(request) {
   // Builds differ in schema shape; answer only with fields the requested schema declares (strict schemas reject extras).
   const itemFields = key => Object.keys(request.jsonSchema?.properties?.[key]?.items?.properties ?? {})
   if (has('topics')) return {topics: [{title: 'Synthetic orchid exhibit', refs: ids}]}
-  if (has('groups')) return {groups: original.topics.map(topic => ({members: [topic.id]}))}
+  if (has('new_groups')) return {attach: [], new_groups: original.topics.map(topic => ({members: [topic.id]}))}
   if (has('cards')) {
     if (original.cards) return {cards: original.cards}
     const first = entries[0], companion = itemFields('cards').includes('question')

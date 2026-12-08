@@ -97,7 +97,7 @@ const cacheGateway=()=>({completions:0,async *stream(){/* the writer only calls 
  }
  if(operation.startsWith('reconcile')){
   const body=JSON.parse(request.prompt) as {topics:{id:string}[]}
-  return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
+  return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})})
  }
  if(operation.startsWith('compose'))return Promise.resolve({text:JSON.stringify({cards:[]})})
  throw Error('unexpected timeline operation '+operation)

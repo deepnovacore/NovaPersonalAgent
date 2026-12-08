@@ -1174,3 +1174,13 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 /* The persona's one-line take on the profile; facts stay in the entries below. */
 .profile-remark{margin:2px 0 10px;padding-left:10px;border-left:2px solid var(--accent);color:var(--muted)}
 @media(forced-colors:active){.workbench button{border-color:ButtonText}}
+
+/* D14: the owner-gate notice above the Timeline and the profile. */
+.owner-gate-notice{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:8px 6px 8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised)}
+.owner-gate-notice::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--nova-star)}
+.owner-gate-notice.owner-gate-on{background:var(--surface-inset)}
+.owner-gate-notice.owner-gate-on::before{background:var(--ink-faint)}
+.owner-gate-text{flex:1;display:grid;min-width:0}
+.owner-gate-title{font-size:12px;color:var(--ink)}
+.owner-gate-detail{font-size:11px;color:var(--ink-faint)}
+.workbench button.owner-gate-action{color:var(--accent);font-weight:600}

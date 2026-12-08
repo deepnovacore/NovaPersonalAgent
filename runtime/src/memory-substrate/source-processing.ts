@@ -549,7 +549,9 @@ const profileContext=(localDay?:string)=>{
   }):false
   const prior=db.prepare('SELECT payload_json FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider),cached=prior?profileCacheSchema.parse(JSON.parse(String(prior.payload_json))):null
   const hasProfile=!!cached&&(!!cached.draft.about||cached.draft.work.length>0||cached.draft.interests.length>0)
-  const compaction=profileCompactionDue({draft:hasProfile?cached.draft:null,generation_current:!!cached?.synthesis_key&&cached.generation_version===PROFILE_GENERATION_VERSION,manual:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='compact' AND id=? AND value='pending'").get(prefix,provider),compacted_day:cached?.compacted_day,appended_since:cached?.appended_since??0,local_day:localDay})
+  const compaction=profileCompactionDue({draft:hasProfile?cached.draft:null,generation_current:!!cached?.synthesis_key&&cached.generation_version===PROFILE_GENERATION_VERSION,manual:!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='compact' AND id=? AND value='pending'").get(prefix,provider),compacted_day:cached?.compacted_day,appended_since:cached?.appended_since??0,local_day:localDay,
+   // Source events after this batch: the build is not done yet.
+   backlog:!!db.prepare('SELECT 1 FROM processing_events WHERE prefix=? AND seq>=? LIMIT 1').get(prefix,batch.end.seq+Number(batch.end.offset===0))})
   return {refs,items,observations,key,ready:!pending,unchanged:cached?.generation_version===PROFILE_GENERATION_VERSION&&cached.synthesis_key===key,compaction}
 
  }

@@ -495,3 +495,19 @@ test('effective briefing placement is applied before pagination and compact sele
  assert.equal(parent.querySelectorAll('article').some(n=>n.dataset.objectId==='future-activity'),false)
  assert.deepEqual(render(state,{compact:true}).parent.querySelectorAll('article').map(n=>n.dataset.objectId),['7','6','5'])
 })
+
+test('a desktop that does not own background work shows one notice that toggles updating here',()=>{
+ const commands=[]
+ const command=(...args)=>commands.push(args)
+ const paused=render({...structuredClone(snapshot),owner_gate:{owner_name:'iPhone',run_here:false}},{command}).parent
+ const [notice]=paused.querySelectorAll('.owner-gate-notice')
+ assert.ok(notice,'the notice sits above the timeline')
+ assert.deepEqual(notice.querySelectorAll('span').map(node=>node.textContent),['由 iPhone 负责更新','本机已暂停'])
+ notice.querySelectorAll('button')[0].listeners.click()
+ assert.deepEqual(commands.at(-1),['owner_gate.run_here',{on:true}])
+ const on=render({...structuredClone(snapshot),owner_gate:{owner_name:'iPhone',run_here:true}},{command}).parent.querySelectorAll('.owner-gate-notice')[0]
+ assert.ok(on.className.includes('owner-gate-on'))
+ assert.deepEqual(on.querySelectorAll('span').map(node=>node.textContent),['本机也在更新','两台设备会各自调用模型'])
+ assert.equal(on.querySelectorAll('button')[0].textContent,'改回暂停')
+ assert.equal(render(structuredClone(snapshot),{command}).parent.querySelectorAll('.owner-gate-notice').length,0,'the owner sees nothing')
+})

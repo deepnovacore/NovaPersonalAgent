@@ -2,6 +2,7 @@ import '../../space/space_storage.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../../context/source_store.dart';
+import '../../context/profile_evidence.dart';
 import '../../context/secure_persistence.dart';
 import '../../context/profile_observation_checkpoint.dart';
 import '../../context/profile_pipeline_checkpoint.dart';
@@ -52,6 +53,11 @@ class FeishuHost extends ChangeNotifier {
           SecureContextPersistence(key),
         );
       }
+      // The alias registry names source ids; it goes with the checkpoints
+      // whose requests it numbered.
+      await SecureContextPersistence(
+        ProfileEvidence.aliasStorageKey,
+      ).write('{}');
     }
     // New or edited messages keep the saved pipeline stages too: each stage
     // is keyed by its own input, so only what changed runs again. A

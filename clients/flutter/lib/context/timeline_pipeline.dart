@@ -4,6 +4,7 @@ import 'profile_repository.dart';
 import 'profile_text.dart';
 import 'profile_writer.dart';
 import 'timeline_brief.dart';
+import 'timeline_groups.dart';
 
 class TimelinePipelineTopic {
   TimelinePipelineTopic(this.title, this.indices, this.refs);
@@ -51,11 +52,47 @@ class TimelinePipelineValidationFailure extends StateError {
   final Map<String, dynamic> detail;
 }
 
+/// Screening batches cut at day boundaries (the date part of each row's
+/// `at`), each day ordered by conversation and time, and split only when one
+/// day exceeds a request. A batch then depends on its own day alone: when the
+/// two-week window slides past midnight or a message arrives, only the first
+/// and the latest day change and every other batch repeats its request.
 List<List<Map<String, dynamic>>> timelineSelectionBatches(
   List<Map<String, dynamic>> index, {
   int maxObservations = 80,
   int maxCharacters = 16000,
   int maxBytes = 48000,
+}) {
+  final days = <String, List<(int, Map<String, dynamic>)>>{};
+  for (final (position, row) in index.indexed) {
+    final at = row['at'];
+    final day = at is String && at.length >= 10 ? at.substring(0, 10) : '';
+    days.putIfAbsent(day, () => []).add((position, row));
+  }
+  // Ties keep the incoming order, which is stable within one conversation.
+  int order((int, Map<String, dynamic>) a, (int, Map<String, dynamic>) b) {
+    final group = '${a.$2['group'] ?? ''}'.compareTo('${b.$2['group'] ?? ''}');
+    if (group != 0) return group;
+    final at = '${a.$2['at'] ?? ''}'.compareTo('${b.$2['at'] ?? ''}');
+    return at != 0 ? at : a.$1.compareTo(b.$1);
+  }
+
+  return [
+    for (final day in days.keys.toList()..sort())
+      ..._packedBatches(
+        [for (final row in days[day]!..sort(order)) row.$2],
+        maxObservations: maxObservations,
+        maxCharacters: maxCharacters,
+        maxBytes: maxBytes,
+      ),
+  ];
+}
+
+List<List<Map<String, dynamic>>> _packedBatches(
+  List<Map<String, dynamic>> index, {
+  required int maxObservations,
+  required int maxCharacters,
+  required int maxBytes,
 }) {
   final batches = <List<Map<String, dynamic>>>[];
   var batch = <Map<String, dynamic>>[];
@@ -152,11 +189,18 @@ TimelineWritingPlan timelineWritingPlan(
   return TimelineWritingPlan(batches, deferred, truncated);
 }
 
+/// The title of the unscreened pass-through topic of a small window.
+const _directTopicTitle = '近期独立事项';
+
 const _selectInstructions = '''$timelinePerspectiveRules
 title必须是非空字符串，长度≤160字符，只返回本次规定的JSON对象。
-逐条阅读本批完整原文records，选出有实际个人价值的独立事项，不设目标数量。只返回 {"topics":[{"title":"具体对象的独立交付与变化","observation_indices":[0]}]}。title只作检索索引，不是发布事实；写具体事项，不能用“项目概况”“全部进展”把不同事项塞成一组。同一对象同一交付的计划、完成、取消、恢复归在一起，不同交付分开。编号只能是allowed_indices中的原文key，不是本批行号或字典下标。observation_indices沿用成员字段名，但编号指records的key，不指画像观察；正文回取所选完整原文。共享背景观察可跨主题引用，但不能因此合并独立事项。没有相关事项可返回空topics。单主题原文过大时按真实独立事项重新分题；若确实不可分割则保留完整主题，宿主标记待处理，不能机械拆编号伪造独立事项或抛掉完成/取消观察。''';
+逐条阅读本批完整原文records，选出有实际个人价值的独立事项，不设目标数量。只返回 {"topics":[{"title":"具体对象的独立交付与变化","observation_indices":[0]}]}。title只作检索索引，不是发布事实；写具体事项，不能用“项目概况”“全部进展”把不同事项塞成一组。同一对象同一交付的计划、完成、取消、恢复归在一起，不同交付分开。编号只能是allowed_indices中的原文key，不是字典下标。observation_indices沿用成员字段名，但编号指records的key，不指画像观察；正文回取所选完整原文。共享背景观察可跨主题引用，但不能因此合并独立事项。没有相关事项可返回空topics。单主题原文过大时按真实独立事项重新分题；若确实不可分割则保留完整主题，宿主标记待处理，不能机械拆编号伪造独立事项或抛掉完成/取消观察。''';
 const _reconcileInstructions = '''$timelinePerspectiveRules
-这是跨批次主题索引归并。只返回JSON对象 {"groups":[{"members":["t0","t1"]}]}。仅列出有把握应合并的主题组；未列出的主题由宿主保留为独立项，不会删除。没有确定的合并关系时返回空groups，不需要逐个枚举独立主题；也允许单成员组。每个列出的id必须来自输入且最多出现一次，不能新增id。同一主体、同一对象、同一交付的早期计划与后续完成、取消、恢复归为一组；不同事项独立。共同项目名、会话、背景消息或同一个人不足以证明同一事项。拿不准则独立保留。title及观察文字只是检索线索，不是最终证据；正文回取所有所选完整原文。不要把全部主题压成项目概况。容量不足时按真正独立事项分组，不能为了容量拆散确属同一事项的状态更新。''';
+这是增量归并。只返回JSON对象 {"attach":[{"topic":"n0","to_group":"g0"}],"new_groups":[{"members":["n1","n2"]}]}。groups里的g编号是之前已经确定的事项分组（只有摘要），不重新合并、不拆分。topics里的n编号是这次新筛出的主题。对每个新主题判断：是某个已有组的同一主体、同一对象、同一交付的后续（计划后的完成、取消、恢复、新进展），就放进attach；几个新主题是同一件新事项，就放进同一个new_groups。只列出有把握的；没列出的新主题由宿主各自成组，不会删除。允许跨日期和跨会话归并；共同项目名、标题相近、同一会话或同一个人不足以证明同一事项。overlaps表示这个新主题和这些已有组共用了部分原文，共用的常是背景消息或转发，不能只凭这一点并入。每个新主题最多出现一次，只能用输入里的id。title和excerpts只是检索线索，不是最终证据。拿不准则不列出。''';
+
+/// A cold start has no groups to attach to: only new groups are asked for.
+const _coldReconcileInstructions = '''$timelinePerspectiveRules
+这是第一次归并，还没有已有的事项分组。只返回JSON对象 {"new_groups":[{"members":["n0","n1"]}]}。topics里的n编号是新筛出的主题。把同一主体、同一对象、同一交付的主题（计划后的完成、取消、恢复、新进展）放进同一个new_groups；只列出有把握的，没列出的主题由宿主各自成组，不会删除。允许跨日期和跨会话归并；共同项目名、标题相近、同一会话或同一个人不足以证明同一事项。每个主题最多出现一次，只能用输入里的id。title和excerpts只是检索线索，不是最终证据。拿不准则不列出。''';
 const timelinePriorRules =
     'context.prior_cards 只是已发布卡片的索引，不是事实来源；事实、日期、人物与状态仍须引用所给原文。修订已有卡片时必须填写其 prior_id，草稿中的 prior_id 原样保留。';
 
@@ -166,7 +210,7 @@ const timelineDeltaRules =
 const _composeInstructions =
     '''$timelinePerspectiveRules
 $timelineEntryInstructions
-本请求仅生成Timeline，返回 {"timeline":[...]}，不生成profile或todos。逐项识别独立事项；单个timeline_topics也可包含多个独立事项，应分别成卡，不能据其中性标题写总览。按输入的多个独立timeline_topics逐项核对，不能因为同项目而压成一张总览，不凑卡。history_complete=false表示未读到全部历史，不得推断当前仍未完成。每张卡的全部引用必须来自单一timeline_topics主题。只用messages完整原文作事实证据，title是检索线索。''';
+本请求仅生成Timeline，返回 {"timeline":[...]}，不生成profile或todos。逐项识别独立事项；${timelineRollingReconcile ? '标了one_matter:true的timeline_topics主题是已经归并好的一件事，只写一张卡，把它的计划、进展和最新状态写进同一张卡的facts，不要按日期或消息拆成几张卡；没有这个标记的主题可能包含多个独立事项，应分别成卡。都不能据中性标题写总览。' : '单个timeline_topics也可包含多个独立事项，应分别成卡，不能据其中性标题写总览。'}按输入的多个独立timeline_topics逐项核对，不能因为同项目而压成一张总览，不凑卡。history_complete=false表示未读到全部历史，不得推断当前仍未完成。每张卡的全部引用必须来自单一timeline_topics主题。只用messages完整原文作事实证据，title是检索线索。''';
 
 /// Streams one stage's reply and hands over each line as it completes: a
 /// decoded JSON object, or the raw text of a line that is not one.
@@ -237,8 +281,15 @@ class TimelinePipeline {
   final Map<String, String> evidenceDigests;
   final int maxWritingRecords, maxWritingCharacters;
   final Future<Map<String, dynamic>?> Function(String)? loadCheckpoint;
-  final Future<void> Function(String, Map<String, dynamic>)? saveCheckpoint;
-  final Future<void> Function(TimelinePipelineResult)? onPublish;
+
+  /// Saves a stage under its key; the refs are the records it read, which
+  /// set how long it may be kept.
+  final Future<void> Function(String, Map<String, dynamic>, Iterable<String>)?
+  saveCheckpoint;
+
+  /// Resolves to false when the host held the snapshot back, so nothing of
+  /// it is out yet; anything else counts as published.
+  final Future<Object?> Function(TimelinePipelineResult)? onPublish;
   final _metrics = <String, int>{};
   Map<String, dynamic>? _firstValidationFailure, _lastValidationFailure;
   String? _activeStage;
@@ -252,6 +303,25 @@ class TimelinePipeline {
           'last': Map.of(_lastValidationFailure!),
         };
   Map<String, dynamic> _context = {};
+
+  /// The published cards this run may revise, as text: tokens they already
+  /// showed are not leaked aliases when a revision keeps them.
+  List<String> get _priorCardText => _batchPriorSummaries.isEmpty
+      ? const []
+      : [jsonEncode(_batchPriorSummaries)];
+
+  /// Published cards by key, as the model sees them (07: a batch sees only
+  /// the cards of its own groups, with no overall cap).
+  final _priorSummaries = <String, Map<String, dynamic>>{};
+  List<Map<String, dynamic>> _batchPriorSummaries = const [];
+
+  /// Prior cards the batch being written may revise or inherit: those its
+  /// groups own. Null outside a batch.
+  Set<String>? _batchPriorKeys;
+
+  /// The group each prior card belongs to; one card is inherited by one
+  /// group only.
+  final _priorOwner = <String, String>{};
   final _readEvidenceIds = <String>{};
   final _inputEvidenceIds = <String>{};
   final _completedEvidenceIds = <String>{};
@@ -264,10 +334,14 @@ class TimelinePipeline {
   /// Prior cards a card of the batch being written may still inherit: all
   /// but those a card of another batch already took.
   Map<String, Set<String>> get _inheritablePriorKeys {
-    if (_claimedPriorKeys.isEmpty) return _priorKeysByEvidence;
+    final allowed = _batchPriorKeys;
+    if (_claimedPriorKeys.isEmpty && allowed == null) {
+      return _priorKeysByEvidence;
+    }
     bool free(String key) =>
-        !_claimedPriorKeys.containsKey(key) ||
-        _reviewing && _claimedPriorKeys[key] == _writingBatch;
+        (allowed == null || allowed.contains(key)) &&
+        (!_claimedPriorKeys.containsKey(key) ||
+            _reviewing && _claimedPriorKeys[key] == _writingBatch);
     return {
       for (final entry in _priorKeysByEvidence.entries)
         if (entry.value.any(free)) entry.key: entry.value.where(free).toSet(),
@@ -280,8 +354,9 @@ class TimelinePipeline {
   /// one a card of another batch already took over, however it is named.
   Set<String> _usablePriorIds(Set<String> draftKeys) => {
     for (final key in _priorIds)
-      if (!_claimedPriorKeys.containsKey(key) ||
-          _claimedPriorKeys[key] == _writingBatch)
+      if ((_batchPriorKeys == null || _batchPriorKeys!.contains(key)) &&
+          (!_claimedPriorKeys.containsKey(key) ||
+              _claimedPriorKeys[key] == _writingBatch))
         key,
     ...draftKeys,
   };
@@ -297,6 +372,53 @@ class TimelinePipeline {
   final _priorKeysByEvidence = <String, Set<String>>{};
   Set<String> get readEvidenceIds => Set.unmodifiable(_readEvidenceIds);
   Map<String, int> get coverage => Map.unmodifiable(_metrics);
+
+  Future<void> Function()? _recordPublished;
+
+  /// Call once the host has published this run's final result: groups whose
+  /// progress snapshots were all held back are recorded as published (07).
+  Future<void> recordFinalPublication() async {
+    final record = _recordPublished;
+    _recordPublished = null;
+    await record?.call();
+  }
+
+  /// Where the group index (07) is kept, beside the saved stages.
+  String get _groupIndexKey => groupIndexKey(cacheScope);
+  static String groupIndexKey(String cacheScope) =>
+      _digest({'recipe': recipe, 'scope': cacheScope, 'stage': 'group_index'});
+
+  /// Records still present whose content changed since [previous]: edits.
+  /// One that left (the window slid past it, or it was removed) is not one:
+  /// its group stays until every member has left (07).
+  static Set<String> editedRecords(
+    Map<dynamic, dynamic> previous,
+    Map<String, String> current,
+  ) => {
+    for (final entry in previous.entries)
+      if (current.containsKey(entry.key) && current[entry.key] != entry.value)
+        entry.key as String,
+  };
+
+  /// The stored index without the groups holding any of [durableIds] (an
+  /// edited, removed or expired record), for a host that discards every
+  /// other saved stage. Null when nothing usable is left.
+  static Map<String, dynamic>? indexWithout(
+    Map<String, dynamic>? saved,
+    Set<String> durableIds,
+  ) {
+    if (saved?['recipe'] != recipe) return null;
+    final index = readTimelineGroupIndex(saved!['response']);
+    final kept = [
+      for (final group in index['groups'] as List)
+        if (!(group['refs'] as List).any(durableIds.contains)) group,
+    ];
+    if (kept.isEmpty) return null;
+    return {
+      'recipe': recipe,
+      'response': {'schema_version': timelineGroupIndexVersion, 'groups': kept},
+    };
+  }
 
   static String _digest(Object value) =>
       sha256.convert(utf8.encode(jsonEncode(value))).toString();
@@ -382,10 +504,16 @@ class TimelinePipeline {
     // batch says: a new message elsewhere must not re-run this batch.
     final checkpointInput = {...input}..remove('record_count');
     if (input['context'] is Map) {
-      checkpointInput['context'] =
-          Map<String, dynamic>.from(input['context'] as Map)
-            ..remove('prior_cards')
-            ..remove('new_input_ids');
+      final context = Map<String, dynamic>.from(input['context'] as Map)
+        ..remove('prior_cards')
+        ..remove('new_input_ids');
+      // No stage depends on the date: screening and grouping read the
+      // records, and cards carry only absolute dates and states (07), so a
+      // batch written again on a later day with the same originals replays.
+      context
+        ..remove('local_date')
+        ..remove('recent_since');
+      checkpointInput['context'] = context;
     }
     return _digest({
       'recipe': recipe,
@@ -439,8 +567,8 @@ class TimelinePipeline {
             saved['version'] != 1 ||
             !_hostFallbackReasons.contains(saved['reason']) ||
             savedResponse.length != 1 ||
-            savedResponse['groups'] is! List ||
-            (savedResponse['groups'] as List).isNotEmpty) {
+            savedResponse['new_groups'] is! List ||
+            (savedResponse['new_groups'] as List).isNotEmpty) {
           throw StateError('profile_timeline_checkpoint_invalid');
         }
       } else if (saved.length != 2 ||
@@ -466,6 +594,7 @@ class TimelinePipeline {
     Set<int>? requiredSelection;
     List<String>? requiredTitleTopics;
     String? hostFallbackReason;
+    String? reconcileRepairOf;
     String? firstWritingFailure;
     for (var attempt = 0; ; attempt++) {
       try {
@@ -515,17 +644,31 @@ class TimelinePipeline {
           'response': stage == 'timeline_select'
               ? _safeSelectionResponse(response)
               : response,
-        });
+        }, refs);
         await authorize();
         return result;
       } on TimelinePipelineValidationFailure catch (error) {
+        // A merge proposal naming an unknown or repeated topic is asked for
+        // once more; a correction that still fails in any way (unreadable
+        // JSON included) is discarded whole.
         if (stage == 'timeline_reconcile' &&
-            hostFallbackReason == null &&
+            attempt == 0 &&
             _hostFallbackReasons.contains(error.detail['reason'])) {
-          // Discard the entire rejected merge proposal. Empty groups preserve
-          // every original candidate independently, with explicit provenance.
-          hostFallbackReason = error.detail['reason'] as String;
-          response = <String, dynamic>{'groups': <dynamic>[]};
+          reconcileRepairOf = error.detail['reason'] as String;
+        }
+        if (stage == 'timeline_reconcile' &&
+            attempt >= 1 &&
+            hostFallbackReason == null &&
+            (_hostFallbackReasons.contains(error.detail['reason']) ||
+                reconcileRepairOf != null)) {
+          // Discard the entire rejected proposal. No merges leaves every new
+          // topic on its own, with explicit provenance.
+          hostFallbackReason =
+              _hostFallbackReasons.contains(error.detail['reason'])
+              ? error.detail['reason'] as String
+              : reconcileRepairOf!;
+          response = <String, dynamic>{'new_groups': <dynamic>[]};
+          invalidJson = false;
           continue;
         }
         final writing =
@@ -598,11 +741,21 @@ class TimelinePipeline {
     List<Map<String, dynamic>> records,
     bool allowDeferred,
   ) {
-    final rows = response['topics'];
-    if (response.keys.any((key) => key != 'topics') || rows is! List) {
+    final raw = response['topics'];
+    // Stray top-level keys (an echoed "type":"json_object") carry nothing;
+    // only the topics are read and checked.
+    if (raw is! List) {
       _invalid('topics_schema', 'topics');
     }
-    final allowed = batch.map((row) => row['key']).toSet();
+    // A topic with no members selects nothing; it is dropped, not failed.
+    final rows = [
+      for (final row in raw)
+        if (!(row is Map &&
+            row['observation_indices'] is List &&
+            (row['observation_indices'] as List).isEmpty))
+          row,
+    ];
+    // Replies cite batch-local keys; members are kept as window indices.
     final topics = <TimelinePipelineTopic>[];
     final members = <({List<int> indices, List<String> refs})>[];
     for (var position = 0; position < rows.length; position++) {
@@ -625,15 +778,16 @@ class TimelinePipeline {
         if (value is! int) {
           _invalid('index_not_integer', '$path.observation_indices[$i]');
         }
-        if (!allowed.contains(value)) {
+        if (value < 0 || value >= batch.length) {
           _invalid(
             'index_outside_batch',
             '$path.observation_indices[$i]',
             index: value,
           );
         }
-        indices.add(value);
-        refs.addAll((observations[value]['refs'] as List).cast<String>());
+        final index = batch[value]['key'] as int;
+        indices.add(index);
+        refs.addAll((observations[index]['refs'] as List).cast<String>());
       }
       members.add((indices: indices.toList(), refs: refs.toList()));
     }
@@ -669,105 +823,105 @@ class TimelinePipeline {
     return topics;
   }
 
-  List<TimelinePipelineTopic> _reconciliation(
-    Map<String, dynamic> response,
-    List<TimelinePipelineTopic> topics,
-    List<Map<String, dynamic>> records,
-    bool allowDeferred,
-  ) {
-    final groups = response['groups'];
-    if (response.keys.any((key) => key != 'groups') || groups is! List) {
-      _invalid('groups_schema', 'groups');
+  /// One grouping call for one chunk: the offered existing groups and the
+  /// chunk's new topics. Null when no call is needed or the reply stayed
+  /// unusable (every topic of the chunk then stands alone).
+  Future<Map<String, dynamic>?> _placeChunk(
+    List<TimelineGroup> groups,
+    List<TimelineGroupTopic> topics,
+    List<TimelinePendingTopic> placing,
+    TimelineRecords records,
+    List<String> offered,
+    bool historyComplete, {
+    required List<String> refs,
+  }) async {
+    final index = timelineReconcileRequest(
+      groups,
+      topics,
+      placing,
+      records,
+      offered,
+    );
+    final groupCount = (index['groups'] as List).length;
+    final topicCount = (index['topics'] as List).length;
+    // A single new topic and nothing to join: it is its own group.
+    if (groupCount == 0 && topicCount < 2) return null;
+    final instructions = groupCount == 0
+        ? _coldReconcileInstructions
+        : _reconcileInstructions;
+    final input = <String, dynamic>{
+      'context': Map<String, dynamic>.from(_context)..remove('recent_since'),
+      if (groupCount > 0) 'groups': index['groups'],
+      'topics': index['topics'],
+      'history_complete': historyComplete,
+    };
+    final encoded = jsonEncode(input);
+    // A safety bound only: chunks hold at most 25 topics and their candidate
+    // groups stay near 30 KB.
+    if (instructions.length + encoded.length > 128000 ||
+        utf8.encode(instructions).length + utf8.encode(encoded).length >
+            220000) {
+      _metrics['timeline_reconcile_skipped_too_large'] = 1;
+      return null;
     }
-    final byId = {for (var i = 0; i < topics.length; i++) 't$i': topics[i]};
-    final seen = <String>{};
-    final result = <TimelinePipelineTopic>[];
-    for (var position = 0; position < groups.length; position++) {
-      final group = groups[position];
-      final path = 'groups[$position]';
-      if (group is! Map ||
-          group.keys.any((key) => key != 'members') ||
-          group['members'] is! List ||
-          (group['members'] as List).isEmpty) {
-        _invalid('members_schema', path);
-      }
-      final members = <TimelinePipelineTopic>[];
-      for (final id in group['members'] as List) {
-        if (id is! String || !byId.containsKey(id) || !seen.add(id)) {
-          _invalid('member_unknown_or_repeated', '$path.members');
+    try {
+      return await _validated('timeline_reconcile', instructions, input, (
+        response,
+        _,
+      ) {
+        // A topic listed twice keeps its first place instead of failing
+        // the whole reply (07).
+        final deduped = dedupeTimelineReconcile(response);
+        if (deduped.dropped > 0) {
+          _metrics['timeline_reconcile_repeated_kept_first'] =
+              (_metrics['timeline_reconcile_repeated_kept_first'] ?? 0) +
+              deduped.dropped;
         }
-        members.add(byId[id]!);
-      }
-      result.add(
-        TimelinePipelineTopic(
-          members.map((topic) => topic.title).join(' / '),
-          members.expand((topic) => topic.indices).toSet().toList()..sort(),
-          members.expand((topic) => topic.refs).toSet().toList(),
-        ),
-      );
+        final result = validateTimelineReconcile(
+          deduped.reply,
+          groupCount,
+          topicCount,
+        );
+        if (result.reason != null) {
+          _invalid(switch (result.reason) {
+            'reply_schema' => 'groups_schema',
+            'row_schema' || 'empty_members' => 'members_schema',
+            _ => 'member_unknown_or_repeated',
+          }, 'groups');
+        }
+        return result.value!;
+      }, refs: refs);
+    } on TimelinePipelineValidationFailure {
+      // Still unusable after its repair: every topic of the chunk stands
+      // alone and the existing groups are untouched.
+      _metrics['timeline_reconcile_host_fallback'] = 1;
+    } on ProfileContextFailure {
+      // The repair request outgrew one request: the same fallback.
+      _metrics['timeline_reconcile_skipped_too_large'] = 1;
     }
-    // Only confirmed merges are model decisions. Unlisted candidates stay
-    // independent, with their original title, observations and full references.
-    _metrics['timeline_reconcile_unlisted_topics'] =
-        topics.length - seen.length;
-    for (final entry in byId.entries) {
-      if (!seen.contains(entry.key)) result.add(entry.value);
-    }
-    if (!allowDeferred &&
-        _exceedsCapacity(
-          timelineWritingPlan(
-            result,
-            records,
-            maxRecords: maxWritingRecords,
-            maxCharacters: maxWritingCharacters,
-          ),
-        )) {
-      _invalid('group_exceeds_writing_capacity', 'groups');
-    }
-    return result;
+    return null;
   }
 
-  /// Inferred inheritance (a card without `prior_id` taking the only prior
-  /// card it shares a message with) is decided for the whole round before
-  /// any batch is written, so cards of different writing batches never both
-  /// take, and overwrite, one prior card. A message several topics use is
-  /// shared background and links no card to a prior one; a prior card still
-  /// reachable from more than one writing batch is inherited by none of
-  /// them. Either way the old card stays as history and the new cards get
-  /// their own keys. Within a batch, several claimants already inherit
-  /// nothing (see [ProfileWriter.encodeEntries]).
-  void _arbitrateInheritance(TimelineWritingPlan plan) {
-    String identity(String ref) => evidenceIdentities[ref] ?? ref;
-    final topicCount = <String, int>{};
-    for (final topic in plan.batches.expand((batch) => batch)) {
-      for (final ref in topic.refs.toSet()) {
-        topicCount[identity(ref)] = (topicCount[identity(ref)] ?? 0) + 1;
+  /// Each prior card belongs to one group (07, [assignTimelinePriorOwners]):
+  /// a batch may revise or inherit only the cards of its own groups, so
+  /// cards of different batches never both take one, and a message several
+  /// groups share links no card to a prior one.
+  void _assignPriorOwners(List<TimelineGroup> groups) {
+    final evidenceOf = <String, List<String>>{};
+    for (final entry in _priorKeysByEvidence.entries) {
+      for (final key in entry.value) {
+        evidenceOf.putIfAbsent(key, () => []).add(entry.key);
       }
     }
-    final shared = {
-      for (final entry in topicCount.entries)
-        if (entry.value > 1) entry.key,
-    };
-    final batchesByKey = <String, Set<int>>{};
-    for (var batch = 0; batch < plan.batches.length; batch++) {
-      for (final ref in plan.batches[batch].expand((topic) => topic.refs)) {
-        final id = identity(ref);
-        if (shared.contains(id)) continue;
-        for (final key in _priorKeysByEvidence[id] ?? const <String>{}) {
-          batchesByKey.putIfAbsent(key, () => {}).add(batch);
-        }
-      }
-    }
-    final contested = {
-      for (final entry in batchesByKey.entries)
-        if (entry.value.length > 1) entry.key,
-    };
-    _priorKeysByEvidence.removeWhere((ref, _) => shared.contains(ref));
-    for (final keys in _priorKeysByEvidence.values) {
-      keys.removeAll(contested);
-    }
-    _priorKeysByEvidence.removeWhere((_, keys) => keys.isEmpty);
-    _metrics['timeline_contested_prior_cards'] = contested.length;
+    _priorOwner
+      ..clear()
+      ..addAll(
+        assignTimelinePriorOwners(groups, [
+          for (final key in _priorIds.toList()..sort())
+            (id: key, evidenceIds: evidenceOf[key] ?? const <String>[]),
+        ]),
+      );
+    _metrics['timeline_owned_prior_cards'] = _priorOwner.length;
   }
 
   static bool _exceedsCapacity(TimelineWritingPlan plan) =>
@@ -801,6 +955,7 @@ class TimelinePipeline {
           timelinePriorIds: _usablePriorIds(draftKeys),
           timelineEvidenceIdentities: evidenceIdentities,
           timelinePriorKeysByEvidence: _inheritablePriorKeys,
+          knownText: _priorCardText,
         );
         accepted.add(row);
       } catch (error) {
@@ -838,6 +993,7 @@ class TimelinePipeline {
         timelinePriorIds: _usablePriorIds(draftKeys),
         timelineEvidenceIdentities: evidenceIdentities,
         timelinePriorKeysByEvidence: _inheritablePriorKeys,
+        knownText: _priorCardText,
         onTimelineDrop: (reason, entry) {
           final refs = (entry['evidence_ids'] as List).cast<String>().toList()
             ..sort();
@@ -873,6 +1029,7 @@ class TimelinePipeline {
     DateTime? now,
     List<Map<String, dynamic>> priorCards = const [],
     List<String>? newInputIds,
+    List<String>? changedInputIds,
   }) async {
     _metrics.clear();
     _firstValidationFailure = null;
@@ -965,23 +1122,24 @@ class TimelinePipeline {
           {...record, 'history_only': true},
     ];
     _inputEvidenceIds.addAll(records.map((r) => r['evidence_id'] as String));
-    final summaries = [
-      for (final card in priorCards)
-        if (card['policy_revision'] is int &&
-            card['policy_revision'] >= 2 &&
-            card['key'] is String &&
-            card['brief'] is Map)
-          {
-            'id': card['key'],
-            'title': card['brief']['title'],
-            'why_now': (card['brief']['why_now'] as String).substring(
-              0,
-              (card['brief']['why_now'] as String).length.clamp(0, 120),
-            ),
-            'anchor_date': (card['time'] as Map?)?['anchor_date'],
-          },
-    ].take(32).toList();
-    if (summaries.isNotEmpty) _context['prior_cards'] = summaries;
+    // Every published card is kept for its own group's batch; no cap (07).
+    _priorSummaries.clear();
+    _batchPriorSummaries = const [];
+    _batchPriorKeys = null;
+    for (final card in priorCards) {
+      if (card['policy_revision'] is int &&
+          card['policy_revision'] >= 2 &&
+          card['key'] is String &&
+          card['brief'] is Map) {
+        final whyNow = card['brief']['why_now'] as String;
+        _priorSummaries[card['key'] as String] = {
+          'id': card['key'],
+          'title': card['brief']['title'],
+          'why_now': whyNow.substring(0, whyNow.length.clamp(0, 120)),
+          'anchor_date': (card['time'] as Map?)?['anchor_date'],
+        };
+      }
+    }
     if (newInputIds != null) {
       final changed = newInputIds
           .where(_inputEvidenceIds.contains)
@@ -1047,7 +1205,7 @@ class TimelinePipeline {
     final candidates = <TimelinePipelineTopic>[
       if (direct && records.isNotEmpty)
         TimelinePipelineTopic(
-          '近期独立事项',
+          _directTopicTitle,
           List.generate(records.length, (i) => i),
           records.map((r) => r['evidence_id'] as String).toList(),
         ),
@@ -1059,16 +1217,27 @@ class TimelinePipeline {
       null,
     );
     var nextBatch = 0, screenedBatches = 0, screeningFailed = false;
+    // A screening batch the model still gets wrong after its repairs is left
+    // for the next round (its checkpoint-free request is the only one sent
+    // again); the other batches go on, so one bad reply cannot block the
+    // build. Every batch failing still fails the round.
+    final failedScreeningRefs = <String>{};
+    var failedScreeningBatches = 0;
+    TimelinePipelineValidationFailure? firstScreeningFailure;
     await Future.wait(
       List.generate(batches.length < 2 ? batches.length : 2, (_) async {
         while (!screeningFailed && nextBatch < batches.length) {
           final batch = nextBatch++;
           final rows = batches[batch];
+          // Batch-local keys: a record's position in the whole window moves
+          // when older records leave it, its place in its day's batch does not.
           final input = <String, dynamic>{
-            'records': rows,
+            'records': [
+              for (final (local, row) in rows.indexed) {...row, 'key': local},
+            ],
             'record_count': records.length,
             'context': _context,
-            'allowed_indices': rows.map((row) => row['key']).toList(),
+            'allowed_indices': [for (var i = 0; i < rows.length; i++) i],
             'history_complete': historyComplete,
             'writing_capacity': {
               'max_originals': maxWritingRecords,
@@ -1087,6 +1256,15 @@ class TimelinePipeline {
                   records[row['key'] as int]['evidence_id'] as String,
               ],
             );
+          } on TimelinePipelineValidationFailure catch (error) {
+            firstScreeningFailure ??= error;
+            failedScreeningBatches++;
+            screened[batch] = const [];
+            failedScreeningRefs.addAll([
+              for (final row in rows)
+                records[row['key'] as int]['evidence_id'] as String,
+            ]);
+            continue;
           } catch (_) {
             screeningFailed = true;
             rethrow;
@@ -1100,62 +1278,46 @@ class TimelinePipeline {
         }
       }),
     );
+    if (failedScreeningBatches > 0) {
+      _metrics['timeline_failed_selection_batches'] = failedScreeningBatches;
+      if (failedScreeningBatches == batches.length) {
+        throw firstScreeningFailure!;
+      }
+    }
     for (final topics in screened) {
       candidates.addAll(topics!);
     }
     _metrics['raw_topic_count'] = candidates.length;
-    var topics = candidates;
-    if (candidates.length > 1) {
-      final input = <String, dynamic>{
-        'context': _context,
-        'topics': [
-          for (var i = 0; i < candidates.length; i++)
-            {
-              'id': 't$i', 'title': candidates[i].title,
-              // Every complete observation was inspected in its screening batch.
-              // This small routing index is not evidence and repeats no source prose.
-              'observation_indices': candidates[i].indices,
-              'from':
-                  (candidates[i].indices
-                          .map((id) => index[id]['at'] as String)
-                          .toList()
-                        ..sort())
-                      .first,
-              'to':
-                  (candidates[i].indices
-                          .map((id) => index[id]['at'] as String)
-                          .toList()
-                        ..sort())
-                      .last,
-              'groups': candidates[i].indices
-                  .map((id) => index[id]['group'])
-                  .toSet()
-                  .toList(),
-              'relations': candidates[i].indices
-                  .map((id) => index[id]['relation'])
-                  .toSet()
-                  .toList(),
-              'original_records': candidates[i].refs.length,
-            },
-        ],
-        'history_complete': historyComplete,
-        'writing_capacity': {
-          'max_originals': maxWritingRecords,
-          'max_original_characters': maxWritingCharacters,
-        },
-      };
-      topics = await _validated(
-        'timeline_reconcile',
-        _reconcileInstructions,
-        input,
-        (response, relaxed) =>
-            _reconciliation(response, candidates, records, relaxed),
-        refs: candidates.expand((topic) => topic.refs),
+    // 07: groups found in earlier rounds stay fixed and only new topics are
+    // placed. Group members are durable ids; without a previous publication
+    // the stored index describes cards that are gone, so it starts empty.
+    String durable(String ref) => evidenceIdentities[ref] ?? ref;
+    final aliasOf = <String, String>{};
+    final positionOf = <String, int>{};
+    for (var i = 0; i < records.length; i++) {
+      final alias = records[i]['evidence_id'] as String;
+      aliasOf[durable(alias)] = alias;
+      positionOf[alias] = i;
+    }
+    TimelineGroupRecord? groupRecord(String id) {
+      final position = positionOf[aliasOf[id]];
+      if (position == null) return null;
+      final record = records[position];
+      // A person author (never the user) ranks candidate groups (07 step 2).
+      final author = record['author'];
+      return TimelineGroupRecord(
+        '${record['created_at']}',
+        '${record['chat'] ?? ''}',
+        '${record['text'] ?? ''}',
+        author is Map && author['kind'] == 'person' && author['is_user'] != true
+            ? '${author['key']}'
+            : null,
       );
     }
-    // A singleton already over writing capacity cannot be screened by truncation.
-    topics = [
-      ...topics,
+
+    final allTopics = [
+      ...candidates,
+      // A singleton already over writing capacity cannot be screened by truncation.
       for (final i in oversized)
         TimelinePipelineTopic(
           '待处理原文',
@@ -1163,13 +1325,253 @@ class TimelinePipeline {
           [records[i]['evidence_id'] as String],
         ),
     ];
-    final plan = timelineWritingPlan(
-      topics,
-      records,
-      maxRecords: maxWritingRecords,
-      maxCharacters: maxWritingCharacters,
+    final groupTopics = [
+      for (final topic in allTopics)
+        TimelineGroupTopic(topic.title, [
+          for (final ref in topic.refs) durable(ref),
+        ]),
+    ];
+    await authorize();
+    final stored = newInputIds == null
+        ? emptyTimelineGroupIndex()
+        : await () async {
+            final saved = await loadCheckpoint?.call(_groupIndexKey);
+            // Kept in the stage envelope; another recipe's index is not read.
+            return readTimelineGroupIndex(
+              saved?['recipe'] == recipe ? saved!['response'] : null,
+            );
+          }();
+    await authorize();
+    var groups = pruneTimelineGroups([
+      for (final group in stored['groups'] as List)
+        Map<String, dynamic>.from(group as Map),
+    ], aliasOf.containsKey);
+    final assigned = assignTimelineTopics(groups, groupTopics);
+    _metrics['timeline_attached_topics'] = assigned.attached.length;
+    _metrics['timeline_pending_topics'] = assigned.pending.length;
+    // An original over writing capacity is its own group without asking.
+    final asked = [
+      for (final entry in assigned.pending)
+        if (entry.topic < candidates.length) entry,
+    ];
+    final alone = [
+      for (final entry in assigned.pending)
+        if (entry.topic >= candidates.length) entry,
+    ];
+    // 07 step 2: the topics to place roll forward in time-ordered chunks, each
+    // one grouping call that sees the groups the earlier chunks made (a cold
+    // start or a rebuild), and only its candidate groups once their
+    // summaries outgrow one request.
+    var unlisted = 0, chunks = 0, candidateChunks = 0;
+    // While rolling grouping is paused (07 step 2), every new topic is placed
+    // in one call, as in step 1.
+    for (final chunk
+        in timelineRollingReconcile
+            ? timelineTopicChunks(groupTopics, asked, groupRecord)
+            : [if (asked.isNotEmpty) asked]) {
+      final local = assignTimelineTopics(groups, [
+        for (final entry in chunk) groupTopics[entry.topic],
+      ]);
+      final placing = [
+        for (final entry in local.pending)
+          TimelinePendingTopic(chunk[entry.topic].topic, entry.overlaps),
+      ];
+      if (placing.isEmpty) continue;
+      final offered = timelineCandidateGroups(
+        groups,
+        groupTopics,
+        placing,
+        groupRecord,
+      );
+      chunks++;
+      if (offered.length <
+          groups
+              .where((g) => (g['refs'] as List).length < timelineGroupMaxRefs)
+              .length) {
+        candidateChunks++;
+      }
+      final reply = await _placeChunk(
+        groups,
+        groupTopics,
+        placing,
+        groupRecord,
+        offered,
+        historyComplete,
+        refs: [
+          for (final entry in placing) ...allTopics[entry.topic].refs,
+          for (final group in groups)
+            if (offered.contains(group['group_id']))
+              for (final id in group['refs'] as List) ?aliasOf[id],
+        ],
+      );
+      final listed = {
+        for (final row in (reply?['attach'] as List?) ?? const []) row['topic'],
+        for (final row in (reply?['new_groups'] as List?) ?? const [])
+          ...row['members'] as List,
+      };
+      unlisted += placing.length - listed.length;
+      groups = applyTimelineReconcile(
+        groups,
+        groupTopics,
+        placing,
+        reply,
+        groupRecord,
+        offered,
+      );
+    }
+    _metrics['timeline_reconcile_unlisted_topics'] = unlisted;
+    _metrics['timeline_reconcile_chunks'] = chunks;
+    _metrics['timeline_reconcile_candidate_chunks'] = candidateChunks;
+    groups = applyTimelineReconcile(
+      groups,
+      groupTopics,
+      alone,
+      null,
+      groupRecord,
     );
+    Future<void> saveGroups() async {
+      await authorize();
+      await saveCheckpoint?.call(
+        _groupIndexKey,
+        {
+          'recipe': recipe,
+          'response': {
+            'schema_version': timelineGroupIndexVersion,
+            'groups': groups,
+          },
+        },
+        [
+          for (final group in groups)
+            for (final id in group['refs'] as List) ?aliasOf[id],
+        ],
+      );
+      await authorize();
+    }
+
+    await saveGroups();
+    // Only a group whose source set differs from the one its cards were
+    // published from, or one of whose originals changed, is written again.
+    // Only an edit of an original a group was published from makes it dirty
+    // without a membership change; a record left uncovered elsewhere is not
+    // one (07). Without the host's list, every new input counts.
+    final changed = {
+      for (final id
+          in changedInputIds ??
+              (_context['new_input_ids'] as List?)?.cast<String>() ??
+              const <String>[])
+        durable(id),
+    };
+    final dirty = dirtyTimelineGroups(groups, changed);
+    // A group about to be written is pending until its cards are out: if its
+    // batch fails, the next round still finds it dirty even though the edit
+    // that made it dirty is no longer reported as one (07).
+    if (dirty.isNotEmpty) {
+      final pending = {for (final group in dirty) group['group_id']};
+      groups = [
+        for (final group in groups)
+          pending.contains(group['group_id'])
+              ? {...group, 'published_refs_hash': null}
+              : group,
+      ];
+      await saveGroups();
+    }
+    _assignPriorOwners(groups);
+    final groupById = {for (final group in groups) group['group_id']: group};
+    TimelinePipelineTopic topicOfGroup(TimelineGroup group) {
+      final refs = [for (final id in group['refs'] as List) ?aliasOf[id]]
+        ..sort((a, b) => positionOf[a]!.compareTo(positionOf[b]!));
+      return TimelinePipelineTopic(group['title'] as String, [
+        for (final ref in refs) positionOf[ref]!,
+      ], refs);
+    }
+
+    // Group batches are cut by group id, so one new group changes one of
+    // them; each writing batch knows which groups it holds.
+    final planBatches = <List<TimelinePipelineTopic>>[];
+    final batchGroups = <List<String>>[];
+    final deferred = <TimelinePipelineTopic>[];
+    final truncatedTopics = <TimelinePipelineTopic>[];
+    // A changed group keeps its new originals whole and its history trimmed
+    // to anchors, as the desktop does (07 step 2): the published cards'
+    // originals, its first message, state changes, the messages just before.
+    final newAliases = {
+      for (final id in (_context['new_input_ids'] as List?) ?? const []) id,
+    };
+    final publishedEvidence = <String>{
+      for (final key in _priorIds)
+        ...((_priorEntries[key]?['evidence_ids'] as List?) ?? const [])
+            .whereType<String>(),
+    };
+    final anchored = <TimelinePipelineTopic>{};
+    TimelinePipelineTopic anchoredTopic(TimelineGroup group) {
+      final topic = topicOfGroup(group);
+      // Anchors are chosen by durable id, as on the desktop, so equal times
+      // break the same way on both ends.
+      final trimmed = timelineAnchoredIds(
+        [
+          for (final ref in topic.refs)
+            (
+              id: durable(ref),
+              at: '${records[positionOf[ref]!]['created_at']}',
+              text: '${records[positionOf[ref]!]['text'] ?? ''}',
+            ),
+        ],
+        {
+          for (final ref in topic.refs)
+            if (newAliases.contains(ref)) durable(ref),
+        },
+        {
+          for (final ref in topic.refs)
+            if (publishedEvidence.contains(ref)) durable(ref),
+        },
+      );
+      // A member no longer in the window is history this request lacks too.
+      final missing = topic.refs.length < (group['refs'] as List).length;
+      if (trimmed.historyComplete && !missing) return topic;
+      final kept = trimmed.ids.toSet();
+      final part = TimelinePipelineTopic(topic.title, topic.indices, [
+        for (final ref in topic.refs)
+          if (kept.contains(durable(ref))) ref,
+      ]);
+      anchored.add(part);
+      return part;
+    }
+
+    for (final ids in timelineGroupBatches(dirty)) {
+      final members = [for (final id in ids) anchoredTopic(groupById[id]!)];
+      final part = timelineWritingPlan(
+        members,
+        records,
+        maxRecords: maxWritingRecords,
+        maxCharacters: maxWritingCharacters,
+      );
+      deferred.addAll(part.deferred);
+      truncatedTopics.addAll(part.truncated);
+      // An anchored group was read without its whole history.
+      truncatedTopics.addAll(
+        part.batches.expand((batch) => batch).where(anchored.contains),
+      );
+      for (final batch in part.batches) {
+        planBatches.add(batch);
+        // A truncated part keeps its topic's index list.
+        batchGroups.add([
+          for (final topic in batch)
+            ids[members.indexWhere(
+              (member) => identical(member.indices, topic.indices),
+            )],
+        ]);
+      }
+    }
+    final plan = TimelineWritingPlan(planBatches, deferred, truncatedTopics);
+    final topics = [for (final group in dirty) topicOfGroup(group)];
     _metrics.addAll({
+      'timeline_group_count': groups.length,
+      'timeline_largest_group_refs': groups.fold<int>(
+        0,
+        (n, g) =>
+            (g['refs'] as List).length > n ? (g['refs'] as List).length : n,
+      ),
+      'timeline_dirty_groups': dirty.length,
       'timeline_selected_topics': topics.length,
       'largest_topic_records': topics.fold<int>(
         0,
@@ -1185,10 +1587,89 @@ class TimelinePipeline {
       'timeline_total_batches': plan.batches.length,
       'timeline_pending_batches': plan.batches.length,
     });
-    _arbitrateInheritance(plan);
+    // A split group's card goes to one part only: the first holding one of
+    // its originals that belongs to the group, else the group's first part.
+    final evidenceOf = <String, Set<String>>{};
+    for (final entry in _priorKeysByEvidence.entries) {
+      for (final key in entry.value) {
+        evidenceOf.putIfAbsent(key, () => {}).add(entry.key);
+      }
+    }
+    final priorPart = <String, int>{};
+    for (final entry in _priorOwner.entries) {
+      final parts = [
+        for (var i = 0; i < plan.batches.length; i++)
+          if (batchGroups[i].contains(entry.value)) i,
+      ];
+      if (parts.isEmpty) continue;
+      final own = {...(groupById[entry.value]!['refs'] as List).cast<String>()};
+      final evidence = evidenceOf[entry.key] ?? const <String>{};
+      priorPart[entry.key] = parts.firstWhere(
+        (i) => plan.batches[i].any(
+          (topic) => topic.refs.any((ref) {
+            final id = durable(ref);
+            return evidence.contains(id) && own.contains(id);
+          }),
+        ),
+        orElse: () => parts.first,
+      );
+    }
+    final batchDone = List<bool>.filled(plan.batches.length, false);
+    final batchCards = List<List<String>>.generate(
+      plan.batches.length,
+      (_) => [],
+    );
+    final recordedGroups = <String>{};
     final truncated = plan.truncated.toSet();
     final writtenRefs = <String>{};
     final entries = <String, Map<String, dynamic>>{};
+    // Records every group not yet recorded whose batches are all done, not
+    // only the latest batch's: a snapshot held back earlier is out once a
+    // later one is. Each part's cards compete only among its own groups.
+    Future<void> recordDone() async {
+      final done = [
+        for (final id in {for (final ids in batchGroups) ...ids})
+          if (!recordedGroups.contains(id) &&
+              [
+                for (var i = 0; i < plan.batches.length; i++)
+                  if (batchGroups[i].contains(id)) i,
+              ].every((i) => batchDone[i]))
+            id,
+      ];
+      if (done.isEmpty) return;
+      final now = localNow.toUtc().toIso8601String();
+      for (var i = 0; i < plan.batches.length; i++) {
+        final mine = [
+          for (final id in batchGroups[i])
+            if (done.contains(id)) id,
+        ];
+        if (mine.isEmpty) continue;
+        groups = recordTimelineBatch(
+          groups,
+          mine,
+          [
+            for (final key in batchCards[i])
+              if (entries[key] case final entry?)
+                (
+                  id: key,
+                  refs: [
+                    for (final ref in entry['evidence_ids'] as List)
+                      durable(ref as String),
+                  ],
+                ),
+          ],
+          const [],
+          now,
+          batchGroups[i],
+        );
+      }
+      recordedGroups.addAll(done);
+      await saveGroups();
+    }
+
+    // The host's final publication may succeed where every progress
+    // snapshot was held back; it then records what is still unrecorded.
+    _recordPublished = recordDone;
     final originals = {
       for (final record in records) record['evidence_id']: record,
     };
@@ -1198,29 +1679,57 @@ class TimelinePipeline {
       coverage: coverage,
       deferredTopics: plan.deferred.length,
       completedBatches: _metrics['timeline_completed_batches']!,
-      totalBatches: plan.batches.length,
+      // A screening batch left for the next round keeps the result partial.
+      totalBatches: plan.batches.length + failedScreeningBatches,
       retractedKeys: retracted.difference(entries.keys.toSet()).toList(),
     );
-    Future<void> publish() async {
+    // True unless the host held the snapshot back.
+    Future<bool> publish() async {
       await authorize();
+      var published = true;
       if (entries.isNotEmpty || retracted.isNotEmpty) {
-        await onPublish?.call(snapshot());
+        published = await onPublish?.call(snapshot()) != false;
       }
       await authorize();
+      return published;
     }
 
     final unfinishedRefs = <String>{};
+    _pendingEvidenceIds.addAll(failedScreeningRefs);
     TimelinePipelineValidationFailure? firstBatchFailure;
     for (var batch = 0; batch < plan.batches.length; batch++) {
       final batchTopics = plan.batches[batch];
       final ids = batchTopics.expand((topic) => topic.refs).toSet();
       final messages = [for (final id in ids) originals[id]!];
+      // This batch revises only the published cards of its own groups (07).
+      _batchPriorKeys = {
+        for (final entry in priorPart.entries)
+          if (entry.value == batch) entry.key,
+      };
+      _batchPriorSummaries = [
+        for (final key in _batchPriorKeys!.toList()..sort())
+          ?_priorSummaries[key],
+      ];
       final material = <String, dynamic>{
-        'context': _context,
+        // The window start is the host's: originals before it are marked
+        // history_only, so the request does not depend on the date (07).
+        'context': {
+          for (final entry in _context.entries)
+            if (entry.key != 'recent_since') entry.key: entry.value,
+          if (_batchPriorSummaries.isNotEmpty)
+            'prior_cards': _batchPriorSummaries,
+        },
         'messages': messages,
         'timeline_topics': [
           for (final topic in batchTopics)
-            {'title': topic.title, 'evidence_ids': topic.refs},
+            {
+              'title': topic.title,
+              'evidence_ids': topic.refs,
+              // A grouped matter gets one card (07 step 2); the unscreened
+              // pass-through of a small window may hold several.
+              if (timelineRollingReconcile && topic.title != _directTopicTitle)
+                'one_matter': true,
+            },
         ],
         // A truncated topic was read only from its latest originals.
         'history_complete':
@@ -1232,7 +1741,7 @@ class TimelinePipeline {
       final baseInstructions =
           '$_composeInstructions${_context.containsKey('new_input_ids')
               ? '\n$timelineDeltaRules'
-              : _context.containsKey('prior_cards')
+              : _batchPriorSummaries.isNotEmpty
               ? '\n$timelinePriorRules'
               : ''}';
       final instructions = completeLines == null
@@ -1254,12 +1763,15 @@ class TimelinePipeline {
       final displaced = <Map<String, dynamic>>[];
       var delivered = 0;
       // Takes a written card back. A card that revised an earlier one puts
-      // that earlier card back as it was; a card new in this run is removed.
+      // that earlier card back as it was (the review rejected the rewrite,
+      // not the matter), and the group still owns it for its next revision;
+      // a card new in this run is removed.
       void withdraw(String key) {
         entries.remove(key);
         final prior = _priorEntries[key];
         if (_priorIds.contains(key) && prior != null) {
           entries[key] = Map<String, dynamic>.from(prior);
+          batchCards[batch].add(key);
         } else {
           retracted.add(key);
         }
@@ -1536,7 +2048,7 @@ class TimelinePipeline {
           await saveCheckpoint?.call(composeKey, {
             'recipe': recipe,
             'response': {'timeline': acceptedRows},
-          });
+          }, ids);
           await authorize();
         }
         writtenRefs.addAll(ids);
@@ -1587,6 +2099,7 @@ class TimelinePipeline {
           for (final key in batchKeys.difference(kept)) {
             withdraw(key);
           }
+          batchCards[batch].addAll(kept);
         }
         if (!incomplete) _completedEvidenceIds.addAll(ids);
       } on TimelinePipelineValidationFailure catch (error) {
@@ -1596,6 +2109,7 @@ class TimelinePipeline {
       if (incomplete) unfinishedRefs.addAll(ids);
       _pendingEvidenceIds
         ..clear()
+        ..addAll(failedScreeningRefs)
         ..addAll(unfinishedRefs)
         ..addAll(
           plan.batches
@@ -1613,8 +2127,23 @@ class TimelinePipeline {
           batch -
           1 +
           _metrics['timeline_incomplete_batches']!;
-      await publish();
+      final published = await publish();
+      // A group whose every batch was published whole takes the published
+      // source set and its card keys, so a resumed run writes only the
+      // groups still left (07).
+      batchDone[batch] = !incomplete;
+      if (published) await recordDone();
     }
+    // One card per group is the rule (07 step 2); a group that still wrote
+    // several is counted, never cut.
+    _metrics['timeline_multi_card_groups'] = [
+      for (final group in groups)
+        if (recordedGroups.contains(group['group_id']) &&
+            (group['card_ids'] as List).length > 1)
+          group,
+    ].length;
+    _batchPriorKeys = null;
+    _batchPriorSummaries = const [];
     if (entries.isEmpty && _metrics['timeline_incomplete_batches']! > 0) {
       if (firstBatchFailure != null) throw firstBatchFailure;
       throw StateError('profile_timeline_invalid');

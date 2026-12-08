@@ -49,7 +49,12 @@ final _displayLocalhost = RegExp(
   caseSensitive: false,
 );
 
-void _validateDisplayQuality(Map item, int index, Map originals) {
+void _validateDisplayQuality(
+  Map item,
+  int index,
+  Map originals,
+  List<String> knownText,
+) {
   final citedText = [
     for (final ref in item['evidence_ids'] as List)
       if (originals[ref]['text'] is String) originals[ref]['text'] as String,
@@ -64,7 +69,10 @@ void _validateDisplayQuality(Map item, int index, Map originals) {
         r'(?<![A-Za-z0-9_])' + RegExp.escape(alias[0]!) + r'(?![A-Za-z0-9_])',
         caseSensitive: false,
       );
-      if (!citedText.any(originalToken.hasMatch)) {
+      // A token the card being revised already showed (from its own sources
+      // then) is not a leaked alias either.
+      if (!citedText.any(originalToken.hasMatch) &&
+          !knownText.any(originalToken.hasMatch)) {
         reject('internal_alias');
       }
     }
@@ -172,6 +180,7 @@ void validateProfileEntries(
   dynamic entries,
   Map<dynamic, dynamic> originals, {
   int maxEntries = 100,
+  List<String> knownText = const [],
 }) {
   final evidence = originals.keys.toSet();
   if (entries is! List || entries.length > maxEntries) {
@@ -376,7 +385,7 @@ void validateProfileEntries(
             .toList(),
       });
     }
-    _validateDisplayQuality(item, index, originals);
+    _validateDisplayQuality(item, index, originals, knownText);
     if (kind == 'todo_candidate' && (item['text'] as String).length > 200) {
       reject('todo_text_too_long', '.text');
     }

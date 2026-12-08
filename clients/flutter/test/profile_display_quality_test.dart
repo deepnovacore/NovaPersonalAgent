@@ -36,6 +36,25 @@ void main() {
       },
     );
   }
+  test('a token the revised card already showed is kept, an unseen one is not', () {
+    final prior = ['{"title":"延迟答复：局域网 P50 10ms"}'];
+    expect(
+      () => validateProfileEntries(
+        [profile('延迟复测后 P50 降到 8ms')],
+        originals,
+        knownText: prior,
+      ),
+      returnsNormally,
+    );
+    expect(
+      () => validateProfileEntries(
+        [profile('与p3复测延迟')],
+        originals,
+        knownText: prior,
+      ),
+      throwsA(isA<ProfileValidationFailure>()),
+    );
+  });
   for (final address in [
     '192.168.1.10',
     '10.1.2.3',
@@ -176,7 +195,7 @@ void main() {
     },
   );
 
-  test('the profile speaks to the user as 你, never as 我', () async {
+  test('the profile names the user by the {user} token, never as 我 or 你', () async {
     final prompts = <String, String>{};
     final writer = ProfileWriter(
       complete: (stage, instructions, input) async {
@@ -205,7 +224,8 @@ void main() {
         'text': '我在协调接口验收',
       },
     ]);
-    expect(prompts['profile_compact'], contains('用第二人称“你”称呼本人'));
-    expect(prompts['observations'], contains('不用第一人称“我”'));
+    expect(prompts['profile_compact'], contains('提到本人时中文写占位符{user}'));
+    expect(prompts['profile_compact'], contains('不用“我”“你”“用户”'));
+    expect(prompts['observations'], contains('不写“我”“你”“用户”或名字'));
   });
 }

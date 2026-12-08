@@ -1,3 +1,4 @@
+import {OwnerGateCache} from '../personal-agent/owner-gate.js'
 import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
 import {distinctNames} from '../personal-agent/device-mention.js'
 import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
@@ -11,7 +12,7 @@ import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import {SpaceSchedules} from '../personal-agent/space-schedules.js'
 import type {DeviceInfo} from '../personal-agent/settings-sync.js'
-import {backgroundAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
+import {backgroundAllows, timelineProfileAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
@@ -434,6 +435,8 @@ export class RealtimeAssembly {
     readonly speechEnvironment?:NodeJS.ProcessEnv
     readonly createPersonalMemory?: () => PersonalMemoryResource
     readonly backgroundAllowed?: (work: BackgroundWork) => boolean
+    /** D14: the owner decision or this device's choice to update the Timeline and profile too. */
+    readonly timelineProfileAllowed?: () => boolean
     /** 14: the Space directory whose binding the conversation and settings logs ride on. */
     readonly spaceDirectory?: string
     readonly personalMemoryOpenTimeoutMs?: number
@@ -470,6 +473,7 @@ export class RealtimeAssembly {
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),
       ...(input.backgroundAllowed?{backgroundAllowed:input.backgroundAllowed}:{}),
+      ...(input.timelineProfileAllowed?{timelineProfileAllowed:input.timelineProfileAllowed,ownerGate:new OwnerGateCache(request=>this.space(request),()=>this.spaceDeviceNames(),()=>this.personalAgent.ownerGateChanged())}:{}),
       newsLanguage: input.core.personalAgentConfig?.newsLanguage ?? 'en',
       profileParticipantMessages: input.core.personalAgentConfig?.profileParticipantMessages === true,
       path: spaceConfig?.personal_path ?? input.core.personalAgentConfig?.path ?? join(mkdtempSync(join(realpathSync(tmpdir()), 'nova-personal-')), 'personal.json'),
@@ -1910,7 +1914,7 @@ export function composeRealtime(
   const memoryConsumerFingerprint = options.memoryConsumerFingerprint ?? configuredMemoryConsumer(options.settings,options.memoryReadMode ?? 'voice')
   return buildRealtimeAssembly({
     ...(memoryConsumerFingerprint ? {memoryConsumerFingerprint} : {}),
-    ...(localLedger ? {backgroundAllowed} : {}),
+    ...(localLedger ? {backgroundAllowed, timelineProfileAllowed: () => timelineProfileAllows(spaceDirectory)} : {}),
     ...(localLedger && spaceDirectory !== null ? {spaceDirectory} : {}),
     core,
     provider,

@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
+import {emptyTimelineGroupIndex,readTimelineGroupIndex,type TimelineGroupIndex} from '../model/timeline-groups.js'
 
 const HOUR=60*60*1000
 /** Positive and negative screening indexes age out with the timeline's own two-week window. */
@@ -7,9 +8,10 @@ const HOUR=60*60*1000
 const INDEX_TTL=14*24*HOUR
 /** Cached stage replies only describe one model/system/prompt triple; a day is long enough to absorb repeated runs. */
 const STAGE_TTL=24*HOUR
-const MAX_TOPICS=256
+/** A 30-day window screened day by day yields several hundred topics; all of them must survive between rounds. */
+const MAX_TOPICS=1024
 const MAX_SCREENED=4096
-const MAX_STAGES=128
+const MAX_STAGES=512
 /** Leave headroom below BoundedJsonStore's 4MB limit; a write that cannot fit is skipped instead of failing the run. */
 const MAX_WRITE_BYTES=3*1024*1024
 const WRITE_DEBOUNCE_MS=1000
@@ -19,7 +21,9 @@ const topicSchema=z.object({scope:z.string(),title:z.string(),at:z.number(),memb
 const screenedSchema=z.object({scope:z.string(),id:z.string(),version:z.string(),at:z.number()})
 export const timelineCacheStageKindSchema=z.enum(['select','reconcile','batch'])
 const stageSchema=z.object({key:z.string(),kind:timelineCacheStageKindSchema,at:z.number(),payload:z.unknown()})
-const documentSchema=z.object({version:z.literal(1),topics:z.array(topicSchema),screened:z.array(screenedSchema),stages:z.array(stageSchema)})
+/** The incremental group index of each account scope (07). Optional, so a cache written before it still opens. */
+const groupIndexSchema=z.object({scope:z.string(),at:z.number(),index:z.unknown()})
+const documentSchema=z.object({version:z.literal(1),topics:z.array(topicSchema),screened:z.array(screenedSchema),stages:z.array(stageSchema),group_indexes:z.array(groupIndexSchema).optional()})
 type Document=z.infer<typeof documentSchema>
 type TopicEntry=z.infer<typeof topicSchema>
 type StageEntry=z.infer<typeof stageSchema>
@@ -52,6 +56,9 @@ export interface TimelineCacheRun {
  getTopics():TimelineCacheTopic[]
  getScreened():{id:string;version:string}[]
  appendBatchResult(result:{topics:readonly TimelineCachedTopic[];screened:readonly {id:string;version:string}[]}):void
+ /** The groups this scope's cards were written from; empty when there are none yet. */
+ getGroupIndex?():TimelineGroupIndex
+ putGroupIndex?(index:TimelineGroupIndex):void
  getStage(key:string):TimelineCacheStage|undefined
  putStage(key:string,kind:TimelineCacheStageKind,payload:unknown):void
  deleteStage(key:string):void
@@ -72,6 +79,8 @@ export interface TimelineRunOptions {
  readonly beforeModelCall?:(waited:boolean)=>Promise<void>
  /** Told of each model call as it is sent, for the run's record. */
  readonly onModelCall?:()=>void
+ /** The ids the host will publish these generated cards under (undefined for one it would drop); the group index records them. */
+ readonly identify?:(cards:readonly import('./timeline-brief.js').TimelineReplyCard[])=>(string|undefined)[]
 }
 export interface TimelineCacheOptions {
  readonly now?:()=>number
@@ -108,6 +117,8 @@ export class TimelineCache implements TimelineCachePort {
    getTopics:()=>current()?this.#topics(scope):[],
    getScreened:()=>current()?this.#screened(scope):[],
    appendBatchResult:result=>{if(current())this.#append(scope,result)},
+   getGroupIndex:()=>current()?this.#groupIndex(scope):emptyTimelineGroupIndex(),
+   putGroupIndex:index=>{if(current())this.#putGroupIndex(scope,index)},
    getStage:key=>current()?this.#stage(key):undefined,
    putStage:(key,kind,payload)=>{if(current())this.#put(key,kind,payload)},
    deleteStage:key=>{if(current())this.#delete(key)},
@@ -152,6 +163,15 @@ export class TimelineCache implements TimelineCachePort {
   this.#document=this.#prune(this.#document)
   this.#touch()
  }
+ #groupIndex(scope:string):TimelineGroupIndex{
+  return readTimelineGroupIndex(this.#document.group_indexes?.find(entry=>entry.scope===scope)?.index)
+ }
+ #putGroupIndex(scope:string,index:TimelineGroupIndex):void{
+  const stored=clone(index)
+  if(stored===undefined)return
+  this.#document={...this.#document,group_indexes:[...(this.#document.group_indexes??[]).filter(entry=>entry.scope!==scope),{scope,at:this.#now(),index:stored}]}
+  this.#touch()
+ }
  #stage(key:string):TimelineCacheStage|undefined{
   const now=this.#now(),entry=this.#document.stages.find(stage=>stage.key===key)
   if(!entry||now-entry.at>STAGE_TTL)return undefined
@@ -177,7 +197,8 @@ export class TimelineCache implements TimelineCachePort {
   const topics=document.topics.filter(topic=>now-topic.at<=INDEX_TTL).sort((a,b)=>a.at-b.at).slice(-MAX_TOPICS)
   const screened=document.screened.filter(entry=>now-entry.at<=INDEX_TTL).sort((a,b)=>a.at-b.at).slice(-MAX_SCREENED)
   const stages=document.stages.filter(stage=>now-stage.at<=STAGE_TTL).sort((a,b)=>a.at-b.at).slice(-MAX_STAGES)
-  return {version:1,topics,screened,stages}
+  // A group index lives while its groups do: the generator drops groups whose originals all left the window.
+  return {version:1,topics,screened,stages,...(document.group_indexes?.length?{group_indexes:document.group_indexes}:{})}
  }
  #touch():void{
   this.#dirty=true
@@ -201,12 +222,24 @@ export class TimelineCache implements TimelineCachePort {
   try{
    const document=this.#prune(this.#document)
    const stages=[...document.stages]
-   // Byte eviction is by oldest stage first: the index keeps every reusable topic, while a
-   // day-old model reply is the cheapest thing to lose.
+   // Byte eviction is by oldest stage first, written batches before screening and grouping replies: those are small, and
+   // losing one re-bills a whole screening pass or regroups every batch after it. The index keeps every reusable topic.
    let text=JSON.stringify({...document,stages})
-   while(Buffer.byteLength(text)>MAX_WRITE_BYTES&&stages.length){stages.shift();text=JSON.stringify({...document,stages})}
+   while(Buffer.byteLength(text)>MAX_WRITE_BYTES&&stages.length){const batch=stages.findIndex(stage=>stage.kind==='batch');stages.splice(batch>=0?batch:0,1);text=JSON.stringify({...document,stages})}
+   // An index too large on its own keeps its newest entries rather than leaving an old file on disk: an evicted topic or
+   // screened message is screened again on a later run, never trusted from a stale copy.
+   const topics=[...document.topics],screened=[...document.screened]
+   while(Buffer.byteLength(text)>MAX_WRITE_BYTES&&(topics.length||screened.length)){
+    if(topics.length>=screened.length/8)topics.splice(0,Math.max(1,topics.length>>3));else screened.splice(0,Math.max(1,screened.length>>3))
+    text=JSON.stringify({...document,topics,screened,stages})
+   }
+   // Group indexes too large on their own are dropped rather than leaving older publication hashes on disk: the next run
+   // regroups from scratch instead of trusting a stale copy.
+   let groupIndexes=document.group_indexes
+   if(Buffer.byteLength(text)>MAX_WRITE_BYTES&&groupIndexes?.length){groupIndexes=undefined;const {group_indexes:_dropped,...rest}=document;text=JSON.stringify({...rest,topics,screened,stages})}
    if(Buffer.byteLength(text)>MAX_WRITE_BYTES)return
-   await this.#store.write({...document,stages})
+   if(groupIndexes===undefined&&document.group_indexes?.length){const {group_indexes:_dropped,...rest}=document;this.#document={...this.#document,group_indexes:[]};await this.#store.write({...rest,topics,screened,stages});return}
+   await this.#store.write({...document,topics,screened,stages})
   }catch{/* the cache is optional; generation must not fail because the index could not be persisted */}
  }
 }

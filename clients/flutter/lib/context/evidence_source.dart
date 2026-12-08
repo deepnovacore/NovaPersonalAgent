@@ -209,9 +209,14 @@ class EvidenceHub {
           message,
       ...localRecords ?? await readLocal(),
     ];
-    return rows..sort(
-      (a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int),
-    );
+    // Ties in time keep one order every run: the aliases models see, and so
+    // every saved stage, follow it.
+    return rows..sort((a, b) {
+      final time = (a['created_at'] as int).compareTo(b['created_at'] as int);
+      return time != 0
+          ? time
+          : '${a['evidence_id']}'.compareTo('${b['evidence_id']}');
+    });
   }
 
   /// Still-readable originals by id. [feishuAllowed] false leaves Feishu out.

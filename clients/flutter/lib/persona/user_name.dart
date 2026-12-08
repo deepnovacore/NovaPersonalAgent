@@ -28,6 +28,46 @@ bool userNameValid(String name) {
 /// 「关于你」) reads it.
 String activeUserName = '';
 
+/// Timeline and profile text names its owner by this token, so a new form
+/// of address needs no regeneration.
+const userToken = '{user}';
+
+/// [value] with every [userToken] swapped for what the assistant calls the
+/// user ([name], else [activeUserName]), or 你 when none is set. Maps and
+/// lists are copied only where a string changes; a copied map is a
+/// `Map<String, dynamic>`, as decoded JSON is.
+T addressUser<T>(T value, [String? name]) {
+  final called = (name ?? activeUserName).trim();
+  final address = called.isEmpty ? '你' : called;
+  Object? walk(Object? item) {
+    if (item is String) {
+      return item.contains(userToken)
+          ? item.replaceAll(userToken, address)
+          : item;
+    }
+    if (item is List) {
+      final out = [for (final entry in item) walk(entry)];
+      for (var i = 0; i < out.length; i++) {
+        if (!identical(out[i], item[i])) return out;
+      }
+      return item;
+    }
+    if (item is Map) {
+      var changed = false;
+      final out = <String, dynamic>{};
+      for (final MapEntry(:key, :value) in item.entries) {
+        final next = walk(value);
+        changed |= !identical(next, value);
+        out['$key'] = next;
+      }
+      return changed ? out : item;
+    }
+    return item;
+  }
+
+  return walk(value) as T;
+}
+
 /// 「关于小雨」 once the user's name is known, 「关于你」 before.
 String aboutUserTitle(String language, [String? name]) {
   final value = (name ?? activeUserName).trim();

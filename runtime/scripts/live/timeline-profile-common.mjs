@@ -86,3 +86,32 @@ export function safeReason(error) {
   const message = typeof error?.code === 'string' ? error.code : typeof error?.message === 'string' ? error.message : String(error)
   return message.length <= 120 && !/\n|o[cmu]_|@|https?:|\/Users\//u.test(message) ? message : errorCode(error).code
 }
+
+/**
+ * `--as-of <date>`: run this same script again under the replay clock (as-of-clock.mjs), so the process and its ledger
+ * worker see that moment as "now". A bare date means 18:00 local time that day. Returns the parsed moment when
+ * already running under the clock; otherwise it re-executes and never returns.
+ */
+export async function underAsOf(value) {
+  if (!value) return null
+  const moment = /^\d{4}-\d{2}-\d{2}$/u.test(value) ? value + 'T18:00:00' : value
+  if (!Number.isFinite(Date.parse(moment))) fail('--as-of must be a date (YYYY-MM-DD or ISO time)')
+  if (process.env.NOVA_AS_OF === moment && process.env.NOVA_AS_OF_ACTIVE === '1') return moment
+  const {spawnSync} = await import('node:child_process')
+  const clock = join(import.meta.dirname, 'as-of-clock.mjs')
+  const result = spawnSync(process.execPath, ['--import', clock, ...process.execArgv, process.argv[1], ...process.argv.slice(2)],
+    {stdio: 'inherit', env: {...process.env, NOVA_AS_OF: moment, NOVA_AS_OF_ACTIVE: '1'}})
+  process.exit(result.status ?? 1)
+}
+
+/**
+ * Experiment cost ledger: when NOVA_USAGE_LEDGER names a file (outside the repository), every live script appends one
+ * JSON line per stage it ran: {at, script, label, side, stage, model, calls, input_tokens, cached_tokens, output_tokens}.
+ * experiment-usage.mjs prices the ledger. Appending never fails a run.
+ */
+export async function appendUsage(rows) {
+  const path = process.env.NOVA_USAGE_LEDGER
+  if (!path || !rows.length || inside(canonical(path), repo)) return
+  const {appendFile} = await import('node:fs/promises')
+  try { await appendFile(path, rows.map(row => JSON.stringify({at: new Date().toISOString(), ...row}) + '\n').join(''), {mode: 0o600}) } catch { /* the run itself stays valid */ }
+}

@@ -17,6 +17,8 @@ declare const PREVIEW_DEFAULT_DATA:string
 const params=new URLSearchParams(location.search)
 const get=(key:string,fallback:string)=>params.get(key)??fallback
 const page=get('page','timeline'),en=get('lang','zh')==='en',theme=get('theme','system'),source=get('data',PREVIEW_DEFAULT_DATA),width=Number(get('width','760'))
+// `src` reads another JSON file next to the page (a static build); `bar=0` hides the controls when the page is embedded.
+const src=get('src','/data.json'),bar=get('bar','1')!=='0'
 setLanguage(en?'en':'zh-CN')
 // The app follows the system colour scheme; the preview pins it so both can be checked side by side.
 if(theme!=='system'){const original=window.matchMedia.bind(window);window.matchMedia=(query:string)=>/prefers-color-scheme:\s*dark/.test(query)?{...original(query),matches:theme==='dark',media:query,addEventListener(){},removeEventListener(){}} as any:original(query)}
@@ -26,7 +28,7 @@ const pinScheme=(rules:CSSRuleList)=>{for(const rule of Array.from(rules)){
  if('cssRules' in rule)pinScheme((rule as CSSGroupingRule).cssRules)
 }}
 if(theme!=='system')for(const sheet of Array.from(document.styleSheets))pinScheme(sheet.cssRules)
-new EventSource('/esbuild').addEventListener('change',()=>location.reload())
+if(!params.has('src'))new EventSource('/esbuild').addEventListener('change',()=>location.reload())
 const day=(offset:number)=>new Date(Date.now()+offset*86400000).toLocaleDateString('en-CA'),today=day(0)
 const iso=(offset:number)=>new Date(Date.now()+offset*86400000).toISOString()
 const L=(zh:string,e:string)=>en?e:zh
@@ -44,8 +46,8 @@ const snapshot={life:{ideas:[],goals:[],todos:[],profile:{version:0,about:''}},t
 function fromFile(data:any){
  if(data?.profile_preparation)return {...snapshot,...data}
  const local=today // a past as_of would mark every card historical and hide its actions
- // A card with `time` is a published one and is shown as stored; a report card is a summary and gets a placeholder action.
- const mapped=(data?.timeline?.cards??[]).map((card:any,index:number)=>card.time?{...card,timezone:undefined,time:{...card.time,as_of:local}}:({id:card.id??'card-'+index,version:1,kind:card.kind,category:card.category??'',status_label:card.status_label??'',title:card.title??'',facts:(card.facts??[]).map((fact:any)=>({label:fact.label,tone:fact.tone,text:fact.text??''})),why_now:card.why_now??'',next_steps:card.next_steps??[],uncertainty:card.uncertainty??'',...(card.question?{question:card.question}:{}),...(card.closing?{closing:card.closing}:{}),people:(card.people??[]).map((person:any)=>typeof person==='string'?{name:person}:person),actions:[{kind:'discuss',label:L('讨论这件事','Discuss this')}],sources:[],time:{kind:card.temporal_kind??'progress',anchor_date:card.anchor_date??null,anchor_basis:card.anchor_basis??'reported',as_of:local,last_reported_on:card.anchor_date??local}}))
+ // A card with `time` is a published one and is shown as stored; a report card is a summary carrying the card's own actions.
+ const mapped=(data?.timeline?.cards??[]).map((card:any,index:number)=>card.time?{...card,timezone:undefined,time:{...card.time,as_of:local}}:({id:card.id??'card-'+index,version:1,kind:card.kind,category:card.category??'',status_label:card.status_label??'',title:card.title??'',facts:(card.facts??[]).map((fact:any)=>({label:fact.label,tone:fact.tone,text:fact.text??''})),why_now:card.why_now??'',next_steps:card.next_steps??[],uncertainty:card.uncertainty??'',...(card.question?{question:card.question}:{}),...(card.closing?{closing:card.closing}:{}),people:(card.people??[]).map((person:any)=>typeof person==='string'?{name:person}:person),actions:card.actions??[],sources:[],time:{kind:card.temporal_kind??'progress',anchor_date:card.anchor_date??null,anchor_basis:card.anchor_basis??'reported',as_of:local,last_reported_on:card.anchor_date??local}}))
  const opening=typeof data?.timeline?.opening==='string'?data.timeline.opening:data?.timeline?.opening?.text??''
  return {...snapshot,timeline:{...snapshot.timeline,opening,cards:mapped,input_count:mapped.length},...(data?.profile?.draft?{profile_preparation:{status:'ready',draft:{about:typeof data.profile.draft.about==='string'?{text:data.profile.draft.about,refs:[]}:data.profile.draft.about,...Object.fromEntries(['work','interests','keywords'].map(key=>[key,(data.profile.draft[key]??[]).map((item:any)=>({...item,refs:Array.isArray(item.refs)?item.refs:[]}))]))},sources:[]},derived_understanding:{projects:[],corrections:{},suggestions:[]}}:{})}
 }
@@ -64,8 +66,8 @@ function Preview({data}:{data:any}){
  const report=(...args:any[])=>setSaid(args.map(arg=>typeof arg==='string'?arg:JSON.stringify(arg)).join(' · ').slice(0,400))
  const c={connected:true,everConnected:true,snapshot:data,command:async(...args:any[])=>report('command',...args)}
  const props:any={page,c,run:async(fn:any)=>{try{await fn()}catch(error){report('error',String(error))}},api:{},discuss:async(...args:any[])=>report(...args),startConversation:async(...args:any[])=>report(...args),openTask:()=>{},openSettings:()=>{}}
- return <DesktopTheme><Bar said={said}/><main className="workbench personal-workspace" style={{display:'block',maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
+ return <DesktopTheme>{bar&&<Bar said={said}/>}<main className="workbench personal-workspace" style={{display:'block',maxWidth:width,margin:'0 auto',padding:'16px 20px'}}><div className="workbench-page"><WorkspacePage {...props}/></div></main></DesktopTheme>
 }
 const root=createRoot(document.getElementById('root')!)
-if(source==='file')fetch('/data.json').then(reply=>reply.ok?reply.json():Promise.reject(new Error('no --data file was given'))).then(data=>root.render(<Preview data={fromFile(data)}/>),error=>root.render(<pre style={{padding:24}}>{String(error)}</pre>))
+if(source==='file')fetch(src).then(reply=>reply.ok?reply.json():Promise.reject(new Error('no --data file was given'))).then(data=>root.render(<Preview data={fromFile(data)}/>),error=>root.render(<pre style={{padding:24}}>{String(error)}</pre>))
 else root.render(<Preview data={snapshot}/>)

@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../agent_core/model_client.dart';
 import 'display_contract.dart' show profileEntryKey;
 import 'profile_entries.dart';
+import 'profile_rules.dart';
 import 'profile_observation_checkpoint.dart';
 import 'profile_repository.dart';
 import 'profile_text.dart';
@@ -53,15 +54,15 @@ const _noInference =
 
 String _observationInstructions(String example) =>
     '''$profileGrounding
-从本批消息中找出可以追加到长期画像的新条目，只返回JSON对象 {"work":[{"title":"工作或项目名","text":"本人在其中做什么、进展如何","refs":[$example]}],"interests":[{"label":"短标签","detail":"一句补充","refs":[$example]}],"keywords":[{"text":"关键词","refs":[$example]}]}，不使用Markdown围栏。
-work是本人持续推进的工作或项目：title≤80字，text≤500字。interests是本人反复关注或明确表达的兴趣与偏好：label≤24字，detail≤120字，可为空。keywords是概括本人的领域、技能或角色的词，2至24字，不用日期、版本号或计数。text与detail不用第一人称“我”，直接写事实或用“你”；每类至多4条；某类没有就返回空数组，整批都没有就返回{"work":[],"interests":[],"keywords":[]}。
+从本批消息中找出可以追加到长期画像的新条目，只返回JSON对象 {"work":[{"title":"工作或项目名","text":"本人在其中做什么、进展如何","refs":[$example]}],"interests":[{"label":"短标签","detail":"一句补充","refs":[$example]}],"keywords":[{"text":"关键词","refs":[$example]}],"style":[{"text":"一个做事特点","refs":[$example]}]}，不使用Markdown围栏。
+work是本人持续推进的工作或项目：title≤80字，text≤500字。interests是本人反复关注或明确表达的兴趣与偏好：label≤24字，detail≤120字，可为空。keywords是概括本人的领域、技能或角色的词，2至24字，不用日期、版本号或计数。$profileStyleRule text≤160字。text与detail直接写事实，提到本人时中文写占位符{user}（显示时会换成助手对其的称呼），能省略主语就省略，不写“我”“你”“用户”或名字；每类至多4条；某类没有就返回空数组，整批都没有就返回{"work":[],"interests":[],"keywords":[],"style":[]}。
 existing是画像里已有条目的名称，含义相同的不要再输出；只输出新的认识。一次性请求、临时测试、转发或他人的工作不写成本人的条目。$_noInference
-refs只用allowed_evidence_ids里直接支持该条的原值，1到${ProfileWriter.maxObservationRefs}个，其中至少一条是本人（relation=self）发送的消息；可以附带说明背景的他人消息。若收到validation_error，对照同一批消息修正previous中的格式，不编造引用。''';
+refs只用allowed_evidence_ids里直接支持该条的原值，1到${ProfileWriter.maxObservationRefs}个，其中至少一条是本人（relation=self）发送的消息；可以附带说明背景的他人消息；style的refs只能是本人发送的消息。若收到validation_error，对照同一批消息修正previous中的格式，不编造引用。''';
 
 String _compactionInstructions() =>
     '''$profileGrounding
-这是画像整理。输入的work、interests、keywords是陆续追加的条目（各带id），about是上一版个人概况。请合并含义重复的条目，去掉明显过时或一次性的内容，把work收敛到至多${profileDisplayCaps['work']}条、interests至多${profileDisplayCaps['interests']}条、keywords至多${profileDisplayCaps['keywords']}条，并依据保留的条目重写about：一段自然的文字，用第二人称“你”称呼本人（英文用you），不用“我”，也不用“他/她”或名字作主语，语言与资料中本人主要使用的语言一致，至多800字，只写条目支持的认识，判断留有余地。$_noInference条目本身就是这类越界推断时直接去掉。
-三类都必须返回，某类整理后确实没有条目才返回空数组。只返回JSON对象 {"about":"……","work":[{"title":"","text":"","from":["w_id"]}],"interests":[{"label":"","detail":"","from":["i_id"]}],"keywords":[{"text":"","from":["k_id"]}]}，不使用Markdown围栏。from列出该条整理自哪些输入条目的id，至少1个，只能用输入里出现的id；不能加入输入条目没有的事实。长度上限：title≤80、text≤500、label≤24、detail≤120、keyword 2至24字。''';
+这是画像整理。输入的work、interests、keywords、style是陆续追加的条目（各带id），about是上一版个人概况。请合并含义重复的条目，去掉明显过时或一次性的内容，把work收敛到至多${profileDisplayCaps['work']}条、interests至多${profileDisplayCaps['interests']}条、keywords至多${profileDisplayCaps['keywords']}条、style至多${profileDisplayCaps['style']}条，并依据保留的条目重写about。$profileShapeRules about提到本人时中文写占位符{user}（显示时会换成助手对其的称呼，英文用you），不用“我”“你”“用户”，也不用“他/她”或名字作主语，语言与资料中本人主要使用的语言一致，至多800字，只写条目支持的认识，判断留有余地。$_noInference条目本身就是这类越界推断时直接去掉。
+四类都必须返回，某类整理后确实没有条目才返回空数组。只返回JSON对象 {"about":"第一段\\n第二段\\n第三段","work":[{"title":"","text":"","from":["w_id"]}],"interests":[{"label":"","detail":"","from":["i_id"]}],"keywords":[{"text":"","from":["k_id"]}],"style":[{"text":"","from":["s_id"]}]}，不使用Markdown围栏。from列出该条整理自哪些输入条目的id，至少1个，只能用输入里出现的id；不能加入输入条目没有的事实。长度上限：title≤80、text≤500、label≤24、detail≤120、keyword 2至24字、style≤160字。''';
 
 class ProfileWriter {
   ProfileWriter({
@@ -263,7 +264,9 @@ class ProfileWriter {
         final refs = (item['refs'] as List).cast<String>();
         if (refs.length > maxObservationRefs ||
             !refs.every(byId.containsKey) ||
-            !refs.any((ref) => byId[ref]!['relation'] == 'self')) {
+            !refs.any((ref) => byId[ref]!['relation'] == 'self') ||
+            section == 'style' &&
+                !refs.every((ref) => byId[ref]!['relation'] == 'self')) {
           continue;
         }
         items.add({'section': section, ...item});
@@ -278,6 +281,7 @@ class ProfileWriter {
     int? maxNewBatches,
     List<Map<String, dynamic>> priorCards = const [],
     List<String>? newInputIds,
+    List<String>? changedInputIds,
     List<Map<String, dynamic>> priorProfile = const [],
     Map<String, dynamic>? priorProfileState,
     bool forceCompaction = false,
@@ -313,7 +317,11 @@ class ProfileWriter {
     ]);
     // Only prior text whose every source is still authorized, readable and
     // unchanged reaches a model, as names to avoid repeating.
-    final prior = _verifiedPrior(priorProfile, _validationOriginals(records));
+    final prior = _verifiedPrior(
+      priorProfile,
+      _validationOriginals(records),
+      priorProfileState,
+    );
     final existing = [
       for (final section in prior.items.keys)
         for (final item in prior.items[section]!)
@@ -506,8 +514,11 @@ class ProfileWriter {
       result = await timelinePipeline!.generate(
         facts,
         records,
+        // The store's clock: the 14-day window and today follow the sources.
+        now: now(),
         priorCards: priorCards,
         newInputIds: newInputIds,
+        changedInputIds: changedInputIds,
       );
       _timelinePending = false;
     } finally {
@@ -581,8 +592,9 @@ class ProfileWriter {
   })
   _verifiedPrior(
     List<Map<String, dynamic>> priorProfile,
-    Map<String, Map<String, dynamic>> originals,
-  ) {
+    Map<String, Map<String, dynamic>> originals, [
+    Map<String, dynamic>? priorState,
+  ]) {
     bool grounded(Object? refs) =>
         refs is List &&
         refs.isNotEmpty &&
@@ -623,6 +635,19 @@ class ProfileWriter {
         }
         item['refs'] = (raw['refs'] as List).cast<String>().toList();
         items[key]!.add(item);
+      }
+    }
+    // Internal sections live in the profile state, not in published entries.
+    for (final section in profileInternalSections) {
+      for (final raw in (priorState?[section] as List? ?? const [])
+          .whereType<Map>()) {
+        final item = Map<String, dynamic>.from(raw);
+        if (!grounded(raw['refs']) || item['id'] is! String) {
+          if (raw['id'] is String) staleIds.add(raw['id'] as String);
+          continue;
+        }
+        item['refs'] = (raw['refs'] as List).cast<String>().toList();
+        items[section]!.add(item);
       }
     }
     return (
@@ -825,11 +850,13 @@ class ProfileWriter {
         'compaction_failures': failures,
         'compaction_failed_on': failedOn,
       },
+      for (final section in profileInternalSections)
+        if (items[section]!.isNotEmpty) section: items[section],
     };
     final entries = <Map<String, dynamic>>[];
     for (final section in profileItemSections.keys) {
       final list = items[section]!;
-      if (list.isEmpty) continue;
+      if (list.isEmpty || profileInternalSections.contains(section)) continue;
       entries.add({
         'key': section,
         'kind': 'profile',
@@ -842,12 +869,18 @@ class ProfileWriter {
     }
     if (about.trim().isNotEmpty) {
       // A carried-over about keeps the references it was written from; it is
-      // never re-attributed to whatever the sections cite now.
+      // never re-attributed to whatever the sections cite now. A rewritten
+      // about cites every item it was written from, the unpublished style
+      // items included: revoking a message only style cites must still
+      // withdraw the paragraph it shaped.
       final refs = aboutRefs.isNotEmpty
           ? aboutRefs
           : <String>{
               for (final entry in entries)
                 ...entry['evidence_ids'] as List<String>,
+              for (final section in profileInternalSections)
+                for (final item in items[section]!)
+                  ...(item['refs'] as List).cast<String>(),
             }.toList();
       final entry = {
         'key': 'about',
@@ -1137,6 +1170,7 @@ class ProfileWriter {
     Map<String, String> timelineEvidenceIdentities = const {},
     Map<String, Set<String>> timelinePriorKeysByEvidence = const {},
     void Function(String, Map<String, dynamic>)? onTimelineDrop,
+    List<String> knownText = const [],
   }) {
     final entries = _projectionEntries(output);
     if (entries is! List) {
@@ -1322,8 +1356,10 @@ class ProfileWriter {
                 ? null
                 : resolveTimelineTime(grounded, cited, localDate: today);
             if (time == null) {
+              // A card written without a temporal block says so, so the
+              // correction knows what to add.
               reject(
-                'invalid_temporal',
+                temporal == null ? 'temporal_missing' : 'invalid_temporal',
                 '.brief.temporal',
                 code: 'timeline_time_not_grounded',
               );
@@ -1370,7 +1406,7 @@ class ProfileWriter {
               original['created_at'] as String,
             ).millisecondsSinceEpoch,
           },
-      });
+      }, knownText: knownText);
     } on ProfileValidationFailure catch (error) {
       if (output.containsKey('timeline') ||
           output.containsKey('profile') ||

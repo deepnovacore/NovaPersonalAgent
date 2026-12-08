@@ -3,6 +3,13 @@ import '../personal/local_life.dart';
 
 /// Stores completed pipeline stages, separately from published results.
 /// Callers must revalidate the model contract when reusing a stage.
+///
+/// Each stage keeps its own deadline: the earliest access expiry of the
+/// records it read, fixed when it was paid for (renewed access never extends
+/// it). One stage reaching its deadline removes that stage alone, so the
+/// oldest record of a sliding window leaving does not discard the rest.
+/// [expiresAt] is this run's deadline: work stops at it, and a stage saved
+/// without its own deadline takes it.
 class ProfilePipelineCheckpoint {
   ProfilePipelineCheckpoint(
     this.persistence, {
@@ -61,11 +68,30 @@ class ProfilePipelineCheckpoint {
   }
 
   Map<String, dynamic> _empty() => {
-    'version': 1,
+    'version': 2,
     'scope': scope,
-    'expires_at': expiresAt.toUtc().toIso8601String(),
     'entries': <String, dynamic>{},
+    'expiry': <String, dynamic>{},
   };
+
+  DateTime? _deadline(Map<String, dynamic> data, String key) {
+    final value = (data['expiry'] as Map)[key];
+    return value is String ? DateTime.tryParse(value) : null;
+  }
+
+  /// Drops stages past their deadline; true when any was dropped.
+  bool _prune(Map<String, dynamic> data) {
+    final entries = data['entries'] as Map, expiry = data['expiry'] as Map;
+    final gone = [
+      for (final key in entries.keys)
+        if (!now().isBefore(_deadline(data, key as String)!)) key,
+    ];
+    for (final key in gone) {
+      entries.remove(key);
+      expiry.remove(key);
+    }
+    return gone.isNotEmpty;
+  }
 
   Future<Map<String, dynamic>> _read() async {
     final raw = await persistence.read();
@@ -74,22 +100,22 @@ class ProfilePipelineCheckpoint {
     // drops the oldest stages; a read never erases what was paid for.
     try {
       final value = jsonDecode(raw);
-      final expiry = value is Map && value['expires_at'] is String
-          ? DateTime.tryParse(value['expires_at'] as String)
-          : null;
       if (value is! Map<String, dynamic> ||
-          value['version'] != 1 ||
+          value['version'] != 2 ||
           value['scope'] != scope ||
-          expiry == null ||
-          expiry.isAfter(expiresAt) ||
-          !now().isBefore(expiry) ||
           value['entries'] is! Map<String, dynamic> ||
+          value['expiry'] is! Map<String, dynamic> ||
           !(value['entries'] as Map).values.every(
             (entry) => entry is Map<String, dynamic>,
+          ) ||
+          !(value['entries'] as Map).keys.every(
+            (key) => _deadline(value, key as String) != null,
           )) {
         throw const FormatException('invalid pipeline checkpoint');
       }
-      return _copyJson(value) as Map<String, dynamic>;
+      final data = _copyJson(value) as Map<String, dynamic>;
+      if (_prune(data)) await persistence.write(jsonEncode(data));
+      return data;
     } catch (_) {
       await persistence.write('null');
       return _empty();
@@ -100,16 +126,26 @@ class ProfilePipelineCheckpoint {
     await _check();
     final data = await _read();
     await _check();
-    // Renewed source access never extends a previously paid stage's deadline.
-    if (!now().isBefore(DateTime.parse(data['expires_at'] as String))) {
-      await persistence.write('null');
+    final value = (data['entries'] as Map<String, dynamic>)[key];
+    if (value == null) return null;
+    // Rechecked after authorization: the deadline may have passed meanwhile.
+    if (!now().isBefore(_deadline(data, key)!)) {
+      _prune(data);
+      await persistence.write(jsonEncode(data));
       return null;
     }
-    final value = (data['entries'] as Map<String, dynamic>)[key];
-    return value == null ? null : _copyJson(value) as Map<String, dynamic>;
+    return _copyJson(value) as Map<String, dynamic>;
   });
 
-  Future<void> save(String key, Map<String, dynamic> value) {
+  /// [expiresAt] is the stage's own deadline: the earliest access expiry of
+  /// the records it read. It is never later than those records allow, and a
+  /// stage saved again takes the deadline of the records it read this time.
+  Future<void> save(
+    String key,
+    Map<String, dynamic> value, {
+    DateTime? expiresAt,
+  }) {
+    final deadline = (expiresAt ?? this.expiresAt).toUtc().toIso8601String();
     // Snapshot before joining the queue: a caller may mutate its response
     // while another stage is still writing.
     late final Map<String, dynamic> snapshot;
@@ -131,8 +167,12 @@ class ProfilePipelineCheckpoint {
       final entries = data['entries'] as Map<String, dynamic>
         ..remove(key)
         ..[key] = snapshot;
+      final expiry = data['expiry'] as Map<String, dynamic>
+        ..remove(key)
+        ..[key] = deadline;
       var encoded = jsonEncode(data);
       while (utf8.encode(encoded).length > maxBytes && entries.length > 1) {
+        expiry.remove(entries.keys.first);
         entries.remove(entries.keys.first);
         encoded = jsonEncode(data);
       }

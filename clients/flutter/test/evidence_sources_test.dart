@@ -391,4 +391,38 @@ void main() {
       );
     },
   );
+
+  test('records at the same time read in one order every time', () async {
+    // The aliases a model sees follow this order, and every saved stage is
+    // keyed by them: ties in time must not reorder from run to run.
+    Map<String, dynamic> row(String id) => {
+      'evidence_id': id,
+      'chat': 'local:t',
+      'relation': 'self',
+      'created_at': 1000,
+      'local_date': '2026-11-28',
+      'text': id,
+    };
+    final hub = EvidenceHub(SourceStore(MemoryLifePersistence()));
+    final ids = ['local:t:c', 'local:t:a', 'local:t:b'];
+    final forward = await hub.read(
+      'p|m',
+      withFeishu: false,
+      localRecords: [for (final id in ids) row(id)],
+    );
+    final backward = await hub.read(
+      'p|m',
+      withFeishu: false,
+      localRecords: [for (final id in ids.reversed) row(id)],
+    );
+    expect(forward.map((r) => r['evidence_id']), [
+      'local:t:a',
+      'local:t:b',
+      'local:t:c',
+    ]);
+    expect(
+      backward.map((r) => r['evidence_id']),
+      forward.map((r) => r['evidence_id']),
+    );
+  });
 }

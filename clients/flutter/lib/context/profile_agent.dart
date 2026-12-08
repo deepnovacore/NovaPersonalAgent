@@ -167,6 +167,7 @@ class ProfileAgent extends ChangeNotifier {
     this.localSources,
     this.language = 'zh',
     this.clientFactory,
+    this.onUsage,
     this.execution,
     this.yieldTo,
     this.yieldPoll = const Duration(milliseconds: 500),
@@ -188,6 +189,10 @@ class ProfileAgent extends ChangeNotifier {
     required bool jsonObject,
   })?
   clientFactory;
+
+  /// Token usage of each finished request, by stage. Set, it makes every
+  /// transport collect usage (evaluation and diagnostics).
+  final void Function(String stage, CompletedModelUsage usage)? onUsage;
 
   /// Lets a round already under way finish after the app leaves the
   /// foreground.
@@ -283,6 +288,9 @@ class ProfileAgent extends ChangeNotifier {
         localRecords: localRecords,
       ),
       validThrough: connector.sources.now().add(maxDuration),
+      aliases: ProfileEvidence.decodeAliases(
+        await SecureContextPersistence(ProfileEvidence.aliasStorageKey).read(),
+      ),
     );
     if (_disposed || busy || (useFeishu && connector.collection.running)) {
       return null;
@@ -336,6 +344,18 @@ class ProfileAgent extends ChangeNotifier {
       total: evidence.records.length,
     );
   }
+
+  /// Publishes the host-written cards on their own, without a model. Used
+  /// while another device owns background work, so local calendar, reminder
+  /// and to-do cards never wait for a model round.
+  Future<void> refreshHostCards() =>
+      SpaceStorage.runScoped(_spaceScope, () async {
+        if (_disposed || busy || !publication.canPublish) return;
+        await repository.open();
+        final localRecords = await hub.readLocal();
+        if (_disposed || busy) return;
+        await _publishHostCards(localRecords);
+      });
 
   /// Publishes host-written cards for records no current card covers yet.
   /// Never fails an inspection or a run: the cards are a head start only.
@@ -629,14 +649,26 @@ class ProfileAgent extends ChangeNotifier {
       throw StateError('authorization_changed');
     }
     publication.requireCurrent();
+    final aliasStore = SecureContextPersistence(
+      ProfileEvidence.aliasStorageKey,
+    );
     final evidence = await ProfileEvidence.build(
       originals,
       validThrough: connector.sources.now().add(maxDuration),
+      aliases: ProfileEvidence.decodeAliases(await aliasStore.read()),
     );
+    // Kept before any request goes out, so the next run numbers these records
+    // the same way and its unchanged requests replay their checkpoints.
+    await aliasStore.write(jsonEncode(evidence.aliases));
     // Checkpoints live as long as the shortest-lived record read; with only
     // the phone's own sources, as long as Feishu access would.
     final checkpointExpiry =
         evidence.expiresAt ??
+        connector.sources.now().toUtc().add(const Duration(days: 30));
+    // A saved stage lives as long as the records it read; the phone's own
+    // sources alone, as long as Feishu access would.
+    DateTime stageExpiry(Iterable<Object?> refs) =>
+        evidence.expiryOf(refs) ??
         connector.sources.now().toUtc().add(const Duration(days: 30));
     final startFingerprints = <String, String>{
       for (final record in originals)
@@ -773,13 +805,13 @@ class ProfileAgent extends ChangeNotifier {
       final client =
           (budget == null ? clientFactory : null)?.call(
             timeout: const Duration(minutes: 3),
-            collectUsage: budget != null,
+            collectUsage: budget != null || onUsage != null,
             disableThinking: true,
             jsonObject: jsonObject,
           ) ??
           ModelClient(
             timeout: const Duration(minutes: 3),
-            collectUsage: budget != null,
+            collectUsage: budget != null || onUsage != null,
             disableThinking: true,
             jsonObject: jsonObject,
           );
@@ -797,6 +829,8 @@ class ProfileAgent extends ChangeNotifier {
         if (reservation != null && client.completedUsage != null) {
           await budget!.settle(reservation, client.completedUsage!);
         }
+        final usage = client.completedUsage;
+        if (usage != null) onUsage?.call(stage, usage);
         await validate();
         return content;
       } finally {
@@ -958,13 +992,47 @@ class ProfileAgent extends ChangeNotifier {
         previousBasis.entries.any(
           (entry) => currentBasis[entry.key] != entry.value,
         )) {
+      // The group index (07) survives, minus the groups that hold a record
+      // that changed or left: the others stay grouped and are not written
+      // again.
+      final indexKey = TimelinePipeline.groupIndexKey(checkpointScope);
+      final saved = await pipelineCheckpoint.load(indexKey);
       await pipelineCheckpoint.clear();
+      // Only records still in the window whose content changed: one that
+      // slid out leaves its group, which is dropped once all members left.
+      final kept = TimelinePipeline.indexWithout(
+        saved,
+        TimelinePipeline.editedRecords(previousBasis, currentBasis),
+      );
+      if (kept != null) {
+        final aliasOf = {
+          for (final entry in originalIds.entries) entry.value: entry.key,
+        };
+        await pipelineCheckpoint.save(
+          indexKey,
+          kept,
+          expiresAt: stageExpiry([
+            for (final group in kept['response']['groups'] as List)
+              for (final id in group['refs'] as List) ?aliasOf[id],
+          ]),
+        );
+      }
     }
     final newInputIds = previousBasis == null
         ? null
         : [
             for (final entry in originalIds.entries)
               if (previousBasis[entry.value] != currentBasis[entry.value])
+                entry.key,
+          ];
+    // Records the last result covered whose content changed since: edits,
+    // never new records or ones a failed batch left uncovered (07).
+    final changedInputIds = previousBasis == null
+        ? null
+        : [
+            for (final entry in originalIds.entries)
+              if (previousBasis.containsKey(entry.value) &&
+                  previousBasis[entry.value] != currentBasis[entry.value])
                 entry.key,
           ];
     // Visible historical cards retain their identity across consent refreshes.
@@ -981,20 +1049,21 @@ class ProfileAgent extends ChangeNotifier {
         continue;
       }
       final durable = Set<String>.from(card['evidence_ids'] as List);
-      final restored = evidence.restoreCheckpointIds(durable);
-      if (!durable.every(availableRefs.contains) ||
-          restored.length != durable.length) {
+      // Sources and citations alike in this run's aliases: a revision that
+      // is withdrawn puts this card back, and it is published again as is.
+      final aliased = evidence.aliasCard(card as Map);
+      if (!durable.every(availableRefs.contains) || aliased == null) {
         continue;
       }
       priorCards.add({
-        ...Map<String, dynamic>.from(card as Map),
+        ...aliased,
         'identity_evidence_ids': List<String>.from(
           card['evidence_ids'] as List,
         ),
-        'evidence_ids': restored.toList(),
       });
     }
     late final TimelinePipeline? pipeline;
+    final retractedSoFar = <String>{};
     Map<String, String> timelineBasis(bool complete) => {
       for (final entry in currentBasis.entries)
         if (previousBasis?.containsKey(entry.key) == true)
@@ -1006,7 +1075,9 @@ class ProfileAgent extends ChangeNotifier {
         originalIds[ref]!: currentBasis[originalIds[ref]]!,
     };
     late final ProfileWriter writer;
-    Future<void> publishProgress(
+    // False when the snapshot was held back (an earlier, stronger publication
+    // stays until this run catches up): nothing of it is out yet.
+    Future<bool> publishProgress(
       String entries,
       Map<String, int> coverage, {
       required bool partial,
@@ -1024,7 +1095,7 @@ class ProfileAgent extends ChangeNotifier {
                 (coverage['validated_observation_records'] ?? 0) ||
             (old?['final_original_records'] as int? ?? 0) >
                 (coverage['final_original_records'] ?? 0)) {
-          return;
+          return false;
         }
       }
       await repository.publish(
@@ -1048,6 +1119,7 @@ class ProfileAgent extends ChangeNotifier {
       );
       await validate();
       _report(_t('已保存核对完成的内容，正在继续整理…', 'Saved what was checked; continuing…'));
+      return true;
     }
 
     pipeline = useTimelinePipeline
@@ -1061,7 +1133,11 @@ class ProfileAgent extends ChangeNotifier {
                 entry.key: currentBasis[entry.value]!,
             },
             loadCheckpoint: pipelineCheckpoint.load,
-            saveCheckpoint: pipelineCheckpoint.save,
+            saveCheckpoint: (key, value, refs) => pipelineCheckpoint.save(
+              key,
+              value,
+              expiresAt: stageExpiry(refs),
+            ),
             completeLines: completeLines,
             onEvent: (event) => _emit(switch (event['stage']) {
               'timeline_select' => ProfileStageEvent(
@@ -1086,9 +1162,12 @@ class ProfileAgent extends ChangeNotifier {
               ),
             }),
             onPublish: (result) async {
+              // Kept for the final publication: a progress snapshot carrying a
+              // withdrawal may have been held back (07).
+              retractedSoFar.addAll(result.retractedKeys);
               writer.updatePipelineCoverage(result.coverage);
               writer.updateTimelineEvidence(pipeline!.readEvidenceIds);
-              await publishProgress(
+              return publishProgress(
                 writer.withVerifiedProfile(result.entries),
                 writer.coverage,
                 partial: true,
@@ -1139,6 +1218,9 @@ class ProfileAgent extends ChangeNotifier {
         await checkpoint.save(
           evidence.checkpointRecords(messages),
           evidence.checkpointFacts(facts),
+          expiresAt: stageExpiry([
+            for (final message in messages) message['evidence_id'],
+          ]),
         );
         await validate();
       },
@@ -1230,6 +1312,7 @@ class ProfileAgent extends ChangeNotifier {
         maxNewBatches: maxNewBatches,
         priorCards: priorCards,
         newInputIds: newInputIds,
+        changedInputIds: changedInputIds,
         priorProfile: priorProfile,
         priorProfileState: priorProfileState,
         forceCompaction: forceCompaction,
@@ -1247,6 +1330,7 @@ class ProfileAgent extends ChangeNotifier {
         coverage: writer.coverage,
         generationScope: generationScope,
         mergeTimelineHistory: useTimelinePipeline,
+        retractedTimelineKeys: retractedSoFar,
         timelineBasisCorrections: correctionDigest,
         profileState: writer.profileState,
         invalidatedProfileSections: writer.invalidatedProfileSections,
@@ -1259,6 +1343,8 @@ class ProfileAgent extends ChangeNotifier {
                 (pipeline.coverage['timeline_pending_batches'] ?? 0) == 0,
               ),
       );
+      await validate();
+      await pipeline?.recordFinalPublication();
       await validate();
       if (repository.value == null) {
         throw const AgentFailure('profile_not_published');

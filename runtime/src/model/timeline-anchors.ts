@@ -1,7 +1,8 @@
 import type {TimelineInput} from '../personal-agent/timeline-brief.js'
 
 /** A topic's inputs, ordered by source time; ties break on id so anchor choice is deterministic. */
-const byTime=(a:TimelineInput,b:TimelineInput):number=>a.observed_at.localeCompare(b.observed_at)||a.id.localeCompare(b.id)
+// Code-unit order, as the phone's port compares durable ids (07 step 2).
+const byTime=(a:TimelineInput,b:TimelineInput):number=>a.observed_at.localeCompare(b.observed_at)||(a.id<b.id?-1:a.id>b.id?1:0)
 
 /** Old messages that name a state change are the ones a current card still has to explain. */
 // English words match whole words only: "restarted" is not "started", "enclosed" is not "closed".
