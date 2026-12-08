@@ -586,6 +586,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.store.addListener(_changed);
     widget.host.addListener(_autoRead);
     AutoRead.enabled.addListener(_autoReadSwitched);
+    AutoRead.muted.addListener(_autoReadSwitched);
     _syncRunning();
     unawaited(AutoRead.load());
     scroll.addListener(() {
@@ -968,9 +969,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
   static Object? _identity(Object? message) =>
       message is Map ? message['time'] ?? message : message;
 
-  /// Turning the switch off silences what is being read at once.
+  /// Turning the switch off, or muting from the speaker key, silences what
+  /// is being read at once.
   void _autoReadSwitched() {
-    if (!AutoRead.enabled.value) _stopAutoRead();
+    if (!AutoRead.reading) _stopAutoRead();
   }
 
   /// A reply starting stops the last one being read; a reply finishing
@@ -985,7 +987,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
     final speech = widget.speech;
     if (speech == null ||
-        !AutoRead.enabled.value ||
+        !AutoRead.reading ||
         !widget.active ||
         widget.voiceBusy ||
         dictating ||
@@ -1022,14 +1024,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
   ) async {
     final seq = ++_autoReadSeq;
     for (final (i, piece) in pieces.indexed) {
-      if (seq != _autoReadSeq || !AutoRead.enabled.value) return;
+      if (seq != _autoReadSeq || !AutoRead.reading) return;
       final result = await speech.speak(
         AutoRead.tag,
         piece,
         id: '$id#$i',
-        // Switched off, or left for another conversation, while this clip
+        // Switched off, muted, or overtaken by a newer reply while this clip
         // waited behind another: it never starts.
-        proceed: () => seq == _autoReadSeq && AutoRead.enabled.value,
+        proceed: () => seq == _autoReadSeq && AutoRead.reading,
       );
       if (result.outcome == SpeechOutcome.completed) continue;
       // Stopped by the user or busy with a call: the rest stays unread,
@@ -1087,10 +1089,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
   void didUpdateWidget(covariant LocalChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _watchReserve(oldWidget);
-    if (!widget.active && oldWidget.active) {
-      unawaited(dictation?.cancel());
-      _stopAutoRead();
-    }
+    // Leaving the chat for another tab or page cancels dictation but lets a
+    // reply being read aloud finish: the speaker key or the switch stops it.
+    if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
     if (widget.active && !oldWidget.active) _checkDictation();
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
@@ -1109,11 +1110,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
       _watchModel();
     }
     if (oldWidget.conversationId != widget.conversationId) {
-      // Another conversation: what was being read is not this one's.
+      // Another conversation. A reply being read aloud keeps going: moving
+      // between the main chat and a task should not cut it off.
       _enterFrom = null;
       _arrived.clear();
       _unfolded.clear();
-      _stopAutoRead();
       _syncRunning();
       unawaited(dictation?.cancel());
       _mode.reset();
@@ -1150,6 +1151,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.store.removeListener(_changed);
     widget.host.removeListener(_autoRead);
     AutoRead.enabled.removeListener(_autoReadSwitched);
+    AutoRead.muted.removeListener(_autoReadSwitched);
     _stopAutoRead();
     _modelSub?.cancel();
     _accountSub?.cancel();

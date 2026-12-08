@@ -1023,6 +1023,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _redeemed;
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
+    VoiceSettings.saved.addListener(_readSpeechUsable);
+    AutoRead.enabled.addListener(_readSpeechUsable);
+    unawaited(AutoRead.load());
+    _readSpeechUsable();
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     _homeWidgets.onRoute(() => unawaited(_takeWidgetRoute()));
     unawaited(_mcp.reload());
@@ -4350,6 +4354,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     WidgetsBinding.instance.removeObserver(_resumed);
     _chatHeaderCollapsed.dispose();
     _chatOnDevice.dispose();
+    VoiceSettings.saved.removeListener(_readSpeechUsable);
+    AutoRead.enabled.removeListener(_readSpeechUsable);
+    _speechUsable.dispose();
     OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
@@ -4562,6 +4569,47 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  /// A saved voice can read replies aloud; with [AutoRead] on, the main chat
+  /// shows its speaker key.
+  final _speechUsable = ValueNotifier<bool>(false);
+  int _speechUsableSeq = 0;
+
+  void _readSpeechUsable() {
+    final seq = ++_speechUsableSeq;
+    unawaited(() async {
+      var usable = false;
+      try {
+        usable = await voiceSettings.readForSpeech() != null;
+      } catch (_) {}
+      if (mounted && seq == _speechUsableSeq) _speechUsable.value = usable;
+    }());
+  }
+
+  /// Mutes or unmutes reading aloud without touching the setting; shown only
+  /// while a voice is usable and reading is switched on.
+  Widget _speakerKey() => ListenableBuilder(
+    listenable: Listenable.merge([
+      _speechUsable,
+      AutoRead.enabled,
+      AutoRead.muted,
+    ]),
+    builder: (context, _) {
+      if (!_speechUsable.value || !AutoRead.enabled.value) {
+        return const SizedBox.shrink();
+      }
+      final muted = AutoRead.muted.value;
+      return HeaderKey(
+        key: const ValueKey('home.speaker'),
+        icon: muted ? LucideIcons.volumeX : LucideIcons.volume2,
+        tooltip: muted
+            ? _t('恢复朗读', 'Read replies aloud')
+            : _t('静音朗读', 'Mute read-aloud'),
+        color: muted ? Nova.secondary : Nova.voice,
+        onPressed: () => unawaited(AutoRead.setMuted(!muted)),
+      );
+    },
+  );
+
   bool get _voiceLive =>
       phoneVoice?.active == true || phoneVoice?.connecting == true;
 
@@ -4573,6 +4621,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bool call = false,
     Widget? leading,
     Widget? trailing,
+    Widget? speaker,
     Widget? bottom,
   }) => NovaHomeHeader(
     avatar: petAvatarStore,
@@ -4591,12 +4640,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         : leading,
     onCall: call ? _openVoice : null,
     trailing: trailing,
+    speaker: speaker,
     bottom: bottom,
   );
 
   /// The Nova chat: settings, the pet that folds as it scrolls, and a call.
-  PreferredSizeWidget _novaBar() =>
-      _homeBar(floating: true, settings: true, call: true);
+  PreferredSizeWidget _novaBar() => _homeBar(
+    floating: true,
+    settings: true,
+    call: true,
+    speaker: _speakerKey(),
+  );
 
   /// Every other root tab: the pet held still, and only that page's action.
   PreferredSizeWidget _pageBar() {

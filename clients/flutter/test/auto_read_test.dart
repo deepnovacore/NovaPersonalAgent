@@ -90,6 +90,7 @@ class _Chat {
     this.settings,
     this.conversation,
     this.otherId,
+    this.active,
   );
   final _Model model;
   final WidgetTester tester;
@@ -98,6 +99,7 @@ class _Chat {
   final _Settings settings;
   final ValueNotifier<String> conversation;
   final String otherId;
+  final ValueNotifier<bool> active;
 
   Future<void> send(String text) async {
     await tester.enterText(find.byType(TextField), text);
@@ -126,14 +128,16 @@ Future<_Chat> _open(
   addTearDown(host.dispose);
   final speech = _Speech(outcome: outcome);
   final conversation = ValueNotifier(ConversationStore.mainId);
+  final active = ValueNotifier(true);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: ValueListenableBuilder<String>(
-          valueListenable: conversation,
-          builder: (context, id, _) => LocalChatPanel(
+        body: ListenableBuilder(
+          listenable: Listenable.merge([conversation, active]),
+          builder: (context, _) => LocalChatPanel(
             host: host,
-            conversationId: id,
+            conversationId: conversation.value,
+            active: active.value,
             language: 'en',
             speech: speech,
           ),
@@ -142,7 +146,16 @@ Future<_Chat> _open(
     ),
   );
   await tester.pumpAndSettle();
-  return _Chat(model, tester, host, speech, settings, conversation, other);
+  return _Chat(
+    model,
+    tester,
+    host,
+    speech,
+    settings,
+    conversation,
+    other,
+    active,
+  );
 }
 
 Future<_Speech> _chat(WidgetTester tester, String reply) async {
@@ -201,7 +214,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('switching conversation stops the reading', (tester) async {
+  testWidgets('switching conversation keeps reading', (tester) async {
     SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
     final chat = await _open(tester, threePieces);
     final gate = Completer<void>();
@@ -213,7 +226,46 @@ void main() {
     await tester.pump();
     gate.complete();
     await tester.pumpAndSettle();
+    expect(chat.speech.spoken, hasLength(3));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaving the chat for another tab keeps reading', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
+    final chat = await _open(tester, threePieces);
+    final gate = Completer<void>();
+    chat.speech.gate = gate;
+    await chat.send('hello');
     expect(chat.speech.spoken, hasLength(1));
+
+    chat.active.value = false;
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(chat.speech.spoken, hasLength(3));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('muting stops the reading at once and reads nothing after', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
+    final chat = await _open(tester, threePieces);
+    final gate = Completer<void>();
+    chat.speech.gate = gate;
+    await chat.send('hello');
+    expect(chat.speech.spoken, hasLength(1));
+
+    await tester.runAsync(() => AutoRead.setMuted(true));
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(chat.speech.spoken, hasLength(1));
+
+    await chat.send('again');
+    expect(chat.speech.spoken, hasLength(1));
+    expect(AutoRead.enabled.value, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -343,6 +395,13 @@ void main() {
     await chat.send('one');
     expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('the mute is kept across runs', () async {
+    SharedPreferences.setMockInitialValues({AutoRead.mutedPrefsKey: true});
+    await AutoRead.load();
+    expect(AutoRead.muted.value, isTrue);
+    expect(AutoRead.reading, isFalse);
   });
 
   test('a switch made before the saved one is read wins', () async {

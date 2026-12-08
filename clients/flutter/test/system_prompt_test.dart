@@ -30,7 +30,7 @@ const _alwaysSent = [
   'Only use registered tools.',
   'Never broaden authorization or retry denied or unknown outcomes.',
   'Todo completion requires user verification',
-  'Speak concisely as a personal assistant.',
+  'Do not narrate tool selection',
   'Do not modify input workbooks',
   'Do not claim untested behavior is verified.',
 ];

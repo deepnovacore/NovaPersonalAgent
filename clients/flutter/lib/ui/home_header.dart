@@ -47,6 +47,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.onCall,
     this.leading,
     this.trailing,
+    this.speaker,
     this.bottom,
     this.name = 'Nova',
     this.persona,
@@ -74,6 +75,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// Top right, the page's own action (ignored while [onCall] shows).
   final Widget? trailing;
+
+  /// The read-aloud key, to the right of the call key; the main chat only.
+  final Widget? speaker;
 
   /// A row under the pet, centred, e.g. the Tasks tab's sections.
   final Widget? bottom;
@@ -133,6 +137,17 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   }
 
   Widget? _right() {
+    final key = _callOrTrailing();
+    final speaker = this.speaker;
+    if (speaker == null) return key;
+    if (key == null) return speaker;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [key, const SizedBox(width: 4), speaker],
+    );
+  }
+
+  Widget? _callOrTrailing() {
     if (onCall != null && (callVisible || calling)) {
       return HeaderKey(
         key: const ValueKey('home.call'),

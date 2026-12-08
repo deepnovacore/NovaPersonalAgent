@@ -47,6 +47,7 @@ import {RealClock} from '../core/clock.js'
 import type {PersonalAgentHost} from './host.js'
 import {nonProductMemory,type PersonalMemoryResource} from '../memory/personal-memory.js'
 import type {ConversationRuntimeFactory,ConversationTurnResult} from './conversations.js'
+import {MAIN_CONVERSATION_ID} from './conversations.js'
 import {scopeApprovalController} from './approval-scope.js'
 import {deliveryToEvent,executorApprovalMessage,projectStateMessage} from '../desktop/desktop-wire.js'
 
@@ -200,7 +201,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
   const approval=broker?scopeApprovalController(broker,view=>!!view.work&&core.runtime.inFlightDelegate(view.work.work_id)!==undefined):undefined
   const unsubscribeApproval=approval?.observe(view=>{options.host.recordTaskApproval(conversation.id,conversation.generation,view);notifyWaiting();if(view.work)void options.host.rememberWorkOwner(view.work.work_id,conversation.id,view.pending_approval_id).catch(()=>{ /* durable projection retried on work event */ });const identity=view.executorIdentity??{executor:options.codexResource?.adapter.manifest.name??'agent',display_name:options.codexResource?.adapter.manifest.display_name??'Agent'};emit(JSON.parse(executorApprovalMessage(view,core.runtime.clock.now(),identity)) as Record<string,unknown>)})
   let graphRef: ReturnType<typeof buildRealtimeAssembly> | undefined = undefined
-   const provider=(mode==='voice'?(options.createVoiceProvider??buildConversationVoiceProvider):(options.createTextProvider??buildCascadedTextProvider))({settings,memoryTools:workbenchVoice?NO_MEMORY_TOOLS:localModel?localMemoryTools(core.memoryTools):core.memoryTools,...policy.instructions,...(localModel?{schedulesInChat:false}:{}),localModel,clock:core.runtime.clock,idFactory:()=>randomUUID(),executorApproval:approval!==undefined,...(onUsage?{onUsage}:{}),...(telemetry?{telemetry}:{}),...(!execution&&options.settings.memory_prerecall_enabled?{prerecall:retrievalPrerecall(()=>graphRef?.retrieval,()=>memoryConsumerFingerprint??''),prerecallMeta:configuredPrerecallMeta(settings)}:{})})
+   const provider=(mode==='voice'?(options.createVoiceProvider??buildConversationVoiceProvider):(options.createTextProvider??buildCascadedTextProvider))({settings,memoryTools:workbenchVoice?NO_MEMORY_TOOLS:localModel?localMemoryTools(core.memoryTools):core.memoryTools,...policy.instructions,...(localModel?{schedulesInChat:false}:{}),localModel,clock:core.runtime.clock,idFactory:()=>randomUUID(),executorApproval:approval!==undefined,...(mode==='text'&&!execution?{replyStyle:conversation.id===MAIN_CONVERSATION_ID?'concise' as const:'detailed' as const}:{}),...(onUsage?{onUsage}:{}),...(telemetry?{telemetry}:{}),...(!execution&&options.settings.memory_prerecall_enabled?{prerecall:retrievalPrerecall(()=>graphRef?.retrieval,()=>memoryConsumerFingerprint??''),prerecallMeta:configuredPrerecallMeta(settings)}:{})})
   if(provider.capabilities)emit({type:'conversation.capabilities',conversation_id:conversation.id,conversation_generation:conversation.generation,mode,capabilities:provider.capabilities})
   let pending:{resolve:(result:ConversationTurnResult)=>void;reject:(error:unknown)=>void}|undefined
   const textOnly=mode==='text'
