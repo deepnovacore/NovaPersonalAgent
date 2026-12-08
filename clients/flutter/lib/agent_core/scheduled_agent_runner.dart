@@ -437,11 +437,15 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     AgentCoreHost? agent;
     var deferred = false, granted = false;
     // A model request has gone out: before that, nothing of the run happened.
-    var requested = false;
+    // AgentCoreHost asks [beforeModel] once as the turn starts (before the
+    // message is written) and again right before each request, so the
+    // second call is the first request.
+    var checks = 0;
+    bool requested() => checks > 1;
     // The system's time ran out before the first request: nothing has run,
     // so it is parked and starts over in the foreground.
     Future<bool> parkUnstarted() async {
-      if (!_expired || requested || journal.hasUnresolved) return false;
+      if (!_expired || requested() || journal.hasUnresolved) return false;
       await repository.checkpoint(
         id,
         revision,
@@ -552,7 +556,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
               repository.run(id)['control_revision'] != revision) {
             throw StateError('authorization_changed');
           }
-          requested = true;
+          checks++;
         },
       );
       _active = host;

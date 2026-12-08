@@ -2613,6 +2613,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         // Hung up or closed while it left: nothing to dial again.
         if (!mounted || !_phoneVoiceShown) return;
         await _startPhoneVoice();
+        // A start the user made from the panel meanwhile finishes first: the
+        // gap lasts until the call it brings is up.
+        while (_phoneVoiceStarting && mounted) {
+          await _phoneVoiceStarted?.future;
+        }
+        // A TRTC call is shown whole: it has no compact bar to fall back to.
+        if (mounted && _rtcCall != null && !_phoneVoiceExpanded) {
+          setState(() => _phoneVoiceExpanded = true);
+        }
       } finally {
         _swappingRtcLook = false;
       }

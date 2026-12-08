@@ -74,8 +74,8 @@ export class DesktopSpace {
    * the binding of whatever came after it alone.
    */
   private claiming = false
-  /** The `join_poll` in flight: a second poll shares it instead of racing it. */
-  private polling: Promise<JsonRecord> | null = null
+  /** The `join_poll` in flight and the join it asks for: a second poll for that join shares it instead of racing it. */
+  private polling: {pending: PendingJoin, answer: Promise<JsonRecord>} | null = null
   /**
    * The new Space's recovery code until the page confirms it saved (board official-hub-1205 A④: a card on the devices
    * page, after the first device joined). Kept with the device keys in the binding store, so a restart before it is
@@ -371,10 +371,18 @@ export class DesktopSpace {
           return {code: pending.code}
         })
       }
-      case 'join_poll':
-        return this.polling ??= this.pollJoin().finally(() => {
-          this.polling = null
-        })
+      case 'join_poll': {
+        const pending = this.pending
+        if (pending === null) return {error: 'not_joining'}
+        // A poll still out for an earlier join is not this one's answer.
+        if (this.polling?.pending === pending) return this.polling.answer
+        const polling = {pending, answer: this.pollJoin(pending)}
+        this.polling = polling
+        void polling.answer.finally(() => {
+          if (this.polling === polling) this.polling = null
+        }).catch(() => {/* The caller gets the failure. */})
+        return polling.answer
+      }
       case 'join_peek':
         return this.peekJoin()
       case 'join_resolve':
@@ -449,9 +457,7 @@ export class DesktopSpace {
     }
   }
 
-  private async pollJoin(): Promise<JsonRecord> {
-    const pending = this.pending
-    if (pending === null) return {error: 'not_joining'}
+  private async pollJoin(pending: PendingJoin): Promise<JsonRecord> {
     const sync = await pending.poll({localSpace: LOCAL_SPACE, save: false, ...this.context})
     // Cancelled while the answer was on its way: never written, so the Space is not joined behind the user's back.
     if (this.pending !== pending) return {error: 'not_joining'}

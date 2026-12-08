@@ -81,16 +81,25 @@ class Telemetry extends ChangeNotifier {
       if (raw is Map && raw['days'] is Map) {
         for (final MapEntry(:key, :value) in (raw['days'] as Map).entries) {
           if (key is String && _dayPattern.hasMatch(key) && value is Map) {
-            final day = _days[key] = <String, int>{};
+            // Merged into what was counted while the file was read (a
+            // crash at start-up), not put in its place.
+            final day = _days.putIfAbsent(key, () => <String, int>{});
             for (final e in value.entries) {
-              // No more per day than counting could have made.
-              if (day.length >= telemetryMaxEvents) break;
-              if (e.key is String &&
-                  e.value is int &&
-                  (e.value as int) >= 1 &&
-                  _validKey(e.key as String)) {
-                day[e.key as String] = min(telemetryCountMax, e.value as int);
+              if (e.key is! String ||
+                  e.value is! int ||
+                  (e.value as int) < 1 ||
+                  !_validKey(e.key as String)) {
+                continue;
               }
+              final name = e.key as String;
+              // No more per day than counting could have made.
+              if (!day.containsKey(name) && day.length >= telemetryMaxEvents) {
+                continue;
+              }
+              day[name] = min(
+                telemetryCountMax,
+                (day[name] ?? 0) + (e.value as int),
+              );
             }
           }
         }
