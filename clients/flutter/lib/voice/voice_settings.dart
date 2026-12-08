@@ -629,6 +629,13 @@ class LocalVoiceAdoption {
   final VoiceConfiguration? adopted;
 }
 
+/// What a voice configuration is wanted for.
+enum VoiceSlot { call, dictation, speech }
+
+/// A stand-in voice service for [VoiceSlot], or null when there is none. Its
+/// key is short-lived and only ever returned to the caller, never stored.
+typedef ExperienceVoice = Future<VoiceConfiguration?> Function(VoiceSlot slot);
+
 /// Independent of text settings and never projected to a other Spaces.
 class VoiceSettings {
   /// [localInstalled] tells whether an offline model is on the phone (tests
@@ -636,10 +643,20 @@ class VoiceSettings {
   VoiceSettings({
     this.storage = const FlutterSecureStorage(),
     Future<bool> Function(String id)? localInstalled,
+    this.experience,
+    this.experienceHeld,
   }) : modelSettings = ModelSettings(storage: storage),
        _localInstalled =
            localInstalled ?? ((id) => LocalRuntime.instance.installed(id));
   final FlutterSecureStorage storage;
+
+  /// Consulted when nothing the user set up (or, for dictation and speech,
+  /// installed) can serve.
+  final ExperienceVoice? experience;
+
+  /// Whether a trial code is held on this phone, read locally: lets
+  /// [dictationReady] answer without asking the gateway for a token.
+  final Future<bool> Function()? experienceHeld;
   final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
   ProviderCredentials get credentials => modelSettings.credentials;
@@ -666,24 +683,51 @@ class VoiceSettings {
     return result;
   }
 
-  Future<VoiceConfiguration?> read() async {
+  /// The call's settings: the user's own when they work, else [experience].
+  /// [allowExperience] is off where other people's audio would be heard.
+  Future<VoiceConfiguration?> read({bool allowExperience = true}) async {
+    final VoiceConfiguration? draft;
     try {
-      final draft = await readDraft();
-      var config = draft == null ? null : await _resolve(draft);
-      config?.validate();
-      if (config != null && config.localFastLlm) {
-        // With none installed the saved id stands, and the reply says so.
-        final model = await callLlm();
-        if (model != null) {
-          config = config.copyWith(
-            fastLlm: VoiceServiceConfiguration(model: model),
-          );
-        }
-      }
-      return config;
+      draft = await readDraft();
     } catch (_) {
       throw const AgentFailure('voice_settings_unavailable');
     }
+    if (draft != null) {
+      try {
+        var config = await _resolve(draft);
+        config.validate();
+        if (config.localFastLlm) {
+          // With none installed the saved id stands, and the reply says so.
+          final model = await callLlm();
+          if (model != null) {
+            config = config.copyWith(
+              fastLlm: VoiceServiceConfiguration(model: model),
+            );
+          }
+        }
+        return config;
+      } catch (_) {
+        // Unusable as saved.
+      }
+    }
+    // An offline call was chosen (recognition and voice on the phone): it is
+    // never put through the trial gateway instead, even when it cannot start.
+    final offline =
+        draft?.asrProvider == SpeechProvider.local &&
+        draft?.ttsProvider == SpeechProvider.local;
+    if (allowExperience && !offline) {
+      VoiceConfiguration? config;
+      try {
+        config = await experience?.call(VoiceSlot.call);
+      } on AgentFailure {
+        // A call falls back to its settings either way.
+      }
+      if (config != null) {
+        return config.copyWith(recordingCompatible: draft?.recordingCompatible);
+      }
+    }
+    if (draft == null) return null;
+    throw const AgentFailure('voice_settings_unavailable');
   }
 
   /// The on-device model conversations run on now; null for a cloud one,
@@ -715,8 +759,23 @@ class VoiceSettings {
   Future<bool> deletingEndsLocalCalls(Set<String> ids) async =>
       ids.any(iosLocalLlmIds.contains) && await callLlm(without: ids) == null;
 
+  /// Whether dictation could start, from what is on the phone alone: no
+  /// trial token is asked for, so it is cheap to check on every resume.
+  Future<bool> dictationReady() async {
+    try {
+      return await _readForDictation(borrow: false) != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Dictation needs only ASR, independent of conversation/LLM/TTS settings.
-  Future<VoiceConfiguration?> readForDictation() async {
+  Future<VoiceConfiguration?> readForDictation() =>
+      _readForDictation(borrow: true);
+
+  /// Without [borrow], a held trial code answers with a placeholder (only
+  /// its presence counts) instead of leasing the gateway's recognizer.
+  Future<VoiceConfiguration?> _readForDictation({required bool borrow}) async {
     final VoiceConfiguration? draft;
     try {
       draft = await readDraft();
@@ -748,6 +807,16 @@ class VoiceSettings {
         asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
       );
     }
+    // Offline was chosen: its recordings never go to the trial gateway
+    // instead, even while the pack is missing.
+    final borrowed = draft?.asrProvider == SpeechProvider.local
+        ? null
+        : borrow
+        ? await experience?.call(VoiceSlot.dictation)
+        : experience != null && await (experienceHeld?.call() ?? false)
+        ? const VoiceConfiguration()
+        : null;
+    if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('dictation_settings_required');
   }
@@ -792,6 +861,12 @@ class VoiceSettings {
         ),
       );
     }
+    // Offline was chosen: replies are never read out through the trial
+    // gateway instead, even while the pack is missing.
+    final borrowed = draft?.ttsProvider == SpeechProvider.local
+        ? null
+        : await experience?.call(VoiceSlot.speech);
+    if (borrowed != null) return borrowed;
     if (draft == null) return null;
     throw const AgentFailure('speech_settings_required');
   }
@@ -1021,12 +1096,21 @@ class VoiceSettings {
     final old = await readDraft();
     if (old == null) return;
     const stock = VoiceConfiguration();
+    // Without a key for the stock cloud voice the offline choice stays, so
+    // dictation and read-aloud ask for voice settings instead of quietly
+    // going through the trial gateway (as the delete confirmation says).
+    var cloudReady = false;
+    try {
+      cloudReady = await credentials.resolve(stock.asr.endpoint) != null;
+    } catch (_) {}
     var next = old;
-    if (old.asrProvider == SpeechProvider.local &&
+    if (cloudReady &&
+        old.asrProvider == SpeechProvider.local &&
         ids.contains(old.asr.model)) {
       next = next.copyWith(asrProvider: stock.asrProvider, asr: stock.asr);
     }
-    if (old.ttsProvider == SpeechProvider.local &&
+    if (cloudReady &&
+        old.ttsProvider == SpeechProvider.local &&
         ids.contains(old.tts.model)) {
       next = next.copyWith(ttsProvider: stock.ttsProvider, tts: stock.tts);
     }

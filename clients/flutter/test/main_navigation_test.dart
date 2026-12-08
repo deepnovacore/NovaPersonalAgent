@@ -5,7 +5,6 @@ import 'local_life_test.dart' show MemoryLifePersistence;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/ui/home_header.dart';
-import 'package:nova_mobile/ui/settings_page.dart';
 import 'phone_voice_app_test.dart' show openChat;
 import 'support/mobile_navigation.dart';
 
@@ -286,19 +285,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('settings holds what the drawer did: clear chat and activity', (
-    tester,
-  ) async {
-    await openChat(tester);
-    await openSettings(tester);
-    await tester.pumpAndSettle();
-    await scrollSettingsTo(tester, 'Clear main conversation');
-    expect(find.text('Clear main conversation'), findsOneWidget);
-    await scrollSettingsTo(tester, 'Activity');
-    await tester.tap(find.text('Activity'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsNothing);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'settings ends with clearing the chat; data and advanced is gone',
+    (tester) async {
+      await openChat(tester);
+      await openSettings(tester);
+      await tester.pumpAndSettle();
+      await scrollSettingsTo(tester, 'Clear main conversation');
+      expect(find.text('Clear main conversation'), findsOneWidget);
+      // Last: nothing below it but its footer.
+      final clear = tester.getTopLeft(find.text('Clear main conversation')).dy;
+      for (final label in ['Devices', 'Language']) {
+        final row = find.text(label);
+        if (row.evaluate().isNotEmpty) {
+          expect(tester.getTopLeft(row).dy, lessThan(clear));
+        }
+      }
+      expect(find.text('Activity'), findsNothing);
+      expect(find.text('Local data'), findsNothing);
+      expect(find.text('Data and advanced'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

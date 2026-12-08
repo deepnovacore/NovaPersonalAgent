@@ -131,14 +131,12 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (link != null && ledger.available && !backgroundReader) {
       // A binding saved by the join flow before this Space's ledger was
-      // open: the join finishes here, merging what this device had.
+      // open: the join finishes here (11 §10.1).
       if (ledger.syncLedger == null) {
-        // The creator stopped between saving the binding and adopting its
-        // data as the genesis: it adopts now, nothing else could have.
-        final creating =
-            link.chain.length == 1 && link.chain.creator == link.device;
-        await ledger.startSync(setup: link, join: !creating);
+        if (!await _startSaved(link, ledger)) return ledger;
         _checkActive();
+      } else {
+        await _restoreJoinPlan(link, ledger);
       }
       link.attach(ledger);
     }
@@ -375,15 +373,108 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     return code;
   }
 
-  /// Finishes a join or a recovery (S2 board A): the Space joined is read
-  /// from the hub and this device's own data is merged into it.
+  /// Finishes a join or a recovery (S2 board A): the ledger starts from the
+  /// Space read by the join flow and this device's own data goes into it as
+  /// the user decided ([saveJoinPlan] in [syncDirectory], 11 §10.1). Throws
+  /// `LedgerFailure('join_unresolved')` when no decision was saved.
   Future<void> joinSyncedSpace(SpaceSync link) async {
     final ledger = await openLedger();
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    await ledger.startSync(setup: link, join: true);
+    // The decision the join page saved beside the binding (11 §10.1), for
+    // every join: none means the user never decided, settings included.
+    final decided =
+        loadJoinPlan(link.directory) ??
+        (throw const LedgerFailure('join_unresolved'));
+    await ledger.startSync(
+      setup: link,
+      join: JoinStart(
+        plan: decided.plan,
+        peeked: decided.peeked,
+        planId: decided.id,
+      ),
+    );
+    await clearJoinPlan(link.directory);
     _adopt(link, ledger);
+  }
+
+  /// A binding the join flow saved that was never adopted (the ledger was
+  /// not ready then): adopts it the way opening does. False when there is
+  /// none, so a new Space is not made over a join already done.
+  Future<bool> adoptSavedBinding() async {
+    final scope = _spaceScope;
+    if (sync != null || scope == null) return false;
+    final link = await SpaceSync.load(
+      scope.id,
+      store: const KeychainBindingStore(),
+      directory: await syncDirectory(),
+    );
+    if (link == null) return false;
+    final ledger = await openLedger();
+    if (ledger == null || !ledger.available) {
+      throw StateError('ledger_unavailable');
+    }
+    if (ledger.syncLedger == null) {
+      if (!await _startSaved(link, ledger)) return false;
+    } else {
+      await _restoreJoinPlan(link, ledger);
+    }
+    _adopt(link, ledger);
+    return true;
+  }
+
+  /// Starts sync on a binding saved before [ledger] took it. The creator
+  /// stopped between saving the binding and adopting its data as the
+  /// genesis: it adopts now, nothing else could have. A joining device joins
+  /// only as the user decided (the join plan, 11 §10.1, saved for every join,
+  /// empty when nothing differed); a join never decided is dropped like a
+  /// cancel, even with an empty ledger: its settings were never compared,
+  /// and joining would put the Space's over this device's. This Space stays
+  /// local and a later join starts clean. False when dropped.
+  Future<bool> _startSaved(SpaceSync link, Ledger ledger) async {
+    final creating =
+        link.chain.length == 1 && link.chain.creator == link.device;
+    if (creating) {
+      await ledger.startSync(setup: link);
+      return true;
+    }
+    final decided = loadJoinPlan(link.directory);
+    if (decided == null) {
+      await SpaceSync.unbind(
+        link.localSpace,
+        const KeychainBindingStore(),
+        directory: link.directory,
+      );
+      link.removeListener(_syncChanged);
+      if (identical(sync, link)) sync = null;
+      if (identical(ledger.syncSetup, link)) ledger.syncSetup = null;
+      link.dispose();
+      _notify();
+      return false;
+    }
+    await ledger.startSync(
+      setup: link,
+      join: JoinStart(
+        plan: decided.plan,
+        peeked: decided.peeked,
+        planId: decided.id,
+      ),
+    );
+    await clearJoinPlan(link.directory);
+    return true;
+  }
+
+  /// A joined ledger with the decided plan still saved beside the binding
+  /// (11 §10.1): a plan the ledger has pending or marked taken
+  /// (`join_plan_done`) is only deleted, never applied again; one it never saw
+  /// (an older build saved the file-local values one by one and stopped in
+  /// between) goes in as the user decided.
+  Future<void> _restoreJoinPlan(SpaceSync link, Ledger ledger) async {
+    final decided = loadJoinPlan(link.directory);
+    if (decided == null) return;
+    await ledger.restoreJoinPlan(decided.plan, decided.id);
+    await clearJoinPlan(link.directory);
   }
 
   void _adopt(SpaceSync link, Ledger ledger) {

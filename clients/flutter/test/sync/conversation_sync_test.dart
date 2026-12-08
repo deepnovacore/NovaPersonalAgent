@@ -96,6 +96,10 @@ class _Device {
   ];
 }
 
+Object? feedbackOf(_Device device, String id) =>
+    (device.store.conversation(ConversationStore.mainId)['messages'] as List)
+        .firstWhere((m) => m['id'] == id)['feedback'];
+
 Future<(FakeHub, _Device, _Device)> _pair({int max = 64 * 1024}) async {
   final hub = FakeHub('space-1', maxEntryBytes: max);
   final keys = Keyring();
@@ -228,6 +232,72 @@ void main() {
     expect(a.log.hasUnsent || b.log.hasUnsent, isFalse);
   });
 
+  const envelope = {
+    'v': 1,
+    'kind': 'brief',
+    'source': {'type': 'schedule', 'id': 's1', 'title': '晨报'},
+    'admission': 'gated',
+    'urgency': 'normal',
+  };
+
+  test(
+    'a proactive envelope travels with its message and is not rewritten',
+    () async {
+      final (_, a, b) = await _pair();
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'assistant',
+        'content': 'good morning',
+        'proactive': envelope,
+      });
+      await a.round();
+      await b.round();
+      final got =
+          (b.store.conversation(ConversationStore.mainId)['messages'] as List)
+                  .single
+              as Map;
+      expect(got['proactive'], envelope);
+      await a.round();
+      await b.round();
+      expect(a.log.hasUnsent || b.log.hasUnsent, isFalse);
+
+      final snapshot = a.log.model.snapshot();
+      final c = await _Device('c', FakeHub('space-1'), Keyring()).open();
+      await c.log.model.restore(
+        jsonDecode(jsonEncode(snapshot)) as Map<String, dynamic>,
+      );
+      final restored =
+          (c.store.conversation(ConversationStore.mainId)['messages'] as List)
+                  .single
+              as Map;
+      expect(restored['proactive'], envelope);
+    },
+  );
+
+  test('an invalid envelope is dropped but the message is kept', () {
+    final synced = syncedMessage({
+      'id': 'm1',
+      'role': 'assistant',
+      'content': 'hi',
+      'time': '2026-12-06T00:00:00Z',
+      'proactive': {...envelope, 'extra': 1},
+    })!;
+    expect(synced.containsKey('proactive'), isFalse);
+    final local = localMessage({
+      ...synced,
+      'proactive': {'v': 2},
+    });
+    expect(local['content'], 'hi');
+    expect(local.containsKey('proactive'), isFalse);
+    expect(
+      validConversationOp({
+        'type': 'message.append',
+        'session': 'chat:main',
+        'message': {...synced, 'proactive': 'bad'},
+      }),
+      isTrue,
+    );
+  });
+
   test('two devices speaking in one session are ordered by the hub', () async {
     final (hub, a, b) = await _pair();
     await a.store.append(ConversationStore.mainId, {
@@ -345,7 +415,7 @@ void main() {
               .last;
       await b.store.setFeedback(
         ConversationStore.mainId,
-        reply['time'] as String,
+        reply['id'] as String,
         'like',
       );
       await b.round();
@@ -433,6 +503,7 @@ void main() {
   test('device names and the background owner travel in settings', () async {
     final (_, a, b) = await _pair();
     a.settings.values[backgroundOwnerKey] = 'b';
+    a.settings.values[extractionOwnerKey] = 'a';
     // A cannot write B's entry.
     a.settings.values['device.b'] = {'name': 'fake', 'model': 'x'};
     await a.round();
@@ -440,6 +511,7 @@ void main() {
     await a.round();
     final model = b.settingsLog.model as SettingsSyncModel;
     expect(model.backgroundOwner, 'b');
+    expect(model.extractionOwner, 'a');
     expect(model.deviceNames['a']!.name, 'a phone');
     expect(model.deviceNames['b']!.name, 'b phone');
     expect(
@@ -498,6 +570,134 @@ void main() {
       (await model.changes()).where((op) => op['type'] == 'session.delete'),
       isEmpty,
     );
+  });
+
+  test('a mark with feedback that is not a word is not applied', () async {
+    final (_, a, b) = await _pair();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': 'r',
+    });
+    await a.round();
+    await b.round();
+    final reply =
+        (b.store.conversation(ConversationStore.mainId)['messages'] as List)
+            .last;
+    await b.log.model.apply([
+      (
+        op: {
+          'type': 'message.mark',
+          'session': ConversationStore.mainId,
+          'message': reply['id'],
+          'set': {'feedback': true},
+          'n': 2,
+          'at': '2026-12-03T00:00:00Z',
+        },
+        from: 'a',
+        own: false,
+      ),
+    ]);
+    expect(
+      (b.store.conversation(ConversationStore.mainId)['messages'] as List).last
+          .containsKey('feedback'),
+      isFalse,
+    );
+  });
+
+  test('a mark whose feedback is neither null nor a string is refused whole, '
+      'as on the desktop', () {
+    Map<String, dynamic> mark(Map<String, dynamic> set) => {
+      'type': 'message.mark',
+      'session': ConversationStore.mainId,
+      'message': 'p:1',
+      'set': set,
+    };
+    expect(validConversationOp(mark({'feedback': 42})), isFalse);
+    expect(
+      validConversationOp(mark({'feedback': 42, 'text': 'changed'})),
+      isFalse,
+    );
+    expect(
+      validConversationOp(mark({'feedback': true, 'removed': true})),
+      isFalse,
+    );
+    expect(
+      validConversationOp(
+        mark({
+          'feedback': {'v': 'like'},
+        }),
+      ),
+      isFalse,
+    );
+    expect(validConversationOp(mark({'feedback': null})), isTrue);
+    expect(validConversationOp(mark({'feedback': 'meh'})), isTrue);
+    expect(
+      validConversationOp(mark({'feedback': 'like', 'text': 'changed'})),
+      isTrue,
+    );
+    expect(validConversationOp(mark({'text': 'changed'})), isTrue);
+  });
+
+  /// A and B both hold 「有用」 on one reply; B goes away while A takes it
+  /// back and the hub compacts past B's cursor. [whileAway] runs on B then.
+  Future<(_Device, _Device, String)> feedbackTakenBackWhileAway(
+    Future<void> Function(_Device b, String reply) whileAway,
+  ) async {
+    final hub = FakeHub('space-3');
+    final keys = Keyring();
+    final a = await _Device('a', hub, keys).open(owner: true, snapshotEvery: 1);
+    final b = await _Device('b', hub, keys).open();
+    await a.store.append(ConversationStore.mainId, {
+      'role': 'assistant',
+      'content': 'r',
+    });
+    await a.round();
+    await b.round();
+    final reply =
+        (a.store.conversation(ConversationStore.mainId)['messages'] as List)
+                .last['id']
+            as String;
+    await a.store.setFeedback(ConversationStore.mainId, reply, 'like');
+    await a.round();
+    await b.round();
+    expect(feedbackOf(b, reply), 'like');
+    await a.store.setFeedback(ConversationStore.mainId, reply, null);
+    await a.round();
+    for (final text in ['one', 'two', 'three']) {
+      await a.store.append(ConversationStore.mainId, {
+        'role': 'user',
+        'content': text,
+      });
+      await a.round();
+    }
+    expect(hub.floorSeq, greaterThan(b.log.cursor));
+    await whileAway(b, reply);
+    return (a, b, reply);
+  }
+
+  test('feedback taken back while a device was away is cleared there by the '
+      'snapshot, not sent back', () async {
+    final (a, b, reply) = await feedbackTakenBackWhileAway((_, _) async {});
+    await b.round();
+    expect(feedbackOf(b, reply), isNull);
+    expect(
+      (await b.log.model.changes()).where((op) => op['type'] == 'message.mark'),
+      isEmpty,
+    );
+    await a.round();
+    expect(feedbackOf(a, reply), isNull);
+  });
+
+  test('feedback changed on the away device before the snapshot is kept and '
+      'sent', () async {
+    final (a, b, reply) = await feedbackTakenBackWhileAway(
+      (b, reply) =>
+          b.store.setFeedback(ConversationStore.mainId, reply, 'dislike'),
+    );
+    await b.round();
+    expect(feedbackOf(b, reply), 'dislike');
+    await a.round();
+    expect(feedbackOf(a, reply), 'dislike');
   });
 
   test('an edit past one record is split and arrives whole', () async {
@@ -571,6 +771,31 @@ void main() {
       // Unset here, it took the Space's value first: nothing is cleared.
       expect(a.settings.values['quiet_hours'], isNotNull);
       expect(c.settings.values['quiet_hours'], isNotNull);
+    },
+  );
+
+  test(
+    'keeping some settings from this device pushes only those keys',
+    () async {
+      final (hub, a, _) = await _pair();
+      a.settings.values['user_name'] = 'Yu';
+      a.settings.values['persona'] = {'style': 'calm'};
+      await a.round();
+      final c = _Device('c', hub, a.keys);
+      c.settings.values['user_name'] = 'Mine';
+      c.settings.values['persona'] = {'style': 'bold'};
+      await c.open();
+      final model = c.settingsLog.model as SettingsSyncModel;
+      model.pushLocal(['user_name']);
+      expect(model.pushPending, isTrue);
+      await c.round();
+      expect(model.pushPending, isFalse);
+      await a.round();
+      // The key kept from here wins; the other takes the Space's value.
+      expect(a.settings.values['user_name'], 'Mine');
+      expect(c.settings.values['user_name'], 'Mine');
+      expect(a.settings.values['persona'], {'style': 'calm'});
+      expect(c.settings.values['persona'], {'style': 'calm'});
     },
   );
 
@@ -735,23 +960,25 @@ void main() {
     expect(persona.persona.name, 'Mo');
   });
 
-  test('a persona this phone cannot hold does not cost the name beside it',
-      () async {
-    SharedPreferences.setMockInitialValues({});
-    final names = UserNameStore();
-    await names.load();
-    final persona = PersonaStore();
-    await persona.load();
-    await persona.apply(name: '芽芽', style: 'warm', preset: 'sprig');
-    final binding = PhoneSettingsBinding(names, persona);
-    await binding.write({
-      'assistant_name': 'Mo',
-      'persona': {'style': 'x' * (personaStyleMax + 1)},
-    });
-    expect(persona.persona.name, 'Mo');
-    expect(persona.persona.style, 'warm');
-    expect(persona.persona.preset, 'sprig');
-  });
+  test(
+    'a persona this phone cannot hold does not cost the name beside it',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final names = UserNameStore();
+      await names.load();
+      final persona = PersonaStore();
+      await persona.load();
+      await persona.apply(name: '芽芽', style: 'warm', preset: 'sprig');
+      final binding = PhoneSettingsBinding(names, persona);
+      await binding.write({
+        'assistant_name': 'Mo',
+        'persona': {'style': 'x' * (personaStyleMax + 1)},
+      });
+      expect(persona.persona.name, 'Mo');
+      expect(persona.persona.style, 'warm');
+      expect(persona.persona.preset, 'sprig');
+    },
+  );
 
   test('a record from a sender the chain does not know yet stops the pull '
       'and is read once it is known', () async {

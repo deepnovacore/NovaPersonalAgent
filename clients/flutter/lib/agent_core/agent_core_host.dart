@@ -18,6 +18,7 @@ import '../persona/stage_directions.dart';
 import 'background_execution.dart';
 import 'model_settings.dart';
 import 'vision_support.dart';
+import '../telemetry/telemetry.dart';
 
 /// Application-owned, not recreated when the chat tab changes.
 /// Base64 bytes of photos sent with one request. iOS hands the whole body to
@@ -390,6 +391,7 @@ class AgentCoreHost extends ChangeNotifier {
   Future<bool> clearConversation(
     String conversationId, {
     Future<void> Function()? clearDerivedContext,
+    Set<String>? only,
   }) async {
     if (busy || _disposed || deviceHeldByOther?.call() == true) return false;
     // Reserve the lane before the first await, just as send does. This also
@@ -398,7 +400,7 @@ class AgentCoreHost extends ChangeNotifier {
     _changed();
     try {
       await clearDerivedContext?.call();
-      await store.clearConversation(conversationId);
+      await store.clearConversation(conversationId, only: only);
       draft = reasoning = pendingUserText = '';
       error = null;
       errorDetail = null;
@@ -479,14 +481,22 @@ class AgentCoreHost extends ChangeNotifier {
     String? language,
     bool userAuthored = true,
     List<Map<String, dynamic>> images = const [],
-  }) => _send(
-    conversationId,
-    text,
-    approve: approve,
-    language: language,
-    userAuthored: userAuthored,
-    images: images,
-  );
+  }) {
+    if (userAuthored) {
+      Telemetry.instance.count('usage', {
+        'group': 'message',
+        'key': images.isEmpty ? 'text' : 'image',
+      });
+    }
+    return _send(
+      conversationId,
+      text,
+      approve: approve,
+      language: language,
+      userAuthored: userAuthored,
+      images: images,
+    );
+  }
 
   Future<void> regenerate(
     String conversationId,
@@ -805,8 +815,8 @@ class AgentCoreHost extends ChangeNotifier {
             {
               'role': 'system',
               'content': defaultTargetPlatform == TargetPlatform.android
-                  ? 'On this phone, system calendar events and reminders are written only with calendar_save, never with device_run_task.'
-                  : 'On this phone, system calendar events are written only with calendar_save, never with device_run_task; Reminders app items still go through device_run_task with scope reminders.',
+                  ? 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at.'
+                  : 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at; Reminders app items go through device_run_task with scope reminders only when the user names that app.',
             },
           if (_openingShown(roundMessages) case final opening?)
             {

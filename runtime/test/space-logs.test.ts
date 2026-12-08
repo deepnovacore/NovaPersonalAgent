@@ -36,7 +36,7 @@ test('two desktop hosts share conversations, settings, names and the owner choic
       state.items.find(i => i.id === 'chat:main')!.messages.push({id: 'a:1', conversation_id: 'chat:main', role: 'user', text: 'my cat is Mochi', created_at: new Date().toISOString()})
     })
     await a.host.syncSettings().write({user_name: '小雨'})
-    await writeFile(join(a.directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: 'b'}))
+    await writeFile(join(a.directory, OWNER_PREFERENCE_FILE), JSON.stringify({preference: 'b', extraction: 'a'}))
     await a.logs.round()
     assert.equal(a.logs.lastError, null)
     await b.logs.round()
@@ -45,8 +45,9 @@ test('two desktop hosts share conversations, settings, names and the owner choic
     assert.deepEqual(seen.map(m => m.text), ['my cat is Mochi'])
     assert.equal(b.host.syncSettings().read().user_name, '小雨')
     // The owner choice lands where the memory worker reads it.
-    assert.deepEqual(JSON.parse(await readFile(join(b.directory, OWNER_PREFERENCE_FILE), 'utf8')), {preference: 'b'})
+    assert.deepEqual(JSON.parse(await readFile(join(b.directory, OWNER_PREFERENCE_FILE), 'utf8')), {preference: 'b', extraction: 'a'})
     assert.equal(b.logs.settings?.backgroundOwner, 'b')
+    assert.equal(b.logs.settings?.extractionOwner, 'a')
     assert.equal(b.logs.settings?.deviceNames.a?.name, 'a mac')
 
     await b.host.syncConversations().edit(state => {
@@ -83,6 +84,67 @@ test('two desktop hosts share conversations, settings, names and the owner choic
   }
 })
 
+test('a round asked for while one runs runs once more after it, shared by every such call', async () => {
+  // The owner choice is saved during a round that already read the old one: it must not wait for the minute timer.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let runs = 0
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link: () => { runs++; return null }})
+    const first = logs.round(), second = logs.round(), third = logs.round()
+    assert.equal(second, third)
+    await first
+    await second
+    assert.equal(runs, 2)
+    await logs.round()
+    assert.equal(runs, 3, 'an idle call runs at once, nothing queued')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('a round that fails still runs the one queued behind it, and stop() drops a queued round', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  try {
+    const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let runs = 0
+    // The first round fails outside the per-log guard (reading the link's members throws).
+    const broken = {get members(): never { throw new Error('members_unreadable') }} as unknown as SpaceLogsLink
+    const logs = new SpaceLogs({directory: join(root, 'space'), host, link: () => ++runs === 1 ? broken : null})
+    const first = logs.round(), second = logs.round()
+    await assert.rejects(first, /members_unreadable/)
+    await second
+    assert.equal(runs, 2, 'the queued round ran')
+    const third = logs.round(), fourth = logs.round()
+    assert.notEqual(fourth, second, 'no stale promise is handed out')
+    await third
+    await fourth
+    assert.equal(runs, 4)
+
+    const fifth = logs.round(), sixth = logs.round()
+    logs.stop()
+    await fifth
+    await sixth
+    assert.equal(runs, 5, 'nothing queued runs after stop()')
+
+    // stop() then start(): a round asked for while the old one still runs is queued afresh, not the dropped one.
+    const seventh = logs.round(), eighth = logs.round()
+    logs.stop()
+    const ninth = logs.round()
+    assert.notEqual(ninth, eighth, 'the round dropped by stop() is not handed out again')
+    await seventh
+    await eighth
+    await ninth
+    assert.equal(runs, 7, 'the round asked for after stop() ran')
+    await host.close()
+  } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
 test('without a binding the logs stay idle', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   try {
@@ -114,7 +176,7 @@ test('the join flow can choose this desktop\'s settings before the logs first ru
     await a.host.syncSettings().write({user_name: 'Space'})
     await a.logs.round()
     await b.host.syncSettings().write({user_name: 'Mine'})
-    useThisDeviceSettings(b.directory)
+    useThisDeviceSettings(b.directory, ['user_name'])
     await b.logs.round()
     assert.equal(b.logs.lastError, null)
     assert.equal(b.host.syncSettings().read().user_name, 'Mine')

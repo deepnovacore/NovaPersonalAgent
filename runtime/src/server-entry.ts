@@ -1,4 +1,5 @@
 import {ClientPairing} from './server/client-pairing.js'
+import {SpaceAdmin} from './server/space-admin.js'
 /** Headless production service. No Electron, parent-port, or stdin lifecycle dependency. */
 import {pathToFileURL} from 'node:url'
 import {renamedEnvironmentWarnings} from './config/config.js'
@@ -53,6 +54,9 @@ export async function runServerEntry(options: {
         return 2
       } finally { await server.close() }
     }
+    // `nearside space` makes the Space and admits phones through this loopback endpoint.
+    const spaceAdmin = new SpaceAdmin(config.token)
+    pairing.routes.push(spaceAdmin)
     const {runDesktopEntry} = await import('./desktop/desktop-session.js')
     const {describeStartupError} = await import('./desktop/startup-error.js')
     const aoq = config.mediaMode === 'aoq_runtime'
@@ -77,7 +81,9 @@ export async function runServerEntry(options: {
       construct: options.construct ?? (async ownership => {
         const {buildProductionComposition} = await import('./composition/production-composition.js')
         const {ClientServer} = await import('./server/client-server.js')
-        return buildProductionComposition({
+        const {thisDesktop} = await import('./personal-agent/space-logs.js')
+        const {handleSpace} = await import('./desktop/space-control.js')
+        const composition = await buildProductionComposition({
           token: config.token, stop, ownership, onDiagnostic, remote: true,
           environment: aoq ? {...environment, PIPELINE_MODE: 'integrated',
             INTEGRATED_PROVIDER: 'qwen',
@@ -99,6 +105,10 @@ export async function runServerEntry(options: {
                 },
               }),
         })
+        const control = {space: (input: Readonly<Record<string, unknown>>) => composition.realtime.space(input),
+          deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop()}
+        spaceAdmin.answer = params => handleSpace(control, params)
+        return composition
       }),
     })
   } finally {

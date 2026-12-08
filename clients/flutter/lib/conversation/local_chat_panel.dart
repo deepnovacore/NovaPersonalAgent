@@ -1,3 +1,4 @@
+import 'reminder_card.dart';
 import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
@@ -21,10 +22,17 @@ import '../agent_core/vision_support.dart';
 import 'message_images.dart';
 import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
-import '../ui/home_header.dart' show novaHomeHeaderCollapsedHeight;
+import '../ui/home_header.dart'
+    show
+        novaHomeHeaderCollapsedHeight,
+        novaScrollEdgeLength,
+        novaScrollEdgeStops;
+import '../ui/glass.dart';
 import '../ui/theme.dart';
 import '../ui/typing_bubble.dart';
 import 'message_tags.dart';
+import 'proactive_envelope.dart';
+import 'proactive_message_view.dart';
 import '../ui/chat_activity.dart';
 import '../ui/thinking_block.dart';
 import '../ui/phone_tool_steps.dart';
@@ -49,8 +57,9 @@ import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
-import '../ui/local_dialog.dart';
 import '../agent_core/agent_core_host.dart';
 import '../agent_core/schedule_wake.dart';
 import '../ui/task_notifications.dart';
@@ -73,6 +82,11 @@ import '../voice/auto_read.dart';
 import '../voice/speech_player.dart';
 import '../voice/tts_failure_copy.dart';
 import '../ui/nova_notice.dart';
+import '../sync/device_mention.dart';
+import '../sync/space_task_runner.dart' show DelegateTarget;
+import '../ui/approval_card.dart';
+import '../ui/failed_send.dart';
+import '../ui/pending_delete.dart';
 
 /// Also used by native task settings: one Dart source, projected to the host.
 Future<void> showLocalModelSettings(
@@ -80,12 +94,7 @@ Future<void> showLocalModelSettings(
   ModelSettings settings, {
   String language = 'en',
   bool support = false,
-  bool experienceDefault = false,
 }) async {
-  final clearSelection =
-      !support && experienceDefault && await settings.hasConversationSelection()
-      ? () => clearConversationSelectionWithUndo(settings)
-      : null;
   final openRouter = OpenRouterAccount(settings);
   // Made once: the panel rebuilds while busy, and a cancel must reach the
   // very instance whose sign-in is running.
@@ -114,7 +123,6 @@ Future<void> showLocalModelSettings(
     context,
     LocalModelSettingsBackend(settings, support: support),
     language: language,
-    onClearSelection: clearSelection,
     onManageCredentials: (context) async {
       await showProviderCredentials(
         context,
@@ -144,6 +152,68 @@ Future<void> showLocalModelSettings(
 /// briefly. A failed Undo leaves the trial model in place. Null when nothing
 /// was selected. The snapshot is taken before the clear; if it cannot be read,
 /// nothing is cleared.
+/// 「改回体验模型」: puts the conversation back on the trial model at once
+/// and offers Undo for six seconds. Undo restores the exact selection (the
+/// provider, key and model) and never overwrites a model picked since.
+/// [onChanged] runs after the switch and after an Undo. False when the
+/// switch failed; the caller says so.
+Future<bool> revertToTrialModel(
+  BuildContext context,
+  ModelSettings settings, {
+  required String language,
+  VoidCallback? onChanged,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  // Taken now: the page may be gone before Undo is tapped.
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final Future<void> Function()? restore;
+  try {
+    restore = await clearConversationSelectionWithUndo(settings);
+  } catch (_) {
+    return false;
+  }
+  onChanged?.call();
+  if (overlay == null || !overlay.mounted) return true;
+  var undone = false;
+  NovaFloatingNotice.showIn(
+    overlay,
+    title: t('已改回体验模型', 'Back on the trial model'),
+    tone: NovaNoticeTone.success,
+    duration: const Duration(seconds: 6),
+    actionLabel: restore == null ? null : t('撤销', 'Undo'),
+    onAction: restore == null
+        ? null
+        : () async {
+            if (undone) return;
+            undone = true;
+            try {
+              await restore!();
+              onChanged?.call();
+            } catch (e) {
+              final stale =
+                  e is StateError &&
+                  e.message == 'conversation_selection_changed';
+              if (overlay.mounted) {
+                NovaFloatingNotice.showIn(
+                  overlay,
+                  title: stale
+                      ? t(
+                          '你已选了其他模型，没有撤销。',
+                          'You already picked another model, so nothing was undone.',
+                        )
+                      : t(
+                          '没能恢复，请重新选择模型。',
+                          'Could not restore it. Choose the model again.',
+                        ),
+                  tone: stale ? NovaNoticeTone.warning : NovaNoticeTone.error,
+                );
+              }
+            }
+          },
+  );
+  return true;
+}
+
 Future<Future<void> Function()?> clearConversationSelectionWithUndo(
   ModelSettings settings,
 ) async {
@@ -166,6 +236,8 @@ class LocalChatPanel extends StatefulWidget {
     super.key,
     required this.host,
     required this.conversationId,
+    this.clears,
+    this.clearedThrough,
     this.language = 'zh',
     this.showProcess = true,
     this.voiceBusy = false,
@@ -182,7 +254,13 @@ class LocalChatPanel extends StatefulWidget {
     this.onVoiceText,
     this.onUserName,
     this.headerCollapsed,
+    this.topCards,
     this.onTaskText,
+    this.mentionTargets,
+    this.handOffTargets,
+    this.mentionDetail,
+    this.onMention,
+    this.holdSend,
     this.onOpenTask,
     this.externalTaskBusy = false,
     this.onCancelExternalTask,
@@ -199,6 +277,8 @@ class LocalChatPanel extends StatefulWidget {
     this.canConnectSkill,
     this.notionPageTitle,
     this.scheduleRule,
+    this.scheduleIds,
+    this.onOpenSchedule,
     this.shellJobs,
     this.onOpenLocalUrl,
   });
@@ -215,6 +295,13 @@ class LocalChatPanel extends StatefulWidget {
   /// The saved schedule an id names, for the confirm card of a delete or a
   /// resume; null when there is none.
   final Map<String, dynamic>? Function(String id)? scheduleRule;
+
+  /// The ids of the schedules this phone runs; read once per build.
+  final Set<String> Function()? scheduleIds;
+
+  /// Opens the schedules page, from the source line of a message one of
+  /// [scheduleIds] sent.
+  final ValueChanged<String>? onOpenSchedule;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -254,6 +341,15 @@ class LocalChatPanel extends StatefulWidget {
   final Widget? floating;
   final Widget? header;
   final AgentCoreHost host;
+
+  /// Conversations cleared inside their undo window: shown empty, and a
+  /// message sent there writes the clear first.
+  final PendingDelete? clears;
+
+  /// The messages a pending clear of a conversation takes (by
+  /// [messageClearKey]); others
+  /// stay shown.
+  final Set<String>? Function(String id)? clearedThrough;
   final VoidCallback? onExperienceCode;
   final AudioOwner? audioOwner;
   final AudioPort? dictationAudio;
@@ -272,7 +368,32 @@ class LocalChatPanel extends StatefulWidget {
   /// scroll up, and this says whether they have, so the header can fold its
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
+
+  /// How tall the shell's notices and cards over the top are (already in
+  /// MediaQuery's top padding). With a floating header, what floats under it
+  /// moves below them while there are any.
+  final ValueListenable<double>? topCards;
   final Future<void> Function(String, ToolApproval)? onTaskText;
+
+  /// Space devices "@" can name (15 §P4); empty hides the dropdown.
+  final List<DelegateTarget> Function()? mentionTargets;
+
+  /// The devices an "@" actually hands a message to: [mentionTargets] less
+  /// this device (「@本机 叫我小明」 still goes to Nova here, so the name is
+  /// still taken). Null means all of [mentionTargets].
+  final List<DelegateTarget> Function()? handOffTargets;
+
+  /// What each "@" row says about its device (在线 / 2 小时前在线 · 上线后
+  /// 开始); null says phone or computer.
+  final String Function(DelegateTarget device)? mentionDetail;
+
+  /// Hands "@设备名 …" to that device; false when the text names none, and
+  /// the message then goes to the model as usual.
+  final Future<bool> Function(String conversationId, String text)? onMention;
+
+  /// Why a message to [conversation] cannot go yet (with [files] when it
+  /// carries attachments), or null; the draft stays in the composer.
+  final String? Function(String conversation, bool files)? holdSend;
   final ValueChanged<String>? onOpenTask;
   final bool externalTaskBusy;
   final VoidCallback? onCancelExternalTask;
@@ -288,7 +409,8 @@ class LocalChatPanel extends StatefulWidget {
   State<LocalChatPanel> createState() => LocalChatPanelState();
 }
 
-class LocalChatPanelState extends State<LocalChatPanel> {
+class LocalChatPanelState extends State<LocalChatPanel>
+    with WidgetsBindingObserver {
   /// Opens an outside page (Apple Weather's attribution); swapped in tests.
   @visibleForTesting
   static Future<bool> Function(Uri) openExternal = (url) =>
@@ -420,6 +542,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     input.addListener(_draftChanged);
     input.addListener(_draftEmptied);
     _inputFocus.addListener(_settleComposer);
+    _inputFocus.addListener(_focusChanged);
+    _hadText = input.text.isNotEmpty;
+    input.addListener(_typed);
+    WidgetsBinding.instance.addObserver(this);
     widget.bottomReserve?.addListener(_reserveChanged);
     if (widget.dictationAudio != null &&
         widget.requestMicrophone != null &&
@@ -429,6 +555,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         audio: widget.dictationAudio!,
         requestMicrophone: widget.requestMicrophone!,
         readConfiguration: _voiceSettings.readForDictation,
+        available: _voiceSettings.dictationReady,
         onText: (text) {
           _mode.transcribed();
           // Sent once capture has wound down, in the same frame, so the
@@ -455,7 +582,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _syncRunning();
     unawaited(AutoRead.load());
     scroll.addListener(() {
-      atBottom = !scroll.hasClients || scroll.position.extentAfter < 100;
+      // On its way down, the list still counts as following the latest
+      // message: a token or the keyboard arriving mid-way keeps it going.
+      atBottom =
+          _following || !scroll.hasClients || scroll.position.extentAfter < 100;
       widget.headerCollapsed?.value =
           scroll.hasClients && scroll.position.pixels > 8;
     });
@@ -470,6 +600,76 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     _modelSub?.cancel();
     _modelSub = widget.host.settings.changes.listen((_) => _readModel());
     _accountSub ??= ChatGptAccounts.changes.stream.listen((_) => _readModel());
+  }
+
+  /// The keyboard sliding up shrinks the list without scrolling it: a chat
+  /// that was showing its latest message keeps showing it, every frame of
+  /// the slide.
+  @override
+  void didChangeMetrics() {
+    if (widget.active) _changed();
+  }
+
+  /// Tapping into the field brings the latest message along when the chat
+  /// was already there.
+  void _focusChanged() {
+    if (_inputFocus.hasFocus && atBottom) _followInput();
+  }
+
+  bool _hadText = false;
+
+  /// Starting to type answers the latest message, wherever the list was.
+  void _typed() {
+    final has = input.text.isNotEmpty;
+    final started = has && !_hadText;
+    _hadText = has;
+    if (started && _inputFocus.hasFocus && !atBottom) {
+      atBottom = true;
+      _followInput();
+    }
+  }
+
+  bool _following = false;
+
+  /// Which follow is the latest: an older one finishing leaves it alone.
+  int _followGen = 0;
+
+  void _followInput() {
+    atBottom = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+        return;
+      }
+      final gen = ++_followGen;
+      final target = scroll.position.maxScrollExtent;
+      _following = true;
+      scroll
+          .animateTo(
+            target,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          )
+          .whenComplete(() {
+            if (gen != _followGen) return;
+            _following = false;
+            if (!mounted || !scroll.hasClients) return;
+            final position = scroll.position;
+            // A finger took over, moving or just resting on the list (a
+            // hold, which isn't scrolling): the run stopped short of where
+            // it was going, and the list is theirs.
+            if (position.isScrollingNotifier.value ||
+                (position.pixels - target).abs() > 0.5) {
+              atBottom = position.extentAfter < 100;
+              return;
+            }
+            // The list grew on the way (a reply, the keyboard): end on it.
+            if (position.extentAfter > 0) {
+              position.jumpTo(position.maxScrollExtent);
+            }
+          });
+    });
   }
 
   /// Voice comes back once the text is gone (cleared or sent).
@@ -559,15 +759,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     if (dictation == null) return;
     final check = ++_readyCheck;
     unawaited(
-      _voiceSettings
-          .readForDictation()
-          .then((config) => config != null, onError: (Object _) => false)
-          .then((ready) {
-            if (!mounted || check != _readyCheck) return;
-            final was = _dictationReady;
-            _dictationReady = ready;
-            if (ready && was != true) _settleComposer();
-          }),
+      _voiceSettings.dictationReady().then((ready) {
+        if (!mounted || check != _readyCheck) return;
+        final was = _dictationReady;
+        _dictationReady = ready;
+        if (ready && was != true) _settleComposer();
+      }),
     );
   }
 
@@ -863,7 +1060,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       _followQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _followQueued = false;
-        if (mounted && scroll.hasClients) {
+        // A finger may have taken the list since this was queued.
+        if (mounted && atBottom && scroll.hasClients) {
           scroll.jumpTo(scroll.position.maxScrollExtent);
         }
       });
@@ -899,6 +1097,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       // Another conversation: what was being read is not this one's.
       _enterFrom = null;
       _arrived.clear();
+      _unfolded.clear();
       _stopAutoRead();
       _syncRunning();
       unawaited(dictation?.cancel());
@@ -944,18 +1143,47 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     _inputFocus.removeListener(_settleComposer);
+    _inputFocus.removeListener(_focusChanged);
+    input.removeListener(_typed);
     input.removeListener(_draftEmptied);
+    // Unsent messages go back where they were typed, after whatever draft
+    // is there, so none is lost; then the drafts are written again.
+    final unsentByChat = <String, List<String>>{};
+    for (final unsent in _failed) {
+      // A resend that already reached its conversation is not lost.
+      if (unsent.sending && _reached(unsent)) continue;
+      final names = [
+        for (final file in unsent.files) file['path'] as String? ?? '',
+      ].where((p) => p.isNotEmpty);
+      final text = [
+        if (unsent.draft.isNotEmpty) unsent.draft,
+        if (names.isNotEmpty) '$localAttachmentHeader${names.join('\n')}',
+      ].join('\n\n');
+      if (text.isNotEmpty) {
+        unsentByChat.putIfAbsent(unsent.conversationId, () => []).add(text);
+      }
+    }
+    for (final MapEntry(key: id, value: texts) in unsentByChat.entries) {
+      final kept = drafts.text(id).trim();
+      drafts.put(id, [if (kept.isNotEmpty) kept, ...texts].join('\n\n'));
+    }
+    _saveDrafts();
     _inputFocus.dispose();
     input.dispose();
     scroll.dispose();
+    // Nobody is left to answer it.
+    if (_asking case final asking? when !asking.answer.isCompleted) {
+      asking.answer.complete(false);
+    }
     super.dispose();
   }
 
   /// The one approval path of this composer: typed, spoken and shared
   /// messages all reach tools through it, so a misheard utterance can change
   /// nothing on its own that a typed one could not.
-  Future<bool> _approve(ApprovalOffer offer) async {
+  Future<bool> _approve(ApprovalOffer offer, {String? owner}) async {
     if (!mounted) return false;
     // The dialog waits in the app; outside it nobody would see the request.
     String? noticeId;
@@ -968,7 +1196,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       unawaited(ScheduleWake.notify(notice.id, notice.title, notice.body));
       noticeId = notice.id;
     }
-    final action = toolLabel(offer.tool, language: widget.language);
     final args = offer.arguments;
     final target = switch (offer.tool) {
       'notion.append' => args['page'],
@@ -995,88 +1222,123 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
       return false;
     }
+    final ask = approvalAskFor(
+      offer.tool,
+      args,
+      widget.language,
+      described: described,
+    );
+    // One request waits at a time; an older one still open is declined.
+    if (_asking case final older? when !older.answer.isCompleted) {
+      older.answer.complete(false);
+    }
+    // The card belongs to the chat whose run asked, not the one on screen:
+    // only there can the user tell what they are allowing.
+    final chat =
+        owner ?? widget.host.activeConversationId ?? widget.conversationId;
+    final request = _InlineApproval(conversationId: chat, ask: ask);
+    setState(() => _asking = request);
+    if (chat == widget.conversationId) {
+      _toBottomSoon();
+    } else {
+      NovaFloatingNotice.show(
+        context,
+        title: t('另一段对话里有一步等你允许', 'A step in another chat needs your OK'),
+        detail: ask.title,
+        tone: NovaNoticeTone.warning,
+      );
+    }
+    final left = offer.expires.difference(DateTime.now());
+    final expiry = Timer(left.isNegative ? Duration.zero : left, () {
+      if (!request.answer.isCompleted) {
+        request.expired = true;
+        request.answer.complete(false);
+      }
+    });
     try {
-      return await showLocalDialog<bool>(
-            context: context,
-            builder: (context) => described != null
-                ? AlertDialog(
-                    title: Text(described.title),
-                    content: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            t('只对这一次有效', 'This time only'),
-                            textAlign: TextAlign.center,
-                          ),
-                          if (described.warning != null) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              described.warning!,
-                              key: const ValueKey('approval.prior_unknown'),
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                          ],
-                          if (described.preview.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: ConnectorPreviewText(
-                                card: described,
-                                language: widget.language,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        key: const ValueKey('approval.deny'),
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(t('不允许', 'Don’t allow')),
-                      ),
-                      FilledButton(
-                        key: const ValueKey('approval.allow'),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(described.verb),
-                      ),
-                    ],
-                  )
-                : AlertDialog(
-                    title: Text(t('允许「$action」？', 'Allow “$action”?')),
-                    content: SingleChildScrollView(
-                      child: Text(
-                        '${const JsonEncoder.withIndent('  ').convert(offer.arguments)}\n${t('批准仅对此次参数有效，两分钟后过期。', 'This approval covers these details only and expires in two minutes.')}',
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(t('拒绝', 'Deny')),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(t('允许一次', 'Allow once')),
-                      ),
-                    ],
-                  ),
-          ) ??
-          false;
+      final allowed = await request.answer.future;
+      if (mounted) {
+        setState(() {
+          if (identical(_asking, request)) _asking = null;
+          _approvalRecords.add((
+            conversationId: request.conversationId,
+            outcome: request.expired
+                ? ApprovalOutcome.expired
+                : allowed
+                ? ApprovalOutcome.allowed
+                : ApprovalOutcome.denied,
+            text: request.expired
+                ? t('已过期 · ${ask.title}', 'Expired · ${ask.title}')
+                : allowed
+                ? t('已允许 · ${ask.title}', 'Allowed · ${ask.title}')
+                : t('没允许 · ${ask.title}', 'Not allowed · ${ask.title}'),
+          ));
+        });
+      }
+      return allowed;
     } finally {
+      expiry.cancel();
       // Answered, expired or cancelled: the request no longer waits.
       if (noticeId != null) unawaited(ScheduleWake.cancelNotice(noticeId));
     }
   }
+
+  /// The approval waiting in this chat, drawn at the foot of the flow.
+  _InlineApproval? _asking;
+
+  /// This turn's answered approvals, one line each; a new message clears
+  /// them.
+  final _approvalRecords =
+      <({String conversationId, ApprovalOutcome outcome, String text})>[];
+
+  void _toBottomSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !scroll.hasClients) return;
+    unawaited(
+      scroll.animateTo(
+        scroll.position.maxScrollExtent,
+        duration: NovaMotion.base,
+        curve: NovaMotion.standard,
+      ),
+    );
+  });
+
+  List<Widget> _approvalRows() => [
+    for (final record in _approvalRecords)
+      if (record.conversationId == widget.conversationId)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: ApprovalRecord(outcome: record.outcome, text: record.text),
+        ),
+    if (_asking case final asking?
+        when asking.conversationId == widget.conversationId)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: NovaEnter(
+          animate: true,
+          child: ApprovalCard(
+            key: ObjectKey(asking),
+            ask: asking.ask,
+            language: widget.language,
+            onAllow: () {
+              if (!asking.answer.isCompleted) asking.answer.complete(true);
+            },
+            onDeny: () {
+              if (!asking.answer.isCompleted) asking.answer.complete(false);
+            },
+          ),
+        ),
+      ),
+  ];
+
+  /// How long a regenerate that repeats phone actions waits for an undo.
+  static const _regenerateWindow = Duration(seconds: 3);
+
+  /// The reply about to be regenerated, dimmed while it can be undone.
+  String? _regenerating;
+
+  bool get _clearing =>
+      widget.clears?.isHidden(conversationClearKey(widget.conversationId)) ??
+      false;
 
   bool get dictating => dictation?.busy == true;
   Future<void> cancelDictation() async => dictation?.cancel();
@@ -1102,8 +1364,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         : null;
     final imageRoom = !unreadable && _draftImages.length < _maxImages;
     final fileRoom = _draftFiles.length < _maxFiles;
-    final choice = await showModalBottomSheet<String>(
-      context: context,
+    final choice = await showNovaSheet<String>(
+      context,
+      useSafeArea: false,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
@@ -1193,13 +1456,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       return true;
     }
-    final change = await showLocalDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        key: const ValueKey('vision-unsupported'),
-        title: Text(t('当前模型看不了图片', 'This model can’t read images')),
-        content: Text(
-          model == null
+    final change =
+        await showNovaActions(
+          context,
+          language: widget.language,
+          title: model == null
               ? t(
                   '现在用的是体验服务，只支持文字。配置一个支持「看图」的模型后就能发图片了。',
                   'The trial service is text only. Set up a model with vision to send images.',
@@ -1208,21 +1469,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                   '「$model」不支持识别图片。换一个支持「看图」的模型就能发图片了。',
                   '“$model” can’t read images. Switch to a model with vision to send them.',
                 ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('知道了', 'OK')),
-          ),
-          if (widget.onChooseModel != null)
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('换模型', 'Change model')),
-            ),
-        ],
-      ),
-    );
-    if (change == true && mounted) widget.onChooseModel?.call();
+          actions: [
+            if (widget.onChooseModel != null)
+              (
+                value: 'change',
+                label: t('换模型', 'Change model'),
+                destructive: false,
+              ),
+          ],
+        ) ==
+        'change';
+    if (change && mounted) widget.onChooseModel?.call();
     return false;
   }
 
@@ -1440,7 +1697,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.send(
       ConversationStore.mainId,
       text,
-      approve: _approve,
+      approve: (offer) => _approve(offer, owner: ConversationStore.mainId),
       language: widget.language,
     );
   }
@@ -1463,10 +1720,11 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     }
     atBottom = true;
     try {
+      final chat = widget.conversationId;
       await widget.host.send(
-        widget.conversationId,
+        chat,
         text,
-        approve: _approve,
+        approve: (offer) => _approve(offer, owner: chat),
         language: widget.language,
       );
     } catch (_) {
@@ -1474,6 +1732,99 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         tell('这条没发出去，等一下再试试。', 'That didn’t send. Try again in a moment.');
       }
     }
+  }
+
+  String? _mentionDismissed;
+
+  /// The "@" dropdown: the Space's other devices whose name starts with what
+  /// follows "@"; a tap puts "@名字 " in the draft.
+  Widget _mentionMenu(String draft) {
+    final targets = widget.mentionTargets!();
+    final candidates = _mentionDismissed == draft
+        ? const <DelegateTarget>[]
+        : mentionCandidates(draft, targets);
+    if (candidates.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('device-mention-menu'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      child: Container(
+        decoration: novaFloating(context, radius: 18),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        // Many devices or large text scroll inside, never past the composer.
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .4,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t(
+                            '交给这台设备去做，结果会回到这里',
+                            'Hand it to this device; the result comes back here',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        tooltip: t('关闭', 'Close'),
+                        onPressed: () =>
+                            setState(() => _mentionDismissed = draft),
+                        icon: const Icon(LucideIcons.x),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final device in candidates)
+                  ListTile(
+                    key: ValueKey('device-mention:${device.device}'),
+                    dense: true,
+                    leading: Icon(
+                      device.kind == 'phone'
+                          ? LucideIcons.smartphone
+                          : LucideIcons.laptop,
+                      size: 18,
+                    ),
+                    title: Text(device.name),
+                    subtitle: Text(
+                      widget.mentionDetail?.call(device) ??
+                          (device.kind == 'phone'
+                              ? t('手机', 'Phone')
+                              : t('电脑', 'Computer')),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    onTap: () {
+                      final next = '@${device.name} ';
+                      input.value = TextEditingValue(
+                        text: next,
+                        selection: TextSelection.collapsed(offset: next.length),
+                      );
+                      _inputFocus.requestFocus();
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _send() async {
@@ -1505,7 +1856,6 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 '我还在说上一句，等我说完再发',
                 'I’m still finishing my last sentence',
               ),
-              detail: t('草稿给你留着', 'Send it once I’m done; your draft is kept'),
               tone: NovaNoticeTone.warning,
             );
           }
@@ -1517,8 +1867,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       NovaFloatingNotice.show(
         context,
         title: t(
-          '另一项任务正在处理，草稿已保留，请稍后发送。',
-          'Another task is running. Your draft is kept; send it when that task finishes.',
+          '另一项任务在跑，等它结束再发',
+          'Another task is running; send once it ends',
         ),
         tone: NovaNoticeTone.warning,
       );
@@ -1527,10 +1877,42 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     final draft = input.text.trim();
     final files = List<Map<String, dynamic>>.of(attachments);
     if (draft.isEmpty && files.isEmpty) return;
+    if (widget.holdSend?.call(origin, files.isNotEmpty) case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
+    // Cleared a moment ago: the clear goes through first. What was sent is
+    // what the composer held at the tap; if the chat or the text changed
+    // meanwhile (its words or its attachments), nothing goes and the composer
+    // stays as it is.
+    if (widget.clears?.isHidden(conversationClearKey(origin)) ?? false) {
+      await widget.clears!.flush();
+      if (!mounted ||
+          widget.conversationId != origin ||
+          input.text.trim() != draft ||
+          attachments.length != files.length ||
+          !attachments.every(files.contains)) {
+        return;
+      }
+    }
     if (hintShown) unawaited(host.store.markLocalHintSeen());
     // A receipt belongs to the message that set the name.
     if (widget.onUserName != null) UserNameStore.shared.receipt.value = null;
-    final given = widget.onUserName == null || draft.isEmpty
+    // "@设备 叫我小明" is a task for that device, not this phone's name.
+    final mentioned =
+        widget.onTaskText == null &&
+        files.isEmpty &&
+        widget.mentionTargets != null &&
+        parseDeviceMention(
+              draft,
+              (widget.handOffTargets ?? widget.mentionTargets)!(),
+            ) !=
+            null;
+    final given = widget.onUserName == null || draft.isEmpty || mentioned
         ? null
         : userNameFrom(draft, askedName: _askedName(origin));
     if (given != null) {
@@ -1541,72 +1923,188 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       if (!mounted) return;
     }
+    await _deliver(origin, draft, files, fromComposer: true);
+  }
+
+  /// Sends [draft] with [files] to [origin]. A message that never reaches the
+  /// conversation stays in the chat as a [FailedSend], never back in the
+  /// composer, which may already hold the next one.
+  ///
+  /// False when it never left (the chat changed, or the model cannot take
+  /// its photos); the caller keeps it.
+  Future<bool> _deliver(
+    String origin,
+    String draft,
+    List<Map<String, dynamic>> files, {
+    bool fromComposer = false,
+  }) async {
+    final host = widget.host;
+    // The lane of the chat it is sent from, taken before any wait.
+    final sendTask = widget.onTaskText;
     final images = files.where((file) => file['kind'] == 'image').toList();
-    final documents = files.where((file) => file['kind'] != 'image').toList();
     // The model may have changed since the photos were picked.
-    if (images.isNotEmpty && !await _visionAllowed()) return;
-    if (!mounted) return;
-    final text = [
-      if (draft.isNotEmpty) draft,
-      if (documents.isNotEmpty)
-        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
-    ].join('\n\n');
+    if (images.isNotEmpty && !await _visionAllowed()) return false;
+    if (!mounted || widget.conversationId != origin) return false;
+    final text = _composed(draft, files);
     atBottom = true;
+    _approvalRecords.removeWhere((r) => r.conversationId == origin);
+    // Cleared a moment ago: the clear goes through before this is added.
+    if (widget.clears?.isHidden(conversationClearKey(origin)) ?? false) {
+      await widget.clears!.flush();
+      if (!mounted || widget.conversationId != origin) return false;
+    }
     final before = (host.store.conversation(origin)['messages'] as List).length;
-    input.clear();
-    _mode.sent();
-    // Like the text, attachments leave the composer the moment they are sent
-    // and come back only if the message never reached the conversation.
-    attachmentDrafts[origin]?.removeWhere(files.contains);
-    _settleComposer();
+    if (fromComposer) {
+      input.clear();
+      _mode.sent();
+      // Like the text, attachments leave the composer the moment they are
+      // sent.
+      attachmentDrafts[origin]?.removeWhere(files.contains);
+      _settleComposer();
+    }
     setState(() {});
-    void restoreAttachments() {
-      final kept = attachmentDrafts.putIfAbsent(origin, () => []);
-      for (final file in files) {
-        if (!kept.contains(file)) kept.add(file);
-      }
-      if (mounted) setState(() {});
+    bool stored() => (host.store.conversation(origin)['messages'] as List)
+        .skip(before)
+        .any((m) => m is Map && m['role'] == 'user' && m['content'] == text);
+    void failed() {
+      if (!mounted) return;
+      setState(
+        () => _failed.add(
+          _Unsent(conversationId: origin, draft: draft, files: files),
+        ),
+      );
     }
 
     try {
-      final sendTask = widget.onTaskText;
-      if (sendTask == null) {
+      final mention = widget.onMention;
+      if (sendTask == null &&
+          mention != null &&
+          files.isEmpty &&
+          await mention(origin, text)) {
+        // Handed to another device; nothing for the model to answer.
+      } else if (sendTask == null) {
         await host.send(
           origin,
           text,
-          approve: _approve,
+          approve: (offer) => _approve(offer, owner: origin),
           images: images,
           language: widget.language,
         );
       } else {
-        await sendTask(text, _approve);
+        await sendTask(text, (offer) => _approve(offer, owner: origin));
       }
     } catch (_) {
-      restoreAttachments();
-      if (!mounted) return;
-      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: t(
-            '这条没发出去，草稿还在，等一下再试试。',
-            'That didn’t send. Your draft is still here; try again in a moment.',
-          ),
-          tone: NovaNoticeTone.error,
-        );
-      }
+      // Stored but unanswered: the reply's own error row says so.
+      if (!stored()) failed();
+      return true;
+    }
+    if (!stored()) failed();
+    return true;
+  }
+
+  /// The stored text of [draft] with its non-image [files] listed after it.
+  static String _composed(String draft, List<Map<String, dynamic>> files) {
+    final documents = files.where((file) => file['kind'] != 'image');
+    return [
+      if (draft.isNotEmpty) draft,
+      if (documents.isNotEmpty)
+        '$localAttachmentHeader${documents.map((file) => file['path']).join('\n')}',
+    ].join('\n\n');
+  }
+
+  /// Messages that never reached their conversation, kept where they were
+  /// sent until resent; leaving puts them back as drafts.
+  final _failed = <_Unsent>[];
+
+  /// Whether a resend of [unsent] is already in its conversation.
+  bool _reached(_Unsent unsent) {
+    final text = _composed(unsent.draft, unsent.files);
+    final messages =
+        widget.host.store.conversation(unsent.conversationId)['messages']
+            as List;
+    // Only what was added since the resend began: the same words may have
+    // been sent long before.
+    return messages
+        .skip(unsent.from)
+        .any((m) => m is Map && m['role'] == 'user' && m['content'] == text);
+  }
+
+  void _resend(_Unsent unsent) {
+    if (widget.host.busy) {
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '另一项任务在跑，等它结束再发',
+          'Another task is running; send once it ends',
+        ),
+        tone: NovaNoticeTone.warning,
+      );
       return;
     }
-    // Preserve a message that could not reach the conversation store.
-    final messages = host.store.conversation(origin)['messages'] as List;
-    final stored = messages
-        .skip(before)
-        .any((m) => m['role'] == 'user' && m['content'] == text);
-    if (!stored) restoreAttachments();
-    if (!stored && mounted && host.error != null) {
-      if (drafts.text(origin).isEmpty) drafts.put(origin, draft);
+    if (unsent.sending) return;
+    // Held as a first send would be (a task still being handed over, say).
+    if (widget.holdSend?.call(unsent.conversationId, unsent.files.isNotEmpty)
+        case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
+    // It stays listed while it goes, so closing the chat meanwhile still puts
+    // it back as a draft; a new failure lists it afresh.
+    setState(() {
+      unsent.sending = true;
+      unsent.from =
+          (widget.host.store.conversation(unsent.conversationId)['messages']
+                  as List)
+              .length;
+    });
+    unawaited(
+      _deliver(unsent.conversationId, unsent.draft, unsent.files).then((sent) {
+        if (!mounted) return;
+        setState(() {
+          unsent.sending = false;
+          if (sent) _failed.remove(unsent);
+        });
+      }),
+    );
+  }
+
+  Future<void> _copyUnsent(_Unsent unsent) async {
+    await Clipboard.setData(ClipboardData(text: unsent.draft));
+    if (mounted) {
+      NovaFloatingNotice.show(
+        context,
+        title: t('已复制', 'Copied'),
+        icon: LucideIcons.copy,
+      );
     }
   }
+
+  List<Widget> _unsentRows() => [
+    for (final unsent in _failed)
+      if (unsent.conversationId == widget.conversationId)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FailedSend(
+              key: ObjectKey(unsent),
+              text: unsent.draft,
+              attachments: [
+                for (final file in unsent.files)
+                  (file['path'] as String? ?? '').split('/').last,
+              ],
+              language: widget.language,
+              sending: unsent.sending,
+              onResend: () => _resend(unsent),
+              onCopy: () => unawaited(_copyUnsent(unsent)),
+            ),
+          ),
+        ),
+  ];
 
   /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
   /// done, and one tap changes or undoes it.
@@ -2005,14 +2503,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         widget.host.store.conversation(widget.conversationId)['messages']
             as List;
     final user = messages.lastIndexWhere((m) => m['role'] == 'user');
+    // A message Nova sent on its own is never the turn's reply.
     final reply = messages.lastIndexWhere(
       (m) =>
           m['role'] == 'assistant' &&
           (m['content'] as String).isNotEmpty &&
-          (m['tool_calls'] as List? ?? []).isEmpty,
+          (m['tool_calls'] as List? ?? []).isEmpty &&
+          !validProactiveEnvelope(m['proactive']),
     );
     return user >= 0 &&
         reply > user &&
+        !validProactiveEnvelope(message['proactive']) &&
         messages[reply]['time'] == message['time'];
   }
 
@@ -2169,7 +2670,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       (m) =>
           m['role'] == 'assistant' &&
           (m['content'] as String? ?? '').isNotEmpty &&
-          (m['tool_calls'] as List? ?? []).isEmpty,
+          (m['tool_calls'] as List? ?? []).isEmpty &&
+          !validProactiveEnvelope(m['proactive']),
       orElse: () => const {},
     );
     setState(() => _connecting = true);
@@ -2297,33 +2799,38 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       } catch (_) {}
       break;
     }
+    // Phone actions cannot be taken back once done, so the undo comes
+    // before they start: three seconds, the old reply dimmed meanwhile.
     if (device || pendingDeviceCalls.isNotEmpty) {
-      final confirmed = await showLocalDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(t('重新生成？', 'Regenerate?')),
-          content: Text(
-            t(
-              '重新生成会再执行一次手机操作，确定吗？',
-              'Regenerating may execute the phone actions again. Continue?',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('取消', 'Cancel')),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('重新生成', 'Regenerate')),
-            ),
-          ],
-        ),
+      // One waiting regenerate at a time: a second tap would slip past the
+      // undo of the first.
+      if (_regenerating != null) return;
+      final time = message['time'] as String;
+      final cancelled = Completer<bool>();
+      setState(() => _regenerating = time);
+      NovaFloatingNotice.show(
+        context,
+        title: t('马上重新生成', 'Regenerating in a moment'),
+        detail: t('会再操作一次手机', 'It will use your phone again'),
+        icon: LucideIcons.refreshCw,
+        actionLabel: t('撤销', 'Undo'),
+        onAction: () {
+          if (!cancelled.isCompleted) cancelled.complete(true);
+        },
+        duration: _regenerateWindow,
       );
-      if (confirmed != true) return;
+      final undone = await Future.any([
+        cancelled.future,
+        Future.delayed(_regenerateWindow, () => false),
+      ]);
+      if (mounted && _regenerating == time) {
+        setState(() => _regenerating = null);
+      }
+      if (undone) return;
     }
     if (!mounted ||
         id != widget.conversationId ||
+        _clearing ||
         !_canRegenerate ||
         !_latestReply(message)) {
       return;
@@ -2331,7 +2838,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     await widget.host.regenerate(
       id,
       message['time'] as String,
-      approve: _approve,
+      approve: (offer) => _approve(offer, owner: id),
       language: widget.language,
     );
   }
@@ -2355,9 +2862,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           turn = delegateTurns[delegate] ?? turn;
         }
       }
+      // A message Nova sent on its own is not part of a turn: holding it
+      // copies its own text and offers no regenerate.
       if (m['role'] == 'assistant' &&
           m['time'] is String &&
           m['nova_welcome'] != true &&
+          !validProactiveEnvelope(m['proactive']) &&
           (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty) {
         turns[turn].add(m);
@@ -2578,14 +3088,122 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   // can. A row scrolled away and back asks again and is told no.
   final _arrived = <int>{};
 
-  Widget _message(Map message, {Widget? steps}) => NovaEnter(
-    claim: identical(message, _entering)
-        ? () => _arrived.add(_enteringAt!)
-        : null,
-    child: _messageView(message, steps: steps),
-  );
+  /// Each tool call's arguments by call id, from the assistant envelopes.
+  static Map<String, Map> _toolCallArguments(List messages) {
+    final out = <String, Map>{};
+    for (final message in messages) {
+      final calls = message is Map ? message['tool_calls'] : null;
+      if (calls is! List) continue;
+      for (final call in calls) {
+        if (call is! Map || call['id'] is! String) continue;
+        final raw = (call['function'] as Map?)?['arguments'];
+        try {
+          final args = raw is String ? jsonDecode(raw) : raw;
+          if (args is Map) out[call['id'] as String] = args;
+        } catch (_) {}
+      }
+    }
+    return out;
+  }
 
-  Widget _messageView(Map message, {Widget? steps}) {
+  /// The card under a reply for a reminder its turn set (`life_create`
+  /// with `remind_at` that completed).
+  Widget? _reminderCard(Map message, Map? arguments) {
+    if (message['tool_name'] != 'life_create' || arguments == null) return null;
+    final at = arguments['remind_at'], title = arguments['title'];
+    if (at is! String || title is! String) return null;
+    final registry = widget.host.tools?.registry;
+    if (registry == null) return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      final id = data['id'];
+      if (id is! String || (result['status'] ?? 'completed') != 'completed') {
+        return null;
+      }
+      return ReminderCard(
+        key: ValueKey('reminder:$id'),
+        todoId: id,
+        title: title,
+        remindAt: at,
+        snapshot: registry.snapshot,
+        mutate: registry.mutate,
+        language: widget.language,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _message(Map message, {Widget? steps, List<Widget> after = const []}) {
+    final dimmed =
+        _regenerating != null &&
+        message['role'] == 'assistant' &&
+        message['time'] == _regenerating;
+    final view = NovaEnter(
+      claim: identical(message, _entering)
+          ? () => _arrived.add(_enteringAt!)
+          : null,
+      child: AnimatedOpacity(
+        opacity: dimmed ? .45 : 1,
+        duration: NovaMotion.quick,
+        child: _messageView(message, steps: steps, after: after),
+      ),
+    );
+    return _revealId != null && message['id'] == _revealId
+        ? KeyedSubtree(key: _revealKey, child: view)
+        : view;
+  }
+
+  /// The message [revealMessage] is bringing on screen, and its row.
+  String? _revealId;
+  final _revealKey = GlobalKey();
+  int? _revealAt;
+  int _revealRows = 0;
+
+  /// Scrolls to message [id] of this conversation. The list builds only what
+  /// is near the screen: a row not built yet is first approached by its
+  /// place in the list, then tried again on the next frame. False when it
+  /// could not be shown.
+  Future<bool> revealMessage(String id) async {
+    final messages =
+        widget.host.store.conversations
+                .where((c) => c['id'] == widget.conversationId)
+                .firstOrNull?['messages']
+            as List? ??
+        const [];
+    if (!messages.any((m) => m is Map && m['id'] == id)) return false;
+    atBottom = false;
+    setState(() => _revealId = id);
+    for (var attempt = 0; attempt < 5; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !scroll.hasClients) return false;
+      final target = _revealKey.currentContext?.findRenderObject();
+      if (target != null) {
+        await scroll.position.ensureVisible(
+          target,
+          alignment: 0.1,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+        );
+        return true;
+      }
+      // The view hides it (an earlier step of a turn, say).
+      final at = _revealAt;
+      if (at == null) return false;
+      final position = scroll.position;
+      position.jumpTo(
+        position.maxScrollExtent * at / (_revealRows > 1 ? _revealRows - 1 : 1),
+      );
+    }
+    return false;
+  }
+
+  Widget _messageView(
+    Map message, {
+    Widget? steps,
+    List<Widget> after = const [],
+  }) {
     final reasoning =
         widget.showProcess &&
             message['role'] == 'assistant' &&
@@ -2632,8 +3250,13 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               ? text.split(localAttachmentHeader).first.trimRight()
               : '')
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
-    final regenerate = actions?.regenerate == true && _canRegenerate;
+    final regenerate =
+        actions?.regenerate == true && _canRegenerate && _regenerating == null;
     final shown = parts.text;
+    // A message Nova sent on its own says where it came from.
+    final envelope = !user && validProactiveEnvelope(message['proactive'])
+        ? message['proactive'] as Map
+        : null;
     final bubble = _messageBody(
       message,
       shown,
@@ -2641,6 +3264,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       user,
       quote: parts.quote,
       steps: steps,
+      after: after,
+      fold: envelope != null,
     );
     final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
@@ -2675,12 +3300,21 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               ],
             ],
           );
+    final sourced = envelope == null
+        ? body
+        : _proactive(message, envelope, body);
+    final id = message['id'];
+    final feedback = message['feedback'];
     return Padding(
-      padding: EdgeInsets.only(bottom: process ? 8 : 16),
-      // No row of keys under each message: holding it offers copy, and
-      // regenerate on the latest reply.
+      // A message of the same group follows closer, like a process step.
+      padding: EdgeInsets.only(
+        bottom: process || _groupedWithNext.contains(message) ? 8 : 16,
+      ),
+      // No row of keys under each message: holding it offers copy,
+      // regenerate on the latest reply and, on a proactive message, whether
+      // it helped.
       child: copyText.isEmpty
-          ? body
+          ? sourced
           : MessageHold(
               key: ValueKey('message:${message['time']}:${message['role']}'),
               copy: copyText,
@@ -2688,8 +3322,88 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               onRegenerate: regenerate
                   ? () => unawaited(_regenerate(message))
                   : null,
-              child: body,
+              feedback: feedback == 'like' || feedback == 'dislike'
+                  ? feedback as String
+                  : null,
+              onFeedback:
+                  envelope != null &&
+                      id is String &&
+                      !(envelope['kind'] == 'task_progress' &&
+                          envelope['urgency'] == 'low')
+                  ? (value) => _setFeedback(id, value)
+                  : null,
+              child: sourced,
             ),
+    );
+  }
+
+  /// Proactive messages whose feedback is being written, by id.
+  final _feedbackWriting = <String>{};
+
+  void _setFeedback(String id, String? value) {
+    // One write per message at a time: a choice made while it runs is
+    // dropped.
+    if (!_feedbackWriting.add(id)) return;
+    unawaited(
+      widget.host.store
+          .setFeedback(widget.conversationId, id, value)
+          // A failed write keeps the stored choice.
+          .catchError((Object _) {})
+          .whenComplete(() => _feedbackWriting.remove(id)),
+    );
+  }
+
+  /// Messages drawn right above one of the same proactive group, in the
+  /// build under way.
+  final _groupedWithNext = Set<Map>.identity();
+
+  static bool _sameGroup(Map above, Map? below) {
+    if (below == null ||
+        above['role'] != 'assistant' ||
+        below['role'] != 'assistant' ||
+        !validProactiveEnvelope(above['proactive']) ||
+        !validProactiveEnvelope(below['proactive'])) {
+      return false;
+    }
+    final group = (above['proactive'] as Map)['group'];
+    return group is String && group == (below['proactive'] as Map)['group'];
+  }
+
+  /// Proactive messages of this conversation opened past their fold, by id.
+  final _unfolded = <String>{};
+
+  /// [LocalChatPanel.scheduleIds] for the build under way.
+  Set<String>? _scheduleIds;
+
+  Widget _proactive(Map message, Map envelope, Widget body) {
+    final source = envelope['source'] as Map;
+    final id = source['id'] as String;
+    final open = widget.onOpenSchedule;
+    final why = envelope['why_now'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ProactiveSource(
+          envelope: envelope,
+          language: widget.language,
+          onOpen:
+              source['type'] == 'schedule' &&
+                  open != null &&
+                  (_scheduleIds ??= widget.scheduleIds?.call() ?? const {})
+                      .contains(id)
+              ? () {
+                  // Deleted since this was drawn: nothing to open.
+                  if (widget.scheduleIds?.call().contains(id) == true) {
+                    open(id);
+                  } else {
+                    setState(() {});
+                  }
+                }
+              : null,
+        ),
+        if (why is String && why.trim().isNotEmpty) ProactiveWhy(why.trim()),
+        body,
+      ],
     );
   }
 
@@ -2707,6 +3421,8 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     bool user, {
     String quote = '',
     Widget? steps,
+    List<Widget> after = const [],
+    bool fold = false,
   }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
@@ -2801,6 +3517,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           );
     // One card per reply: how it got there sits just above it as pills.
     final inCard = words != null && opening == null;
+    final foldKey = message['id'];
     final header = !inCard || (steps == null && thinking == null)
         ? null
         : Column(
@@ -2808,6 +3525,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             mainAxisSize: MainAxisSize.min,
             children: [?steps, ?thinking],
           );
+    Widget card(Widget words) => ReplyBubble(
+      header: header,
+      measure: text,
+      style: _chatWords,
+      child: words,
+    );
     return Align(
       alignment: Alignment.centerLeft,
       child: Column(
@@ -2824,12 +3547,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           if (words != null)
             opening != null
                 ? words
-                : ReplyBubble(
-                    header: header,
-                    measure: text,
+                : fold && foldKey is String
+                ? ProactiveFold(
+                    open: _unfolded.contains(foldKey),
+                    onToggle: () => setState(() {
+                      if (!_unfolded.remove(foldKey)) _unfolded.add(foldKey);
+                    }),
                     style: _chatWords,
+                    language: widget.language,
+                    card: card,
                     child: words,
-                  ),
+                  )
+                : card(words),
+          ...after,
           ...extras,
           if (message['interrupted'] == true)
             Padding(
@@ -2848,6 +3578,19 @@ class LocalChatPanelState extends State<LocalChatPanel> {
 
   bool get _floatingHeader => widget.headerCollapsed != null;
 
+  /// With a floating header, the strip under it (header, hand-over) moved
+  /// below the shell's top cards while any show.
+  bool get _stripBelowCards =>
+      _floatingHeader &&
+      (widget.header != null || widget.phoneRun != null) &&
+      (widget.topCards?.value ?? 0) > 0;
+
+  /// How tall that strip last laid out.
+  double _stripHeight = 0;
+
+  /// How tall the list's fade into the composer is.
+  static const _bottomMelt = 16.0;
+
   Widget _floatOver(Widget? floating, Widget child) {
     final over = floating == null
         ? child
@@ -2863,6 +3606,14 @@ class LocalChatPanelState extends State<LocalChatPanel> {
     // covered by a block of colour (no blur: iOS keeps stale samples
     // behind a BackdropFilter). At rest the list starts below the full
     // header, so nothing is faded.
+    // Read where it is laid out: the shell's padding (header and top cards)
+    // as this subtree sees it, not as the panel's own context last did.
+    return LayoutBuilder(
+      builder: (context, _) => _floatingStack(context, over),
+    );
+  }
+
+  Widget _floatingStack(BuildContext context, Widget over) {
     final start =
         MediaQuery.viewPaddingOf(context).top + novaHomeHeaderCollapsedHeight;
     return Stack(
@@ -2873,17 +3624,26 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
             final height = rect.height <= 0 ? 1.0 : rect.height;
-            final from = (start / height).clamp(0.0, 1.0);
-            final to = ((start + 40) / height).clamp(from, 1.0);
+            // Nova's one scroll edge, ending where it always has: 40 points
+            // under the folded header.
+            final (colors, stops) = novaScrollEdgeStops(
+              height,
+              start + 40 - novaScrollEdgeLength,
+            );
+            // And melt into the composer at the bottom rather than stop at a
+            // hard line; the list's own bottom padding keeps the newest
+            // message clear of it at rest.
+            // Only on glass, where the composer lets the list show through.
+            if (novaGlassAvailable) {
+              final melt = (1 - _bottomMelt / height).clamp(stops.last, 1.0);
+              colors.addAll(const [Color(0xFF000000), Color(0x00000000)]);
+              stops.addAll([melt, 1]);
+            }
             return LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: const [
-                Color(0x00000000),
-                Color(0x00000000),
-                Color(0xFF000000),
-              ],
-              stops: [0, from, to],
+              colors: colors,
+              stops: stops,
             ).createShader(rect);
           },
           child: over,
@@ -2892,19 +3652,28 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         // under the folded header instead.
         if (widget.header != null || widget.phoneRun != null)
           Positioned(
-            top: start,
+            // Cards over the top sit at the bottom of the full header: below
+            // them, never under them, while they show.
+            top: _stripBelowCards ? MediaQuery.paddingOf(context).top : start,
             left: 0,
             right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?widget.header,
-                if (widget.phoneRun != null)
-                  PhoneHandoverStrip(
-                    tracker: widget.phoneRun!,
-                    language: widget.language,
-                  ),
-              ],
+            child: _HeightReport(
+              onHeight: (height) {
+                if (mounted && height != _stripHeight) {
+                  setState(() => _stripHeight = height);
+                }
+              },
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?widget.header,
+                  if (widget.phoneRun != null)
+                    PhoneHandoverStrip(
+                      tracker: widget.phoneRun!,
+                      language: widget.language,
+                    ),
+                ],
+              ),
             ),
           ),
       ],
@@ -2912,22 +3681,60 @@ class LocalChatPanelState extends State<LocalChatPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      _belowTopCards(context, _buildPanel(context));
+
+  /// Without the floating header the shell's body starts below its bar, so
+  /// the top padding here is only the notices and cards laid over the top of
+  /// the pages; start below them so they never cover the header, the
+  /// hand-over strip or the first message.
+  Widget _belowTopCards(BuildContext context, Widget panel) {
+    if (_floatingHeader) return panel;
+    final top = MediaQuery.paddingOf(context).top;
+    // The same tree with or without cards: a card coming or going must not
+    // remount the list (and lose where it was scrolled to).
+    return Padding(
+      padding: EdgeInsets.only(top: top),
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: panel,
+      ),
+    );
+  }
+
+  Widget _buildPanel(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       widget.host,
       widget.host.store,
       ?widget.phoneRun,
       ?widget.calls,
+      ?widget.clears,
+      // Cards coming or going move the strip under the floating header,
+      // an empty chat included.
+      ?widget.topCards,
       if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {
+      _scheduleIds = null;
       final host = widget.host;
       final runningHere =
           host.busy && host.activeConversationId == widget.conversationId;
       // Nothing to dictate into while a call owns the composer.
       final voiceInput = dictation != null && widget.onVoiceText == null;
       final conversation = host.store.conversation(widget.conversationId);
-      final messages = conversation['messages'] as List;
+      final stored = conversation['messages'] as List;
+      final through = _clearing
+          ? widget.clearedThrough?.call(widget.conversationId)
+          : null;
+      final messages = !_clearing
+          ? stored
+          : through == null
+          ? const []
+          : [
+              for (final m in stored)
+                if (m is Map && keptAfterClear(m, through)) m,
+            ];
       final weatherReplies = _weatherReplies(messages);
       final localHint = _localHintShown =
           _onLocalModel == true && !host.store.localHintSeen;
@@ -2962,6 +3769,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       final toolStepCallIds = <String?>[];
       // Phone task id of each entry of [toolSteps] (null for other tools).
       final toolStepTaskIds = <String?>[];
+      // Reminders the steps being gathered set, shown under their reply.
+      final turnReminders = <Widget>[];
+      final callArguments = _toolCallArguments(messages);
       var firstToolIndex = 0;
       // First [toolSteps] entry after the assistant message walked last: the
       // results of the round now being reached.
@@ -2973,6 +3783,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       // steps flushed next led to it and join its card.
       Map? replyMessage;
       var replyAt = -1;
+      // The message added last and its row: while nothing has been added
+      // after it, it is drawn right under the next one added.
+      Map? below;
+      var belowAt = -1;
+      _groupedWithNext.clear();
+      int? revealAt;
       void flushTools() {
         if (toolSteps.isEmpty) return;
         final ordered = toolSteps.reversed.toList();
@@ -3010,10 +3826,17 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             if (mounted) setState(() {});
           },
         );
+        final reminders = turnReminders.reversed.toList();
+        turnReminders.clear();
         if (onCard) {
-          messageWidgets[replyAt] = _message(replyMessage!, steps: group);
+          messageWidgets[replyAt] = _message(
+            replyMessage!,
+            steps: group,
+            after: reminders,
+          );
         } else {
           messageWidgets.add(group);
+          messageWidgets.addAll(reminders);
         }
         replyMessage = null;
         toolSteps.clear();
@@ -3125,6 +3948,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
             message['delegate_status'] is String &&
             widget.onOpenTask != null) {
           flushTools();
+          if (_revealId != null && message['id'] == _revealId) {
+            revealAt = messageWidgets.length;
+          }
           messageWidgets.add(
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3163,7 +3989,10 @@ class LocalChatPanelState extends State<LocalChatPanel> {
         }
         if (!widget.showProcess) {
           if (message['role'] == 'tool') continue;
-          if (message['role'] == 'assistant') {
+          // A message Nova sent on its own is not a step of the turn
+          // before it, nor does it stand in for that turn's reply.
+          if (message['role'] == 'assistant' &&
+              !validProactiveEnvelope(message['proactive'])) {
             final reply =
                 !finalReplyShown &&
                 (message['tool_calls'] is! List ||
@@ -3234,6 +4063,9 @@ class LocalChatPanelState extends State<LocalChatPanel> {
           toolSteps.add(result.step);
           toolStepCallIds.add(callId is String ? callId : null);
           toolStepTaskIds.add(result.taskId);
+          if (_reminderCard(message, callArguments[callId]) case final card?) {
+            turnReminders.add(card);
+          }
           firstToolIndex = index;
           if (result.file case final file?) {
             turnFiles.putIfAbsent(file.key, () => file);
@@ -3270,7 +4102,16 @@ class LocalChatPanelState extends State<LocalChatPanel> {
               );
             }
           }
+          if (_revealId != null && message['id'] == _revealId) {
+            revealAt = messageWidgets.length;
+          }
+          if (belowAt == messageWidgets.length - 1 &&
+              _sameGroup(message, below)) {
+            _groupedWithNext.add(message);
+          }
           messageWidgets.add(_message(message));
+          below = message;
+          belowAt = messageWidgets.length - 1;
           final content = (message['content'] as String? ?? '').trim();
           if (message['role'] == 'assistant' &&
               content.isNotEmpty &&
@@ -3284,6 +4125,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
       }
       flushTools();
       flushFiles();
+      // Rows are shown newest last. Approximate: file cards put in later can
+      // shift it by a row.
+      _revealRows = messageWidgets.length;
+      _revealAt = revealAt == null
+          ? null
+          : messageWidgets.length - 1 - revealAt;
       final liveReasoning = host.reasoning.trim();
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -3301,7 +4148,12 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                 Expanded(
                   child: _floatOver(
                     widget.floating,
-                    messages.isEmpty && !host.busy
+                    messages.isEmpty &&
+                            !host.busy &&
+                            !_failed.any(
+                              (u) => u.conversationId == widget.conversationId,
+                            ) &&
+                            _asking?.conversationId != widget.conversationId
                         // The empty state settles in; the list needs no
                         // fade, since the first message rises into it.
                         ? NovaEnter(
@@ -3329,12 +4181,20 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                               20 +
                                   (_floatingHeader
                                       ? MediaQuery.paddingOf(context).top
-                                      : 0),
+                                      : 0) +
+                                  // The strip moved below the cards sits
+                                  // where the list starts: start below it.
+                                  (_stripBelowCards ? _stripHeight : 0),
                               24,
-                              10 + (widget.bottomReserve?.value ?? 0),
+                              10 +
+                                  (_floatingHeader && novaGlassAvailable
+                                      ? _bottomMelt
+                                      : 0) +
+                                  (widget.bottomReserve?.value ?? 0),
                             ),
                             children: [
                               ...messageWidgets.reversed,
+                              ..._unsentRows(),
                               if (host.pendingUserText.isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
@@ -3486,6 +4346,7 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                                           ],
                                         ),
                                 ),
+                              ..._approvalRows(),
                             ],
                           ),
                   ),
@@ -3632,154 +4493,177 @@ class LocalChatPanelState extends State<LocalChatPanel> {
                       dictation!.busy ? _dictationBase : input.text,
                     ),
                   ),
+                // Not while talking or with files attached: "@" then only
+                // goes to Nova here, so offering devices would mislead.
+                if (widget.onTaskText == null &&
+                    widget.onVoiceText == null &&
+                    attachments.isEmpty &&
+                    widget.mentionTargets != null)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: input,
+                    builder: (context, value, _) => _mentionMenu(value.text),
+                  ),
                 SafeArea(
                   top: false,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                    child: Container(
-                      decoration: novaFloating(context, radius: 28),
-                      padding: EdgeInsets.fromLTRB(6, 6, 6, 6),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          attach,
-                          Expanded(
-                            child: voiceInput && _mode.pad
-                                ? DictationPad(
-                                    dictation: dictation!,
-                                    mode: _mode,
-                                    language: widget.language,
-                                    enabled:
-                                        widget.active &&
-                                        !widget.voiceBusy &&
-                                        !host.busy,
-                                    hasDraft: input.text.isNotEmpty,
-                                    onBegin: _beginDictation,
-                                  )
-                                : ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxHeight: compact
-                                          ? (constraints.maxHeight * .45)
-                                                .clamp(36, 90)
-                                                .toDouble()
-                                          : 150,
-                                    ),
-                                    child: TextField(
-                                      controller: input,
-                                      focusNode: _inputFocus,
-                                      enabled: dictation?.busy != true,
-                                      onTapOutside: (_) => FocusManager
-                                          .instance
-                                          .primaryFocus
-                                          ?.unfocus(),
-                                      minLines: 1,
-                                      maxLines: 5,
-                                      textCapitalization:
-                                          TextCapitalization.sentences,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        height: 1.4,
-                                      ),
-                                      decoration: InputDecoration(
-                                        hintMaxLines: 1,
-                                        hintText: t(
-                                          '想聊点什么？',
-                                          'What’s on your mind?',
+                    child: NovaGlass(
+                      fallback: novaFloating(context, radius: 28),
+                      radius: 28,
+                      // Recording turns the whole pill the pad's colour.
+                      tint: voiceInput
+                          ? DictationPad.glassTint(dictation!, _mode)
+                          : null,
+                      child: _GlassGrow(
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              attach,
+                              Expanded(
+                                child: voiceInput && _mode.pad
+                                    ? DictationPad(
+                                        dictation: dictation!,
+                                        mode: _mode,
+                                        language: widget.language,
+                                        enabled:
+                                            widget.active &&
+                                            !widget.voiceBusy &&
+                                            !host.busy,
+                                        hasDraft: input.text.isNotEmpty,
+                                        onBegin: _beginDictation,
+                                      )
+                                    : ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxHeight: compact
+                                              ? (constraints.maxHeight * .45)
+                                                    .clamp(36, 90)
+                                                    .toDouble()
+                                              : 150,
                                         ),
-                                        filled: false,
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 13,
+                                        child: TextField(
+                                          controller: input,
+                                          focusNode: _inputFocus,
+                                          enabled: dictation?.busy != true,
+                                          onTapOutside: (_) => FocusManager
+                                              .instance
+                                              .primaryFocus
+                                              ?.unfocus(),
+                                          minLines: 1,
+                                          maxLines: 5,
+                                          textCapitalization:
+                                              TextCapitalization.sentences,
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            height: 1.4,
+                                          ),
+                                          decoration: InputDecoration(
+                                            hintMaxLines: 1,
+                                            hintText: t(
+                                              '想聊点什么？',
+                                              'What’s on your mind?',
                                             ),
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                          if (voiceInput)
-                            // Typed text owns the row: the voice key steps
-                            // aside so only send remains.
-                            ValueListenableBuilder<TextEditingValue>(
-                              valueListenable: input,
-                              builder: (context, value, _) => DictationCollapse(
-                                collapsed:
-                                    value.text.trim().isNotEmpty &&
-                                    !_mode.pad &&
-                                    !dictation!.busy,
-                                child: DictationToggle(
-                                  dictation: dictation!,
-                                  mode: _mode,
-                                  language: widget.language,
-                                  focus: _inputFocus,
-                                  enabled: !widget.voiceBusy,
-                                  onChoose: _choose,
-                                ),
-                              ),
-                            ),
-                          DictationCollapse(
-                            collapsed: _mode.holding,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                ValueListenableBuilder<TextEditingValue>(
-                                  valueListenable: input,
-                                  builder: (context, value, _) {
-                                    final empty =
-                                        value.text.trim().isEmpty &&
-                                        attachments.isEmpty;
-                                    // A running delegated task shares this key: it
-                                    // stops the task while there is nothing to send.
-                                    final stopTask =
-                                        !runningHere &&
-                                        widget.externalTaskBusy &&
-                                        widget.onCancelExternalTask != null &&
-                                        empty;
-                                    final stop = runningHere || stopTask;
-                                    // Live voice starts from the header's
-                                    // call key, so this key only sends or
-                                    // stops.
-                                    return ComposerSendKey(
-                                      visible: stop || !empty,
-                                      child: IconButton.filled(
-                                        tooltip: runningHere
-                                            ? t('停止', 'Stop')
-                                            : stopTask
-                                            ? t('停止任务', 'Stop task')
-                                            : t('发送', 'Send'),
-                                        style: IconButton.styleFrom(
-                                          backgroundColor: Nova.accent,
-                                          foregroundColor: Nova.onAccent,
-                                          disabledBackgroundColor:
-                                              Nova.separator,
-                                          disabledForegroundColor:
-                                              Nova.tertiary,
-                                        ),
-                                        onPressed: stopTask
-                                            ? widget.onCancelExternalTask
-                                            : dictation?.busy == true ||
-                                                  pickingAttachment ||
-                                                  (!runningHere && empty)
-                                            ? null
-                                            : _send,
-                                        icon: NovaSwitcher.icon(
-                                          child: Icon(
-                                            stop
-                                                ? LucideIcons.square
-                                                : LucideIcons.arrowUp,
-                                            key: ValueKey(stop),
-                                            size: 22,
+                                            filled: false,
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  vertical: 13,
+                                                ),
                                           ),
                                         ),
                                       ),
-                                    );
-                                  },
+                              ),
+                              if (voiceInput)
+                                // Typed text owns the row: the voice key steps
+                                // aside so only send remains.
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: input,
+                                  builder: (context, value, _) =>
+                                      DictationCollapse(
+                                        collapsed:
+                                            value.text.trim().isNotEmpty &&
+                                            !_mode.pad &&
+                                            !dictation!.busy,
+                                        child: DictationToggle(
+                                          dictation: dictation!,
+                                          mode: _mode,
+                                          language: widget.language,
+                                          focus: _inputFocus,
+                                          enabled: !widget.voiceBusy,
+                                          onChoose: _choose,
+                                        ),
+                                      ),
                                 ),
-                              ],
-                            ),
+                              DictationCollapse(
+                                collapsed: _mode.holding,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ValueListenableBuilder<TextEditingValue>(
+                                      valueListenable: input,
+                                      builder: (context, value, _) {
+                                        final empty =
+                                            value.text.trim().isEmpty &&
+                                            attachments.isEmpty;
+                                        // A running delegated task shares this key: it
+                                        // stops the task while there is nothing to send.
+                                        final stopTask =
+                                            !runningHere &&
+                                            widget.externalTaskBusy &&
+                                            widget.onCancelExternalTask !=
+                                                null &&
+                                            empty;
+                                        final stop = runningHere || stopTask;
+                                        // Live voice starts from the header's
+                                        // call key, so this key only sends or
+                                        // stops.
+                                        return ComposerSendKey(
+                                          visible: stop || !empty,
+                                          child: ComposerSendGlass(
+                                            child: IconButton.filled(
+                                              tooltip: runningHere
+                                                  ? t('停止', 'Stop')
+                                                  : stopTask
+                                                  ? t('停止任务', 'Stop task')
+                                                  : t('发送', 'Send'),
+                                              style: IconButton.styleFrom(
+                                                backgroundColor: Nova.accent,
+                                                foregroundColor: Nova.onAccent,
+                                                disabledBackgroundColor:
+                                                    Nova.separator,
+                                                disabledForegroundColor:
+                                                    Nova.tertiary,
+                                              ),
+                                              onPressed: stopTask
+                                                  ? widget.onCancelExternalTask
+                                                  : dictation?.busy == true ||
+                                                        pickingAttachment ||
+                                                        (!runningHere && empty)
+                                                  ? null
+                                                  : _send,
+                                              icon: NovaSwitcher.icon(
+                                                child: Icon(
+                                                  stop
+                                                      ? LucideIcons.square
+                                                      : LucideIcons.arrowUp,
+                                                  key: ValueKey(stop),
+                                                  size: 22,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -3852,3 +4736,82 @@ class _DraftImage extends StatelessWidget {
 
 /// Why the attach key cannot be used right now.
 enum _AttachBlock { trial, noWorkspace, inCall }
+
+/// The glass composer growing with its text on the release spring. Off
+/// glass, and under Reduce Motion, it simply changes size, as on dev (no
+/// AnimatedSize at all: a zero duration would re-dirty its own layout).
+class _GlassGrow extends StatelessWidget {
+  const _GlassGrow({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!novaGlassAvailable || NovaMotion.of(context).reduced) return child;
+    return AnimatedSize(
+      duration: springDuration(NovaMotion.release),
+      curve: NovaSpringCurve(NovaMotion.release),
+      alignment: Alignment.bottomCenter,
+      // The send key buds a little past its slot.
+      clipBehavior: Clip.none,
+      child: child,
+    );
+  }
+}
+
+/// An approval asked in the chat, answered on its card.
+class _InlineApproval {
+  _InlineApproval({required this.conversationId, required this.ask});
+  final String conversationId;
+  final ApprovalAsk ask;
+  final answer = Completer<bool>();
+  bool expired = false;
+}
+
+/// A message that never reached its conversation.
+class _Unsent {
+  _Unsent({
+    required this.conversationId,
+    required this.draft,
+    required this.files,
+  });
+  final String conversationId, draft;
+  final List<Map<String, dynamic>> files;
+
+  /// A resend is under way.
+  bool sending = false;
+
+  /// How many messages its conversation held when the resend began.
+  int from = 0;
+}
+
+/// Reports its child's height after each layout that changes it.
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReport render) =>
+      render.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _last) return;
+    _last = height;
+    // Not during layout; and not once this has left the tree.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
+  }
+}

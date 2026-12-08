@@ -148,7 +148,6 @@ Future<void> _pumpHost(
 Future<void> _open(
   WidgetTester tester,
   ModelSettingsBackend backend, {
-  ClearSelection? onClearSelection,
   AccountPanelBuilder? chatGpt,
   AccountRoute? accountInUse,
 }) => _pumpHost(
@@ -159,7 +158,6 @@ Future<void> _open(
     language: 'en',
     title: 'Host chat model',
     description: 'Follow the Host chat model.',
-    onClearSelection: onClearSelection,
     accounts: chatGpt,
     accountInUse: accountInUse,
   ),
@@ -189,7 +187,6 @@ void main() {
       expect(_key('model.protocol'), findsNothing);
       expect(_key('model.segments'), findsNothing);
       expect(_key('model.credentials'), findsNothing);
-      expect(_key('model.clear'), findsNothing);
       expect(
         find.text('Keys are sent securely to the paired Host.'),
         findsOneWidget,
@@ -266,7 +263,7 @@ void main() {
     // The choice is unsaved: leaving asks, and discarding leaves.
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.tap(_key('unsaved.discard'));
+    await tester.tap(find.text('Discard'));
     await tester.pumpAndSettle();
     expect(backend.saved, isNull);
     await tester.tap(find.text('Open'));
@@ -327,12 +324,12 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.text('Not saved yet'), findsOneWidget);
-      await tester.tap(_key('unsaved.keep'));
+      await tester.tap(find.text('Keep editing'));
       await tester.pumpAndSettle();
       expect(_text(tester, 'model.name').text, 'edited');
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(_key('unsaved.discard'));
+      await tester.tap(find.text('Discard'));
       await tester.pumpAndSettle();
       expect(find.text('Host chat model'), findsNothing);
       expect(backend.saved, isNull);
@@ -587,16 +584,11 @@ void main() {
       tester,
     ) async {
       final backend = _Backend();
-      var cleared = 0;
       await _open(
         tester,
         backend,
         chatGpt: (context, _) => const _FakeSignIn(),
         accountInUse: AccountRoute.chatGpt,
-        onClearSelection: () async {
-          cleared++;
-          return null;
-        },
       );
       await tester.tap(find.text('start sign-in'));
       await tester.pumpAndSettle();
@@ -605,10 +597,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('start sign-in'), findsOneWidget);
       expect(_key('model.name'), findsNothing);
-      await tester.ensureVisible(_key('model.clear'));
-      await tester.tap(_key('model.clear'));
-      await tester.pumpAndSettle();
-      expect(find.text('Back on the trial model'), findsNothing);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(find.text('Host chat model'), findsOneWidget);
@@ -623,7 +611,6 @@ void main() {
       expect(find.text('start sign-in', skipOffstage: false), findsOneWidget);
       await _save(tester);
       expect(backend.saved, isNotNull);
-      expect(cleared, 0);
     });
 
     testWidgets('an old provider\'s model list never fills the next one', (
@@ -711,117 +698,6 @@ void main() {
     });
   });
 
-  testWidgets(
-    'going back to the trial model applies at once and can be undone',
-    (tester) async {
-      var cleared = 0, restored = 0;
-      final backend = _Backend();
-      await _open(
-        tester,
-        backend,
-        onClearSelection: () async {
-          cleared++;
-          return () async => restored++;
-        },
-      );
-      await tester.ensureVisible(_key('model.clear'));
-      await tester.pumpAndSettle();
-      await tester.tap(_key('model.clear'));
-      await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(cleared, 1);
-      expect(find.text('Host chat model'), findsNothing);
-      expect(find.text('Back on the trial model'), findsOneWidget);
-      await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
-      // The owner of the selection restores it; nothing is rebuilt from the
-      // form.
-      expect(restored, 1);
-      expect(backend.saved, isNull);
-    },
-  );
-
-  testWidgets('undo with a ChatGPT account in use restores that route, never '
-      'an API key', (tester) async {
-    var restored = 0;
-    final backend = _Backend();
-    await _open(
-      tester,
-      backend,
-      chatGpt: (context, _) => const Text('panel'),
-      accountInUse: AccountRoute.chatGpt,
-      onClearSelection: () async =>
-          () async => restored++,
-    );
-    await tester.ensureVisible(_key('model.clear'));
-    await tester.tap(_key('model.clear'));
-    await tester.pumpAndSettle();
-    expect(find.text('Undo'), findsOneWidget);
-    await tester.tap(find.text('Undo'));
-    await tester.pumpAndSettle();
-    expect(restored, 1);
-    expect(backend.saved, isNull);
-    expect(backend.followed, isFalse);
-  });
-
-  testWidgets('a failed undo after the page is gone says so', (tester) async {
-    final backend = _Backend();
-    await _open(
-      tester,
-      backend,
-      onClearSelection: () async =>
-          () async => throw StateError('restore failed'),
-    );
-    await tester.ensureVisible(_key('model.clear'));
-    await tester.tap(_key('model.clear'));
-    // Well past the pop: the editor State is disposed before Undo.
-    await tester.pumpAndSettle();
-    expect(find.byType(ModelSettingsPage), findsNothing);
-    await tester.tap(find.text('Undo'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(
-      find.text('Could not restore it. Choose the model again.'),
-      findsOneWidget,
-    );
-    expect(backend.saved, isNull);
-  });
-
-  testWidgets('there is nothing to undo when no own model was saved', (
-    tester,
-  ) async {
-    await _open(tester, _Backend(), onClearSelection: () async => null);
-    await tester.ensureVisible(_key('model.clear'));
-    await tester.tap(_key('model.clear'));
-    await tester.pumpAndSettle();
-    expect(find.text('Back on the trial model'), findsOneWidget);
-    expect(find.text('Undo'), findsNothing);
-  });
-
-  testWidgets('a double tap clears once', (tester) async {
-    var cleared = 0;
-    final gate = Completer<void>();
-    await _open(
-      tester,
-      _Backend(),
-      onClearSelection: () async {
-        cleared++;
-        await gate.future;
-        return null;
-      },
-    );
-    await tester.ensureVisible(_key('model.clear'));
-    await tester.pumpAndSettle();
-    final row = tester.widget<NovaTile>(_key('model.clear'));
-    // Both taps land before the row can rebuild disabled.
-    row.onTap!();
-    row.onTap!();
-    gate.complete();
-    await tester.pumpAndSettle();
-    expect(cleared, 1);
-    expect(find.text('Back on the trial model'), findsOneWidget);
-  });
-
   for (final brightness in Brightness.values) {
     for (final language in ['zh', 'en']) {
       testWidgets('page lays out without overflow in ${brightness.name} theme '
@@ -848,7 +724,6 @@ void main() {
                     context,
                     _KeyEntry(_Discovery()),
                     language: language,
-                    onClearSelection: () async => null,
                     onManageCredentials: (_) async {},
                     accounts: (context, _) => const Text('panel'),
                   ),
@@ -867,7 +742,7 @@ void main() {
         );
         expect(_key('model.segments'), findsOneWidget);
         expect(find.text('Alpha'), findsOneWidget);
-        for (final row in ['model.key', 'model.name', 'model.clear']) {
+        for (final row in ['model.key', 'model.name']) {
           await tester.ensureVisible(_key(row));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: row);

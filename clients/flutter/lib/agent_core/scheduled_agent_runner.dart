@@ -7,7 +7,8 @@ import '../personal/life_host.dart';
 import 'agent_core_host.dart';
 import 'agent_workspace.dart';
 import 'workspace_shell.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'background_execution.dart';
 import 'model_settings.dart';
 import 'tool_registry.dart';
@@ -29,10 +30,10 @@ abstract interface class ScheduleSpaceGate {
 
   /// A run this phone settled: its result to the log, a notice to the
   /// others. Only a slot this phone holds and has not reported reads
-  /// [result].
+  /// [result], null when no answer is stored.
   Future<void> finished(
     Map<String, dynamic> run,
-    Future<String> Function() result,
+    Future<String?> Function() result,
   );
 }
 
@@ -40,6 +41,63 @@ abstract interface class ScheduleSpaceGate {
 Future<void> purgeScheduleRunStorage(String runId) async {
   await SecureContextPersistence('nova.schedule.task.$runId').delete();
   await SecureContextPersistence('nova.schedule.tools.$runId').delete();
+}
+
+/// The message a scheduled run's [status] becomes in the main conversation;
+/// the notification and a Space push carry the same id.
+String scheduleMessageId(String runId, String status) => status == 'completed'
+    ? 'scheduled-result:$runId'
+    : 'scheduled-outcome:$runId';
+
+/// Whether a run that ended with [status] becomes a main-conversation
+/// message. A cancelled run does not; a missed slot of a shared Space is the
+/// log's business. A notice points at [scheduleMessageId] only when true.
+bool scheduleRunMessaged(String status) => switch (status) {
+  'completed' || 'failed' || 'outcome_unknown' => true,
+  'missed' => !BackgroundGate.shared(),
+  _ => false,
+};
+
+/// The message id a notice about this run may point at, or null.
+String? scheduleNoticeMessage(String runId, String status) =>
+    scheduleRunMessaged(status) ? scheduleMessageId(runId, status) : null;
+
+/// A run's display name: its title, or a generic one.
+String scheduleRunName(Map definition) {
+  final raw = definition['title'];
+  return raw is String && raw.trim().isNotEmpty
+      ? raw.trim()
+      : spaceText('定时任务', 'Scheduled task');
+}
+
+/// The fixed notification and chat wording for a run that ended with
+/// [outcome] (`completed`, `failed`, `outcome_unknown` or `missed`).
+(String, String) scheduleOutcomeCopy(Map definition, String outcome) {
+  final name = scheduleRunName(definition);
+  return switch (outcome) {
+    'completed' => (
+      spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
+      spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
+    ),
+    'failed' => (
+      spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
+      spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
+    ),
+    'missed' => (
+      spaceText('定时任务已错过：$name', 'Scheduled task missed: $name'),
+      spaceText(
+        '到点后两小时内没有运行，这次已错过。',
+        'It did not run within two hours of its time, so this one was missed.',
+      ),
+    ),
+    _ => (
+      spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
+      spaceText(
+        '部分操作可能已经执行，请打开 NearSide 核对',
+        'Some actions may have run. Open NearSide to check.',
+      ),
+    ),
+  };
 }
 
 /// One app-owned scheduler and writer. OS wakeups call wake(), not a second loop.
@@ -81,14 +139,36 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ScheduleWake? _nativeWake;
   final bool headless;
   bool? _configured;
-  Future<String> result(String runId) async {
+  var _osWakes = 0;
+
+  /// Left the screen; `inactive` (Control Center, a system prompt) has not.
+  var _away = false;
+
+  bool get _systemBounded => headless || _osWakes > 0;
+
+  /// A run's answer for the page; a missing result reads as a placeholder.
+  Future<String> result(String runId) async => switch (await _answer(runId)) {
+    null => '尚无持久化结果。',
+    '' => '尚无完整回答；请结合任务状态核对。',
+    final text => text,
+  };
+
+  /// A run's answer, or null when none is stored.
+  Future<String?> storedResult(String runId) async {
+    final text = await _answer(runId);
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  /// A run's stored answer: null when no result is stored, empty when the
+  /// result holds no answer.
+  Future<String?> _answer(String runId) async {
     repository.run(runId); // Reject arbitrary storage-key reads.
     final raw = await SecureContextPersistence(
       'nova.schedule.task.$runId',
     ).read();
-    if (raw == null) return '尚无持久化结果。';
+    if (raw == null) return null;
     final data = jsonDecode(raw) as Map;
-    final texts = (data['conversations'] as List)
+    return (data['conversations'] as List)
         .expand((c) => c['messages'] as List)
         .where(
           (m) =>
@@ -96,8 +176,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
               m['content'] is String &&
               (m['content'] as String).isNotEmpty,
         )
-        .map((m) => m['content'] as String);
-    return texts.isEmpty ? '尚无完整回答；请结合任务状态核对。' : texts.join('\n\n');
+        .map((m) => m['content'] as String)
+        .join('\n\n');
   }
 
   static Future<ScheduledAgentRunner> open(
@@ -131,7 +211,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         nativeWake: nativeWake,
       );
       runner.start();
-      await nativeWake.attach(runner.wake, runner.expire);
+      await nativeWake.attach(runner.osWake, runner.expire);
       return runner;
     } catch (_) {
       await nativeWake.release();
@@ -142,6 +222,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   void start() {
     WidgetsBinding.instance.addObserver(this);
     repository.addListener(_changed);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _away = _isAway(state);
     foreground =
         !headless &&
         (WidgetsBinding.instance.lifecycleState == null ||
@@ -167,11 +249,23 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     if (!_disposed) notifyListeners();
   }
 
+  static bool _isAway(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.paused ||
+      state == AppLifecycleState.detached;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     foreground = !headless && state == AppLifecycleState.resumed;
+    _away = _isAway(state);
     if (!foreground) _onBackground?.call();
     if (foreground) unawaited(wake());
+  }
+
+  /// A wake the system started and will end through [expire].
+  Future<void> osWake() {
+    _osWakes++;
+    return wake().whenComplete(() => _osWakes--);
   }
 
   Future<void> wake() {
@@ -214,6 +308,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   };
 
   Future<void> _wake() async {
+    _expired = false;
     try {
       // An expired run settles before the next slot is collected, so it
       // does not cost that slot.
@@ -241,7 +336,15 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       for (final queued in repository.runs.where(
         (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
       )) {
-        if (_disposed) break;
+        // The system's time is up: nothing more starts without its lease.
+        if (_disposed || _expired) break;
+        // iOS suspends an app that left the screen: what has not started
+        // waits for the app or the next OS wake.
+        if (_away &&
+            !_systemBounded &&
+            defaultTargetPlatform == TargetPlatform.iOS) {
+          break;
+        }
         try {
           // A rule deleted meanwhile takes its unstarted runs with it.
           final run = repository.runs
@@ -266,6 +369,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           // A released run too: it may have been parked before this phone
           // joined the Space.
           if (!await _admit(repository.run(run['run_id']))) continue;
+          if (_expired) break;
           await _execute(repository.run(run['run_id']));
         } catch (_) {
           // One unreadable run must not starve the rules queued behind it.
@@ -279,7 +383,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           (r) => _ended.contains(r['status']),
         )) {
           try {
-            await space!.finished(done, () => result(done['run_id']));
+            await space!.finished(done, () => storedResult(done['run_id']));
           } catch (_) {
             // Next wake.
           }
@@ -297,27 +401,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// A run that ended while Nova was not on screen; the page shows the rest.
   Future<void> _announce(String runId, Map definition, String outcome) async {
     if (foreground || _nativeWake == null) return;
-    final raw = definition['title'];
-    final name = raw is String && raw.trim().isNotEmpty
-        ? raw.trim()
-        : spaceText('定时任务', 'Scheduled task');
-    final (title, body) = switch (outcome) {
-      'completed' => (
-        spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
-        spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
-      ),
-      'failed' => (
-        spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
-        spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
-      ),
-      _ => (
-        spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
-        spaceText(
-          '部分操作可能已经执行，请打开 NearSide 核对',
-          'Some actions may have run. Open NearSide to check.',
-        ),
-      ),
-    };
+    final (title, body) = scheduleOutcomeCopy(definition, outcome);
     final schedule = repository.runs
         .where((r) => r['run_id'] == runId)
         .firstOrNull?['schedule_id'];
@@ -326,6 +410,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         'schedule.$runId',
         title,
         body,
+        message: scheduleNoticeMessage(runId, outcome),
         // The result stands in for the "time's up" reminder (15 §3.5).
         remind: schedule is String ? noticeTag(schedule) : null,
       );
@@ -351,6 +436,25 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     activeRun = id;
     AgentCoreHost? agent;
     var deferred = false, granted = false;
+    // A model request has gone out: before that, nothing of the run happened.
+    // AgentCoreHost asks [beforeModel] once as the turn starts (before the
+    // message is written) and again right before each request, so the
+    // second call is the first request.
+    var checks = 0;
+    bool requested() => checks > 1;
+    // The system's time ran out before the first request: nothing has run,
+    // so it is parked and starts over in the foreground.
+    Future<bool> parkUnstarted() async {
+      if (!_expired || requested() || journal.hasUnresolved) return false;
+      await repository.checkpoint(
+        id,
+        revision,
+        'deferred',
+        reason: 'wake_expired',
+      );
+      return true;
+    }
+
     Future<void> park() async {
       await repository.checkpoint(
         id,
@@ -370,6 +474,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       // on-device, never creates, binds or starts a task; that model only chats in the foreground.
       final provider = definition['provider'];
       final config = await models.read();
+      // The system's time ran out while this was admitted or read: still
+      // claimed, it starts on the next wake.
+      if (_expired) return;
       if ((provider is String && provider.startsWith('$localModelEndpoint|')) ||
           config?.isLocal == true) {
         await repository.checkpoint(
@@ -440,19 +547,23 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         store: store,
         settings: models,
         tools: ToolRunner(registry: registry, journal: journal),
-        backgroundExecution: BackgroundExecution(),
+        // iOS refuses a first lease off screen, which would cancel the run
+        // before its first request; an OS wake bounds it through expire().
+        backgroundExecution: _systemBounded ? null : BackgroundExecution(),
         clientFactory: clientFactory,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||
               repository.run(id)['control_revision'] != revision) {
             throw StateError('authorization_changed');
           }
+          checks++;
         },
       );
       _active = host;
       _changed();
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
+      if (await parkUnstarted()) return;
       await host.send(
         taskId,
         language: language,
@@ -506,6 +617,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         await park();
         return;
       }
+      if (await parkUnstarted()) return;
       final outcome = journal.hasUnresolved
           ? 'outcome_unknown'
           : host.lastTurnCompleted
@@ -539,6 +651,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             (status == 'running' || status == 'waiting_approval') &&
             !journal.hasUnresolved) {
           await park();
+        } else if (status == 'running' && await parkUnstarted()) {
+          // Ended by the wake's expiry before its first request.
         } else {
           await repository.checkpoint(
             id,
@@ -586,7 +700,11 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Set by [expire] until the next wake: the runs queued behind wait.
+  bool _expired = false;
+
   void expire() {
+    _expired = true;
     approve(false);
     _active?.cancel();
   }

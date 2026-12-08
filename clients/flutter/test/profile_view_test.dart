@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
-import 'package:nova_mobile/ui/profile/pending_forget.dart';
+import 'package:nova_mobile/ui/pending_delete.dart';
 import 'package:nova_mobile/ui/profile/profile_export.dart';
 import 'package:nova_mobile/ui/profile/profile_view.dart';
 
@@ -145,7 +145,10 @@ void main() {
       expect([for (final item in view.memory) item.memoryId], ['c', 'b', 'a']);
       expect(view.memory.first.key, 'memory:c');
       expect(view.memory.first.quote, '原话c');
-      expect(view.hasContent, isTrue);
+      // Memories show on the assistant's page, not here: on their own they
+      // leave the profile empty, with its guide.
+      expect(view.hasContent, isFalse);
+      expect(view.isEmpty, isTrue);
     });
 
     test('only codes the user can clear ask for an action', () {
@@ -310,19 +313,19 @@ void main() {
         'write', () {
       fakeAsync((async) {
         final written = <String>[];
-        final pending = PendingForget();
+        final pending = PendingDelete();
         Future<void> Function() commit(String key) =>
             () async => written.add(key);
 
-        pending.forget('a', commit('a'));
+        pending.delete('a', commit('a'));
         expect(pending.hidden, {'a'});
         pending.undo('a');
         async.elapse(const Duration(seconds: 6));
         expect(written, isEmpty);
         expect(pending.hidden, isEmpty);
 
-        pending.forget('b', commit('b'));
-        async.elapse(const Duration(seconds: 4));
+        pending.delete('b', commit('b'));
+        async.elapse(const Duration(seconds: 5));
         expect(written, isEmpty);
         async.elapse(const Duration(seconds: 1));
         async.flushMicrotasks();
@@ -330,8 +333,8 @@ void main() {
         // Written items stay hidden until the data catches up.
         expect(pending.hidden, {'b'});
 
-        pending.forget('c', commit('c'));
-        pending.forget('d', commit('d'));
+        pending.delete('c', commit('c'));
+        pending.delete('d', commit('d'));
         async.flushMicrotasks();
         expect(written, ['b', 'c']);
         // Undo only reaches the one still in its window.
@@ -347,8 +350,8 @@ void main() {
     test('a flush while the window\'s own write runs waits for it', () {
       fakeAsync((async) {
         final write = Completer<void>();
-        final pending = PendingForget();
-        pending.forget('a', () => write.future);
+        final pending = PendingDelete();
+        pending.delete('a', () => write.future);
         async.elapse(const Duration(seconds: 5));
         var flushed = false;
         pending.flush().then((_) => flushed = true);
@@ -364,9 +367,9 @@ void main() {
     test('a flush waits for an earlier write that ends last', () {
       fakeAsync((async) {
         final first = Completer<void>(), second = Completer<void>();
-        final pending = PendingForget();
-        pending.forget('a', () => first.future);
-        pending.forget('b', () => second.future);
+        final pending = PendingDelete();
+        pending.delete('a', () => first.future);
+        pending.delete('b', () => second.future);
         var flushed = false;
         pending.flush().then((_) => flushed = true);
         second.complete();
@@ -382,9 +385,9 @@ void main() {
     test('a failed write brings the item back', () {
       fakeAsync((async) {
         Object? failure;
-        final pending = PendingForget(onError: (error) => failure = error);
-        pending.forget('a', () async => throw StateError('nope'));
-        async.elapse(const Duration(seconds: 5));
+        final pending = PendingDelete(onError: (error) => failure = error);
+        pending.delete('a', () async => throw StateError('nope'));
+        async.elapse(const Duration(seconds: 6));
         async.flushMicrotasks();
         expect(pending.hidden, isEmpty);
         expect(failure, isA<StateError>());

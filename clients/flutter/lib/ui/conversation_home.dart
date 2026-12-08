@@ -30,6 +30,7 @@ Widget homeSegments({
     child: NovaPillSegments(
       index: segment.index,
       keyPrefix: 'tasks',
+      glass: true,
       names: [for (final value in HomeSegment.values) value.name],
       labels: [t('全部', 'All'), t('定时', 'Scheduled')],
       onChanged: (i) {
@@ -60,6 +61,11 @@ class ConversationHome extends StatefulWidget {
     this.workspace,
     this.onCreateArtifact,
     this.segment,
+    this.deviceOf,
+    this.deviceName,
+    this.deviceIcon,
+    this.deviceFilter,
+    this.deviceChanges,
   }) : assert(host != null || (conversations != null && changes != null));
   final AgentCoreHost? host;
   final List<Map<String, dynamic>> Function()? conversations;
@@ -89,6 +95,21 @@ class ConversationHome extends StatefulWidget {
   /// The section, when the shell shows [homeSegments] on its page bar;
   /// otherwise the page shows its own control.
   final HomeSegment? segment;
+
+  /// The other device a conversation's task was handed to (board
+  /// cross-device-1206 ②), null when it ran here; and that device's name.
+  final String? Function(String conversation)? deviceOf;
+  final String Function(String device)? deviceName;
+  final IconData Function(String device)? deviceIcon;
+
+  /// Only the tasks of this device: an id, or `''` for this one; null for
+  /// all. Asked again on each build, so a device removed since it was picked
+  /// stops filtering.
+  final String? Function()? deviceFilter;
+
+  /// Fires when the cards, or the devices' names and members, change: the
+  /// rows' device names and the filter are read again.
+  final Listenable? deviceChanges;
 
   @override
   State<ConversationHome> createState() => _ConversationHomeState();
@@ -130,24 +151,12 @@ class _ConversationHomeState extends State<ConversationHome> {
     return time != null && DateUtils.isSameDay(time, DateTime.now());
   }
 
-  /// First user message to last message, as a compact session duration. Rows
-  /// with a single message keep the older relative-time label.
+  /// When the task last moved, as compactly as a list of messages says it.
   String _trailingLabel(Map<String, dynamic> row) {
-    final messages = row['messages'] as List? ?? [];
-    final fallback = relativeTime(
-      row['updated_at'] as String? ??
-          (messages.isEmpty ? null : messages.last['time'] as String?),
-      widget.language,
-    );
-    if (messages.length < 2) return fallback;
-    final user = messages.where((m) => m['role'] == 'user').firstOrNull;
-    final start = DateTime.tryParse(user?['time'] as String? ?? '');
-    final end = DateTime.tryParse(messages.last['time'] as String? ?? '');
-    if (start == null || end == null) return fallback;
-    final span = end.difference(start);
-    return span.isNegative
-        ? fallback
-        : formatSessionDuration(span, widget.language);
+    final at = DateTime.tryParse(_latestTime(row));
+    return at == null
+        ? ''
+        : compactUpdatedTime(at, DateTime.now(), widget.language);
   }
 
   void _selectSegment(HomeSegment value) {
@@ -162,7 +171,11 @@ class _ConversationHomeState extends State<ConversationHome> {
   Widget build(BuildContext context) => ListenableBuilder(
     // The list is drawn from the store alone. Listening to the host as well
     // rebuilt this page, hidden behind the chat, for every streamed token.
-    listenable: Listenable.merge([?widget.host?.store, ?widget.changes]),
+    listenable: Listenable.merge([
+      ?widget.host?.store,
+      ?widget.changes,
+      ?widget.deviceChanges,
+    ]),
     builder: (context, _) {
       // Opening a composer is not yet a conversation in the history.
       // Keep empty records intact, including any active in-memory draft.
@@ -180,9 +193,13 @@ class _ConversationHomeState extends State<ConversationHome> {
 
       final fallbackTitle = t('新任务', 'New task');
       final fallbackPreview = t('从一句话开始', 'Start with a message');
+      final filter = widget.deviceFilter?.call();
       final visible = rows
           .where(
             (row) =>
+                (filter == null ||
+                    (widget.deviceOf?.call(row['id'] as String) ?? '') ==
+                        filter) &&
                 '${_title(row, fallbackTitle)} ${_preview(row, fallbackPreview)}'
                     .toLowerCase()
                     .contains(query.toLowerCase()),
@@ -192,7 +209,12 @@ class _ConversationHomeState extends State<ConversationHome> {
         children: [
           if (widget.showSchedules && widget.segment == null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                6 + MediaQuery.paddingOf(context).top,
+                20,
+                2,
+              ),
               child: CupertinoSlidingSegmentedControl<HomeSegment>(
                 groupValue: segment,
                 backgroundColor: Nova.cell,
@@ -213,10 +235,16 @@ class _ConversationHomeState extends State<ConversationHome> {
               ),
             ),
           Expanded(
-            child: switch (_segment) {
-              HomeSegment.all => _tasksBody(rows, visible),
-              HomeSegment.schedules => _schedulesBody(),
-            },
+            // Below the header floating over the page, unless the segments
+            // above already keep the lists clear of it.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: widget.showSchedules && widget.segment == null,
+              child: switch (_segment) {
+                HomeSegment.all => _tasksBody(rows, visible),
+                HomeSegment.schedules => _schedulesBody(),
+              },
+            ),
           ),
         ],
       );
@@ -247,7 +275,9 @@ class _ConversationHomeState extends State<ConversationHome> {
 
   Widget _notReady(IconData icon, String text) => Center(
     child: Padding(
-      padding: const EdgeInsets.all(36),
+      padding: const EdgeInsets.all(
+        36,
+      ).add(EdgeInsets.only(top: MediaQuery.paddingOf(context).top)),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -277,9 +307,17 @@ class _ConversationHomeState extends State<ConversationHome> {
       children: [
         if (searching)
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+            padding: EdgeInsets.fromLTRB(
+              22,
+              8 + MediaQuery.paddingOf(context).top,
+              22,
+              12,
+            ),
             child: TextField(
               autofocus: true,
+              // A tap anywhere else puts the keyboard away.
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
               onChanged: (value) => setState(() => query = value),
               decoration: InputDecoration(
                 hintText: t('搜索任务', 'Search tasks'),
@@ -288,64 +326,85 @@ class _ConversationHomeState extends State<ConversationHome> {
             ),
           ),
         Expanded(
-          child: rows.isEmpty
-              // Scrolls rather than overflows in a short landscape window.
-              ? LayoutBuilder(
-                  builder: (context, box) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: box.maxHeight),
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(36),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                t(
-                                  '想专门办的事，放这儿',
-                                  'Things to get done, one at a time',
-                                ),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 25,
-                                  fontWeight: FontWeight.w500,
-                                  letterSpacing: -.5,
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: searching,
+            child: Builder(
+              builder: (context) => rows.isEmpty
+                  // Scrolls rather than overflows in a short landscape window.
+                  ? LayoutBuilder(
+                      builder: (context, box) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: box.maxHeight),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(36).add(
+                                EdgeInsets.only(
+                                  top: MediaQuery.paddingOf(context).top,
                                 ),
                               ),
-                              const SizedBox(height: 12),
-                              Text(
-                                t(
-                                  '从待办里挑一件，或者开个新的，我陪你一步步做完。',
-                                  'Pick a to-do, or start a new one, and I’ll see it through with you.',
-                                ),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Nova.secondary,
-                                ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    t(
+                                      '想专门办的事，放这儿',
+                                      'Things to get done, one at a time',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 25,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: -.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    t(
+                                      '从待办里挑一件，或者开个新的，我陪你一步步做完。',
+                                      'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      color: Nova.secondary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
+                    )
+                  : visible.isEmpty
+                  ? Padding(
+                      padding: EdgeInsets.only(
+                        top: MediaQuery.paddingOf(context).top,
+                      ),
+                      child: Center(
+                        child: Text(
+                          t('没有找到任务', 'No tasks found'),
+                          style: TextStyle(color: Nova.secondary),
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        0,
+                        8 + MediaQuery.paddingOf(context).top,
+                        0,
+                        24,
+                      ),
+                      children: [
+                        if (today.isNotEmpty)
+                          _taskGroup(t('今天', 'Today'), today),
+                        if (earlier.isNotEmpty)
+                          _taskGroup(t('更早', 'Earlier'), earlier),
+                      ],
                     ),
-                  ),
-                )
-              : visible.isEmpty
-              ? Center(
-                  child: Text(
-                    t('没有找到任务', 'No tasks found'),
-                    style: TextStyle(color: Nova.secondary),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
-                  children: [
-                    if (today.isNotEmpty) _taskGroup(t('今天', 'Today'), today),
-                    if (earlier.isNotEmpty)
-                      _taskGroup(t('更早', 'Earlier'), earlier),
-                  ],
-                ),
+            ),
+          ),
         ),
         SafeArea(
           top: false,
@@ -384,14 +443,48 @@ class _ConversationHomeState extends State<ConversationHome> {
       );
 
   Widget _taskRow(Map<String, dynamic> row) {
-    final messages = row['messages'] as List? ?? [];
+    final device = widget.deviceOf?.call(row['id'] as String);
+    final preview = _preview(row, t('从一句话开始', 'Start with a message'));
+    final status = switch (row['delegate_status']) {
+      'dispatched' => (t('进行中', 'Running'), NovaTone.active),
+      'returned' => (t('已结束', 'Finished'), NovaTone.success),
+      'cancelled' => (t('已停止', 'Stopped'), NovaTone.neutral),
+      'process_interrupted_unknown' => (
+        t('已中断', 'Interrupted'),
+        NovaTone.warning,
+      ),
+      final String _ => (t('未完成', 'Incomplete'), NovaTone.warning),
+      _ => null,
+    };
+    final time = _trailingLabel(row);
     return NovaTile(
       title: _title(row, t('新任务', 'New task')),
       titleLines: 1,
-      subtitle: Text(
-        _preview(row, t('从一句话开始', 'Start with a message')),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      // Status first, then where it runs, then the latest line.
+      subtitle: Row(
+        children: [
+          if (status case (final label, final tone)) ...[
+            NovaStatusChip(label, tone: tone),
+            const SizedBox(width: 6),
+          ],
+          if (device != null) ...[
+            Icon(
+              widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
+              size: 13,
+              color: Nova.secondary,
+            ),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              device == null
+                  ? preview
+                  : '${widget.deviceName?.call(device) ?? device} · $preview',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
       leading: Container(
         width: 38,
@@ -402,34 +495,38 @@ class _ConversationHomeState extends State<ConversationHome> {
         ),
         child: Icon(LucideIcons.messageSquare, color: Nova.accent, size: 19),
       ),
-      trailing: row['delegate_status'] is String
-          ? Text(switch (row['delegate_status']) {
-              'dispatched' => t('进行中', 'Running'),
-              'returned' => t('已结束', 'Finished'),
-              'cancelled' => t('已停止', 'Stopped'),
-              'process_interrupted_unknown' => t('已中断', 'Interrupted'),
-              _ => t('未完成', 'Incomplete'),
-            }, style: TextStyle(fontSize: 12, color: Nova.secondary))
-          : messages.isEmpty
+      trailing: time.isEmpty
           ? null
           : Text(
-              _trailingLabel(row),
-              style: TextStyle(fontSize: 12, color: Nova.secondary),
+              time,
+              style: TextStyle(
+                fontSize: 12,
+                color: Nova.secondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
       onTap: () => widget.onOpen(row['id'] as String),
     );
   }
 }
 
-/// `3分20秒` below an hour, `1小时5分` above it, and plain seconds under a
-/// minute. English mirrors the shape.
-String formatSessionDuration(Duration span, String language) {
+/// When something last moved, compact and by distance: 14:32 today,
+/// 昨天, a weekday within the week, 12/5 this year, 2025/12/5 before.
+String compactUpdatedTime(DateTime at, DateTime now, String language) {
   final zh = language == 'zh';
-  if (span.inHours >= 1) {
-    final hours = span.inHours, minutes = span.inMinutes % 60;
-    return zh ? '$hours小时$minutes分' : '${hours}h ${minutes}m';
+  final local = at.toLocal();
+  // Calendar days, counted in UTC so a daylight-saving night is still one.
+  final day = DateTime.utc(local.year, local.month, local.day);
+  final today = DateTime.utc(now.year, now.month, now.day);
+  final days = today.difference(day).inDays;
+  String two(int n) => n.toString().padLeft(2, '0');
+  if (days <= 0) return '${two(local.hour)}:${two(local.minute)}';
+  if (days == 1) return zh ? '昨天' : 'Yesterday';
+  if (days < 7) {
+    const zhDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return (zh ? zhDays : enDays)[local.weekday - 1];
   }
-  final minutes = span.inMinutes, seconds = span.inSeconds % 60;
-  if (minutes == 0) return zh ? '$seconds秒' : '${seconds}s';
-  return zh ? '$minutes分$seconds秒' : '${minutes}m ${seconds}s';
+  if (local.year == now.year) return '${local.month}/${local.day}';
+  return '${local.year}/${local.month}/${local.day}';
 }

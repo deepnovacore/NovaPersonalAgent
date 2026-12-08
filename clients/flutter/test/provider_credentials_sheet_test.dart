@@ -242,6 +242,7 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pump();
     await tester.tap(find.text('语音专用密钥'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('添加服务'));
@@ -382,6 +383,9 @@ void main() {
     await tester.pumpAndSettle();
     final entry = language == 'zh' ? '语音专用密钥' : 'Speech-only keys';
     await tester.ensureVisible(find.text(entry));
+    // The provider logos finish loading after the scroll settles; take the
+    // frame that places the row before tapping it.
+    await tester.pump();
     await tester.tap(find.text(entry));
     await tester.pumpAndSettle();
     if (add) {

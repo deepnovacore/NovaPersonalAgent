@@ -100,8 +100,26 @@ void main() {
           'openai',
         );
         expect(ModelPreset.forEndpoint('https://model.example/v1'), isNull);
+        // OpenCode Go moved from /zen/go; saved settings keep their preset.
+        expect(
+          ModelPreset.forEndpoint(
+            'https://opencode.ai/zen/go/v1/chat/completions',
+          )?.id,
+          'opencode-go',
+        );
       },
     );
+
+    test('Command Code sits beside OpenCode Go in both orders', () {
+      for (final language in ['en', 'zh']) {
+        final ids = [for (final p in orderedModelPresets(language)) p.id];
+        expect(
+          ids.indexOf('commandcode'),
+          ids.indexOf('opencode-go') + 1,
+          reason: language,
+        );
+      }
+    });
 
     test('the catalogue covers the Mika providers with their defaults', () {
       for (final id in [
@@ -111,6 +129,7 @@ void main() {
         'mistral',
         'groq',
         'opencode-go',
+        'commandcode',
         'anthropic',
         'gemini',
         'openai',
@@ -119,8 +138,8 @@ void main() {
       }
       // 18 Mika presets (local-only Ollama and LM Studio excluded: native
       // platforms require https), Nova's international Moonshot and MiniMax
-      // sites, and five coding plans.
-      expect(modelPresets, hasLength(25));
+      // sites, five coding plans, and Command Code.
+      expect(modelPresets, hasLength(26));
       expect(ModelPreset.byId('hunyuan')!.capabilities.contextTokens, 256000);
       expect(ModelPreset.byId('minimax')!.capabilities.vision, isTrue);
       expect(

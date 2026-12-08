@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/assistant_text.dart';
+import 'package:nova_mobile/ui/reply_bubble.dart';
 
 void main() {
   testWidgets('raw Chinese DOCX links expose an encoded file action', (
@@ -249,4 +250,75 @@ void main() {
     expect(native.scheme, 'amapuri');
     expect(native.queryParameters['style'], '2');
   });
+
+  testWidgets('nested lists and code wrap: no sideways scroll in a reply', (
+    tester,
+  ) async {
+    final reply =
+        '安排如下：\n'
+        '1. 上午\n'
+        '    - 跑步 30 分钟\n'
+        '        - 慢跑热身\n'
+        '\tTab 缩进的一行\n'
+        '```\n'
+        'final veryLongLine = "${'x' * 200}";\n'
+        '```\n'
+        '```\n';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SizedBox(width: 320, child: AssistantText(reply))),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final sideways = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+    );
+    expect(sideways, findsNothing);
+    expect(find.byType(Scrollbar), findsNothing);
+    expect(find.textContaining('跑步 30 分钟'), findsOneWidget);
+    expect(find.textContaining('veryLongLine'), findsOneWidget);
+  });
+
+  test('reply blocks keep nesting levels and whole fences', () {
+    final blocks = replyBlocks(
+      '- a\n  - b\n    - c\n- d\n```dart\nx\n\ny\n```\n# 标题',
+    );
+    expect([for (final b in blocks) b?.level], [0, 1, 2, 0, 0, 0]);
+    expect(blocks[4]!.fenced, isTrue);
+    expect(blocks[4]!.text, '```dart\nx\n\ny\n```');
+    expect(blocks[5]!.text, '标题');
+  });
+
+  test('a line of inline triple backticks opens no fence', () {
+    final blocks = replyBlocks('```foo``` is the flag\nNext line\nLast line');
+    expect([for (final b in blocks) b!.fenced], [false, false, false]);
+    expect(blocks.last!.text, 'Last line');
+    // A tilde fence may carry backticks in its info string.
+    expect(replyBlocks('~~~ `x`\ncode\n~~~\nAfter').first!.fenced, isTrue);
+  });
+
+  for (final fence in ['~~~', '```']) {
+    testWidgets('lines after a $fence block keep the full card width', (
+      tester,
+    ) async {
+      const after =
+          'This sentence after the code block should use the card width.';
+      final reply = 'Intro line\n$fence\ncode\n$fence\n$after';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              child: ReplyBubble(measure: reply, child: AssistantText(reply)),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.textContaining('after the code')).width,
+        greaterThan(150),
+      );
+    });
+  }
 }

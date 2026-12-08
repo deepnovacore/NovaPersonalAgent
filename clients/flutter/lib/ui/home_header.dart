@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import 'pet_avatar.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
 
@@ -194,6 +195,27 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                                 : NovaMotion.quick,
                             switchInCurve: NovaMotion.standard,
                             switchOutCurve: NovaMotion.standard,
+                            // On glass the pill buds from the middle on the
+                            // glass spring as the pet fades out.
+                            transitionBuilder: (child, animation) {
+                              final fade = FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              );
+                              if (!novaGlassAvailable ||
+                                  child.key != const ValueKey('home.pill')) {
+                                return fade;
+                              }
+                              return ScaleTransition(
+                                scale: Tween(begin: .6, end: 1.0).animate(
+                                  CurvedAnimation(
+                                    parent: animation,
+                                    curve: _budCurve,
+                                  ),
+                                ),
+                                child: fade,
+                              );
+                            },
                             layoutBuilder: (current, previous) => Stack(
                               alignment: Alignment.topCenter,
                               children: [...previous, ?current],
@@ -260,36 +282,17 @@ class WorksKey extends StatelessWidget {
   final String language;
 
   @override
-  Widget build(BuildContext context) {
-    final label = language == 'zh' ? '作品' : 'Works';
-    return Tooltip(
-      message: label,
-      child: Semantics(
-        button: true,
-        label: label,
-        child: Material(
-          color: Nova.cell,
-          shape: CircleBorder(
-            side: BorderSide(color: Nova.separator, width: .6),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: const ValueKey('tasks.works'),
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: 44,
-              child: Center(
-                child: CustomPaint(
-                  size: const Size.square(22),
-                  painter: _WorksGlyph(Nova.text),
-                ),
-              ),
-            ),
-          ),
-        ),
+  Widget build(BuildContext context) => HeaderKey(
+    key: const ValueKey('tasks.works'),
+    glyph: Center(
+      child: CustomPaint(
+        size: const Size.square(22),
+        painter: _WorksGlyph(onPressed == null ? Nova.tertiary : Nova.text),
       ),
-    );
-  }
+    ),
+    tooltip: language == 'zh' ? '作品' : 'Works',
+    onPressed: onPressed,
+  );
 }
 
 class _WorksGlyph extends CustomPainter {
@@ -359,15 +362,12 @@ class IdeasPill extends StatelessWidget {
       // 44 pt to tap around the 36 pt pill.
       child: NovaHitArea(
         onTap: onPressed,
-        child: Material(
-          color: Nova.cell,
-          shape: StadiumBorder(
-            side: BorderSide(color: Nova.separator, width: .6),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
+        child: _glass(
+          InkWell(
             key: const ValueKey('goals.ideas'),
             onTap: onPressed,
+            splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
+            highlightColor: novaGlassAvailable ? Colors.transparent : null,
             child: ExcludeSemantics(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 0, 13, 0),
@@ -413,6 +413,30 @@ class IdeasPill extends StatelessWidget {
       ),
     );
   }
+
+  /// A capsule of glass on iOS 26 that swells under the finger; elsewhere the
+  /// opaque pill.
+  static Widget _glass(Widget ink) => novaGlassAvailable
+      ? NovaPressScale(
+          highlight: const StadiumBorder(),
+          child: NovaGlass(
+            fallback: const BoxDecoration(),
+            child: Material(
+              type: MaterialType.transparency,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: ink,
+            ),
+          ),
+        )
+      : Material(
+          color: Nova.cell,
+          shape: StadiumBorder(
+            side: BorderSide(color: Nova.separator, width: .6),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ink,
+        );
 }
 
 String _presenceLabel(String name, String language, bool onDevice) {
@@ -509,6 +533,9 @@ class OnDeviceDot extends StatelessWidget {
   );
 }
 
+/// The glass spring as a curve, for the pill budding out.
+final _budCurve = NovaSpringCurve(NovaMotion.glass);
+
 /// The folded presence: the pet and its name in a pill the height of the
 /// keys either side.
 class _Pill extends StatelessWidget {
@@ -536,17 +563,11 @@ class _Pill extends StatelessWidget {
       constraints: BoxConstraints(
         maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
       ),
-      child: Material(
-        color: Nova.cell,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: calling ? Nova.voice : Nova.separator,
-            width: calling ? 1.5 : .6,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
+      child: _material(
+        InkWell(
           onTap: onTap,
+          splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
+          highlightColor: novaGlassAvailable ? Colors.transparent : null,
           onLongPress: onDevice
               ? () => showOnDeviceNote(context, language)
               : null,
@@ -592,6 +613,41 @@ class _Pill extends StatelessWidget {
       ),
     ),
   );
+
+  /// iOS 26: a capsule of glass that swells under the finger, ringed in
+  /// the voice colour during a call; elsewhere the opaque pill.
+  Widget _material(Widget ink) {
+    final ring = BorderSide(
+      color: calling ? Nova.voice : Nova.separator,
+      width: calling ? 1.5 : .6,
+    );
+    if (!novaGlassAvailable) {
+      return Material(
+        color: Nova.cell,
+        shape: StadiumBorder(side: ring),
+        clipBehavior: Clip.antiAlias,
+        child: ink,
+      );
+    }
+    return NovaPressScale(
+      highlight: const StadiumBorder(),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: StadiumBorder(side: calling ? ring : BorderSide.none),
+        ),
+        child: NovaGlass(
+          fallback: const BoxDecoration(),
+          child: Material(
+            type: MaterialType.transparency,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: ink,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The pet with its name pill tucked under its chin.
@@ -726,14 +782,18 @@ class _PresenceState extends State<_Presence> {
 class HeaderKey extends StatelessWidget {
   const HeaderKey({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.tooltip,
     required this.onPressed,
     this.color,
     this.filled = false,
     this.mirror = false,
-  });
-  final IconData icon;
+  }) : assert((icon == null) != (glyph == null));
+  final IconData? icon;
+
+  /// A drawn glyph in place of [icon], 22 pt.
+  final Widget? glyph;
   final String tooltip;
   final VoidCallback? onPressed;
   final Color? color;
@@ -746,42 +806,168 @@ class HeaderKey extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = color ?? Nova.text;
     final enabled = onPressed != null;
+    final glass = novaGlassAvailable;
+    final key44 = InkWell(
+      onTap: onPressed,
+      // Glass answers a press by swelling, not with a Material ripple.
+      splashFactory: glass ? NoSplash.splashFactory : null,
+      highlightColor: glass ? Colors.transparent : null,
+      child: SizedBox.square(
+        dimension: 44,
+        child: ExcludeSemantics(
+          child: Transform.flip(
+            flipX: mirror,
+            child:
+                glyph ??
+                Icon(
+                  icon,
+                  size: 21,
+                  color: filled
+                      ? Nova.onAccent
+                      : enabled
+                      ? tint
+                      : Nova.tertiary,
+                ),
+          ),
+        ),
+      ),
+    );
     return Tooltip(
       message: tooltip,
       child: Semantics(
         button: true,
         enabled: enabled,
         label: tooltip,
-        child: Material(
-          color: filled ? tint : Nova.cell,
-          shape: CircleBorder(
-            side: filled
-                ? BorderSide.none
-                : BorderSide(color: Nova.separator, width: .6),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: 44,
-              child: ExcludeSemantics(
-                child: Transform.flip(
-                  flipX: mirror,
-                  child: Icon(
-                    icon,
-                    size: 21,
-                    color: filled
-                        ? Nova.onAccent
-                        : enabled
-                        ? tint
-                        : Nova.tertiary,
+        child: glass
+            ? NovaPressScale(
+                enabled: enabled,
+                highlight: const CircleBorder(),
+                child: NovaGlass(
+                  fallback: const BoxDecoration(),
+                  tint: filled ? tint : null,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: key44,
                   ),
                 ),
+              )
+            : Material(
+                color: filled ? tint : Nova.cell,
+                shape: CircleBorder(
+                  side: filled
+                      ? BorderSide.none
+                      : BorderSide(color: Nova.separator, width: .6),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: key44,
               ),
+      ),
+    );
+  }
+}
+
+/// A pushed page's bar in iOS 26's grammar: no background, a round back key
+/// and the page's own keys as glass (HeaderKey), the title straight on the
+/// page between them. Content stops beneath it under a soft [NovaTopFade].
+class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
+  const NovaNavBar({
+    super.key,
+    this.title,
+    this.trailing,
+    this.backKey,
+    this.language = 'zh',
+  });
+  final String? title;
+  final Widget? trailing;
+  final Key? backKey;
+  final String language;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(56);
+
+  @override
+  Widget build(BuildContext context) {
+    final title = this.title;
+    return SafeArea(
+      bottom: false,
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: SizedBox(
+          height: preferredSize.height,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: NavigationToolbar(
+              leading: HeaderKey(
+                key: backKey,
+                icon: LucideIcons.chevronLeft,
+                tooltip: language == 'zh' ? '返回' : 'Back',
+                mirror: Directionality.of(context) == TextDirection.rtl,
+                onPressed: () => Navigator.maybePop(context),
+              ),
+              middle: title == null
+                  ? null
+                  : Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+              trailing: trailing,
+              middleSpacing: 10,
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// How far content takes to come in under a header: Nova's one scroll edge.
+const novaScrollEdgeLength = 56.0;
+
+/// The colours and stops of Nova's scroll edge, for a mask over a box
+/// [height] tall: content is clear above [clearUntil] and comes in over
+/// [length] points on a smoothstep curve, so there is no line where it starts.
+/// No blur: iOS keeps stale samples behind a BackdropFilter.
+(List<Color>, List<double>) novaScrollEdgeStops(
+  double height,
+  double clearUntil, {
+  double length = novaScrollEdgeLength,
+}) {
+  final h = height <= 0 ? 1.0 : height;
+  final colors = <Color>[const Color(0x00000000)];
+  final stops = <double>[0];
+  const steps = 8;
+  for (var i = 0; i <= steps; i++) {
+    final t = i / steps;
+    colors.add(Color.fromRGBO(0, 0, 0, t * t * (3 - 2 * t)));
+    stops.add(((clearUntil + length * t) / h).clamp(0.0, 1.0));
+  }
+  return (colors, stops);
+}
+
+/// The scroll edge under a bar without a background: content fades out over
+/// its top [height] points instead of stopping at a hard line.
+class NovaTopFade extends StatelessWidget {
+  const NovaTopFade({super.key, required this.child, this.height = 14});
+  final Widget child;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [Color(0x00000000), Color(0xFF000000)],
+      stops: [0, (height / bounds.height).clamp(0, 1)],
+    ).createShader(bounds),
+    child: child,
+  );
 }

@@ -1,14 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../ledger/ledger.dart' show LedgerFailure;
 import '../personal/life_host.dart';
 import '../sync/background_owner.dart';
+import '../sync/device_targets.dart';
+import '../sync/hub_client.dart';
+import '../sync/owner_prefs.dart';
 import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
+import 'device_picker_sheet.dart';
+import 'home_header.dart' show HeaderKey;
 import 'join_space_page.dart';
 import 'local_tasks.dart';
 import 'motion.dart';
@@ -16,6 +23,27 @@ import 'my_overview.dart' show MyDeviceStatus;
 import 'sync_pages.dart';
 import 'sync_server_page.dart';
 import 'theme.dart';
+
+/// What went wrong turning sync on, joining or removing, by its cause: only
+/// an unreachable hub reads as offline.
+String syncFailureText(Object failure, String language) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return switch (failure) {
+    HubFailure(unreachable: true) => t(
+      '连不上同步服务器，联网后再试',
+      'Can’t reach the sync server. Try again when online.',
+    ),
+    HubFailure(:final code) => t(
+      '同步服务器拒绝了请求（$code）',
+      'The sync server refused ($code)',
+    ),
+    LedgerFailure() || StateError() => t(
+      '本机数据还没准备好，稍后再试',
+      'This device’s data isn’t ready yet. Try again shortly.',
+    ),
+    _ => t('没有完成，请重试', 'That didn’t finish. Try again.'),
+  };
+}
 
 /// S2 board B ①: every device in the Space; adding and removing happen here.
 /// Sync state shows only when something needs attention (board B ③a).
@@ -37,7 +65,23 @@ class DevicesPage extends StatefulWidget {
 
 class _DevicesPageState extends State<DevicesPage> {
   bool busy = false;
+
+  /// Busy on a join rather than an add: 添加设备 keeps its own words.
+  bool joining = false;
   String? error;
+
+  /// The link and its health when [error] was shown; once either moves on,
+  /// the error is stale and no longer shown.
+  (SpaceSync?, SyncHealth?)? _errorWhen;
+  (SpaceSync?, SyncHealth?) get _now => (host.sync, host.sync?.health);
+  void _fail(Object failure) {
+    if (!mounted) return;
+    setState(() {
+      error = syncFailureText(failure, widget.language);
+      _errorWhen = _now;
+    });
+  }
+
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   LifeHost get host => widget.host;
 
@@ -69,32 +113,31 @@ class _DevicesPageState extends State<DevicesPage> {
     // Removed by another device: the notice above offers the way back.
     if (link?.removed == true) return;
     if (link == null) {
-      setState(() => busy = true);
-      await host.readSyncPrefs();
-      if (!mounted) return;
-      setState(() => busy = false);
-      // A build with no server of its own: pick one first, then go on.
-      if (host.chosenHub.isEmpty) {
-        await _server();
-        // An address typed and left with the back button is still checked.
-        await host.hubSaving;
-        if (host.chosenHub.isEmpty || !mounted) return;
-      }
       setState(() {
         busy = true;
         error = null;
       });
       try {
-        await host.createSyncedSpace(host.chosenHub);
-      } catch (failure) {
-        if (mounted) {
-          setState(
-            () => error = t(
-              '连不上同步服务器，联网后再试',
-              'Can’t reach the sync server. Try again when online.',
-            ),
-          );
+        await host.readSyncPrefs();
+        // A join that finished on the hub but not here: finish it rather
+        // than make a second Space over it. A binding that can't be read
+        // now (keychain locked, ledger not open) stops here: going on would
+        // write a new Space over it.
+        if (!await host.adoptSavedBinding()) {
+          if (!mounted) return;
+          // A build with no server of its own: pick one first, then go on.
+          if (host.chosenHub.isEmpty) {
+            setState(() => busy = false);
+            await _server();
+            // An address typed and left with the back button is still checked.
+            await host.hubSaving;
+            if (host.chosenHub.isEmpty || !mounted) return;
+            setState(() => busy = true);
+          }
+          await host.createSyncedSpace(host.chosenHub);
         }
+      } catch (failure) {
+        _fail(failure);
         return;
       } finally {
         if (mounted) setState(() => busy = false);
@@ -126,42 +169,81 @@ class _DevicesPageState extends State<DevicesPage> {
   /// This device joins a Space that already exists elsewhere; what it has is
   /// merged in.
   Future<void> _joinOther() async {
-    final directory = await host.syncDirectory();
-    if (!mounted) return;
-    final link = await openJoinSpace(
-      context,
-      language: widget.language,
-      localSpace: host.syncSpaceId,
-      directory: directory,
-      hasContent: true,
-    );
-    if (link == null) return;
+    if (busy) return;
+    setState(() {
+      busy = joining = true;
+      error = null;
+    });
     try {
+      final directory = await host.syncDirectory();
+      // Opened now, before the join saves a binding: opening it afterwards
+      // would find a binding without a decided plan and drop it.
+      final ledger = await host.openLedger();
+      if (!mounted) return;
+      final link = await openJoinSpace(
+        context,
+        language: widget.language,
+        localSpace: host.syncSpaceId,
+        directory: directory,
+        hasContent: true,
+        // 11 §10.1: what this phone has, compared with the Space once read.
+        localState: () async {
+          if (ledger == null || !ledger.available) return null;
+          return jsonDecode(jsonEncode(ledger.state)) as Map<String, dynamic>;
+        },
+      );
+      if (link == null || !mounted) return;
       await host.joinSyncedSpace(link);
-    } catch (_) {
-      // The ledger finishes the join the next time it opens.
+    } catch (failure) {
+      // The binding is saved: the ledger finishes the join the next time it
+      // opens, or 添加设备 does now.
+      _fail(failure);
+    } finally {
+      if (mounted) setState(() => busy = joining = false);
     }
-    _changed();
   }
+
+  /// Asks before [_remove]: neither the swipe nor a tap removes on its own.
+  /// One at a time: a second swipe or tap while one is asked is ignored.
+  Future<bool> _confirmRemove(SpaceSync link, String device) async {
+    if (_removing) return false;
+    _removing = true;
+    try {
+      final name = deviceLabel(link, device, widget.language);
+      final sure = await confirmDeviceRemoval(
+        context,
+        name: name,
+        language: widget.language,
+      );
+      if (!sure || !mounted) return false;
+      // The Space as it is now: left, rejoined or removed while asking means
+      // the device is not ours to remove through the old link.
+      final current = host.sync;
+      if (!identical(current, link) ||
+          current!.removed ||
+          !current.chain.members.containsKey(device)) {
+        return false;
+      }
+      return await _remove(current, device);
+    } finally {
+      _removing = false;
+    }
+  }
+
+  bool _removing = false;
 
   Future<bool> _remove(SpaceSync link, String device) async {
     final name = deviceLabel(link, device, widget.language);
     try {
       await link.remove(device);
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = t(
-            '没能移除，联网后再试',
-            'Couldn’t remove. Try again when online.',
-          ),
-        );
-      }
+    } catch (failure) {
+      _fail(failure);
       return false;
     }
     if (!mounted) return true;
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
+      useSafeArea: false,
       builder: (sheet) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
@@ -277,12 +359,253 @@ class _DevicesPageState extends State<DevicesPage> {
           const SizedBox(height: 12),
           FilledButton(
             key: const ValueKey('devices.removed.rejoin'),
-            onPressed: () => unawaited(_joinOther()),
+            onPressed: busy ? null : () => unawaited(_joinOther()),
             child: Text(t('重新加入', 'Join again')),
           ),
         ],
       ),
     );
+  }
+
+  /// Board settings-C ②: this device as the page's one raised card, its
+  /// sync state on a chip and the main way on as its buttons.
+  Widget _thisDevice(SpaceSync? link) {
+    final (label, tone) = switch (link?.health) {
+      null ||
+      SyncHealth.local => (t('只在本机', 'This device only'), NovaTone.neutral),
+      SyncHealth.syncing => (t('同步中', 'Syncing'), NovaTone.active),
+      SyncHealth.synced => (
+        switch (link!.lastSynced) {
+          final at? =>
+            t('已同步 · ', 'Synced · ') +
+                relativeTime(at.toIso8601String(), widget.language),
+          null => t('已同步', 'Synced'),
+        },
+        NovaTone.success,
+      ),
+      SyncHealth.offline => (t('离线', 'Offline'), NovaTone.warning),
+      SyncHealth.failed => (t('同步出错', 'Sync failed'), NovaTone.danger),
+    };
+    final hue = NovaHue.devices;
+    final adding = busy && !joining
+        ? t('正在准备…', 'Preparing…')
+        : t('添加设备', 'Add device');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+      child: DecoratedBox(
+        key: const ValueKey('devices.this'),
+        decoration: novaSurface(context, level: NovaLevel.resting),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: hue.withValues(alpha: Nova.dark ? .18 : .12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Icon(LucideIcons.smartphone, size: 24, color: hue),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t('这台设备', 'This device'),
+                          style: NovaText.body.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        NovaStatusChip(label, tone: tone),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (link == null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  t(
+                    '和电脑或另一台手机同步对话与记忆。',
+                    'Sync chats and memories with a computer or another phone.',
+                  ),
+                  style: NovaText.body.copyWith(
+                    color: Nova.secondary,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  child: FilledButton(
+                    key: const ValueKey('devices.join'),
+                    onPressed: busy ? null : () => unawaited(_joinOther()),
+                    child: Text(
+                      t('加入另一台设备上的空间', 'Join a Space from another device'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  child: FilledButton.tonal(
+                    key: const ValueKey('devices.add'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Nova.wash,
+                      foregroundColor: Nova.accentInk,
+                    ),
+                    onPressed: busy ? null : () => unawaited(_add()),
+                    child: Text(adding),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Board settings-C ②: what is seldom needed, as quiet rows at the foot.
+  Widget _quiet(
+    String title, {
+    Key? key,
+    String? detail,
+    VoidCallback? onTap,
+  }) => InkWell(
+    key: key,
+    onTap: onTap,
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Nova.separator, width: .5)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              detail == null ? title : '$title · $detail',
+              style: TextStyle(color: Nova.secondary, fontSize: 15),
+            ),
+          ),
+          const CupertinoListTileChevron(),
+        ],
+      ),
+    ),
+  );
+
+  /// Board cross-device-1206 ①: who does [work]. A tap picks Automatic or a
+  /// device; one that cannot (no memory models) is greyed with why.
+  Widget _ownerTile(
+    SpaceSync link,
+    List<SpaceDevice> devices,
+    BackgroundWork work, {
+    required IconData icon,
+    required String title,
+  }) {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    final chosen = prefs.of(work);
+    final owner = link.ownerOf(work);
+    String name(String d) => deviceLabel(link, d, widget.language);
+    final known = devices.any((d) => d.device == chosen);
+    return NovaTile(
+      key: ValueKey('devices.owner.${work.name}'),
+      leading: NovaIconTile(icon, color: NovaHue.conversation),
+      title: title,
+      titleDetail: chosen == 'auto'
+          ? t('自动', 'Automatic')
+          : known
+          ? name(chosen)
+          // A device removed since: said so, so picking another is a change.
+          : t('${name(chosen)}（已移除）', '${name(chosen)} (removed)'),
+      subtitle: switch (owner) {
+        final o? => Text(
+          work == BackgroundWork.all
+              ? t(
+                  '现在由 ${name(o)} 负责，日记和新闻也跟着它',
+                  'Now on ${name(o)}, with the diary and news',
+                )
+              : t('现在由 ${name(o)} 负责', 'Now on ${name(o)}'),
+        ),
+        null => null,
+      },
+      trailing: const CupertinoListTileChevron(),
+      onTap: () => unawaited(_pickOwner(link, devices, work, title)),
+    );
+  }
+
+  /// A choice still names a device removed since: kept in view so it can be
+  /// set back to Automatic.
+  bool _choosesRemoved(SpaceSync link, List<SpaceDevice> devices) {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    return [BackgroundWork.extraction, BackgroundWork.all].any((work) {
+      final chosen = prefs.of(work);
+      return chosen != 'auto' && !devices.any((d) => d.device == chosen);
+    });
+  }
+
+  Future<void> _pickOwner(
+    SpaceSync link,
+    List<SpaceDevice> devices,
+    BackgroundWork work,
+    String title,
+  ) async {
+    final prefs = OwnerPrefsStore.of(link.directory);
+    final owner = link.ownerOf(work);
+    final picked = await pickDeviceSheet(
+      context,
+      title: work == BackgroundWork.extraction
+          ? t('记忆整理交给', 'Memories handled by')
+          : t('定时任务交给', 'Scheduled tasks handled by'),
+      keyPrefix: 'devices.owner.${work.name}',
+      current: prefs.of(work),
+      footer: work == BackgroundWork.extraction
+          ? t(
+              '整理记忆比较耗电，交给常开的电脑更合适。',
+              'Sorting memories uses power: an always-on computer suits it best.',
+            )
+          : t(
+              '单条定时任务里选「自动」的，都按这里来。',
+              'Scheduled tasks set to Automatic follow this.',
+            ),
+      options: [
+        automaticOption(
+          widget.language,
+          owner == null ? null : deviceLabel(link, owner, widget.language),
+        ),
+        for (final d in devices)
+          deviceOption(
+            d,
+            widget.language,
+            title: deviceLabel(link, d.device, widget.language),
+            disabled:
+                work == BackgroundWork.extraction &&
+                    link.extractionOff.contains(d.device)
+                ? t('没装本地记忆模型，做不了', 'No memory models here')
+                : null,
+          ),
+      ],
+    );
+    // Left or switched Space while the sheet was open: not this one's choice.
+    if (picked == null || !mounted) return;
+    if (!identical(host.sync, link) || link.removed) return;
+    // A device removed while the sheet was open is not chosen.
+    if (picked != 'auto' && !link.chain.members.containsKey(picked)) return;
+    await prefs.set(work, picked);
+    link.ownerPreferences = prefs.all;
+    link.roundNow();
+    _changed();
   }
 
   Widget _build(BuildContext context) {
@@ -291,31 +614,51 @@ class _DevicesPageState extends State<DevicesPage> {
     final notice = host.removedNotice;
     final problem = link == null ? null : _problem(link);
     final recovery = host.pendingRecovery;
+    final shownError = _errorWhen == _now ? error : null;
     final others = link == null
         ? const <String>[]
         : [
             for (final d in link.chain.members.keys)
               if (d != link.device) d,
           ];
+    final devices = devicesOf(link);
     return NovaPage(
       title: t('设备', 'Devices'),
+      hue: NovaHue.devices,
+      // Adding a device is the page's own action, so it sits in the bar.
+      // Before the first sync the card's two buttons lead instead.
+      actions: [
+        if (link != null) ...[
+          HeaderKey(
+            key: const ValueKey('devices.add'),
+            tooltip: busy && !joining
+                ? t('正在准备…', 'Preparing…')
+                : t('添加设备', 'Add device'),
+            icon: busy ? null : LucideIcons.plus,
+            glyph: busy ? const CupertinoActivityIndicator(radius: 9) : null,
+            onPressed: busy ? null : () => unawaited(_add()),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ],
       body: SafeArea(
         child: ListView(
+          padding: const EdgeInsets.only(bottom: 28),
           children: [
             if (notice != null) _removedCard(notice),
+            _thisDevice(link),
+            if (problem != null) NovaNotice(problem, tone: NovaTone.warning),
+            if (shownError != null) NovaNotice(shownError),
             if (link != null && recovery != null)
               RecoveryCard(
                 language: widget.language,
                 onOpen: () => unawaited(_recovery(recovery)),
               ),
-            NovaSection(
-              children: [
-                NovaTile(
-                  leading: const NovaIconTile(LucideIcons.smartphone),
-                  title: t('这台设备', 'This device'),
-                  subtitle: Text(t('本机', 'Here')),
-                ),
-                if (link != null)
+            if (others.isNotEmpty)
+              NovaSection(
+                header: t('空间里的其他设备', 'OTHER DEVICES IN THIS SPACE'),
+                footer: t('左滑或轻点可以移除。', 'Swipe left or tap to remove one.'),
+                children: [
                   for (final d in others)
                     Dismissible(
                       key: ValueKey('device.$d'),
@@ -329,101 +672,90 @@ class _DevicesPageState extends State<DevicesPage> {
                           style: const TextStyle(color: Colors.white),
                         ),
                       ),
-                      confirmDismiss: (_) => _remove(link, d),
+                      confirmDismiss: (_) => _confirmRemove(link, d),
                       child: NovaTile(
-                        leading: const NovaIconTile(
-                          LucideIcons.monitorSmartphone,
-                        ),
-                        title: deviceLabel(link, d, widget.language),
-                        subtitle: switch (joinedAt(link.chain, d)) {
-                          final at? => Text(
+                        onTap: () => unawaited(_confirmRemove(link, d)),
+                        leading: NovaIconTile(switch (devices
+                            .where((x) => x.device == d)
+                            .firstOrNull) {
+                          final x? => deviceIcon(x.kind),
+                          null => LucideIcons.monitorSmartphone,
+                        }),
+                        title: deviceLabel(link!, d, widget.language),
+                        subtitle: switch ((
+                          devices.where((x) => x.device == d).firstOrNull,
+                          joinedAt(link.chain, d),
+                        )) {
+                          (final x?, _) when x.seen != null => PresenceText(
+                            x,
+                            language: widget.language,
+                          ),
+                          (_, final at?) => Text(
                             t('加入于 ', 'Joined ') +
                                 relativeTime(
                                   at.toIso8601String(),
                                   widget.language,
                                 ),
                           ),
-                          null => null,
+                          _ => null,
                         },
                       ),
                     ),
-                NovaTile(
-                  key: const ValueKey('devices.add'),
-                  leading: const NovaIconTile(LucideIcons.plus),
-                  title: busy
-                      ? t('正在准备…', 'Preparing…')
-                      : t('添加设备', 'Add device'),
-                  onTap: busy ? null : () => unawaited(_add()),
+                ],
+              ),
+            if (link != null &&
+                (hasOtherDevices(devices) || _choosesRemoved(link, devices)))
+              NovaSection(
+                header: t('后台工作交给', 'BACKGROUND WORK'),
+                footer: t(
+                  '选的设备离线后，其他在线设备会接手：记忆整理 30 分钟后，其余 2 天后。',
+                  'If the chosen device goes offline, another takes over: '
+                      'memories after 30 minutes, the rest after 2 days.',
                 ),
-              ],
-            ),
-            if (problem != null) NovaNotice(problem, tone: NovaTone.warning),
-            if (error != null) NovaNotice(error!),
-            if (link == null)
-              NovaSection(
                 children: [
-                  NovaTile(
-                    key: const ValueKey('devices.join'),
-                    leading: const NovaIconTile(LucideIcons.scanLine),
-                    title: t('加入另一台设备上的空间', 'Join a Space from another device'),
-                    trailing: const CupertinoListTileChevron(),
-                    onTap: () => unawaited(_joinOther()),
+                  _ownerTile(
+                    link,
+                    devices,
+                    BackgroundWork.extraction,
+                    icon: LucideIcons.brain,
+                    title: t('记忆整理', 'Memories'),
+                  ),
+                  _ownerTile(
+                    link,
+                    devices,
+                    BackgroundWork.all,
+                    icon: LucideIcons.clock,
+                    title: t('定时任务', 'Scheduled tasks'),
                   ),
                 ],
               ),
-            if (link != null && link.chain.members.length > 1)
-              NovaSection(
-                header: t('后台整理与定时', 'BACKGROUND WORK'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+              child: Column(
                 children: [
-                  NovaTile(
-                    leading: const NovaIconTile(LucideIcons.clock),
-                    title: t('交给', 'Handled by'),
-                    titleDetail: t('自动', 'Automatic'),
-                    subtitle: switch (link.ownerOf(BackgroundWork.all)) {
-                      final owner? => Text(
-                        t('现在由', 'Now on ') +
-                            deviceLabel(link, owner, widget.language) +
-                            t('负责', ''),
-                      ),
-                      null => null,
-                    },
-                  ),
-                ],
-              ),
-            NovaSection(
-              header: t('其他', 'OTHER'),
-              children: [
-                NovaTile(
-                  leading: const NovaIconTile(LucideIcons.circlePlay),
-                  title: t('任务与执行记录', 'Tasks and activity'),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: () => Navigator.push<void>(
-                    context,
-                    CupertinoPageRoute(
-                      builder: (_) => LocalTasksPage(
-                        life: host.repo,
-                        language: widget.language,
+                  _quiet(
+                    t('执行记录', 'Activity'),
+                    onTap: () => Navigator.push<void>(
+                      context,
+                      CupertinoPageRoute(
+                        builder: (_) => LocalTasksPage(
+                          life: host.repo,
+                          language: widget.language,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            NovaSection(
-              header: t('高级', 'ADVANCED'),
-              children: [
-                NovaTile(
-                  key: const ValueKey('devices.server'),
-                  leading: const NovaIconTile(LucideIcons.server),
-                  title: t('同步服务器', 'Sync server'),
-                  titleDetail: switch (link?.hubUrl ?? host.chosenHub) {
-                    '' => null,
-                    final url => hubName(url, widget.language),
-                  },
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: () => unawaited(_server().then((_) => _changed())),
-                ),
-              ],
+                  _quiet(
+                    t('同步服务器', 'Sync server'),
+                    key: const ValueKey('devices.server'),
+                    detail: switch (link?.hubUrl ?? host.chosenHub) {
+                      '' => null,
+                      final url => hubName(url, widget.language),
+                    },
+                    onTap: () => unawaited(_server().then((_) => _changed())),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -484,4 +816,25 @@ MyDeviceStatus? myDeviceStatusOf({
     online: (now ?? DateTime.now()).difference(at) <= onlineWithin,
     lastSeen: at,
   );
+}
+
+/// The action sheet before a device leaves the Space: a removed device sees
+/// nothing new until it joins again. True only on 移除.
+Future<bool> confirmDeviceRemoval(
+  BuildContext context, {
+  required String name,
+  required String language,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final choice = await showNovaActions(
+    context,
+    language: language,
+    title: t(
+      '移除「$name」？它之后读不到空间里的新内容，需要时可以重新加入。',
+      'Remove “$name”? It won’t see anything new in this Space until it joins again.',
+    ),
+    actions: [(value: 'remove', label: t('移除', 'Remove'), destructive: true)],
+    cancelLabel: t('取消', 'Cancel'),
+  );
+  return choice == 'remove';
 }

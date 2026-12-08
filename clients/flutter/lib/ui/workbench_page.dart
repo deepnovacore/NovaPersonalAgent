@@ -1,3 +1,5 @@
+import '../sync/reminder_misses.dart';
+import 'reminder_marks.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'shared_idea_suggestions.dart';
@@ -14,6 +16,7 @@ import 'draft_examples.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
 import 'task_details.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'todo_editor.dart';
 import 'nova_notice.dart';
@@ -29,8 +32,8 @@ Future<void> showTaskSheet(
   Map<String, dynamic> task, {
   VoidCallback? onOpenConversation,
   String language = 'en',
-}) => showModalBottomSheet<void>(
-  context: context,
+}) => showNovaSheet<void>(
+  context,
   isScrollControlled: true,
   useSafeArea: true,
   builder: (sheetContext) => TaskDetails(
@@ -238,8 +241,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Future<void> _editTodo(Map<String, dynamic> row) async {
-    final changes = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
+    final changes = await showNovaSheet<Map<String, dynamic>>(
+      context,
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
@@ -419,11 +422,21 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               total: progress?['total'] as num? ?? 0,
             )
           : Icon(LucideIcons.lightbulb, size: 22, color: Nova.amber),
-      subtitle: hasMeta
-          ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
-          : null,
+      subtitle: switch ((
+        hasMeta
+            ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
+            : null,
+        kind == 'todo' ? reminderMissLine(row, widget.language) : null,
+      )) {
+        (final meta?, final miss?) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [meta, miss],
+        ),
+        (final meta, final miss) => meta ?? miss,
+      },
       trailing: kind == 'todo'
-          ? null
+          ? reminderBadge(row, widget.language)
           : Icon(LucideIcons.ellipsis, size: 18, color: Nova.tertiary),
       onTap: store.available
           ? () => kind == 'todo' ? _editTodo(item) : _rowActions(item)
@@ -564,6 +577,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   /// step under it, each one tickable; the goal's own actions sit below.
   Future<void> _goalDetail(String id) => showNovaSheet<void>(
     context,
+    useSafeArea: false,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (sheet) => ListenableBuilder(
@@ -829,8 +843,166 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     ('Hobbies', 'Something you have wanted to try'),
   ];
 
+  /// The area a goal already speaks to, read from the emoji it shows.
+  static const _areaOfEmoji = {
+    '💪': 'Health',
+    '🏃': 'Health',
+    '😴': 'Health',
+    '⚖️': 'Health',
+    '🫶': 'Relationships',
+    '🏡': 'Relationships',
+    '💰': 'Money',
+    '📚': 'Work and study',
+    '📖': 'Work and study',
+    '💼': 'Work and study',
+    '🎤': 'Work and study',
+    '✍️': 'Work and study',
+    '🔭': 'Work and study',
+    '💻': 'Work and study',
+    '🎨': 'Hobbies',
+    '✈️': 'Hobbies',
+  };
+
+  /// With goals set, the starting directions stay within reach as a row of
+  /// small cards; areas an active goal already covers go quiet and last.
+  Widget _moreDirections(
+    List<Map<String, dynamic>> goals,
+    void Function(String) discuss,
+    VoidCallback? create,
+  ) {
+    final covered = {
+      for (final goal in goals)
+        if (goal['status'] == 'active')
+          ?_areaOfEmoji[goalEmoji('${goal['title'] ?? ''}')],
+    };
+    final areas = [
+      for (final area in _goalAreas)
+        if (!covered.contains(area.$1)) area,
+      for (final area in _goalAreas)
+        if (covered.contains(area.$1)) area,
+    ];
+    Widget card({
+      required Key key,
+      required String emoji,
+      required String title,
+      required String line,
+      required String label,
+      VoidCallback? onTap,
+      bool quiet = false,
+    }) => Padding(
+      padding: const EdgeInsetsDirectional.only(end: 10),
+      // The ink below is hidden from the screen reader, so the action lives
+      // here.
+      child: Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: label,
+        onTap: onTap,
+        child: ExcludeSemantics(
+          child: Opacity(
+            opacity: quiet ? .5 : 1,
+            child: Material(
+              key: key,
+              color: Nova.sheetCell,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onTap,
+                child: SizedBox(
+                  width: 140,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(emoji, style: const TextStyle(fontSize: 22)),
+                        const SizedBox(height: 8),
+                        Text(
+                          title,
+                          // A long English area takes a second line.
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          line,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.tertiary,
+                            fontSize: 12,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      key: const ValueKey('goals.more'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 8),
+          child: Text(
+            t('Add another direction'),
+            style: TextStyle(
+              color: Nova.secondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 6, 12),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (area, line) in areas)
+                  card(
+                    key: ValueKey('goals.more.$area'),
+                    emoji: goalAreaEmoji[area]!,
+                    title: t(area),
+                    line: t(line),
+                    label: '${t('Add another direction')}$_colon${t(area)}',
+                    quiet: covered.contains(area),
+                    onTap: () => discuss(t('I want to set a goal for $area: ')),
+                  ),
+                card(
+                  key: const ValueKey('goals.more.own'),
+                  emoji: '✏️',
+                  title: t('Write one myself'),
+                  line: t('Say it in a sentence; I\'ll break it into steps'),
+                  label: t('Write one myself'),
+                  onTap: create,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Mirrors the desktop workbench suggestion cards for one life tab.
-  List<Widget> _suggestions(String tab, bool hasRows) {
+  List<Widget> _suggestions(
+    String tab,
+    bool hasRows, {
+    List<Map<String, dynamic>> goals = const [],
+  }) {
     final context = store.snapshot?.object('workbench_context') ?? {};
     final cards = _rows(
       context['cards'],
@@ -896,6 +1068,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       ];
     }
     return [
+      if (tab == 'goals' && hasRows && discuss != null)
+        _moreDirections(goals, discuss, create),
       if (!hasRows && !bare) EmptyNote(t(emptyHint)),
       if (!hasRows && bare)
         EmptyNote(
@@ -1510,8 +1684,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   /// Interest words, edited in a sheet so the page stays about reading.
-  Future<void> _editInterests() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _editInterests() => showNovaSheet<void>(
+    context,
+    useSafeArea: false,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (context) => Padding(
@@ -1550,8 +1725,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   /// Where the news comes from and how each source is doing, plus the
   /// interest words: everything that is set once and rarely looked at.
-  Future<void> _newsMenu() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _newsMenu() => showNovaSheet<void>(
+    context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) => ListenableBuilder(
@@ -1720,8 +1895,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   Future<void> _openArticle(Map<String, dynamic> article) =>
-      showModalBottomSheet<void>(
-        context: context,
+      showNovaSheet<void>(
+        context,
         isScrollControlled: true,
         useSafeArea: true,
         builder: (context) => DraggableScrollableSheet(
@@ -1801,7 +1976,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, ReminderMisses.shared]),
     builder: (context, _) {
       final snapshot = store.snapshot, life = snapshot?.object('life') ?? {};
       final todos = _rows(life['todos']);
@@ -1847,16 +2022,23 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                         MediaQuery.viewPaddingOf(context).bottom,
                   ),
                 ),
-                child: FloatingActionButton(
-                  // The Goals tab stays mounted beside other tabs' buttons.
-                  heroTag: null,
-                  tooltip: t('New $_kind'),
-                  onPressed: store.available ? _create : null,
-                  backgroundColor: store.available
-                      ? Nova.accent
-                      : Nova.accent.withValues(alpha: .25),
-                  child: const Icon(LucideIcons.plus, size: 26),
-                ),
+                child: novaGlassAvailable
+                    ? GlassFab(
+                        tooltip: t('New $_kind'),
+                        onPressed: store.available ? _create : null,
+                        icon: LucideIcons.plus,
+                      )
+                    : FloatingActionButton(
+                        // The Goals tab stays mounted beside other tabs'
+                        // buttons.
+                        heroTag: null,
+                        tooltip: t('New $_kind'),
+                        onPressed: store.available ? _create : null,
+                        backgroundColor: store.available
+                            ? Nova.accent
+                            : Nova.accent.withValues(alpha: .25),
+                        child: const Icon(LucideIcons.plus, size: 26),
+                      ),
               )
             : null,
         body: NotificationListener<ScrollNotification>(
@@ -1867,6 +2049,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           child: RefreshIndicator(
             color: Nova.accent,
             backgroundColor: Nova.cell,
+            edgeOffset: MediaQuery.paddingOf(context).top,
             onRefresh: () async {
               if (widget.page == 1) {
                 await _runNews(() => store.command('news.refresh'));
@@ -1878,7 +2061,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               key: _viewport,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.only(
-                top: 4,
+                top: 4 + MediaQuery.paddingOf(context).top,
                 bottom: 104 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [
@@ -1991,7 +2174,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                 ],
                 if (widget.page == 4) ...[
                   ..._goals(rows, todos),
-                  ..._suggestions('goals', rows.isNotEmpty),
+                  ..._suggestions('goals', rows.isNotEmpty, goals: rows),
                 ],
               ],
             ),

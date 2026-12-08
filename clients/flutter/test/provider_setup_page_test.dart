@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -12,10 +13,21 @@ import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_probe.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
 import 'package:nova_mobile/ui/provider_setup_copy.dart';
+import 'package:nova_mobile/ui/provider_logo.dart';
 import 'package:nova_mobile/ui/provider_setup_page.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
 const _openRouter = 'https://openrouter.ai/api/v1';
+
+/// Reads the saved list slowly, as secure storage can.
+class _SlowSavedBackend extends _Backend {
+  _SlowSavedBackend({super.saved});
+  @override
+  Future<List<SavedProvider>> savedProviders() async {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    return super.savedProviders();
+  }
+}
 
 class _Backend extends ModelSettingsBackend {
   _Backend({
@@ -38,6 +50,9 @@ class _Backend extends ModelSettingsBackend {
   ProbeResult Function(ModelSettingsInput) prober = (_) =>
       const ProbeToolCalled();
   Future<void>? gate;
+
+  /// Holds every probe until it completes, to catch one mid-flight.
+  Future<void>? probeGate;
   var mergeNotice = false;
 
   @override
@@ -68,6 +83,7 @@ class _Backend extends ModelSettingsBackend {
   @override
   Future<ProbeResult> probe(ModelSettingsInput input) async {
     probeCalls.add(input);
+    await probeGate;
     return prober(input);
   }
 
@@ -155,6 +171,21 @@ Future<void> _open(
 }
 
 Finder _key(String name) => find.byKey(ValueKey(name));
+
+/// Whether the provider chip for [id] says it is the chosen one.
+bool _chipSelected(WidgetTester tester, String id) =>
+    tester
+        .widget<Semantics>(
+          find
+              .descendant(
+                of: _key('provider.chip.$id'),
+                matching: find.byType(Semantics),
+              )
+              .first,
+        )
+        .properties
+        .selected ==
+    true;
 Future<void> _type(WidgetTester tester, String name, String text) async {
   await tester.enterText(_key(name), text);
   await tester.pump();
@@ -204,7 +235,7 @@ void main() {
       expect(backend.credentialSaves.single.providerId, 'zhipu-coding');
       expect(backend.credentialSaves.single.endpoint, plan);
       expect(find.textContaining('套餐额度'), findsOneWidget);
-      expect(find.textContaining(' · 套餐'), findsOneWidget);
+      expect(find.text('套餐'), findsWidgets);
     });
 
     testWidgets('without a plan the key goes to pay as you go, and says so', (
@@ -212,13 +243,13 @@ void main() {
     ) async {
       final backend = zhipu((_) => noPlan);
       await _open(tester, backend);
-      await _chip(tester, 'zhipu-coding');
+      await _chip(tester, 'zhipu');
       await _type(tester, 'provider.key', 'abc.def');
       await _test(tester);
       expect(backend.credentialSaves.single.providerId, 'zhipu');
       expect(backend.credentialSaves.single.endpoint, pay);
       expect(find.textContaining('从账户余额扣'), findsOneWidget);
-      expect(find.textContaining(' · 按量'), findsOneWidget);
+      expect(find.text('按量'), findsOneWidget);
     });
 
     testWidgets('an unclear answer leaves the chosen address alone', (
@@ -232,6 +263,156 @@ void main() {
       await _type(tester, 'provider.key', 'abc.def');
       await _test(tester);
       expect(backend.credentialSaves.single.endpoint, pay);
+    });
+
+    testWidgets('one chip for Zhipu; the pasted key is checked before saving', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      expect(_key('provider.chip.zhipu-coding'), findsNothing);
+      await _chip(tester, 'zhipu');
+      expect(find.text('贴 Key 后自动判断扣套餐还是扣余额'), findsOneWidget);
+      await _type(tester, 'provider.key', 'abc.def');
+      expect(find.textContaining('正在确认'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      expect(_key('provider.planTips'), findsOneWidget);
+      // Still the Zhipu chip, now on the plan's address.
+      expect(_chipSelected(tester, 'zhipu'), isTrue);
+      final probes = backend.probeCalls.length;
+      await _test(tester);
+      // Settled while typing: saving asks the plan address no second time.
+      // Only the model test itself; no second plan check.
+      expect(backend.probeCalls.length - probes, 1);
+      expect(backend.credentialSaves.single.endpoint, plan);
+    });
+
+    testWidgets('the billing row switches by hand and keeps the choice', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => noPlan);
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('按量付费 · 扣账户余额'), findsOneWidget);
+      expect(_key('provider.planTips'), findsNothing);
+      await tester.tap(_key('provider.billing'));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _test(tester);
+      // The plan refuses this key, but the hand-made choice is not undone.
+      expect(backend.credentialSaves.where((i) => i.endpoint == pay), isEmpty);
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+    });
+
+    testWidgets('saving straight after pasting asks the plan address once', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => noPlan);
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      // Well inside the pause that would start a check of its own.
+      await _test(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.probeCalls.where((i) => i.endpoint == plan), hasLength(1));
+      expect(backend.credentialSaves.single.endpoint, pay);
+    });
+
+    testWidgets('an answer for a provider left meanwhile is dropped', (
+      tester,
+    ) async {
+      final hold = Completer<void>();
+      final backend = zhipu((_) => const ProbeToolCalled())
+        ..probeGate = hold.future;
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      expect(backend.probeCalls, hasLength(1));
+      await _chip(tester, 'deepseek');
+      await _type(tester, 'provider.key', 'abc.def');
+      hold.complete();
+      await tester.pumpAndSettle();
+      expect(_chipSelected(tester, 'deepseek'), isTrue);
+      expect(_key('provider.billing'), findsNothing);
+    });
+
+    testWidgets('clearing the key goes back to waiting for one', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('智谱 GLM Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _type(tester, 'provider.key', '');
+      await tester.pumpAndSettle();
+      expect(find.text('贴 Key 后自动判断扣套餐还是扣余额'), findsOneWidget);
+      expect(_key('provider.planTips'), findsNothing);
+    });
+
+    testWidgets('an unclear answer claims neither half', (tester) async {
+      final backend = zhipu(
+        (_) => const ProbeFailed(AgentFailure('network_unavailable')),
+      );
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('没能确认'), findsOneWidget);
+      expect(find.textContaining('扣套餐额度'), findsNothing);
+    });
+
+    testWidgets('a model typed by hand survives the move to the plan', (
+      tester,
+    ) async {
+      final backend = zhipu((_) => const ProbeToolCalled());
+      await _open(tester, backend);
+      await _chip(tester, 'zhipu');
+      await _type(tester, 'provider.key', 'abc.def');
+      await tester.tap(_key('provider.manual'));
+      await tester.pump();
+      await _type(tester, 'provider.model', 'glm-4.6');
+      await _test(tester);
+      expect(backend.credentialSaves.single.endpoint, plan);
+      expect(backend.credentialSaves.single.model, 'glm-4.6');
+    });
+
+    testWidgets('Command Code makes no claim about billing', (tester) async {
+      await _open(tester, _Backend());
+      await _chip(tester, 'commandcode');
+      expect(_key('provider.billing'), findsNothing);
+    });
+
+    testWidgets('Bailian plan keys are told apart by their prefix', (
+      tester,
+    ) async {
+      await _open(tester, _Backend());
+      expect(_key('provider.chip.bailian-coding'), findsNothing);
+      await _chip(tester, 'qwen');
+      await _type(tester, 'provider.key', 'sk-sp-abc');
+      expect(find.textContaining('Coding Plan · 扣套餐额度'), findsOneWidget);
+      await _type(tester, 'provider.key', 'sk-abc');
+      expect(find.text('按量付费 · 扣账户余额'), findsOneWidget);
+    });
+
+    testWidgets('a plan-only provider says so without asking', (tester) async {
+      await _open(tester, _Backend());
+      await _chip(tester, 'opencode-go');
+      expect(find.text('OpenCode Go · 扣套餐额度'), findsOneWidget);
+      expect(_key('provider.planTips'), findsOneWidget);
+      await _chip(tester, 'deepseek');
+      expect(_key('provider.billing'), findsNothing);
+      expect(_key('provider.planTips'), findsNothing);
     });
 
     testWidgets('other providers send no plan request', (tester) async {
@@ -262,11 +443,26 @@ void main() {
     );
     expect(wrap, findsOneWidget);
     expect(
-      find.descendant(of: wrap, matching: find.byType(ChoiceChip)),
-      findsNWidgets(modelPresets.length + 1),
+      find.descendant(
+        of: wrap,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('provider.chip.'),
+        ),
+      ),
+      // Plans sold beside pay-as-you-go share their brand's chip.
+      findsNWidgets(
+        modelPresets.where((p) => ModelPreset.chipOf(p.id) == null).length + 1,
+      ),
     );
     for (final preset in modelPresets) {
-      expect(find.text(preset.name), findsWidgets, reason: preset.id);
+      if (ModelPreset.chipOf(preset.id) != null) continue;
+      expect(
+        find.text(preset.shortLabel('zh')),
+        findsWidgets,
+        reason: preset.id,
+      );
     }
     expect(_key('provider.baseUrl'), findsNothing);
     expect(_key('provider.model'), findsNothing);
@@ -297,6 +493,97 @@ void main() {
     );
   });
 
+  testWidgets('opens straight into the saved list, form folded', (
+    tester,
+  ) async {
+    final backend = _SlowSavedBackend(
+      saved: [
+        const SavedProvider(
+          id: 'a',
+          endpoint: _openRouter,
+          label: 'OpenRouter',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => showProviderSetupPage(
+                context,
+                backend,
+                await backend.load(),
+                language: 'zh',
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    // The first frames of the push: no add form that later folds away.
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      if (find.byType(ProviderSetupPage).evaluate().isNotEmpty) break;
+    }
+    expect(find.byType(ProviderSetupPage), findsOneWidget);
+    expect(_key('provider.saved.a'), findsOneWidget);
+    expect(_key('provider.key'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(_key('provider.saved.a'), findsOneWidget);
+    expect(_key('provider.key'), findsNothing);
+  });
+
+  testWidgets('saved providers and chips show the provider logo', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      _Backend(
+        saved: [
+          const SavedProvider(
+            id: 'a',
+            endpoint: _openRouter,
+            label: 'OpenRouter',
+          ),
+          const SavedProvider(
+            id: 'b',
+            endpoint: 'https://llm.example.test/v1',
+            label: 'example',
+          ),
+        ],
+      ),
+    );
+    Iterable<String> assets(String key) => tester
+        .widgetList<Image>(
+          find.descendant(of: _key(key), matching: find.byType(Image)),
+        )
+        .map((i) => (i.image as AssetImage).assetName);
+    expect(assets('provider.saved.a'), ['assets/providers/openrouter.png']);
+    expect(assets('provider.saved.b'), isEmpty);
+    expect(
+      tester
+          .getSize(
+            find.descendant(
+              of: _key('provider.saved.a'),
+              matching: find.byType(ProviderLogo),
+            ),
+          )
+          .width,
+      30,
+    );
+    expect(
+      find.descendant(of: _key('provider.saved.b'), matching: find.text('E')),
+      findsOneWidget,
+    );
+    await tester.tap(_key('provider.add'));
+    await tester.pumpAndSettle();
+    expect(assets('provider.chip.deepseek'), ['assets/providers/deepseek.png']);
+  });
+
   testWidgets('English readers get English provider names', (tester) async {
     await _open(tester, _Backend(), language: 'en');
     for (final id in [
@@ -310,10 +597,11 @@ void main() {
     ]) {
       final preset = ModelPreset.byId(id)!;
       expect(preset.nameEn, isNotNull, reason: id);
+      // Chips carry the brand alone, in English for English readers.
       expect(
         find.descendant(
           of: _key('provider.chip.$id'),
-          matching: find.text(preset.nameEn!),
+          matching: find.text(preset.shortLabel('en')),
         ),
         findsOneWidget,
         reason: id,
@@ -425,7 +713,7 @@ void main() {
         tester.widget<TextField>(_key('provider.key')).controller!.text,
         '',
       );
-      expect(find.text('阿里云百炼 (Qwen)'), findsOneWidget);
+      expect(find.text('Qwen'), findsOneWidget);
     },
   );
 
@@ -1304,13 +1592,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_key('provider.delete'));
       await tester.pumpAndSettle();
-      expect(find.text('删除「Groq」？'), findsOneWidget);
-      await tester.tap(find.text('取消'));
+      // Leaves at once; deleted only after the undo window.
+      expect(find.byType(ProviderDetailPage), findsNothing);
+      expect(find.byKey(const ValueKey('provider.saved.b')), findsNothing);
+      await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
       await tester.pumpAndSettle();
       expect(backend.deleted, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('provider.saved.b')));
+      await tester.pumpAndSettle();
       await tester.tap(_key('provider.delete'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('provider.delete.confirm'));
+      await tester.pump(const Duration(seconds: 7));
       await tester.pumpAndSettle();
       expect(backend.deleted, ['b']);
       expect(find.byType(ProviderDetailPage), findsNothing);

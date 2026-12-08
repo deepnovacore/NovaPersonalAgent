@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:qr/qr.dart';
 
+import '../sync/device_targets.dart' show shortIds;
 import '../sync/hub_client.dart';
 import '../sync/member_chain.dart';
 import '../sync/space_sync.dart';
@@ -386,10 +387,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
           children: [
             Text(
-              t(
-                '用另一台设备上的诺诺扫码',
-                'Scan with Nova on the other device',
-              ),
+              t('用另一台设备上的诺诺扫码', 'Scan with Nova on the other device'),
               style: NovaText.body.copyWith(color: Nova.secondary),
               textAlign: TextAlign.center,
             ),
@@ -440,13 +438,43 @@ class _AddDevicePageState extends State<AddDevicePage> {
   }
 }
 
-/// A device's display name until device names arrive with the settings log
-/// (S6).
+/// A device's display name, or a short id until device names arrive with the
+/// settings log (S6).
 String deviceLabel(SpaceSync sync, String device, String language) =>
-    device == sync.device
-    ? _t(language, '这台设备', 'This device')
-    : sync.deviceNames[device] ??
-          '${_t(language, '设备', 'Device')} ${device.substring(0, 4).toUpperCase()}';
+    memberLabel(
+      self: sync.device,
+      device: device,
+      members: sync.chain.members.keys,
+      names: sync.deviceNames,
+      language: language,
+    );
+
+/// [deviceLabel] on plain values. Two other members with one name ("iPhone")
+/// each get a short id after it, as "@" and the pickers show them
+/// (device_targets.dart).
+String memberLabel({
+  required String self,
+  required String device,
+  required Iterable<String> members,
+  required Map<String, String> names,
+  required String language,
+}) {
+  if (device == self) return _t(language, '这台设备', 'This device');
+  String short(String d) =>
+      (d.length > 4 ? d.substring(0, 4) : d).toUpperCase();
+  String given(String d) {
+    final name = names[d] ?? '';
+    return name.isEmpty ? '${_t(language, '设备', 'Device')} ${short(d)}' : name;
+  }
+
+  final name = given(device);
+  final group = {
+    device,
+    for (final d in members)
+      if (d != self && given(d).toLowerCase() == name.toLowerCase()) d,
+  }.toList();
+  return group.length > 1 ? '$name (${shortIds(group)[device]})' : name;
+}
 
 /// When [member] joined, from its chain record.
 DateTime? joinedAt(MemberChain chain, String member) {

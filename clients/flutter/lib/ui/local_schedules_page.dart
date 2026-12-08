@@ -15,6 +15,8 @@ import '../agent_core/scheduled_agent_runner.dart';
 import '../permissions/system_permissions.dart';
 import '../sync/schedule_view.dart';
 import 'components.dart';
+import 'approval_card.dart';
+import 'connector_approval.dart';
 import 'schedule_detail_page.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
@@ -142,30 +144,37 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     final zone = existing == null
         ? await widget.runner.repository.clock.localTimezone()
         : existing['rule']['timezone'] as String;
+    // The on-device model is foreground chat only; a schedule runs
+    // unattended. Known before the form opens, so nothing typed is lost.
+    final model = await widget.runner.models.read();
+    if (model == null || model.isLocal) throw StateError('model_required');
     if (!mounted) return;
-    final input = await Navigator.of(context).push<Map<String, dynamic>>(
+    await Navigator.of(context).push<bool>(
       novaRoute(
         fullscreenDialog: true,
         (context) => _ScheduleForm(
           existing: existing,
           zone: zone,
           language: widget.language,
+          // The form stays open until the write lands.
+          save: (input) async {
+            final model = await widget.runner.models.read();
+            if (model == null || model.isLocal) {
+              throw StateError('model_required');
+            }
+            // Saving is the authorization, so it binds the model in use now.
+            input['provider'] = '${model.endpoint}|${model.model}';
+            existing == null
+                ? await widget.runner.repository.create(input)
+                : await widget.runner.repository.update(
+                    existing['id'],
+                    existing['revision'],
+                    input,
+                  );
+          },
         ),
       ),
     );
-    if (input == null) return;
-    final model = await widget.runner.models.read();
-    // The on-device model is foreground chat only; a schedule runs unattended.
-    if (model == null || model.isLocal) throw StateError('model_required');
-    // Saving is the authorization, so it binds the model in use now.
-    input['provider'] = '${model.endpoint}|${model.model}';
-    existing == null
-        ? await widget.runner.repository.create(input)
-        : await widget.runner.repository.update(
-            existing['id'],
-            existing['revision'],
-            input,
-          );
   }
 
   String _runStatus(Object? status) => switch (status) {
@@ -251,9 +260,16 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       widget.runner,
       ?widget.spaceChanges,
       ?widget.permissions,
+      scheduleDeletes,
     ]),
     builder: (context, _) {
-      final items = widget.runner.repository.items;
+      final items = [
+        for (final item in widget.runner.repository.items)
+          if (!scheduleDeletes.isHidden(
+            scheduleDeleteKey(widget.runner, item['id'] as String),
+          ))
+            item,
+      ];
       final runs = widget.runner.repository.runs;
       final space = _space, now = DateTime.now();
       final approval = widget.runner.pendingApproval;
@@ -280,47 +296,31 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ],
             );
       final list = ListView(
-        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        padding: EdgeInsets.only(
+          top: 8 + MediaQuery.paddingOf(context).top,
+          bottom: 32,
+        ),
         children: [
           if (items.isEmpty) ?examples,
           if (approval != null)
-            NovaCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      NovaStatusChip(
-                        t('等待确认', 'Needs your OK'),
-                        tone: NovaTone.warning,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          approval.tool,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: ApprovalCard(
+                key: ObjectKey(approval),
+                ask: approvalAskFor(
+                  approval.tool,
+                  approval.arguments,
+                  widget.language,
+                  described: connectorApproval(
+                    approval.tool,
+                    approval.arguments,
+                    widget.language,
+                    priorUnknown: approval.priorUnknown,
                   ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    approval.arguments.toString(),
-                    style: TextStyle(color: Nova.secondary, fontSize: 13),
-                  ),
-                  Wrap(
-                    children: [
-                      TextButton(
-                        onPressed: () => widget.runner.approve(false),
-                        child: Text(t('拒绝', 'Deny')),
-                      ),
-                      FilledButton(
-                        onPressed: () => widget.runner.approve(true),
-                        child: Text(t('允许这一步', 'Allow this step')),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
+                language: widget.language,
+                onAllow: () => widget.runner.approve(true),
+                onDeny: () => widget.runner.approve(false),
               ),
             ),
           if (items.isEmpty && examples == null)
@@ -453,16 +453,47 @@ class _ScheduleForm extends StatefulWidget {
     required this.existing,
     required this.zone,
     required this.language,
+    required this.save,
   });
   final Map<String, dynamic>? existing;
   final String zone;
   final String language;
+  final Future<void> Function(Map<String, dynamic> input) save;
   @override
   State<_ScheduleForm> createState() => _ScheduleFormState();
 }
 
 class _ScheduleFormState extends State<_ScheduleForm> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  bool _saving = false;
+  String? _saveError;
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await widget.save(_input());
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      final later = t('请稍后再试', 'Please try again later');
+      final reason = e is PlatformException
+          ? humanReason(
+              e.message ?? e.code,
+              language: widget.language,
+              fallback: later,
+            )
+          : e is StateError
+          ? humanReason(e.message, language: widget.language, fallback: later)
+          : later;
+      setState(() => _saveError = t('没有保存：$reason', 'Not saved: $reason'));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   late final Map<String, dynamic>? existing = widget.existing;
   late final Map? rule = existing?['rule'] as Map?;
   late final Map? scopes = existing?['context'] as Map?;
@@ -596,6 +627,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: controller,
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
         minLines: lines,
         maxLines: lines == 1 ? 1 : 6,
         style: TextStyle(color: Nova.text, fontSize: 16),
@@ -639,7 +671,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       actions: [
         TextButton(
           key: const ValueKey('schedule.save'),
-          onPressed: _ready ? () => Navigator.pop(context, _input()) : null,
+          onPressed: _ready && !_saving ? _save : null,
           child: Text(
             existing == null ? t('创建', 'Create') : t('保存', 'Save'),
             style: const TextStyle(fontWeight: FontWeight.w600),
@@ -651,6 +683,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     body: ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 40),
       children: [
+        if (_saveError != null) NovaNotice(_saveError!),
         NovaSection(
           header: t('做什么', 'What'),
           surface: Nova.sheetCell,

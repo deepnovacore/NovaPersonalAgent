@@ -67,6 +67,18 @@ class ModelPreset {
   /// The name in the reader's language (`zh` or `en`).
   String label(String language) => language == 'zh' ? name : nameEn ?? name;
 
+  /// The brand alone, for tight places such as the provider chips: 「Qwen」
+  /// for 阿里云百炼 (Qwen). [international] says which of a brand's two
+  /// sites this is; a plan says so through its own badge.
+  String shortLabel(String language) {
+    final short = _shortNames[id];
+    if (short == null) return label(language);
+    return language == 'zh' ? short.$1 : short.$2;
+  }
+
+  /// The overseas site of a brand that also has a mainland one.
+  bool get international => _international.contains(id);
+
   /// Whether Nova's chat on [platform] can use this provider. The session id
   /// header is sent only by the Dart model client; iOS chats through the native
   /// transfer (`IosModelClient`), which does not send it, so every request to a
@@ -80,8 +92,15 @@ class ModelPreset {
     for (final preset in modelPresets) {
       if (_normalize(preset.endpoint) == wanted) return preset;
     }
-    return null;
+    final moved = _movedEndpoints[wanted];
+    return moved == null ? null : byId(moved);
   }
+
+  /// Addresses a provider has moved away from but still serves, by preset:
+  /// settings saved with them keep their preset (and its session header).
+  static const _movedEndpoints = {
+    'https://opencode.ai/zen/go/v1': 'opencode-go',
+  };
 
   /// A preset whose host equals the host of [url], whatever the path: someone
   /// who typed a vendor's official address is offered that preset.
@@ -113,7 +132,61 @@ class ModelPreset {
     'zhipu': 'zhipu-coding',
     'ark': 'ark-coding',
   };
-  static const _planOnly = {'zai-coding', 'kimi-coding'};
+  // Command Code is left out: it draws on plan credits, then bought ones,
+  // so no single answer fits.
+  static const _planOnly = {'zai-coding', 'kimi-coding', 'opencode-go'};
+
+  /// The pay-as-you-go preset whose chip [id] is folded into: a plan sold
+  /// beside pay-as-you-go is one choice, and the key decides which address it
+  /// goes to. Null for a preset that has its own chip.
+  static String? chipOf(String id) {
+    for (final MapEntry(key: pay, value: plan) in _planSiblings.entries) {
+      if (plan == id) return pay;
+    }
+    return null;
+  }
+
+  /// The other half of a folded pay-as-you-go and plan pair.
+  static ModelPreset? billingSibling(String? id) {
+    if (id == null) return null;
+    final plan = _planSiblings[id];
+    if (plan != null) return byId(plan);
+    final pay = chipOf(id);
+    return pay == null ? null : byId(pay);
+  }
+
+  /// Whether the app can tell from the key alone, or with one small request,
+  /// which half of the pair [id] belongs to a key.
+  static bool detectsBilling(String id) {
+    final pay = chipOf(id) ?? id;
+    return _planPrefixes.containsKey(pay) || planCheckFor(pay) != null;
+  }
+
+  /// The pay-as-you-go preset a plan key typed on the plan's preset belongs
+  /// to instead: a plan known by its key prefix whose key lacks the prefix.
+  static ModelPreset? payFor(String? presetId, String key) {
+    for (final MapEntry(key: pay, value: (prefix, plan))
+        in _planPrefixes.entries) {
+      if (plan != presetId) continue;
+      final k = key.trim();
+      return k.isEmpty || k.startsWith(prefix) ? null : byId(pay);
+    }
+    return null;
+  }
+
+  /// How a key at one address is paid for, where that address takes both
+  /// plan and pay-as-you-go keys and only the key tells them apart.
+  static Billing? billingOfKey(String? presetId, String key) {
+    final prefix = _sharedAddressPlanPrefixes[presetId];
+    final k = key.trim();
+    if (prefix == null || k.isEmpty) return null;
+    return k.startsWith(prefix) ? Billing.plan : Billing.payAsYouGo;
+  }
+
+  static const _sharedAddressPlanPrefixes = {
+    'minimax': 'sk-cp-',
+    'minimax-global': 'sk-cp-',
+  };
 
   /// How a preset is paid for, where its provider sells both a plan and
   /// pay-as-you-go; null where that question does not arise.
@@ -180,6 +253,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'kimi-coding',
     'minimax-global',
     'opencode-go',
+    'commandcode',
     'stepfun',
     'zhipu',
     'zhipu-coding',
@@ -218,6 +292,7 @@ List<ModelPreset> orderedModelPresets(String language) {
     'zai-coding',
     'minimax-global',
     'opencode-go',
+    'commandcode',
   ];
   final order = language.toLowerCase().startsWith('zh')
       ? chinaOrder
@@ -497,13 +572,25 @@ const modelPresets = <ModelPreset>[
   ModelPreset(
     id: 'opencode-go',
     name: 'OpenCode Go',
-    endpoint: 'https://opencode.ai/zen/go/v1',
+    endpoint: 'https://opencode.ai/inference/go/v1',
     recommendedModels: [],
     keyUrl: 'https://opencode.ai/auth',
-    noteZh: '订阅制，一个 Key 用多家模型；每个请求都要带对话的会话号。',
+    noteZh:
+        '订阅制，一个 Key 用多家模型；每个请求都要带对话的会话号。Go 不含 Opus、Sonnet，免费模型只能在 OpenCode 里用。',
     noteEn:
-        'Subscription: one key for models from several vendors; every request carries a session id.',
+        'Subscription: one key for models from several vendors; every request carries a session id. Go has no Opus or Sonnet, and its free models work only inside OpenCode.',
     sessionHeader: 'x-opencode-session',
+  ),
+  ModelPreset(
+    id: 'commandcode',
+    name: 'Command Code',
+    endpoint: 'https://api.commandcode.ai/provider/v1',
+    recommendedModels: ['deepseek/deepseek-v4.1-flash'],
+    keyUrl: 'https://commandcode.ai/settings/keys',
+    noteZh:
+        '要 GOAT 及以上套餐或另买的额度，\$1 的 Go 套餐不能用 API；Claude 系模型只走 Messages 接口，暂时用不了。',
+    noteEn:
+        'Needs GOAT or higher, or purchased credits; the \$1 Go plan has no API access. Claude models are served only over the Messages API and are not available yet.',
   ),
   ModelPreset(
     id: 'mistral',
@@ -529,3 +616,35 @@ enum Billing { plan, payAsYouGo }
 /// What a request to a coding plan's address said about the account: it has
 /// the plan, it has none (Zhipu's 429 with code 1113), or nothing certain.
 enum PlanAnswer { hasPlan, noPlan, unknown }
+
+/// Brand names short enough for a chip, by preset id: (中文, English).
+const _shortNames = <String, (String, String)>{
+  'openai': ('OpenAI', 'OpenAI'),
+  'openrouter': ('OpenRouter', 'OpenRouter'),
+  'anthropic': ('Claude', 'Claude'),
+  'gemini': ('Gemini', 'Gemini'),
+  'xai': ('Grok', 'Grok'),
+  'deepseek': ('DeepSeek', 'DeepSeek'),
+  'qwen': ('Qwen', 'Qwen'),
+  'bailian-coding': ('Qwen', 'Qwen'),
+  'moonshot-cn': ('Kimi', 'Kimi'),
+  'moonshot-global': ('Kimi', 'Kimi'),
+  'kimi-coding': ('Kimi Code', 'Kimi Code'),
+  'zhipu': ('GLM', 'GLM'),
+  'zhipu-coding': ('GLM', 'GLM'),
+  'zai-coding': ('GLM', 'GLM'),
+  'ark': ('豆包', 'Doubao'),
+  'ark-coding': ('豆包', 'Doubao'),
+  'siliconflow': ('SiliconFlow', 'SiliconFlow'),
+  'stepfun': ('阶跃', 'StepFun'),
+  'minimax': ('MiniMax', 'MiniMax'),
+  'minimax-global': ('MiniMax', 'MiniMax'),
+  'hunyuan': ('混元', 'Hunyuan'),
+  'qianfan': ('千帆', 'Qianfan'),
+  'opencode-go': ('OpenCode Go', 'OpenCode Go'),
+  'commandcode': ('Command Code', 'Command Code'),
+  'mistral': ('Mistral', 'Mistral'),
+  'groq': ('Groq', 'Groq'),
+};
+
+const _international = {'moonshot-global', 'minimax-global', 'zai-coding'};

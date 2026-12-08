@@ -1,7 +1,8 @@
+import {joinConflicts, joinPlan, mergeTooLarge} from '../src/ledger-v2/join-merge.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
@@ -96,6 +97,42 @@ test('a round over a ledger that did not open fails instead of reporting a sync'
   }
 })
 
+test('a join merge too large to write is kept, takes no number, and the round still decides owners and says why', async () => {
+  const plan = {merge: {memory: [{text: 'x'.repeat(4000)}]}, forget: ['e9'], days: []}
+  const local: Record<string, unknown> = {pending_merge: plan}
+  let owners = 0, syncs = 0, appended = 0
+  const ledger = {
+    available: true,
+    syncLedger: {get local() { return {...local} }, reachedGenesis: true, payloadCapacity: 4000 * 4},
+    runSync: async () => { syncs += 1 },
+    appendAll: () => { appended += 1; return [] },
+    setLocal: (key: string, value: unknown) => { if (value === null) delete local[key]; else local[key] = value },
+  }
+  const sync = Object.assign(Object.create(SpaceSync.prototype) as object, {
+    health: 'synced', lastError: null, lastSynced: null, notify: () => {}, refreshChain: async () => {},
+    session: {log: () => ({})}, decideOwners: async () => { owners += 1 }, device: 'B',
+  })
+  Object.defineProperty(sync, 'removed', {value: false})
+  const round = (sync as unknown as {runRound(ledger: unknown): Promise<void>})
+  const after = sync as unknown as SpaceSync
+  for (const rounds of [1, 2]) {
+    await round.runRound(ledger)
+    assert.equal(after.health, 'failed')
+    assert.equal(after.lastError, 'merge_too_large')
+    assert.equal(owners, rounds)
+    assert.equal(syncs, rounds, 'the ledger log still syncs')
+    assert.equal(appended, 0, 'nothing written, no number taken')
+    assert.deepEqual(local.pending_merge, plan, 'this device\'s only copy of what it brings is kept')
+  }
+})
+
+test('a join plan whose merge the ledger would refuse is measured like the op it becomes', () => {
+  assert.equal(mergeTooLarge('dev', {memory: []}), false)
+  const big = {memory: [{text: 'x'.repeat(1000)}]}
+  assert.equal(mergeTooLarge('dev', big, 1000 * 4), true)
+  assert.equal(mergeTooLarge('dev', big, 1_000_000), false)
+})
+
 test('a hub session keeps its token past the stated expiry and logs in again only on 401', async () => {
   const calls: string[] = []
   let refuse = false
@@ -170,7 +207,13 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     const syncB = (await pending.poll({localSpace: 'b', ...b.context}))!
     b.sync = syncB
     b.open()
-    b.ledger.startSync(syncB, true)
+    // 11 §10.1: B reads the Space first; nothing differs (B's memory is its own), so no choice is needed.
+    const peeked = await syncB.peekLedger()
+    assert.equal(peeked.genesis, true)
+    // Read only: not even the counter entry next to the device key is written.
+    assert.equal(existsSync(join(b.dir, 'sync-counters-b.json')), false)
+    assert.deepEqual(joinConflicts(peeked.state, b.ledger.state()), [])
+    b.ledger.startSync(syncB, {plan: joinPlan(peeked.state, b.ledger.state(), {}), peeked: peeked.file})
     await syncB.syncLedger(b.ledger)
     assert.equal(syncB.lastError, null)
     assert.deepEqual(b.texts(), ['coffee', 'tea'])
@@ -191,11 +234,16 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
       assert.equal(syncB.owns(work), owner === syncB.device)
       assert.equal(cachedOwns(a.dir, work), owner === syncA.device)
     }
-    syncB.ownerPreference = syncB.device
+    syncB.ownerPreferences = {extraction: 'auto', all: syncB.device}
     await syncB.syncLedger(b.ledger)
     await syncA.syncLedger(a.ledger)
     assert.equal(syncA.ownerOf('all'), syncA.device < syncB.device ? syncA.device : syncB.device, 'A has no preference set')
     assert.equal(syncB.owns('all'), true)
+    // Extraction has its own choice: the other work stays put.
+    syncB.ownerPreferences = {extraction: syncA.device, all: syncB.device}
+    await syncB.syncLedger(b.ledger)
+    assert.equal(syncB.ownerOf('extraction'), syncA.device)
+    assert.equal(syncB.ownerOf('all'), syncB.device)
 
     // A binding survives a restart.
     const reloaded = SpaceSync.load('a', a.context)!
@@ -222,7 +270,7 @@ test('create, invite, admit, join with merge, remove and recover over a real hub
     devices.push(c)
     c.sync = await SpaceSync.recover({localSpace: 'c', hubUrl: hub.url, hubSpace: syncA.hubSpace, code, ...c.context})
     c.open()
-    c.ledger.startSync(c.sync, true)
+    c.ledger.startSync(c.sync, {plan: null, peeked: null})
     await c.sync.syncLedger(c.ledger)
     assert.equal(c.sync.lastError, null)
     assert.deepEqual(c.texts(), ['after rekey', 'coffee', 'tea'])

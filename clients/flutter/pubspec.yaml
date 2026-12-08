@@ -58,6 +58,7 @@ dependencies:
   lucide_icons_flutter: ^4.0.3
   enough_convert: ^1.7.1
   qr: ^4.0.0
+  tencent_rtc_sdk: 13.6.0
 
 dev_dependencies:
   fake_async: ^1.3.3
@@ -106,6 +107,29 @@ flutter:
     - assets/connectors/feishu.png
     - assets/connectors/github.png
     - assets/connectors/notion.png
+    # Model and speech providers' own marks, pending owner publication review;
+    # see docs/ASSET_PUBLICATION.md.
+    - assets/providers/anthropic.png
+    - assets/providers/ark.png
+    - assets/providers/commandcode.png
+    - assets/providers/deepseek.png
+    - assets/providers/elevenlabs.png
+    - assets/providers/gemini.png
+    - assets/providers/groq.png
+    - assets/providers/hunyuan.png
+    - assets/providers/minimax.png
+    - assets/providers/mistral.png
+    - assets/providers/moonshot.png
+    - assets/providers/openai.png
+    - assets/providers/opencode.png
+    - assets/providers/openrouter.png
+    - assets/providers/qianfan.png
+    - assets/providers/qwen.png
+    - assets/providers/siliconflow.png
+    - assets/providers/stepfun.png
+    - assets/providers/together.png
+    - assets/providers/xai.png
+    - assets/providers/zhipu.png
     # Apple's own app icons for the Maps, Calendar and Photos rows. Apple-owned
     # artwork, pending owner publication review; see docs/ASSET_PUBLICATION.md.
     - assets/apple_icons/maps.png

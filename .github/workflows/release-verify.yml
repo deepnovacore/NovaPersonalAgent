@@ -71,7 +71,7 @@ jobs:
         shell: bash
         run: |
           bash scripts/install-published-package.sh "nova-personal-agent-server@$RELEASE_VERSION" server-smoke
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/novapersonal-server
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

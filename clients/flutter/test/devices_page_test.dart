@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/personal/life_host.dart';
+import 'package:nova_mobile/ledger/ledger.dart' show LedgerFailure;
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/hub_client.dart';
 import 'package:nova_mobile/sync/sync_crypto.dart';
 import 'package:nova_mobile/ui/devices_page.dart';
 import 'package:nova_mobile/ui/my_overview.dart';
@@ -14,6 +16,36 @@ import 'package:nova_mobile/ui/theme.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 void main() {
+  test('two other devices with one name are told apart by a short id', () {
+    String label(String d) => memberLabel(
+      self: 'me00',
+      device: d,
+      members: ['me00', 'abcd1', 'wxyz2', 'mac9'],
+      names: {
+        'me00': 'iPhone',
+        'abcd1': 'iPhone',
+        'wxyz2': 'iphone',
+        'mac9': 'Mac',
+      },
+      language: 'en',
+    );
+    expect(label('me00'), 'This device');
+    expect(label('abcd1'), 'iPhone (ABCD)');
+    expect(label('wxyz2'), 'iphone (WXYZ)');
+    expect(label('mac9'), 'Mac');
+    expect(label('gone7'), 'Device GONE', reason: 'not named yet');
+    expect(
+      memberLabel(
+        self: 'me00',
+        device: 'abcd2y',
+        members: ['me00', 'abcd1x', 'abcd2y'],
+        names: {'abcd1x': 'Mac', 'abcd2y': 'Mac'},
+        language: 'en',
+      ),
+      'Mac (ABCD2)',
+    );
+  });
+
   for (final language in ['zh', 'en']) {
     testWidgets('a local-only Space lists this device and offers to add one '
         '($language)', (tester) async {
@@ -36,8 +68,108 @@ void main() {
       // Advanced, chosen before sync is on (board official-hub-1205 A①).
       expect(find.textContaining('连不上'), findsNothing);
       expect(find.byKey(const ValueKey('devices.server')), findsOneWidget);
+      // Alone, there is nobody to hand background work to (board
+      // cross-device-1206 ①D).
+      expect(find.byKey(const ValueKey('devices.owner.all')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('devices.owner.extraction')),
+        findsNothing,
+      );
     });
   }
+
+  test('a sync failure is named by what went wrong', () {
+    expect(
+      syncFailureText(const HubFailure('unreachable'), 'zh'),
+      '连不上同步服务器，联网后再试',
+    );
+    expect(
+      syncFailureText(const HubFailure('space_full', 409), 'zh'),
+      '同步服务器拒绝了请求（space_full）',
+    );
+    expect(
+      syncFailureText(StateError('ledger_unavailable'), 'zh'),
+      '本机数据还没准备好，稍后再试',
+    );
+    expect(
+      syncFailureText(const LedgerFailure('ledger_read_only'), 'en'),
+      'This device’s data isn’t ready yet. Try again shortly.',
+    );
+  });
+
+  testWidgets('a local failure to turn sync on is not reported as offline', (
+    tester,
+  ) async {
+    // An injected repository has no ledger: creating the Space fails here,
+    // with the hub never asked.
+    final host = LifeHost(
+      repository: LocalLife(MemoryLifePersistence()),
+      syncPrefs: MemoryBindingStore(),
+    );
+    addTearDown(host.dispose);
+    await host.chooseHub('https://sync.example.org');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: DevicesPage(host: host),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('devices.add')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连不上'), findsNothing);
+    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+  });
+
+  testWidgets('a saved binding that cannot be read yet is never built over', (
+    tester,
+  ) async {
+    final host = _UnreadableBindingHost();
+    addTearDown(host.dispose);
+    await host.chooseHub('https://sync.example.org');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: DevicesPage(host: host),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('devices.add')));
+    await tester.pumpAndSettle();
+    expect(host.created, isFalse);
+    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+  });
+
+  testWidgets('the main buttons grow with large text instead of clipping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final host = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+    addTearDown(host.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 900),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: DevicesPage(host: host, language: 'en'),
+        ),
+      ),
+    );
+    await tester.pump();
+    final join = find.byKey(const ValueKey('devices.join'));
+    final label = find.descendant(of: join, matching: find.byType(Text));
+    expect(
+      tester.getSize(join).height,
+      greaterThanOrEqualTo(tester.getSize(label).height),
+    );
+    expect(tester.getSize(join).height, greaterThan(50));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('an address is kept only once it answers like a hub', (
     tester,
@@ -320,6 +452,32 @@ void main() {
       expect(later.lastSeen, now.subtract(const Duration(hours: 1)));
     });
   });
+  for (final (choice, removed) in [('移除', true), ('取消', false)]) {
+    testWidgets('removing a device asks first: $choice', (tester) async {
+      bool? answer;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => answer = await confirmDeviceRemoval(
+                context,
+                name: 'Mac',
+                language: 'zh',
+              ),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('移除「Mac」？'), findsOneWidget);
+      await tester.tap(find.text(choice));
+      await tester.pumpAndSettle();
+      expect(answer, removed);
+    });
+  }
 }
 
 class MemoryBindingStore implements BindingStore {
@@ -329,4 +487,23 @@ class MemoryBindingStore implements BindingStore {
   @override
   Future<void> write(String key, String? value) async =>
       value == null ? values.remove(key) : values[key] = value;
+}
+
+/// A Space whose saved binding is there but cannot be adopted now (keychain
+/// locked, ledger not open).
+class _UnreadableBindingHost extends LifeHost {
+  _UnreadableBindingHost()
+    : super(
+        repository: LocalLife(MemoryLifePersistence()),
+        syncPrefs: MemoryBindingStore(),
+      );
+  bool created = false;
+  @override
+  Future<bool> adoptSavedBinding() async =>
+      throw StateError('ledger_unavailable');
+  @override
+  Future<String> createSyncedSpace(String hubUrl) async {
+    created = true;
+    throw StateError('created');
+  }
 }

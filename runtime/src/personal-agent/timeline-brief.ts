@@ -207,6 +207,8 @@ const sensitive=(text:string)=>scrubber.scrub('timeline',text).kind!=='clean'
 export class TimelineBrief {
  #persisted:State=empty()
  #loadFailed=false
+ /** Whether the inputs were read for the current access since open: false after open, a change of scope or access, `invalidate` and a failed read (`unavailable`). */
+ #loaded=false
  get loadFailed(){return this.#loadFailed}
  #access:TimelineAccess|undefined;#cache:TimelineCachePort|undefined;#pendingValidation=false;#epoch=0;#suspendedAt=0;#tail:Promise<void>=Promise.resolve();#defer=true;#store:BoundedJsonStore<State>;#state=empty();#inputs:TimelineInput[]=[];#date='';#timezone='UTC';#status='idle';#error:string|null=null;#opened=false;#timer:ReturnType<typeof setTimeout>|undefined;#abort=new AbortController();#run:Promise<void>|undefined
  /** The host's job for this synthesis: its run record and the backoff after failed runs. Without one, runs are neither recorded nor held back. */
@@ -217,7 +219,7 @@ export class TimelineBrief {
   if(this.#dropDuplicates())await this.#save()
   // Older progress writes claimed the whole pool even when a batch failed or never finished.
   if(this.#state.checkpoint.generation&&this.#state.checkpoint.generation===this.#state.key&&(this.#state.failure||this.#state.diagnostics?.failed_batches.length||this.#state.diagnostics?.pending_batches))this.#state.checkpoint={last_success_at:null,input_versions:[],generation:''}
-  this.#persisted=structuredClone(this.#state);this.#access=undefined;this.#inputs=[];this.#date='';this.#status='idle';this.#defer=true;this.#opened=true;this.#abort=new AbortController()
+  this.#persisted=structuredClone(this.#state);this.#access=undefined;this.#inputs=[];this.#loaded=false;this.#date='';this.#status='idle';this.#defer=true;this.#opened=true;this.#abort=new AbortController()
   // A run an earlier process left unfinished says nothing about the work.
   this.#job=this.#jobOf?.();await this.#job?.cancelActive()}
  startGeneration(){this.#defer=false;this.#schedule()}
@@ -231,7 +233,8 @@ export class TimelineBrief {
  suspend(){this.#epoch++;if(!this.#pendingValidation)this.#suspendedAt=Date.now();this.#pendingValidation=true;this.changed()}
  /** A recheck that finishes within the grace window is invisible; only a slow one shows the checking state, so source events do not make cards and their buttons blink. */
  #checking(){return this.#pendingValidation&&Date.now()-this.#suspendedAt>CHECKING_GRACE_MS}
- invalidate(){this.#epoch++;this.update([],this.#date,this.#timezone,this.#access?{...this.#access,legacy_refs:[]}:{scope:'local',allowed:true,legacy_refs:[]})}
+ /** Drops the inputs read so far: until the next read the timeline cannot tell which cards are current (`snapshotFor` is null). */
+ invalidate(){this.#epoch++;this.update([],this.#date,this.#timezone,this.#access?{...this.#access,legacy_refs:[]}:{scope:'local',allowed:true,legacy_refs:[]});this.#loaded=false}
  unavailable(){this.invalidate();this.#status='failed';this.#error='timeline_sources_unavailable';this.changed()}
  #key(){return hash(['timeline-scope-v15',this.#date,this.#timezone,this.#inputs.map(({id,version})=>({id,version}))])}
  #compatible(basis:readonly {id:string;version:string}[],date:string,timezone:string|null){
@@ -240,7 +243,7 @@ export class TimelineBrief {
   return basis.every(input=>versions.get(input.id)===input.version)
  }
  setAccess(access:TimelineAccess){
-  if(this.#access?.scope!==access.scope||!access.allowed){this.#epoch++;this.#abort.abort();this.#abort=new AbortController();this.#inputs=[]}
+  if(this.#access?.scope!==access.scope||!access.allowed){this.#epoch++;this.#abort.abort();this.#abort=new AbortController();this.#inputs=[];this.#loaded=false}
   this.#access={...access,legacy_refs:[...access.legacy_refs]}
  }
  #dismissed(card:State['cards'][number],state=this.#state){return state.dismissed.includes(`${card.artifact_scope??''}:${card.id}`)||!card.artifact_scope&&state.dismissed.includes(card.id)}
@@ -284,6 +287,11 @@ export class TimelineBrief {
   return state.cards.filter(card=>card.artifact_scope===this.#access!.scope&&!this.#dismissed(card,state))
  }
  #current(state=this.#state){return this.#visibleCards(state).length>0||state.perspective_revision===1&&!this.#pendingValidation&&state.key===this.#key()}
+ /**
+  * The snapshot as `scope` may see it, or null while it says nothing reliable about which cards are current: set to another scope or no access,
+  * inputs not read since open or a change of access, the last read failed, or a recheck pending. Never changes the access, so it cannot abort a run or drop inputs.
+  */
+ snapshotFor(scope:string){return this.#access?.scope===scope&&this.#access.allowed&&this.#loaded&&!this.#pendingValidation?this.snapshot():null}
  snapshot(persisted=false){
   const state=persisted?this.#persisted:this.#state,counts={messages:0,files:0,memories:0},dates:string[]=[];for(const input of this.#inputs){if(input.kind==='file')counts.files++;else if(input.kind==='memory')counts.memories++;else{counts.messages++;if(Number.isFinite(Date.parse(input.observed_at)))dates.push(new Date(input.observed_at).toLocaleDateString('en-CA',{timeZone:this.#timezone}))}}dates.sort()
   // Persisted cards predate the effective-anchor rule; re-derive placement here so cached
@@ -298,7 +306,7 @@ export class TimelineBrief {
    pagination_key:state.key||this.#key(),checkpoint:{last_success_at:state.checkpoint.last_success_at,generation:state.checkpoint.generation}}
  }
  update(inputs:readonly TimelineInput[],date:string,timezone:string,access:TimelineAccess={scope:'local',allowed:true,legacy_refs:inputs.map(input=>input.id)}){
-  this.setAccess(access)
+  this.setAccess(access);this.#loaded=true
   const old=this.#key(),previous=this.#inputs,previousDate=this.#date,previousZone=this.#timezone,pending=this.#pendingValidation;this.#pendingValidation=false;const eligible=inputs.filter(input=>input.text.trim()&&!sensitive(input.text)),selected=selectTimelineInputs(eligible.filter(input=>!input.history_only)),selectedIds=new Set(selected.map(input=>input.id)),retained=new Set(this.retainedEvidenceIds());this.#inputs=[...selected,...eligible.filter(input=>retained.has(input.id)&&!selectedIds.has(input.id))];this.#date=date;this.#timezone=timezone
   if(old!==this.#key()){const additionsOnly=previous.length>0&&this.#compatible(previous,previousDate,previousZone);if(!additionsOnly){this.#abort.abort();this.#abort=new AbortController()}this.#error=null;this.#status=this.#run&&additionsOnly?'working':this.#current()?'ready':this.#inputs.length?'queued':'idle';this.changed()}
   else if(pending){if(this.#current())this.#status=this.#run?'working':'ready';this.changed()}

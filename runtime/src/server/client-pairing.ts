@@ -121,8 +121,12 @@ export class ClientPairing {
     for (const close of [...(this.#connections.get(device.hash) ?? [])]) close()
   }
 
+  /** Other loopback admin endpoints (the Space actions) served beside pairing, never on the client slot. */
+  readonly routes: {handle(socket: WebSocket, path: string | undefined): boolean}[] = []
+
   /** Pairing sockets never acquire the active audio/control slot. One bounded request per socket. */
   handle(socket: WebSocket, path: string | undefined): boolean {
+    if (this.routes.some(route => route.handle(socket, path))) return true
     if (path !== '/client/pair' && path !== '/client/pair-admin') return false
     if (this.#sockets >= 8) { socket.terminate(); return true }
     this.#sockets++

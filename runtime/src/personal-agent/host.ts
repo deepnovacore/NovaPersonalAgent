@@ -74,7 +74,7 @@ function conversationFailureReason(error:unknown,workbench:boolean):{reason?:str
     return {}
 }
 import type {WakeReason} from '../core/slots.js';
-import {briefQuietConflicts,dailyBriefSettings,dueDailyBriefs,isQuietTime,type DailyBriefSlot} from './daily-brief.js';
+import {briefForSlot,briefKeyOf,briefQuietConflicts,dailyBriefSettings,isQuietTime,type DailyBriefSlot} from './daily-brief.js';
 import {DiscoveryWindow} from './discovery-window.js';
 import {markConversationRead,conversationUnreadCount,createConversation, ConversationRuntimePool,nextConversationTitle,sourceTodoSchema, type ConversationRuntimeFactory,type ConversationRuntime,type ConversationTurnContext} from './conversations.js';
 import type {UnifiedRetrieval,UnifiedRetrievalResult} from '../memory/retrieval.js';
@@ -90,7 +90,7 @@ import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
 import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
 import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
 import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaStyleSchema, PERSONA_HINT_MAX, type PersonaSettings } from '../persona/persona.js';
-import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem } from './contracts.js';
+import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem, type DeadlineTodoRef, type TimelineCardRef } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
 import type {OrchestrationService} from '../orchestration/service.js';
@@ -98,7 +98,13 @@ import {emptyOrchestration} from '../orchestration/contracts.js';
 import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
-import type {SpaceSchedules} from './space-schedules.js';
+import {noticeTag,type SpaceSchedules} from './space-schedules.js';
+import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
+import type {ProactiveEnvelope} from './proactive-envelope.js';
+import {DIGEST_MAX_ITEMS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,FEEDBACK_WINDOW_MS,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
+import {deadlineCandidates,deadlineFeedItem,deadlineTodosCurrent,discussedTodoIds,newlySaid,recentlySaidTodoIds,saidOrWaiting,recentUserTexts,DEADLINE_STALE_DAYS,type DeadlineCandidate,type DeadlineMemoryRef} from './deadline-triage.js';
+import {timelineCardCurrent,timelineFresh,timelineHighlights,timelineMessageOnly,timelineMessageRefs,timelineSaidKey,timelineSpokenRefs,TIMELINE_MAX_EVIDENCE,type TimelineCardView} from './timeline-digest.js';
+import {linkedNewsReason,newsLifeLink} from '../news/news-link.js';
 /** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
 const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
 const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
@@ -108,7 +114,9 @@ import {ScheduledAppContext,type AppContextSection,type AppContextReadOptions} f
 import {canonicalJson} from '../text/canonical-json.js';
 import {goalProgressUpdateSchema,groundGoalCheckins,type GoalCheckinInput,type GoalCheckinWriter,type GoalProgressWriter} from '../model/goal-checkin-writer.js';
 import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './goal-checkin.js';
+import {TodoReminders} from './todo-reminders.js';
 import {goalTopicKey,groundGoalCandidates,type GoalProposer,type GoalProposerInput,type GoalProposerMemory,type GoalProposerMessage} from '../model/goal-writer.js';
+import {distinctNames,mentionGoal,mentionReply,parseDeviceMention,type DeviceMention} from './device-mention.js';
 /** Supplied only by an authenticated transport, never command params. */
 export interface PersonalCommandContext {client_id:string;can_takeover?:boolean;presentation_mode?:'background'|'workbench'|'orb'}
 export interface Evidence {
@@ -119,7 +127,9 @@ export interface Evidence {
     };
 }
 export interface DiscoverySnapshot {
-    daily?: {coverage:{memory_scanned:number;memory_included:number;memory_excluded:number;memory_truncated:number;evidence_included:number;evidence_excluded:number;evidence_truncated:number;evidence_text_truncated:number};evidence: {evidence_id:string;locator:string;text:string;source_kind:string;observed_at:string;trust:'untrusted_external'}[]};
+    daily?: {coverage:{memory_scanned:number;memory_included:number;memory_excluded:number;memory_truncated:number;evidence_included:number;evidence_excluded:number;evidence_truncated:number;evidence_text_truncated:number};evidence: {evidence_id:string;locator:string;text:string;source_kind:string;observed_at:string;trust:'untrusted_external'}[];
+        /** A brief at a digest slot, with discovery on: timeline cards new since last said (their message refs are in `evidence_refs`), todos due today or overdue (their memory mirrors are in `memory`), and the titles of the messages that follow the brief in its group. */
+        timeline_cards?:{id:string;kind:string;title:string;why_now:string;status_label:string;next_step:string|null}[];due_todos?:{todo_id:string;title:string;state:'due_today'|'overdue';days_overdue:number;status:string;note:string}[];following?:string[]};
     context?: ContextView;
     retrieval?: UnifiedRetrievalResult;
     user_scope: string;
@@ -208,6 +218,13 @@ export interface HostOptions {
     now?: () => Date;
 }
 const hash = (s: unknown): string => createHash('sha256').update(JSON.stringify(s)).digest('hex');
+/** Proactive sources whose messages skip NotificationService: no admission, no daily cap, no quiet-hours deferral here. Every other source is gated. */
+const PROACTIVE_EXEMPT:ReadonlySet<ProactiveEnvelope['source']['type']>=new Set(['schedule','orchestration','space_task']);
+const proactiveEnvelope=(kind:ProactiveEnvelope['kind'],source:ProactiveEnvelope['source'],urgency:ProactiveEnvelope['urgency']):ProactiveEnvelope=>({v:1,kind,source:{type:source.type,id:source.id.slice(0,512),...(source.title?{title:source.title.slice(0,120)}:{})},admission:PROACTIVE_EXEMPT.has(source.type)?'exempt':'gated',urgency});
+const opaqueTag=(value:string)=>createHash('sha256').update(value).digest('base64url').slice(0,22);
+/** Phone notice tags: a schedule's notices replace each other, every task result keeps its own, a digest slot's group has one, the rest share one slot. */
+const proactiveNoticeTag=(e:ProactiveEnvelope,id:string)=>e.source.type==='schedule'?noticeTag(e.source.id):e.group!==undefined?opaqueTag('group\0'+e.group):['task_result','task_outcome','task_progress'].includes(e.kind)?opaqueTag('message\0'+id):opaqueTag('proactive\0shared');
+type ProactiveRow={id:string;text:string;proactive:ProactiveEnvelope}&Partial<Omit<Conversation['messages'][number],'id'|'text'|'proactive'|'conversation_id'|'role'|'origin'>>;
 const reminderBasisSchema=MemoryEntrySchema.pick({content:true,kind:true,origin:true,memory_scope:true,topic:true,life:true,commitment:true,corrected_to:true,confidence_note:true}).strip();
 const reminderBasis=(entry:MemoryEntry):string=>hash(reminderBasisSchema.parse(entry));
 const goalProposalRevision=(id:string,title:string,criteria:string,cadence:string)=>hash(['goal-proposal',id,title,criteria,cadence]).slice(0,32);
@@ -221,8 +238,12 @@ export function countSourceGroundedContextCards(cards:readonly {tab:'ideas'|'goa
 const VOICE_KINDS:readonly string[]=['brief','suggestion','news'];
 /** Rewrite plus synthesis may delay one proactive message by at most this long before it goes out as text. */
 const VOICE_BUDGET_MS=20_000;
-/** A feed item's chat message, including the repeats a snooze presents again. */
-const isFeedMessage=(id:string,feeds:ReadonlySet<string>)=>[...feeds].some(feed=>id===feed||id==='feed:'+feed||id.startsWith('feed:'+feed+':'));
+/** The conversation message id a notification without a feed of its own takes. */
+const notificationMessageId=(message:Pick<NotificationInput,'event_key'|'revision'|'occurrence'>)=>'notification:'+hash([message.event_key,message.revision,message.occurrence]);
+/** Whether a chat message is a feed item's own (see `#presentMessage`): `feed:<id>`, or `task:<work id>` for a task result, each followed by `:<occurrence hash>` when a snooze presents it again. */
+const isMessageOfFeed=(id:string,feed:Pick<FeedItem,'id'>&Partial<Pick<FeedItem,'task_ref'>>)=>['feed:'+feed.id,...(feed.task_ref?['task:'+feed.task_ref.work_id]:[])].some(root=>id===root||id.startsWith(root+':'));
+/** A feed item's chat message by feed id, including the repeats a snooze presents again. */
+const isFeedMessage=(id:string,feeds:ReadonlySet<string>)=>[...feeds].some(feed=>id===feed||isMessageOfFeed(id,{id:feed}));
 interface PreparedVoice {key:string;draft:VoiceDraft}
 export type PresentationMode = 'background' | 'workbench' | 'orb'
 export type GoalCheckinOutcome='skipped'|'waiting'|'pending'|'done'|'capped'|'none'|'empty'|'admitted'|'discarded'|'invalidated'|'failed'
@@ -321,11 +342,10 @@ export class PersonalAgentHost {
     spaceBuildProgress(id:string){return this.#spaceBuilds.get(id)?.progress}
     endSpaceBuild(id:string):void{this.#spaceBuilds.delete(id)}
     /** A delegated task's result, as an assistant message in the conversation it came from (15 §P4); once per id. */
-    deliverSpaceResult(input:{id:string;conversation:string;text:string}):Promise<boolean>{return this.#serial(async()=>{
+    deliverSpaceResult(input:{id:string;conversation:string;text:string;task:string}):Promise<boolean>{return this.#serial(async()=>{
         const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===input.conversation)
         if(!item||item.messages.some(message=>message.id===input.id))return false
-        item.messages.push({id:input.id,conversation_id:item.id,role:'assistant',text:input.text.slice(0,16000),created_at:this.#now().toISOString(),delivery:'completed',read:false})
-        item.updated_at=this.#now().toISOString()
+        this.#deliverProactive(next,item,{id:input.id,text:input.text,delivery:'completed',read:false,proactive:proactiveEnvelope('task_result',{type:'space_task',id:input.task},'low')})
         await this.#commit(next);return true
     })}
     #spaceTasks:(()=>unknown[])|undefined;#spaceTasksOff:(()=>void)|undefined;
@@ -333,6 +353,25 @@ export class PersonalAgentHost {
     /** 15 §P4: hands a task to another device of the Space (Plan and Build sessions); set by the assembly. */
     spaceDelegate:((input:{goal:string;acceptance:string[];title?:string|undefined;device?:string|undefined;conversation:string})=>{task:string;device:string}|{error:string})|undefined;
     spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
+    /** The user's "@设备名 …" message and the hand-over reply, stored as one completed exchange. */
+    #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{
+        // As a plain message's own step: closed, or the conversation cleared while this waited, nothing is handed over.
+        if(!this.#opened)throw Error('unavailable');
+        if(this.#clearingConversations.has(id))throw Error('conversation_clearing');
+        const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===id);
+        if(!item)throw Error('conversation_not_found');
+        if(requestId&&item.messages.some(message=>message.request_id===requestId))return;
+        const history=item.messages.filter(message=>!message.schedule_ref?.run_id).map(message=>({role:message.role,text:message.text}));
+        // What the message carried goes along, as the model here would have seen it: material, not instructions.
+        const material=[context.prepared?.text];
+        if(sourceTodo&&!references?.some(ref=>ref.kind==='todo'&&ref.id===sourceTodo.id)){const todo=this.life.snapshot().todos.find(todo=>todo.id===sourceTodo.id);if(todo)material.push(JSON.stringify({kind:'todo',title:todo.title,note:todo.note,status:todo.status,due:todo.due}))}
+        const out=this.spaceDelegate?.({goal:mentionGoal(mention.goal,history,material.filter(Boolean).join('\n')),acceptance:[],title:mention.goal.slice(0,40),device:mention.target.device,conversation:id})??{error:'space_unavailable'};
+        const now=this.#now().toISOString(),userId=randomUUID();
+        item.messages.push({id:userId,conversation_id:id,role:'user',generation_status:'completed',text,...(sourceTodo?{source_todo:sourceTodo}:{}),...(references?{references}:{}),created_at:now,...(requestId?{request_id:requestId}:{})});
+        item.messages.push({id:randomUUID(),conversation_id:id,role:'assistant',reply_to:userId,text:mentionReply(mention.goal,'error' in out?mention.target.name:out.device,'error' in out?out.error:undefined),created_at:now});
+        item.updated_at=now;
+        await this.#commit(next);
+    })}
     async stopLocalBuild(id:string):Promise<void>{this.#localBuildAuthority.delete(id);await this.#conversationPool?.stopBuild(id);await this.#conversationRuns.get(id);const item=this.#state.conversations.items.find(item=>item.id===id);if(item?.build&&['running','awaiting_approval'].includes(item.build.status))await this.updateLocalBuild(id,item.generation,{status:'paused',reason:'stopped',approval:null})}
     async stopLocalBuilds():Promise<void>{for(const item of this.#state.conversations.items.filter(item=>item.kind==='build'))await this.stopLocalBuild(item.id)}
     updateLocalBuild(id:string,generation:number,view:Pick<NonNullable<Conversation['build']>,'status'|'reason'|'approval'>&{reason_detail?:string|null}):Promise<void>{return this.#serial(async()=>{const next=structuredClone(this.#state),item=next.conversations.items.find(item=>item.id===id);if(item?.generation!==generation||!item.build)return;item.build={...item.build,...view,reason_detail:view.reason_detail??null,log_revision:(item.build.log_revision??0)+1};await this.#commit(next)})}
@@ -585,8 +624,8 @@ export class PersonalAgentHost {
             if(!await this.appContext.validateRefs(summary.evidence_refs,summary.consumer??null,run.task_id!))throw Error('context_authorization_changed')
             const at=this.#now().toISOString(),inbox=next.conversations.items.find(item=>item.id==='chat:main')!
             next.feed.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_id:run.task_id!,schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,kind:'task_result',title:run.definition.title.slice(0,120),why_now:'定时 Agent 任务已验收',evidence_refs:summary.evidence_refs.slice(0,16),memory_refs:[],source:{type:'task',ref:run.task_id!},task_ref:{work_id:run.task_id!},subject_key:key,suggestion_id:null,priority:40,created_at:at,updated_at:at,expires_at:null,user_state:'new',snooze_until:null,lifecycle:'resolved',delivery:{presented_at:null,notified_at:null,spoken_at:null},prepared:{trust:'untrusted_external',text:summary.text.slice(0,12000),evidence_refs:summary.evidence_refs.slice(0,16)},action_label:'继续讨论'})
-            inbox.messages.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,conversation_id:inbox.id,role:'assistant',text:(run.definition.title+'\n'+summary.text).slice(0,16000),created_at:at,delivery:'completed'})
-            inbox.updated_at=at
+            // The one bubble for this run: the feed's notification only mirrors it to other channels (see #presentMessage).
+            this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
@@ -611,9 +650,8 @@ export class PersonalAgentHost {
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-outcome:'+run.run_id,inbox=next.conversations.items.find(item=>item.id==='chat:main')
             if(!inbox||inbox.messages.some(item=>item.id===key))return
-            const at=this.#now().toISOString()
-            inbox.messages.push({id:key,conversation_id:inbox.id,role:'assistant',origin:'proactive',text:text.slice(0,16000),created_at:at,delivery:'completed'})
-            inbox.updated_at=at
+            // A missed run is written but not pushed: in a shared Space another device may have run that slot, and its notice shares this tag.
+            this.#deliverProactive(next,inbox,{id:key,text,delivery:'completed',proactive:proactiveEnvelope('task_outcome',{type:'schedule',id:run.schedule_id,title:run.definition.title},outcome==='missed'?'low':'normal')})
             await this.#commit(next)
         })
     }
@@ -743,7 +781,7 @@ export class PersonalAgentHost {
                 }
             }catch{/* this run retries on the next tick without blocking the others */}
             for(const run of this.schedules.terminalRuns())if(!run.terminal_summary?.published)try{await this.publishScheduledResult(run.run_id)}catch{/* retry this delivery on the next tick */}
-            if(this.spaceSchedules)for(const run of this.schedules.terminalRuns())if(run.terminal_summary?.published)try{await this.spaceSchedules.finished(run)}catch{/* the log and notice are best effort */}
+            if(this.spaceSchedules)for(const run of this.schedules.terminalRuns())if(run.terminal_summary?.published)try{this.spaceSchedules.finished(run)}catch{/* the log is best effort */}
             let prepared=this.schedules.activeRuns().filter(run=>{if(run.stage!=='prepared'||!run.task_id)return false;const task=this.tasks.get(run.task_id);return !['completed','cancelled'].includes(task.phase)||this.tasks.hasUnresolvedExecution(task.id)}).length
             for(const run of this.schedules.activeRuns()){
                 if(run.stage==='prepared'||!run.task_id)continue
@@ -783,7 +821,8 @@ export class PersonalAgentHost {
         if(guard?.task_id){const task=this.tasks.list().find(t=>t.id===guard.task_id);if(!task||task.goal_revision!==guard.goal_revision||task.phase==='cancelled'||(message.kind==='task_progress'&&['completed','failed'].includes(task.phase))||(guard.work_id&&!task.work_ids.includes(guard.work_id)))return 'invalid';}
         if(guard?.evidence_refs&&!await this.#valid({evidence_refs:guard.evidence_refs,memory_refs:[]}))return 'invalid';
         const feedId=feedSourceId(message);
-        if(feedId!==undefined){const item=this.#state.feed.find(f=>f.id===feedId);if(!item||item.lifecycle==='invalidated'||item.user_state==='dismissed'||feedNotificationKey(this.#feedNotification(item))!==feedNotificationKey(message))return 'invalid';if((item.schedule_ref?.run_id?!await this.scheduledResultAuthorized(item.schedule_ref.run_id):!await this.#valid(item))||!this.#goalProposalEvidenceIntact(item))return 'invalid';if(item.snooze_until&&Date.parse(item.snooze_until)>this.#now().getTime())return 'defer';}
+        // A message a digest slot released goes only while its item is still in that group (a later slot may have taken it again).
+        if(feedId!==undefined){const item=this.#state.feed.find(f=>f.id===feedId);if(!item||item.lifecycle==='invalidated'||item.user_state==='dismissed'||message.group!==undefined&&(item.arbitration?.group??message.group)!==message.group||feedNotificationKey(this.#feedNotification(item))!==feedNotificationKey(message))return 'invalid';if((item.schedule_ref?.run_id?!await this.scheduledResultAuthorized(item.schedule_ref.run_id):!await this.#valid(item,false,true))||!this.#goalProposalEvidenceIntact(item))return 'invalid';if(this.#timelinePending(item))return 'defer';if(item.snooze_until&&Date.parse(item.snooze_until)>this.#now().getTime())return 'defer';}
         if(message.source.type==='conversation_runtime'&&!this.#state.conversations.items.some(c=>c.id===message.source.id&&String(c.generation)===message.source.version))return 'invalid';
         if(message.source.type==='task_waiting'&&!this.tasks.list().some(t=>t.id===message.source.id&&t.phase==='waiting'))return 'invalid';
         if(message.source.type==='approval'&&!this.#pendingDecisions().pending_approvals.some(a=>a.approval_id===message.source.id))return 'invalid';
@@ -791,7 +830,8 @@ export class PersonalAgentHost {
         // Any goal in the summary that is gone, not active or muted voids the whole summary; the next tick rewrites it for the rest.
         if(message.source.type===goalCheckinSource){if(!this.#checkinEligible(guard?.goal_ids??[]))return 'invalid';if(!this.#online())return 'defer';}
         if(message.priority>=100)return 'valid';
-        // News is capped on its own: it must never use up the allowance that briefs and suggestions share.
+        if(['brief','suggestion','news'].includes(message.kind)&&this.#avoidConversation(message,feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId)))return 'defer';
+        // News is capped on its own, every article counting (one released with a digest slot's group too): it must never use up the allowance that briefs and suggestions share.
         if(message.kind==='news'){
             const item=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
             if(!item||!this.#state.settings.discovery_enabled||!this.news.snapshot().enabled||(item.expires_at&&Date.parse(item.expires_at)<=this.#now().getTime()))return 'invalid';
@@ -801,29 +841,71 @@ export class PersonalAgentHost {
         }
         if(isQuietTime(this.#state.settings,this.#now()))return 'defer';
         const proactive=['brief','suggestion'] as const;
-        return proactive.some(kind=>kind===message.kind)&&this.notifications.deliveredToday(proactive,dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime())>=(this.#state.settings.proactive_daily_cap??5)?'defer':'valid';
+        // A digest slot's group counts once: a message of a group already counted does not count again.
+        return proactive.some(kind=>kind===message.kind)&&!(message.group!==undefined&&this.notifications.groupAccepted(message.group,proactive))&&this.notifications.deliveredToday(proactive,dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime(),true)>=(this.#state.settings.proactive_daily_cap??5)?'defer':'valid';
     }
+    /** A gated message waits while the user is talking; `now` waits at most `NOW_AVOID_MAX_MS`. Scheduled results are exempt, non-feed messages count as `now`. */
+    #avoidConversation(message:NotificationInput,feed:FeedItem|undefined):boolean{if(feed?.schedule_ref)return false;const now=this.#now().getTime();return avoidsConversation(feed&&!feed.snooze_until?feed.arbitration?.tier??'now':'now',message.created_at,now,conversing(this.#state.conversations,now))}
     /** Host-internal derived progress; `stale` means the user edited the goal after it was written. */
     goalProgress(goalId:string):(GoalProgress&{stale:boolean})|null{const goal=this.life.snapshot().goals.find(g=>g.id===goalId),row=this.#state.goal_progress.find(r=>r.goal_id===goalId);return goal&&row?{...structuredClone(row),stale:row.goal_version!==goal.version}:null}
     recordGoalProgress(input:GoalProgress):Promise<void>{const row=goalProgressSchema.parse(input);return this.#serial(async()=>{const goals=this.life.snapshot().goals,goal=goals.find(g=>g.id===row.goal_id);if(!goal)throw Error('goal_not_found');if(goal.version!==row.goal_version)throw Error('version_conflict');const next=structuredClone(this.#state);next.goal_progress=[...next.goal_progress.filter(r=>r.goal_id!==row.goal_id&&goals.some(g=>g.id===r.goal_id)),row];await this.#commit(next)})}
     #pruneGoalProgress():Promise<void>{return this.#serial(async()=>{const goals=this.life.snapshot().goals;if(this.#state.goal_progress.every(r=>goals.some(g=>g.id===r.goal_id)))return;const next=structuredClone(this.#state);next.goal_progress=next.goal_progress.filter(r=>goals.some(g=>g.id===r.goal_id));await this.#commit(next)})}
+    /** The phones' notice of a proactive message; set by the assembly while a Space is synced. */
+    proactivePush:((notice:Notice,tag:string)=>Promise<unknown>)|undefined;
+    /** Pushes queued against a state, sent once that state is committed and the write queue has moved on. */
+    readonly #proactivePushes=new WeakMap<PersonalState,{conversation:string;id:string;text:string;proactive:ProactiveEnvelope}[]>();
+    /**
+     * The one way a proactive assistant message enters a conversation: idempotent by id, always `origin:'proactive'` with its envelope.
+     * A changed text is updated in place (its voice dropped); only a first insert of a non-low message queues a phone push, and of a digest slot's group only the first message to arrive. The caller commits `next`.
+     */
+    #deliverProactive(next:PersonalState,conversation:Conversation,row:ProactiveRow):'inserted'|'updated'|'unchanged'{
+        const at=this.#now().toISOString(),text=row.text.slice(0,16000),previous=conversation.messages.find(m=>m.id===row.id);
+        if(previous){if(previous.text===text)return 'unchanged';previous.text=text;delete previous.voice;conversation.updated_at=at;return 'updated'}
+        const pushed=row.proactive.group!==undefined&&conversation.messages.some(m=>m.proactive?.group===row.proactive.group);
+        conversation.messages.push({created_at:at,...row,text,conversation_id:conversation.id,role:'assistant',origin:'proactive'});conversation.updated_at=at;
+        if(row.proactive.urgency!=='low'&&!pushed)this.#proactivePushes.set(next,[...(this.#proactivePushes.get(next)??[]),{conversation:conversation.id,id:row.id,text,proactive:row.proactive}]);
+        return 'inserted';
+    }
+    /** Fire and forget: the network never holds the write queue, and a failed push leaves the message where it is. */
+    #pushProactive(p:{conversation:string;id:string;text:string;proactive:ProactiveEnvelope}):void{
+        const push=this.proactivePush;if(!push)return;
+        const e=p.proactive,title=e.source.title??p.text.split('\n')[0]!,body=p.text.startsWith(title+'\n')?p.text.slice(title.length+1):p.text;
+        const ids=NOTICE_ID.test(p.conversation)&&NOTICE_ID.test(p.id)?{conversation:p.conversation,message:p.id}:{};
+        void (async()=>push({kind:e.kind==='task_result'||e.kind==='task_outcome'?'result':'message',title,body,...ids},proactiveNoticeTag(e,p.id)))().catch(()=>{/* best effort: the message is in the conversation */});
+    }
+    /** The envelope of a message NotificationService admitted. */
+    #notificationEnvelope(message:NotificationInput,feed:FeedItem|undefined):ProactiveEnvelope{
+        const kind:ProactiveEnvelope['kind']=feed?.goal_checkin?'checkin':message.kind==='task_result'||message.kind==='task_progress'||message.kind==='brief'||message.kind==='suggestion'||message.kind==='news'?message.kind:'attention';
+        const work=message.guard?.work_id??message.guard?.task_id,title=(feed?.title??message.title).trim();
+        const source:ProactiveEnvelope['source']=feed?.goal_checkin?{type:'goal',id:feed.id}:feed?kind==='task_result'&&feed.task_ref?{type:'task',id:feed.task_ref.work_id}:{type:feed.source.type,id:feed.source.ref||feed.id}:message.source.type==='task_waiting'?{type:'task',id:message.source.id}:work?{type:'task',id:work}:{type:'conversation',id:message.source.id};
+        const e=proactiveEnvelope(kind,{...source,...(title?{title}:{})},kind==='task_progress'?'low':message.priority>=100?'high':'normal');
+        const why=feed?.why_now.trim().slice(0,200),refs=feed?.evidence_refs.slice(0,16).map(ref=>ref.slice(0,512));
+        return {...e,...(why?{why_now:why}:{}),...(refs?.length?{evidence_refs:refs}:{}),...(message.group!==undefined?{group:message.group.slice(0,128)}:{}),...(feed?.action_label?{actions:[{type:'continue' as const,label:feed.action_label.slice(0,80)}]}:{})};
+    }
     async #presentNotification(message:NotificationInput):Promise<void>{
         const prepared=await this.#prepareVoice(message),voice=prepared==='text'?undefined:prepared;
         try{await this.#presentMessage(message,voice,prepared!==undefined)}finally{if(voice)await this.#settleVoice(voice)}
     }
     async #presentMessage(message:NotificationInput,voice:PreparedVoice|undefined,attempted:boolean):Promise<void>{
         await this.#serial(async()=>{if(!this.localNotifications)throw Error('notification_route_changed');const next=structuredClone(this.#state);const feedId=feedSourceId(message),feed=feedId!==undefined?next.feed.find(f=>f.id===feedId):undefined;
-        // Speaking a message takes time whether or not it worked: what is no longer presentable by now is left to the service's retry.
-        if(attempted&&(await this.notificationValidity(message).catch(()=>'defer')!=='valid'||message.expires_at!==null&&message.expires_at<=this.#now().getTime()))throw Error('notification_deferred');
+        // Speaking a message takes time whether or not it worked: what is no longer presentable by now is left to the service's retry. A message of a digest slot's group
+        // is checked here in the write queue as well: a dismissal or purge that landed after the service's last check stops it.
+        if((attempted||message.group!==undefined)&&(await this.notificationValidity(message).catch(()=>'defer')!=='valid'||message.expires_at!==null&&message.expires_at<=this.#now().getTime()))throw Error('notification_deferred');
         const owner=feed?.task_ref?next.conversations.items.find(c=>c.id===next.conversations.work_owners[feed.task_ref!.work_id]):undefined;
         const durableTask=feed?.task_ref?this.tasks.list().find(t=>t.work_ids.includes(feed.task_ref!.work_id)||feed.task_ref!.work_id==='verified:'+t.id+':'+t.goal_revision):undefined;if(owner&&durableTask&&(durableTask.conversation_generation??0)!==owner.generation)return;
-        const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):'notification:'+hash([message.event_key,message.revision,message.occurrence]);
-        const text=(message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body).slice(0,16000),previous=conversation.messages.find(m=>m.id===id);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
+        const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):notificationMessageId(message);
+        const text=(message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body).slice(0,16000);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
         // Approval and confirmation requests already have an actionable card at the composer; a
         // duplicate chat bubble would repeat the same request and survive after it is decided.
         const decisionNotice=message.source.type==='approval'||message.source.type==='confirmation';
         const progressDuringDecision=message.kind==='task_progress'&&this.#pendingDecisions().pending_approvals.some(row=>row.task_id!==undefined&&row.task_id===message.guard?.task_id);
-        if(previous?.text!==text&&!alreadyGenerated&&!decisionNotice&&!progressDuringDecision){if(previous){previous.text=text;delete previous.voice}else conversation.messages.push({...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),created_at:this.#now().toISOString(),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})});conversation.updated_at=this.#now().toISOString();await this.#commit(next)}
+        // A scheduled run's result is already in the conversation (publishScheduledResult); its feed only mirrors it to other channels.
+        const scheduledReceipt=!!feed?.schedule_ref?.run_id;
+        const delivered=!alreadyGenerated&&!decisionNotice&&!progressDuringDecision&&!scheduledReceipt?this.#deliverProactive(next,conversation,{...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,text,proactive:this.#notificationEnvelope(message,feed),...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})}):'unchanged';
+        // Said: what entered the conversation now covers overlapping matters (the item, and the members of its group it covers); a message already there (its said state lost) was said when it was written.
+        const written=delivered==='unchanged'&&feed?.arbitration&&!feed.arbitration.said_at?conversation.messages.find(m=>m.id===id&&m.role==='assistant'):undefined;
+        const at=written?.created_at??this.#now().toISOString();let said=false;if((delivered==='inserted'||written)&&feed)for(const item of next.feed)if(item.arbitration&&!item.arbitration.said_at&&(item.id===feed.id||item.arbitration.covered_by===feed.id)){item.arbitration.said_at=at;said=true}
+        if(delivered!=='unchanged'||said)await this.#commit(next);
         if(feed&&(!feed.delivery.spoken_at||message.occurrence!=='initial'))await this.#pool(feed);
         });
     }
@@ -885,7 +967,7 @@ export class PersonalAgentHost {
             if(this.#urgentIntents())this.#voiceHurry.abort();
             return this.#notificationRelay;
         }
-        const run=(async()=>{await this.#decisionNotifications();do{if(this.#urgentIntents())this.#voiceHurry.abort();else this.#voiceHurry=new AbortController();for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
+        const run=(async()=>{await this.#decisionNotifications();do{if(this.#urgentIntents())this.#voiceHurry.abort();else this.#voiceHurry=new AbortController();for(const [key,message]of Object.entries(this.#state.notification_intents)){await this.notifications.publish(message);await this.#serial(async()=>{const next=structuredClone(this.#state);delete next.notification_intents[key];await this.#commit(next)})}await this.notifications.dispatch();await this.#settleDeliveries()}while(this.#notificationReady&&Object.keys(this.#state.notification_intents).length>0)})();
         this.#notificationRelay=run;void run.then(()=>{this.#notificationError=null},error=>{this.#notificationError=error instanceof Error?error.message:'notification_admission_failed';this.#notify()});void run.finally(()=>{if(this.#notificationRelay===run)this.#notificationRelay=undefined}).catch(()=>{/* caller owns the result */});return run;
     }
     async publishNotification(message:NotificationInput,valid?:()=>boolean):Promise<void>{if(valid){this.#runtimeNotificationGuards.set(message.event_key,valid);if(this.#runtimeNotificationGuards.size>2048)this.#runtimeNotificationGuards.delete(this.#runtimeNotificationGuards.keys().next().value!);}await this.#serial(async()=>{const next=structuredClone(this.#state);next.notification_intents[hash([message.event_key,message.revision,message.occurrence])]=message;await this.#commit(next)});await this.flushNotifications();}
@@ -1027,6 +1109,7 @@ export class PersonalAgentHost {
     readonly profileWarmup: ProfileWarmup;
     readonly profileRemark: ProfileRemark;
     readonly life: LifeService;
+    readonly todoReminders: TodoReminders;
     readonly tasks:TaskService;
     #voiceTransition=false;
     #clearingConversations=new Set<string>();
@@ -1099,7 +1182,7 @@ export class PersonalAgentHost {
     voiceConversationId():string|null{return this.#state.conversations.voice_id??null}
     conversationSnapshot(maxHomeBytes=256*1024){
         const c=this.#state.conversations,selected=c.items.find(item=>item.id===c.selected_id),home=c.items.find(item=>item.id==='chat:main')?.messages??[];
-        const receipts=this.#state.feed.filter(feed=>feed.task_ref&&!home.some(message=>message.id==='feed:'+feed.id||message.turn_id==='task:'+feed.task_ref!.work_id)).map(feed=>({id:'feed:'+feed.id,conversation_id:c.work_owners[feed.task_ref!.work_id]??'chat:main',role:'assistant' as const,text:feed.title,created_at:feed.updated_at}));
+        const receipts=this.#state.feed.filter(feed=>feed.task_ref&&!home.some(message=>isMessageOfFeed(message.id,feed)||message.turn_id==='task:'+feed.task_ref!.work_id)).map(feed=>({id:'feed:'+feed.id,conversation_id:c.work_owners[feed.task_ref!.work_id]??'chat:main',role:'assistant' as const,text:feed.title,created_at:feed.updated_at}));
         const result={selected_id:c.selected_id,voice_id:c.voice_id,...(this.#stateNotice?{state_notice:{...this.#stateNotice}}:{}),...(c.voice_id&&this.#conversationPool?.capabilities(c.voice_id)?{voice_capabilities:this.#conversationPool.capabilities(c.voice_id)}:{}),unread_count:c.items.reduce((count,item)=>count+conversationUnreadCount(item),0),items:c.items.filter(item=>item.kind!=='schedule').map(item=>({id:item.id,kind:item.kind,unread_count:conversationUnreadCount(item),title:item.title,last_message:item.messages.at(-1)?.text.slice(0,160)??'',generation_status:item.messages.findLast(message=>message.role==='user')?.generation_status,mode:item.mode??'chat',plan:item.plan,build:item.build?{...item.build,computer_use:this.computerUseState(item.id)}:undefined,coding_target:item.coding_target,subject_key:item.subject_key,created_at:item.created_at,updated_at:item.updated_at,generation:item.generation})),messages:structuredClone(selected?.messages??[]),home_messages:[] as typeof home,home_truncated:false};
         // Schedule cleanup can remove a conversation while its work-owner mapping remains.
         const visibleIds=new Set(c.items.filter(item=>item.kind!=='schedule').map(item=>item.id));
@@ -1153,6 +1236,10 @@ export class PersonalAgentHost {
         if(!this.#conversationPool.acceptsText(id))throw Error('conversation_busy');
         if(requestId){const prior=conversation.messages.find(message=>message.request_id===requestId);if(prior){if(prior.text!==text||canonicalJson(prior.source_todo??null)!==canonicalJson(sourceTodo??null)||canonicalJson(prior.references??null)!==canonicalJson(context.references??null))throw Error('request_id_conflict');return}}
         if(sourceTodo){const todo=this.life.snapshot().todos.find(todo=>todo.id===sourceTodo.id);if(todo?.version!==sourceTodo.version)throw Error('source_todo_conflict')}
+        // "@设备名 …" in a chat goes straight to that device as a delegated task (15 §P4); the model is not asked to pick it.
+        // Not in Plan: a plan's draft is the plan's, never a hand-over.
+        const mention=!context.resume&&(conversation.kind==='chat'||conversation.kind==='topic')&&conversation.mode!=='plan'&&this.spaceDelegate?parseDeviceMention(text,distinctNames(this.spaceDelegateTargets?.()??[])):null;
+        if(mention){await this.#handOffMention(id,text,mention,requestId,sourceTodo,context);return}
         // Resume is a control action, not a user message: the workbench adds its own host context.
         // The continuation reply is attached to the previous visible user message so Build steps
         // stay grouped and the transcript gains no literal "Resume" bubble.
@@ -1296,8 +1383,10 @@ export class PersonalAgentHost {
         if(this.#productMemory())return true;
         return refs.memory_refs.length===0&&[...refs.evidence_refs,...(refs.prepared?.evidence_refs??[])].every(ref=>!!(this.options.evidence(ref)??this.#sources?.evidence?.(ref)));
     }
-    async #productDependencies(refs:Pick<Proposal,'memory_refs'|'evidence_refs'> & {memory_origin?:FeedItem['memory_origin'];schedule_ref?:FeedItem['schedule_ref'];prepared?:{evidence_refs:readonly string[]}|undefined},consumer?:string|null):Promise<boolean>{
+    async #productDependencies(refs:Pick<Proposal,'memory_refs'|'evidence_refs'> & {memory_origin?:FeedItem['memory_origin'];schedule_ref?:FeedItem['schedule_ref'];prepared?:{evidence_refs:readonly string[]}|undefined;deadline_todos?:FeedItem['deadline_todos']},consumer?:string|null):Promise<boolean>{
         if(refs.memory_origin==='non_product')return false;
+        // A triage names todos: a consumer gets it only if it may read every one of them, as it would read the todo itself.
+        if(consumer!==undefined&&refs.deadline_todos)for(const todo of refs.deadline_todos)if(!await this.appContext.validateRecord('todos',todo.todo_id,todo.version,consumer))return false;
         if(refs.schedule_ref?.run_id)return this.#scheduledProductDependencies(refs.schedule_ref.run_id,[...refs.evidence_refs,...(refs.prepared?.evidence_refs??[])],consumer);
         // Without a producing task identity an app hash cannot be safely reconstructed.
         if([...refs.evidence_refs,...(refs.prepared?.evidence_refs??[])].some(ref=>ref.startsWith('app:')))return false;
@@ -1332,14 +1421,15 @@ export class PersonalAgentHost {
         }
         return true;
     }
+    /** Model input without excluded items' messages. */
     #filterConversation(conversation:Readonly<Conversation>,excluded:readonly FeedItem[]):Conversation{
         const fromExcludedFeed=conversation.feed_ids.some(id=>excluded.some(item=>item.id===id));
-        return {...conversation,...(fromExcludedFeed?{prepared:null,title:'Conversation',subject_key:null}:{}),messages:conversation.messages.filter(message=>message.memory_origin!=='non_product'&&!excluded.some(item=>message.task_ids?.some(id=>id===item.task_id||id===item.task_ref?.work_id)===true||message.references?.some(ref=>ref.kind==='feed'&&ref.id===item.id)===true||message.id===item.id||message.id==='feed:'+item.id||message.id.startsWith('feed:'+item.id+':')||item.task_ref&&(message.turn_id==='task:'+item.task_ref.work_id||message.id==='task:'+item.task_ref.work_id||message.id.startsWith('task:'+item.task_ref.work_id+':'))))};
+        return {...conversation,...(fromExcludedFeed?{prepared:null,title:'Conversation',subject_key:null}:{}),messages:conversation.messages.filter(message=>message.memory_origin!=='non_product'&&!excluded.some(item=>message.task_ids?.some(id=>id===item.task_id||id===item.task_ref?.work_id)===true||message.references?.some(ref=>ref.kind==='feed'&&ref.id===item.id)===true||message.id===item.id||isMessageOfFeed(message.id,item)||item.task_ref&&message.turn_id==='task:'+item.task_ref.work_id))};
     }
     messageContextDependencies(message:Conversation['messages'][number]):ContextDependencies{
         let result=mergeContextDependencies(message.context_dependencies,this.referenceContextDependencies(message.references??[]),message.source_todo?{state:'tracked',items:[{kind:'app_record',section:'todos',id:message.source_todo.id,version:message.source_todo.version}]}:undefined);
         if(message.schedule_ref?.run_id)result=mergeContextDependencies(result,{state:'tracked',items:[{kind:'scheduled',run_id:message.schedule_ref.run_id}]});
-        const feeds=this.#state.feed.filter(feed=>message.task_ids?.some(id=>id===feed.task_id||id===feed.task_ref?.work_id)===true||message.id===feed.id||message.id==='feed:'+feed.id||message.turn_id==='task:'+feed.task_ref?.work_id||message.references?.some(ref=>ref.kind==='feed'&&ref.id===feed.id));
+        const feeds=this.#state.feed.filter(feed=>message.task_ids?.some(id=>id===feed.task_id||id===feed.task_ref?.work_id)===true||message.id===feed.id||isMessageOfFeed(message.id,feed)||message.turn_id==='task:'+feed.task_ref?.work_id||message.references?.some(ref=>ref.kind==='feed'&&ref.id===feed.id));
         for(const feed of feeds)result=mergeContextDependencies(result,this.feedContextDependencies(feed.id));
         return result;
     }
@@ -1568,7 +1658,7 @@ export class PersonalAgentHost {
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
           await authorize();signal.throwIfAborted();return result;
         }:undefined,()=>{this.#notify();this.#seedNews()},{job:()=>this.jobs.job('profile-warmup',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),...(options.backgroundAllowed?{allowed:()=>options.backgroundAllowed!('all')}:{}),participants:options.profileParticipantMessages===true,report:result=>appendAcceptanceCounts('profile_result',{['outcome_'+result.outcome]:1,latency_ms:result.latency_ms,items:result.items})}); this.workbenchContext=options.generateWorkbench?new DailyWorkbench({path:options.path+'.workbench-daily.json',legacyPath:options.path+'.context.json',generate:options.generateWorkbench,life:()=>this.life,changed:()=>this.#notify(),inputs:()=>this.#timelineInputs(),inputsReady:()=>this.#memoryReady,scope:()=>options.userScope+':'+this.#timelineScope(),timezone:()=>dailyBriefSettings(this.#state.settings).timezone,now:()=>this.#now(),ready:()=>this.#workbenchReady(),job:()=>this.jobs.job('workbench',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}):new WorkbenchContext(options.path+'.context.json',!options.memory()?.sourceProcessing&&options.generateContext?async(entries,signal)=>{const refs=[...new Set(entries.flatMap(entry=>entry.refs.map(ref=>ref.entry_id)))];const current=await this.#generationMemories(refs);const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[])];const authorized=entries.filter(entry=>entry.refs.every(ref=>allowed.some(item=>item.id===ref.entry_id&&item.version===ref.version)));signal.throwIfAborted();appendAcceptanceCounts('context_model',{eligible_candidates:authorized.length,model_calls:1});return withModelPurpose('context',()=>options.generateContext!(authorized,signal))}:undefined,()=>this.#notify(),{job:()=>this.jobs.job('context-cards',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy()}); this.projectDigests=new ProjectDigests(options.path+'.project-digests.json',options.generateDigests&&!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?(projects,signal)=>{const authorize=()=>{const allowed=new Map((this.#sources?.contextEntries?.()??[]).map(entry=>[entry.id,entry.version]));if(projects.some(project=>project.documents.some(d=>allowed.get(d.entry_id)!==d.version)))throw Error('processing_consent_required')};try{authorize()}catch(error){return Promise.reject(error instanceof Error?error:Error('processing_consent_required'))}appendAcceptanceCounts('digest_model',{projects:projects.length,model_calls:1});return withModelPurpose('digest',()=>options.generateDigests!(projects,signal,authorize))}:undefined,()=>this.#digestsChanged(),{job:()=>this.jobs.job('project-digests',RECORD_ONLY),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),report:result=>appendAcceptanceCounts('digest_result',{['outcome_'+result.outcome]:1,projects:result.projects,digests:result.digests,latency_ms:result.latency_ms})}); this.#store = new PersonalStore(options.path); this.tasks=new TaskService(options.path+'.tasks.json',()=>this.#contextAuthorityChanged(),taskId=>{if(this.#recovering||this.#recoveryBlocked.has(taskId))throw new TaskExecutionRejected('task_recovery_blocked')}); this.schedules=new ScheduleService(options.path+'.schedules.json',()=>this.#contextAuthorityChanged(),()=>this.#now()); // Only source processing shows its runs to clients (the profile status); the other jobs' records are bookkeeping.
-      this.jobs=new BackgroundJobLedger(options.path+'.jobs.json',job=>{if(job==='source-processing')this.#notify()},()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),...(options.backgroundAllowed?{allowed:()=>options.backgroundAllowed!('all')}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
+      this.jobs=new BackgroundJobLedger(options.path+'.jobs.json',job=>{if(job==='source-processing')this.#notify()},()=>this.#now());this.scheduledAuthority=new ScheduledRunAuthority(this.schedules,this.tasks);this.life=new LifeService(options.path+'.life.json',()=>this.#notify(),()=>options.memory()?.lifeBackend?.());this.todoReminders=new TodoReminders(options.path+'.todo-reminders.json',()=>this.life.snapshot().todos,()=>this.#now(),()=>this.#notify());this.taskLoop=new TaskLoop(this.tasks,{validateEvidence:task=>{if(!task.trigger)return Promise.resolve(true);return this.taskRuntime(task.id).validateEvidence?.(task)??Promise.resolve(false)},ready:task=>{if(this.#recovering||this.#recoveryBlocked.has(task.id))return false;try{return this.taskRuntime(task.id).ready?.(task)??true}catch{return true}},evaluate:(task,signal)=>{const port=this.taskRuntime(task.id);if(!port.evaluate)throw Error('task_evaluation_unavailable');return port.evaluate(task,signal)},execute:async(task,instruction,fence)=>{if(!task.execution_route)throw new TaskExecutionRejected('execution_route_required');try{this.taskRuntime(fence.task_id)}catch{throw new TaskExecutionRejected('task_runtime_unavailable')}let grant:TaskDispatchContext;try{grant=this.tasks.continuationContext(fence);this.tasks.validateContinuation(grant)}catch{throw new TaskExecutionRejected('task_continuation_stale')}await this.continueTask(grant,instruction)},publish:task=>task.trigger?this.publishScheduledResult(task.trigger.run_id):this.taskResult('verified:'+task.id+':'+task.goal_revision,'任务已完成：'+announcedGoal(task.goal),task),syncTodo:task=>this.life.completeTaskTodo(task)}); this.news=new NewsService({path:options.path+'.news.json',...(options.newsLanguage?{language:options.newsLanguage}:{}),...(options.rankNews&&!acceptanceEnabled()?{rank:options.rankNewsFallback?(interests,articles,signal)=>(this.#state.settings.news_rank_fallback!==false?options.rankNewsFallback!:options.rankNews!)(interests,articles,signal):options.rankNews}:{}),...(acceptanceEnabled()&&!acceptanceNewsEnabled()?{firstRefreshMs:null}:{}),...(options.backgroundAllowed?{allowed:()=>options.backgroundAllowed!('all')}:{}),changed:()=>this.#notify(),ranked:()=>{void this.#pushNews()}}); this.understanding=new PersonalUnderstanding({...(options.understand&&!acceptanceEnabled()?{pipeline:options.understand}:{}),life:this.life,changed:()=>this.#notify(),resolveCandidate:(row,signal,guard)=>{const memory=options.memory();if(!memory?.lifeBackend)return Promise.resolve(undefined);if(!memory.resolveLifeCandidate)throw Error('candidate_resolution_unavailable');return memory.resolveLifeCandidate(row,signal,guard)},source:()=>this.#understandingSource()}); }
     get path(): string { return this.options.path; }
     connectionChanged(): void { this.#timelineInvalidated();this.#contextAuthorityChanged(); }
     setConnectors(connectors: PersonalFeishu): void { this.#connectors = connectors; }
@@ -1576,7 +1666,11 @@ export class PersonalAgentHost {
     setSources(sources: PersonalSources): void { this.#sources = sources; }
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
     /** 14: the conversations the Space's `conversations` log keeps in step; edits commit like any other. */
-    syncConversations():DesktopConversations{return {state:()=>this.#state.conversations,edit:change=>this.#serial(async()=>{const next=structuredClone(this.#state);change(next.conversations);await this.#commit(next)})}}
+    syncConversations():DesktopConversations{return {state:()=>this.#state.conversations,edit:change=>this.#serial(async()=>{const next=structuredClone(this.#state);change(next.conversations);
+        // A like or dislike on a message already here is timed when it arrives (feedback statistics), unless the change set the time itself; a message arriving with one keeps its creation time.
+        const at=this.#now().toISOString(),before=new Map(this.#state.conversations.items.flatMap(c=>c.messages.map(m=>[c.id+'\n'+m.id,m] as const)));
+        for(const c of next.conversations.items)for(const m of c.messages){const prev=before.get(c.id+'\n'+m.id);if(prev&&prev.feedback!==m.feedback&&prev.feedback_at===m.feedback_at){if(m.feedback)m.feedback_at=at;else delete m.feedback_at}}
+        await this.#commit(next)})}}
     /** 14 §3.1: the personal settings as synced keys. */
     syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);/* Key by key: a value another device holds but this one cannot (an empty name, a malformed preset) stays in the formal state only, and the rest still applies. */for(const [key,value] of Object.entries(values)){const parsed=personalSettingsSchema.safeParse(applyPersonalSettings(next.settings,{[key]:value}));if(parsed.success)next.settings=parsed.data}await this.#commit(next)})}}
     #now(): Date { return this.options.now?.() ?? new Date(); }
@@ -1646,6 +1740,7 @@ export class PersonalAgentHost {
             await this.projectDigests.open({deferGeneration:true});
             const authorityResource=this.options.memory();
             await this.life.open();
+            await this.todoReminders.open();
             if(authorityResource!==this.options.memory())throw Error('context_authorization_changed');
             this.#authorizationResource=authorityResource;
             // A legacy hand-written self-introduction becomes a normal profile input once; failure never blocks startup and retries next open.
@@ -1663,10 +1758,7 @@ export class PersonalAgentHost {
                     const conversation=next.conversations.items.find(item=>item.id==='chat:main');
                     const id=`orchestration:${worker.worker_id}:${phase}`;
                     if(!conversation||this.#clearingConversations.has(conversation.id)||conversation.messages.some(message=>message.id===id))return;
-                    const at=this.#now().toISOString();
-                    conversation.messages.push({id,conversation_id:conversation.id,role:'assistant',origin:'proactive',text,created_at:at,...(worker.task_id?{task_ids:[worker.task_id]}:{})});
-                    
-                    conversation.updated_at=at;
+                    this.#deliverProactive(next,conversation,{id,text,...(worker.task_id?{task_ids:[worker.task_id]}:{}),proactive:phase==='start'?proactiveEnvelope('task_progress',{type:'orchestration',id:worker.worker_id},'low'):proactiveEnvelope('task_result',{type:'orchestration',id:worker.worker_id},'normal')});
                     await this.#commit(next);
                 }),
             });
@@ -1730,7 +1822,9 @@ export class PersonalAgentHost {
         this.#schedule();
         // Recovered tasks are already loaded; background processing must not gate connection readiness.
         void this.scheduledTaskTick().catch(()=>{/* durable runs retry on the next tick */});
-        this.#scheduledTimer=setInterval(()=>{if(this.workbenchContext instanceof DailyWorkbench)void this.workbenchContext.sync();void this.refreshTimeline().catch(()=>undefined);void this.scheduledTaskTick().catch(()=>{/* durable retry on next tick */})},60000);this.#scheduledTimer.unref();
+        void this.todoReminders.tick().catch(()=>{/* the next tick retries */});
+        // Todo reminders ride the same minute tick, outside the scheduled-run queue so a long run never delays them.
+        this.#scheduledTimer=setInterval(()=>{void this.todoReminders.tick().catch(()=>{/* the next tick retries */});if(this.workbenchContext instanceof DailyWorkbench)void this.workbenchContext.sync();void this.refreshTimeline().catch(()=>undefined);void this.scheduledTaskTick().catch(()=>{/* durable retry on next tick */})},60000);this.#scheduledTimer.unref();
     }
     close(): Promise<void> {
         this.#opened = false;
@@ -1781,6 +1875,7 @@ export class PersonalAgentHost {
             await this.news.close();
             await this.profileWarmup.close();
             await this.projectDigests.close();
+            await this.todoReminders.close();
             await this.life.close();
             await this.tasks.close();
             await this.schedules.close();
@@ -1839,10 +1934,34 @@ export class PersonalAgentHost {
         if(this.#now().getTime()>=this.#nextDiscovery){this.#nextDiscovery=this.#now().getTime()+this.#state.settings.discovery_interval_minutes*60000;void this.discover().catch(()=>{/* optional discovery */})}
         void this.runGoalProposer().catch(()=>{/* the next local date retries */});
         void this.runGoalCheckins().catch(()=>{/* the next tick retries */});
-        if(this.#briefing)return this.#briefing;
-        const run=this.#runBriefs();this.#briefing=run;
-        try{await run}finally{if(this.#briefing===run)this.#briefing=undefined}
+        // Before choosing what a slot says: let go of what expired unsent (the machine may have slept past it).
+        await this.#settleDeliveries();
+        // Sources, briefs and the digest read the same due slots, so what the sources add at a slot leaves with that slot's digest. A slot whose triage could not be settled waits for the next tick,
+        // at most `SOURCES_HOLD_MS` after its time, however long the reads take: a slot past it sends its digest before the sources run, and one short of it sends when the hold runs out
+        // while the reads go on. A triage that settles after its slot's digest went leaves its item to the next slot. One source run at a time: a tick that finds one still reading leaves it be.
+        // Right before a slot's digest goes its model brief is written (`#briefsFor`, one model call of at most 30 seconds, never held by the sources), so it leads the group; one that
+        // failed then is retried within the slot's window after the digest went, and arrives on its own with the slot's key.
+        const slots=dueDigestSlots(this.#state.settings,this.#now(),this.#state.dedupe),over=slots.filter(slot=>sourcesHoldOver(slot,this.#now())),rest=slots.filter(slot=>!over.includes(slot));
+        if(over.length){await this.#briefsFor(over);await this.runDigests(over).catch(()=>{/* an unclaimed slot retries on the next tick within its window */})}
+        const own=!this.#sourcesRun,sources=this.#sourcesRun??=this.#runSlotSources(slots).catch(()=>new Set(slots.map(slot=>slot.dedupe_key)));
+        if(own)void sources.finally(()=>{if(this.#sourcesRun===sources)this.#sourcesRun=undefined});
+        if(rest.length){
+            // A run an earlier tick started may not have read these slots: they count as held, until the next tick or their hold runs out.
+            const until=Math.min(...rest.map(slot=>Date.parse(slot.scheduled_at)+SOURCES_HOLD_MS));let timer:ReturnType<typeof setTimeout>|undefined;
+            const held=await Promise.race([own?sources:sources.then(()=>new Set(rest.map(slot=>slot.dedupe_key))),new Promise<null>(resolve=>{timer=setTimeout(resolve,Math.max(0,until-this.#now().getTime()),null);timer.unref?.()})]).finally(()=>clearTimeout(timer));
+            const ready=held?rest.filter(slot=>!held.has(slot.dedupe_key)):rest.filter(slot=>Date.parse(slot.scheduled_at)+SOURCES_HOLD_MS<=until);
+            if(ready.length){await this.#briefsFor(ready);await this.runDigests(ready).catch(()=>{/* an unclaimed slot retries on the next tick within its window */})}
+        }else if(own)await sources;
+        await this.#briefsFor(dueDigestSlots(this.#state.settings,this.#now(),[]).filter(slot=>this.#state.dedupe.includes(slot.dedupe_key)));
     }
+    /** One brief run at a time: a caller waits for the one running (at most its 30-second model call), then runs its own; `brief_runs` keeps a second attempt from starting within five minutes. */
+    async #briefsFor(slots:readonly DigestSlot[]):Promise<void>{
+        if(!slots.length)return;
+        while(this.#briefing)await this.#briefing.catch(()=>{/* its own slots record the failure */});
+        const run=this.#runBriefs(slots);this.#briefing=run;
+        try{await run}catch{/* a failed brief is recorded in brief_runs and retried */}finally{if(this.#briefing===run)this.#briefing=undefined}
+    }
+    #sourcesRun:Promise<Set<string>>|undefined;
     #goalRun:Promise<'skipped'|'empty'|'admitted'|'failed'>|undefined;
     /** At most one goal-proposal run per local date, only after new user messages; it never shares the brief slots. */
     runGoalProposer():Promise<'skipped'|'empty'|'admitted'|'failed'>{
@@ -1915,7 +2034,7 @@ export class PersonalAgentHost {
         if(action==='decline_goal'){
             const at=this.#now();
             next.goal_proposal_rejections=[...next.goal_proposal_rejections.filter(r=>r.topic_key!==proposal.topic_key&&Date.parse(r.until)>at.getTime()),{topic_key:proposal.topic_key,title:proposal.title,rejected_at:at.toISOString(),until:new Date(at.getTime()+30*86400000).toISOString()}].slice(-200);
-            item.user_state='dismissed';if(item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);return;
+            item.user_state='dismissed';if(item.arbitration)item.arbitration.dismissed_at=at.toISOString();if(item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);return;
         }
         if(revision!==proposal.revision||goalProposalRevision(item.id,proposal.title,proposal.success_criteria,proposal.cadence)!==proposal.revision)throw Error('stale_goal_proposal');
         await this.life.mutate({op:'create',kind:'goal',title:proposal.title,note:'',success_criteria:proposal.success_criteria,cadence:proposal.cadence},requestId);
@@ -1967,7 +2086,7 @@ export class PersonalAgentHost {
         if(!this.#online()||this.#firstActive?.date!==date||now.getTime()<this.#firstActive.at+goalCheckinJitterMs(date)||isQuietTime(this.#state.settings,now))return 'waiting';
         const settled=await this.#settleGoalCheckin(date);if(settled)return settled;
         // A full daily allowance would only defer the summary, so the model is not called.
-        if(this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime())>=(this.#state.settings.proactive_daily_cap??5))return 'capped';
+        if(this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime(),true)>=(this.#state.settings.proactive_daily_cap??5))return 'capped';
         // First check, before generation: only goals eligible now reach the model. The attempt is recorded before the call; the date is used only by an admitted summary.
         const ids=await this.#serial(async()=>{
             const run=this.#state.goal_checkins.runs[date],at=this.#now().getTime();
@@ -2049,7 +2168,7 @@ export class PersonalAgentHost {
             if(signal.aborted||!this.#opened)throw Error('brief_interrupted');
             if((await this.#discoveryDelivery(snapshot.recent_delivery)).length!==snapshot.recent_delivery.length)throw Error('brief_authorization_changed');
             if(!raw)return null;
-            const parsed=z.object({prepared:preparedContentSchema,action_label:z.string().trim().min(1).max(80),memory_refs:z.array(z.object({entry_id:z.string(),version:versionSchema}).strict()).max(16)}).strict().safeParse(raw);
+            const parsed=z.object({prepared:preparedContentSchema,action_label:z.string().trim().min(1).max(80),memory_refs:z.array(z.object({entry_id:z.string(),version:versionSchema}).strict()).max(16),covered:z.object({timeline_cards:z.array(z.string().min(1).max(512)).max(16),due_todos:z.array(z.string().min(1).max(256)).max(16)}).strict().optional()}).strict().safeParse(raw);
             if(!parsed.success)throw Error('invalid_preparation');
             const value=parsed.data,refs={evidence_refs:value.prepared.evidence_refs,memory_refs:value.memory_refs};
             if(!refs.evidence_refs.length&&!refs.memory_refs.length||refs.evidence_refs.some(r=>!snapshot.evidence_refs.includes(r))||refs.memory_refs.some(r=>!snapshot.memory.some(m=>m.id===r.entry_id&&m.version===r.version))||!await this.#valid(refs,true))throw Error('stale_preparation');
@@ -2060,6 +2179,9 @@ export class PersonalAgentHost {
                 const seen=(await Promise.all(snapshot.memory.map(item=>memory?.get?.(item.id)??Promise.resolve(null)))).filter((entry):entry is MemoryEntry=>!!entry);
                 if(seen.length!==snapshot.memory.length||(await this.authorizedGenerationEntries(seen)).length!==seen.length)throw Error('brief_authorization_changed');
                 if(memory?.canProcessEvidence&&!(await Promise.all((snapshot.daily?.evidence??[]).map(item=>memory.canProcessEvidence!(item.evidence_id,'extraction')))).every(Boolean))throw Error('brief_authorization_changed');
+                // The timeline cards it was given: every message ref of each still passes as evidence (the todos' memory mirrors are in `snapshot.memory`, checked above).
+                const sources=this.#briefSources.get(snapshot);
+                if(sources?.cards.size&&!await this.#valid({evidence_refs:[...new Set([...sources.cards.values()].flatMap(card=>card.refs))],memory_refs:[]},true))throw Error('brief_authorization_changed');
                 // Earlier deliveries are model input too: one revoked while the model ran may have leaked into the text.
                 if(snapshot.recent_delivery.some(item=>this.#state.feed.find(feed=>feed.id===item.id)?.lifecycle==='invalidated'))throw Error('brief_authorization_changed');
             }
@@ -2074,20 +2196,134 @@ export class PersonalAgentHost {
     async #finishBrief(key:string,status:'empty'|'failed'):Promise<void>{await this.#serial(async()=>{
         const next=structuredClone(this.#state),run=next.brief_runs[key];if(run?.status!=='processing')return;run.status=status;await this.#commit(next);
     })}
-    async #runBriefs():Promise<void>{
+    /** An item a digest may say: unexpired and still valid (a triage only while discovery is on, see `#valid`), and news only while discovery is on and the article passes push eligibility now (a `pending` re-rank waits). */
+    async #digestItemValid(item:FeedItem,cardPending=false):Promise<boolean>{return (item.expires_at===null||Date.parse(item.expires_at)>this.#now().getTime())&&await this.#valid(item,false,cardPending)&&(item.source.type!=='news'||this.#state.settings.discovery_enabled&&this.news.pushEligibility(item.source.ref)==='eligible')}
+    /** Items a digest slot released whose message will no longer be said wait again (see `releaseCovered`); it may still be said while its intent or a delivery of it is live or being sent. A model brief is over once its slot is no longer due. Mutates `next`. */
+    #releaseCovered(next:PersonalState):void{const now=this.#now().getTime(),sent=next.feed.filter(item=>item.arbitration?.reason==='brief'&&item.arbitration.group!==undefined);this.#markReached(next);releaseCovered(next.feed,item=>this.notifications.reached('feed:'+item.id)?.status==='sending'||item.lifecycle==='active'&&item.user_state!=='dismissed'&&item.snooze_until===null&&(item.expires_at===null||Date.parse(item.expires_at)>now)&&(Object.values(next.notification_intents).some(m=>feedSourceId(m)===item.id)||this.notifications.live('feed:'+item.id)));for(const item of sent)if(item.arbitration!.group===undefined)this.#endBrief(item);let due:Set<string|null>|undefined;for(const item of next.feed)if(this.#briefWaiting(item)&&!(due??=new Set(dueDigestSlots(next.settings,this.#now(),[]).map(briefKeyOf))).has(item.subject_key))this.#endBrief(item)}
+    /** A model brief written but not yet released with its slot. */
+    #briefWaiting(item:FeedItem):boolean{return item.arbitration?.reason==='brief'&&item.arbitration.group===undefined&&!item.arbitration.said_at&&(item.expires_at===null||Date.parse(item.expires_at)>this.#now().getTime())}
+    /** A model brief that missed its slot is over rather than waiting for a later one; dismissed and snoozed ones keep their own course. Mutates the item. */
+    #endBrief(item:FeedItem):void{const now=this.#now();if(item.lifecycle==='active'&&item.user_state!=='dismissed'&&item.snooze_until===null&&(item.expires_at===null||Date.parse(item.expires_at)>now.getTime()))item.expires_at=now.toISOString()}
+    /** What another channel took (or may have taken) counts as said, at the receipt's time. Mutates `next`. */
+    #markReached(next:PersonalState):void{for(const item of next.feed){const a=item.arbitration;if(!a||a.said_at)continue;const own=this.notifications.reached('feed:'+item.id);if(own&&own.status!=='sending')a.said_at=new Date(own.at).toISOString()}}
+    /** Records what went out elsewhere and lets go of group messages that expired unsent: after each dispatch, and before a slot is read. */
+    async #settleDeliveries():Promise<void>{
+        if(!this.#state.feed.some(item=>item.arbitration&&!item.arbitration.said_at&&(item.arbitration.group!==undefined||this.#briefWaiting(item)||this.notifications.reached('feed:'+item.id))))return;
+        await this.#serial(async()=>{const next=structuredClone(this.#state),before=JSON.stringify(next.feed);this.#releaseCovered(next);if(JSON.stringify(next.feed)!==before)await this.#commit(next)});
+    }
+    /** Feed items from the last 24 hours that may name a todo: not the triage's own, not withdrawn, citing memory. */
+    #todoCitingFeed(feed:readonly FeedItem[],now:Date):FeedItem[]{const since=now.getTime()-86400000;return feed.filter(f=>f.source.type!=='deadline'&&f.lifecycle!=='invalidated'&&f.memory_refs.length>0&&Date.parse(f.created_at)>since)}
+    /**
+     * What the triage reads outside the write queue: the memory entries mirroring todos that may come due (each checked as a reminder would be, by `#valid`),
+     * the life ids of the memories recent feed items cite, and which of those feed items were seen, so the commit can tell that one arrived since.
+     */
+    async #triageInputs(slot:DigestSlot):Promise<{mirrors:Map<string,MemoryEntry>;lifeOf:Map<string,string>;seen:Set<string>}>{
+        const citing=this.#todoCitingFeed(this.#state.feed,this.#now()),seen=new Set(citing.map(f=>f.id)),memory=this.#productMemory(),entries:MemoryEntry[]=[],pages=new Set<string>();let cursor:string|undefined;
+        if(memory?.list)do{const page=await memory.list({limit:100,...(cursor?{cursor}:{})});entries.push(...page.entries);if(!page.cursor)break;if(pages.has(page.cursor))throw Error('memory_cursor_cycle');pages.add(page.cursor);cursor=page.cursor}while(true);
+        const oldest=new Date(Date.parse(slot.local_date+'T00:00:00Z')-DEADLINE_STALE_DAYS*86400000).toISOString().slice(0,10),mirrors=new Map<string,MemoryEntry>(),lifeOf=new Map<string,string>();
+        for(const entry of entries)if(entry.life)lifeOf.set(entry.id,entry.life.id);
+        for(const entry of entries){const life=entry.life,due=life?.due;if(entry.kind!=='todo'||!life||!due||due>slot.local_date||due<oldest||entry.version===null)continue;if(await this.#valid({evidence_refs:[],memory_refs:[{entry_id:entry.id,version:entry.version}]},true))mirrors.set(life.id,entry)}
+        for(const id of new Set(citing.flatMap(f=>f.memory_refs.map(r=>r.entry_id))))if(!lifeOf.has(id)){const life=(await this.options.memory()?.get?.(id))?.life?.id;if(life!==undefined)lifeOf.set(id,life)}
+        return {mirrors,lifeOf,seen};
+    }
+    /**
+     * The rule-based deadline triage at each digest slot, except one a model brief leads (`#briefLeads`): that brief speaks of the todos due instead, whether or not it is written this time.
+     * Claimed once per slot in `proactive_said` (`sources:deadline:` + the slot key), and only once it settled, its reads included: a failed read leaves it to the next tick within the slot's window.
+     * Added untimed, so arbitration places it in the digest the same tick sends. Returns the keys of `slots` whose triage did not settle: the caller holds those digests back
+     * for at most `SOURCES_HOLD_MS`, so the next tick retries. A triage that settles after its slot's digest went (within the slot's window) waits for the next digest.
+     * Reads happen first; one commit per slot re-checks the claim, settings and feed it decided from, and decides from the state it writes.
+     */
+    async #runSlotSources(slots:readonly DigestSlot[]):Promise<Set<string>>{
+        const held=new Set<string>(),wanted=new Set(slots.map(slot=>slot.dedupe_key));
+        if(acceptanceEnabled()||!this.#opened||!this.#state.settings.discovery_enabled)return held;
+        for(const slot of dueDigestSlots(this.#state.settings,this.#now(),[])){
+            const triageKey='sources:deadline:'+slot.dedupe_key,triageDue=()=>this.#state.proactive_said[triageKey]===undefined&&!this.#briefLeads(this.#state.settings,slot);
+            if(!triageDue())continue;
+            const triage=await this.#triageInputs(slot).catch(()=>null);
+            const settled=await this.#serial(async()=>{
+                const now=this.#now(),at=now.toISOString();
+                // Settings as they are in the queue: a slot no longer due under them (discovery off, another time zone) is left alone; one a brief now leads needs no triage.
+                if(!this.#opened||!this.#state.settings.discovery_enabled||!dueDigestSlots(this.#state.settings,now,[]).some(s=>s.dedupe_key===slot.dedupe_key))return false;
+                if(!triageDue())return true;
+                // A feed item that arrived after the reads may name a todo they did not resolve: the triage waits for the next tick.
+                if(!triage||!this.#todoCitingFeed(this.#state.feed,now).every(f=>triage.seen.has(f.id)))return false;
+                const next=structuredClone(this.#state),lines=this.#dueTodos(next,slot,triage,now);
+                const item=deadlineFeedItem(lines,slot,now,randomUUID());if(item)next.feed.push(item);
+                next.proactive_said=pruneProactiveSaid({...next.proactive_said,[triageKey]:at},now);await this.#commit(next);
+                return true;
+            });
+            if(!settled&&wanted.has(slot.dedupe_key))held.add(slot.dedupe_key);
+        }
+        return held;
+    }
+    /** Whether a model brief leads this slot's group: a writer is configured and the slot's brief is on for its date (`briefForSlot`). */
+    #briefLeads(settings:PersonalState['settings'],slot:DigestSlot):boolean{return !!this.options.prepareBrief&&briefForSlot(settings,slot)!==null}
+    /** Todos due at a slot (`deadlineCandidates`), each with a memory mirror read by `#triageInputs` that shows the todo as it is now. */
+    #dueTodos(state:PersonalState,slot:DigestSlot,triage:{mirrors:Map<string,MemoryEntry>;lifeOf:Map<string,string>},now:Date):DeadlineCandidate[]{
+        const life=this.life.snapshot(),refs=new Map<string,DeadlineMemoryRef>();
+        // A brief that lapsed unsent brought nothing up: its citations do not count as discussed.
+        const raised=state.feed.filter(f=>!(f.arbitration?.reason==='brief'&&!f.arbitration.said_at&&f.expires_at!==null&&Date.parse(f.expires_at)<=now.getTime()));
+        for(const todo of life.todos){const m=triage.mirrors.get(todo.id);if(m?.life&&m.version!==null&&m.life.version===todo.version&&m.life.status===todo.status&&m.life.due===todo.due)refs.set(todo.id,{entry_id:m.id,version:m.version})}
+        return deadlineCandidates({todos:life.todos,local_date:slot.local_date,timezone:slot.timezone,said:saidOrWaiting(state.feed,state.proactive_said,now),user_texts:recentUserTexts(state.conversations,now),discussed_todo_ids:discussedTodoIds(raised,now,id=>triage.lifeOf.get(id)),memory_refs:refs});
+    }
+    /**
+     * Digest slots: each is claimed once whether or not anything waits. Each group's newest item (see `digestGroups`) goes out as its own message, written as an
+     * ordinary feed intent carrying the slot key as `group`; the rest of its group carry the key and `covered_by` it, and are said with it. At most `DIGEST_MAX_ITEMS`
+     * messages per slot, news among them only within what is left of `NEWS_DAILY_CAP` today; the rest wait for a later slot. Intents are written in delivery order:
+     * the lead (taking one of the places: `leads[slot key]`, else the slot's model brief if written and waiting) and then the groups. Claims older than 30 days are dropped then.
+     */
+    async runDigests(slots:readonly DigestSlot[],leads:Readonly<Record<string,string>>={}):Promise<void>{
+        let sent=false;
+        for(const read of slots)await this.#serial(async()=>{
+            // A slot no longer due under the settings in the queue (a brief time changed since the tick read them) is left alone.
+            const slot=this.#opened&&!this.#state.dedupe.includes(read.dedupe_key)?dueDigestSlots(this.#state.settings,this.#now(),[]).find(s=>s.dedupe_key===read.dedupe_key):undefined;if(!slot)return;
+            const now=this.#now(),next=structuredClone(this.#state),group=slot.dedupe_key;next.dedupe=pruneDigestClaims(next.dedupe,now);next.dedupe.push(group);
+            // What another channel delivered counts as said; members covered by an item said, or never to be said, are settled before choosing.
+            this.#releaseCovered(next);
+            const briefKey=briefKeyOf(slot),leadId=leads[group]??next.feed.find(f=>briefKey!==null&&f.subject_key===briefKey)?.id,lead=next.feed.find(f=>f.id===leadId&&f.lifecycle==='active'&&f.user_state!=='dismissed'&&(f.expires_at===null||Date.parse(f.expires_at)>now.getTime())&&!f.arbitration?.said_at);
+            // A brief still to come (not yet written, retries left) keeps its place.
+            const run=briefKey===null?undefined:next.brief_runs[briefKey],coming=!lead&&this.#briefLeads(next.settings,slot)&&run?.status!=='empty'&&run?.status!=='success'&&(run?.attempts??0)<3;
+            const groups=await this.#slotGroups(next.feed,slot,lead?.id,DIGEST_MAX_ITEMS-(lead||coming?1:0));
+            const write=(item:FeedItem)=>{this.#groupIntent(next,item,group,slot.scheduled_at);sent=true};
+            if(lead){if(lead.arbitration)lead.arbitration.group=group;write(lead)}
+            for(const [representative,...covered] of groups){representative!.arbitration!.group=group;write(representative!);for(const item of covered){item.arbitration!.group=group;item.arbitration!.covered_by=representative!.id}}
+            await this.#commit(next);
+        });
+        if(sent)await this.flushNotifications();
+    }
+    /** The groups a slot releases now: waiting items that still stand (`#digestItemValid`), news only within what is left of today's allowance, at most `max`. */
+    async #slotGroups(feed:readonly FeedItem[],slot:DigestSlot,lead:string|undefined,max:number):Promise<FeedItem[][]>{
+        const now=this.#now().getTime(),eligible=new Set<string>();
+        for(const item of digestWaiting(feed,now))if(item.id!==lead&&!item.subject_key.startsWith('brief:')&&await this.#digestItemValid(item))eligible.add(item.id);
+        let news=Math.max(0,NEWS_DAILY_CAP-this.notifications.deliveredToday(['news'],slot.timezone,now));
+        return digestGroups(feed,now,item=>eligible.has(item.id),Infinity).filter(g=>g[0]!.source.type!=='news'||news-->0).slice(0,max);
+    }
+    /** Writes the one intent of a message of a digest slot's group, replacing any other intent of the item; it is given up `GROUP_TTL_MS` after the slot. Mutates `next`. */
+    #groupIntent(next:PersonalState,item:FeedItem,group:string,scheduledAt:string):void{const own=this.#feedNotification(item),until=Date.parse(scheduledAt)+GROUP_TTL_MS,message={...own,expires_at:Math.min(own.expires_at??until,until),group};for(const [key,m] of Object.entries(next.notification_intents))if(feedSourceId(m)===item.id)delete next.notification_intents[key];next.notification_intents[hash([message.event_key,message.revision,message.occurrence,group])]=message}
+    /**
+     * The model briefs of these digest slots (`briefForSlot`): at most three attempts per brief, five minutes apart (`brief_runs`), each model call bounded by 30 seconds (`#prepare`).
+     * A brief written before its slot's digest went waits for it and leads the group (`runDigests`); one written after (a retry) goes on its own with the slot's key.
+     * It takes in the slot's timeline cards and due todos only while discovery is on (`dailyBriefSnapshot`), and names those its text speaks of (`covered`, ids it was not given dropped).
+     */
+    async #runBriefs(slots:readonly DigestSlot[]):Promise<void>{
         if(!this.options.prepareBrief)return;
-        for(const slot of dueDailyBriefs(this.#state.settings,this.#now(),this.#state.dedupe)){
-            if(!await this.#beginBrief(slot.dedupe_key))continue;
+        for(const digest of slots){
+            const slot=briefForSlot(this.#state.settings,digest);
+            if(!slot||!await this.#beginBrief(slot.dedupe_key))continue;
             try{
-                const controller=this.#abort,snapshot=await this.dailyBriefSnapshot();
-                const prepared=await this.#prepare(signal=>this.options.prepareBrief!(snapshot,slot,signal),snapshot,true);
+                const controller=this.#abort,snapshot=await this.#boundedRead(this.dailyBriefSnapshot(digest)),sources=this.#briefSources.get(snapshot);
+                const prepared=await this.#boundedRead(this.#prepare(signal=>this.options.prepareBrief!(snapshot,slot,signal),snapshot,true));
                 if(!prepared){await this.#finishBrief(slot.dedupe_key,'empty');continue}
-                if(controller.signal.aborted||!dueDailyBriefs(this.#state.settings,this.#now(),[]).some(s=>s.dedupe_key===slot.dedupe_key))throw Error('brief_slot_expired');
-                const result=await this.#admit({kind:'notify',summary:slot.kind==='outlook'?'今日前瞻':'今日回顾',why_now:slot.kind==='outlook'?'根据当前可用信息准备的今日前瞻':'根据当前可用信息准备的今日回顾',evidence_refs:prepared.prepared.evidence_refs,memory_refs:prepared.memory_refs},snapshot,prepared,slot.dedupe_key);
+                if(controller.signal.aborted||briefForSlot(this.#state.settings,digest)?.dedupe_key!==slot.dedupe_key||!dueDigestSlots(this.#state.settings,this.#now(),[]).some(s=>s.dedupe_key===digest.dedupe_key))throw Error('brief_slot_expired');
+                const timeline_cards=[...new Set(prepared.covered?.timeline_cards??[])].flatMap(id=>{const card=sources?.cards.get(id);return card?[card.ref]:[]});
+                const deadline_todos=[...new Set(prepared.covered?.due_todos??[])].flatMap(id=>{const todo=sources?.todos.get(id);return todo?[todo]:[]});
+                const result=await this.#admit({kind:'notify',summary:slot.kind==='outlook'?'今日前瞻':'今日回顾',why_now:slot.kind==='outlook'?'根据当前可用信息准备的今日前瞻':'根据当前可用信息准备的今日回顾',evidence_refs:[...new Set([...timeline_cards.flatMap(ref=>sources!.cards.get(ref.id)!.refs),...prepared.prepared.evidence_refs])].slice(0,16),memory_refs:[...new Map([...deadline_todos.map(todo=>sources!.mirrors.get(todo.todo_id)!),...prepared.memory_refs].map(ref=>[ref.entry_id,ref])).values()].slice(0,16)},snapshot,prepared,{key:slot.dedupe_key,group:digest.dedupe_key,scheduled_at:digest.scheduled_at,timeline_cards,deadline_todos});
                 if(result!=='admitted')await this.#finishBrief(slot.dedupe_key,'failed');
             }catch{await this.#finishBrief(slot.dedupe_key,'failed')}
         }
     }
+    /** A brief's reads share the model call's bound: one that never returns must not hold the slot's other messages. */
+    async #boundedRead<T>(read:Promise<T>):Promise<T>{let timer:ReturnType<typeof setTimeout>|undefined;try{return await Promise.race([read,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('brief_read_timeout')),30000);timer.unref?.()})])}finally{clearTimeout(timer)}}
     async #generationMemories(ids:readonly string[]):Promise<(MemoryEntry|null)[]> {
         const memory=this.#productMemory();
         if(memory?.getMany)return memory.getMany(ids);
@@ -2405,7 +2641,9 @@ export class PersonalAgentHost {
         for(const todo of life.todos)if(todo.context_source)todo.sources=this.workbenchContext.sourcesForRefs(todo.context_source.refs);
         return {...life,goals:life.goals.map(goal=>{const row=this.goalProgress(goal.id);return row?{...goal,derived_progress:{summary:row.summary,next_step:row.next_step,last_progress_at:row.last_progress_at,stale:row.stale}}:goal})};
     }
-    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, orchestration:this.#orchestration?.snapshot()??emptyOrchestration(), notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), space_approvals:this.#spaceApprovals?.()??[], space_tasks:this.#spaceTasks?.()??[], revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    snapshot() { const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;this.sourceProcessingAgent.setPresentationAccount(account);this.timeline.setAccess({scope:account?'feishu:'+account:'local',allowed:true,legacy_refs:[]});const m = this.options.memory(); const snapshot={ type: 'personal.state' as const, orchestration:this.#orchestration?.snapshot()??emptyOrchestration(), notifications:{...this.notifications.snapshot(),admission_error:this.#notificationError,pending_intents:Object.keys(this.#state.notification_intents).length}, proactive_arbitration:this.#arbitrationView(), timeline:this.timeline.snapshot(), workbench_context:this.workbenchContext.snapshot(),derived_understanding:this.sourceProcessingAgent.snapshot(), presentation_mode:this.#presentationMode, ...this.#pendingDecisions(), space_approvals:this.#spaceApprovals?.()??[], space_tasks:this.#spaceTasks?.()??[], space_devices:this.spaceDelegate?distinctNames(this.spaceDelegateTargets?.()??[]).map(({device,name,kind})=>({device,name,kind})):[], revision: Math.max(this.#projectionRevision, this.#state.revision), schedules:{items:this.schedules.list().map(item=>{const view=scheduleView(item);return {id:view.id,title:view.title,revision:view.revision,enabled:view.enabled,rule:view.rule,next_slot:view.next_slot,missed_count:view.missed_count,dst_gap_count:view.dst_gap_count,...(view.spent?{spent:true as const}:{})}}),active_runs:this.schedules.activeRuns().map(scheduleRunView)}, tasks:this.tasks.list().filter(task=>!task.trigger?.schedule_id.startsWith('builtin-source-')).map(({approved_plan,...task})=>({...task,...(approved_plan?{approved_plan_ref:{id:approved_plan.id,version:approved_plan.version,title:approved_plan.title}}:{})})), conversations:this.conversationSnapshot(0), news:this.news.snapshot(), profile_preparation:this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot(), life:this.#lifeSnapshot(), todo_reminders:this.todoReminders.active(), understanding:this.understanding.snapshot(), feed: structuredClone(this.#state.feed), memory: structuredClone(this.#memory), soul:this.#soulView(), profile_remark:this.profileRemark.current(this.#remarkInput()), sources: this.#sources?.list() ?? [], feishu: this.#feishu?.snapshot() ?? null, connectors: this.#connectors?.snapshot() ?? null, capabilities: { native_full_duplex:this.#nativeFullDuplex,schedules:this.#conversationPool!==undefined,artifacts:this.#conversationPool!==undefined,voice_messages:this.options.speech!==undefined, tasks:{input:this.#taskRuntimes.size>0,cancel:true,continue:true}, memory: { includeExpired:!!m?.list&&m.capabilities?.().includeExpired===true, diaries:!!m?.diaries, list: !!m?.list, get: !!m?.get, correct: !!m?.correct, forgetEntry: !!m?.forgetEntry, forgetSource: !!m?.forgetSource, purgeEntry: !!m?.purgeEntry }, discovery: !!this.options.discover, sources: !!this.#sources }, settings: { ...this.#state.settings,voice_message_frequency:this.#state.settings.voice_message_frequency??'sometimes',...dailyBriefSettings(this.#state.settings) } }; snapshot.conversations=this.conversationSnapshot(Math.max(0,Math.min(256*1024,1024*1024-Buffer.byteLength(JSON.stringify(snapshot))-1024)));return snapshot; }
+    /** Classes feedback lowered (and since when), and how many items wait for the next digest. */
+    #arbitrationView(){const now=this.#now().getTime();return {downgraded:[...downgradedClasses(feedbackSignals(this.#state,now),now)].map(([cls,v])=>({class:cls,since:new Date(v.since).toISOString()})),pending_digest:digestWaiting(this.#state.feed,now).length}}
     #understandingSource(){
         const selected=this.#state.conversations.items.find(c=>c.id===this.#state.conversations.selected_id);
         // This synchronous observer never consumes app-derived reports; async model paths use productConversation.
@@ -2423,12 +2661,18 @@ export class PersonalAgentHost {
         if (!this.#release || !this.#loaded) throw Error('personal_store_not_ready');
         const selected=next.conversations.items.find(c=>c.id===next.conversations.selected_id),latest=selected?.messages.findLast(m=>m.role==='user');
         const isNew=!!latest&&!this.#state.conversations.items.find(c=>c.id===selected?.id)?.messages.some(m=>m.id===latest.id);
-        for(const item of next.feed){if(item.lifecycle==='invalidated'||item.user_state==='dismissed')continue;const message=this.#feedNotification(item),key=feedNotificationKey(message);if(next.notification_fingerprints[item.id]!==key){next.notification_fingerprints[item.id]=key;if(!item.task_ref||!next.notification_task_baseline.includes(item.task_ref.work_id))next.notification_intents[hash(key)]=message}}
+        // Arbitration decides a gated item's tier once, when it first could notify; only `now` writes an intent, the rest wait on the Days feed.
+        let downgraded:Map<string,{since:number}>|undefined;
+        for(const item of next.feed){if(item.lifecycle==='invalidated'||item.user_state==='dismissed')continue;const message=this.#feedNotification(item),key=feedNotificationKey(message);if(next.notification_fingerprints[item.id]!==key){next.notification_fingerprints[item.id]=key;if(arbitrates(item)){if(!item.arbitration){const at=this.#now();downgraded??=downgradedClasses(feedbackSignals(next,at.getTime()),at.getTime());item.arbitration=decideTier(item,next.feed,downgraded,at)}if(item.arbitration.tier!=='now')continue}if(!item.task_ref||!next.notification_task_baseline.includes(item.task_ref.work_id))next.notification_intents[hash(key)]=message}}
         for(const item of this.#state.feed){const current=next.feed.find(f=>f.id===item.id);if(!current||current.lifecycle==='invalidated'||current.user_state==='dismissed'){for(const [key,message]of Object.entries(next.notification_intents))if(feedSourceId(message)===item.id)delete next.notification_intents[key];const source=feedNotification(item).source;await this.notifications.invalidate(source.type,source.id,false,source.version)}}
+        // Items released by a digest slot whose message will no longer be said (withdrawn, dismissed, snoozed, purged, expired, dropped), and the members it covered, wait for the next slot, in this same commit.
+        this.#releaseCovered(next);
+        const told=newlySaid(next.feed,next.proactive_said);if(told)next.proactive_said=pruneProactiveSaid({...next.proactive_said,...told},this.#now());
         const feedAuthority=(items:readonly FeedItem[])=>hash(items.map(item=>[item.id,item.updated_at,item.lifecycle,item.memory_origin,item.memory_refs,item.evidence_refs,item.prepared?.evidence_refs,item.schedule_ref]));
         const feedChanged=feedAuthority(next.feed)!==feedAuthority(this.#state.feed);
         const voiceBefore=voiceKeys(this.#state.conversations.items);
         next.revision = this.#state.revision + 1; await this.#store.write(next); this.#state = next;
+        const pushes=this.#proactivePushes.get(next);if(pushes){this.#proactivePushes.delete(next);void this.#tail.then(()=>{for(const push of pushes)this.#pushProactive(push)})}
         // Audio goes only after the commit that removed its message (clear, delete, truncation, purge, replaced text) succeeded.
         await this.#voice.discard(voiceBefore,voiceKeys(next.conversations.items));if(feedChanged)this.#contextAuthorityGeneration++;
         if(this.#opened)this.understanding.observe(isNew);this.#notify();
@@ -2447,7 +2691,18 @@ export class PersonalAgentHost {
         const type:FeedItem['source']['type']=row.source_kind==='task_result'?'task':['file','mail','calendar','im'].includes(row.source_kind)?row.source_kind as FeedItem['source']['type']:'conversation'
         return {subject_key:'evidence:'+row.source_kind+':'+hash(row.locator),source:{type,ref:row.evidence_id}}
     }
-    async #valid(p: Pick<Proposal, 'memory_refs' | 'evidence_refs'> & {schedule_ref?:FeedItem['schedule_ref'];memory_basis?:FeedItem['memory_basis']}, forDiscovery=false): Promise<boolean> {
+    /** An item naming timeline cards that cannot be checked yet: the timeline has not read its inputs since start, its last read failed, or a recheck is pending. It is neither said nor withdrawn (`#valid` holds it back); delivery waits and a later check decides. */
+    #timelinePending(item:Pick<FeedItem,'timeline_cards'>):boolean{return !!item.timeline_cards?.length&&this.timeline.snapshotFor(this.#timelineScope())===null}
+    async #valid(p: Pick<Proposal, 'memory_refs' | 'evidence_refs'> & {subject_key?:string;schedule_ref?:FeedItem['schedule_ref'];memory_basis?:FeedItem['memory_basis'];deadline_todos?:FeedItem['deadline_todos'];timeline_cards?:FeedItem['timeline_cards']}, forDiscovery=false, cardPending=false): Promise<boolean> {
+        // An item naming todos or timeline cards is said only while what it names is still as it was, and is not said while the timeline cannot tell. A triage also only while discovery
+        // is on; a brief follows its own switch (it is given todos and cards only while discovery is on, see `dailyBriefSnapshot`, and turning discovery off later does not void it).
+        // With `cardPending` cards the timeline cannot check yet (`#timelinePending`) pass here and everything else is still checked: the caller that withdraws or defers holds it back itself.
+        if(p.deadline_todos||p.timeline_cards){
+            if(!this.#state.settings.discovery_enabled&&!p.subject_key?.startsWith('brief:'))return false;
+            if(p.deadline_todos&&!deadlineTodosCurrent(p.deadline_todos,p.deadline_todos.flatMap(ref=>{const todo=this.life.record('todos',ref.todo_id);return todo&&'due' in todo?[todo]:[]})))return false;
+            const view=p.timeline_cards?this.timeline.snapshotFor(this.#timelineScope()):undefined;
+            if(p.timeline_cards&&!(cardPending&&view===null)&&!p.timeline_cards.every(ref=>timelineCardCurrent(ref,view?.cards??[])))return false;
+        }
         if(forDiscovery&&!await this.#productDependencies(p))return false;
         if(p.schedule_ref?.run_id&&!await this.#productDependencies(p))return false;
         for (const ref of p.evidence_refs)
@@ -2467,7 +2722,15 @@ export class PersonalAgentHost {
         const allowed=await Promise.all(items.map(item=>this.#productDependencies(item,this.options.discoveryMemoryConsumer?.()??null)));
         return items.filter((_,index)=>allowed[index]);
     }
-    async dailyBriefSnapshot():Promise<DiscoverySnapshot>{
+    /** What a brief's timeline cards and due todos stand for, by the ids its snapshot shows the model; kept outside the snapshot, which goes to the model whole. */
+    readonly #briefSources=new WeakMap<DiscoverySnapshot,{cards:Map<string,{ref:TimelineCardRef;refs:string[]}>;todos:Map<string,DeadlineTodoRef>;mirrors:Map<string,{entry_id:string;version:NonNullable<MemoryEntry['version']>}>}>();
+    /**
+     * With `slot` (a brief at a digest slot), `daily` also carries the titles of the messages that follow the brief in the slot's group (`following`) and, only while discovery is on,
+     * the timeline cards new since last said (`timeline_cards`: as `timelineHighlights` picks them from a timeline that succeeded on the slot's date, every message ref of each passing
+     * as evidence; those refs join `evidence_refs`) and the todos due (`due_todos`: as the triage picks them, each with its memory mirror authorized for generation, which joins `memory`).
+     * A timeline that cannot tell, or a memory read that fails, gives no cards or todos; the brief is written anyway.
+     */
+    async dailyBriefSnapshot(slot?:DigestSlot):Promise<DiscoverySnapshot>{
         const now=this.#now(),timezone=dailyBriefSettings(this.#state.settings).timezone,local_date=now.toLocaleDateString('en-CA',{timeZone:timezone}),resource=this.#productMemory();
         const entries:MemoryEntry[]=[],seen=new Set<string>();let cursor:string|undefined;
         if(resource?.list)do{
@@ -2487,8 +2750,37 @@ export class PersonalAgentHost {
         const refs=[...new Set([...evidence.map(row=>row.evidence_id),...(this.options.evidenceRefs?.()??[])])];
         const valid=await Promise.all(refs.map(ref=>this.#evidence(ref,true))),validRefs=refs.filter((_,index)=>valid[index]!==null);
         const evidence_refs=validRefs.slice(0,128),selected=evidence.filter(row=>evidence_refs.includes(row.evidence_id));
-        return {user_scope:this.options.userScope,local_date,weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,memory:unique.slice(0,128),evidence_refs,recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).slice(-8),daily:{coverage:{memory_scanned:entries.length,memory_included:Math.min(unique.length,128),memory_excluded:entries.length-unique.length,memory_truncated:Math.max(0,unique.length-128),evidence_included:selected.length,evidence_excluded:refs.length-validRefs.length,evidence_truncated:Math.max(0,validRefs.length-128),evidence_text_truncated:selected.filter(row=>row.text.length>2000).length},evidence:selected.map(row=>({...row,text:row.text.slice(0,2000)}))}};
+        const extra=slot&&this.#state.settings.discovery_enabled?await this.#briefExtras(slot):{cards:new Map<string,{view:TimelineCardView;refs:string[]}>(),todos:new Map<string,{line:DeadlineCandidate;mirror:MemoryEntry}>()};
+        const snapshot:DiscoverySnapshot={user_scope:this.options.userScope,local_date,weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,memory:[...unique.slice(0,128),...[...extra.todos.values()].map(todo=>todo.mirror).filter(mirror=>!unique.slice(0,128).some(entry=>entry.id===mirror.id))],evidence_refs:[...new Set([...evidence_refs,...[...extra.cards.values()].flatMap(card=>card.refs)])],recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).slice(-8),daily:{coverage:{memory_scanned:entries.length,memory_included:Math.min(unique.length,128),memory_excluded:entries.length-unique.length,memory_truncated:Math.max(0,unique.length-128),evidence_included:selected.length,evidence_excluded:refs.length-validRefs.length,evidence_truncated:Math.max(0,validRefs.length-128),evidence_text_truncated:selected.filter(row=>row.text.length>2000).length},evidence:selected.map(row=>({...row,text:row.text.slice(0,2000)})),...(slot?{timeline_cards:[...extra.cards.values()].map(({view})=>({id:view.id,kind:view.kind,title:view.title,why_now:view.why_now,status_label:view.status_label,next_step:view.next_steps[0]?.title??null})),due_todos:[...extra.todos.values()].map(({line})=>({todo_id:line.todo_id,title:line.title,state:line.state,days_overdue:line.days_overdue,status:line.status,note:line.note})),following:await this.#following(slot)}:{})}};
+        this.#briefSources.set(snapshot,{cards:new Map([...extra.cards].map(([id,card])=>[id,{ref:{id,said_key:timelineSaidKey(card.view),version:card.view.version},refs:card.refs}])),todos:new Map([...extra.todos].map(([id,{line}])=>[id,{todo_id:line.todo_id,version:line.version,due:line.due,status:line.status,state:line.state}])),mirrors:new Map([...extra.todos].map(([id,todo])=>[id,{entry_id:todo.mirror.id,version:todo.mirror.version!}]))});
+        return snapshot;
 
+    }
+    /** A brief's timeline cards and due todos (see `dailyBriefSnapshot`), by card id and todo id. */
+    async #briefExtras(slot:DigestSlot):Promise<{cards:Map<string,{view:TimelineCardView;refs:string[]}>;todos:Map<string,{line:DeadlineCandidate;mirror:MemoryEntry}>}>{
+        const now=this.#now(),cards=new Map<string,{view:TimelineCardView;refs:string[]}>(),todos=new Map<string,{line:DeadlineCandidate;mirror:MemoryEntry}>();
+        // Through the timeline's read-only view (reading must not change its access). A card citing a memory or a file may take its text from it and is left out (`timelineMessageOnly`).
+        const view=this.timeline.snapshotFor(this.#timelineScope());
+        if(view&&timelineFresh(view.checkpoint.last_success_at,slot.local_date,slot.timezone)){
+            const checked:TimelineCardView[]=[];
+            for(const card of view.cards as TimelineCardView[]){
+                const messages=timelineMessageRefs([card]);
+                if(!card.sources_available||card.historical||card.closing||card.kind==='insight'||!timelineMessageOnly(card)||messages.length>TIMELINE_MAX_EVIDENCE)continue;
+                if(await this.#valid({evidence_refs:messages,memory_refs:[]},true))checked.push(card);
+            }
+            for(const card of timelineHighlights(checked,{said:saidOrWaiting(this.#state.feed,this.#state.proactive_said,now),spoken_refs:timelineSpokenRefs(this.#state.feed,now)}))cards.set(card.id,{view:card,refs:timelineMessageRefs([card])});
+        }
+        const triage=await this.#triageInputs(slot).catch(()=>null);
+        if(triage){
+            const lines=this.#dueTodos(this.#state,slot,triage,now),authorized=new Set((await this.authorizedGenerationEntries(lines.map(line=>triage.mirrors.get(line.todo_id)!))).map(entry=>entry.id));
+            for(const line of lines){const mirror=triage.mirrors.get(line.todo_id)!;if(authorized.has(mirror.id))todos.set(line.todo_id,{line,mirror})}
+        }
+        return {cards,todos};
+    }
+    /** Titles of the messages that follow a slot's brief: its group's messages when the slot already went, else what its digest would release now, as a model consumer may see them. */
+    async #following(slot:DigestSlot):Promise<string[]>{
+        const group=slot.dedupe_key,items=this.#state.dedupe.includes(group)?this.#state.feed.filter(f=>f.arbitration?.group===group&&f.arbitration.covered_by===undefined&&!f.subject_key.startsWith('brief:')):(await this.#slotGroups(this.#state.feed,slot,undefined,DIGEST_MAX_ITEMS-1)).map(g=>g[0]!);
+        return (await this.#discoveryDelivery(items)).map(f=>f.title);
     }
     async discoverySnapshot(): Promise<DiscoverySnapshot> {
         if(this.#productMemory()||!this.options.memory())await this.refreshMemory();const now=this.#now(),timezone=dailyBriefSettings(this.#state.settings).timezone,memory=this.#productMemory(),rawContext=this.options.context?.(),context=rawContext?await this.authorizeModelContext(rawContext,this.options.discoveryMemoryConsumer?.()??null,AbortSignal.any([this.#abort.signal,AbortSignal.timeout(5000)])):undefined;let relevant=memory?this.#memory.entries:[]
@@ -2517,7 +2809,7 @@ export class PersonalAgentHost {
         if(memory?.canReadConversationEvidence&&consumer){const allowed=await Promise.all(relevant.map(entry=>entry.evidence_refs?.length?Promise.all(entry.evidence_refs.map(id=>memory.canReadConversationEvidence!(id,consumer))).then(values=>values.every(Boolean)):Promise.resolve(false)));relevant=relevant.filter((_,index)=>allowed[index])}
         const preferences=relevant.filter(entry=>entry.kind==='preference').slice(0,4),reserved=new Set(preferences.map(entry=>entry.id))
         const selected=[...relevant.filter(entry=>!reserved.has(entry.id)).slice(0,16-preferences.length),...preferences]
-        return {...(context?{context}:{}),...(retrieval?{retrieval}:{}),user_scope:this.options.userScope,local_date:now.toLocaleDateString('en-CA',{timeZone:timezone}),weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,local_time:now.toLocaleTimeString('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),daily_budget_remaining:Math.max(0,(this.#state.settings.proactive_daily_cap??5)-this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime())),memory:selected,evidence_refs:[...new Set(interleave([(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),this.options.evidenceRefs?.()??[],(retrieval?.snippets??[]).map(item=>item.evidence_id)],48))].filter(ref=>!ref.startsWith('app:')&&this.#productMemoryDependencies({memory_refs:[],evidence_refs:[ref]})).slice(0,16),recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)).slice(0,8)}
+        return {...(context?{context}:{}),...(retrieval?{retrieval}:{}),user_scope:this.options.userScope,local_date:now.toLocaleDateString('en-CA',{timeZone:timezone}),weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,local_time:now.toLocaleTimeString('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),daily_budget_remaining:Math.max(0,(this.#state.settings.proactive_daily_cap??5)-this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime(),true)),memory:selected,evidence_refs:[...new Set(interleave([(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),this.options.evidenceRefs?.()??[],(retrieval?.snippets??[]).map(item=>item.evidence_id)],48))].filter(ref=>!ref.startsWith('app:')&&this.#productMemoryDependencies({memory_refs:[],evidence_refs:[ref]})).slice(0,16),recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)).slice(0,8)}
     }
     /** Judges everything that has arrived: a run already in flight started from an older snapshot, so one more follows it. */
     async discoverLatest(): Promise<void> {
@@ -2549,7 +2841,11 @@ export class PersonalAgentHost {
         const memory_refs=[...proposal.memory_refs,...(prepared?.memory_refs??[])].filter((r,i,all)=>all.findIndex(x=>x.entry_id===r.entry_id&&x.version===r.version)===i);
         return this.#admit({...proposal,evidence_refs,memory_refs},snapshot,prepared??undefined);
     }
-    async #admit(input: unknown, snapshot: DiscoverySnapshot,prepared?:PreparedMaterial,briefKey?:string): Promise<'admitted' | 'rejected' | 'suppressed_duplicate'> { return this.#serial(async () => { const parsed = proposalSchema.safeParse(input); if (!parsed.success || snapshot.user_scope !== this.options.userScope)
+    /**
+     * `brief`: a model brief, claimed under `key`, for the digest slot `group`. It is decided `digest` and waits for its slot's digest to lead the group, or, the slot already gone, goes now
+     * on its own with the slot's key. It carries the cards and todos it speaks of, which are said once it is delivered (`proactive_said`); while it waits neither a later brief nor the triage repeats them.
+     */
+    async #admit(input: unknown, snapshot: DiscoverySnapshot,prepared?:PreparedMaterial,brief?:{key:string;group:string;scheduled_at:string;timeline_cards:TimelineCardRef[];deadline_todos:DeadlineTodoRef[]}): Promise<'admitted' | 'rejected' | 'suppressed_duplicate'> { const briefKey=brief?.key; return this.#serial(async () => { const parsed = proposalSchema.safeParse(input); if (!parsed.success || snapshot.user_scope !== this.options.userScope)
         return 'rejected'; const p = parsed.data; if (p.evidence_refs.some(r => !snapshot.evidence_refs.includes(r)) || p.memory_refs.some(r => !snapshot.memory.some(m => m.id === r.entry_id && m.version === r.version)) || !await this.#valid(p,true))
         return 'rejected'; const resolved=await Promise.all(p.evidence_refs.map(r=>this.#evidence(r,true)));if(resolved.some(e=>e===null))return 'rejected';const entities = resolved.filter((e):e is Evidence=>e!==null).filter(e => e.task_ref!==undefined || e.source.type !== 'conversation').sort((a,b)=>Number(b.task_ref!==undefined)-Number(a.task_ref!==undefined)||a.subject_key.localeCompare(b.subject_key));
         const memorySubjects=p.memory_refs.map(r=>'memory:'+r.entry_id).sort();
@@ -2557,15 +2853,25 @@ export class PersonalAgentHost {
         const subject = briefKey ?? (primary.subject_key || hash([...p.evidence_refs].sort()));
         const keyFor=(subjectKey:string)=>hash([this.options.userScope,p.kind,subjectKey,snapshot.local_date]);
         const key=keyFor(subject);
-        if([subject,...(briefKey?[]:entities.length>0?entities.map(e=>e.subject_key):memorySubjects)].some(candidate=>this.#state.dedupe.includes(keyFor(candidate)))) return 'suppressed_duplicate'; const now = this.#now(); const item: FeedItem = { ...(prepared?{prepared:prepared.prepared,action_label:prepared.action_label}:{}), id: randomUUID(), kind: p.kind, title: p.summary.slice(0, 120), why_now: p.why_now, evidence_refs: p.evidence_refs, memory_refs: p.memory_refs, ...(p.memory_refs.length?{memory_basis:Object.fromEntries(p.memory_refs.map(ref=>[ref.entry_id,reminderBasis(snapshot.memory.find(entry=>entry.id===ref.entry_id&&entry.version===ref.version)!)]))}:{}), source: primary.source, subject_key: subject, task_ref: entities[0]?.task_ref ?? null, suggestion_id: null, priority: 40, created_at: now.toISOString(), updated_at: now.toISOString(), expires_at: new Date(now.getTime() + 86400000).toISOString(), user_state: 'new', snooze_until: null, lifecycle: 'active', delivery: { presented_at: null, notified_at: null, spoken_at: null } }; const next = structuredClone(this.#state); next.feed.push(item); next.dedupe.push(key); if(briefKey){next.dedupe.push(briefKey);const run=next.brief_runs[briefKey];if(run)run.status='success'} await this.#commit(next); return 'admitted' as const; }).then(async result=>{await this.flushNotifications();return result}); }
+        if([subject,...(briefKey?[]:entities.length>0?entities.map(e=>e.subject_key):memorySubjects)].some(candidate=>this.#state.dedupe.includes(keyFor(candidate)))) return 'suppressed_duplicate';
+        // A memory-only proposal about todos the deadline triage named in the last 24 hours says nothing new.
+        if(!briefKey&&!p.evidence_refs.length&&p.memory_refs.length){const said=recentlySaidTodoIds(saidOrWaiting(this.#state.feed,this.#state.proactive_said,this.#now()),this.#now());if(p.memory_refs.every(r=>{const id=snapshot.memory.find(m=>m.id===r.entry_id&&m.version===r.version)?.life?.id;return id!==undefined&&said.has(id)}))return 'suppressed_duplicate'} const now = this.#now(); const item: FeedItem = { ...(prepared?{prepared:prepared.prepared,action_label:prepared.action_label}:{}), id: randomUUID(), kind: p.kind, title: p.summary.slice(0, 120), why_now: p.why_now, evidence_refs: p.evidence_refs, memory_refs: p.memory_refs, ...(p.timing?{timing:p.timing}:{}), ...(p.memory_refs.length?{memory_basis:Object.fromEntries(p.memory_refs.map(ref=>[ref.entry_id,reminderBasis(snapshot.memory.find(entry=>entry.id===ref.entry_id&&entry.version===ref.version)!)]))}:{}), source: primary.source, subject_key: subject, task_ref: entities[0]?.task_ref ?? null, suggestion_id: null, priority: 40, created_at: now.toISOString(), updated_at: now.toISOString(), expires_at: new Date(now.getTime() + 86400000).toISOString(), user_state: 'new', snooze_until: null, lifecycle: 'active', delivery: { presented_at: null, notified_at: null, spoken_at: null } }; const next = structuredClone(this.#state);
+        if(brief){
+            const named={...(brief.timeline_cards.length?{timeline_cards:brief.timeline_cards}:{}),...(brief.deadline_todos.length?{deadline_todos:brief.deadline_todos}:{})};
+            if((named.timeline_cards||named.deadline_todos)&&!await this.#valid({evidence_refs:[],memory_refs:[],subject_key:brief.key,...named}))return 'rejected';
+            Object.assign(item,named);item.arbitration={tier:'digest',reason:'brief',decided_at:now.toISOString()};
+            if(next.dedupe.includes(brief.group)){if(next.feed.filter(f=>f.arbitration?.group===brief.group&&f.arbitration.covered_by===undefined).length>=DIGEST_MAX_ITEMS)return 'rejected';item.arbitration.group=brief.group;this.#groupIntent(next,item,brief.group,brief.scheduled_at)}
+        }
+        next.feed.push(item); next.dedupe.push(key); if(briefKey){next.dedupe.push(briefKey);const run=next.brief_runs[briefKey];if(run)run.status='success'} await this.#commit(next); return 'admitted' as const; }).then(async result=>{await this.flushNotifications();return result}); }
     #newsPush:Promise<void>|undefined;#newsRerun=false
     /** Strong news matches go to the main conversation like any other proactive message, within their own allowance. */
     #pushNews():Promise<void>{
         // Rankings are saved batch by batch, so one may land while a push is running: remember it and look again.
         if(this.#newsPush){this.#newsRerun=true;return this.#newsPush}
         const run=(async()=>{do{this.#newsRerun=false
+            const interests=this.news.snapshot().interests,life=this.life.snapshot();
             for(const candidate of this.news.pushCandidates()){
-                const reason=(candidate.ranking?.reason??'').trim();const result=await this.admitNews(candidate,reason.length>0?reason:'与你关注的内容相关');if(result==='capped'||result==='disabled')break
+                const raw=(candidate.ranking?.reason??'').trim(),base=raw.length>0?raw:'与你关注的内容相关',link=newsLifeLink(candidate.ranking?.matches??[],interests,life),reason=link?linkedNewsReason(base):base;const result=await this.admitNews(candidate,reason);if(result==='capped'||result==='disabled')break
             }
         }while(this.#newsRerun&&this.#opened)})().catch(()=>{ /* optional: the page still lists the article, and the next ranking tries again */ }).finally(()=>{this.#newsPush=undefined})
         this.#newsPush=run;return run
@@ -2590,13 +2896,12 @@ export class PersonalAgentHost {
         item.lifecycle='invalidated';item.updated_at=this.#now().toISOString();
         if(item.suggestion_id)this.options.pool.withdraw(item.suggestion_id);
         if(item.task_ref||item.delivery.presented_at||item.delivery.notified_at||item.delivery.spoken_at||item.delivery.im_sent_at)return;
-        const id='feed:'+item.id;
-        for(const conversation of next.conversations.items)for(const message of conversation.messages)if(message.id===id||message.id.startsWith(id+':'))message.read=true;
+        for(const conversation of next.conversations.items)for(const message of conversation.messages)if(isMessageOfFeed(message.id,item))message.read=true;
     }
     async revalidate(): Promise<void> { await this.#serial(async () => { const next = structuredClone(this.#state); let changed = false; for (const item of next.feed) {
         if (item.lifecycle !== 'active')
             continue;
-        if ((item.expires_at && Date.parse(item.expires_at) <= this.#now().getTime()) || !await this.#valid(item) || !this.#goalProposalEvidenceIntact(item)) {
+        if ((item.expires_at && Date.parse(item.expires_at) <= this.#now().getTime()) || !await this.#valid(item,false,true) || !this.#goalProposalEvidenceIntact(item)) {
             this.#withdrawFeed(next,item);
             changed = true;
         }
@@ -2718,6 +3023,8 @@ export class PersonalAgentHost {
     }
     else if (p.action === 'dismiss') {
         item.user_state = 'dismissed';
+        if (item.arbitration)
+            item.arbitration.dismissed_at = this.#now().toISOString();
         if (item.suggestion_id)
             this.options.pool.withdraw(item.suggestion_id);
     }
@@ -2949,6 +3256,7 @@ export class PersonalAgentHost {
         }
         else if (command.method === 'feed.action')
             data = await this.action(p);
+        else if(command.method==='proactive.arbitration.reset'){const q=z.object({class:z.string().min(1).max(256)}).strict().parse(p);await this.#serial(async()=>{const now=this.#now().getTime();if(!downgradedClasses(feedbackSignals(this.#state,now),now).has(q.class))return;/* Only a class held down now: any other key would only fill `arbitration_resets` (256 at most). */const next=structuredClone(this.#state),resets=next.arbitration_resets;/* A reset older than the feedback window no longer hides any signal; full anyway (keys an older build let in), the oldest goes. */for(const [key,at] of Object.entries(resets))if(Date.parse(at)<=now-FEEDBACK_WINDOW_MS)delete resets[key];if(!(q.class in resets)&&Object.keys(resets).length>=256){const oldest=Object.entries(resets).sort((a,b)=>Date.parse(a[1])-Date.parse(b[1]))[0];if(oldest)delete resets[oldest[0]]}resets[q.class]=this.#now().toISOString();await this.#commit(next)});data=this.#arbitrationView()}
         else if (command.method.startsWith('connector.')) {
             if (!this.#connectors) throw Error('unsupported');
             data = await this.#connectors.command(command.method, p);

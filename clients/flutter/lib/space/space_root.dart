@@ -28,6 +28,7 @@ import 'native_scope.dart';
 import 'space_leave.dart';
 import 'space_samples.dart';
 import '../ui/nova_notice.dart';
+import '../ui/pending_delete.dart';
 import '../ui/motion.dart';
 
 /// The App language preference, falling back to the platform language.
@@ -116,7 +117,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     // now, so the platform (which takes calls in order and books one set at a
     // time) has it before anything the next Space's shell books.
     if (_booked != null && _booked != catalog.selectedId) {
-      unawaited(ScheduleWake.remind(const []));
+      unawaited(ScheduleWake.remind(const [], clear: true));
     }
     // Transitions run in selection order, so a slow one never lands last.
     final next = _scopeTail.then((_) => SpaceNativeScope.activate(selected));
@@ -179,27 +180,24 @@ class _SpaceRootState extends State<SpaceRoot> {
   Future<bool> _confirmLeave() async {
     final loss = _leave.loss;
     if (loss != null) {
-      final leave = await showCupertinoDialog<bool>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: Text(t('离开这个空间？', 'Leave this Space?')),
-          content: Text(loss),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(t('留下', 'Stay')),
-            ),
-            CupertinoDialogAction(
-              isDestructiveAction: true,
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(t('离开', 'Leave')),
-            ),
-          ],
-        ),
+      final choice = await showNovaActions(
+        context,
+        language: language,
+        title: loss,
+        actions: [
+          (
+            value: 'leave',
+            label: t('离开这个空间', 'Leave this Space'),
+            destructive: true,
+          ),
+        ],
       );
+      final leave = choice == 'leave';
       if (leave != true || !mounted) return false;
     }
-    return true;
+    // Deletes still in their undo window belong to the Space being left.
+    await PendingDelete.flushAll();
+    return mounted;
   }
 
   /// The sample people, opened from a Space's 「定制你的伙伴」.
@@ -603,6 +601,7 @@ class _SpaceChooserState extends State<_SpaceChooser> {
     super.initState();
     unawaited(_loadLanguage());
     unawaited(_loadDeviceCounts());
+    _deletes.addListener(_changed);
   }
 
   Future<void> _loadDeviceCounts() async {
@@ -623,46 +622,37 @@ class _SpaceChooserState extends State<_SpaceChooser> {
     if (mounted) setState(() => language = saved.language(language));
   }
 
-  Future<void> _removeSpace(SpaceRecord space) async {
+  /// Gone from the list at once; removed after the undo window. Its data
+  /// stays on the phone either way.
+  final _deletes = PendingDelete();
+
+  void _removeSpace(SpaceRecord space) {
     final name = ExperiencePersona.spaceDisplayName(space);
-    final confirmed = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        title: Text(t('删除「$name」？', 'Delete “$name”?')),
-        content: Text(
-          t(
-            '将从空间列表移除。本机数据会保留以便恢复。',
-            'This removes it from the Space list. Local data is kept for recovery.',
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(t('删除', 'Delete')),
-          ),
-        ],
-      ),
+    final catalog = this.catalog;
+    _deletes.deleteWithUndo(
+      context,
+      key: space.id,
+      commit: () async {
+        await catalog.removeSpace(space.id);
+        // Its data stays for recovery, but its notices stop: the gateway
+        // handle and notification key go (a recovered Space registers anew).
+        unawaited(SpacePush.forget(space.id, const KeychainBindingStore()));
+      },
+      title: t('已删除空间「$name」', 'Deleted “$name”'),
+      language: language,
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      await catalog.removeSpace(space.id);
-      // Its data stays for recovery, but its notices stop: the gateway
-      // handle and notification key go (a recovered Space registers anew).
-      unawaited(SpacePush.forget(space.id, const KeychainBindingStore()));
-    } catch (_) {
-      if (mounted) {
-        NovaFloatingNotice.show(
-          context,
-          title: t('删除失败，请重试。', 'Could not delete Space. Try again.'),
-          tone: NovaNoticeTone.error,
-        );
-      }
-    }
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _deletes
+      ..removeListener(_changed)
+      ..dispose();
+    super.dispose();
   }
 
   @override
@@ -703,8 +693,11 @@ class _SpaceChooserState extends State<_SpaceChooser> {
             children: [
               for (final space in catalog.visibleSpaces.where(
                 (s) =>
-                    s.personaId == null ||
-                    ExperiencePersona.choices.any((p) => p.id == s.personaId),
+                    !_deletes.isHidden(s.id) &&
+                    (s.personaId == null ||
+                        ExperiencePersona.choices.any(
+                          (p) => p.id == s.personaId,
+                        )),
               ))
                 NovaTile(
                   surface: Nova.sheetCell,

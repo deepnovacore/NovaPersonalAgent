@@ -258,14 +258,13 @@ class ProfileView {
     photos: value,
   );
 
-  static const shownInterests = 5, shownMemory = 5, shownTags = 3;
+  static const shownInterests = 5, shownTags = 3;
 
   bool get hasContent =>
       about != null ||
       workItems.isNotEmpty ||
       interests.isNotEmpty ||
       coreTags.isNotEmpty ||
-      memory.isNotEmpty ||
       (photos?.hasContent ?? false);
 
   /// Truly nothing: no content, nothing being read and nothing to fix.

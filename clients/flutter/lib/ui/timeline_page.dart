@@ -1,3 +1,5 @@
+import '../sync/reminder_misses.dart';
+import 'reminder_marks.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
@@ -6,8 +8,9 @@ import 'home_tab_icons.dart';
 import 'theme.dart';
 import 'timeline_briefs.dart';
 import 'timeline_palette.dart';
+import 'motion.dart';
 
-/// Optional summary surface for the Today header.
+/// Optional summary surface for the Days header.
 ///
 /// The generated brief list implements this so the page can report how many
 /// brief entries belong to today without reading profile storage itself.
@@ -22,7 +25,7 @@ abstract interface class TimelineOpeningSource {
   String? timelineOpening();
 }
 
-/// Optional line said under the Today header while the generated brief is
+/// Optional line said under the Days header while the generated brief is
 /// being written (local results); null says nothing.
 abstract interface class TimelineProgressSource {
   Widget? timelineProgress();
@@ -117,7 +120,7 @@ class TimelinePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, ReminderMisses.shared]),
     builder: (context, _) {
       final current = (now ?? DateTime.now()).toLocal();
       final life = store.snapshot?.object('life') ?? <String, dynamic>{};
@@ -143,9 +146,11 @@ class TimelinePage extends StatelessWidget {
         child: child,
       );
       return ListView(
+        // The header floats over the top of the page; content starts below
+        // it and scrolls on underneath.
         padding: EdgeInsets.fromLTRB(
           20,
-          12,
+          12 + MediaQuery.paddingOf(context).top,
           20,
           24 + MediaQuery.paddingOf(context).bottom,
         ),
@@ -444,6 +449,12 @@ class TimelinePage extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (reminderBadge(row, language, now: now)
+                          case final badge?) ...[
+                        const Spacer(),
+                        badge,
+                        const SizedBox(width: 10),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 5),
@@ -456,6 +467,7 @@ class TimelinePage extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  ?reminderMissLine(row, language),
                   if (note.isNotEmpty) ...[
                     const SizedBox(height: 5),
                     Text(
@@ -525,8 +537,8 @@ class TimelinePage extends StatelessWidget {
   }
 
   Future<void> _openTodo(BuildContext context, Map<String, dynamic> row) =>
-      showModalBottomSheet<void>(
-        context: context,
+      showNovaSheet<void>(
+        context,
         useSafeArea: true,
         isScrollControlled: true,
         builder: (sheet) => ConstrainedBox(

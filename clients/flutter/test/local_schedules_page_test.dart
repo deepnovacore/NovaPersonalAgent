@@ -12,7 +12,6 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/schedule_view.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
-import 'package:nova_mobile/ui/local_workspace.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_tasks_test.dart' show chineseOnScreen;
 
@@ -117,25 +116,6 @@ void main() {
     expect(chineseOnScreen(tester), isEmpty);
   });
 
-  testWidgets('English local-data controls show no Chinese', (tester) async {
-    final life = LifeHost(
-      repository: LocalLife(MemoryLifePersistence()),
-      backgroundReader: true,
-    );
-    addTearDown(life.dispose);
-    await life.open();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LifeControls(host: life, language: 'en'),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('Tasks and activity'), findsOneWidget);
-    expect(chineseOnScreen(tester), isEmpty);
-  });
-
   testWidgets('examples start a chat draft; nothing is saved', (tester) async {
     final asked = <String>[];
     final runner = await open(tester, onAsk: asked.add);
@@ -226,12 +206,8 @@ void main() {
       final runner = await open(tester, settings: settings);
       await tester.tap(find.byKey(const ValueKey('schedule.manual')));
       await settle(tester);
-      await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
-      await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('schedule.save')));
-      await settle(tester);
-      await settle(tester);
+      // Known before anything is typed: the form does not open at all.
+      expect(find.byKey(const ValueKey('schedule.save')), findsNothing);
       expect(runner.repository.items, isEmpty);
       final shown = tester.widget(find.textContaining('操作未完成').first);
       return shown is Text
@@ -276,7 +252,10 @@ void main() {
     expect(runner.repository.items.single['enabled'], isFalse);
     await tester.tap(find.byKey(const ValueKey('schedule.delete')));
     await settle(tester);
-    await tester.tap(find.text('删除'));
+    // Off the list at once; deleted after the undo window.
+    expect(find.text('已删除定时任务「Dawn」'), findsOneWidget);
+    expect(runner.repository.items, hasLength(1));
+    await tester.pump(const Duration(seconds: 7));
     await settle(tester);
     await settle(tester);
     expect(runner.repository.items, isEmpty);

@@ -1,13 +1,14 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Button,Dialog,TextField} from '@radix-ui/themes'
-import {ChevronLeft,ChevronRight,Monitor,Smartphone,Tablet} from 'lucide-react'
+import {ChevronLeft,ChevronRight,Cloud,Monitor,Smartphone,Tablet} from 'lucide-react'
 import {message,shown,t} from '../../locale.mjs'
+import {JoinConflicts,type JoinConflict,type JoinSide} from './join-conflicts'
 
 // Settings › Devices (board C: Solo, Main, AddDevice). Every device keeps the whole Space; the memory worker owns it and
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
 
 type Space={action(input:Record<string,unknown>):Promise<any>}
-type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,all:string|null},seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
+type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},extractionOff?:string[],seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
@@ -37,7 +38,21 @@ export function lastOnline(at:string|undefined,now=Date.now()):string{
  return t('{0} 天前',Math.floor(hours/24))
 }
 
-const nameOf=(status:Status,device:string)=>status.names?.[device]?.name??t('设备 {0}',device.slice(0,4).toUpperCase())
+const shortId=(device:string)=>device.slice(0,4).toUpperCase()
+const givenName=(status:Status,device:string)=>status.names?.[device]?.name??t('设备 {0}',shortId(device))
+/** The shortest upper-cased id prefix, four characters at least, that tells `devices` apart (runtime `distinctNames`). */
+function shortIds(devices:string[]):Map<string,string>{
+ const longest=Math.max(...devices.map(d=>d.length))
+ for(let k=4;k<=longest;k++){const ids=devices.map(d=>d.slice(0,k).toUpperCase());if(new Set(ids).size===ids.length)return new Map(devices.map((d,i)=>[d,ids[i]!]))}
+ return new Map(devices.map(d=>[d,d]))
+}
+/** A member's name; members with one name ("Mac"), this computer among them, each get a short id after it, as "@" and the task cards show them. */
+const nameOf=(status:Status,device:string)=>{
+ const name=givenName(status,device),members=status.members??[]
+ if(!members.includes(device))return name
+ const group=members.filter(other=>givenName(status,other).toLowerCase()===name.toLowerCase())
+ return group.length>1?`${name} (${shortIds(group).get(device)})`:name
+}
 function DeviceIcon({status,device}:{status:Status,device:string}){
  const model=status.names?.[device]?.model??'',kind=device===status.device?'desktop':status.seen?.[device]?.kind
  const Icon=/ipad|tablet/i.test(model)?Tablet:kind==='phone'||/iphone|android|phone/i.test(model)?Smartphone:Monitor
@@ -103,7 +118,7 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     :<><LeaveSpace onLeave={async()=>{if(await act({action:'leave'}))setPage('main')}} busy={busy}/><p className="hint">{t('要删除服务器上的数据，先移除其他设备。')}</p></>}
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
   </section>
-  const ownerNow=status.owner?.all,preference=status.owner?.preference??'auto'
+  const owners=[{work:'extraction' as const,label:t('记忆整理'),hint:t('整理对话里的记忆'),now:status.owner?.extraction,preference:status.owner?.extractionPreference??'auto'},{work:'all' as const,label:t('定时任务'),hint:t('定时任务、日记和新闻'),now:status.owner?.all,preference:status.owner?.preference??'auto'}]
   const lastSynced=status.lastSynced?Date.parse(status.lastSynced):NaN,offlineHours=status.health==='offline'&&Number.isFinite(lastSynced)?Math.floor((Date.now()-lastSynced)/3_600_000):0
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
@@ -119,13 +134,16 @@ export function DevicesPanel({space,experienceActive=false}:{space?:Space,experi
     </li>)}
    </ul>
    <div className="devices-card devices-rows">
-    {others.length>0&&<label className="devices-row" htmlFor="devices-owner">
-     <span className="device-copy"><span>{t('后台整理')}</span><small>{t('整理记忆、写日记、跑定时任务的设备')}</small></span>
-     <select id="devices-owner" value={preference} disabled={busy} onChange={event=>void act({action:'owner',preference:event.target.value})}>
-      <option value="auto">{preference==='auto'&&ownerNow?t('自动 · {0}',nameOf(status,ownerNow)):t('自动')}</option>
-      {[self,...others].map(device=><option key={device} value={device}>{nameOf(status,device)}</option>)}
+    {/* Alone again with a choice of a removed device: still shown, so it can go back to 自动. */}
+    {owners.filter(({preference})=>others.length>0||preference!=='auto'&&!members.includes(preference)).map(({work,label,hint,now,preference})=><label key={work} className="devices-row" htmlFor={`devices-owner-${work}`}>
+     <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
+     <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
+      <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>
+      {[self,...others].map(device=>{const off=work==='extraction'&&((status.extractionOff??[]).includes(device)||device===self&&status.memoryLearning===false);return <option key={device} value={device} disabled={off}>{off?t('{0}（没装本地记忆模型）',nameOf(status,device)):nameOf(status,device)}</option>})}
+      {/* A choice of a device removed since: shown as such, so picking 自动 or another device is a change. */}
+      {preference!=='auto'&&!members.includes(preference)&&<option value={preference} disabled>{t('{0}（已移除）',nameOf(status,preference))}</option>}
      </select>
-    </label>}
+    </label>)}
     <ServerRow hub={status.hub??''} onOpen={()=>{setError(null);setPage('server')}}/>
    </div>
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
@@ -308,12 +326,26 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
 function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
  const close=useRef(onClose);close.current=onClose
  const [text,setText]=useState(''),[code,setCode]=useState<string|null>(null),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
+ // 11 §10.1: after the approval the Space is read once ('reading'), then every difference is asked ('conflicts');
+ // a failed read waits for a retry ('unread'). Nothing is merged until the user has chosen.
+ const [stage,setStage]=useState<{kind:'reading'|'unread'|'empty'|'too_large'}|{kind:'conflicts',conflicts:JoinConflict[],changed?:boolean}|null>(null)
  // While a request is out: closing the dialog, or giving up, withdraws it, so a later approval binds nothing.
  const waiting=useRef(false),alive=useAlive()
  const withdraw=useCallback(()=>{if(!waiting.current)return;waiting.current=false;void space.action({action:'join_cancel'}).catch(()=>undefined)},[space])
  useEffect(()=>withdraw,[withdraw])
+ const settle=useCallback((r:any)=>{
+  if(!alive.current)return
+  if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:r.changed===true});return}
+  // A Space whose content was deleted from the server can take nothing of this computer's: only leaving is left.
+  if(r?.reason==='space_without_genesis'){setStage({kind:'empty'});return}
+  // Resolved at once (nothing differed) but the merge cannot be carried: reading again cannot help.
+  if(r?.error==='payload_too_large'){setStage({kind:'too_large'});return}
+  if(r?.unread===true||typeof r?.error==='string'){setStage({kind:'unread'});return}
+  waiting.current=false;close.current()
+ },[alive])
+ const peek=useCallback(async()=>{setStage({kind:'reading'});settle(await space.action({action:'join_peek'}).catch(()=>UNAVAILABLE))},[space,settle])
  useEffect(()=>{
-  if(code===null)return
+  if(code===null||stage!==null)return
   let asking=false,live=true
   const since=Date.now()
   const poll=setInterval(async()=>{
@@ -321,13 +353,30 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    try{
     const r=await space.action({action:'join_poll'})
     if(!live)return
-    if(r?.admitted===true){waiting.current=false;clearInterval(poll);close.current()}
+    if(r?.admitted===true){clearInterval(poll);void peek()}
     else if(Date.now()-since>DEVICE_TIMING.invite){clearInterval(poll);withdraw();setCode(null);setError(message('对方没有批准'))}
    }
    catch{/* Offline for a moment: the next tick asks again. */}finally{asking=false}
   },DEVICE_TIMING.poll)
   return()=>{live=false;clearInterval(poll)}
- },[code,space,withdraw])
+ },[code,stage,space,withdraw,peek])
+ const resolve=async(choices:Record<string,JoinSide>)=>{
+  setBusy(true)
+  try{
+   const r=await space.action({action:'join_resolve',choices}).catch(()=>UNAVAILABLE)
+   if(!alive.current)return
+   // Too much of this computer's side: keeping the Space's copy for some lets the merge fit, so the choices stay open.
+   if(r?.error==='payload_too_large'){setError(message('要带的内容太多，放不进一次合并。把一些改成保留 Space 的再试，或取消加入'));return}
+   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   setError(null)
+   // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
+   if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:true});return}
+   // Nothing was merged: an emptied Space, or a read that failed, is said as after the first read, never as joined.
+   if(r?.reason==='space_without_genesis'){setStage({kind:'empty'});return}
+   if(r?.unread===true){setStage({kind:'unread'});return}
+   waiting.current=false;close.current()
+  }finally{if(alive.current)setBusy(false)}
+ }
  const join=async()=>{
   if(!text.trim()||busy)return;setBusy(true);setError(null)
   try{
@@ -339,13 +388,33 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    setCode(r.code)
   }finally{if(alive.current)setBusy(false)}
  }
+ if(stage?.kind==='conflicts')return <JoinConflicts conflicts={stage.conflicts} changed={stage.changed} busy={busy} error={error&&shown(error)} onResolve={choices=>void resolve(choices)} onCancel={onClose}/>
  return <Dialog.Root open onOpenChange={open=>{if(!open)onClose()}}>
   <Dialog.Content maxWidth="420px" className="devices-dialog" aria-describedby={undefined}>
-   {code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
+   {stage?.kind==='reading'?<div className="devices-center" role="status">
+    <div className="devices-orb reading"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('正在对比两边的内容')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西还没动')}</p>
+   </div>:stage?.kind==='empty'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('这个 Space 的内容已从服务器删除')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西没法并进去。取消后一切照旧；可以新建一个 Space，或在还有内容的设备上重新邀请。')}</p>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close></div>
+   </div>:stage?.kind==='too_large'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('要带的内容太多，放不进一次合并')}</Dialog.Title>
+    <p className="devices-lead">{t('这台电脑上的东西都还在，也没有动那边。取消后一切照旧。')}</p>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close></div>
+   </div>:stage?.kind==='unread'?<div className="devices-center">
+    <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
+    <Dialog.Title>{t('没能读到那边的内容')}</Dialog.Title>
+    <p className="devices-lead">{t('已经加入，但还没合并。联网后再试，这台电脑上的东西都还在。')}</p>
+    <div className="devices-dialog-actions devices-even devices-stack"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
+   </div>:code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
     <Dialog.Title>{t('加入已有的 Space')}</Dialog.Title>
     <p className="devices-lead">{t('在已有诺诺的设备上打开 设置 › 设备 › 添加设备，复制邀请链接粘贴到这里。')}</p>
     <TextField.Root id="devices-invitation" size="3" placeholder={t('粘贴邀请链接')} value={text} autoFocus onChange={event=>setText(event.target.value)} disabled={busy}/>
-    <p className="devices-lead">{t('加入后，你的对话、日记、待办和明确让我记住的事都会带过去；我自己推断的记忆会在那边重新整理一遍。')}</p>
+    <p className="devices-lead">{t('加入后，两边不一样的地方会逐处问你留哪边；我自己推断的记忆会在那边重新整理一遍。')}</p>
     <div className="devices-dialog-actions"><Dialog.Close><Button type="button" variant="soft" color="gray">{t('取消')}</Button></Dialog.Close><Button id="devices-join-submit" type="submit" variant="soft" className="soft" disabled={busy||!text.trim()}>{t('加入')}</Button></div>
    </form>:<div className="devices-center">
     <Dialog.Title>{t('在另一台设备上确认')}</Dialog.Title>

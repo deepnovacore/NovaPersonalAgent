@@ -33,26 +33,88 @@ test('⓪ not synced: one card, Add device and Join an existing Space',async()=>
 })
 
 test('① synced: members with this computer first, last-online times, background owner, and hover-only removal',async()=>{
- const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extraction:'phone1',all:'phone1'}})});const v=mount(s.api)
+ const s=space({status:synced(),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'phone1'}})});const v=mount(s.api)
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  const rows=[...v.container.querySelectorAll('.device-row')].map(r=>r.textContent)
  assert.deepEqual(rows.map(r=>r!.replace('移除','')),['MacBook Pro这台电脑','iPhone 155 分钟前','iPad3 天前'])
  assert.equal(v.container.querySelector('[data-device="mac1"] .device-remove'),null,'this computer cannot remove itself')
  ok(v.container.querySelector('[data-device="phone1"] .device-remove'))
- const owner=v.container.querySelector('#devices-owner') as HTMLSelectElement
+ // Board cross-device-1206 ①: memories and scheduled work are chosen apart.
+ const extraction=v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement
+ assert.equal(extraction.selectedOptions[0].textContent,'自动 · MacBook Pro')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
  assert.equal(owner.selectedOptions[0].textContent,'自动 · MacBook Pro')
  assert.deepEqual([...owner.options].map(o=>o.value),['auto','mac1','phone1','pad1'])
  fireEvent.change(owner,{target:{value:'phone1'}})
- await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',preference:'phone1'}))
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'phone1'}))
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  // A chosen device: "自动" no longer names who works now, that is the chosen one.
- assert.equal((v.container.querySelector('#devices-owner option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="auto"]') as HTMLOptionElement).textContent,'自动')
+ assert.equal((v.container.querySelector('#devices-owner-extraction') as HTMLSelectElement).value,'auto','memories keep their own choice')
+})
+
+test('a device without memory models is listed for memories but cannot be chosen',async()=>{
+ const v=mount(space({status:synced({extractionOff:['phone1']})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const phone=v.container.querySelector('#devices-owner-extraction option[value="phone1"]') as HTMLOptionElement
+ assert.equal(phone.disabled,true)
+ assert.match(phone.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="phone1"]') as HTMLOptionElement).disabled,false,'the rest of the work can still go there')
+})
+
+test('this computer without memory learning cannot be chosen for memories',async()=>{
+ const v=mount(space({status:synced({memoryLearning:false})}).api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
+ const mac=v.container.querySelector('#devices-owner-extraction option[value="mac1"]') as HTMLOptionElement
+ assert.equal(mac.disabled,true)
+ assert.match(mac.textContent!,/没装本地记忆模型/)
+ assert.equal((v.container.querySelector('#devices-owner-all option[value="mac1"]') as HTMLOptionElement).disabled,false)
+})
+
+test('a choice of a removed device shows as removed, and picking 自动 changes it',async()=>{
+ const s=space({status:synced({owner:{preference:'gone1',extractionPreference:'auto',extraction:'mac1',all:null},names:{...synced().names,gone1:{name:'Old Mac',model:'Mac'}}}),owner:(i:any)=>synced({owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.value,'gone1')
+ assert.equal(owner.selectedOptions[0].textContent,'Old Mac（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+})
+
+test('the only other device removed while chosen: the choice still shows, so it can go back to 自动',async()=>{
+ const s=space({status:synced({members:['mac1'],seen:{},owner:{preference:'phone1',extractionPreference:'auto',extraction:'mac1',all:'mac1'}}),owner:(i:any)=>synced({members:['mac1'],seen:{},owner:{preference:i.preference,extractionPreference:'auto',extraction:'mac1',all:'mac1'}})})
+ const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-owner-all')))
+ assert.equal(v.container.querySelector('#devices-owner-extraction'),null,'memories never pointed elsewhere')
+ const owner=v.container.querySelector('#devices-owner-all') as HTMLSelectElement
+ assert.equal(owner.selectedOptions[0].textContent,'iPhone 15（已移除）')
+ fireEvent.change(owner,{target:{value:'auto'}})
+ await waitFor(()=>assert.deepEqual(s.calls.at(-1),{action:'owner',work:'all',preference:'auto'}))
+ await waitFor(()=>assert.equal(v.container.querySelector('#devices-owner-all'),null))
+})
+
+test('this computer and a peer with one name: both get a short id, as "@" names the peer',async()=>{
+ const v=mount(space({status:synced({members:['mac1','mac2x'],names:{mac1:{name:'Mac',model:'Mac'},mac2x:{name:'Mac',model:'Mac'}},seen:{}})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ assert.deepEqual([...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent),['Mac (MAC1)','Mac (MAC2)'])
+})
+
+test('two members with one name are told apart in the list, the choices and the remove dialog',async()=>{
+ const names={mac1:{name:'MacBook Pro',model:'Mac'},phone1:{name:'iPhone',model:'iPhone'},pad1:{name:'iPhone',model:'iPhone'}}
+ const v=mount(space({status:synced({names})}).api)
+ await waitFor(()=>ok(v.container.querySelector('.device-row')))
+ const rows=[...v.container.querySelectorAll('.device-row strong')].map(r=>r.textContent)
+ assert.deepEqual(rows,['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ assert.deepEqual([...(v.container.querySelector('#devices-owner-all') as HTMLSelectElement).options].map(o=>o.textContent).slice(1),['MacBook Pro','iPhone (PHON)','iPhone (PAD1)'])
+ fireEvent.click(v.container.querySelector('[data-device="pad1"] .device-remove')!)
+ await waitFor(()=>ok(screen.getByText('移除 iPhone (PAD1)？')))
 })
 
 test('the background row stays away while this computer is the only member',async()=>{
  const s=space({status:synced({members:['mac1'],seen:{}})});const v=mount(s.api)
 await waitFor(()=>ok(v.container.querySelector('.device-row')))
- assert.equal(v.container.querySelector('#devices-owner'),null)
+ assert.equal(v.container.querySelector('[id^="devices-owner"]'),null)
  assert.equal(v.container.querySelector('#devices-server')?.textContent,'同步服务器加密服务器')
 })
 
@@ -222,7 +284,7 @@ test('an unreachable hub names the problem instead of creating anything',async()
 
 test('Join an existing Space: paste the invitation, show the six digits and wait until admitted',async()=>{
  let admitted=false
- const s=space({status:()=>admitted?synced():SOLO,join:{code:'654321'},join_poll:()=>admitted?{admitted:true,...synced()}:{admitted:false,code:'654321'}})
+ const s=space({status:()=>admitted?synced():SOLO,join:{code:'654321'},join_poll:()=>admitted?{admitted:true,reading:true}:{admitted:false,code:'654321'},join_peek:()=>({admitted:true,...synced()})})
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
  fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
@@ -233,6 +295,138 @@ test('Join an existing Space: paste the invitation, show the six digits and wait
  ok(screen.getByText('等待中…'))
  await act(async()=>{admitted=true})
  await waitFor(()=>ok(v.container.querySelector('[data-device="phone1"]')))
+})
+
+const CONFLICTS=[
+ {key:'diary:2026-12-03',kind:'diary',id:'2026-12-03',space:{day:'2026-12-03',text:'上午去看了展'},mine:{day:'2026-12-03',text:'上午去看了展，蓝色的画很好'},options:['space','mine','both']},
+ {key:'memory:e1',kind:'memory',id:'e1',space:null,mine:{id:'e1',content:{text:'对花生过敏'}},options:['space','mine']},
+ {key:'setting:user_name',kind:'setting',id:'user_name',space:'阿杰',mine:'杰哥',options:['space','mine']},
+]
+async function admittedWith(peek:any,extra:Record<string,any>={}){
+ const s=space({status:SOLO,join:{code:'654321'},join_poll:{admitted:true,reading:true},join_peek:peek,join_cancel:SOLO,...extra});const v=mount(s.api)
+ await waitFor(()=>ok(v.getByRole('button',{name:'加入已有的 Space…'})))
+ fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
+ fireEvent.change(await waitFor(()=>document.querySelector('#devices-invitation')!),{target:{value:'nova-invite-3'}})
+ fireEvent.click(document.querySelector('#devices-join-submit')!)
+ return {s,v}
+}
+
+test('11 §10.1: after approval every difference is asked; nothing is preselected and Merge waits for all',async()=>{
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>({admitted:true,...synced()})})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ const merge=()=>document.querySelector('#join-merge') as HTMLButtonElement
+ assert.equal(merge().disabled,true);assert.equal(merge().textContent,'还差 3 处')
+ assert.equal(document.querySelectorAll('.join-choice.on').length,0,'no default side')
+ ok(document.querySelector('#join-diary\\:2026-12-03-both'),'a diary day can keep both');assert.equal(document.querySelector('#join-memory\\:e1-both'),null,'a deletion cannot')
+ ok(screen.getByText('这条删掉了'))
+ assert.equal(document.querySelector('#join-diary\\:2026-12-03-mine mark')?.textContent,'，蓝色的画很好','the part that differs is marked')
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-both')!)
+ fireEvent.click(document.querySelector('#join-memory\\:e1-mine')!)
+ assert.equal(merge().textContent,'还差 1 处')
+ fireEvent.click(document.querySelector('#join-setting\\:user_name-space')!)
+ assert.equal(merge().disabled,false)
+ fireEvent.click(merge())
+ await waitFor(()=>assert.deepEqual(s.calls.find(c=>c.action==='join_resolve'),{action:'join_resolve',choices:{'diary:2026-12-03':'both','memory:e1':'mine','setting:user_name':'space'}}))
+ await waitFor(()=>assert.equal(document.querySelector('.join-dialog'),null))
+ assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
+})
+
+test('a failed read of the Space merges nothing: retry reads again, cancel leaves',async()=>{
+ let reads=0
+ const {s}=await admittedWith(()=>++reads===1?{admitted:true,unread:true}:{admitted:true,conflicts:CONFLICTS})
+ await waitFor(()=>ok(screen.getByText('没能读到那边的内容')))
+ fireEvent.click(document.querySelector('#devices-join-retry')!)
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ fireEvent.click(document.querySelector('#join-cancel')!)
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+ assert.equal(s.calls.some(c=>c.action==='join_resolve'),false)
+})
+
+test('leaving after choosing asks first; a click outside never leaves',async()=>{
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-mine')!)
+ fireEvent.pointerDown(document.body)
+ fireEvent.keyDown(document.querySelector('#join-dialog')!,{key:'Escape'})
+ await waitFor(()=>ok(screen.getByText('放弃加入？')))
+ ok(document.querySelector('#join-dialog'),'still open')
+ fireEvent.click(document.querySelector('#join-keep')!)
+ await waitFor(()=>assert.equal(screen.queryByText('放弃加入？'),null))
+ ok(document.querySelector('#join-diary\\:2026-12-03-mine.on'),'the choice is kept')
+ fireEvent.click(document.querySelector('#join-cancel')!)
+ fireEvent.click(await waitFor(()=>document.querySelector('#join-leave')!))
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+})
+
+test('a failed merge is named in the list; a change here since the read asks the new list, keeping the choices',async()=>{
+ const ROW={key:'todos:t1',kind:'todos',id:'t1',space:{id:'t1',title:'买牛奶',status:'open',due:'2026-12-08'},mine:{id:'t1',title:'买牛奶',status:'done',due:'2026-12-08'},options:['space','mine','both']}
+ let answers=0
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>++answers===1?{error:'unreachable'}:answers===2?{admitted:true,changed:true,conflicts:[...CONFLICTS,ROW]}:{admitted:true,...synced()}})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(screen.getByText('连不上同步服务器，联网后再试')))
+ ok(document.querySelector('#join-dialog'),'the list stays')
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(screen.getByText('有 4 处两边不一样')))
+ ok(screen.getByText(/之前的选择还在/))
+ assert.equal(screen.queryByText('连不上同步服务器，联网后再试'),null)
+ // Two rows that differ only in status still read differently.
+ ok(document.querySelector('#join-todos\\:t1-space')!.textContent!.includes('未开始'))
+ ok(document.querySelector('#join-todos\\:t1-mine')!.textContent!.includes('已完成'))
+ assert.equal((document.querySelector('#join-merge') as HTMLButtonElement).textContent,'还差 1 处')
+ fireEvent.click(document.querySelector('#join-todos\\:t1-mine')!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(!document.querySelector('.join-dialog'),'the list closed'))
+ assert.deepEqual(s.calls.filter(c=>c.action==='join_resolve').at(-1),{action:'join_resolve',choices:{'diary:2026-12-03':'space','memory:e1':'space','setting:user_name':'mine','todos:t1':'mine'}})
+})
+
+test('while the choices are being merged they cannot change and Esc does nothing',async()=>{
+ let release=()=>{}
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>new Promise(done=>{release=()=>done({admitted:true,...synced()})})})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>assert.equal((document.querySelector('#join-diary\\:2026-12-03-mine') as HTMLButtonElement).disabled,true))
+ fireEvent.click(document.querySelector('#join-diary\\:2026-12-03-mine')!)
+ fireEvent.keyDown(document.querySelector('#join-dialog')!,{key:'Escape'})
+ assert.equal(screen.queryByText('放弃加入？'),null)
+ ok(document.querySelector('#join-diary\\:2026-12-03-space.on'))
+ await act(async()=>release())
+ await waitFor(()=>ok(!document.querySelector('.join-dialog'),'the list closed'))
+ assert.equal(s.calls.some(c=>c.action==='join_cancel'),false)
+})
+
+test('a Space whose content was deleted from the server only offers to leave',async()=>{
+ const {s}=await admittedWith({admitted:true,unread:true,reason:'space_without_genesis'})
+ await waitFor(()=>ok(screen.getByText('这个 Space 的内容已从服务器删除')))
+ assert.equal(document.querySelector('#devices-join-retry'),null)
+ fireEvent.click(document.querySelector('#devices-join-cancel')!)
+ await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+})
+
+test('a merge answered with an emptied Space or a failed read is said so, never closed as joined',async()=>{
+ for(const [answer,title] of [[{admitted:true,unread:true,reason:'space_without_genesis'},'这个 Space 的内容已从服务器删除'],[{admitted:true,unread:true},'没能读到那边的内容']] as const){
+  const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>answer})
+  await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+  for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+  fireEvent.click(document.querySelector('#join-merge')!)
+  await waitFor(()=>ok(screen.getByText(title)))
+  fireEvent.click(document.querySelector('#devices-join-cancel')!)
+  await waitFor(()=>assert.deepEqual(s.calls.filter(c=>c.action==='join_cancel'),[{action:'join_cancel'}]))
+  cleanup()
+ }
+})
+
+test('a merge too large for one op keeps the choices open to pick again',async()=>{
+ const {s}=await admittedWith({admitted:true,conflicts:CONFLICTS},{join_resolve:()=>({error:'payload_too_large'})})
+ await waitFor(()=>ok(screen.getByText('有 3 处两边不一样')))
+ for(const id of ['diary\\:2026-12-03-space','memory\\:e1-space','setting\\:user_name-mine'])fireEvent.click(document.querySelector(`#join-${id}`)!)
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>ok(screen.getByText(/要带的内容太多，放不进一次合并/)))
+ ok(document.querySelector('#join-merge'))
+ fireEvent.click(document.querySelector('#join-merge')!)
+ await waitFor(()=>assert.equal(s.calls.filter(c=>c.action==='join_resolve').length,2))
 })
 
 test('a bad invitation is named and nothing waits',async()=>{
@@ -329,8 +523,8 @@ test('a synced status carrying the last round\'s sync failure is not an error: t
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
  assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
  ok(v.getByText('连不上同步服务器（已 3 小时）。这台电脑照常可用，联网后自动补上。'))
- fireEvent.change(v.container.querySelector('#devices-owner')!,{target:{value:'phone1'}})
- await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner') as HTMLSelectElement).value,'phone1'))
+ fireEvent.change(v.container.querySelector('#devices-owner-all')!,{target:{value:'phone1'}})
+ await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
  assert.equal(v.container.querySelector('.devices-error'),null)
 })
 
@@ -396,7 +590,7 @@ test('a damaged local ledger is named, not offered as a fresh computer to add de
 test('a synced computer whose ledger did not open warns, and keeps the page for leaving or removing',async()=>{
  const v=mount(space({status:synced({available:false,unavailable:'ledger_damaged'})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（ledger_damaged），暂时不能同步。')))
- ok(v.container.querySelector('#devices-owner'))
+ ok(v.container.querySelector('#devices-owner-all'))
 })
 
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
@@ -404,6 +598,6 @@ test('a synced computer that learns no memories says memories sync but are not l
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
  cleanup()
  const learning=mount(space({status:synced()}).api)
- await waitFor(()=>ok(learning.container.querySelector('#devices-owner')))
+ await waitFor(()=>ok(learning.container.querySelector('#devices-owner-all')))
  assert.equal(learning.queryByText(/没有启用本地记忆学习/),null)
 })

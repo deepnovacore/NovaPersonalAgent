@@ -1,22 +1,68 @@
 import 'package:flutter/services.dart';
 
 /// One booked reminder: [tag] keys it (the tag its result notices carry).
-typedef Reminder = ({String tag, String title, String body, DateTime at});
+/// [todo] is set for a todo's own reminder (`remind_at`): it rings with
+/// Done and Snooze, ahead of quiet hours; null for a scheduled task's.
+typedef Reminder = ({
+  String tag,
+  String title,
+  String body,
+  DateTime at,
+  String? todo,
+});
+
+/// What the system lets a reminder do here: whether it may show at all
+/// and whether it rings on the minute.
+typedef ReminderReadiness = ({String notifications, bool exact});
+
+/// A button pressed on a todo's reminder while Nova may not have run:
+/// `done`, `snooze` (with [until]), `undo_done` or `undo_snooze`. [due] is
+/// the reminder the button belonged to, so a stale one changes nothing.
+typedef ReminderAction = ({
+  String todo,
+  String action,
+  DateTime at,
+  DateTime? due,
+  DateTime? until,
+});
+
+/// A reminder that could not show: `notifications_off` or
+/// `missed_while_off`.
+typedef UndeliveredReminder = ({
+  String? todo,
+  String title,
+  DateTime at,
+  String reason,
+});
 
 class ScheduleWake {
   static const channel = MethodChannel('nova/schedule/v1');
   static const openedChannel = MethodChannel('nova/schedule/opened');
 
+  static void Function()? _opened, _reminderAction;
+
   /// Called when a task notification is tapped while the app is on screen;
   /// null stops listening.
-  static void onOpened(void Function()? listener) =>
-      openedChannel.setMethodCallHandler(
-        listener == null
-            ? null
-            : (call) async {
-                if (call.method == 'opened') listener();
-              },
-      );
+  static void onOpened(void Function()? listener) {
+    _opened = listener;
+    _listen();
+  }
+
+  /// Called when a reminder's button was pressed while Nova runs: the
+  /// action waits in [takeReminderActions].
+  static void onReminderAction(void Function()? listener) {
+    _reminderAction = listener;
+    _listen();
+  }
+
+  static void _listen() => openedChannel.setMethodCallHandler(
+    _opened == null && _reminderAction == null
+        ? null
+        : (call) async {
+            if (call.method == 'opened') _opened?.call();
+            if (call.method == 'reminderAction') _reminderAction?.call();
+          },
+  );
   bool available = false;
   Future<void> acquire({required bool headless}) async {
     try {
@@ -65,7 +111,8 @@ class ScheduleWake {
     String title,
     String body, {
     String? remind,
-  }) => notify(id, title, body, remind: remind);
+    String? message,
+  }) => notify(id, title, body, remind: remind, message: message);
 
   /// Posts or replaces the system notification for task [id]. Unlike the
   /// scheduler calls this needs no ownership, and it never throws.
@@ -74,6 +121,7 @@ class ScheduleWake {
     String title,
     String body, {
     String? remind,
+    String? message,
   }) async {
     try {
       await channel.invokeMethod<void>('notify', {
@@ -81,6 +129,7 @@ class ScheduleWake {
         'title': title,
         'body': body,
         'remind': ?remind,
+        'message': ?message,
       });
     } on MissingPluginException {
       /* Foreground-only test hosts. */
@@ -92,9 +141,15 @@ class ScheduleWake {
   /// 15 §3.5: replaces every booked "time's up" reminder with [reminders]
   /// (local calendar notifications, at most 64 on iOS). False when the
   /// platform refused, so the caller tries again on its next change.
-  static Future<bool> remind(List<Reminder> reminders) async {
+  /// [clear] takes back everything booked, overdue ones too (another
+  /// Space); a plain empty list keeps an overdue reminder still to ring.
+  static Future<bool> remind(
+    List<Reminder> reminders, {
+    bool clear = false,
+  }) async {
     try {
       await channel.invokeMethod<void>('remind', {
+        if (clear) 'clear': true,
         'reminders': [
           for (final r in reminders)
             {
@@ -102,6 +157,7 @@ class ScheduleWake {
               'title': r.title,
               'body': r.body,
               'at': r.at.millisecondsSinceEpoch,
+              'todo': ?r.todo,
             },
         ],
       });
@@ -124,14 +180,123 @@ class ScheduleWake {
     }
   }
 
-  /// The task whose notification opened Nova, once; null otherwise.
-  static Future<String?> takeOpened() async {
+  /// What the notification that opened Nova pointed at, once: a task, a
+  /// conversation and a message in it, or a todo whose reminder it was.
+  /// Null when nothing opened it.
+  static Future<
+    ({String? task, String? conversation, String? message, String? todo})?
+  >
+  takeOpened() async {
     try {
-      return await channel.invokeMethod<String>('takeOpened');
+      final raw = await channel.invokeMapMethod<String, dynamic>('takeOpened');
+      if (raw == null) return null;
+      String? text(String key) => raw[key] is String ? raw[key] : null;
+      return (
+        task: text('task'),
+        conversation: text('conversation'),
+        message: text('message'),
+        todo: text('todo'),
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {
       return null;
+    }
+  }
+
+  /// Null where the platform does not say (tests, desktop).
+  static Future<ReminderReadiness?> reminderReadiness() async {
+    try {
+      final raw = await channel.invokeMapMethod<String, dynamic>(
+        'reminderReadiness',
+      );
+      if (raw == null) return null;
+      return (
+        notifications: raw['notifications'] as String? ?? 'granted',
+        exact: raw['exact'] != false,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Takes back the notifications and bookings of todo reminders [tags]
+  /// (the todo was closed or removed, here or on another device).
+  static Future<void> dismissReminders(List<String> tags) async {
+    if (tags.isEmpty) return;
+    try {
+      await channel.invokeMethod<void>('dismissReminders', {'tags': tags});
+    } on MissingPluginException {
+      /* Foreground-only test hosts. */
+    } on PlatformException {
+      /* Best effort: the notification stays until swiped. */
+    }
+  }
+
+  static Future<void> openNotificationSettings() async {
+    try {
+      await channel.invokeMethod<void>('openNotificationSettings');
+    } on MissingPluginException {
+      /* Foreground-only test hosts. */
+    } on PlatformException {
+      /* Nothing to open. */
+    }
+  }
+
+  static Future<List<ReminderAction>> takeReminderActions() async {
+    try {
+      final raw = await channel.invokeListMethod<Object?>(
+        'takeReminderActions',
+      );
+      return [
+        for (final item in raw ?? const [])
+          if (item case {
+            'todo': final String todo,
+            'action': final String action,
+            'at': final int at,
+          })
+            (
+              todo: todo,
+              action: action,
+              at: DateTime.fromMillisecondsSinceEpoch(at),
+              due: item['due'] is int
+                  ? DateTime.fromMillisecondsSinceEpoch(item['due'] as int)
+                  : null,
+              until: item['until'] is int
+                  ? DateTime.fromMillisecondsSinceEpoch(item['until'] as int)
+                  : null,
+            ),
+      ];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static Future<List<UndeliveredReminder>> takeUndelivered() async {
+    try {
+      final raw = await channel.invokeListMethod<Object?>('takeUndelivered');
+      return [
+        for (final item in raw ?? const [])
+          if (item case {
+            'title': final String title,
+            'at': final int at,
+            'reason': final String reason,
+          })
+            (
+              todo: item['todo'] as String?,
+              title: title,
+              at: DateTime.fromMillisecondsSinceEpoch(at),
+              reason: reason,
+            ),
+      ];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
     }
   }
 

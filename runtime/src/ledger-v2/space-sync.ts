@@ -5,14 +5,14 @@ import {BACKGROUND_WORKS, backgroundOwner, cachedOwns, OFFLINE_GRACE, OWNER_FILE
 import {DeviceSyncIdentity} from './device-identity.js'
 import {HubClient, HubFailure, HubSession, type Fetch} from './hub-client.js'
 import {ChainFailure, ChainMember, MemberChain, RECOVERY_RECIPIENT} from './member-chain.js'
-import type {JsonObject} from './primitives.js'
-import {isValidOp} from './replay.js'
+import {type LedgerState} from './replay.js'
+import {JOIN_FILES, mergeTooLarge, type JoinPlan} from './join-merge.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
 
 /** Every log the hub keeps for a Space (12 §2.1). */
 export const HUB_LOGS = ['ledger', 'conversations', 'settings', 'work', 'credentials'] as const
 import {b64u, KeyPairs, newRecoveryCode, parseRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
-import type {CounterStore, SyncFile, SyncOptions} from './sync.js'
+import {SyncLedger, type CounterStore, type SyncFile, type SyncOptions} from './sync.js'
 
 // One Space's link to its hub (11, 12) on the desktop, mirroring clients/flutter/lib/sync/space_sync.dart: the device's
 // keys, the member chain, the content keys, and the sync rounds of its logs. Holds no ledger state of its own.
@@ -155,7 +155,8 @@ export class SpaceSync implements LedgerSyncSetup {
 
   // ---- persistence ----
 
-  private persist(): void {
+  /** Writes the binding. Public for callers that made one unsaved (`save: false`) and decide later whether it stands. */
+  persist(): void {
     const contentKeys: Record<string, string> = {}
     for (const [epoch, key] of this.identity.contentKeys) contentKeys[String(epoch)] = b64u(key)
     this.context.store.write(bindingKey(this.localSpace), JSON.stringify({
@@ -186,7 +187,7 @@ export class SpaceSync implements LedgerSyncSetup {
     // is plain local again and a later join starts clean.
     if (directory === undefined) return
     for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json',
-      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json']) {
+      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json', ...JOIN_FILES]) {
       rmSync(join(directory, file), {force: true})
     }
   }
@@ -205,8 +206,9 @@ export class SpaceSync implements LedgerSyncSetup {
 
   // ---- background work (S7) ----
 
-  /** 'auto' or a member's device id: the Space's `background.owner` setting (S6). */
-  ownerPreference = 'auto'
+  /** 'auto' or a member's device id, per kind of work: the Space's `background.owner` (everything but extraction) and
+   * `background.owner.extraction` settings (S6). */
+  ownerPreferences: Record<BackgroundWork, string> = {extraction: 'auto', all: 'auto'}
   /** Members whose `device.<id>` setting says they learn no memories: never the extraction owner. */
   extractionOff: ReadonlySet<string> = new Set()
   private readonly owners = new Map<BackgroundWork, string | null>()
@@ -261,7 +263,7 @@ export class SpaceSync implements LedgerSyncSetup {
     const skew = Date.now() - now
     this.lastSeen = new Map([...devices].map(([d, v]) => [d, {at: v.at + skew, kind: v.kind}]))
     for (const work of BACKGROUND_WORKS) {
-      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreference, now, work, extractionOff: this.extractionOff}))
+      this.owners.set(work, backgroundOwner({members: this.chain.members.keys(), seen: devices, preference: this.ownerPreferences[work], now, work, extractionOff: this.extractionOff}))
     }
     this.decidedAt = performance.now()
     this.writeOwners(Object.fromEntries(BACKGROUND_WORKS.map(w => [w, this.owns(w)])))
@@ -270,7 +272,8 @@ export class SpaceSync implements LedgerSyncSetup {
   // ---- create, join, recover ----
 
   /** A new Space on `hubUrl` from this device. Returns the binding and the recovery code, shown once. */
-  static async create(input: {localSpace: string, hubUrl: string, bootstrapToken?: string} & SpaceSyncContext): Promise<{sync: SpaceSync, code: string}> {
+  /** With `save: false` (all three) the binding is not written: the caller persists it once it knows it still stands. */
+  static async create(input: {localSpace: string, hubUrl: string, bootstrapToken?: string, save?: boolean} & SpaceSyncContext): Promise<{sync: SpaceSync, code: string}> {
     const device = newDevice()
     const keys = KeyPairs.generate()
     const code = newRecoveryCode()
@@ -282,7 +285,7 @@ export class SpaceSync implements LedgerSyncSetup {
     await new HubClient(input.hubUrl, input.fetch).createSpace(genesis, input.bootstrapToken)
     const chain = MemberChain.replay([genesis])
     const sync = new SpaceSync({localSpace: input.localSpace, hubUrl: input.hubUrl, hubSpace: chain.space, device, keys, chain, contentKeys: new Map([[1, contentKey]])}, input)
-    sync.persist()
+    if (input.save !== false) sync.persist()
     return {sync, code}
   }
 
@@ -296,14 +299,18 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** @internal PendingJoin's admission. */
-  static admitted(binding: Binding, context: SpaceSyncContext): SpaceSync {
+  static admitted(binding: Binding, context: SpaceSyncContext & {save?: boolean}): SpaceSync {
     const sync = new SpaceSync(binding, context)
-    sync.persist()
+    if (context.save !== false) sync.persist()
     return sync
   }
 
   /** 12 §1.1 `recover`: the recovery code admits this device and rekeys. */
-  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string} & SpaceSyncContext): Promise<SpaceSync> {
+  /**
+   * `cancelled`, asked right before each chain write: true throws `not_joining` and the hub is left as it was. Once a
+   * write has gone out the recovery is committed: a later cancel is not asked about.
+   */
+  static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string, save?: boolean, cancelled?: () => boolean} & SpaceSyncContext): Promise<SpaceSync> {
     // As typed: case, spaces and dashes do not matter.
     const code = parseRecoveryCode(input.code)
     if (code === null) throw new ChainFailure('wrong_recovery_code')
@@ -319,6 +326,7 @@ export class SpaceSync implements LedgerSyncSetup {
       if (chain.space !== input.hubSpace) throw new ChainFailure('chain_forked')
       if (chain.recoverySigning.x !== recovery.signingPublic.x) throw new ChainFailure('wrong_recovery_code')
       const record = chain.recover({recovery, device: new ChainMember(device, keys.signingPublic, keys.encryptionPublic), newKey: randomKey()})
+      if (input.cancelled?.() === true) throw new Error('not_joining')
       try {
         await client.appendChain(record)
       } catch (error) {
@@ -394,7 +402,8 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** New chain records and the content keys they carry. */
-  async refreshChain(): Promise<void> {
+  /** [persist] false: only this run knows the newer chain (a join still being read may yet be cancelled). */
+  async refreshChain(persist = true): Promise<void> {
     const records = await this.client.readChain(this.hubSpace)
     if (records.length < this.chain.length) throw new ChainFailure('chain_shortened')
     for (let i = 0; i < this.chain.length; i += 1) {
@@ -403,7 +412,7 @@ export class SpaceSync implements LedgerSyncSetup {
     if (records.length === this.chain.length) return
     const next = MemberChain.replay(records)
     this.identity.update(next, next.keysFor(this.device, this.keys.encryption))
-    this.persist()
+    if (persist) this.persist()
     this.notify()
   }
 
@@ -427,8 +436,12 @@ export class SpaceSync implements LedgerSyncSetup {
       // runSync skips a ledger that did not open (ledger.json damaged): that round exchanged nothing, so it fails.
       if (!ledger.available) throw new Error(ledger.unavailable ?? 'ledger_unavailable')
       await ledger.runSync(engine => engine.sync(hub))
-      this.applyPendingMerge(ledger)
+      // The join's merge goes out in the round that read the genesis, not one round later. One too large for an op is
+      // kept (it is this device's only copy of what it brings) and the round says so, without holding back the rest.
+      const merged = this.applyPendingMerge(ledger)
+      if (merged === true) await ledger.runSync(engine => engine.sync(hub))
       await this.decideOwners()
+      if (merged === 'too_large') throw new Error('merge_too_large')
       this.health = 'synced'
       this.lastError = null
       this.lastSynced = new Date()
@@ -447,14 +460,49 @@ export class SpaceSync implements LedgerSyncSetup {
     this.notify()
   }
 
-  /** 11 §10: once the Space joined has been read, this device's own data is merged into it as one `merge` op. */
-  private applyPendingMerge(ledger: SpaceLedger): void {
+  /**
+   * 11 §10.1: once the Space joined has been read, this device's own data goes in as one `merge` op, as the user
+   * decided; then the deletions the user chose, as the user's own forget and delete ops. One write with the pending
+   * mark cleared, so a stop halfway never sends the merge twice.
+   */
+  private applyPendingMerge(ledger: SpaceLedger): boolean | 'too_large' {
     const engine = ledger.syncLedger
-    const body = engine?.local.pending_merge
-    if (engine === null || engine === undefined || body === undefined || !engine.reachedGenesis) return
-    const probe = {id: 'x:1', device: 'x', n: 1, at: '2026-01-01T00:00:00.000Z', by: 'system', type: 'merge', body}
-    if (isValidOp(probe)) ledger.append({type: 'merge', by: 'system', body: body as JsonObject})
-    ledger.setLocal('pending_merge', null)
+    const pending = engine?.local.pending_merge as unknown as JoinPlan | undefined
+    if (engine === null || engine === undefined || pending === undefined || !engine.reachedGenesis) return false
+    // 11 §1: checked before any number is taken; the plan stays pending.
+    if (pending.merge !== null && mergeTooLarge(this.device, pending.merge, engine.payloadCapacity)) return 'too_large'
+    ledger.appendAll([
+      ...(pending.merge !== null ? [{type: 'merge', by: 'system' as const, body: pending.merge}] : []),
+      ...pending.forget.map(entry => ({type: 'entry.forget', by: 'user' as const, body: {entry}})),
+      ...pending.days.map(day => ({type: 'diary.delete', by: 'user' as const, body: {day}})),
+    ], {local: {pending_merge: null}})
+    return true
+  }
+
+  /**
+   * 11 §10.1: the Space's ledger read once, read only, before this device's ledger joins it: the engine file to start
+   * from (so it is not downloaded again), the state to compare with, and whether the Space has its genesis. Throws
+   * when the hub cannot be read to the end (offline, a key not here yet, a newer ledger version, a broken read): then
+   * nothing is merged. Writes nothing here, the counters included. A Space with no genesis (its content deleted from
+   * the server, or the creator's genesis still unfinished) reads as empty with `genesis: false`.
+   */
+  async peekLedger(): Promise<{file: SyncFile, state: LedgerState, genesis: boolean}> {
+    // Keys handed out since the admission are on chain records not read yet. Not saved: a join cancelled while
+    // this reads must not have its binding written back.
+    await this.refreshChain(false)
+    let file: SyncFile | null = null
+    let counters: {n: number, t: number} | null = null
+    const options: SyncOptions = {
+      ...this.options(next => { file = next }),
+      counters: {read: () => counters, write: value => { counters = {...value} }},
+      owner: false,
+      ownerNow: () => false,
+    }
+    const engine = SyncLedger.join(this.hubSpace, options)
+    await engine.sync(this.session.log('ledger'))
+    if (engine.broken !== null) throw new Error(`join_read_broken:${engine.broken}`)
+    if (!engine.readToHead) throw new Error('join_read_incomplete')
+    return {file: file ?? engine.snapshotFile(), state: engine.state(), genesis: engine.reachedGenesis}
   }
 }
 
@@ -468,7 +516,7 @@ export class PendingJoin {
   }
 
   /** The binding once admitted; null while still waiting. */
-  async poll(input: {localSpace: string} & SpaceSyncContext): Promise<SpaceSync | null> {
+  async poll(input: {localSpace: string, save?: boolean} & SpaceSyncContext): Promise<SpaceSync | null> {
     const chain = MemberChain.replay(await this.client.readChain(this.invitation.space))
     if (chain.space !== this.invitation.space) throw new ChainFailure('chain_forked')
     if (!chain.members.has(this.device)) return null

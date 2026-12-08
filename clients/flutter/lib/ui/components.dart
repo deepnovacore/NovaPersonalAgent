@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
+import 'glass.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
 
@@ -22,14 +23,15 @@ class NovaSection extends StatelessWidget {
     this.onHeaderTap,
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
-    this.raised = false,
+    this.raised,
   });
   final List<Widget> children;
 
   /// Lifts the rows off a non-white ground ([novaBackground]) as a
   /// [NovaLevel.resting] card, its header a step bolder. The list clips its
   /// rows, which would clip a shadow too, so the card is drawn around it.
-  final bool raised;
+  /// Null raises it on a [NovaPage]'s ground.
+  final bool? raised;
   final String? header, footer;
   final Widget? trailing;
   final VoidCallback? onHeaderTap;
@@ -40,6 +42,9 @@ class NovaSection extends StatelessWidget {
   final Color? surface;
   @override
   Widget build(BuildContext context) {
+    final ground = NovaGround.of(context) != null;
+    final raised = this.raised ?? ground;
+    final rows = surface ?? (ground ? Nova.sheetCell : Nova.cell);
     final headerWidget = header == null
         ? null
         : GestureDetector(
@@ -64,10 +69,10 @@ class NovaSection extends StatelessWidget {
     final footerWidget = footer == null
         ? null
         : Text(footer!, style: TextStyle(color: Nova.secondary, fontSize: 13));
-    final list = CupertinoListSection.insetGrouped(
+    Widget list() => CupertinoListSection.insetGrouped(
       backgroundColor: Colors.transparent,
       decoration: BoxDecoration(
-        color: surface ?? Nova.cell,
+        color: rows,
         borderRadius: BorderRadius.circular(NovaRadius.panel),
       ),
       separatorColor: Nova.separator,
@@ -76,7 +81,7 @@ class NovaSection extends StatelessWidget {
       footer: raised ? null : footerWidget,
       children: children,
     );
-    if (!raised) return list;
+    if (!raised) return list();
     final contrast = MediaQuery.highContrastOf(context);
     return Padding(
       padding: margin,
@@ -89,18 +94,20 @@ class NovaSection extends StatelessWidget {
               padding: const EdgeInsetsDirectional.fromSTEB(4, 16, 4, 6),
               child: headerWidget,
             ),
-          DecoratedBox(
-            decoration: novaSurface(
-              context,
-              level: NovaLevel.resting,
-              radius: BorderRadius.circular(NovaRadius.panel),
+          // Nothing to list yet: the header and footer alone, no empty card.
+          if (children.isNotEmpty)
+            DecoratedBox(
+              decoration: novaSurface(
+                context,
+                level: NovaLevel.resting,
+                radius: BorderRadius.circular(NovaRadius.panel),
+              ),
+              // Inside the hairline, so the rows don't paint over it.
+              child: Padding(
+                padding: EdgeInsets.all(contrast ? 1 : .6),
+                child: list(),
+              ),
             ),
-            // Inside the hairline, so the rows don't paint over it.
-            child: Padding(
-              padding: EdgeInsets.all(contrast ? 1 : .6),
-              child: list,
-            ),
-          ),
           if (footerWidget != null)
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(4, 6, 4, 0),
@@ -152,7 +159,9 @@ class NovaTile extends StatelessWidget {
   final double leadingSize;
   @override
   Widget build(BuildContext context) => CupertinoListTile(
-    backgroundColor: surface ?? Nova.cell,
+    backgroundColor:
+        surface ??
+        (NovaGround.of(context) != null ? Nova.sheetCell : Nova.cell),
     backgroundColorActivated: Nova.cellPressed,
     padding: const EdgeInsetsDirectional.fromSTEB(16, 11, 14, 11),
     leadingSize: leadingSize,
@@ -425,7 +434,7 @@ class NovaCard extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
     child: Material(
-      color: Nova.cell,
+      color: NovaGround.of(context) != null ? Nova.sheetCell : Nova.cell,
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -471,27 +480,31 @@ class NovaSwitchRow extends StatelessWidget {
 /// Quiet recessed well behind a row icon.
 ///
 /// Icons read in body ink on [Nova.inset]. [color] tints both icon and well:
-/// a meaning (danger, warning) or the row's group ([NovaHue]). High contrast
-/// adds an edge in the same colour.
+/// a meaning (danger, warning) or the row's group ([NovaHue]); on a
+/// [NovaPage] it defaults to the page's hue. High contrast adds an edge in
+/// the same colour.
 class NovaIconTile extends StatelessWidget {
   const NovaIconTile(this.icon, {super.key, this.color});
   final IconData icon;
   final Color? color;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
-      borderRadius: BorderRadius.circular(NovaRadius.control),
-      border: color != null && MediaQuery.highContrastOf(context)
-          ? Border.all(color: color!)
-          : null,
-    ),
-    child: SizedBox(
-      width: 30,
-      height: 30,
-      child: Icon(icon, size: 17, color: color ?? Nova.text),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final color = this.color ?? NovaGround.of(context)?.hue;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color?.withValues(alpha: Nova.dark ? .18 : .12) ?? Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.control),
+        border: color != null && MediaQuery.highContrastOf(context)
+            ? Border.all(color: color)
+            : null,
+      ),
+      child: SizedBox(
+        width: 30,
+        height: 30,
+        child: Icon(icon, size: 17, color: color ?? Nova.text),
+      ),
+    );
+  }
 }
 
 /// An iOS-style app icon: a continuous-corner square (22.5% radius) filled
@@ -837,7 +850,23 @@ class NovaNotice extends StatelessWidget {
   }
 }
 
-/// Shared shell for pushed secondary screens: quiet sheet colour and a centered title.
+/// What a [NovaPage] tells the sections, rows and icon wells on it: the
+/// rows sit raised on [novaBackground], and an icon given no colour takes
+/// [hue]. Sheets and the home tabs have none, so they keep their own look.
+class NovaGround extends InheritedWidget {
+  const NovaGround({super.key, required this.hue, required super.child});
+  final Color hue;
+  static NovaGround? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NovaGround>();
+
+  @override
+  bool updateShouldNotify(NovaGround old) => old.hue != hue;
+}
+
+/// Shared shell for pushed secondary screens: the settings ground (cool to
+/// warm, plain sheet in high contrast), raised white groups and a centered
+/// title, as on Settings itself. [hue] tints icons given no colour; the
+/// accent by default.
 class NovaPage extends StatelessWidget {
   const NovaPage({
     super.key,
@@ -846,28 +875,37 @@ class NovaPage extends StatelessWidget {
     this.actions,
     this.floatingActionButton,
     this.leading,
+    this.hue,
   });
   final String title;
   final Widget body;
   final Widget? leading;
   final List<Widget>? actions;
   final Widget? floatingActionButton;
+  final Color? hue;
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Nova.sheet,
-    appBar: AppBar(
-      backgroundColor: Nova.sheet,
-      centerTitle: true,
-      leading: leading,
-      title: Text(
-        title,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) {
+    final contrast = MediaQuery.highContrastOf(context);
+    return DecoratedBox(
+      decoration: contrast ? BoxDecoration(color: Nova.sheet) : novaBackground,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          centerTitle: true,
+          leading: leading,
+          title: Text(
+            title,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          actions: actions,
+        ),
+        floatingActionButton: floatingActionButton,
+        body: NovaGround(hue: hue ?? Nova.accent, child: body),
       ),
-      actions: actions,
-    ),
-    floatingActionButton: floatingActionButton,
-    body: body,
-  );
+    );
+  }
 }
 
 /// Plain accent text action, iOS style.
@@ -962,6 +1000,7 @@ Future<String?> showNovaActions(
   required String language,
   String? title,
   required List<SheetAction> actions,
+  String? cancelLabel,
 }) => showCupertinoModalPopup<String>(
   context: context,
   builder: (context) => CupertinoTheme(
@@ -972,7 +1011,7 @@ Future<String?> showNovaActions(
     child: CupertinoActionSheet(
       title: title == null
           ? null
-          : Text(title, maxLines: 4, overflow: TextOverflow.ellipsis),
+          : Text(title, maxLines: 10, overflow: TextOverflow.ellipsis),
       actions: [
         for (final action in actions)
           CupertinoActionSheetAction(
@@ -984,7 +1023,7 @@ Future<String?> showNovaActions(
       cancelButton: CupertinoActionSheetAction(
         isDefaultAction: true,
         onPressed: () => Navigator.pop(context),
-        child: Text(tr(language, 'Cancel')),
+        child: Text(cancelLabel ?? tr(language, 'Cancel')),
       ),
     ),
   ),
@@ -1171,13 +1210,94 @@ class ComposerSendKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Only fades: the key is tappable from the frame it appears.
-    return NovaSwitcher(
-      duration: NovaMotion.quick,
-      style: NovaSwitch.fade,
+    final motion = NovaMotion.of(context);
+    // On glass the key buds out of the pill's right end and draws back into
+    // it; elsewhere, and under Reduce Motion, it only fades. Either way it is
+    // tappable from the frame it appears.
+    if (!novaGlassAvailable || motion.reduced) {
+      return NovaSwitcher(
+        duration: NovaMotion.quick,
+        style: NovaSwitch.fade,
+        child: visible
+            ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
+            : const SizedBox.shrink(key: ValueKey('send.hidden')),
+      );
+    }
+    final grow = springDuration(NovaMotion.glass);
+    return AnimatedSwitcher(
+      duration: grow,
+      reverseDuration: NovaMotion.exit(NovaMotion.base),
+      switchInCurve: NovaSpringCurve(NovaMotion.glass),
+      switchOutCurve: NovaMotion.leave,
+      // On its way out the key is gone: no taps, focus or announcements.
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.centerRight,
+        clipBehavior: Clip.none,
+        // The same wrapper in and out, keyed like the key it holds, so
+        // leaving never remounts it (nor its native glass).
+        children: [
+          for (final old in previous) _leaving(old, true),
+          if (current != null) _leaving(current, false),
+        ],
+      ),
+      transitionBuilder: (child, animation) => FadeTransition(
+        // The spring overshoots one; the fade only needs its first part.
+        opacity: animation.drive(
+          Animatable<double>.fromCallback((v) => (v / .4).clamp(0.0, 1.0)),
+        ),
+        child: ScaleTransition(
+          scale: Tween(begin: .2, end: 1.0).animate(animation),
+          alignment: Alignment.centerRight,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(.35, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+      ),
       child: visible
           ? KeyedSubtree(key: const ValueKey('send.visible'), child: child)
           : const SizedBox.shrink(key: ValueKey('send.hidden')),
+    );
+  }
+}
+
+Widget _leaving(Widget child, bool gone) => IgnorePointer(
+  key: child.key,
+  ignoring: gone,
+  child: ExcludeFocus(
+    excluding: gone,
+    child: ExcludeSemantics(excluding: gone, child: child),
+  ),
+);
+
+/// The send key's own material: on iOS 26 a drop of Nova-blue glass under a
+/// clear [IconButton]; elsewhere the button keeps its solid fill.
+class ComposerSendGlass extends StatelessWidget {
+  const ComposerSendGlass({super.key, required this.child});
+  final IconButton child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!novaGlassAvailable) return child;
+    final button = child;
+    return NovaGlass(
+      fallback: const BoxDecoration(),
+      tint: Nova.accent,
+      child: IconButton(
+        key: button.key,
+        tooltip: button.tooltip,
+        onPressed: button.onPressed,
+        icon: button.icon,
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Nova.onAccent,
+          disabledBackgroundColor: Colors.transparent,
+          disabledForegroundColor: Nova.onAccent.withValues(alpha: .5),
+        ),
+      ),
     );
   }
 }
@@ -1191,10 +1311,19 @@ class MessageHold extends StatelessWidget {
     required this.language,
     required this.child,
     this.onRegenerate,
+    this.feedback,
+    this.onFeedback,
   });
   final String copy;
   final String language;
   final VoidCallback? onRegenerate;
+
+  /// The feedback shown as chosen: `like`, `dislike` or null.
+  final String? feedback;
+
+  /// Offers 「有用 / 没用」 when set, and gets the value to store: the item
+  /// chosen, or null when it is the one shown as chosen.
+  final ValueChanged<String?>? onFeedback;
   final Widget child;
 
   String _t(String zh, String en) => language == 'zh' ? zh : en;
@@ -1203,12 +1332,20 @@ class MessageHold extends StatelessWidget {
     unawaited(HapticFeedback.mediumImpact());
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
-    Widget row(IconData icon, String label) => Row(
-      children: [
-        Icon(icon, size: 18, color: Nova.secondary),
-        const SizedBox(width: 12),
-        Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
-      ],
+    Widget row(IconData icon, String label, {bool chosen = false}) => Semantics(
+      selected: chosen,
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: Nova.secondary),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+          if (chosen) ...[
+            const Spacer(),
+            const SizedBox(width: 16),
+            Icon(LucideIcons.check, size: 18, color: Nova.accent),
+          ],
+        ],
+      ),
     );
     final choice = await showMenu<String>(
       context: context,
@@ -1230,6 +1367,26 @@ class MessageHold extends StatelessWidget {
             value: 'regenerate',
             child: row(LucideIcons.rotateCw, _t('重新生成', 'Regenerate')),
           ),
+        if (onFeedback != null) ...[
+          PopupMenuItem(
+            key: const ValueKey('message.feedback.like'),
+            value: 'like',
+            child: row(
+              LucideIcons.thumbsUp,
+              _t('有用', 'Helpful'),
+              chosen: feedback == 'like',
+            ),
+          ),
+          PopupMenuItem(
+            key: const ValueKey('message.feedback.dislike'),
+            value: 'dislike',
+            child: row(
+              LucideIcons.thumbsDown,
+              _t('没用', 'Not helpful'),
+              chosen: feedback == 'dislike',
+            ),
+          ),
+        ],
       ],
     );
     if (!context.mounted) return;
@@ -1245,6 +1402,9 @@ class MessageHold extends StatelessWidget {
         );
       case 'regenerate':
         onRegenerate?.call();
+      case 'like' || 'dislike':
+        // Decided by what the menu showed: the chosen one is taken back.
+        onFeedback?.call(choice == feedback ? null : choice);
     }
   }
 
@@ -1271,9 +1431,11 @@ class MessageHold extends StatelessWidget {
       ),
     },
     child: Semantics(
-      onLongPressHint: onRegenerate == null
-          ? _t('复制', 'Copy')
-          : _t('复制或重新生成', 'Copy or regenerate'),
+      onLongPressHint: [
+        _t('复制', 'Copy'),
+        if (onRegenerate != null) _t('重新生成', 'regenerate'),
+        if (onFeedback != null) _t('评价是否有用', 'say if it helped'),
+      ].join(_t('或', ' or ')),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPressStart: (details) =>

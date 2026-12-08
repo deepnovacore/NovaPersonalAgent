@@ -66,6 +66,9 @@ jobs:
                 any(.steps[]; .name == "Build unsigned candidate bytes" and .conclusion == "success")
               )] | length == 1' candidate-run.json
           done
+          for job in server-package server-package-macos; do
+            jq -e --arg job "$job" '[.jobs[] | select(.name == $job and .conclusion == "success")] | length == 1' candidate-run.json
+          done
           npm whoami
           if npm view "nova-personal-agent@$RELEASE_VERSION" version > existing-version.txt 2> npm-view-error.txt; then
             echo "nova-personal-agent@$RELEASE_VERSION already exists" >&2
@@ -95,8 +98,9 @@ jobs:
           gh run download "$CANDIDATE_RUN_ID" --name candidate-darwin-arm64 --dir downloaded/candidate-darwin-arm64
           gh run download "$CANDIDATE_RUN_ID" --name candidate-win32-x64 --dir downloaded/candidate-win32-x64
           gh run download "$CANDIDATE_RUN_ID" --name candidate-linux-x64 --dir downloaded/candidate-linux-x64
+          gh run download "$CANDIDATE_RUN_ID" --name candidate-server --dir downloaded/candidate-server
           mkdir release-artifacts
-          cp downloaded/candidate-darwin-arm64/* downloaded/candidate-win32-x64/* downloaded/candidate-linux-x64/* release-artifacts/
+          cp downloaded/candidate-darwin-arm64/* downloaded/candidate-win32-x64/* downloaded/candidate-linux-x64/* downloaded/candidate-server/* release-artifacts/
           RELEASE_VERSION="${{ inputs.release_version }}" node clients/desktop/scripts/verify-candidate-artifacts.mjs release-artifacts
       - name: Pack and audit the public npm package
         run: |
@@ -149,7 +153,7 @@ jobs:
           npm install --global --prefix "$prefix" "nova-personal-agent@$RELEASE_VERSION" "nova-personal-agent-server@$RELEASE_VERSION"
           test "$("$prefix/bin/novapersonal" --version)" = "$RELEASE_VERSION"
           "$prefix/bin/novapersonal" --help
-          "$prefix/bin/novapersonal-server" --help
+          "$prefix/bin/nearside" --help
       - uses: actions/upload-artifact@v4
         if: always()
         with:

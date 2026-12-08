@@ -175,7 +175,7 @@ void main() {
     expect(saved, ['我自己写的介绍', '']);
   });
 
-  testWidgets('memory groups, quote as source, and export to clipboard', (
+  testWidgets('memories moved off this page; the export keeps them', (
     tester,
   ) async {
     String? copied;
@@ -212,20 +212,10 @@ void main() {
       ),
       forgotten: forgotten,
     );
-    await tester.scrollUntilVisible(find.text('记忆6'), 200);
-    expect(find.text('Nova 记得的事'), findsOneWidget);
-    expect(find.text('偏好'), findsOneWidget);
-    expect(find.text('事实'), findsOneWidget);
-    expect(find.text('记忆1'), findsNothing);
-    expect(find.byKey(const ValueKey('profile-memory-all')), findsOneWidget);
-    await tester.ensureVisible(find.text('记忆6'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('记忆6'));
-    await tester.pumpAndSettle();
-    expect(find.text('原话6'), findsOneWidget);
-    expect(find.text('你说过'), findsOneWidget);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
+    // 「Nova 记得的事」 moved to the assistant's own page.
+    expect(find.text('Nova 记得的事'), findsNothing);
+    expect(find.text('记忆6'), findsNothing);
+    expect(find.byKey(const ValueKey('profile-memory-all')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('profile-menu')));
     await tester.pumpAndSettle();
@@ -234,6 +224,26 @@ void main() {
     expect(copied, startsWith('# 关于我'));
     expect(copied, contains('- 记忆6'));
     expect(find.text('已复制'), findsOneWidget);
+  });
+
+  testWidgets('memories alone leave the page empty, with its guide', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      view: ProfileView.local(
+        memory: [
+          LocalMemoryEntry(
+            id: 'm1',
+            kind: 'fact',
+            text: '住在杭州',
+            quote: '',
+            createdAt: DateTime.utc(2026, 11, 1),
+          ),
+        ],
+      ),
+    );
+    expect(find.byKey(const ValueKey('profile-empty')), findsOneWidget);
   });
 
   testWidgets('one card, one action, only when the user has to act', (

@@ -10,13 +10,14 @@ import '../appear_once.dart';
 import '../components.dart';
 import '../nova_notice.dart';
 import '../theme.dart';
-import 'pending_forget.dart';
+import '../pending_delete.dart';
 import 'photo_bubbles.dart';
 import 'profile_detail_sheet.dart';
 import 'profile_export.dart';
 import 'profile_view.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
 import '../../persona/user_name.dart' show aboutUserTitle;
+import '../motion.dart';
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -93,7 +94,7 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  late final _pending = PendingForget(
+  late final _pending = PendingDelete(
     onError: (_) => _toast(_failedText, tone: NovaNoticeTone.error),
   );
   int? _seenBefore;
@@ -267,7 +268,7 @@ class _ProfilePageState extends State<ProfilePage> {
   void _forget(ProfileItem item) {
     final commit = widget.onForget;
     if (commit == null) return;
-    _pending.forget(item.key, () => commit(item));
+    _pending.delete(item.key, () => commit(item));
     final label =
         item.section == 'interests' ||
             item.section == 'keywords' ||
@@ -365,7 +366,6 @@ class _ProfilePageState extends State<ProfilePage> {
             ...view.coreTags,
             ...view.workItems,
             ...view.interests,
-            ...view.memory.take(ProfileView.shownMemory),
           ])
             item.key,
         ],
@@ -377,7 +377,8 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _menu(ProfileView view) {
     final items = [
-      if (view.hasContent) ...[
+      // Memories are not shown here any more, yet the export still has them.
+      if (view.hasContent || view.memory.isNotEmpty) ...[
         (
           'markdown',
           LucideIcons.fileText,
@@ -502,7 +503,6 @@ class _ProfilePageState extends State<ProfilePage> {
   );
 
   Widget _content(ProfileView view) {
-    final memory = view.memory.take(ProfileView.shownMemory).toList();
     return ListView(
       padding: EdgeInsets.fromLTRB(
         0,
@@ -578,7 +578,6 @@ class _ProfilePageState extends State<ProfilePage> {
           ?widget.photoProgress,
           _photos(photos),
         ],
-        if (memory.isNotEmpty) _memory(view, memory),
         ?_forgottenEntry(),
       ],
     );
@@ -586,8 +585,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
   bool _allWork = false;
 
-  Future<void> _showForgotten() => showModalBottomSheet<void>(
-    context: context,
+  Future<void> _showForgotten() => showNovaSheet<void>(
+    context,
+    useSafeArea: false,
     showDragHandle: true,
     builder: (sheet) {
       // One restore at a time: a second tap must not pop the page under it.
@@ -1046,8 +1046,9 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _photoDays(PhotoCount count, {bool place = false}) async {
     _photoSheetCount = count;
     _photoSheetPlace = place;
-    await showModalBottomSheet<void>(
-      context: context,
+    await showNovaSheet<void>(
+      context,
+      useSafeArea: false,
       showDragHandle: true,
       builder: (sheet) {
         _photoSheet = sheet;
@@ -1132,112 +1133,6 @@ class _ProfilePageState extends State<ProfilePage> {
       '${months[date.month - 1]} ${date.day}',
     );
   }
-
-  Widget _memory(ProfileView view, List<ProfileItem> shown) {
-    final groups = [
-      for (final (kind, zh, en) in profileMemoryKinds) (kind, t(zh, en)),
-    ];
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      decoration: BoxDecoration(
-        color: Nova.cell,
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: _heading(
-              LucideIcons.bookmark,
-              Nova.amber,
-              t(
-                '${widget.assistantName} 记得的事',
-                'What ${widget.assistantName} remembers',
-              ),
-            ),
-          ),
-          for (final (kind, label) in groups)
-            if (shown.any((item) => profileMemoryGroup(item.kind) == kind)) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: Nova.secondary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              for (final (index, item)
-                  in shown
-                      .where((item) => profileMemoryGroup(item.kind) == kind)
-                      .indexed) ...[
-                if (index > 0)
-                  Divider(
-                    height: .6,
-                    thickness: .6,
-                    indent: 16,
-                    color: Nova.separator,
-                  ),
-                _row(item),
-              ],
-            ],
-          if (view.memory.length > ProfileView.shownMemory) ...[
-            Divider(height: .6, thickness: .6, color: Nova.separator),
-            InkWell(
-              key: const ValueKey('profile-memory-all'),
-              onTap: () => _showAll(
-                t(
-                  '${widget.assistantName} 记得的事',
-                  'What ${widget.assistantName} remembers',
-                ),
-                () => _view.memory,
-              ),
-              child: SizedBox(
-                height: 48,
-                child: Center(
-                  child: Text(
-                    t('全部', 'All'),
-                    style: TextStyle(color: Nova.accent, fontSize: 14),
-                  ),
-                ),
-              ),
-            ),
-          ] else
-            const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-
-  Widget _row(ProfileItem item) => Semantics(
-    button: true,
-    child: InkWell(
-      onTap: () => _open(item),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  item.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Nova.text, fontSize: 15, height: 1.5),
-                ),
-              ),
-              Icon(LucideIcons.chevronRight, size: 16, color: Nova.tertiary),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _heading(
     IconData icon,

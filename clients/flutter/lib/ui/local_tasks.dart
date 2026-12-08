@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
-import 'local_task_request.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 import '../agent/local_agent.dart';
@@ -173,20 +172,6 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           () => error = t('无法读取模型设置', 'Could not read the model settings'),
         );
       }
-    }
-  }
-
-  Future<void> _newTask() async {
-    try {
-      final value = await requestLocalTask(
-        context,
-        agent: widget.agent,
-        life: widget.life,
-        language: widget.language,
-      );
-      if (value != null) await _command('run', value);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
     }
   }
 
@@ -370,16 +355,6 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           ),
         const SizedBox(height: 80),
       ],
-    ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed:
-          capabilities['model_configured'] == true &&
-              (capabilities['accessibility'] == true ||
-                  capabilities['platform'] == 'ios')
-          ? _newTask
-          : null,
-      label: Text(t('委托任务', 'New task')),
-      icon: const Icon(LucideIcons.plus),
     ),
   );
 }

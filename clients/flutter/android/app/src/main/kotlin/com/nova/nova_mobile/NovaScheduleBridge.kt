@@ -29,17 +29,38 @@ import java.util.TimeZone
 /** One process-wide engine owns the scheduler store, including cold job starts. */
 object NovaScheduleBridge {
     private const val EXTRA_TASK = "nova_task"
-    /** The task whose notification opened the app last, until Dart takes it. */
-    @Volatile private var openedTask: String? = null
+    private const val EXTRA_MESSAGE = "nova_message"
+    private const val EXTRA_CONVERSATION = "nova_conversation"
+    private const val EXTRA_TODO = "nova_todo"
+    /** What the notification that opened the app last pointed at (`task`, `conversation`, `message`), until Dart takes it. */
+    @Volatile private var opened: Map<String, String>? = null
     fun opened(intent: Intent?): Boolean {
-        val task = intent?.getStringExtra(EXTRA_TASK) ?: return false
-        intent.removeExtra(EXTRA_TASK)
-        openedTask = task
+        intent ?: return false
+        val found = HashMap<String, String>()
+        intent.getStringExtra(EXTRA_TASK)?.let { found["task"] = it }
+        intent.getStringExtra(EXTRA_MESSAGE)?.let { found["message"] = it }
+        intent.getStringExtra(EXTRA_CONVERSATION)?.let { found["conversation"] = it }
+        intent.getStringExtra(EXTRA_TODO)?.let { found["todo"] = it }
+        if (found.isEmpty()) return false
+        intent.removeExtra(EXTRA_TASK); intent.removeExtra(EXTRA_MESSAGE); intent.removeExtra(EXTRA_CONVERSATION); intent.removeExtra(EXTRA_TODO)
+        opened = found
         return true
     }
 
+    /** A Space push the user opened ([NovaSpacePush.opened] took it off the intent first) shows its message. */
+    fun openedMessage(message: String, conversation: String?) {
+        opened = if (conversation != null) mapOf("message" to message, "conversation" to conversation) else mapOf("message" to message)
+        // Already on screen: the chat opens it now. On a cold start Dart takes it once its chat is up.
+        handler.post { appMessenger?.let { MethodChannel(it, OPENED_CHANNEL).invokeMethod("opened", null) } }
+    }
+    /** A reminder button was pressed: an app already running takes the queued press now (`takeReminderActions`). */
+    fun reminderAction() {
+        handler.post { appMessenger?.let { MethodChannel(it, OPENED_CHANNEL).invokeMethod("reminderAction", null) } }
+    }
     /** The app was already on screen: tells its chat to open the task now, not on the next resume. */
     const val OPENED_CHANNEL = "nova/schedule/opened"
+    /** The activity's engine, where [OPENED_CHANNEL] is heard. */
+    private var appMessenger: io.flutter.plugin.common.BinaryMessenger? = null
     private const val JOB = 48271
     private const val TASK_NOTIFICATION = 48272
     private val handler = Handler(Looper.getMainLooper())
@@ -57,6 +78,10 @@ object NovaScheduleBridge {
         val app = host.applicationContext
         val activity = java.lang.ref.WeakReference(host as? Activity)
         context = app.applicationContext
+        // Only the activity's engine hears [OPENED_CHANNEL]: a background job's engine, installed with the application
+        // context, must not take a tap meant for the app on screen. The activity's engine is retained for the process
+        // (MainActivity never destroys it), so the reference needs no clearing.
+        if (host is Activity) appMessenger = engine.dartExecutor.binaryMessenger
         NovaSpaceScope.install(engine.dartExecutor.binaryMessenger)
         val candidate = MethodChannel(engine.dartExecutor.binaryMessenger, "nova/schedule/v1")
         candidate.setMethodCallHandler { call, result ->
@@ -81,10 +106,10 @@ object NovaScheduleBridge {
                     }
                     "release" -> { if (owner === engine) release(); result.success(null) }
                     "requestNotifications" -> {
-                        activity.get()?.let { current ->
-                            if (Build.VERSION.SDK_INT >= 33 && current.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) { NovaPermissions.markAsked(current, "notifications"); current.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 48271) }
-                        }
-                        result.success(null)
+                        // Answers once the dialog is answered, so readiness is not read while it is still open.
+                        if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                            NovaPermissions.request(app, "notifications") { result.success(null) }
+                        } else result.success(null)
                     }
                     "notifyWaiting" -> { notifyWaiting(app); result.success(null) }
                     "cancelNotice" -> {
@@ -92,34 +117,81 @@ object NovaScheduleBridge {
                         (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id, TASK_NOTIFICATION)
                         result.success(null)
                     }
-                    "takeOpened" -> { result.success(openedTask); openedTask = null }
+                    "takeOpened" -> { result.success(opened); opened = null }
                     "notify" -> {
                         // Task outcomes: one notification per task id, a newer one replaces it.
                         val id = args["id"] as String
                         require(id.isNotEmpty())
-                        post(app, "nova-tasks", "Nova 任务结果", id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240))
+                        post(app, "nova-tasks", app.getString(R.string.channel_tasks), id, TASK_NOTIFICATION, (args["title"] as String).take(120), (args["body"] as String).take(240), message = args["message"] as? String)
                         (args["remind"] as? String)?.let { NovaReminders.dismiss(app, it) }
                         result.success(null)
                     }
-                    "remind" -> { NovaReminders.book(app, args["reminders"] as List<*>); result.success(null) }
+                    "remind" -> { NovaReminders.book(app, args["reminders"] as List<*>, clear = args["clear"] == true); result.success(null) }
+                    "reminderReadiness" -> result.success(NovaReminders.readiness(app))
+                    "openNotificationSettings" -> { NovaReminders.openSettings(activity.get() ?: app); result.success(null) }
+                    "takeReminderActions" -> result.success(NovaReminders.takeActions(app))
+                    "takeUndelivered" -> result.success(NovaReminders.takeUndelivered(app))
+                    "dismissReminders" -> { NovaReminders.dismissAll(app, args["tags"] as List<*>); result.success(null) }
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) { result.error("schedule_unavailable", "Schedule operation unavailable", null) }
         }
     }
     private fun notifyWaiting(app: Context) =
-        post(app, "nova-schedules", "Nova 定时任务", null, JOB, "Nova 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+        post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "Nova 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
     /** A booked "time's up" reminder (15 §3.5): opens the app, whose foreground wake runs the task. */
     fun remind(app: Context, tag: String, title: String, body: String, quiet: Boolean) =
-        if (quiet) post(app, "nova-schedules-quiet", "Nova 定时任务（免打扰）", tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)
-        else post(app, "nova-schedules", "Nova 定时任务", tag, NovaReminders.NOTIFICATION, title, body, task = null)
-    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String, task: String? = tag, importance: Int = NotificationManager.IMPORTANCE_DEFAULT) {
+        if (quiet) post(app, "nova-schedules-quiet", app.getString(R.string.channel_schedules_quiet), tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)
+        else post(app, "nova-schedules", app.getString(R.string.channel_schedules), tag, NovaReminders.NOTIFICATION, title, body, task = null)
+
+    /** T3: with notice content off, a personal reminder shows only the generic text. */
+    private fun hidden(app: Context) = !app.getSharedPreferences("nova_push", Context.MODE_PRIVATE).getBoolean("notice_content", true)
+    private fun chinese() = Locale.getDefault().language == "zh"
+
+    /** A personal reminder (issue #44): the to-do's own words, Done and Snooze 10 min, through quiet hours. */
+    fun remindPersonal(app: Context, entry: ReminderEntry) {
+        val (title, body) = if (hidden(app)) NovaSpacePush.generic("reminder", chinese()) else Pair(entry.title, entry.body)
+        post(app, NovaReminders.CHANNEL, app.getString(R.string.reminder_channel_name), NovaReminders.notificationTag(entry.tag), NovaReminders.NOTIFICATION,
+            title, body, task = null, importance = NotificationManager.IMPORTANCE_HIGH, todo = entry.todo) {
+            it.addAction(Notification.Action.Builder(null, app.getString(R.string.reminder_action_done), NovaReminders.button(app, NovaReminders.DONE, entry)).build())
+                .addAction(Notification.Action.Builder(null, app.getString(R.string.reminder_action_snooze), NovaReminders.button(app, NovaReminders.SNOOZE, entry)).build())
+            @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT < 26) it.setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
+        }
+    }
+
+    /** A pressed Done ([until] null) or Snooze: the same notification says so, offers Undo for 6 seconds, then goes. */
+    fun remindAck(app: Context, entry: ReminderEntry, until: Long?) {
+        val title = if (until != null) app.getString(R.string.reminder_snoozed, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(until)))
+            else if (hidden(app)) app.getString(R.string.reminder_done_plain) else app.getString(R.string.reminder_done, entry.title)
+        val undo = NovaReminders.button(app, if (until != null) NovaReminders.UNDO_SNOOZE else NovaReminders.UNDO_DONE, entry, until)
+        val tag = NovaReminders.notificationTag(entry.tag)
+        post(app, NovaReminders.CHANNEL, app.getString(R.string.reminder_channel_name), tag, NovaReminders.NOTIFICATION,
+            title, "", task = null, importance = NotificationManager.IMPORTANCE_HIGH, todo = entry.todo) {
+            it.addAction(Notification.Action.Builder(null, app.getString(R.string.reminder_action_undo), undo).build())
+                .addExtras(android.os.Bundle().apply { putBoolean(NovaReminders.RECEIPT, true) })
+            if (Build.VERSION.SDK_INT >= 26) it.setTimeoutAfter(6000)
+        }
+        // No timeout before Android 8: best effort while this process lives.
+        if (Build.VERSION.SDK_INT < 26) handler.postDelayed({ (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(tag, NovaReminders.NOTIFICATION) }, 6000)
+    }
+
+    /** Personal reminders that came due while the phone was off: one notice, first title as its text. */
+    fun remindMissed(app: Context, missed: List<ReminderEntry>) {
+        val body = if (hidden(app)) NovaSpacePush.generic("reminder", chinese()).second else missed.first().title
+        post(app, NovaReminders.CHANNEL, app.getString(R.string.reminder_channel_name), "nova.remind.missed", NovaReminders.NOTIFICATION,
+            app.getString(R.string.reminder_missed_title, missed.size), body, task = null, importance = NotificationManager.IMPORTANCE_HIGH,
+            todo = missed.singleOrNull()?.todo)
+    }
+
+    private fun post(app: Context, channelId: String, channelName: String, tag: String?, id: Int, title: String, body: String, task: String? = tag, importance: Int = NotificationManager.IMPORTANCE_DEFAULT, message: String? = null, todo: String? = null, extra: (Notification.Builder) -> Unit = {}) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, channelName, importance))
         // A task's notification opens that task; Dart reads it with `takeOpened`.
         val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (task != null) open.putExtra(EXTRA_TASK, task)
+        // A result that names its chat message opens that message; any other notice opens its task.
+        if (message != null) open.putExtra(EXTRA_MESSAGE, message) else if (task != null) open.putExtra(EXTRA_TASK, task)
+        if (todo != null) open.putExtra(EXTRA_TODO, todo)
         // Extras are not part of PendingIntent identity: a URI with the full id keeps each notification's own.
         open.data = android.net.Uri.parse("nova-task://open/$id/" + android.net.Uri.encode(tag ?: ""))
         val intent = PendingIntent.getActivity(app, tag?.hashCode() ?: id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -127,8 +199,13 @@ object NovaScheduleBridge {
         // A task result can quote the reply: the lock screen gets only the channel name.
         val locked = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, channelId) else Notification.Builder(app))
             .setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(channelName).setContentText(app.getString(R.string.notice_locked_text)).build()
-        manager.notify(tag, id, builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(intent).setAutoCancel(true)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked).build())
+        builder.setSmallIcon(R.drawable.ic_stat_nova).setContentTitle(title).setContentIntent(intent).setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(locked)
+        if (body.isNotEmpty()) builder.setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
+        // A reminder updated in place (Done, Snooze, Undo) does not ring again.
+        if (todo != null) builder.setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER)
+        extra(builder)
+        manager.notify(tag, id, builder.build())
     }
     private fun configure(app: Context, enabled: Boolean) {
         val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler

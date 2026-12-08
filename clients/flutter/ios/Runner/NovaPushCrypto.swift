@@ -33,7 +33,8 @@ enum NovaPushCrypto {
     guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let key = result as? Data, key.count == 32 else { throw Failure.invalid }
     return try open(key: key, compact: compact)
   }
-  /// `{kind, title, body}` and `tag` when the sender sealed one; shared vectors in tests/fixtures/push-notice/v1 (tool/push_notice_test.swift).
+  /// `{kind, title, body}`, plus `tag`, `conversation` and `message` when the sender sealed them; shared vectors in
+  /// tests/fixtures/push-notice/v1 (tool/push_notice_test.swift).
   static func open(key: Data, compact: String) throws -> [String: String] {
     guard key.count == 32, compact.utf8.count <= 3000 else { throw Failure.invalid }
     let parts = compact.components(separatedBy: ".")
@@ -45,11 +46,20 @@ enum NovaPushCrypto {
     let plaintext = try AES.GCM.open(sealed, using: SymmetricKey(data: key), authenticating: Data(parts[0].utf8))
     // Limits in UTF-16 units, as the senders clip.
     guard let notification = try JSONSerialization.jsonObject(with: plaintext) as? [String: String],
-      let kind = notification["kind"], ["result", "approval", "reminder"].contains(kind),
+      let kind = notification["kind"], ["result", "approval", "reminder", "message"].contains(kind),
       let title = notification["title"], title.utf16.count <= 120, let body = notification["body"], body.utf16.count <= 1024 else { throw Failure.invalid }
     var opened = ["kind": kind, "title": title, "body": body]
     if let tag = notification["tag"] { guard NovaReminders.valid(tag) else { throw Failure.invalid }; opened["tag"] = tag }
+    for field in ["conversation", "message"] {
+      guard let id = notification[field] else { continue }
+      guard validID(id) else { throw Failure.invalid }
+      opened[field] = id
+    }
     return opened
+  }
+  /// A conversation or message id: 1–128 printable ASCII characters other than `"` and `\`.
+  static func validID(_ id: String) -> Bool {
+    (1...128).contains(id.unicodeScalars.count) && id.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) && $0 != "\"" && $0 != "\\" }
   }
 
   // ---- What this phone shows (T3, quiet hours): set by the app, read by the extension ----
@@ -92,6 +102,7 @@ enum NovaPushCrypto {
     case "approval": return (chinese ? "需要你确认" : "Needs your confirmation", open)
     case "reminder": return (chinese ? "到点了" : "It's time", open)
     case "result": return (chinese ? "有新结果" : "New result", open)
+    case "message": return (chinese ? "Nova 有新消息" : "New message from Nova", open)
     default: return ("NearSide", open)
     }
   }
@@ -116,7 +127,7 @@ enum NovaReminders {
   /// One key per tag, so the app and the extension withdrawing different tags never overwrite each other.
   private static func withdrawnKey(_ tag: String) -> String { "nova.remind.withdrawn.\(tag)" }
   private static func withdrawn(_ tag: String) -> Double? { shared?.object(forKey: withdrawnKey(tag)) as? Double }
-  /// Replaces every booked reminder with [list]: {tag, title, body, at (epoch ms)}; [done] once the
+  /// Replaces every booked reminder with [list]: {tag, title, body, at (epoch ms), todo?}; [done] once the
   /// system has every change, so a later call never reads a half-replaced set.
   /// Bookings run one at a time: a clear never reads the set before the previous booking's adds land.
   private static var queue: [() -> Void] = [], booking = false
@@ -125,30 +136,37 @@ enum NovaReminders {
     booking = true; queue.removeFirst()()
   }
   static func book(_ list: [[String: Any]], done: @escaping (Error?) -> Void) throws {
-    var parsed: [(String, String, String, Double)] = []
+    var parsed: [(String, String, String, Double, String?)] = []
     for item in list.prefix(60) {
       guard let tag = item["tag"] as? String, valid(tag), let title = item["title"] as? String, let body = item["body"] as? String, let at = item["at"] as? NSNumber else { throw Invalid() }
-      parsed.append((tag, title, body, at.doubleValue))
+      // With `todo`: a reminder the owner set on a to-do (issue #44).
+      let todo = item["todo"] as? String
+      if let todo, todo.isEmpty || todo.count > 128 { throw Invalid() }
+      parsed.append((tag, title, body, at.doubleValue, todo))
     }
     queue.append { replace(parsed) { error in booking = false; done(error); next() } }
     next()
   }
-  private static func replace(_ list: [(String, String, String, Double)], done: @escaping (Error?) -> Void) {
+  private static func replace(_ list: [(String, String, String, Double, String?)], done: @escaping (Error?) -> Void) {
     let prefs = NovaPushCrypto.prefs()
     let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? true
     var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
     var local = Calendar.current; local.timeZone = .current
     var wanted: [String: UNNotificationRequest] = [:], due: [String: Double] = [:]
-    for (tag, title, body, at) in list {
+    for (tag, title, body, at, todo) in list {
+      let personal = todo != nil
       let date = Date(timeIntervalSince1970: at / 1000)
       guard date > Date(), withdrawn(tag) != at else { continue }
       due[tag] = at
       let content = UNMutableNotificationContent()
+      // Opening it shows the to-do's day (Android passes the same id).
+      if let todo { content.userInfo = ["nova_todo": todo] }
       // T3 and quiet hours, as for the Space's notices (board B ⑤).
       if prefs.showContent { content.title = String(title.prefix(120)); content.body = String(body.prefix(240)) }
       else { (content.title, content.body) = NovaPushCrypto.generic("reminder", chinese: chinese) }
       let parts = local.dateComponents([.hour, .minute], from: date)
-      if NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
+      // A reminder the owner set by hand rings through Nova's quiet hours.
+      if !personal && NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
         if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
       } else { content.sound = .default }
       // UTC components: an hour repeated by a daylight-saving change stays the one the scheduler chose.
@@ -192,6 +210,21 @@ enum NovaReminders {
       }
       if !soon.isEmpty { center.removePendingNotificationRequests(withIdentifiers: soon.map(\.0)) }
       done()
+    }
+  }
+  /// Another device finished, moved or removed these to-dos: their reminders go, on screen and still pending.
+  static func dismiss(_ tags: [String]) {
+    let wanted = tags.filter(valid)
+    guard !wanted.isEmpty else { return }
+    let center = UNUserNotificationCenter.current()
+    func hit(_ id: String) -> Bool { wanted.contains { matches(id, $0) } }
+    center.getDeliveredNotifications { shown in
+      let ids = shown.map(\.request.identifier).filter(hit)
+      if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+    center.getPendingNotificationRequests { pending in
+      let ids = pending.map(\.identifier).filter(hit)
+      if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
     }
   }
   /// Removes [tag]'s reminders already on screen: a result stands in for them.

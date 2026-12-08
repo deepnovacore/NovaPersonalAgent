@@ -25,7 +25,7 @@ test('notification preferences accept only main frames in main and settings wind
   runInContext(source.slice(start, source.indexOf("  ipcMain.handle('nova:personal:unread'", start)), createContext({
     ipcMain: {handle: (name, handler) => {handlers[name] = handler}},
     mainWindow: {webContents: main}, settingsWindow: {webContents: settings}, currentSettings, process,
-    systemNotifier: {status: () => ({enabled: currentSettings.systemNotifications}), openSystemSettings: () => true, notify: () => 'shown'},
+    systemNotifier: {status: () => ({enabled: currentSettings.systemNotifications}), openSystemSettings: () => true, notify: () => 'shown', remind: () => 'shown'},
     accessCredentials: fn => fn(), settingsWriter: async patch => {writes.push(patch);Object.assign(currentSettings, patch)},
   }))
   for (const name of ['status', 'enabled', 'settings']) {
@@ -38,6 +38,9 @@ test('notification preferences accept only main frames in main and settings wind
   await assert.rejects(() => handlers['nova:personal:notifications-enabled']({sender: settings, senderFrame: settings.mainFrame}, 'yes'), /invalid/)
   assert.throws(() => handlers['nova:personal:notify']({sender: settings}, {}), /rejected/)
   assert.equal(handlers['nova:personal:notify']({sender: main}, {}), 'shown')
+  assert.throws(() => handlers['nova:personal:remind']({sender: settings, senderFrame: settings.mainFrame}, {}), /rejected/)
+  assert.throws(() => handlers['nova:personal:remind']({sender: main, senderFrame: {}}, {}), /rejected/, 'a child frame of the main window is refused')
+  assert.equal(handlers['nova:personal:remind']({sender: main, senderFrame: main.mainFrame}, {}), 'shown')
 })
 
 test('main owns single-instance lifecycle and denies renderer escape', async () => {
@@ -120,6 +123,9 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:personal:presentation',
     'nova:personal:presentation-error',
     'nova:personal:presentation-request',
+    'nova:personal:remind',
+    'nova:personal:reminder-action',
+    'nova:personal:reminder-failed',
     'nova:personal:shared-ideas',
     'nova:personal:unread',
     'nova:personal:wake',
@@ -149,6 +155,11 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:space:approval',
     'nova:space:local-auth',
     'nova:space:task',
+    'nova:telemetry:changed',
+    'nova:telemetry:docs',
+    'nova:telemetry:preview',
+    'nova:telemetry:set',
+    'nova:telemetry:state',
     'nova:visor:configure',
     'nova:visor:get',
     'nova:visor:refresh',

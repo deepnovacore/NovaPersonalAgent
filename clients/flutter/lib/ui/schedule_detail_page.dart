@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../sync/schedule_view.dart';
 import 'components.dart';
+import 'pending_delete.dart';
 import 'reason_copy.dart';
 import 'scheduled_tasks_page.dart' show scheduleRuleText;
 import 'theme.dart';
@@ -73,6 +74,13 @@ String scheduleProblemText(
   };
 }
 
+/// Schedules deleted and still inside their undo window.
+final scheduleDeletes = PendingDelete();
+
+/// Its key in [scheduleDeletes]: ids are only unique within one runner.
+String scheduleDeleteKey(ScheduledAgentRunner runner, String id) =>
+    '${identityHashCode(runner)}:$id';
+
 class ScheduleDetailPage extends StatefulWidget {
   const ScheduleDetailPage({
     super.key,
@@ -137,35 +145,19 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     }
   }
 
-  Future<void> _delete(Map<String, dynamic> item) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(t('删除“${item['title']}”？', 'Delete “${item['title']}”?')),
-        content: Text(
-          t(
-            '这条定时任务和它在这台手机上的运行记录、结果都会删除，无法恢复。',
-            'This schedule, its runs and their results on this phone are deleted. This can’t be undone.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t('删除', 'Delete')),
-          ),
-        ],
-      ),
+  /// Leaves at once; the list no longer shows it, and the delete is written
+  /// after the undo window.
+  void _delete(Map<String, dynamic> item) {
+    final runner = widget.runner;
+    final id = item['id'] as String, revision = item['revision'];
+    scheduleDeletes.deleteWithUndo(
+      context,
+      key: scheduleDeleteKey(runner, id),
+      commit: () => runner.deleteSchedule(id, revision),
+      title: t('已删除定时任务「${item['title']}」', 'Deleted “${item['title']}”'),
+      language: widget.language,
     );
-    if (accepted != true) return;
-    await widget.runner.deleteSchedule(item['id'], item['revision']);
-    // Already left (back during the wait): never pop the list instead.
-    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
-      Navigator.of(context).pop();
-    }
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
   }
 
   /// "自动（现在是 MacBook Pro）" or the pinned device.
@@ -390,7 +382,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
             Center(
               child: TextButton(
                 key: const ValueKey('schedule.delete'),
-                onPressed: busy ? null : () => _run(() => _delete(item)),
+                onPressed: busy ? null : () => _delete(item),
                 child: Text(
                   t('删除这个定时任务', 'Delete this schedule'),
                   style: TextStyle(color: Nova.red, fontSize: 15),

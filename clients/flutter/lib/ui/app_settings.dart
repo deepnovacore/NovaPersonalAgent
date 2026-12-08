@@ -4,6 +4,9 @@ part of 'app.dart';
 extension _SettingsRoutes on _WorkbenchShellState {
   Future<void> _settings() async {
     if (!mounted) return;
+    // Read before the push, so the model line is there on the first frame.
+    await _readConversationLabel();
+    if (!mounted) return;
     await showSettingsPage(
       context,
       language: () => language,
@@ -15,16 +18,25 @@ extension _SettingsRoutes on _WorkbenchShellState {
         where: _whereNovaRuns,
         language: language,
         onDevice: _chatOnDevice.value,
-        onTap: preferences != null && _avatarAvailability.available
-            ? () => unawaited(_chooseLook())
-            : null,
+        // The companion's own page; the call look is chosen in a call.
+        onTap: () => unawaited(_openNova()),
       ),
+      actions: () => [
+        if (widget.space != null && widget.onSwitchSpace != null)
+          HeaderKey(
+            key: const ValueKey('settings.switchSpace'),
+            icon: LucideIcons.arrowLeftRight,
+            tooltip: _t('切换空间', 'Switch Space'),
+            onPressed: widget.onSwitchSpace,
+          ),
+      ],
       changes: Listenable.merge([
         _chatOnDevice,
         lifeHost,
         ?agentCore,
         ?callController,
         SkillStore.shared,
+        _settingsChanges,
       ]),
     );
   }
@@ -34,39 +46,89 @@ extension _SettingsRoutes on _WorkbenchShellState {
     final locked = {
       if (busy) ...{'chat_model', 'experience_code', 'credentials', 'skills'},
     };
-    return [
-      if (_canUseExperience)
-        SettingsSection(
-          _t('体验与额度', 'Trial access'),
-          [
-            (
-              'experience_code',
-              _t('体验码', 'Experience code'),
-              LucideIcons.ticket,
-            ),
-          ],
-          disabled: locked,
-          hue: NovaHue.outside,
+    final mobile =
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android;
+    // Before a code is redeemed it is the way in, so it leads; once redeemed
+    // it is looked at rarely and sits at the bottom.
+    final trialOpen = _canUseExperience && _experienceEnrolled != true;
+    final experience = (
+      'experience_code',
+      _t('体验码', 'Experience code'),
+      LucideIcons.ticket,
+    );
+    final capabilities = [
+      ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
+      ('skills', _t('技能', 'Skills'), LucideIcons.puzzle),
+      if (callController != null)
+        ('calls', _t('AI 接打电话', 'AI phone calls'), LucideIcons.phoneCall),
+      ...phoneControlSettingsRows(language, available: phoneChannel != null),
+      if (browser != null) ...[
+        (
+          'browser_logins',
+          _t('网站登录', 'Website sign-ins'),
+          LucideIcons.keyRound,
         ),
-      // The conversation model is the first row of 模型服务; one place only.
+        browserWindowSettingsRow(language),
+      ],
+    ];
+    final whereRows = [
+      ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
+      if (mobile)
+        (
+          'quick_entry',
+          _t('分享到 NearSide', 'Share to NearSide'),
+          LucideIcons.share,
+        ),
+    ];
+    return [
+      // What Nova thinks with. Keys live inside 模型服务: they only matter
+      // as the way to a model.
       SettingsSection(
-        _t('模型与密钥', 'Models and keys'),
+        _t('模型', 'Model'),
         [
+          if (trialOpen) experience,
           ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
-          ('credentials', _t('配置密钥', 'Configure keys'), LucideIcons.lock),
-          ('connectors', _t('连接器', 'Connectors'), LucideIcons.plug),
-          ('skills', _t('技能', 'Skills'), LucideIcons.puzzle),
         ],
+        // The model in use sits on the row's own line (模型服务 · qwen3.7-plus).
+        details: {'model_services': ?_conversationModelLabel},
+        subtitles: {
+          if (trialOpen) 'experience_code': _t('领取体验额度', 'Get trial access'),
+        },
+        disabled: locked,
+        hue: NovaHue.models,
+      ),
+      // What Nova can do for you.
+      SettingsSection(
+        _t('能力', 'Capabilities'),
+        capabilities,
         details: {
           'skills': _t(
             '${enabledSkillCount(SkillStore.shared)} 个已启用',
             '${enabledSkillCount(SkillStore.shared)} on',
           ),
         },
+        subtitles: {
+          if (callController case final calls?)
+            'calls': callsStandingLabel(calls, language),
+        },
         disabled: locked,
-        hue: NovaHue.models,
+        hue: NovaHue.outside,
       ),
-      SettingsSection(_t('对话', 'Conversation'), [
+      // Where Nova is.
+      SettingsSection(
+        _t('设备与空间', 'Devices and Space'),
+        whereRows,
+        subtitles: {
+          if (lifeHost.removedNotice?.seenDevices == false)
+            'devices': _t('已移出空间', 'Removed from Space'),
+        },
+        attention: {'devices'},
+        hue: NovaHue.devices,
+      ),
+      SettingsSection(_t('通用', 'General'), [
+        if (mobile)
+          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
         (
           'message_display',
           _t('消息显示', 'Message display'),
@@ -74,12 +136,37 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ),
         if (_diary != null)
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
-        if (defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.android)
-          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
+        appearanceSettingsRow(language),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
+        (
+          'privacy_data',
+          _t('隐私与数据', 'Privacy and data'),
+          LucideIcons.shieldCheck,
+        ),
       ], hue: NovaHue.conversation),
-      // Low and apart from what is used every day: it loses messages.
+      if (_canUseExperience && !trialOpen)
+        SettingsSection(
+          null,
+          [experience],
+          details: {'experience_code': _t('已开通', 'Active')},
+          disabled: locked,
+          hue: NovaHue.outside,
+        ),
+      // Experience Spaces leave out most of the tools these cases check.
+      if (devToolsEnabled && agentCore != null && !_experience)
+        SettingsSection(
+          _t('开发者', 'Developer'),
+          [
+            (
+              'dev_tests',
+              _t('开发者测试', 'Developer tests'),
+              LucideIcons.flaskConical,
+            ),
+          ],
+          disabled: {if (busy) 'dev_tests'},
+          hue: NovaHue.data,
+        ),
+      // Last and apart from what is used every day: it loses messages.
       if (agentCore case final host?)
         SettingsSection(
           null,
@@ -108,68 +195,6 @@ extension _SettingsRoutes on _WorkbenchShellState {
                   named('只清空和 Nova 的主对话；记忆和任务都不受影响。', _assistantName),
                   'Only your main conversation with $_assistantName; memories and tasks stay.',
                 ),
-        ),
-      SettingsSection(
-        appearanceSectionTitle(language),
-        appearanceSettingsRows(language, browser: browser != null),
-        hue: NovaHue.appearance,
-      ),
-      SettingsSection(
-        _t('手机与设备', 'Phone and devices'),
-        [
-          ...phoneControlSettingsRows(
-            language,
-            available: phoneChannel != null,
-          ),
-          if (callController != null)
-            ('calls', _t('AI 接打电话', 'AI phone calls'), LucideIcons.phoneCall),
-          if (browser != null)
-            (
-              'browser_logins',
-              _t('网站登录', 'Website sign-ins'),
-              LucideIcons.keyRound,
-            ),
-          if (defaultTargetPlatform == TargetPlatform.iOS ||
-              defaultTargetPlatform == TargetPlatform.android)
-            (
-              'quick_entry',
-              _t('分享到 NearSide', 'Share to NearSide'),
-              LucideIcons.share,
-            ),
-          ('devices', _t('设备', 'Devices'), LucideIcons.monitor),
-          if (widget.space != null && widget.onSwitchSpace != null)
-            (
-              'switch_space',
-              _t('切换空间', 'Switch Space'),
-              LucideIcons.arrowLeftRight,
-            ),
-        ],
-        subtitles: {
-          if (callController case final calls?)
-            'calls': callsStandingLabel(calls, language),
-          if (lifeHost.removedNotice?.seenDevices == false)
-            'devices': _t('已移出空间', 'Removed from Space'),
-        },
-        attention: {'devices'},
-        hue: NovaHue.devices,
-      ),
-      SettingsSection(_t('数据与高级', 'Data and advanced'), [
-        ('sync', _t('本机事项', 'Local data'), LucideIcons.refreshCw),
-        ('tasks', _t('执行记录', 'Activity'), LucideIcons.clock),
-      ], hue: NovaHue.data),
-      // Experience Spaces leave out most of the tools these cases check.
-      if (devToolsEnabled && agentCore != null && !_experience)
-        SettingsSection(
-          _t('开发者', 'Developer'),
-          [
-            (
-              'dev_tests',
-              _t('开发者测试', 'Developer tests'),
-              LucideIcons.flaskConical,
-            ),
-          ],
-          disabled: {if (busy) 'dev_tests'},
-          hue: NovaHue.data,
         ),
     ];
   }
@@ -230,16 +255,17 @@ extension _SettingsRoutes on _WorkbenchShellState {
         );
       case 'experience_code':
         await _openExperienceCode();
+        _readExperienceEnrolled();
+        await _readConversationLabel();
       case 'chat_model':
         await _chooseConversationModel();
       case 'model_services':
         await _modelServices();
+        await _readConversationLabel();
       case 'devices':
         await _devices();
       case 'clear_main':
         await _clearMain();
-      case 'switch_space':
-        widget.onSwitchSpace?.call();
       case 'phone_control':
         final channel = phoneChannel;
         if (channel != null && mounted) {
@@ -253,30 +279,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
+      case 'privacy_data':
+        await openPrivacyData(context, language: language);
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);
-      case 'tasks':
-        if (!mounted) return;
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) =>
-                LocalTasksPage(life: lifeHost.repo, language: language),
-          ),
-        );
-        if (mounted) _update(() => _modelRevision++);
-      case 'sync':
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => Scaffold(
-              backgroundColor: Nova.sheet,
-              appBar: AppBar(title: Text(_t('本机事项', 'Local data'))),
-              body: SingleChildScrollView(
-                child: LifeControls(host: lifeHost, language: language),
-              ),
-            ),
-          ),
-        );
       default:
         await openAppearanceSetting(
           context,
@@ -338,8 +345,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
   );
 
   Future<void> _messageDisplaySettings() async {
-    final selected = await showModalBottomSheet<bool>(
-      context: context,
+    final selected = await showNovaSheet<bool>(
+      context,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (context) => SingleChildScrollView(
@@ -390,8 +397,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
   }
 
   Future<void> _languageSettings() async {
-    final selected = await showModalBottomSheet<String>(
-      context: context,
+    final selected = await showNovaSheet<String>(
+      context,
+      useSafeArea: false,
       builder: (context) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -423,6 +431,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       if (mounted) {
         _update(() => language = selected);
         NovaAppearance.setLanguage(selected);
+        Telemetry.instance.language = selected;
         announceAssistantName(_assistantName);
       }
     } catch (_) {
@@ -441,12 +450,14 @@ extension _SettingsRoutes on _WorkbenchShellState {
     String title,
     List<(String, String, IconData)> rows, {
     Map<String, String> subtitles = const {},
+    Map<String, String> details = const {},
     ValueChanged<String>? onSelected,
     String? selected,
   }) => SettingsGroup(
     title: title,
     rows: rows,
     subtitles: subtitles,
+    details: details,
     selected: selected,
     onSelected: onSelected,
     disabled: {

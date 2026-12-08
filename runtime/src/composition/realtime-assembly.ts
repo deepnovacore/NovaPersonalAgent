@@ -1,4 +1,6 @@
 import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
+import {distinctNames} from '../personal-agent/device-mention.js'
+import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
@@ -96,6 +98,9 @@ import type {PersonalMemoryResource} from '../memory/personal-memory.js'
 
 export type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
 import type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
+
+/** 11 §10.1: conflict keys of the synced settings in the join's conflict list. */
+const SETTING_PREFIX = 'setting:'
 
 /** Production compositions derive intake from settings only when an executor carries `coding`; an explicit `intake` without one still fails assembly. */
 export function defaultIntake(
@@ -299,6 +304,24 @@ type CleanupResult =
   | {readonly kind: 'abandoned'}
 
 /**
+ * Each device's name as the Space shows it. Members with one name ("Mac"), this device among them, each get a short id
+ * after it (device-mention.ts `distinctNames`), so the settings page, "@", the tool's enum and the task cards agree.
+ */
+export function deviceNamesOf(settings: Pick<SettingsSyncModel, 'deviceNames'>, members: ReadonlySet<string> | null): Record<string, string> {
+  const all = Object.entries(settings.deviceNames).map(([device, info]) => ({device, name: info.name || device}))
+  const names: Record<string, string> = Object.fromEntries(all.map(({device, name}) => [device, name]))
+  for (const {device, name} of distinctNames(all.filter(({device}) => !members || members.has(device)))) names[device] = name
+  return names
+}
+
+/** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
+export function delegateTargetsOf(settings: Pick<SettingsSyncModel, 'device' | 'deviceNames' | 'deviceTools'>, members: ReadonlySet<string> | null): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+  const names = deviceNamesOf(settings, members)
+  return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
+    .map(([device, info]) => ({device, name: names[device] ?? device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+}
+
+/**
  * One provider-neutral realtime object graph around one already-built core assembly.
  *
  * This owner is deliberately the only caller of `RealtimeService.start()`: the service in turn is
@@ -306,6 +329,7 @@ type CleanupResult =
  * stopped `RealtimeProviderSession` and a served `CausalRuntime` are terminal even though their
  * lower-level classes expose individually idempotent methods.
  */
+
 export class RealtimeAssembly {
   readonly memoryConsumerFingerprint: string | undefined
   readonly personalAgent: PersonalAgentHost
@@ -326,6 +350,10 @@ export class RealtimeAssembly {
   readonly #sharedPersonal: boolean
   readonly #spaceDirectory: string | undefined
   #spaceLogs: SpaceLogs | undefined
+  /** 11 §10.1: the settings rows of the join being decided, read once. */
+  #joinSettings: {key: string, space: unknown, mine: unknown}[] | undefined
+  /** Bumped whenever the cached rows are dropped: a read begun for an earlier join is not kept for a later one. */
+  #joinSettingsEpoch = 0
   #spaceApprovals: SpaceApprovals | undefined
   #spaceTasks: SpaceTasks | undefined
   #spaceTasksHostOff: (() => void) | undefined
@@ -550,6 +578,16 @@ export class RealtimeAssembly {
   async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
     const memory = this.#personalMemory
     if (memory?.space === undefined) return {error: 'memory_unavailable'}
+    // 11 §10.1: the join's conflict list holds the ledger's (from the worker) and the settings' (read here); the
+    // settings the user keeps from this desktop are pushed by the settings log (marked before the worker lets the logs
+    // run, replaced by each answer, gone with a cancel), the rest is the worker's merge.
+    if (input.action === 'join_resolve') {
+      const choices = Object.entries((input.choices ?? {}) as Record<string, unknown>)
+      this.#spaceLogs?.keepThisDeviceSettings(choices.filter(([key, side]) => key.startsWith(SETTING_PREFIX) && side === 'mine').map(([key]) => key.slice(SETTING_PREFIX.length)))
+      input = {...input, choices: Object.fromEntries(choices.filter(([key]) => !key.startsWith(SETTING_PREFIX)))}
+    } else if (input.action === 'join_cancel') {
+      this.#spaceLogs?.keepThisDeviceSettings([])
+    }
     // Deleting the server's copy: the logs this thread syncs stop first, and a round in flight ends, so none of them
     // uploads again after the worker's last erase. Restarted after, they find no binding and close.
     const logs = input.action === 'erase' && this.#spaceLogs?.running === true ? this.#spaceLogs : undefined
@@ -565,7 +603,34 @@ export class RealtimeAssembly {
     } else {
       result = await memory.space(input)
     }
-    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
+    if ((input.action === 'join_peek' || input.action === 'join_resolve') && result.admitted === true && Array.isArray(result.conflicts)) {
+      // Read once per join: a resolve that found the ledger changed asks again with the same settings rows.
+      let settings: {key: string, space: unknown, mine: unknown}[] = []
+      try {
+        if (this.#joinSettings === undefined) {
+          const epoch = this.#joinSettingsEpoch
+          const read = this.#spaceLogs ? await this.#spaceLogs.joinSettings() : []
+          // Cancelled (or another join begun) while it was read: this join's rows are not those.
+          if (epoch !== this.#joinSettingsEpoch) return {error: 'not_joining'}
+          this.#joinSettings = read
+        }
+        settings = this.#joinSettings
+      } catch {
+        // A resolve the ledger asks again for cannot be shown without the settings rows: say so instead of a join.
+        return input.action === 'join_resolve' ? {error: 'unreachable'} : {admitted: true, unread: true}
+      }
+      const conflicts = [...result.conflicts as unknown[], ...settings.map(c => ({key: SETTING_PREFIX + c.key, kind: 'setting', id: c.key, space: c.space, mine: c.mine, options: ['space', 'mine']}))]
+      if (input.action === 'join_resolve' || conflicts.length > 0) return {...result, conflicts}
+      // Nothing to decide: no setting is kept from this device.
+      this.#spaceLogs?.keepThisDeviceSettings([])
+      result = await memory.space({action: 'join_resolve', choices: {}})
+      if (Array.isArray(result.conflicts)) return result
+    }
+    if (['join', 'join_cancel', 'recover', 'join_resolve'].includes(String(input.action)) && result.conflicts === undefined && result.error === undefined) {
+      this.#joinSettings = undefined
+      this.#joinSettingsEpoch++
+    }
+    const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner', 'join_resolve'].includes(String(input.action)) || (result.admitted === true && result.conflicts === undefined && result.unread === undefined && result.reading === undefined)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
     // Every action that answers with a status says it, or the page's notice would vanish after the next change.
@@ -583,17 +648,23 @@ export class RealtimeAssembly {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
   }
 
+  /** Names as every card shows them: one name per member (deviceNamesOf). */
+  #shownNames(): Record<string, string> {
+    const settings = this.#spaceLogs?.settings
+    return settings ? deviceNamesOf(settings, this.#spaceLogs?.members ?? null) : {}
+  }
+
   /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
   spaceApprovalCards(): Array<Record<string, unknown>> {
-    const names = this.spaceDeviceNames(), self = this.#spaceLogs?.work?.device
-    const name = (device: string | undefined) => device === undefined ? undefined : names[device]?.name ?? device
+    const names = this.#shownNames(), self = this.#spaceLogs?.work?.device
+    const name = (device: string | undefined) => device === undefined ? undefined : names[device] ?? device
     return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
       ...(card.answeredBy === undefined ? {} : {answered_by_name: name(card.answeredBy), answered_here: card.answeredBy === self})}))
   }
 
   /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
   spaceTaskCards(): Array<Record<string, unknown>> {
-    const names = this.spaceDeviceNames(), name = (device: string) => names[device]?.name ?? device
+    const names = this.#shownNames(), name = (device: string) => names[device] ?? device
     const targets = this.#delegateTargets()
     return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
       others: targets.filter(t => t.device !== card.executor).map(t => ({device: t.device, name: t.name}))}))
@@ -601,10 +672,8 @@ export class RealtimeAssembly {
 
   /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
   #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
-    const settings = this.#spaceLogs?.settings, members = this.#spaceLogs?.members
-    if (!settings) return []
-    return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
-      .map(([device, info]) => ({device, name: info.name || device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
+    const settings = this.#spaceLogs?.settings
+    return settings ? delegateTargetsOf(settings, this.#spaceLogs?.members ?? null) : []
   }
 
   /** A task card's button from this desktop (15 §P4, board A ①). */
@@ -634,6 +703,7 @@ export class RealtimeAssembly {
       this.#spaceTasks = undefined
     }
     this.personalAgent.spaceSchedules = undefined
+    if (!this.#sharedPersonal) this.personalAgent.proactivePush = undefined
     if (this.#spaceApprovals === undefined) return
     this.personalAgent.setSpaceApprovals(undefined)
     this.#spaceApprovals.dispose()
@@ -724,7 +794,7 @@ export class RealtimeAssembly {
           authority: (id, context) => ({user_scope: scope, source: 'ui', origin_ref: 'space-schedule:' + id, source_refs: [], allowed_context: context}),
           logs: () => {
             const logs = this.#spaceLogs
-            return logs ? {work: logs.work, device: logs.device, members: logs.members, notifyPhones: (notice, tag) => logs.notifyPhones(notice, tag),
+            return logs ? {work: logs.work, device: logs.device, members: logs.members,
               deviceName: device => logs.settings?.deviceNames[device]?.name ?? device} : null
           }})
       }
@@ -735,6 +805,10 @@ export class RealtimeAssembly {
         const learns = learnsMemory(this.#personalMemory)
         this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
+        // Proactive messages reach the phones once the message is in the hub. round() joins a round already running, which may
+        // have read the conversations before this commit; the second round starts after the first ends, so it carries the message.
+        const pushLogs = this.#spaceLogs
+        this.personalAgent.proactivePush = async (notice, tag) => { await pushLogs.round(); await pushLogs.round(); return pushLogs.notifyPhones(notice, tag) }
         // 15 §P3: the other devices' published tools for the conversation loop.
         this.personalAgent.peerTools = {
           list: language => {
@@ -758,7 +832,7 @@ export class RealtimeAssembly {
             executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
             parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
-            name: device => this.spaceDeviceNames()[device]?.name ?? device})
+            name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
           // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
           let free = executor.canRun()
@@ -767,7 +841,7 @@ export class RealtimeAssembly {
           host.spaceDelegateTargets = () => this.#delegateTargets()
           host.spaceDelegate = input => {
             const targets = this.#delegateTargets()
-            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.name === input.device || t.device === input.device)
+            const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.device === input.device) ?? targets.find(t => t.name === input.device)
             if (target === undefined) return {error: 'device_not_found'}
             try {
               const task = tasks.create({goal: input.goal, acceptance: input.acceptance, ...(input.title ? {title: input.title} : {}), conversation: input.conversation, executor: target.device})

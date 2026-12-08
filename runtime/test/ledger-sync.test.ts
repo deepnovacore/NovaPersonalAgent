@@ -164,6 +164,85 @@ test('forgetting offline leaves no text on this device, and the hub is compacted
   assert.equal(a.ledger.state().entries.e1!.deleted, 'user')
 })
 
+const mergeCopy = (id: string, text: string): Json => ({
+  id, kind: 'fact', origin: 'stated', written_by: 'user', deleted: null, content: {text},
+  evidence: [{ref: `local:chat:c9:${id}`, quote: text, hash: 'a'.repeat(64)}], hashes: ['a'.repeat(64)],
+  valid_until: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+})
+
+test('forgetting an item an unfolded merge skipped as identical forks no ghost and equals folding first', async () => {
+  for (const foldFirst of [false, true]) {
+    const hub = new FakeHub(SPACE)
+    const keys = new Keyring()
+    const a = makeDevice(hub, keys, 'A', 'create')
+    a.ledger.write(put('e1', 'SECRET-COFFEE'))
+    await a.ledger.sync(a.hub) // e1 is in the genesis checkpoint
+    const b = makeDevice(hub, keys, 'B', 'join', foldFirst ? {foldAt: 1} : {})
+    await settle([a, b], 3)
+    b.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [mergeCopy('e1', 'SECRET-COFFEE')]}})
+    await settle([a, b], 3)
+    assert.equal(b.saved!.confirmed.length, foldFirst ? 0 : 1)
+    hub.offline.add('B')
+    b.forbidden.add('SECRET-COFFEE')
+    b.ledger.write(forget('e1'))
+    assert.deepEqual(Object.keys(b.ledger.state().entries), ['e1'], `no ghost (foldFirst=${foldFirst})`)
+    // 11 §10.4: a merge copy that decided by comparing keeps its text until the erase is folded in.
+    if (foldFirst) assert.deepEqual(b.leaks, [])
+    else assert.doesNotMatch(reveal({...b.saved!, confirmed: []}), /SECRET-COFFEE/)
+    hub.offline.clear()
+    await settle([a, b])
+    assertConverged([a, b])
+    assert.deepEqual(Object.keys(a.ledger.state().entries), ['e1'])
+    assert.equal(a.ledger.state().entries.e1!.deleted, 'user')
+    assert.doesNotMatch(reveal(b.saved), /SECRET-COFFEE/)
+  }
+})
+
+test('11 §9: forgetting offline before an identical merge arrives forks no copy of the forgotten text', async () => {
+  const hub = new FakeHub(SPACE)
+  const keys = new Keyring()
+  const a = makeDevice(hub, keys, 'A', 'create')
+  a.ledger.write(put('e1', 'SECRET-TEA'))
+  await a.ledger.sync(a.hub)
+  const b = makeDevice(hub, keys, 'B', 'join')
+  await settle([a, b], 3)
+  // B forgets e1 offline: its checkpoint item is blanked before the merge is read.
+  hub.offline.add('B')
+  b.ledger.write(forget('e1'))
+  // A publishes a merge whose copy of e1 is identical: skipped on the formal log.
+  a.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [mergeCopy('e1', 'SECRET-TEA')]}})
+  await a.ledger.sync(a.hub)
+  hub.offline.clear()
+  await settle([a, b])
+  assertConverged([a, b])
+  assert.deepEqual(Object.keys(b.ledger.state().entries), ['e1'])
+  assert.equal(b.ledger.state().entries.e1!.deleted, 'user')
+  assert.doesNotMatch(reveal(b.saved), /SECRET-TEA/)
+  assert.equal(b.saved!.checkpoint.erased, undefined, 'the comparison hashes go once the erase is folded')
+})
+
+test('11 §9: forgetting offline keeps the fork a merge makes of a different copy', async () => {
+  const hub = new FakeHub(SPACE)
+  const keys = new Keyring()
+  const a = makeDevice(hub, keys, 'A', 'create')
+  a.ledger.write(put('e1', 'SECRET-MILK'))
+  await a.ledger.sync(a.hub)
+  const b = makeDevice(hub, keys, 'B', 'join')
+  await settle([a, b], 3)
+  const blank = {...(mergeCopy('e1', '') as Record<string, Json>), content: {}, evidence: [{ref: 'local:chat:c9:e1', hash: 'a'.repeat(64)}]}
+  hub.offline.add('B')
+  b.ledger.write(forget('e1'))
+  // Blanked in B's checkpoint, e1 now reads like this copy; on the formal log they differ and the merge forks.
+  a.ledger.write({by: 'system', at: at(), type: 'merge', body: {memory: [blank]}})
+  await a.ledger.sync(a.hub)
+  const forked = Object.keys(a.ledger.state().entries).find(id => id.startsWith('e1~'))
+  assert.ok(forked !== undefined)
+  hub.offline.clear()
+  await settle([a, b])
+  assertConverged([a, b])
+  assert.deepEqual(Object.keys(b.ledger.state().entries).sort(), ['e1', forked])
+})
+
 test('an erase after a lost ack drops the sealed bytes and never resends what already landed', async () => {
   const {hub, a, b} = await twoDevices()
   hub.dropAck.add('A')
@@ -274,7 +353,7 @@ test('a record in a newer ledger format stops reading until the app is updated',
   const {hub, keys, a, b} = await twoDevices()
   const rogue = new FakeIdentity('A', keys)
   const entry = {v: 1 as const, space: SPACE, id: 'r-999', from: 'A', epoch: 1, body: ''}
-  entry.body = rogue.seal(1, `${SPACE}|A|1|r-999`, JSON.stringify({v: 1, ledger: 3, kind: 'ops', ops: []}))
+  entry.body = rogue.seal(1, `${SPACE}|A|1|r-999`, JSON.stringify({v: 1, ledger: 4, kind: 'ops', ops: []}))
   const cursor = b.saved!.cursor
   await hub.as('A').append({...entry, sig: rogue.sign(entry)})
   a.ledger.write(todo('r1', 'later'))
@@ -289,10 +368,26 @@ test('a missing key stops reading before that record and resumes once it arrives
   a.ledger.write(todo('r1', 'new epoch'))
   await settle([a, b], 3)
   assert.equal(b.ledger.state().life.todos.length, 0)
+  // 11 §10.1: a read that stopped at the record is not a read to the head (a join must not compare with it).
+  assert.equal(b.ledger.readToHead, false)
   keys.grant('B', 2)
   await settle([a, b], 3)
   assertConverged([a, b])
+  assert.equal(b.ledger.readToHead, true)
   void hub
+})
+
+test('writeAll saves all of its ops and local values, or none of them', async () => {
+  const {a} = await twoDevices()
+  const before = a.ledger.state()
+  assert.throws(() => a.ledger.writeAll([todo('r1', 'kept?'), {...todo('r9', 'bad'), at: 'not a time'}], {pending_merge: null, mark: true}))
+  assert.deepEqual(a.ledger.state(), before)
+  assert.equal(a.ledger.local.mark, undefined)
+  const ops = a.ledger.writeAll([todo('r2', 'one'), todo('r3', 'two')], {mark: true})
+  assert.equal(ops[1]!.n, ops[0]!.n + 1)
+  assert.equal(a.ledger.local.mark, true)
+  assert.equal(a.saved!.local.mark, true)
+  assert.equal(a.ledger.state().life.todos.length, 2)
 })
 
 test('a rolled-back ledger file does not reuse op ids', async () => {

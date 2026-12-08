@@ -613,7 +613,7 @@ void main() {
           final tail = ops.sublist(k);
           _same(replayFrom(space, head, tail), whole, '$label @$k');
           _same(
-            replayFrom(space, head, redact(tail, seen: head['seen'])),
+            replayFrom(space, head, redact(tail, base: head)),
             whole,
             '$label @$k redacted tail',
           );

@@ -151,6 +151,18 @@ void main() {
       'due': null,
       'goal_id': null,
     }, ok: true);
+    p.step({
+      'op': 'create',
+      'kind': 'todo',
+      'title': 'Hand in the report',
+      'remind_at': '2026-12-08T15:00:00+08:00',
+    }, ok: true);
+    p.step({
+      'op': 'create',
+      'kind': 'todo',
+      'title': 'No reminder',
+      'remind_at': null,
+    }, ok: true);
     p.step({'op': 'create', 'kind': 'idea', 'title': 'Idea'}, ok: true);
     p.step({
       'op': 'create',
@@ -212,6 +224,9 @@ void main() {
     todoUpdate({'importance': 'normal'});
     todoUpdate({'due': '2024-02-29'});
     todoUpdate({'due': null});
+    todoUpdate({'remind_at': '2026-12-08T15:00:00+08:00'});
+    todoUpdate({'remind_at': '2026-12-08T07:00:00Z'});
+    todoUpdate({'remind_at': null});
     todoUpdate({'goal_id': goal});
     todoUpdate({'goal_id': goal2});
     todoUpdate({'goal_id': null});
@@ -572,6 +587,40 @@ void main() {
       },
       {'op': 'create', 'kind': 'todo', 'title': 'x', 'due': '2023-02-29'},
       {'op': 'create', 'kind': 'todo', 'title': 'x', 'due': 20261202},
+      {'op': 'create', 'kind': 'todo', 'title': 'x', 'remind_at': '2026-12-08'},
+      {
+        'op': 'create',
+        'kind': 'todo',
+        'title': 'x',
+        'remind_at': '2026-12-08T15:00+08:00',
+      },
+      {
+        'op': 'create',
+        'kind': 'todo',
+        'title': 'x',
+        'remind_at': '2026-12-08T24:00:00Z',
+      },
+      {
+        'op': 'create',
+        'kind': 'todo',
+        'title': 'x',
+        'remind_at': '2026-02-30T08:00:00Z',
+      },
+      {'op': 'create', 'kind': 'todo', 'title': 'x', 'remind_at': 1},
+      {
+        'op': 'create',
+        'kind': 'todo',
+        'title': 'x',
+        'remind_at': '2026-12-08T15:00:00+99:99',
+      },
+      {'op': 'create', 'kind': 'idea', 'title': 'x', 'remind_at': null},
+      {'op': 'create', 'kind': 'goal', 'title': 'x', 'remind_at': null},
+      {
+        'op': 'create',
+        'kind': 'idea',
+        'title': 'x',
+        'remind_at': '2026-12-08T15:00:00Z',
+      },
       {'op': 'create', 'kind': 'task', 'title': 'x'},
       {'op': 'create', 'title': 'x'},
       {'op': 'create', 'kind': 3, 'title': 'x'},

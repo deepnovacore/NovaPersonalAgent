@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/preferences.dart';
 import 'settings_sheet.dart';
 import 'nova_notice.dart';
+import 'components.dart';
+import 'package:flutter/cupertino.dart' show CupertinoListTileChevron;
 import 'theme.dart';
 
 /// How big the agent browser's picture-in-picture is: its width folded and
@@ -70,27 +72,96 @@ abstract final class NovaAppearance {
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
-/// Rows for the Settings page's Appearance section.
-List<(String, String, IconData)> appearanceSettingsRows(
-  String language, {
-  bool browser = true,
-}) => [
-  ('appearance_theme', _t(language, '主题', 'Theme'), LucideIcons.moon),
-  (
-    'appearance_accent',
-    _t(language, '主题色', 'Accent colour'),
-    LucideIcons.palette,
-  ),
-  if (browser)
-    (
-      'appearance_pip',
-      _t(language, '浏览器小窗', 'Browser window'),
-      LucideIcons.pictureInPicture2,
-    ),
-];
+/// The Settings row that opens [AppearancePage]: theme and accent together.
+(String, String, IconData) appearanceSettingsRow(String language) =>
+    ('appearance', _t(language, '外观', 'Appearance'), LucideIcons.palette);
 
-String appearanceSectionTitle(String language) =>
-    _t(language, '外观', 'Appearance');
+/// How big the browser window floats while Nova uses a website: a behaviour
+/// of the browser, so it sits with the website rows, not with appearance.
+(String, String, IconData) browserWindowSettingsRow(String language) => (
+  'appearance_pip',
+  _t(language, '浏览器小窗', 'Browser window'),
+  LucideIcons.pictureInPicture2,
+);
+
+String _themeLabel(String language, ThemeMode mode) => switch (mode) {
+  ThemeMode.system => _t(language, '跟随系统', 'Match system'),
+  ThemeMode.light => _t(language, '浅色', 'Light'),
+  ThemeMode.dark => _t(language, '深色', 'Dark'),
+};
+
+/// Theme and accent colour, one page under Settings' 「外观」.
+class AppearancePage extends StatelessWidget {
+  const AppearancePage({super.key, required this.language, this.preferences});
+  final String language;
+  final Preferences? preferences;
+
+  @override
+  Widget build(BuildContext context) => NovaPage(
+    title: _t(language, '外观', 'Appearance'),
+    body: ListenableBuilder(
+      listenable: Listenable.merge([
+        NovaAppearance.theme,
+        NovaAppearance.accent,
+      ]),
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        children: [
+          NovaSection(
+            children: [
+              NovaTile(
+                key: const ValueKey('appearance.theme'),
+                leading: const NovaIconTile(LucideIcons.moon),
+                title: _t(language, '主题', 'Theme'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _themeLabel(language, NovaAppearance.theme.value),
+                      style: TextStyle(color: Nova.secondary, fontSize: 15),
+                    ),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+                onTap: () => openAppearanceSetting(
+                  context,
+                  'appearance_theme',
+                  language: language,
+                  preferences: preferences,
+                ),
+              ),
+              NovaTile(
+                key: const ValueKey('appearance.accent'),
+                leading: const NovaIconTile(LucideIcons.palette),
+                title: _t(language, '主题色', 'Accent colour'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: Nova.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const CupertinoListTileChevron(),
+                  ],
+                ),
+                onTap: () => openAppearanceSetting(
+                  context,
+                  'appearance_accent',
+                  language: language,
+                  preferences: preferences,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 /// Opens the picker for [id] when it is an appearance row; false otherwise.
 Future<bool> openAppearanceSetting(
@@ -100,6 +171,13 @@ Future<bool> openAppearanceSetting(
   Preferences? preferences,
 }) async {
   switch (id) {
+    case 'appearance':
+      await Navigator.of(context).push<void>(
+        novaRoute(
+          (_) => AppearancePage(language: language, preferences: preferences),
+        ),
+      );
+      return true;
     case 'appearance_theme':
       final choice = await _pick(
         context,

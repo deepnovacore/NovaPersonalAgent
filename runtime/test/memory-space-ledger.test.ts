@@ -2,17 +2,20 @@ import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createInterface} from 'node:readline'
 import {DatabaseSync} from 'node:sqlite'
 import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import {MemoryLedgerStore, type LedgerDatabase} from '../src/memory-ledger/store.js'
-import {SpaceLedger} from '../src/ledger-v2/space-ledger.js'
+import {SpaceLedger, type LedgerSyncSetup} from '../src/ledger-v2/space-ledger.js'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {DesktopSpace} from '../src/memory-substrate/desktop-space.js'
-import {replayFrom} from '../src/ledger-v2/replay.js'
+import {emptyState, replayFrom} from '../src/ledger-v2/replay.js'
+import {joinPlan, loadJoinPlan, saveJoinPlan} from '../src/ledger-v2/join-merge.js'
+import {SyncLedger, type SyncFile} from '../src/ledger-v2/sync.js'
+import {FakeIdentity, Keyring, MemoryCounters} from './support/sync-fake-hub.js'
 import {spaceLedgerOf} from '../src/memory-substrate/space-mirror.js'
 import {contentHash, type EntryRevision} from '../src/memory-substrate/store.js'
 import type {ExplicitMemoryReceipt} from '../src/memory/explicit-memory.js'
@@ -171,7 +174,12 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   assert.equal(requests[0]!.code, joining.code)
   await a.store.space({action: 'admit', device: requests[0]!.device})
   const joined = await b.store.space({action: 'join_poll'})
-  assert.equal(joined.admitted, true, JSON.stringify(joined))
+  assert.deepEqual(joined, {admitted: true, reading: true})
+  // 11 §10.1: nothing of the Space is taken over before the user decides; here nothing differs.
+  const peeked = await b.store.space({action: 'join_peek'})
+  assert.deepEqual(peeked, {admitted: true, conflicts: []})
+  const resolved = await b.store.space({action: 'join_resolve', choices: {}})
+  assert.equal(resolved.mode, 'synced', JSON.stringify(resolved))
   // B read A's memory and merged its own; A hears of B's on its next round.
   const textsOf = (db: DatabaseSync) => db.prepare(`SELECT payload_json FROM memory_revisions WHERE entry_id>=? AND entry_id<?`).all(prefix, prefix + '\u{10ffff}')
     .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
@@ -210,10 +218,14 @@ test('two desktops share memory through a real hub', {skip: hubServer ? false : 
   await assert.rejects(a.store.callDevice(deviceB, 'no.such', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'unknown_method')
   await assert.rejects(a.store.callDevice('nobody', 'ping', null), (error: unknown) => error instanceof DeviceCallError && error.code === 'offline')
   // A new background owner preference is elected at once, not on the minute timer.
-  const before = (await a.store.space({action: 'status'})).owner as {all: string}
+  const before = (await a.store.space({action: 'status'})).owner as {all: string, extraction: string}
   const other = (status.members as string[]).find(d => d !== before.all)!
+  // Choosing who runs schedules and the diary leaves memory extraction on its own (automatic) choice.
   const chosen = await a.store.space({action: 'owner', preference: other})
-  assert.deepEqual(chosen.owner, {preference: other, extraction: other, all: other})
+  assert.deepEqual(chosen.owner, {preference: other, extractionPreference: 'auto', extraction: before.extraction, all: other})
+  // Memory extraction is chosen on its own and leaves everything else where it was.
+  const extraction = await a.store.space({action: 'owner', work: 'extraction', preference: before.all})
+  assert.deepEqual(extraction.owner, {preference: other, extractionPreference: before.all, extraction: before.all, all: other})
 })
 
 test('a join cancelled before the other device admits it leaves this desktop local', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
@@ -266,9 +278,66 @@ test('the last member deletes the Space from the server; the recovery code then 
     .map(row => JSON.parse(String(row.payload_json)) as EntryRevision).filter(r => r.kind === 'fact' && r.op !== 'tombstone').map(r => r.content.text as string)
   assert.deepEqual([...new Set(textsOf(a.db()))], ['Allergic to peanuts'], 'the content stays here')
   // The member chain stays (public keys only), so the code still recovers membership, but no content comes back.
-  const recovered = await c.store.space({action: 'recover', hubUrl, hubSpace, code})
+  assert.deepEqual(await c.store.space({action: 'recover', hubUrl, hubSpace, code}), {admitted: true, reading: true})
+  assert.deepEqual(await c.store.space({action: 'join_peek'}), {admitted: true, conflicts: []})
+  const recovered = await c.store.space({action: 'join_resolve', choices: {}})
   assert.equal(recovered.mode, 'synced', JSON.stringify(recovered))
   assert.deepEqual(textsOf(c.db()), [])
+})
+
+test('11 §10.1: a desktop with data of its own cannot join a Space whose content was deleted from the server', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), c = fixture(t, 'c')
+  configure(a.store)
+  remember(c.store, 1, 'Plays the cello')
+  configure(c.store)
+  const created = await a.store.space({action: 'create', hubUrl})
+  assert.equal((await a.store.space({action: 'erase'})).mode, 'local')
+  assert.deepEqual(await c.store.space({action: 'recover', hubUrl, hubSpace: created.space as string, code: created.recoveryCode as string}), {admitted: true, reading: true})
+  // No member can write the genesis the merge would wait for: nothing is merged, nothing is stranded.
+  assert.deepEqual(await c.store.space({action: 'join_peek'}), {admitted: true, unread: true, reason: 'space_without_genesis'})
+  assert.deepEqual(await c.store.space({action: 'join_resolve', choices: {}}), {error: 'not_joining'})
+  assert.equal((await c.store.space({action: 'join_cancel'})).mode, 'local')
+  assert.equal(spaceLedgerOf(c.db())!.syncLedger, null)
+})
+
+test('11 §10.1: a join that changed here after the Space was read asks again; one never decided is dropped on restart', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a'), b = fixture(t, 'b')
+  configure(a.store)
+  configure(b.store)
+  await a.store.space({action: 'create', hubUrl})
+  const ledgerA = spaceLedgerOf(a.db())!
+  ledgerA.append({type: 'life.apply', by: 'user', body: {request: 'about-a', input: {op: 'profile', about: 'space about'}}})
+  await a.store.space({action: 'sync'})
+  const admit = async () => {
+    const {invitation} = await a.store.space({action: 'invite'}) as {invitation: string}
+    await b.store.space({action: 'join', invitation})
+    const {requests} = await a.store.space({action: 'requests'}) as {requests: {device: string}[]}
+    await a.store.space({action: 'admit', device: requests.at(-1)!.device})
+    assert.deepEqual(await b.store.space({action: 'join_poll'}), {admitted: true, reading: true})
+  }
+  // Admitted, never decided, the app stops: even with nothing of this desktop's to merge, the join is dropped, so
+  // the Space's settings never land here unasked.
+  await admit()
+  b.reopen()
+  assert.equal((await b.store.space({action: 'status'})).mode, 'local')
+  assert.equal(spaceLedgerOf(b.db())!.syncLedger, null)
+  await admit()
+  assert.deepEqual(await b.store.space({action: 'join_peek'}), {admitted: true, conflicts: []})
+  // A write after the read: the about now differs, and the page gets the new list to answer.
+  spaceLedgerOf(b.db())!.append({type: 'life.apply', by: 'user', body: {request: 'about-b', input: {op: 'profile', about: 'my about'}}})
+  const again = await b.store.space({action: 'join_resolve', choices: {}}) as {changed: boolean, conflicts: {key: string}[]}
+  assert.equal(again.changed, true)
+  assert.deepEqual(again.conflicts.map(c => c.key), ['about'])
+  const resolved = await b.store.space({action: 'join_resolve', choices: {about: 'mine'}})
+  assert.equal(resolved.mode, 'synced', JSON.stringify(resolved))
+  await a.store.space({action: 'sync'})
+  assert.equal((ledgerA.state().life.profile as {about: string}).about, 'my about')
 })
 
 test('writes and purges made while a sync round is out reach the ledger before the inbound pass', t => {
@@ -312,6 +381,106 @@ test('a binding left without startSync (the app stopped in between) is resumed o
   assert.notEqual(space.ledger.syncLedger, null)
   assert.equal(space.status().mode, 'synced')
   assert.equal((space.ledger.state().entries.e1!.content as {text: string}).text, 'Kept across the crash')
+})
+
+function fakeSetup(saves: SyncFile[]): LedgerSyncSetup {
+  const identity = new FakeIdentity('B', new Keyring()), counters = new MemoryCounters()
+  return {hubSpace: 's1', device: 'B', options: save => ({identity, counters, save: file => { saves.push(file); save(file) }})}
+}
+
+test('11 §8: a join from a Space read just now stores the counters it read, so the first write need not wait', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-counters-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const ledger = new SpaceLedger(join(dir, 'ledger.json'), 'desktop')
+  ledger.open()
+  const identity = new FakeIdentity('B', new Keyring()), counters = new MemoryCounters()
+  const setup: LedgerSyncSetup = {hubSpace: 's1', device: 'B', options: save => ({identity, counters, save})}
+  const peeked = {...SyncLedger.join('s1', setup.options(() => {})).snapshotFile(), n: 5, t: 7}
+  assert.equal(counters.read(), null)
+  ledger.startSync(setup, {plan: null, peeked})
+  assert.deepEqual(counters.read(), {n: 5, t: 7})
+})
+
+test('11 §10.1: a join saves this device\'s values and its merge plan in one write', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-save-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const ledger = new SpaceLedger(join(dir, 'ledger.json'), 'desktop')
+  ledger.open()
+  ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+  ledger.setLocal('mark', true)
+  ledger.setLocal('other', 'kept')
+  const saves: SyncFile[] = []
+  const plan = joinPlan(emptyState('s1'), ledger.state(), {})
+  ledger.startSync(fakeSetup(saves), {plan, peeked: null, planId: 'p1'})
+  assert.equal(saves.length, 1)
+  assert.deepEqual(saves[0]!.local, {mark: true, other: 'kept', pending_merge: plan as unknown as SyncFile['local'][string], join_plan_done: 'p1'})
+})
+
+test('11 §10.1: a plan file a stop left behind after the join was saved is deleted on open, never applied again', t => {
+  for (const mergedBeforeRestart of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-done-'))
+    t.after(() => rmSync(dir, {recursive: true, force: true}))
+    const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+    space.ledger.open()
+    space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+    const plan = {...joinPlan(emptyState('s1'), space.ledger.state(), {}), forget: ['e7']}
+    const planId = saveJoinPlan(dir, plan, null)
+    // The join saved its plan with the ledger, then the app stopped before the plan file was removed.
+    space.ledger.startSync(fakeSetup([]), {plan, peeked: null, planId})
+    assert.equal(space.ledger.syncLedger!.local.join_plan_done, planId)
+    // Restarted with the merge still pending, or after a round wrote it (the mark cleared, the file still here).
+    if (mergedBeforeRestart) space.ledger.syncLedger!.setLocal('pending_merge', null)
+    const resume = (space as unknown as {resumeJoin(sync: unknown): void})
+    resume.resumeJoin({})
+    assert.equal(loadJoinPlan(dir), null, 'the file is gone')
+    assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, mergedBeforeRestart ? undefined : plan)
+    // Another restart finds nothing to apply.
+    resume.resumeJoin({})
+    assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, mergedBeforeRestart ? undefined : plan)
+  }
+})
+
+test('11 §10.1: a joined ledger missing its merge mark while the decided plan is still saved writes the merge as decided', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-restore-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  space.ledger.open()
+  space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Mine'}, evidence: []}})
+  const plan = joinPlan(emptyState('s1'), space.ledger.state(), {})
+  // An older build: the values went out one save at a time and the app stopped before the plan's mark.
+  space.ledger.startSync(fakeSetup([]), {plan: {merge: null, forget: [], days: []}, peeked: null})
+  const planId = saveJoinPlan(dir, plan, null)
+  ;(space as unknown as {resumeJoin(sync: unknown): void}).resumeJoin({})
+  assert.deepEqual(space.ledger.syncLedger!.local.pending_merge, plan)
+  assert.equal(space.ledger.syncLedger!.local.join_plan_done, planId)
+  assert.equal(loadJoinPlan(dir), null)
+})
+
+test('11 §10.1: a Space read empty takes nothing once this desktop has written since the read', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-join-empty-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  space.ledger.open()
+  Reflect.set(space, 'joined', {sync: {device: 'B'}, peeked: {genesis: false, state: emptyState('s1'), file: null}})
+  space.ledger.append({type: 'entry.put', by: 'user', body: {entry: 'e1', kind: 'fact', origin: 'stated', content: {text: 'Written after the read'}, evidence: []}})
+  const result = await (space as unknown as {resolveJoin(choices: object): Promise<unknown>}).resolveJoin({})
+  assert.deepEqual(result, {admitted: true, unread: true, reason: 'space_without_genesis'})
+  assert.equal(loadJoinPlan(dir), null)
+})
+
+test('status names the members that learn no memories as the settings log has them now, not as the last round saw', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-space-extraction-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const accept: typeof fetch = () => Promise.resolve(new Response('{}', {status: 200}))
+  await SpaceSync.create({localSpace: 'desktop', hubUrl: 'http://127.0.0.1:9/', store: new FileBindingStore(join(dir, 'bindings')), directory: dir, fetch: accept})
+  const space = new DesktopSpace(dir, {memory: () => ({purge: []}), database: () => undefined})
+  const db = {} as unknown as LedgerDatabase
+  space.open(db)
+  t.after(() => space.close(db))
+  assert.deepEqual(space.status().extractionOff, [])
+  // The desktop's SpaceLogs writes the settings log between rounds.
+  writeFileSync(join(dir, 'settings-sync.json'), JSON.stringify({model: {settings: {'device.p1': {name: 'iPhone', model: 'iPhone', extraction: false}}, base: {}}}))
+  assert.deepEqual(space.status().extractionOff, ['p1'])
 })
 
 /** Fails the `nth` COMMIT the database sees from now on (a crash or failure at that point of the two-phase write). */

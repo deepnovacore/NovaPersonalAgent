@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../sync/local_auth.dart';
 import '../sync/space_approvals.dart';
 import '../sync/work_log.dart' show ClaimStanding;
-import 'theme.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import 'approval_card.dart' as ui;
 
 /// 15 §P5, board A ②: approvals from any device of the Space, on every device
 /// at once. The first answer wins; a card answered elsewhere folds into one
@@ -171,37 +173,34 @@ class _SpaceApprovalCardsState extends State<SpaceApprovalCards> {
 
   Widget _folded(ApprovalCard c) {
     final where = _name(c.answeredBy ?? '');
-    final text = c.decision == 'approve'
-        ? t(
-            '已在$where上允许 · ${c.ask.summary}',
-            'Allowed on $where · ${c.ask.summary}',
-          )
-        : t(
-            '已在$where上拒绝 · ${c.ask.summary}',
-            'Declined on $where · ${c.ask.summary}',
-          );
-    return Semantics(
-      liveRegion: true,
-      child: Row(
-        key: ValueKey('approval-folded-${c.approval}'),
-        children: [
-          Expanded(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Nova.secondary, fontSize: 14),
-            ),
-          ),
-          IconButton(
-            tooltip: t('收起', 'Dismiss'),
-            icon: Icon(Icons.close, size: 18, color: Nova.tertiary),
-            onPressed: () => setState(() => closed.add(c.approval)),
-          ),
-        ],
+    final allowed = c.decision == 'approve';
+    return Padding(
+      key: ValueKey('approval-folded-${c.approval}'),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: ui.ApprovalRecord(
+        outcome: allowed
+            ? ui.ApprovalOutcome.allowed
+            : ui.ApprovalOutcome.denied,
+        text: allowed
+            ? t(
+                '已在$where上允许 · ${c.ask.summary}',
+                'Allowed on $where · ${c.ask.summary}',
+              )
+            : t(
+                '已在$where上拒绝 · ${c.ask.summary}',
+                'Declined on $where · ${c.ask.summary}',
+              ),
+        onClose: () => setState(() => closed.add(c.approval)),
+        closeTooltip: t('收起', 'Dismiss'),
       ),
     );
   }
+
+  IconData get _authIcon => switch (kind) {
+    'face' => LucideIcons.scanFace,
+    'touch' => LucideIcons.fingerprint,
+    _ => LucideIcons.lock,
+  };
 
   Widget _card(ApprovalCard c) {
     final released = c.state == ApprovalCardState.released;
@@ -211,141 +210,49 @@ class _SpaceApprovalCardsState extends State<SpaceApprovalCards> {
     // Q16: the device that asked never approves its own critical operation;
     // a phone that cannot verify its owner leaves it to another device.
     final elsewhere = c.critical && (!c.answerable || kind == 'none');
-    final error = errors[c.approval];
     return Padding(
       key: ValueKey('approval-${c.approval}'),
       padding: const EdgeInsets.only(bottom: 8),
-      child: Semantics(
-        container: true,
-        liveRegion: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: (c.critical ? Nova.red : Nova.star).withValues(alpha: .10),
-            borderRadius: BorderRadius.circular(14),
+      child: ui.ApprovalCard(
+        ask: ui.ApprovalAsk(
+          icon: LucideIcons.laptop,
+          title: t(
+            '$from 想${c.ask.summary}',
+            '$from wants to: ${c.ask.summary}',
           ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  t(
-                    '$from 想${c.ask.summary}',
-                    '$from wants to: ${c.ask.summary}',
-                  ),
-                  style: TextStyle(
-                    color: Nova.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                  ),
+          verb: t('允许', 'Allow'),
+          facts: [
+            if (c.ask.title != null) (t('对象', 'Item'), c.ask.title!),
+            if (released)
+              (
+                t('说明', 'Note'),
+                t(
+                  '等了 15 分钟，任务先停下了，$from 已释放工作区。允许后从头再做。',
+                  'After 15 minutes the task stopped and $from let its workspace go. Allowing now starts it over.',
                 ),
-                if (c.ask.title != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      c.ask.title!,
-                      style: TextStyle(color: Nova.secondary, fontSize: 14),
-                    ),
-                  ),
-                if (released)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      t(
-                        '等了 15 分钟，任务先停下了，$from 已释放工作区。允许后从头再做。',
-                        'After 15 minutes the task stopped and $from let its workspace go. Allowing now starts it over.',
-                      ),
-                      style: TextStyle(color: Nova.secondary, fontSize: 14),
-                    ),
-                  ),
-                if (c.ask.detail != null)
-                  Container(
-                    margin: const EdgeInsets.only(top: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    constraints: const BoxConstraints(maxHeight: 96),
-                    decoration: BoxDecoration(
-                      color: Nova.inset,
-                      borderRadius: BorderRadius.circular(NovaRadius.control),
-                    ),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        c.ask.detail!,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 13,
-                          fontFamily: 'Menlo',
-                          fontFamilyFallback: const ['monospace'],
-                        ),
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (elsewhere) ...[
-                      Text(
-                        t('请在另一台设备上确认', 'Confirm on another device'),
-                        style: TextStyle(color: Nova.secondary, fontSize: 14),
-                      ),
-                      if (c.answerable)
-                        TextButton(
-                          onPressed: waiting ? null : () => _answer(c, 'deny'),
-                          child: Text(t('不允许', 'Don’t allow')),
-                        ),
-                    ] else ...[
-                      FilledButton(
-                        onPressed: waiting ? null : () => _answer(c, 'approve'),
-                        child: Text(
-                          released
-                              ? t('允许并重做', 'Allow and redo')
-                              : c.critical
-                              ? _authVerb
-                              : t('允许', 'Allow'),
-                        ),
-                      ),
-                      OutlinedButton(
-                        onPressed: waiting ? null : () => _answer(c, 'deny'),
-                        child: Text(
-                          released
-                              ? t('不做了', 'Drop it')
-                              : t('不允许', 'Don’t allow'),
-                        ),
-                      ),
-                      if (!c.critical && !released && c.task != null)
-                        TextButton(
-                          onPressed: waiting
-                              ? null
-                              : () => _answer(c, 'approve', forTask: true),
-                          child: Text(t('这个任务里都允许', 'Allow for this task')),
-                        ),
-                    ],
-                    if (c.standing == ClaimStanding.pending)
-                      Text(
-                        t('正在送达…', 'Sending…'),
-                        style: TextStyle(color: Nova.tertiary, fontSize: 13),
-                      ),
-                  ],
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      error,
-                      style: TextStyle(color: Nova.red, fontSize: 13),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+              ),
+          ],
+          // The command itself is what is approved: shown, not folded.
+          preview: c.ask.detail ?? '',
         ),
+        language: widget.language,
+        scope: t('只对这一次', 'This time only'),
+        note: elsewhere ? t('请在另一台设备上确认', 'Confirm on another device') : null,
+        allowLabel: released
+            ? t('允许并重做', 'Allow and redo')
+            : c.critical
+            ? _authVerb
+            : null,
+        allowIcon: c.critical && !released ? _authIcon : null,
+        denyLabel: released ? t('不做了', 'Drop it') : null,
+        onAllow: elsewhere ? null : () => _answer(c, 'approve'),
+        onDeny: elsewhere && !c.answerable ? null : () => _answer(c, 'deny'),
+        secondaryLabel: !c.critical && !released && c.task != null
+            ? t('这个任务里都允许', 'Allow for this task')
+            : null,
+        onSecondary: () => _answer(c, 'approve', forTask: true),
+        busy: waiting,
+        error: errors[c.approval],
       ),
     );
   }
