@@ -253,6 +253,7 @@ class LocalChatPanel extends StatefulWidget {
     this.onVoiceText,
     this.onUserName,
     this.headerCollapsed,
+    this.topCards,
     this.onTaskText,
     this.mentionTargets,
     this.handOffTargets,
@@ -366,6 +367,11 @@ class LocalChatPanel extends StatefulWidget {
   /// scroll up, and this says whether they have, so the header can fold its
   /// pet into a small pill.
   final ValueNotifier<bool>? headerCollapsed;
+
+  /// How tall the shell's notices and cards over the top are (already in
+  /// MediaQuery's top padding). With a floating header, what floats under it
+  /// moves below them while there are any.
+  final ValueListenable<double>? topCards;
   final Future<void> Function(String, ToolApproval)? onTaskText;
 
   /// Space devices "@" can name (15 §P4); empty hides the dropdown.
@@ -2035,6 +2041,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
       return;
     }
     if (unsent.sending) return;
+    // Held as a first send would be (a task still being handed over, say).
+    if (widget.holdSend?.call(unsent.conversationId, unsent.files.isNotEmpty)
+        case final why?) {
+      NovaFloatingNotice.show(
+        context,
+        title: why,
+        tone: NovaNoticeTone.warning,
+      );
+      return;
+    }
     // It stays listed while it goes, so closing the chat meanwhile still puts
     // it back as a draft; a new failure lists it afresh.
     setState(() {
@@ -3617,7 +3633,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
         // under the folded header instead.
         if (widget.header != null || widget.phoneRun != null)
           Positioned(
-            top: start,
+            // Cards over the top sit at the bottom of the full header: below
+            // them, never under them, while they show.
+            top: (widget.topCards?.value ?? 0) > 0
+                ? MediaQuery.paddingOf(context).top
+                : start,
             left: 0,
             right: 0,
             child: Column(

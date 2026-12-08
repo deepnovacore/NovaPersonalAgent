@@ -220,14 +220,29 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
 
   Future<ProviderCredential?> _lookupKey(String endpoint, String? id) {
     final lookup = '$endpoint\n${id ?? ''}';
-    return _keyLookups[lookup] ??= widget.settings.credentials
+    if (_keyLookups[lookup] case final running?) return running;
+    late final Future<ProviderCredential?> future;
+    future = widget.settings.credentials
         .resolve(endpoint, credentialId: id)
-        .then((found) {
-          _keysKnown[lookup] = found;
-          // The cards' one-line summaries say it too.
-          if (mounted) setState(() {});
-          return found;
-        });
+        .then(
+          (found) {
+            // Cleared meanwhile (a key saved or removed): this answer is
+            // older than that change and is not kept.
+            if (!identical(_keyLookups[lookup], future)) return found;
+            _keysKnown[lookup] = found;
+            // The cards' one-line summaries say it too.
+            if (mounted) setState(() {});
+            return found;
+          },
+          onError: (Object error, StackTrace stack) {
+            // A failed read is asked again next time, not remembered.
+            if (identical(_keyLookups[lookup], future)) {
+              _keyLookups.remove(lookup);
+            }
+            return Future<ProviderCredential?>.error(error, stack);
+          },
+        );
+    return _keyLookups[lookup] = future;
   }
 
   /// Whether the key for [endpoint] is missing; null until known.

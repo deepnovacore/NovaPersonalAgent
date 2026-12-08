@@ -207,7 +207,8 @@ class BottomAppBarTabs extends StatelessWidget {
       child: Center(
         child: Container(
           key: const ValueKey('home-chat-face'),
-          padding: const EdgeInsets.all(ring),
+          // No padding of its own: Container already insets the child by
+          // the inside border's width, so the ring hugs the face.
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(

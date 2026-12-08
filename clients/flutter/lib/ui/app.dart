@@ -2110,7 +2110,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await _newChat();
     // Ready to type, as a new message would be.
     await WidgetsBinding.instance.endOfFrame;
-    if (mounted && _taskOpen) localConversation.currentState?.focusInput();
+    // Still looking at that task: not after a switch of tab, nor under a
+    // call that took the whole screen meanwhile.
+    final fullCall = _phoneVoiceExpanded && phoneVoice != null;
+    if (mounted && _tab == HomeTab.tasks && _taskOpen && !fullCall) {
+      localConversation.currentState?.focusInput();
+    }
   }
 
   /// Where each new, still empty task goes once its first message is sent:
@@ -4283,6 +4288,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.dispose();
     _remindersWork?.$2();
     _scheduleSpaceTick.dispose();
+    _topCards.dispose();
+    _settingsChanges.dispose();
     if (_remindersPrefs) {
       NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
     }
@@ -4741,19 +4748,40 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// An open task keeps only the back affordance; the tab bar says “Tasks”.
-  PreferredSizeWidget _taskBar() => AppBar(
-    // A second line under the title says where the task runs.
-    toolbarHeight: _tasks.model != null && hasOtherDevices(_spaceDevices())
-        ? 74
-        : 44,
+  bool get _taskBarTall =>
+      _tasks.model != null && hasOtherDevices(_spaceDevices());
+
+  PreferredSizeWidget _taskBar() {
+    // A second line under the title says where the task runs; it grows with
+    // the text size so neither line is cut off.
+    final tall = _taskBarTall;
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return _taskAppBar(tall, tall ? 36 + 38 * scale : 44);
+  }
+
+  PreferredSizeWidget _taskAppBar(bool tall, double height) => AppBar(
+    toolbarHeight: height,
     centerTitle: true,
     leadingWidth: 56,
     automaticallyImplyLeading: false,
     // The task's name: written after its first turn, the first message
     // until then.
     title: ListenableBuilder(
-      listenable: Listenable.merge([?agentCore?.store, _chatOnDevice]),
+      // The device line follows the Space's tasks and devices too.
+      listenable: Listenable.merge([
+        ?agentCore?.store,
+        _chatOnDevice,
+        _tasks,
+        _scheduleSpaceChanges,
+      ]),
       builder: (context, _) {
+        // The bar's height was set when the shell built it: a line that
+        // came or went asks for another build.
+        if (_taskBarTall != tall) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() {});
+          });
+        }
         final row = agentCore?.store.conversations
             .where((c) => c['id'] == taskChatId)
             .firstOrNull;
@@ -5068,6 +5096,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         headerCollapsed: floatingHeader
                                             ? _chatHeaderCollapsed
                                             : null,
+                                        topCards: _topCards,
                                         onChooseModel: _chooseConversationModel,
                                         shellJobs: !kIsWeb && Platform.isIOS
                                             ? ShellJobs.instance
@@ -5549,7 +5578,10 @@ class _RenderSizeReport extends RenderProxyBox {
     final height = size.height;
     if (height == _last) return;
     _last = height;
-    // Not during layout: the pages listening rebuild in the next frame.
-    SchedulerBinding.instance.addPostFrameCallback((_) => onHeight(height));
+    // Not during layout: the pages listening rebuild in the next frame,
+    // unless this left the tree (and the shell its notifier) meanwhile.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
   }
 }

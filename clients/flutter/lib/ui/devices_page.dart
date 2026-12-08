@@ -202,16 +202,33 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   /// Asks before [_remove]: neither the swipe nor a tap removes on its own.
+  /// One at a time: a second swipe or tap while one is asked is ignored.
   Future<bool> _confirmRemove(SpaceSync link, String device) async {
-    final name = deviceLabel(link, device, widget.language);
-    final sure = await confirmDeviceRemoval(
-      context,
-      name: name,
-      language: widget.language,
-    );
-    if (!sure || !mounted) return false;
-    return _remove(link, device);
+    if (_removing) return false;
+    _removing = true;
+    try {
+      final name = deviceLabel(link, device, widget.language);
+      final sure = await confirmDeviceRemoval(
+        context,
+        name: name,
+        language: widget.language,
+      );
+      if (!sure || !mounted) return false;
+      // The Space as it is now: left, rejoined or removed while asking means
+      // the device is not ours to remove through the old link.
+      final current = host.sync;
+      if (!identical(current, link) ||
+          current!.removed ||
+          !current.chain.members.containsKey(device)) {
+        return false;
+      }
+      return await _remove(current, device);
+    } finally {
+      _removing = false;
+    }
   }
+
+  bool _removing = false;
 
   Future<bool> _remove(SpaceSync link, String device) async {
     final name = deviceLabel(link, device, widget.language);

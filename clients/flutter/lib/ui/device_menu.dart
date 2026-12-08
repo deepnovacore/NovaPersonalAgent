@@ -121,23 +121,38 @@ class _DeviceMenuRoute extends PopupRoute<String> {
     final left = alignEnd
         ? (anchor.right - width).clamp(12.0, maxLeft)
         : anchor.left.clamp(12.0, maxLeft);
+    // Room below the anchor, above the keyboard and the home indicator.
+    final media = MediaQuery.of(context);
+    final room =
+        size.height -
+        media.viewInsets.bottom -
+        media.padding.bottom -
+        (anchor.bottom + 6) -
+        12;
+    final maxHeight = room.clamp(0.0, size.height * .6);
     return Stack(
       children: [
         Positioned(
           top: anchor.bottom + 6,
           left: left,
           width: width,
+          // Driven, not wrapped: a CurvedAnimation made in build would stay
+          // subscribed to the route's animation after every rebuild.
           child: FadeTransition(
-            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+            opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
             child: ScaleTransition(
               alignment: alignEnd ? Alignment.topRight : Alignment.topLeft,
-              scale: Tween(begin: .92, end: 1.0).animate(
-                CurvedAnimation(parent: animation, curve: NovaMotion.enter),
+              scale: animation.drive(
+                Tween(
+                  begin: .92,
+                  end: 1.0,
+                ).chain(CurveTween(curve: NovaMotion.enter)),
               ),
               child: _DeviceMenuPanel(
                 items: items,
                 current: current,
                 keyPrefix: keyPrefix,
+                maxHeight: maxHeight,
               ),
             ),
           ),
@@ -152,13 +167,14 @@ class _DeviceMenuPanel extends StatelessWidget {
     required this.items,
     required this.current,
     required this.keyPrefix,
+    required this.maxHeight,
   });
   final List<DeviceMenuItem> items;
   final String current, keyPrefix;
+  final double maxHeight;
 
   @override
   Widget build(BuildContext context) {
-    final maxHeight = MediaQuery.sizeOf(context).height * .6;
     return NovaGlass(
       radius: 18,
       fallback: BoxDecoration(
