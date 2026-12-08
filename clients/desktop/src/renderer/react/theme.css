@@ -779,7 +779,7 @@ body.nova-window-settings footer {
 .workbench .composer-actions .nv-primary-key{margin-left:2px}
 @media(max-width:600px){.workbench .chat-history{padding:16px 14px 8px}.workbench .composer{width:calc(100% - 28px);margin:6px auto 12px}.workbench .message.user>.message-body{max-width:88%}}
 @media(prefers-reduced-motion:reduce){.workbench .message-status[data-tone="working"] .nova-star{animation:none;opacity:1}}
-@media(forced-colors:active){.workbench .message.user>.message-body{border:1px solid CanvasText}.workbench .message.assistant:not(.message-feed)>.message-body>.md{border:1px solid CanvasText}.workbench .composer{border:1px solid CanvasText}}
+@media(forced-colors:active){.workbench .message.user>.message-body{border:1px solid CanvasText}.workbench .message.assistant:not(.message-feed)>.message-body>.md{border:1px solid CanvasText}.workbench .composer{border:1px solid CanvasText}.workbench .composer:focus-within{border:1px solid Highlight;outline:1px solid Highlight}}
 
 /* ── Workspace and tasks (Nova kit) ─────────────────────────────────────────
    Tabs, task rows, sub-tabs and task detail use the same levels as the chat:
