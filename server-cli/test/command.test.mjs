@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync, chmodSync} from 'node:fs'
+import {mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, mkdirSync, chmodSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PassThrough} from 'node:stream'
@@ -47,13 +47,16 @@ test('every value written to server.env reads back unchanged through util.parseE
   const values = ['', 'plain', 'two words', "it's", 'say "hi"', `both ' and "`, `all ' " and \``.slice(0, -1) + "x", ' padded ', '#hash', 'a\\nb',
     `a\\nb'`, '$HOME', 'tab\there', 'ünï ☃', 'k=v', 'trailing\\']
   for (const value of values) assert.equal(parseEnv(updateEnvText('', {K: value})).K, value, JSON.stringify(value))
-  for (const value of ['a\nb', 'a\rb', 'a\0b', `' " \``]) assert.throws(() => updateEnvText('', {K: value}), {code: 'ERR_ENV_VALUE'}, JSON.stringify(value))
+  for (const value of ['a\nb', 'a\rb', 'a\0b', `' " \``, "one'`two\\nend"]) assert.throws(() => updateEnvText('', {K: value}), {code: 'ERR_ENV_VALUE'}, JSON.stringify(value))
 })
 
 test('changing a key removes every duplicate, including a multi-line quoted one', () => {
   const text = "A=1\nB='x\ny'\n# keep\nA=2\nB=3\nC=4\n"
   assert.equal(updateEnvText(text, {A: '9', B: undefined}), 'A=9\n# keep\nC=4\n')
   assert.deepEqual({...parseEnv(updateEnvText(text, {B: 'new'}))}, {A: '2', B: 'new', C: '4'})
+  assert.equal(updateEnvText('A=1\r\nB=2\r\nA=3\r\n', {A: undefined}), 'B=2\n', 'CRLF lines match too')
+  // parseEnv reads an unclosed quote as one line, so the edit must not swallow what follows.
+  assert.equal(updateEnvText("NOTE='unfinished\nSERVER_PORT=19876\n", {NOTE: undefined}), 'SERVER_PORT=19876\n')
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
@@ -67,6 +70,11 @@ test('the home, data and logs directories end up private even when they already 
   mkdirSync(join(home, 'logs'), {mode: 0o755}); chmodSync(join(home, 'logs'), 0o755)
   ensureHome(home)
   for (const path of [home, join(home, 'data'), join(home, 'logs')]) assert.equal(statSync(path).mode & 0o777, 0o700, path)
+  const shared = scratch(), linked = scratch()
+  chmodSync(shared, 0o755)
+  symlinkSync(shared, join(linked, 'data'))
+  ensureHome(linked)
+  assert.equal(statSync(shared).mode & 0o777, 0o755, 'a symlinked data directory keeps its own permissions')
 })
 
 test('config set/get/list/unset with secrets masked and a private file', async () => {

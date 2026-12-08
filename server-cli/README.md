@@ -44,8 +44,9 @@ nearside space invite
 The `npa-server` command is gone; nothing forwards to it. To move an existing host:
 
 1. Stop the old service (Ctrl+C in its terminal, or `systemctl --user stop`/`disable` on any unit you wrote for it).
-2. If you exported `SERVER_PORT` or `SERVER_TOKEN_FILE` in the shell instead of keeping them in `~/.nova-remote/server.env`, add them to that file first, so the import keeps the same port and host credential.
-3. Install this version and run `nearside onboard`. It offers to import `~/.nova-remote/server.env` (only when `~/.nearside/server.env` does not exist yet), keeping its credentials, data paths and paired devices, then installs the background service.
-4. Replace `npa-server --env-file FILE start` with `nearside gateway run` (or the service), `npa-server token-init` with nothing (the gateway creates its token), and `npa-server --env-file FILE space …` with `nearside space …`.
+2. If your environment file is not `~/.nova-remote/server.env` (for example `/etc/nova/server.env`), copy it to `~/.nova-remote/server.env` (`chmod 600`) first; onboarding only looks there, and starting without it creates a new host credential that paired phones do not know.
+3. If you exported `SERVER_PORT` or `SERVER_TOKEN_FILE` in the shell instead of keeping them in `~/.nova-remote/server.env`, add them to that file first, so the import keeps the same port and host credential.
+4. Install this version and run `nearside onboard`. It offers to import `~/.nova-remote/server.env` (only when `~/.nearside/server.env` does not exist yet), keeping its credentials, data paths and paired devices, then installs the background service.
+5. Replace `npa-server --env-file FILE start` with `nearside gateway run` (or the service), `npa-server token-init` with nothing (the gateway creates its token), and `npa-server --env-file FILE space …` with `nearside space …`.
 
 Install or update with `npm install --global nova-personal-agent-server@latest`, or pin `nova-personal-agent-server@0.4.0`. Run `nearside gateway stop` and back up `~/.nearside` before upgrading, then `nearside gateway restart`; installing a different version changes the executable, not the persisted data.

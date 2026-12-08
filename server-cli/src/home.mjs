@@ -1,5 +1,5 @@
 /** The NearSide home: one private directory holding the service configuration, credential and data. */
-import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
+import {chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {isAbsolute, join, resolve} from 'node:path'
 import {parseEnv} from 'node:util'
@@ -35,7 +35,8 @@ export function derivedDefaults(home) {
 
 export function ensureHome(home) {
   const {data, logs} = homePaths(home)
-  for (const path of [home, data, logs]) { mkdirSync(path, {recursive: true, mode: 0o700}); chmodSync(path, 0o700) }
+  // A symlinked data/ or logs/ points somewhere the user chose; its permissions stay theirs.
+  for (const path of [home, data, logs]) { mkdirSync(path, {recursive: true, mode: 0o700}); if (!lstatSync(path).isSymbolicLink()) chmodSync(path, 0o700) }
 }
 
 /** An explicit CAPABILITIES_CONFIG must exist; the home's own default starts as the runtime defaults. */
@@ -66,31 +67,40 @@ export function composeEnvironment(home, environment = process.env) {
 const KEY = /^[A-Z_][A-Z0-9_]*$/u
 export const validKey = key => KEY.test(key)
 
-/** True when `value` can be written to server.env and read back unchanged (no line breaks or NUL). */
-export const representable = value => !/[\n\r\0]/u.test(value) && !(value.includes("'") && value.includes('"') && value.includes('`'))
-
-/** Quotes for Node's `util.parseEnv`, which has no escapes: single quotes are literal; double quotes turn `\n` into a newline. */
-function quote(value) {
-  if (!representable(value)) throw Object.assign(new Error('value_not_representable'), {code: 'ERR_ENV_VALUE'})
+/** Quotes for Node's `util.parseEnv`, which has no escapes: single quotes and backticks are literal; double quotes turn `\n` into a newline. */
+function quoted(value) {
+  if (/[\n\r\0]/u.test(value)) return undefined
   if (/^[\w@%+=:,./~-]*$/u.test(value)) return value
   if (!value.includes("'")) return `'${value}'`
   if (!value.includes('"') && !value.includes('\\n')) return `"${value}"`
-  return `\`${value}\``
+  if (!value.includes('`')) return `\`${value}\``
+  return undefined
+}
+
+/** True when `value` can be written to server.env and read back unchanged. */
+export const representable = value => quoted(value) !== undefined
+
+function quote(value) {
+  const text = quoted(value)
+  if (text === undefined) throw Object.assign(new Error('value_not_representable'), {code: 'ERR_ENV_VALUE'})
+  return text
 }
 
 const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u
 
 /** Lines grouped by entry: a quoted value left open on its line continues until its closing quote, as parseEnv reads it. */
 function entries(text) {
-  const lines = text === '' ? [] : text.replace(/\n$/u, '').split('\n')
+  const lines = text === '' ? [] : text.replace(/\r?\n$/u, '').split(/\r?\n/u)
   const out = []
   for (let index = 0; index < lines.length; index++) {
     const match = ENTRY.exec(lines[index])
     const quoteChar = match && /^['"`]/u.test(match[2]) ? match[2][0] : undefined
     let end = index
+    // An open quote that never closes is read as an ordinary line, so it takes nothing after it.
     if (quoteChar && !match[2].slice(1).includes(quoteChar)) {
-      while (end + 1 < lines.length && !lines[end + 1].includes(quoteChar)) end++
-      if (end + 1 < lines.length) end++
+      let close = index + 1
+      while (close < lines.length && !lines[close].includes(quoteChar)) close++
+      if (close < lines.length) end = close
     }
     out.push({key: match?.[1], lines: lines.slice(index, end + 1)})
     index = end
