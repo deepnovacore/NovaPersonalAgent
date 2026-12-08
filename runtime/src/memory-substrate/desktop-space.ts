@@ -402,14 +402,15 @@ export class DesktopSpace {
           markJoinPending(this.directory, true)
           let sync: SpaceSync
           try {
-            // Cancelled while the chain was read: nothing is written to the hub either.
+            // Cancelled while the chain was read: nothing is written to the hub either. Once the write has gone out,
+            // a cancel no longer counts (the hub admits the device either way), so the recovery completes.
             sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, save: false, cancelled: () => ticket !== this.joinTicket, ...this.context})
           } catch (error) {
             if (ticket === this.joinTicket) markJoinPending(this.directory, false)
             throw error
           }
-          // Cancelled while recovering: never written, so whatever was made since keeps its binding.
-          if (ticket !== this.joinTicket) return {error: 'not_joining'}
+          // Here the hub has this device: kept, even if cancelled after the write went out, so the Space holds no
+          // member whose keys are gone. Nothing else can have claimed the binding meanwhile (see `claiming`).
           sync.persist()
           return this.startJoin(sync)
         })

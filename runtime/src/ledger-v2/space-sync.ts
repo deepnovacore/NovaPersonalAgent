@@ -306,7 +306,10 @@ export class SpaceSync implements LedgerSyncSetup {
   }
 
   /** 12 §1.1 `recover`: the recovery code admits this device and rekeys. */
-  /** `cancelled`, asked right before the chain is written: true throws `not_joining` and the hub is left as it was. */
+  /**
+   * `cancelled`, asked right before each chain write: true throws `not_joining` and the hub is left as it was. Once a
+   * write has gone out the recovery is committed: a later cancel is not asked about.
+   */
   static async recover(input: {localSpace: string, hubUrl: string, hubSpace: string, code: string, save?: boolean, cancelled?: () => boolean} & SpaceSyncContext): Promise<SpaceSync> {
     // As typed: case, spaces and dashes do not matter.
     const code = parseRecoveryCode(input.code)
