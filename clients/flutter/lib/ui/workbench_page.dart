@@ -2049,6 +2049,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           child: RefreshIndicator(
             color: Nova.accent,
             backgroundColor: Nova.cell,
+            edgeOffset: MediaQuery.paddingOf(context).top,
             onRefresh: () async {
               if (widget.page == 1) {
                 await _runNews(() => store.command('news.refresh'));
@@ -2060,7 +2061,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               key: _viewport,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.only(
-                top: 4,
+                top: 4 + MediaQuery.paddingOf(context).top,
                 bottom: 104 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [

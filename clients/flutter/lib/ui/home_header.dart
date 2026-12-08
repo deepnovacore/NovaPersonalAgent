@@ -928,6 +928,30 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+/// How far content takes to come in under a header: Nova's one scroll edge.
+const novaScrollEdgeLength = 56.0;
+
+/// The colours and stops of Nova's scroll edge, for a mask over a box
+/// [height] tall: content is clear above [clearUntil] and comes in over
+/// [length] points on a smoothstep curve, so there is no line where it starts.
+/// No blur: iOS keeps stale samples behind a BackdropFilter.
+(List<Color>, List<double>) novaScrollEdgeStops(
+  double height,
+  double clearUntil, {
+  double length = novaScrollEdgeLength,
+}) {
+  final h = height <= 0 ? 1.0 : height;
+  final colors = <Color>[const Color(0x00000000)];
+  final stops = <double>[0];
+  const steps = 8;
+  for (var i = 0; i <= steps; i++) {
+    final t = i / steps;
+    colors.add(Color.fromRGBO(0, 0, 0, t * t * (3 - 2 * t)));
+    stops.add(((clearUntil + length * t) / h).clamp(0.0, 1.0));
+  }
+  return (colors, stops);
+}
+
 /// The scroll edge under a bar without a background: content fades out over
 /// its top [height] points instead of stopping at a hard line.
 class NovaTopFade extends StatelessWidget {

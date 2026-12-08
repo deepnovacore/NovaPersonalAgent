@@ -210,7 +210,17 @@ void main() {
     expect(find.text('接口地址'), findsOneWidget);
     expect(find.text('自定义（OpenAI 兼容）'), findsOneWidget);
     expect(
-      tester.widget<ChoiceChip>(_field('provider.chip.custom')).selected,
+      tester
+          .widget<Semantics>(
+            find
+                .descendant(
+                  of: _field('provider.chip.custom'),
+                  matching: find.byType(Semantics),
+                )
+                .first,
+          )
+          .properties
+          .selected,
       isTrue,
     );
     expect(_keyText(tester), isEmpty);
@@ -240,7 +250,17 @@ void main() {
     await _open(tester, models);
     await _openForm(tester);
     expect(
-      tester.widget<ChoiceChip>(_field('provider.chip.deepseek')).selected,
+      tester
+          .widget<Semantics>(
+            find
+                .descendant(
+                  of: _field('provider.chip.deepseek'),
+                  matching: find.byType(Semantics),
+                )
+                .first,
+          )
+          .properties
+          .selected,
       isTrue,
     );
     expect(find.text('接口地址'), findsNothing);

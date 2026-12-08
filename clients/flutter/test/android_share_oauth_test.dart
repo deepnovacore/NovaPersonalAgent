@@ -113,10 +113,10 @@ void main() {
     final phone = tester
         .widget<SettingsPage>(find.byType(SettingsPage))
         .sections()
-        .singleWhere((s) => s.title == 'Phone and devices');
+        .singleWhere((s) => s.title == 'Devices and Space');
     expect([
       for (final row in phone.rows) row.$1,
-    ], containsAllInOrder(['quick_entry', 'devices']));
+    ], containsAllInOrder(['devices', 'quick_entry']));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   }, variant: android);

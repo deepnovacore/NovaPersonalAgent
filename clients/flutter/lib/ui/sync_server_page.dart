@@ -20,9 +20,22 @@ const selfHostedHubGuide =
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
+/// Whether [url] is the build's own server: the same host as [official]
+/// (an older path or a trailing slash still counts). No address is written
+/// here; the build supplies it.
+bool isOfficialHub(String url, {String official = ''}) {
+  final ours = Uri.tryParse(official.trim());
+  final theirs = Uri.tryParse(url.trim());
+  if (ours == null || theirs == null || ours.host.isEmpty) return false;
+  return theirs.host.toLowerCase() == ours.host.toLowerCase();
+}
+
 /// How a hub address shows: the build's server by name, any other as typed.
-String hubName(String url, String language) =>
-    url == configuredHub ? _t(language, '加密服务器', 'Encrypted server') : url;
+/// Nobody needs to read the encrypted server's address.
+String hubName(String url, String language, {String? official}) =>
+    isOfficialHub(url, official: official ?? configuredHub)
+    ? _t(language, '加密服务器', 'Encrypted server')
+    : url;
 
 /// Whether [url] answers like a relay: a Space nobody created is refused
 /// with the JSON error `space_unknown` (12 §4). Any other answer, a page or silence is

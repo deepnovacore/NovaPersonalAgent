@@ -85,25 +85,17 @@ Future<ScheduledAgentRunner> _runner() async {
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  test('session durations keep the P4 shape in both languages', () {
-    expect(formatSessionDuration(const Duration(seconds: 45), 'zh'), '45秒');
-    expect(formatSessionDuration(const Duration(seconds: 45), 'en'), '45s');
-    expect(
-      formatSessionDuration(const Duration(minutes: 3, seconds: 20), 'zh'),
-      '3分20秒',
-    );
-    expect(
-      formatSessionDuration(const Duration(minutes: 3, seconds: 20), 'en'),
-      '3m 20s',
-    );
-    expect(
-      formatSessionDuration(const Duration(hours: 1, minutes: 5), 'zh'),
-      '1小时5分',
-    );
-    expect(
-      formatSessionDuration(const Duration(hours: 1, minutes: 5), 'en'),
-      '1h 5m',
-    );
+  test('the last-updated time is compact and layered by distance', () {
+    final now = DateTime(2026, 12, 7, 21, 15); // a Monday
+    String at(DateTime d, [String lang = 'zh']) =>
+        compactUpdatedTime(d, now, lang);
+    expect(at(DateTime(2026, 12, 7, 9, 5)), '09:05');
+    expect(at(DateTime(2026, 12, 6, 23, 59)), '昨天');
+    expect(at(DateTime(2026, 12, 6, 23, 59), 'en'), 'Yesterday');
+    expect(at(DateTime(2026, 12, 2, 8)), '周三');
+    expect(at(DateTime(2026, 12, 2, 8), 'en'), 'Wed');
+    expect(at(DateTime(2026, 11, 20)), '11/20');
+    expect(at(DateTime(2025, 12, 5)), '2025/12/5');
   });
 
   testWidgets(
@@ -163,49 +155,72 @@ void main() {
       host.dispose();
     },
   );
-  testWidgets('task rows group by last-message day and show session duration', (
-    tester,
-  ) async {
-    final now = DateTime.now();
-    final noon = DateTime(now.year, now.month, now.day, 12);
-    final store = await _openStore([
-      _conversation('chat:a', 'Morning plan', [
-        _message('user', 'Morning plan', noon),
-        _message(
-          'assistant',
-          'Leave the afternoon open.',
-          noon.add(const Duration(minutes: 3, seconds: 20)),
+  testWidgets(
+    'task rows group by last-message day and show when they last moved',
+    (tester) async {
+      final now = DateTime.now();
+      final noon = DateTime(now.year, now.month, now.day, 12);
+      final store = await _openStore([
+        _conversation('chat:a', 'Morning plan', [
+          _message('user', 'Morning plan', noon),
+          _message(
+            'assistant',
+            'Leave the afternoon open.',
+            noon.add(const Duration(minutes: 3, seconds: 20)),
+          ),
+        ]),
+        _conversation('chat:b', 'Long read', [
+          _message('user', 'Long read', noon),
+          _message(
+            'assistant',
+            'One hour later.',
+            noon.add(const Duration(hours: 1, minutes: 5)),
+          ),
+        ]),
+        _conversation('chat:c', 'Older note', [
+          _message(
+            'user',
+            'Older note',
+            noon.subtract(const Duration(days: 2)),
+          ),
+        ]),
+        // An in-progress draft with no saved message still belongs to today.
+        _conversation('chat:d', 'Unsaved draft', []),
+      ]);
+      final host = AgentCoreHost(store: store, settings: ModelSettings());
+      addTearDown(host.dispose);
+      await tester.pumpWidget(_home(host, activeConversationId: 'chat:d'));
+      expect(find.text('今天'), findsOneWidget);
+      expect(find.text('更早'), findsOneWidget);
+      // Each row says when it last moved: a clock time today, a weekday
+      // within the week.
+      final now2 = DateTime.now();
+      expect(
+        find.text(
+          compactUpdatedTime(
+            noon.add(const Duration(minutes: 3, seconds: 20)),
+            now2,
+            'zh',
+          ),
         ),
-      ]),
-      _conversation('chat:b', 'Long read', [
-        _message('user', 'Long read', noon),
-        _message(
-          'assistant',
-          'One hour later.',
-          noon.add(const Duration(hours: 1, minutes: 5)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          compactUpdatedTime(
+            noon.subtract(const Duration(days: 2)),
+            now2,
+            'zh',
+          ),
         ),
-      ]),
-      _conversation('chat:c', 'Older note', [
-        _message('user', 'Older note', noon.subtract(const Duration(days: 2))),
-      ]),
-      // An in-progress draft with no saved message still belongs to today.
-      _conversation('chat:d', 'Unsaved draft', []),
-    ]);
-    final host = AgentCoreHost(store: store, settings: ModelSettings());
-    addTearDown(host.dispose);
-    await tester.pumpWidget(_home(host, activeConversationId: 'chat:d'));
-    expect(find.text('今天'), findsOneWidget);
-    expect(find.text('更早'), findsOneWidget);
-    // Multi-message rows report the session span instead of relative time.
-    expect(find.text('3分20秒'), findsOneWidget);
-    expect(find.text('1小时5分'), findsOneWidget);
-    // A single-message row keeps the existing relative-time label.
-    expect(find.text('2 天前'), findsOneWidget);
-    expect(find.byType(NovaTile), findsNWidgets(4));
-    final draftY = tester.getTopLeft(find.text('Unsaved draft')).dy;
-    expect(draftY, lessThan(tester.getTopLeft(find.text('更早')).dy));
-    await tester.pumpWidget(const SizedBox());
-  });
+        findsOneWidget,
+      );
+      expect(find.byType(NovaTile), findsNWidgets(4));
+      final draftY = tester.getTopLeft(find.text('Unsaved draft')).dy;
+      expect(draftY, lessThan(tester.getTopLeft(find.text('更早')).dy));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'tasks and schedules segments switch and explain missing runner',

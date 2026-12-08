@@ -67,5 +67,5 @@ test('commands that show secrets refuse redirected output; a stopped host is nam
   assert.equal(await terminalSpace(config, ['invite'], {...io, request: async () => assert.fail('no request')}), 2)
   const down = terminal()
   assert.equal(await terminalSpace(config, ['status'], {...down, request: async () => { throw new Error('host_unreachable') }}), 1)
-  assert.match(down.text(), /npa-server start/u)
+  assert.match(down.text(), /nearside gateway start/u)
 })

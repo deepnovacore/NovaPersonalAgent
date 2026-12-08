@@ -198,8 +198,8 @@ jobs:
           mkdir -p candidate
           node scripts/pack-server.mjs candidate --native server-native/server-native-linux-x64/linux-x64-gnu --native server-native/server-native-darwin-arm64/darwin-arm64
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/npa-server --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/npa-server
+          server-smoke/node_modules/.bin/nearside --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
           cd candidate && for artifact in *; do sha256sum "$artifact" > "$artifact.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
@@ -227,5 +227,5 @@ jobs:
       - name: Verify the headless package on macOS
         run: |
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/npa-server --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/npa-server
+          server-smoke/node_modules/.bin/nearside --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside

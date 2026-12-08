@@ -15,6 +15,7 @@ import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
 import 'device_picker_sheet.dart';
+import 'home_header.dart' show HeaderKey;
 import 'join_space_page.dart';
 import 'local_tasks.dart';
 import 'motion.dart';
@@ -199,6 +200,35 @@ class _DevicesPageState extends State<DevicesPage> {
       if (mounted) setState(() => busy = joining = false);
     }
   }
+
+  /// Asks before [_remove]: neither the swipe nor a tap removes on its own.
+  /// One at a time: a second swipe or tap while one is asked is ignored.
+  Future<bool> _confirmRemove(SpaceSync link, String device) async {
+    if (_removing) return false;
+    _removing = true;
+    try {
+      final name = deviceLabel(link, device, widget.language);
+      final sure = await confirmDeviceRemoval(
+        context,
+        name: name,
+        language: widget.language,
+      );
+      if (!sure || !mounted) return false;
+      // The Space as it is now: left, rejoined or removed while asking means
+      // the device is not ours to remove through the old link.
+      final current = host.sync;
+      if (!identical(current, link) ||
+          current!.removed ||
+          !current.chain.members.containsKey(device)) {
+        return false;
+      }
+      return await _remove(current, device);
+    } finally {
+      _removing = false;
+    }
+  }
+
+  bool _removing = false;
 
   Future<bool> _remove(SpaceSync link, String device) async {
     final name = deviceLabel(link, device, widget.language);
@@ -436,16 +466,6 @@ class _DevicesPageState extends State<DevicesPage> {
                     child: Text(adding),
                   ),
                 ),
-              ] else ...[
-                const SizedBox(height: 14),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 50),
-                  child: FilledButton(
-                    key: const ValueKey('devices.add'),
-                    onPressed: busy ? null : () => unawaited(_add()),
-                    child: Text(adding),
-                  ),
-                ),
               ],
             ],
           ),
@@ -603,6 +623,22 @@ class _DevicesPageState extends State<DevicesPage> {
     return NovaPage(
       title: t('设备', 'Devices'),
       hue: NovaHue.devices,
+      // Adding a device is the page's own action, so it sits in the bar.
+      // Before the first sync the card's two buttons lead instead.
+      actions: [
+        if (link != null) ...[
+          HeaderKey(
+            key: const ValueKey('devices.add'),
+            tooltip: busy && !joining
+                ? t('正在准备…', 'Preparing…')
+                : t('添加设备', 'Add device'),
+            icon: busy ? null : LucideIcons.plus,
+            glyph: busy ? const CupertinoActivityIndicator(radius: 9) : null,
+            onPressed: busy ? null : () => unawaited(_add()),
+          ),
+          const SizedBox(width: 12),
+        ],
+      ],
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 28),
@@ -619,7 +655,7 @@ class _DevicesPageState extends State<DevicesPage> {
             if (others.isNotEmpty)
               NovaSection(
                 header: t('空间里的其他设备', 'OTHER DEVICES IN THIS SPACE'),
-                footer: t('左滑可以移除。', 'Swipe left to remove one.'),
+                footer: t('左滑或轻点可以移除。', 'Swipe left or tap to remove one.'),
                 children: [
                   for (final d in others)
                     Dismissible(
@@ -634,8 +670,9 @@ class _DevicesPageState extends State<DevicesPage> {
                           style: const TextStyle(color: Colors.white),
                         ),
                       ),
-                      confirmDismiss: (_) => _remove(link, d),
+                      confirmDismiss: (_) => _confirmRemove(link, d),
                       child: NovaTile(
+                        onTap: () => unawaited(_confirmRemove(link, d)),
                         leading: NovaIconTile(switch (devices
                             .where((x) => x.device == d)
                             .firstOrNull) {
@@ -777,4 +814,25 @@ MyDeviceStatus? myDeviceStatusOf({
     online: (now ?? DateTime.now()).difference(at) <= onlineWithin,
     lastSeen: at,
   );
+}
+
+/// The action sheet before a device leaves the Space: a removed device sees
+/// nothing new until it joins again. True only on 移除.
+Future<bool> confirmDeviceRemoval(
+  BuildContext context, {
+  required String name,
+  required String language,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final choice = await showNovaActions(
+    context,
+    language: language,
+    title: t(
+      '移除「$name」？它之后读不到空间里的新内容，需要时可以重新加入。',
+      'Remove “$name”? It won’t see anything new in this Space until it joins again.',
+    ),
+    actions: [(value: 'remove', label: t('移除', 'Remove'), destructive: true)],
+    cancelLabel: t('取消', 'Cancel'),
+  );
+  return choice == 'remove';
 }

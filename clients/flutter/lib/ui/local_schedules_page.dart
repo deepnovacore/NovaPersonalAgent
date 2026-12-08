@@ -296,7 +296,10 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
               ],
             );
       final list = ListView(
-        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        padding: EdgeInsets.only(
+          top: 8 + MediaQuery.paddingOf(context).top,
+          bottom: 32,
+        ),
         children: [
           if (items.isEmpty) ?examples,
           if (approval != null)
@@ -624,6 +627,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: TextField(
         controller: controller,
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
         minLines: lines,
         maxLines: lines == 1 ? 1 : 6,
         style: TextStyle(color: Nova.text, fontSize: 16),
