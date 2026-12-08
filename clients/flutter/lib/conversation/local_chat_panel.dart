@@ -3579,7 +3579,28 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      _belowTopCards(context, _buildPanel(context));
+
+  /// Without the floating header the shell's body starts below its bar, so
+  /// the top padding here is only the notices and cards laid over the top of
+  /// the pages; start below them so they never cover the header, the
+  /// hand-over strip or the first message.
+  Widget _belowTopCards(BuildContext context, Widget panel) {
+    if (_floatingHeader) return panel;
+    final top = MediaQuery.paddingOf(context).top;
+    if (top == 0) return panel;
+    return Padding(
+      padding: EdgeInsets.only(top: top),
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: panel,
+      ),
+    );
+  }
+
+  Widget _buildPanel(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       widget.host,
       widget.host.store,
