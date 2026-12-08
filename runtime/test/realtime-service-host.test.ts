@@ -137,7 +137,7 @@ test('the provider schemas are copied, not aliased', () => {
   )
 })
 
-test('a recovery item that comes back uncertain stops the service rather than retrying', async () => {
+test('a recovery item that comes back uncertain stops voice rather than retrying the item', async () => {
   // Retrying a recovery injection means reconnecting, and a recovery injection is what a reconnect
   // *is* -- so the retry would recurse. Two uncertainties for the same item mean the transport cannot
   // be trusted to report anything, and guessing whether the model has seen a fact is worse than
@@ -157,14 +157,19 @@ test('a recovery item that comes back uncertain stops the service rather than re
   })
   await service.reportUncertainDeliveryForTest(uncertain)
   assert.equal(service.stopped, true)
-  assert.deepEqual(diagnostics, ['[realtime-diagnostic] uncertain_delivery_exhausted'])
+  // Voice stops; the service itself stays up and schedules a fresh provider session.
+  assert.equal(service.voiceUnavailable, 'uncertain_delivery_failed')
+  assert.deepEqual(diagnostics, [
+    '[realtime-diagnostic] uncertain_delivery_exhausted',
+    '[realtime-diagnostic] voice_unavailable code=uncertain_delivery_failed',
+  ])
   const terminal = notifications.at(-1)
   assert.equal(terminal?.kind, 'provider_error')
   assert.equal(terminal?.code, 'uncertain_delivery_failed')
   assert.equal(terminal?.recoverable, false)
 })
 
-test('an ordinary item is retried once, and a second uncertainty stops the service', async () => {
+test('an ordinary item is retried once, and a second uncertainty stops voice', async () => {
   // One retry per item: the first uncertainty is a transport that might recover, the second is a
   // transport that cannot be trusted to report anything. Guessing whether the model has seen a fact
   // is worse than stopping, so the second attempt does not happen.
@@ -189,7 +194,11 @@ test('an ordinary item is retried once, and a second uncertainty stops the servi
   // The same item again: the retry is already spent, so it never reaches the reconnect.
   await service.reportUncertainDeliveryForTest(uncertain('host-1'))
   assert.equal(service.stopped, true)
-  assert.deepEqual(diagnostics, ['[realtime-diagnostic] uncertain_delivery_exhausted'])
+  assert.equal(service.voiceUnavailable, 'uncertain_delivery_failed')
+  assert.deepEqual(diagnostics, [
+    '[realtime-diagnostic] uncertain_delivery_exhausted',
+    '[realtime-diagnostic] voice_unavailable code=uncertain_delivery_failed',
+  ])
 })
 
 test('the retry budget is per item, not global', async () => {

@@ -16,6 +16,7 @@ import {backgroundAllows, timelineProfileAllows, type BackgroundWork} from '../l
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
 import {configuredDiscoveryConsumer, configuredMemoryConsumer, configuredMemoryRecipient, configuredMemoryConsumers} from '../memory/consumer.js'
+
 export {configuredMemoryConsumer, configuredMemoryRecipient, configuredTaskVerifierConsumer} from '../memory/consumer.js'
 import {deriveMemoryToolCapabilities, planMemoryToolCapabilities, useLocalLedger} from '../memory/tool-capabilities.js'
 import {readHostSpaceConfig} from '../data-space/config.js'
@@ -98,9 +99,13 @@ import type {IntakeAdmission, IntakeOptions, IntakeSettings, IntakeSession} from
 import {unconfiguredModelGateway,OpenAIModelGateway,type OpenAIGatewayOptions,type ModelGateway} from '../model/model-gateway.js'
 import {RealClock} from '../core/clock.js'
 import type {PersonalMemoryResource} from '../memory/personal-memory.js'
+import {RemotePersonalMemoryResource} from '../memory/remote-personal-memory.js'
 
 export type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
 import type {CodingAgentControllerFactory} from '../executors/coding-executor.js'
+
+/** How often a remote memory service that was unreachable at startup is tried again. */
+const REMOTE_MEMORY_RETRY_MS = 60_000
 
 /** 11 §10.1: conflict keys of the synced settings in the join's conflict list. */
 const SETTING_PREFIX = 'setting:'
@@ -248,6 +253,8 @@ export interface RealtimeAssemblyOptions {
   readonly memoryConsumerFingerprint?: string
   readonly nextPlaybackGeneration?:()=>number
   readonly onProviderEvent?: (event:RealtimeProviderEvent)=>void
+  /** See RealtimeServiceOptions.providerRecovery: 'retry' unless the provider is the whole session. */
+  readonly providerRecovery?: 'retry' | 'stop'
   readonly taskSourceTodo?: (origin:string)=>{id:string;version:number}|undefined
   readonly taskFrontendCurrent?: ()=>boolean
   readonly taskConversationGeneration?: number
@@ -1120,7 +1127,23 @@ export class RealtimeAssembly {
     return this.#settleWithinGrace(work, abandonedDiagnostic)
   }
 
+  /** A remote memory service that was unreachable at startup is reopened in the background until it answers. */
+  #remoteMemoryRetry: ReturnType<typeof setInterval> | undefined
+
+  #retryRemoteMemory(memory: RemotePersonalMemoryResource): void {
+    if (this.#remoteMemoryRetry !== undefined) return
+    this.#remoteMemoryRetry = setInterval(() => {
+      if (this.#personalMemory !== memory) { clearInterval(this.#remoteMemoryRetry); this.#remoteMemoryRetry = undefined; return }
+      void memory.open().then(() => {
+        clearInterval(this.#remoteMemoryRetry); this.#remoteMemoryRetry = undefined
+        this.#diagnose('personal_memory_recovered')
+      }, () => { /* still unreachable; the next tick tries again */ })
+    }, REMOTE_MEMORY_RETRY_MS)
+    this.#remoteMemoryRetry.unref?.()
+  }
+
   async #closePersonalMemory(): Promise<CleanupResult> {
+    if (this.#remoteMemoryRetry !== undefined) { clearInterval(this.#remoteMemoryRetry); this.#remoteMemoryRetry = undefined }
     if (this.#sharedPersonal) return {kind: 'resolved'}
     this.#spaceLogs?.stop()
     this.#closeSpaceApprovals()
@@ -1149,7 +1172,13 @@ export class RealtimeAssembly {
         'personal_memory_open_abandoned',
         this.#personalMemoryOpenTimeoutMs,
       )
-      if (opened.kind === 'rejected') throw opened.error
+      const remote = this.#personalMemory instanceof RemotePersonalMemoryResource ? this.#personalMemory : undefined
+      if (opened.kind === 'rejected' && remote !== undefined) {
+        // An unreachable or refusing memory service is a provider problem: memory answers "unavailable" until a
+        // background reopen succeeds, and the app starts regardless. Local store failures stay fatal below.
+        this.#diagnose('personal_memory_unavailable')
+        this.#retryRemoteMemory(remote)
+      } else if (opened.kind === 'rejected') throw opened.error
       if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
       this.#onPersonalMemoryOpened(this.#personalMemory)
       if(this.core.knowledge){
@@ -1515,6 +1544,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
     ...(options.scopedTool?{scopedTool:options.scopedTool}:{}),
     ...(options.validateScopedContext?{validateScopedContext:options.validateScopedContext}:{}),
     ...(options.onProviderEvent ? {onProviderEvent: options.onProviderEvent}: {}),
+    ...(options.providerRecovery ? {providerRecovery: options.providerRecovery}: {}),
     onProviderTerminal: generation => {
       options.onAudioTerminal?.(generation.utterance_id, generation.generation_epoch)
     },

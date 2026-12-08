@@ -156,6 +156,7 @@ export type ProviderReconnectReason =
   | 'project_confirmation_carrier_recovery'
   | 'project_confirmation_expiry_cleanup'
   | 'client_disconnect'
+  | 'provider_recovery'
   | 'test'
 
 /** The provider surface the service uses directly: three calls, everything else via the session. */
@@ -189,6 +190,13 @@ export interface RealtimeServiceOptions {
   readonly onTool?: (event:{name:string;state:'running'|'ok'|'error';summary:string})=>void
   readonly validateScopedContext?:()=>Promise<boolean>
   readonly onProviderEvent?: (event: RealtimeProviderEvent) => void
+  /**
+   * What a dead provider means for this service. 'retry' (the default): voice becomes unavailable and is reconnected
+   * in the background while the runtime keeps serving, so arrears, a revoked key or a network outage never stop the
+   * app. 'stop': the provider is the session, and losing it stops the service (a per-conversation voice graph, whose
+   * owner tells the user and tears the graph down).
+   */
+  readonly providerRecovery?: 'retry' | 'stop'
   readonly intake?: Pick<
     IntakeOptions,
     'models' | 'settings' | 'roster' | 'running' | 'activeProject' | 'resolveTarget' | 'dispatch' | 'steer' | 'record'
