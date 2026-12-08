@@ -14,9 +14,9 @@ import 'theme.dart';
 // Board official-hub-1205 A⑥: Devices › Advanced › Sync server. Before sync
 // is on, the encrypted server or one the user runs; after, read only.
 
-/// How to run a sync server of one's own (docs/zh-CN/deployment).
-const selfHostedHubGuide =
-    'https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/zh-CN/deployment/self-hosted-hub.md';
+/// How to run a sync server of one's own, in the docs for [language].
+String selfHostedHubGuide(String language) =>
+    'https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/${language == 'zh' ? 'zh-CN' : 'en'}/deployment/self-hosted-hub.md';
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
@@ -95,6 +95,10 @@ class _SyncServerPageState extends State<SyncServerPage> {
   int _ticket = 0;
   String t(String zh, String en) => _t(widget.language, zh, en);
 
+  /// Set in [dispose]: a check still running then updates nothing here.
+  bool _gone = false;
+  bool get _live => mounted && !_gone;
+
   @override
   void initState() {
     super.initState();
@@ -105,8 +109,10 @@ class _SyncServerPageState extends State<SyncServerPage> {
 
   @override
   void dispose() {
+    _gone = true;
     // Going back with the field still focused: the typed address is checked
-    // and kept all the same.
+    // and kept all the same; the page that opened this one waits for it
+    // through [LifeHost.hubSaving].
     if (own && focus.hasFocus) unawaited(_check(widget.host));
     field.dispose();
     focus.dispose();
@@ -122,24 +128,32 @@ class _SyncServerPageState extends State<SyncServerPage> {
     await widget.host.chooseHub(null);
   }
 
+  /// The field lost focus. Switching back to the default server unmounts
+  /// the field and so blurs it too: that keeps nothing.
   Future<void> _save() async {
-    if (mounted) await _check(widget.host);
+    if (_live && own) await _check(widget.host);
   }
 
   /// Checked when the field loses focus; only an address that answers is
   /// kept, and an emptied field forgets the one kept before.
-  Future<void> _check(LifeHost host) async {
+  Future<void> _check(LifeHost host) {
+    final saving = _checkNow(host);
+    host.hubSaving = saving.catchError((Object _) {});
+    return saving;
+  }
+
+  Future<void> _checkNow(LifeHost host) async {
     final url = field.text.trim().replaceFirst(RegExp(r'/+$'), '');
     final ticket = ++_ticket;
     if (url.isEmpty) {
-      if (mounted) setState(() => check = _Check.idle);
+      if (_live) setState(() => check = _Check.idle);
       if (host.hubChoice != null) await host.chooseHub(null);
       return;
     }
-    if (mounted) setState(() => check = _Check.checking);
+    if (_live) setState(() => check = _Check.checking);
     final ok = await widget.probe(url);
     if (ticket != _ticket) return;
-    if (mounted) setState(() => check = ok ? _Check.ok : _Check.failed);
+    if (_live) setState(() => check = ok ? _Check.ok : _Check.failed);
     if (ok) await host.chooseHub(url);
   }
 
@@ -167,16 +181,25 @@ class _SyncServerPageState extends State<SyncServerPage> {
   );
 
   @override
-  Widget build(BuildContext context) {
-    final link = widget.host.sync;
-    final synced = link != null && !link.removed;
-    return NovaPage(
-      title: t('同步服务器', 'Sync server'),
-      body: SafeArea(
-        child: ListView(children: synced ? _synced(link) : _choose()),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => NovaPage(
+    title: t('同步服务器', 'Sync server'),
+    // Sync turning on or off elsewhere, and each round's time, show here.
+    body: ListenableBuilder(
+      listenable: widget.host,
+      builder: (context, _) {
+        final link = widget.host.sync;
+        return ListenableBuilder(
+          listenable: link ?? widget.host,
+          builder: (context, _) {
+            final synced = link != null && !link.removed;
+            return SafeArea(
+              child: ListView(children: synced ? _synced(link) : _choose()),
+            );
+          },
+        );
+      },
+    ),
+  );
 
   List<Widget> _synced(SpaceSync link) => [
     NovaSection(
@@ -301,21 +324,26 @@ class _SyncServerPageState extends State<SyncServerPage> {
                   decoration: const InputDecoration(hintText: 'https://'),
                   onSubmitted: (_) => focus.unfocus(),
                 ),
-                const SizedBox(height: 8),
                 GestureDetector(
                   key: const ValueKey('server.help'),
+                  behavior: HitTestBehavior.opaque,
                   onTap: () => unawaited(
                     launchUrl(
-                      Uri.parse(selfHostedHubGuide),
+                      Uri.parse(selfHostedHubGuide(widget.language)),
                       mode: LaunchMode.externalApplication,
                     ),
                   ),
-                  child: Text(
-                    t('如何搭建自己的同步服务器 ›', 'How to run your own ›'),
-                    style: NovaText.caption.copyWith(color: Nova.accent),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        t('如何搭建自己的同步服务器 ›', 'How to run your own ›'),
+                        style: NovaText.caption.copyWith(color: Nova.accent),
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 8),
                 ...switch (check) {
                   _Check.checking => [
                     Text(t('正在检查…', 'Checking…'), style: NovaText.caption),

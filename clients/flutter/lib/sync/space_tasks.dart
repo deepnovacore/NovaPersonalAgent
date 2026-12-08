@@ -115,27 +115,34 @@ abstract interface class TaskExecutor {
     required Future<void> cancelled,
     required Future<bool> Function(ApprovalAsk ask, bool critical) approve,
 
-    /// One step, for the creator to watch live ("查看进展"); written at most
-    /// every 2 s, the latest wins.
+    /// One step. Kept on this device only (the last few per task): the
+    /// creator asks for them while its card is open ("查看进展", board
+    /// space-task-progress-1207); nothing of it goes to the log.
     required void Function(String step) progress,
   });
 }
 
-/// One of the executor's latest steps (`task.progress`).
+/// One of the executor's latest steps, as `task.progress` answers them
+/// (12 §7.1).
 typedef TaskStep = ({String text, String? at});
 
-/// At most every 2 s per task: the log keeps every op.
-const taskProgressGap = Duration(seconds: 2);
+/// Steps an executor keeps per task for "查看进展", and how many tasks' worth.
+const taskStepsKeep = 5;
+const _taskStepsTasks = 64;
 
-List<TaskStep> _readProgress(Object? v) => [
-  if (v is List)
-    for (final e in v)
+/// The steps a `task.progress` answer carries; null for an answer without them.
+List<TaskStep>? readTaskSteps(Object? v) {
+  final steps = v is Map ? v['steps'] : null;
+  if (steps is! List) return null;
+  return [
+    for (final e in steps)
       if (e is Map && e['text'] is String)
         (
           text: e['text'] as String,
           at: e['at'] is String ? e['at'] as String : null,
         ),
-];
+  ].reversed.take(taskStepsKeep).toList().reversed.toList();
+}
 
 /// The card a conversation shows (board A ①). A task that finished `done`
 /// or `failed` is an ordinary result message, so it has no card.
@@ -166,13 +173,9 @@ class TaskCard {
     this.since,
     this.confirm,
     this.text,
-    this.progress = const [],
   });
   final String task, by, executor, title, conversation, created, expires;
   final String? origin, since, confirm, text;
-
-  /// The executor's latest steps, oldest first ("查看进展").
-  final List<TaskStep> progress;
   final TaskCardState state;
   final bool cancelRequested, mine;
 }
@@ -243,20 +246,11 @@ class _Running {
   _Running(this.allowAll);
   final cancel = Completer<void>();
   bool allowAll;
-  // The latest step, written at most every gap (wall clock: display only).
-  DateTime? lastWrite;
-  String? pending;
-  Timer? flush;
 
   /// Once the run let go (released, ended, stopped): no more steps.
   bool quiet = false;
 
-  void silence() {
-    quiet = true;
-    pending = null;
-    flush?.cancel();
-    flush = null;
-  }
+  void silence() => quiet = true;
 }
 
 class SpaceTasks extends ChangeNotifier {
@@ -269,13 +263,19 @@ class SpaceTasks extends ChangeNotifier {
     ParkedTasks? parked,
     this.name,
     DateTime Function()? now,
-    this.progressGap = taskProgressGap,
+    this.askProgress,
   }) : _now = now ?? DateTime.now,
        _keptParked = parked != null,
        _parked = parked ?? _MemoryParked();
 
-  /// The shortest gap between two progress writes (shorter in tests).
-  final Duration progressGap;
+  /// Asks [executor] for a task's latest steps (12 §7.1 `task.progress`);
+  /// null when it cannot be reached. Set by the app; without it only this
+  /// device's own runs answer.
+  Future<List<TaskStep>?> Function(String executor, String task)? askProgress;
+
+  /// This device's latest steps per task, most recent task last. In memory:
+  /// a phone that was killed mid-run answers with none.
+  final _steps = <String, List<TaskStep>>{};
 
   final TaskExecutor? executor;
   final SpaceApprovals? approvals;
@@ -336,6 +336,36 @@ class SpaceTasks extends ChangeNotifier {
 
   /// Re-checks this device's duties (the phone came to the foreground).
   void poke() => _drive();
+
+  /// "查看进展" asked of this device (12 §7.1 `task.progress`): the latest
+  /// steps of a task it runs or ran that has not finished with a result;
+  /// null for any other task.
+  List<TaskStep>? progressOf(String task) {
+    final model = _model, item = model?.item(taskKey(task));
+    if (model == null ||
+        item?['kind'] != 'task' ||
+        item!['executor'] != model.device) {
+      return null;
+    }
+    final state = item['state'];
+    if (state == 'finished' ? item['status'] != 'unknown' : state != 'running') {
+      return null;
+    }
+    return List.of(_steps[task] ?? const <TaskStep>[]);
+  }
+
+  /// A card's "查看进展": this device's own steps, or the executor's, asked
+  /// now. Null when the executor cannot be reached (board B ④⑤).
+  Future<List<TaskStep>?> progress(TaskCard card) async {
+    if (card.executor == _model?.device) return progressOf(card.task);
+    final ask = askProgress;
+    if (ask == null) return null;
+    try {
+      return await ask(card.executor, card.task);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Hands a task to `executor`; returns its id. Throws [StateError] without
   /// a Space or with an unusable spec.
@@ -494,7 +524,6 @@ class SpaceTasks extends ChangeNotifier {
           cancelRequested: item['cancelRequested'] == true,
           confirm: state == TaskCardState.confirm ? question!.approval : null,
           text: _text(result['text']),
-          progress: _readProgress(item['progress']),
           mine: item['by'] == model.device,
         ),
       );
@@ -796,24 +825,6 @@ class SpaceTasks extends ChangeNotifier {
       return answer.decision == 'approve';
     }
 
-    void writeStep() {
-      // A direct write also retires an overdue timer, so it cannot flush the
-      // next step early.
-      running.flush?.cancel();
-      running.flush = null;
-      final step = running.pending;
-      if (step == null ||
-          running.quiet ||
-          !identical(_running[task], running) ||
-          !identical(_model, model)) {
-        return;
-      }
-      running
-        ..pending = null
-        ..lastWrite = DateTime.now();
-      model.write({'type': 'task.progress', 'task': task, 'step': step});
-    }
-
     void progress(String text) {
       var step = text.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (step.length > taskStepMax) step = step.substring(0, taskStepMax);
@@ -822,15 +833,15 @@ class SpaceTasks extends ChangeNotifier {
           !identical(_running[task], running)) {
         return;
       }
-      running.pending = step;
-      final last = running.lastWrite;
-      final wait = last == null
-          ? Duration.zero
-          : last.add(progressGap).difference(DateTime.now());
-      if (wait <= Duration.zero) {
-        writeStep();
-      } else {
-        running.flush ??= Timer(wait, writeStep);
+      final steps = _steps.remove(task) ?? <TaskStep>[];
+      if (steps.isEmpty || steps.last.text != step) {
+        steps.add((text: step, at: DateTime.now().toUtc().toIso8601String()));
+      }
+      _steps[task] = steps.length > taskStepsKeep
+          ? steps.sublist(steps.length - taskStepsKeep)
+          : steps;
+      while (_steps.length > _taskStepsTasks) {
+        _steps.remove(_steps.keys.first);
       }
     }
 
@@ -877,6 +888,8 @@ class SpaceTasks extends ChangeNotifier {
     String? reason,
   ]) {
     _parked.remove(task);
+    // A result ends "查看进展"; a run that broke off keeps its steps.
+    if (status != 'unknown') _steps.remove(task);
     final body = text.length > _resultTextMax
         ? text.substring(0, _resultTextMax)
         : text;

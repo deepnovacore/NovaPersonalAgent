@@ -31,7 +31,7 @@ async function keepAlive<T>(wait: Promise<T>): Promise<T> {
   try { return await wait } finally { clearInterval(timer) }
 }
 
-function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, progressMs?: number, parkedFile?: string} = {}) {
+function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, stepsFile?: string, parkedFile?: string} = {}) {
   let model: WorkModel | null = new WorkModel(name, options.file?.model ?? null)
   const log = OpLog.open({name: 'work', space: hub.space, model, file: options.file ? {...options.file} : null, options: {identity: new FakeIdentity(name, keys), save: () => {}, maxEntryBytes: hub.maxEntryBytes}})
   const watchers = new Set<() => void>()
@@ -41,7 +41,7 @@ function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: 
   const executor = options.executor ? new FakeExecutor() : undefined
   const delivered = new Set<string>(), messages: TaskResultMessage[] = []
   let canRun = true, failures = options.failDeliver ?? 0
-  const tasks = new SpaceTasks({work: () => model, watch, approvals: () => approvals, ...(executor ? {executor} : {}), canRun: () => canRun, now, ...(options.progressMs !== undefined ? {progressMs: options.progressMs} : {}), ...(options.parkedFile ? {parkedFile: options.parkedFile} : {}),
+  const tasks = new SpaceTasks({work: () => model, watch, approvals: () => approvals, ...(executor ? {executor} : {}), canRun: () => canRun, now, ...(options.stepsFile !== undefined ? {stepsFile: options.stepsFile} : {}), ...(options.parkedFile ? {parkedFile: options.parkedFile} : {}),
     deliver: m => { if (failures > 0) { failures--; throw new Error('disk_full') } messages.push(m) }, delivered: {has: t => delivered.has(t), add: t => { delivered.add(t) }}, name: d => names[d] ?? d})
   return {
     tasks, approvals, executor, messages, get model() { return model! }, get file() { return structuredClone(log.file) },
@@ -460,35 +460,51 @@ test('a claim that reads back after the task expired ends it as not done, withou
   assert.equal(phone.tasks.cards()[0]?.state, 'expired', 'the card still offers 重新交代')
 })
 
-test('the executor\'s steps reach the creator live, at most one write per gap, and stay on a "result unknown" card', async () => {
+test('the executor keeps its steps to itself, answers progressOf with the latest few, and still does after it broke off', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
-  const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, progressMs: 30})
-  phone.tasks.create({...spec, executor: 'mac'})
+  const dir = mkdtempSync(join(tmpdir(), 'nova-steps-')), stepsFile = join(dir, 'steps.json')
+  try {
+    const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, stepsFile})
+    const task = phone.tasks.create({...spec, executor: 'mac'})
+    await phone.round()
+    await mac.round()
+    await mac.round()
+    const run = mac.executor!.runs[0]!
+    for (const step of ['读取文件：package.json', '运行命令：npm   outdated', '运行命令：npm   outdated', '运行命令：npm install', 'a', 'b', 'c']) run.input.progress(step)
+    await mac.round()
+    await phone.round()
+    assert.equal(mac.model.item(taskKey(task))?.progress, undefined, 'nothing of it is on the log')
+    assert.deepEqual(mac.tasks.progressOf(task)!.steps.map(p => p.text), ['运行命令：npm outdated', '运行命令：npm install', 'a', 'b', 'c'], 'the last five, repeats folded, spaces collapsed')
+    assert.ok(mac.tasks.progressOf(task)!.steps[0]!.at, 'each step has its time')
+    assert.equal(phone.tasks.progressOf(task), null, 'only the executor answers')
+    // The process dies mid-run: after the restart the "result unknown" task still answers from the saved file.
+    mac.tasks.dispose()
+    const file = mac.file
+    mac.close()
+    const again = device(hub, keys, 'mac', {executor: true, file, stepsFile})
+    await again.round()
+    await again.round()
+    await phone.round()
+    assert.equal(phone.tasks.cards()[0]!.state, 'unknown')
+    assert.equal(again.tasks.progressOf(task)!.steps.length, 5)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a result ends the steps: a finished task answers no progress', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})
+  const task = phone.tasks.create({...spec, executor: 'mac'})
   await phone.round()
   await mac.round()
   await mac.round()
   const run = mac.executor!.runs[0]!
-  run.input.progress('读取文件：package.json')
-  run.input.progress('运行命令：npm   outdated')
-  run.input.progress('运行命令：npm install')
+  run.input.progress('读取文件')
+  run.finish({status: 'done', text: '好了'})
+  await keepAlive(new Promise(r => setTimeout(r, 10)))
   await mac.round()
-  await phone.round()
-  assert.deepEqual(phone.tasks.cards()[0]!.progress.map(p => p.text), ['读取文件：package.json'], 'the rest waits for the gap')
-  await keepAlive(new Promise(r => setTimeout(r, 60)))
-  await mac.round()
-  await phone.round()
-  assert.deepEqual(phone.tasks.cards()[0]!.progress.map(p => p.text), ['读取文件：package.json', '运行命令：npm install'], 'only the latest of the throttled ones')
-  assert.ok(phone.tasks.cards()[0]!.progress[0]!.at, 'each step has its time')
-  // The process dies mid-run: the steps stay on the unknown card.
-  const file = mac.file
-  mac.close()
-  const again = device(hub, keys, 'mac', {executor: true, file})
-  await again.round()
-  await again.round()
-  await phone.round()
-  const card = phone.tasks.cards()[0]!
-  assert.equal(card.state, 'unknown')
-  assert.equal(card.progress.length, 2)
+  assert.equal(mac.tasks.progressOf(task), null)
 })
 
 test('an answer given while the executor was away still reruns a parked task after its restart', async () => {

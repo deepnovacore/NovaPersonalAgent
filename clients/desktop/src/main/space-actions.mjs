@@ -35,7 +35,7 @@ export function createSpaceActions({request}) {
       try { url = new URL(input.hubUrl.trim()) } catch { throw rejected() }
       // A self-hosted hub may be plain http on a home network; credentials (or a token in the query) never ride in the address.
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw rejected()
-      return request({action, hubUrl: url.href.replace(/\/$/u, '')})
+      return request({action, hubUrl: url.href.replace(/\/+$/u, '')})
     }
     throw rejected()
   }}

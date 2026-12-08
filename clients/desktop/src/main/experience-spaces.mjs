@@ -2,7 +2,7 @@ import {mkdir,readFile,writeFile,rename} from 'node:fs/promises'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
 
-const gateway='https://api.deepnovacore.com/novacore/beta'
+const gateway='https://api.deepnovacore.com/nearside/beta'
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value)
 const codeError=status=>Error(status===401||status===403?'experience_code_required':status===429?'experience_limit_reached':'experience_unavailable')
 /** Credentials are only decrypted in main and never projected into a renderer or runtime environment. */

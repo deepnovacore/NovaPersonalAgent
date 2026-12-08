@@ -5,6 +5,8 @@ import {desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
+import {serveForwardedCalls} from '../ledger-v2/served-calls.js'
+import {DeviceCallError} from '../ledger-v2/device-calls.js'
 import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import {SpaceSchedules} from '../personal-agent/space-schedules.js'
@@ -357,6 +359,8 @@ export class RealtimeAssembly {
   #spaceApprovals: SpaceApprovals | undefined
   #spaceTasks: SpaceTasks | undefined
   #spaceTasksHostOff: (() => void) | undefined
+  /** Stops answering the memory worker's forwarded device calls (`task.progress`). */
+  #spaceServedOff: (() => void) | undefined
   #spaceHostPrepared=false
   readonly #spaceHostConfigPath:string|undefined
   readonly #spaceHostEnvironment:NodeJS.ProcessEnv|undefined
@@ -588,7 +592,21 @@ export class RealtimeAssembly {
     } else if (input.action === 'join_cancel') {
       this.#spaceLogs?.keepThisDeviceSettings([])
     }
-    let result = await memory.space(input)
+    // Deleting the server's copy: the logs this thread syncs stop first, and a round in flight ends, so none of them
+    // uploads again after the worker's last erase. Restarted after, they find no binding and close.
+    const logs = input.action === 'erase' && this.#spaceLogs?.running === true ? this.#spaceLogs : undefined
+    let result: Record<string, unknown>
+    if (logs !== undefined) {
+      logs.stop()
+      try {
+        await logs.settle()
+        result = await memory.space(input)
+      } finally {
+        if (this.#spaceLogs === logs && this.#state === 'started') logs.start()
+      }
+    } else {
+      result = await memory.space(input)
+    }
     if ((input.action === 'join_peek' || input.action === 'join_resolve') && result.admitted === true && Array.isArray(result.conflicts)) {
       // Read once per join: a resolve that found the ledger changed asks again with the same settings rows.
       let settings: {key: string, space: unknown, mine: unknown}[] = []
@@ -662,8 +680,8 @@ export class RealtimeAssembly {
     return settings ? delegateTargetsOf(settings, this.#spaceLogs?.members ?? null) : []
   }
 
-  /** A task card's button from this desktop (15 §P4, board A ①). */
-  spaceTask(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  /** A task card's button from this desktop (15 §P4, board A ①); `progress` asks the executor (board space-task-progress-1207). */
+  spaceTask(input: Readonly<Record<string, unknown>>): Record<string, unknown> | Promise<Record<string, unknown>> {
     const tasks = this.#spaceTasks
     if (tasks === undefined) return {error: 'unavailable'}
     const {action, task, device, start} = input
@@ -673,16 +691,54 @@ export class RealtimeAssembly {
       case 'confirm': return tasks.confirm(task, start === true) ? {ok: true} : {error: 'refused'}
       case 'reassign': { const next = typeof device === 'string' ? tasks.reassign(task, device) : null; return next ? {ok: true, task: next} : {error: 'refused'} }
       case 'redo': { const next = tasks.redo(task); return next ? {ok: true, task: next} : {error: 'refused'} }
+      case 'progress': return this.#taskProgress(task)
       default: return {error: 'invalid'}
     }
+  }
+
+  /**
+   * Board space-task-progress-1207 C: for the assistant, the named task or the most recent unfinished one this
+   * conversation handed over, with its state from the log and the steps asked of its executor.
+   */
+  async #conversationTaskProgress(conversation: string, task?: string): Promise<Record<string, unknown>> {
+    const cards = (this.#spaceTasks?.cards() ?? []).filter(c => c.conversation === conversation && (task === undefined ? ['waiting', 'confirm', 'running', 'unknown'].includes(c.state) : c.task === task))
+    const card = cards.at(-1)
+    if (card === undefined) return {error: 'not_found'}
+    const name = this.#shownNames()[card.executor] ?? card.executor
+    const base = {task: card.task, title: card.title, device: name, state: card.state, ...(card.since ? {since: card.since} : {})}
+    if (card.state !== 'running' && card.state !== 'unknown') return base
+    const progress = await this.#taskProgress(card.task)
+    return Array.isArray(progress.steps) ? {...base, reachable: true, steps: progress.steps} : {...base, reachable: false}
+  }
+
+  /**
+   * "查看进展": the executor's latest steps, asked of it now. Nothing of it is on the log; an executor that cannot be
+   * reached answers `unreachable` and the card says so (board B ④⑤).
+   */
+  async #taskProgress(task: string): Promise<Record<string, unknown>> {
+    const tasks = this.#spaceTasks, card = tasks?.cards().find(c => c.task === task)
+    if (tasks === undefined || card === undefined) return {error: 'not_found'}
+    if (card.executor === this.#spaceLogs?.device) {
+      const local = tasks.progressOf(task)
+      return local ? {ok: true, steps: local.steps} : {error: 'not_found'}
+    }
+    const answer = await this.space({action: 'call', to: card.executor, method: 'task.progress', params: {task}, timeoutMs: 5_000})
+      .catch(() => ({error: 'unreachable'})) as {value?: {steps?: unknown}, error?: unknown}
+    if (answer.value === undefined) return {error: answer.error === 'unknown_task' ? 'not_found' : 'unreachable'}
+    const steps = Array.isArray(answer.value?.steps) ? answer.value.steps.flatMap(e => e !== null && typeof e === 'object' && typeof (e as {text?: unknown}).text === 'string' && typeof (e as {at?: unknown}).at === 'string'
+      ? [{text: String((e as {text: string}).text).slice(0, 200), at: String((e as {at: string}).at).slice(0, 40)}] : []).slice(-5) : []
+    return {ok: true, steps}
   }
 
   #closeSpaceApprovals(): void {
     if (this.#spaceTasks !== undefined) {
       this.#spaceTasksHostOff?.()
       this.#spaceTasksHostOff = undefined
+      this.#spaceServedOff?.()
+      this.#spaceServedOff = undefined
       this.personalAgent.setSpaceTasks(undefined)
       this.personalAgent.spaceDelegate = undefined
+      this.personalAgent.spaceTaskProgress = undefined
       this.personalAgent.spaceDelegateTargets = undefined
       this.#spaceTasks.interrupt()
       this.#spaceTasks.dispose()
@@ -818,13 +874,24 @@ export class RealtimeAssembly {
             executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
             parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
+            stepsFile: join(this.#spaceDirectory, 'space-tasks-steps.json'),
             name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
+          // 12 §7.1: "查看进展" from another device reaches the memory worker, which hands it here.
+          // eslint-disable-next-line @typescript-eslint/require-await -- async so a throw answers as a rejection
+          this.#spaceServedOff = serveForwardedCalls(this.#spaceDirectory, async (_from, method, params) => {
+            const task = params !== null && typeof params === 'object' && !Array.isArray(params) ? (params as {task?: unknown}).task : undefined
+            if (method !== 'task.progress' || typeof task !== 'string') throw new DeviceCallError('unknown_method')
+            const progress = this.#spaceTasks?.progressOf(task)
+            if (!progress) throw new DeviceCallError('unknown_task')
+            return progress as unknown as JsonValue
+          })
           // A task waits while another Build runs; look again when that changes (not on every host change: the cards notify the host).
           let free = executor.canRun()
           this.#spaceTasksHostOff = host.subscribe(() => { if (executor.canRun() !== free) { free = !free; tasks.poke() } })
           host.setSpaceTasks({cards: () => this.spaceTaskCards(), subscribe: listener => tasks.subscribe(listener)})
           host.spaceDelegateTargets = () => this.#delegateTargets()
+          host.spaceTaskProgress = input => this.#conversationTaskProgress(input.conversation, input.task)
           host.spaceDelegate = input => {
             const targets = this.#delegateTargets()
             const target = input.device === undefined ? targets.find(t => t.kind === 'phone') ?? targets[0] : targets.find(t => t.device === input.device) ?? targets.find(t => t.name === input.device)

@@ -366,6 +366,8 @@ export class SpaceSync implements LedgerSyncSetup {
    * the sole member may (12 §2.6); otherwise `not_sole`. The member chain stays: public keys and wrapped keys only.
    */
   async eraseHub(): Promise<void> {
+    // A device admitted elsewhere since the last round: the check below sees it, not only the hub.
+    await this.refreshChain()
     if (this.chain.members.size !== 1) throw new HubFailure('not_sole', 409)
     for (const name of HUB_LOGS) {
       const log = this.session.log(name)

@@ -1038,7 +1038,6 @@ Future<String?> editTextSheet(
   String? hint,
   int limit = 200,
   int lines = 1,
-  Widget? footer,
 }) async {
   final controller = TextEditingController(text: value);
   final dirty = editedSince([controller]);
@@ -1087,7 +1086,6 @@ Future<String?> editTextSheet(
                           ),
                         ),
                       ),
-                      ?footer,
                     ],
                   ),
                 ),

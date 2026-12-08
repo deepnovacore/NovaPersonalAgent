@@ -6,6 +6,7 @@ import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubClient, HubFailure} from '../ledger-v2/hub-client.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
+import {ServedCallForwarder} from '../ledger-v2/served-calls.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
 import {SpaceLedger} from '../ledger-v2/space-ledger.js'
@@ -94,9 +95,11 @@ export class DesktopSpace {
   private calls: DeviceCalls | null = null
   /** Hints for the logs the main thread syncs (conversations, settings). */
   private hints: BroadcastChannel | null = null
+  /** Calls the main thread answers (a delegated task's progress), handed over by served(). */
+  private forwarder: ServedCallForwarder | null = null
   private hint: ReturnType<typeof setTimeout> | null = null
   /** Rounds in flight (round() may be entered by the timer, a write, a hint or an action). */
-  private rounds = 0
+  private readonly rounds = new Set<Promise<unknown>>()
 
   constructor(readonly directory: string, private readonly host: DesktopSpaceHost) {
     this.context = {store: new FileBindingStore(join(directory, 'bindings')), directory}
@@ -130,6 +133,8 @@ export class DesktopSpace {
     this.live = this.calls = null
     this.hints?.close()
     this.hints = null
+    this.forwarder?.close()
+    this.forwarder = null
     if (this.hint !== null) clearTimeout(this.hint)
     this.hint = null
     if (db !== undefined) attachSpaceLedger(db, null)
@@ -179,12 +184,13 @@ export class DesktopSpace {
   }
 
   /**
-   * What other devices may call here: only reachability. The desktop publishes no tools (15 §P3); work for it comes
-   * as a delegated task (15 §P4).
+   * What other devices may call here: reachability, and whatever the main thread serves (a delegated task's progress,
+   * asked when its card is open). The desktop publishes no tools (15 §P3); work for it comes as a delegated task (15 §P4).
    */
-  private async served(_from: string, method: string, _params: JsonValue): Promise<JsonValue> {
+  private async served(from: string, method: string, params: JsonValue): Promise<JsonValue> {
     if (method === 'ping') return {}
-    throw new DeviceCallError('unknown_method')
+    if (method !== 'task.progress') throw new DeviceCallError('unknown_method')
+    return (this.forwarder ??= new ServedCallForwarder(this.directory)).forward(from, method, params)
   }
 
   /**
@@ -196,7 +202,7 @@ export class DesktopSpace {
     this.hint = setTimeout(() => {
       this.hint = null
       if (this.sync === null) return
-      if (this.rounds > 0) {
+      if (this.rounds.size > 0) {
         this.hinted()
         return
       }
@@ -216,11 +222,12 @@ export class DesktopSpace {
 
   /** One sync round, then the inbound pass and the purges it asks for (13 §3.2-§3.3). */
   async round(): Promise<{health: string, syncError: string | null}> {
-    this.rounds++
+    const round = this.runRound()
+    this.rounds.add(round)
     try {
-      return await this.runRound()
+      return await round
     } finally {
-      this.rounds--
+      this.rounds.delete(round)
     }
   }
 
@@ -433,7 +440,7 @@ export class DesktopSpace {
         // A round elects the owners under the new preference now, not on the minute timer; one already running read the
         // old choice, so another follows it.
         if (this.sync !== null) {
-          const running = this.rounds > 0
+          const running = this.rounds.size > 0
           await this.round()
           if (running) await this.round()
         }
@@ -443,7 +450,8 @@ export class DesktopSpace {
         if (!this.ledger.available) return {error: 'ledger_unavailable'}
         await sync.eraseHub()
         this.leave()
-        // Erased again once nothing here syncs: a round in flight may have written once more.
+        // Erased again once nothing here syncs: a round in flight may have written once more, so it ends first.
+        while (this.rounds.size > 0) await Promise.allSettled([...this.rounds])
         await sync.eraseHub().catch(() => {/* Gone already, or offline: the first pass did the work. */})
         return this.status()
       }

@@ -129,6 +129,8 @@ class _DevicesPageState extends State<DevicesPage> {
           if (host.chosenHub.isEmpty) {
             setState(() => busy = false);
             await _server();
+            // An address typed and left with the back button is still checked.
+            await host.hubSaving;
             if (host.chosenHub.isEmpty || !mounted) return;
             setState(() => busy = true);
           }

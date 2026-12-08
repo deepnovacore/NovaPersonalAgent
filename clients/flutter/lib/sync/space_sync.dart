@@ -476,6 +476,8 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// otherwise this fails with `not_sole`. The member chain stays: it holds
   /// public keys and wrapped keys, no content.
   Future<void> eraseHub() async {
+    // A device admitted elsewhere since the last round counts here too.
+    await refreshChain();
     if (chain.members.length != 1) throw const HubFailure('not_sole', 409);
     for (final name in hubLogs) {
       final log = session.log(name);
@@ -874,10 +876,24 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// the app; calls to `tool.<name>` answer `unavailable` without it.
   Future<Object?> Function(String from, String tool, Object? args)? toolHandler;
 
-  /// What other devices may call here: reachability, and the tools this
-  /// device publishes (15 §P3).
+  /// A delegated task's latest steps for its card's "查看进展" (board
+  /// space-task-progress-1207), set by the app; null for a task not run here.
+  List<({String text, String? at})>? Function(String task)? progressHandler;
+
+  /// What other devices may call here: reachability, a task's progress, and
+  /// the tools this device publishes (15 §P3).
   Future<Object?> _served(String from, String method, Object? params) async {
     if (method == 'ping') return const <String, Object?>{};
+    if (method == 'task.progress') {
+      final task = params is Map ? params['task'] : null;
+      final steps = task is String ? progressHandler?.call(task) : null;
+      if (steps == null) throw const DeviceCallError('unknown_task');
+      return {
+        'steps': [
+          for (final s in steps) {'text': s.text, if (s.at != null) 'at': s.at},
+        ],
+      };
+    }
     if (method.startsWith('tool.') && method.length > 5) {
       final handler = toolHandler;
       if (handler == null) throw const DeviceCallError('unavailable');
@@ -989,6 +1005,15 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   // ---- rounds ----
 
   Future<void>? _round;
+
+  /// Waits until no round is in flight; once [detach]ed, none starts on its
+  /// own after. The `conversations`, `settings` and other logs sync inside
+  /// the same round.
+  Future<void> settle() async {
+    while (_round != null) {
+      await _round;
+    }
+  }
 
   /// One sync round of the ledger log (11 §4); concurrent calls share it.
   Future<void> syncLedger(Ledger ledger) =>

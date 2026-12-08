@@ -38,6 +38,10 @@ function delegateTool(targets:ReadonlyArray<{name:string;kind:'desktop'|'phone'}
  return {name:'space_delegate',description:'Hand a confirmed task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (it does not wait here). Use it only for work that needs that device, such as its system permissions (the phone\'s calendar, photos, contacts), or when the user names the device. If the device is offline the task waits until it comes online (24 hours at most). Devices: '+targets.map(t=>`${t.name} (${t.kind==='phone'?'phone':'computer'})`).join(', ')+'.',
   parameters:{type:'object',properties:{goal:{type:'string',minLength:1,maxLength:4000,description:'The complete, already confirmed task; the other device does not re-plan it.'},acceptance:{type:'array',items:{type:'string',minLength:1,maxLength:500},maxItems:16},title:{type:'string',minLength:1,maxLength:60,description:'A short name for the task card.'},device:{type:'string',enum:targets.map(t=>t.name)}},required:['goal'],additionalProperties:false}}
 }
+const progressArguments=z.object({task:z.string().trim().min(1).max(128).optional()}).strict()
+/** Board space-task-progress-1207 C: how a task handed to another device is going, asked of that device now. */
+const progressTool:CascadedLlmTool={name:'space_task_progress',description:'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. Mention which device answered.',
+ parameters:{type:'object',properties:{task:{type:'string',minLength:1,maxLength:128,description:'The task id from space_delegate; omit for the most recent one.'}},additionalProperties:false}}
 const SPACE_ASK_SUMMARY:Record<string,string>={shell_execute:'运行命令',file_write:'写入文件',file_edit:'修改文件',file_read:'读取项目外的文件'}
 const spaceAskSummary=(name:string)=>SPACE_ASK_SUMMARY[name]??(name.startsWith('computer_')?'操作电脑':'执行操作')
 /** One step of a delegated Build as the creator sees it live ("查看进展", 15 §P4). */
@@ -239,7 +243,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
     state.status='running';state.reason=null;state.assistant='';delete state.model_failure;await save()
     // 15 §P4: never offered inside a task that was itself delegated here, nor to a local model.
     const delegateTargets=options.localModel===true||spaceApproval()||!host.spaceDelegate?[]:host.spaceDelegateTargets?.()??[]
-    const fullTools=[...(build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]),...(delegateTargets.length?[delegateTool(delegateTargets)]:[])]
+    const fullTools=[...(build?[...toolBridge.tools.filter(tool=>tool.name!=='dispatch'),...LOCAL_TOOLS,finishTool]:[...toolBridge.tools.filter(tool=>toolBridge.readonlyNames.includes(tool.name)||memoryHostToolNames.has(tool.name)),publishTool]),...(delegateTargets.length?[delegateTool(delegateTargets)]:[]),...(delegateTargets.length&&host.spaceTaskProgress?[progressTool]:[])]
     // A local model keeps only the local tool set, and no computer use, which needs a vision model.
     // 15 §P3: the other Space devices' published tools, run there under their own approval rules; Plan keeps the read-only ones. Not for a local model.
     const peerAccess=options.localModel===true?undefined:host.peerTools
@@ -342,6 +346,12 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
         const q=delegateArguments.safeParse(call.arguments)
         const out=!q.success?{error:'invalid_params'}:host.spaceDelegate?.({...q.data,conversation:conversation.id})??{error:'space_unavailable'}
         call.result='error' in out?{status:'failed',code:out.error}:{status:'completed',task:out.task,device:out.device,message:'Handed over. The task card shows its progress; the result will arrive in this conversation. Do not wait for it.'}
+        call.state='completed';call.finished_at=new Date().toISOString();await save()
+       }
+       else if(call.name==='space_task_progress'){
+        const q=progressArguments.safeParse(call.arguments)
+        const out=!q.success?{error:'invalid_params'}:await (host.spaceTaskProgress?.({conversation:conversation.id,...(q.data.task?{task:q.data.task}:{})})??Promise.resolve({error:'space_unavailable'}))
+        call.result=typeof out.error==='string'?{status:'failed',code:out.error}:{status:'completed',...out}
         call.state='completed';call.finished_at=new Date().toISOString();await save()
        }
        else if(peerByName.has(call.name)){

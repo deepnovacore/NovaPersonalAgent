@@ -45,7 +45,10 @@ export type TaskRunResult = {status: 'done' | 'failed', text: string}
 export interface TaskRunInput {
   task: string
   spec: TaskSpec
-  /** One step, for the creator to watch live ("查看进展"); written at most every 2 s, the latest wins. */
+  /**
+   * One step. Kept on this device only (the last few per task): the creator asks for them while its card is open
+   * ("查看进展", board space-task-progress-1207); nothing of it goes to the log.
+   */
   progress: (step: string) => void
   /** Aborts when the creator cancels, the Space's logs go away, or this process stops. */
   signal: AbortSignal
@@ -73,13 +76,13 @@ export class ApprovalReleased extends Error {
  */
 export type TaskCardState = 'waiting' | 'confirm' | 'running' | 'done' | 'failed' | 'unknown' | 'expired' | 'cancelled'
 
-/** At most every 2 s per task: the log keeps every op, so a chatty run must not flood it. */
-export const TASK_PROGRESS_MS = 2000
+/** Steps an executor keeps per task for "查看进展", and how many tasks' worth it remembers. */
+export const TASK_STEPS_KEEP = 5
+const TASK_STEPS_TASKS = 64
 
-function readProgress(v: unknown): Array<{text: string, at?: string}> {
-  if (!Array.isArray(v)) return []
-  return v.flatMap(e => e !== null && typeof e === 'object' && typeof e.text === 'string' ? [{text: e.text as string, ...(typeof e.at === 'string' ? {at: e.at as string} : {})}] : [])
-}
+export interface TaskStep {text: string, at: string}
+/** What the executor answers to `task.progress` (12 §7.1): its latest steps, oldest first. */
+export interface TaskProgress {steps: TaskStep[]}
 
 export interface TaskCard {
   task: string
@@ -97,8 +100,6 @@ export interface TaskCard {
   cancelRequested: boolean
   confirm?: string
   text?: string
-  /** The executor's latest steps, oldest first ("查看进展"). */
-  progress: Array<{text: string, at?: string}>
   mine: boolean
 }
 
@@ -137,8 +138,8 @@ export interface SpaceTasksOptions {
   delivered?: {has(task: string): boolean, add(task: string): void}
   /** Where this executor keeps its parked runs across restarts; in memory without one (tests). */
   parkedFile?: string
-  /** Tests: the shortest gap between two progress writes. */
-  progressMs?: number
+  /** Where this executor keeps its tasks' latest steps across restarts ("结果未知" still shows them); in memory without one. */
+  stepsFile?: string
   /** A device's display name, for result messages. */
   name?: (device: string) => string
   now?: () => number
@@ -147,20 +148,11 @@ export interface SpaceTasksOptions {
 interface Running {
   controller: AbortController
   allowAll: boolean
-  /** The latest step, written at most every gap (wall clock: display only); `quiet` once the run let go. */
-  lastWrite: number
-  pending?: string | undefined
-  flush?: ReturnType<typeof setTimeout> | undefined
+  /** Set once the run let go: later steps of it are dropped. */
   quiet?: boolean
 }
 
-/** Stops a run's step writes: nothing more of it reaches the log. */
-function silence(running: Running): void {
-  running.quiet = true
-  running.pending = undefined
-  if (running.flush !== undefined) clearTimeout(running.flush)
-  running.flush = undefined
-}
+function silence(running: Running): void { running.quiet = true }
 
 const stamp = (ms: number): string => new Date(ms).toISOString()
 
@@ -175,6 +167,7 @@ export class SpaceTasks {
    * fact, so it is kept in `parkedFile`: after a restart an answer given meanwhile still reruns the task.
    */
   readonly #parked: ParkedTasks
+  readonly #steps: TaskSteps
   /** Ops this process already wrote for a task (`expired`, `unknown`, a start question), so a re-drive does not repeat them. */
   readonly #written = new Set<string>()
   /** Tasks already handed over again from here ("换一台" on a running one, "重新做"): a second press makes no second copy. */
@@ -191,6 +184,7 @@ export class SpaceTasks {
   constructor(options: SpaceTasksOptions) {
     this.#options = options
     this.#parked = new ParkedTasks(options.parkedFile)
+    this.#steps = new TaskSteps(options.stepsFile)
     this.#unwatch = options.watch(() => this.#attach())
     this.#attach()
   }
@@ -203,9 +197,21 @@ export class SpaceTasks {
     if (this.#timer !== null) clearTimeout(this.#timer)
     this.#timer = null
     this.#stopAll()
+    this.#steps.flush()
     this.#unsubscribe?.()
     this.#unsubscribe = null
     this.#model = null
+  }
+
+  /**
+   * "查看进展" asked of this device (12 §7.1 `task.progress`): the latest steps of a task it runs or ran and that has
+   * not finished with a result; null for any other task. A run that broke off ("结果未知") still answers after a restart.
+   */
+  progressOf(task: string): TaskProgress | null {
+    const model = this.#model, item = model?.item(taskKey(task))
+    if (!model || item?.kind !== 'task' || item.executor !== model.device) return null
+    if (item.state === 'finished' ? item.status !== 'unknown' : item.state !== 'running') return null
+    return {steps: this.#steps.get(task)}
   }
 
   subscribe(listener: () => void): () => void {
@@ -291,7 +297,7 @@ export class SpaceTasks {
       out.push({
         task, by: item.by, executor: item.executor!, title: spec.title, conversation: spec.conversation, ...(spec.origin ? {origin: spec.origin} : {}),
         state, created: spec.created, expires: item.expires!, ...(item.since ? {since: item.since} : {}), cancelRequested: item.cancelRequested === true,
-        ...(state === 'confirm' ? {confirm: confirm!.approval} : {}), ...(resultText ? {text: resultText} : {}), progress: readProgress(item.progress), mine: item.by === model.device,
+        ...(state === 'confirm' ? {confirm: confirm!.approval} : {}), ...(resultText ? {text: resultText} : {}), mine: item.by === model.device,
       })
     }
     return out.sort((a, b) => a.created.localeCompare(b.created))
@@ -499,7 +505,7 @@ export class SpaceTasks {
   #start(model: WorkModel, task: string, item: WorkItem, allowAll = false): void {
     const spec = readSpec(item.spec), executor = this.#options.executor
     if (spec === null || executor === undefined) return
-    const controller = new AbortController(), running: Running = {controller, allowAll, lastWrite: 0}
+    const controller = new AbortController(), running: Running = {controller, allowAll}
     this.#running.set(task, running)
     if (item.cancelRequested) controller.abort()
     const approve = async (ask: ApprovalAsk, critical: boolean): Promise<boolean> => {
@@ -516,27 +522,10 @@ export class SpaceTasks {
       if (answer.decision === 'approve' && answer.forTask) running.allowAll = true
       return answer.decision === 'approve'
     }
-    // The latest step, written at most every TASK_PROGRESS_MS (real time: display only).
-    const writeStep = () => {
-      // A direct write also retires an overdue timer, so it cannot flush the next step early.
-      if (running.flush !== undefined) clearTimeout(running.flush)
-      running.flush = undefined
-      const step = running.pending
-      if (step === undefined || running.quiet || this.#running.get(task) !== running || this.#model !== model) return
-      running.pending = undefined
-      running.lastWrite = Date.now()
-      model.write({type: 'task.progress', task, step})
-    }
     const progress = (text: string) => {
       const step = String(text).replace(/\s+/gu, ' ').trim().slice(0, TASK_STEP_MAX)
       if (!step || running.quiet || this.#running.get(task) !== running) return
-      running.pending = step
-      const wait = running.lastWrite + (this.#options.progressMs ?? TASK_PROGRESS_MS) - Date.now()
-      if (wait <= 0) writeStep()
-      else if (running.flush === undefined) {
-        running.flush = setTimeout(writeStep, wait)
-        running.flush.unref?.()
-      }
+      this.#steps.add(task, {text: step, at: stamp(Date.now())})
     }
     void (async () => {
       let result: TaskRunResult
@@ -566,6 +555,8 @@ export class SpaceTasks {
 
   #finish(model: WorkModel, task: string, result: TaskRunResult | {status: 'unknown', text: string}, reason?: string): void {
     this.#parked.delete(task)
+    // A result ends "查看进展" (the result message says it); a run that broke off keeps its steps to show later.
+    if (result.status !== 'unknown') this.#steps.delete(task)
     const body = result.text.slice(0, RESULT_TEXT_MAX)
     this.#once(model, task, 'result', {type: 'task.result', task, status: result.status, result: {...(body ? {text: body} : {}), ...(reason ? {reason} : {})}})
   }
@@ -611,6 +602,50 @@ export class SpaceTasks {
 }
 
 /** Task → parked approval, written through to `path` when there is one. */
+/** This executor's latest steps per task, saved a moment after they change (a crash loses at most that moment). */
+class TaskSteps {
+  readonly #map = new Map<string, TaskStep[]>()
+  #timer: ReturnType<typeof setTimeout> | null = null
+  constructor(private readonly path?: string) {
+    if (path === undefined) return
+    try {
+      const saved = JSON.parse(readFileSync(path, 'utf8')) as unknown
+      if (saved !== null && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [task, steps] of Object.entries(saved).slice(-TASK_STEPS_TASKS)) {
+          if (!Array.isArray(steps)) continue
+          const read = (steps as unknown[]).flatMap(e => { const step = e !== null && typeof e === 'object' ? e as {text?: unknown, at?: unknown} : {}; return typeof step.text === 'string' && typeof step.at === 'string' ? [{text: step.text, at: step.at}] : [] })
+          if (read.length) this.#map.set(task, read.slice(-TASK_STEPS_KEEP))
+        }
+      }
+    } catch { /* none yet */ }
+  }
+  get(task: string): TaskStep[] { return [...(this.#map.get(task) ?? [])] }
+  add(task: string, step: TaskStep): void {
+    const steps = this.#map.get(task) ?? []
+    if (steps.at(-1)?.text === step.text) return
+    // Most recent task last, so the oldest is dropped first.
+    this.#map.delete(task)
+    this.#map.set(task, [...steps, step].slice(-TASK_STEPS_KEEP))
+    while (this.#map.size > TASK_STEPS_TASKS) this.#map.delete(this.#map.keys().next().value!)
+    this.#later()
+  }
+  delete(task: string): void { if (this.#map.delete(task)) this.#later() }
+  #later(): void {
+    if (this.path === undefined || this.#timer !== null) return
+    this.#timer = setTimeout(() => this.flush(), 2_000)
+    this.#timer.unref?.()
+  }
+  flush(): void {
+    if (this.#timer !== null) clearTimeout(this.#timer)
+    this.#timer = null
+    if (this.path === undefined) return
+    try {
+      writeFileSync(this.path + '.tmp', JSON.stringify(Object.fromEntries(this.#map)))
+      renameSync(this.path + '.tmp', this.path)
+    } catch { /* kept in memory */ }
+  }
+}
+
 class ParkedTasks {
   readonly #map = new Map<string, string>()
   constructor(private readonly path?: string) {

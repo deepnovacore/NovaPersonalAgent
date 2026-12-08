@@ -187,13 +187,21 @@ void main() {
         ],
         conversation: () => 'chat:main',
       );
-      expect(source.definitions.single.name, 'space.delegate');
+      expect([for (final d in source.definitions) d.name], [
+        'space.delegate',
+        'space.task_progress',
+      ]);
+      expect(
+        (await source.execute('space.task_progress', {}))['code'],
+        'not_found',
+      );
       final out = await source.execute('space.delegate', {
         'goal': '在电脑上跑一下 ls',
         'title': '列出文件',
       });
       expect(out['status'], 'completed');
       expect(out['device'], 'MacBook Pro');
+
       final op = (model.state['unsent'] as List).single as Map;
       expect(op['executor'], 'mac');
       expect((op['spec'] as Map)['conversation'], 'chat:main');
@@ -243,28 +251,46 @@ void main() {
     },
   );
 
-  testWidgets('查看进展 shows the executor\'s latest steps', (tester) async {
+  testWidgets('查看进展 asks the executor when opened and says when it '
+      'cannot be reached', (tester) async {
     final (_, tasks) = await _phone([
       (_create('t1'), 'phone'),
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
-      (
-        {'type': 'task.progress', 'task': 't1', 'step': '读取文件：package.json'},
-        'mac',
-      ),
-      (
-        {'type': 'task.progress', 'task': 't1', 'step': '运行命令：npm install'},
-        'mac',
-      ),
     ]);
+    var asked = 0;
+    List<TaskStep>? answer = [
+      (text: '读取文件：package.json', at: '2026-12-04T03:01:00.000Z'),
+      (text: '运行命令：npm install', at: '2026-12-04T03:02:00.000Z'),
+    ];
+    tasks.askProgress = (executor, task) async {
+      asked++;
+      return answer;
+    };
     await _pump(tester, tasks);
-    expect(find.text('运行命令：npm install'), findsNothing);
+    expect(find.text('查看进展'), findsOneWidget);
+    expect(asked, 0, reason: 'nothing is asked while closed');
     await tester.tap(find.text('查看进展'));
     await tester.pump();
+    await tester.pump();
+    expect(asked, 1);
     expect(find.text('读取文件：package.json'), findsOneWidget);
     expect(find.text('运行命令：npm install'), findsOneWidget);
+    expect(find.textContaining('· 刚刚'), findsOneWidget);
+    await tester.pump(progressRefresh);
+    expect(asked, 2, reason: 'asked again while open');
     await tester.tap(find.text('收起进展'));
     await tester.pump();
     expect(find.text('读取文件：package.json'), findsNothing);
+    await tester.pump(progressRefresh * 2);
+    expect(asked, 2, reason: 'closing stops it');
+    answer = null;
+    await tester.tap(find.text('查看进展'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂时连不上，看不到进展'), findsOneWidget);
+    expect(find.textContaining('上线后自动刷新'), findsOneWidget);
+    await tester.tap(find.text('收起进展'));
+    await tester.pump();
   });
 }
 
