@@ -78,6 +78,24 @@ enum CredentialAuth {
   bool get isAccount => this != bearer;
 }
 
+/// How hard the user asked the conversation model to think. [auto] sends
+/// nothing and leaves the provider's default; [off] asks for as little as the
+/// model allows; the rest ask for that much reasoning in the field each
+/// provider reads (see [thinkingFields]).
+enum ThinkingLevel {
+  auto,
+  off,
+  low,
+  medium,
+  high;
+
+  /// Unknown or missing names read as [auto].
+  static ThinkingLevel parse(Object? name) =>
+      values.where((v) => v.name == name).firstOrNull ?? auto;
+
+  bool get on => index >= low.index;
+}
+
 class ModelConfiguration {
   ModelConfiguration({
     required this.endpoint,
@@ -85,6 +103,7 @@ class ModelConfiguration {
     required this.key,
     this.protocol = ModelProtocol.chatCompletions,
     this.auth = CredentialAuth.bearer,
+    this.thinking = ThinkingLevel.auto,
   }) {
     if (protocol == ModelProtocol.local || endpoint == localModelEndpoint) {
       // `model` is a catalog id; there is no URL or key to validate.
@@ -126,6 +145,21 @@ class ModelConfiguration {
 
   /// How [key] is sent; taken from the credential it was read from.
   final CredentialAuth auth;
+
+  /// The user's thinking choice for this model; only conversation turns use
+  /// it, never background calls.
+  final ThinkingLevel thinking;
+
+  ModelConfiguration withThinking(ThinkingLevel level) => level == thinking
+      ? this
+      : ModelConfiguration(
+          endpoint: endpoint,
+          model: model,
+          key: key,
+          protocol: protocol,
+          auth: auth,
+          thinking: level,
+        );
   bool get isLocal => protocol == ModelProtocol.local;
 
   /// Throws for [ModelProtocol.local]: nothing may address the network with it.
@@ -665,6 +699,11 @@ Map<String, dynamic> backgroundThinkingOff(ModelConfiguration config) {
     'thinking': {'type': 'disabled'},
   };
   final glm = _modelVersion(model, 'glm-');
+  if (_isAgnes(host)) {
+    return const {
+      'chat_template_kwargs': {'enable_thinking': false},
+    };
+  }
   // Qwen3 hybrids on DashScope (China, international or a plan's host).
   if (host.contains('dashscope') && host.endsWith('.aliyuncs.com')) {
     return model.startsWith('qwen3') && !fixed
@@ -722,6 +761,99 @@ Map<String, dynamic> backgroundThinkingOff(ModelConfiguration config) {
   return const {};
 }
 
+/// Agnes AI, international and domestic sites and the domestic mirror.
+bool _isAgnes(String host) =>
+    host == 'apihub.agnes-ai.com' ||
+    host == 'apihub.agnes-ai.cn' ||
+    host == 'api.agnes-ai.cn';
+
+/// The Chat Completions fields that turn thinking on at [level] (low, medium
+/// or high) on [config]'s provider. Hosts with an on/off switch only get the
+/// switch; hosts that read an effort get the level; an unknown host gets the
+/// OpenAI `reasoning_effort` most compatible servers read.
+Map<String, dynamic> thinkingOn(
+  ModelConfiguration config,
+  ThinkingLevel level,
+) {
+  final host = config.requestUri.host;
+  final model = config.model.toLowerCase();
+  final effort = {'reasoning_effort': level.name};
+  const enabled = {
+    'thinking': {'type': 'enabled'},
+  };
+  final glm = _modelVersion(model, 'glm-');
+  // DeepSeek reads low, high or max and runs at high when told nothing; its
+  // thinking switch is sent with every request already.
+  if (host == 'api.deepseek.com') {
+    return {
+      'reasoning_effort': switch (level) {
+        ThinkingLevel.low => 'low',
+        ThinkingLevel.high => 'max',
+        _ => 'high',
+      },
+    };
+  }
+  if (_isAgnes(host)) {
+    return const {
+      'chat_template_kwargs': {'enable_thinking': true},
+    };
+  }
+  if (host.contains('dashscope') && host.endsWith('.aliyuncs.com')) {
+    return const {'enable_thinking': true};
+  }
+  if (host == 'open.bigmodel.cn' || host == 'api.z.ai') {
+    return glm != null && glm <= 502 ? enabled : effort;
+  }
+  if (host.endsWith('.volces.com')) return enabled;
+  // Moonshot: thinking K2 models need their reasoning replayed with tool
+  // results, which this client does not keep, so they stay as they are; K3
+  // reads an effort of low or high.
+  if (host == 'api.moonshot.cn' || host == 'api.moonshot.ai') {
+    final kimi = _modelVersion(model, 'kimi-k');
+    if (kimi == null || kimi < 300) return const {};
+    return {'reasoning_effort': level == ThinkingLevel.low ? 'low' : 'high'};
+  }
+  // OpenAI: only its reasoning models read an effort; the GPT-4 family
+  // refuses one.
+  if (host == 'api.openai.com') {
+    return RegExp(r'^(o\d|gpt-5)').hasMatch(model) ? effort : const {};
+  }
+  if (host == 'openrouter.ai') {
+    return {
+      'reasoning': {'effort': level.name},
+    };
+  }
+  if (host == 'api.siliconflow.cn' || host == 'api.siliconflow.com') {
+    return const {'enable_thinking': true};
+  }
+  return effort;
+}
+
+/// The output cap for a conversation turn that thinks at the user's request
+/// on a host not known to take more: reasoning shares it with the answer, so
+/// 12000 runs out before a long file.
+const thinkingOutputTokens = 32768;
+
+/// The cap for a thinking turn on [config]'s provider: 65536 where the
+/// provider is known to take it (thinking alone was seen past 32768), the
+/// safer [thinkingOutputTokens] elsewhere, since a cap above a provider's
+/// limit is refused outright.
+int thinkingCap(ModelConfiguration config) {
+  final host = config.requestUri.host;
+  final model = config.model.toLowerCase();
+  final large =
+      _isAgnes(host) ||
+      host == 'api.deepseek.com' ||
+      host == 'open.bigmodel.cn' ||
+      host == 'api.z.ai' ||
+      host == 'generativelanguage.googleapis.com' ||
+      host == 'openrouter.ai' ||
+      ((host == 'api.moonshot.cn' || host == 'api.moonshot.ai') &&
+          (_modelVersion(model, 'kimi-k') ?? 0) >= 300) ||
+      (host == 'api.openai.com' && RegExp(r'^(o\d|gpt-5)').hasMatch(model));
+  return large ? 65536 : thinkingOutputTokens;
+}
+
 Map<String, dynamic> modelRequestBody(
   ModelConfiguration config,
   List<Map<String, dynamic>> messages,
@@ -731,6 +863,9 @@ Map<String, dynamic> modelRequestBody(
   bool includeUsage = false,
   int? maxOutputTokens,
 }) {
+  // A background call keeps thinking off whatever the user chose.
+  final level = disableThinking ? ThinkingLevel.auto : config.thinking;
+  final off = disableThinking || level == ThinkingLevel.off;
   if (config.protocol == ModelProtocol.chatCompletions) {
     final deepseek = config.requestUri.host == 'api.deepseek.com';
     // OpenAI's reasoning models reject `max_tokens` and every one of its chat
@@ -750,16 +885,23 @@ Map<String, dynamic> modelRequestBody(
         'response_format': {'type': 'json_object'},
       // DeepSeek shares this budget between thinking and generated tool source.
       capName:
-          maxOutputTokens ?? (deepseek && !disableThinking ? 65536 : 12000),
-      if (deepseek)
-        'thinking': {'type': disableThinking ? 'disabled' : 'enabled'},
+          maxOutputTokens ??
+          (deepseek && !off
+              ? 65536
+              : level.on
+              ? thinkingCap(config)
+              : 12000),
+      if (deepseek) 'thinking': {'type': off ? 'disabled' : 'enabled'},
       if (['qwen-flash', 'qwen3-vl-plus'].contains(config.model) &&
           config.requestUri.host == 'dashscope.aliyuncs.com')
-        'enable_thinking': !disableThinking
+        'enable_thinking': !off
       // Other providers' thinking models think by default; a background call
-      // (a tag, a title) turns it off, or it outruns its few seconds.
-      else if (disableThinking)
-        ...backgroundThinkingOff(config),
+      // (a tag, a title) turns it off, or it outruns its few seconds, and so
+      // does a user who chose off.
+      else if (off)
+        ...backgroundThinkingOff(config)
+      else if (level.on)
+        ...thinkingOn(config, level),
       'messages': [for (final m in messages) _chatMessage(config, m)],
       if (tools.isNotEmpty) 'tools': tools,
     };
@@ -807,7 +949,12 @@ Map<String, dynamic> modelRequestBody(
     'stream': true,
     'store': false,
     'include': ['reasoning.encrypted_content'],
+    // No cap unless asked: the Responses route has none to outgrow.
     'max_output_tokens': ?maxOutputTokens,
+    // OpenAI reasoning models accept low at the least; "none" and "minimal"
+    // are refused by some, so off asks for low.
+    if (level != ThinkingLevel.auto)
+      'reasoning': {'effort': level.on ? level.name : 'low'},
     'input': input,
     if (tools.isNotEmpty)
       'tools': config.protocol == ModelProtocol.chatgptResponses

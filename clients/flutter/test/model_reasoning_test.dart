@@ -4,6 +4,240 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 
 void main() {
+  group('the thinking level the user chose', () {
+    final input = <Map<String, dynamic>>[
+      {'role': 'user', 'content': 'hi'},
+    ];
+    Map<String, dynamic> body(
+      String endpoint,
+      String model,
+      ThinkingLevel level, {
+      ModelProtocol protocol = ModelProtocol.chatCompletions,
+      bool background = false,
+    }) => modelRequestBody(
+      ModelConfiguration(
+        endpoint: endpoint,
+        model: model,
+        key: 'synthetic',
+        protocol: protocol,
+        thinking: level,
+      ),
+      input,
+      [],
+      disableThinking: background,
+    );
+    const thinkingKeys = [
+      'thinking',
+      'reasoning',
+      'reasoning_effort',
+      'enable_thinking',
+      'chat_template_kwargs',
+    ];
+
+    test('auto sends nothing and keeps the default cap', () {
+      final b = body('https://example.com/v1', 'm', ThinkingLevel.auto);
+      for (final k in thinkingKeys) {
+        expect(b.containsKey(k), false, reason: k);
+      }
+      expect(b['max_tokens'], 12000);
+    });
+
+    test('Agnes reads chat_template_kwargs', () {
+      const agnes = 'https://apihub.agnes-ai.com/v1';
+      final high = body(agnes, 'agnes-3.0-flash', ThinkingLevel.high);
+      expect(high['chat_template_kwargs'], {'enable_thinking': true});
+      expect(high['max_tokens'], 65536);
+      expect(
+        body(
+          agnes,
+          'agnes-3.0-flash',
+          ThinkingLevel.off,
+        )['chat_template_kwargs'],
+        {'enable_thinking': false},
+      );
+      expect(
+        body(
+          'https://api.agnes-ai.cn/v1',
+          'agnes-3.0-flash',
+          ThinkingLevel.medium,
+        )['chat_template_kwargs'],
+        {'enable_thinking': true},
+      );
+    });
+
+    test('each provider gets the field it reads', () {
+      expect(
+        body(
+          'https://example.com/v1',
+          'm',
+          ThinkingLevel.medium,
+        )['reasoning_effort'],
+        'medium',
+      );
+      expect(
+        body(
+          'https://openrouter.ai/api/v1',
+          'x/y',
+          ThinkingLevel.high,
+        )['reasoning'],
+        {'effort': 'high'},
+      );
+      expect(
+        body(
+          'https://open.bigmodel.cn/api/paas/v4',
+          'glm-4.6',
+          ThinkingLevel.low,
+        )['thinking'],
+        {'type': 'enabled'},
+      );
+      expect(
+        body(
+          'https://open.bigmodel.cn/api/paas/v4',
+          'glm-5.3',
+          ThinkingLevel.low,
+        )['reasoning_effort'],
+        'low',
+      );
+      final ds = body(
+        'https://api.deepseek.com/v1',
+        'deepseek-flash',
+        ThinkingLevel.off,
+      );
+      expect(ds['thinking'], {'type': 'disabled'});
+      expect(ds.containsKey('reasoning_effort'), false);
+      final dsOn = body(
+        'https://api.deepseek.com/v1',
+        'deepseek-flash',
+        ThinkingLevel.high,
+      );
+      expect(dsOn['thinking'], {'type': 'enabled'});
+      expect(dsOn['reasoning_effort'], 'max');
+      expect(
+        body(
+          'https://api.deepseek.com/v1',
+          'deepseek-flash',
+          ThinkingLevel.low,
+        )['reasoning_effort'],
+        'low',
+      );
+      expect(dsOn['max_tokens'], 65536);
+      expect(
+        body(
+          'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          'qwen3-max',
+          ThinkingLevel.high,
+        )['enable_thinking'],
+        true,
+      );
+    });
+
+    test('models that refuse an effort are left alone', () {
+      const openai = 'https://api.openai.com/v1';
+      expect(
+        body(
+          openai,
+          'gpt-4.1-mini',
+          ThinkingLevel.high,
+        ).containsKey('reasoning_effort'),
+        false,
+      );
+      expect(
+        body(openai, 'gpt-5', ThinkingLevel.low)['reasoning_effort'],
+        'low',
+      );
+      const kimi = 'https://api.moonshot.cn/v1';
+      expect(
+        body(kimi, 'kimi-k2.6', ThinkingLevel.high).containsKey('thinking'),
+        false,
+      );
+      expect(
+        body(kimi, 'kimi-k3', ThinkingLevel.medium)['reasoning_effort'],
+        'high',
+      );
+      expect(
+        body(kimi, 'kimi-k3', ThinkingLevel.low)['reasoning_effort'],
+        'low',
+      );
+    });
+
+    test(
+      'a thinking turn gets the largest cap its provider is known to take',
+      () {
+        expect(
+          body('https://example.com/v1', 'm', ThinkingLevel.high)['max_tokens'],
+          thinkingOutputTokens,
+        );
+        for (final (endpoint, model) in [
+          ('https://open.bigmodel.cn/api/paas/v4', 'glm-5.3'),
+          ('https://openrouter.ai/api/v1', 'x/y'),
+          ('https://api.moonshot.cn/v1', 'kimi-k3'),
+        ]) {
+          expect(
+            body(endpoint, model, ThinkingLevel.medium)['max_tokens'],
+            65536,
+            reason: endpoint,
+          );
+        }
+        expect(
+          body(
+            'https://api.openai.com/v1',
+            'gpt-5',
+            ThinkingLevel.high,
+          )['max_completion_tokens'],
+          65536,
+        );
+        expect(
+          body(
+            'https://api.openai.com/v1',
+            'gpt-4.1',
+            ThinkingLevel.high,
+          )['max_completion_tokens'],
+          thinkingOutputTokens,
+        );
+      },
+    );
+
+    test('Responses carries reasoning.effort without adding a cap', () {
+      final b = body(
+        'https://api.openai.com/v1',
+        'gpt-5',
+        ThinkingLevel.high,
+        protocol: ModelProtocol.responses,
+      );
+      expect(b['reasoning'], {'effort': 'high'});
+      expect(b.containsKey('max_output_tokens'), false);
+      expect(
+        body(
+          'https://api.openai.com/v1',
+          'gpt-5',
+          ThinkingLevel.auto,
+          protocol: ModelProtocol.responses,
+        ).containsKey('reasoning'),
+        false,
+      );
+    });
+
+    test('a background call stays off whatever the user chose', () {
+      final b = body(
+        'https://apihub.agnes-ai.com/v1',
+        'agnes-3.0-flash',
+        ThinkingLevel.high,
+        background: true,
+      );
+      expect(b['chat_template_kwargs'], {'enable_thinking': false});
+      expect(b['max_tokens'], 12000);
+      expect(
+        body(
+          'https://example.com/v1',
+          'm',
+          ThinkingLevel.high,
+          background: true,
+        ).containsKey('reasoning_effort'),
+        false,
+      );
+    });
+  });
+
   test(
     'structured background requests opt into official JSON mode without changing chat',
     () {

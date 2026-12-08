@@ -5146,6 +5146,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                             : null,
                                         topCards: _topCards,
                                         onChooseModel: _chooseConversationModel,
+                                        onTuneThinking: () => unawaited(
+                                          _chooseConversationModel(null, true),
+                                        ),
                                         shellJobs: !kIsWeb && Platform.isIOS
                                             ? ShellJobs.instance
                                             : null,

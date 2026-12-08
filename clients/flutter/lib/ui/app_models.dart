@@ -16,7 +16,11 @@ extension _ModelRoutes on _WorkbenchShellState {
     return null;
   }
 
-  Future<void> _chooseConversationModel([BuildContext? pageContext]) async {
+  /// [focusThinking] opens the page with its thinking row picked out.
+  Future<void> _chooseConversationModel([
+    BuildContext? pageContext,
+    bool focusThinking = false,
+  ]) async {
     final host = agentCore;
     if (host == null || host.busy) {
       // Said, never swallowed: a tap that does nothing reads as broken.
@@ -35,6 +39,7 @@ extension _ModelRoutes on _WorkbenchShellState {
         pageContext ?? context,
         host.settings,
         language: language,
+        focusThinking: focusThinking,
       );
       if (mounted) {
         _update(() => _modelRevision++);
