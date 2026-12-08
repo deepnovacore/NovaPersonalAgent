@@ -148,6 +148,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
   if(payload)void Promise.resolve(api.personal?.remind?.(payload)).then(status=>relay.settled(status),()=>relay.settled('failed'))
  },[c.snapshot,c.connected,api])
  useEffect(()=>api.personal?.onReminderFailed?.(()=>{(reminderRelay.current??=createReminderRelay()).settled('failed')}),[api])
+ useEffect(()=>api.personal?.onMenuCommand?.((command:string)=>{if(command!=='new-task'||!c.connected)return;void run(async()=>{if(c.presentationMode!=='workbench')await c.setPresentation('workbench');selectPage('tasks');setTaskTab('tasks');await c.create()})}),[c,run])
  useEffect(()=>api.personal?.onReminderAction?.((action:any)=>{
   const params=reminderMutation(c.snapshot,action)
   if(params)void Promise.resolve(c.command('life.mutate',params)).catch(()=>{ /* the todo stays as it was; the reminder list shows the truth */ })

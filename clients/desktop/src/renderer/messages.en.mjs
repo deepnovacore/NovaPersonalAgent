@@ -2816,4 +2816,9 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "对话、记忆、文件、照片、联系人，或任何你写的文字": "Conversations, memory, files, photos, contacts, or anything you wrote",
   "发送使用统计": "Share usage stats",
   "每天另有一次活跃信号，只含随机编号、版本和平台。两项都可在 设置 › 隐私与数据 中更改。": "A daily active signal is also sent, with only a random ID, the version and the platform. Change either in Settings › Privacy and data.",
+  "关于 {0}": "About {0}",
+  "隐藏 {0}": "Hide {0}",
+  "退出 {0}": "Quit {0}",
+  "新建任务": "New Task",
+  "切换闭麦": "Toggle Mute",
 })

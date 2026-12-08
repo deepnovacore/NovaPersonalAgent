@@ -57,6 +57,11 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
       ipcRenderer.on('nova:personal:reminder-action', listener)
       return () => ipcRenderer.removeListener('nova:personal:reminder-action', listener)
     },
+    onMenuCommand: callback => {
+      const listener = (_event, command) => { if (command === 'new-task') callback(command) }
+      ipcRenderer.on('nova:menu:command', listener)
+      return () => ipcRenderer.removeListener('nova:menu:command', listener)
+    },
     onReminderFailed: callback => {
       const listener = () => callback()
       ipcRenderer.on('nova:personal:reminder-failed', listener)

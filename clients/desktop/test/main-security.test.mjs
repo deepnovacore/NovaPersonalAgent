@@ -95,6 +95,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:memory-board:copy-json',
     'nova:memory-board:export',
     'nova:memory-board:request',
+    'nova:menu:command',
     'nova:microphone:permission',
     'nova:microphone:retry',
     'nova:microphone:status',
