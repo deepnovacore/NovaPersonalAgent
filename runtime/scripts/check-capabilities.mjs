@@ -11,7 +11,7 @@ const probeSource = new URL('../../clients/desktop/src/main/key-probe.mjs', impo
 const probeTarget = new URL('../../cli/src/key-probe.mjs', import.meta.url)
 const probeOutput = '// Generated from clients/desktop/src/main/key-probe.mjs; run node runtime/scripts/check-capabilities.mjs --write.\n'
   + await readFile(probeSource, 'utf8')
-// `npa doctor` demands the same voice credentials as the runtime's blocking check.
+// `nearside doctor` demands the same voice credentials as the runtime's blocking check.
 const voiceSource = new URL('../src/config/voice-credentials.ts', import.meta.url)
 const voiceTarget = new URL('../../cli/src/voice-credentials.mjs', import.meta.url)
 const voiceOutput = '// Generated from runtime/src/config/voice-credentials.ts; run node runtime/scripts/check-capabilities.mjs --write.\n'

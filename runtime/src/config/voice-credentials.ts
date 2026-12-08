@@ -1,7 +1,7 @@
 /**
  * The one table of which cloud credential each selected voice provider cannot start without.
  * Dependency-free on purpose: `runtime/scripts/check-capabilities.mjs` copies it into the CLI so
- * `npa doctor` demands exactly what the runtime's blocking check demands.
+ * `nearside doctor` demands exactly what the runtime's blocking check demands.
  */
 export const INTEGRATED_PROVIDERS = Object.freeze(['qwen', 'stepfun', 'openai', 'gemini', 'personaplex'] as const)
 export const CASCADED_ASR_PROVIDERS = Object.freeze(['volcengine', 'gemini', 'self-hosted', 'openai-compatible'] as const)

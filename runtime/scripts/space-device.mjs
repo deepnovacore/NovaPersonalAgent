@@ -1,4 +1,4 @@
-/** `nearside space …`: make this host's Space on a sync server and let phones join it (13 §6). */
+/** `nearside-server space …`: make this host's Space on a sync server and let phones join it (13 §6). */
 import {createInterface} from 'node:readline/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {WebSocket} from 'ws'
@@ -43,7 +43,7 @@ export async function terminalSpace(config, args, {
     try { answer = await request(config, params) } catch { answer = {error: 'host_unreachable'} }
     if (typeof answer.error === 'string') {
       say(answer.error === 'host_unreachable'
-        ? '连不上本机服务：请先运行 `nearside gateway start`，并使用同一份配置。\n'
+        ? '连不上本机服务：请先运行 `nearside-server gateway start`，并使用同一份配置。\n'
         : `操作失败：${answer.error}\n`)
       return undefined
     }
@@ -93,13 +93,13 @@ export async function terminalSpace(config, args, {
         if (await ask('存进密码管理器或抄在纸上后按回车：') === undefined) return 130
         await call({action: 'recovery_saved'})
       }
-      say('接着运行 `nearside space invite` 添加手机。\n')
+      say('接着运行 `nearside-server space invite` 添加手机。\n')
       return 0
     }
 
     const status = await call({action: 'status'})
     if (!status) return 1
-    if (status.mode !== 'synced') { say('尚未开启同步：先运行 `nearside space create`。\n'); return 2 }
+    if (status.mode !== 'synced') { say('尚未开启同步：先运行 `nearside-server space create`。\n'); return 2 }
     const invited = await call({action: 'invite'})
     if (!invited || typeof invited.invitation !== 'string') return 1
     const qr = await terminalQr(invited.invitation)

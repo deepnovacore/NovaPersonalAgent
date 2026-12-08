@@ -9,7 +9,7 @@ export const RELEASE_REPOSITORY = 'deepnovacore/NovaPersonalAgent'
 export function resolveTarget(platform = process.platform, arch = process.arch, version = PRODUCT_VERSION) {
   // Published releases retain their original asset and executable names.
   const legacy = /^0\.[0-3]\./u.test(version)
-  const prefix = legacy ? 'nova-audio-agent' : 'nova-personal-agent'
+  const prefix = legacy ? 'nova-audio-agent' : /^(0\.|1\.[01]\.)/u.test(version) ? 'nova-personal-agent' : 'nearside'
   // 0.4 shipped as "Nova Personal Agent Desktop"; 1.0 renamed the bundle to the product name; 1.2 to NearSide.
   const desktop = legacy ? 'Nova Audio Agent Desktop' : /^0\./u.test(version) ? 'Nova Personal Agent Desktop'
     : /^1\.[01]\./u.test(version) ? 'Nova Personal Agent' : 'NearSide'

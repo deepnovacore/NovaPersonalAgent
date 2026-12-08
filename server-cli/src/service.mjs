@@ -9,8 +9,8 @@ import {homePaths} from './home.mjs'
 
 /** The default home keeps the plain names; any other `--home` gets its own, so several instances can be installed. */
 export function serviceNames(home, userHome = accountHome()) {
-  const suffix = resolve(home) === resolve(userHome, '.nearside') ? '' : `-${createHash('sha256').update(resolve(home)).digest('hex').slice(0, 8)}`
-  return {label: `nearside.gateway${suffix.replace('-', '.')}`, unit: `nearside-gateway${suffix}.service`}
+  const suffix = resolve(home) === resolve(userHome, '.nearside-server') ? '' : `-${createHash('sha256').update(resolve(home)).digest('hex').slice(0, 8)}`
+  return {label: `nearside-server.gateway${suffix.replace('-', '.')}`, unit: `nearside-server-gateway${suffix}.service`}
 }
 
 const xml = value => value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
@@ -140,7 +140,7 @@ export function createService({
       },
       logs({follow}) {
         const log = join(homePaths(home).logs, 'gateway.log')
-        if (!existsSync(log)) { process.stdout.write('还没有日志：网关尚未运行过。先运行 `nearside gateway install` 或 `nearside gateway run`。\n'); return 0 }
+        if (!existsSync(log)) { process.stdout.write('还没有日志：网关尚未运行过。先运行 `nearside-server gateway install` 或 `nearside-server gateway run`。\n'); return 0 }
         return run('tail', ['-n', '200', ...(follow ? ['-f'] : []), log], {inherit: true}).status
       },
     }

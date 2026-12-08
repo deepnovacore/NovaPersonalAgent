@@ -6,7 +6,7 @@
  * Resolution everywhere: an explicit path (environment or a user setting) is honoured as-is; otherwise the new root
  * once the move is done or when there is no legacy data; otherwise the legacy root (a real directory, or a link the
  * user created). Nothing moves on startup: existing users keep working from the legacy root until they run
- * `npa migrate-data` with Nova closed. A pending move journal blocks every writer until that command finishes or
+ * `nearside migrate-data` with Nova closed. A pending move journal blocks every writer until that command finishes or
  * rolls it back. A fresh install never creates the legacy root.
  */
 import * as nodeFs from 'node:fs'
@@ -66,8 +66,8 @@ export class DataRootMigrationPendingError extends Error {
   readonly code = 'data_root_migration_pending'
   constructor(readonly journal: string, readonly lock?: string) {
     super(lock === undefined
-      ? `Nova data migration is incomplete (${journal}). Quit Nova and run \`npa migrate-data\` to finish or roll it back.`
-      : `Nova data migration is running or was interrupted (${lock}). Wait for \`npa migrate-data\` to finish; if none is running, run it again.`)
+      ? `Nova data migration is incomplete (${journal}). Quit Nova and run \`nearside migrate-data\` to finish or roll it back.`
+      : `Nova data migration is running or was interrupted (${lock}). Wait for \`nearside migrate-data\` to finish; if none is running, run it again.`)
   }
 }
 
@@ -412,7 +412,7 @@ export function inspectDataRootMigration(options: {readonly home: string; readon
 
 /**
  * The explicit, idempotent move of the legacy data root into the new root by same-volume, no-clobber renames.
- * Called only by `npa migrate-data` while holding the migrator lock with Nova stopped. Never copies, never
+ * Called only by `nearside migrate-data` while holding the migrator lock with Nova stopped. Never copies, never
  * overwrites, refuses on any conflict before the first rename, and removes the journal only once every step is
  * either committed or exactly reverted; otherwise the journal stays and blocks every writer.
  */
@@ -482,7 +482,7 @@ export function migrateDataRoot(options: DataRootMigrationOptions): DataRootMigr
       : `cannot move ${failure.counterpart} back to ${failure.path}: ${exists(fs, failure.path) ? 'both exist' : 'neither exists'}; compare both locations and move the copy that is not yours out of the way`] : failure === null ? [] : [`rollback stopped: ${(failure as Error).message}`]
     const strays = conflicts.map(path => `${path} appeared after the migration started; move it out of the way (it is not part of the move)`)
     return skipped(reason, conflicts.length > 0 ? conflicts : undefined, [...strays, ...blocked, ...remaining.reverse().map(describeOp),
-      `then run \`npa migrate-data\` again, which finishes or rolls back from ${journalPath}`])
+      `then run \`nearside migrate-data\` again, which finishes or rolls back from ${journalPath}`])
   }
   if (pending && !inLinkPhase(fs, legacyRoot, root)) {
     // Something may have written into the new root since the journal was published: re-check before moving.
@@ -502,7 +502,7 @@ export function migrateDataRoot(options: DataRootMigrationOptions): DataRootMigr
     options.beforeCommit?.()
   } catch (error) {
     // Everything has moved and the link works; the journal stays so a rerun finishes the rewrites and the marker.
-    return skipped('failed', undefined, [`updating saved paths failed (${(error as Error).message})`, `run \`npa migrate-data\` again to finish from ${journalPath}`])
+    return skipped('failed', undefined, [`updating saved paths failed (${(error as Error).message})`, `run \`nearside migrate-data\` again to finish from ${journalPath}`])
   }
   const backups = ops.filter(op => op.kind === 'backup').map(op => op.to)
   const moved = ops.filter(op => op.kind === 'move').length

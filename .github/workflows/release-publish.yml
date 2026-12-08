@@ -111,8 +111,8 @@ jobs:
           test -n "$tarball"
           tarball="$(realpath "$tarball")"
           npm install --prefix npm-smoke --ignore-scripts "$tarball"
-          test "$(npm-smoke/node_modules/.bin/novapersonal --version)" = "${{ inputs.release_version }}"
-          npm-smoke/node_modules/.bin/novapersonal --help
+          test "$(npm-smoke/node_modules/.bin/nearside --version)" = "${{ inputs.release_version }}"
+          npm-smoke/node_modules/.bin/nearside --help
       - name: Create GitHub release, publish npm package, and verify propagation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,9 +151,9 @@ jobs:
           test "$published" = "1"
           prefix="$(mktemp -d)"
           npm install --global --prefix "$prefix" "nova-personal-agent@$RELEASE_VERSION" "nova-personal-agent-server@$RELEASE_VERSION"
-          test "$("$prefix/bin/novapersonal" --version)" = "$RELEASE_VERSION"
-          "$prefix/bin/novapersonal" --help
+          test "$("$prefix/bin/nearside" --version)" = "$RELEASE_VERSION"
           "$prefix/bin/nearside" --help
+          "$prefix/bin/nearside-server" --help
       - uses: actions/upload-artifact@v4
         if: always()
         with:

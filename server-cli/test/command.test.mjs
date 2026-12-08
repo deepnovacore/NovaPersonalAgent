@@ -15,7 +15,7 @@ import {createService, defaultRun, launchdPlist, serviceNames, systemdUnit} from
 import {doctor} from '../src/doctor.mjs'
 import {onboard} from '../src/onboard.mjs'
 
-const scratch = () => mkdtempSync(join(tmpdir(), 'nearside-cli-'))
+const scratch = () => mkdtempSync(join(tmpdir(), 'nearside-server-cli-'))
 const collect = () => { const lines = []; return {write: text => lines.push(text), text: () => lines.join('')} }
 
 test('help and malformed arguments never load the runtime', async () => {
@@ -25,7 +25,7 @@ test('help and malformed arguments never load the runtime', async () => {
     const out = collect()
     assert.equal(await main(args, {...out, environment: {HOME: scratch()}, load: () => assert.fail('runtime loaded'),
       createService: () => assert.fail('service created')}), code, args.join(' '))
-    assert.match(out.text(), /Usage: nearside/u)
+    assert.match(out.text(), /Usage: nearside-server/u)
   }
   assert.deepEqual(parse(['--home', '/h', 'logs', '-f']), {command: 'logs', sub: '-f', rest: [], home: '/h'})
 })
@@ -89,7 +89,7 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
 
 test('an empty HOME falls back to the account home instead of the current directory', () => {
   assert.equal(userHome({HOME: ''}), userInfo().homedir)
-  assert.equal(resolveHome(undefined, {HOME: ''}), join(userInfo().homedir, '.nearside'))
+  assert.equal(resolveHome(undefined, {HOME: ''}), join(userInfo().homedir, '.nearside-server'))
 })
 
 test('an empty SERVER_PORT in server.env falls back to the default port', () => {
@@ -108,9 +108,9 @@ test('server.env is written through a fresh private temporary file and leaves no
   assert.deepEqual(readdirSync(home), ['server.env'])
 })
 
-test('an empty NEARSIDE_HOME counts as unset', () => {
-  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: ''}), '/u/.nearside')
-  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: '/x'}), '/x')
+test('an empty NEARSIDE_SERVER_HOME counts as unset', () => {
+  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_SERVER_HOME: ''}), '/u/.nearside-server')
+  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_SERVER_HOME: '/x'}), '/x')
   assert.equal(resolveHome('/x/', {}), '/x', 'a trailing slash is dropped, so a symlinked home is not followed')
 })
 
@@ -154,7 +154,7 @@ test('gateway run needs onboarding first, then reuses the runtime entry with a h
   const out = collect()
   const options = {environment: {}, ...out, platform: 'darwin', arch: 'arm64'}
   assert.equal(await main(['--home', home, 'gateway', 'run'], {...options, load: () => assert.fail('loaded')}), 2)
-  assert.match(out.text(), /nearside onboard/u)
+  assert.match(out.text(), /nearside-server onboard/u)
   writeFileSync(join(home, 'server.env'), 'DASHSCOPE_API_KEY=k\n', {mode: 0o600})
   const calls = []
   const modules = {
@@ -211,13 +211,13 @@ test('service lifecycle commands drive the platform manager', async () => {
 })
 
 test('launchd and systemd units run the gateway from this home and quote safely', () => {
-  const input = {node: '/n/node', bin: '/p/bin/nearside.mjs', home: '/h/a&b "c"$d', path: '/usr/bin:$X%'}
+  const input = {node: '/n/node', bin: '/p/bin/nearside-server.mjs', home: '/h/a&b "c"$d', path: '/usr/bin:$X%'}
   const plist = launchdPlist(input)
   assert.match(plist, /<string>\/h\/a&amp;b "c"\$d<\/string>/u)
   assert.match(plist, /<string>gateway<\/string>\s*<string>run<\/string>/u)
   assert.match(plist, /\/h\/a&amp;b "c"\$d\/logs\/gateway\.log/u)
   const unit = systemdUnit(input)
-  assert.match(unit, /^ExecStart="\/n\/node" "\/p\/bin\/nearside\.mjs" "--home" "\/h\/a&b \\"c\\"\$\$d" "gateway" "run"$/mu)
+  assert.match(unit, /^ExecStart="\/n\/node" "\/p\/bin\/nearside-server\.mjs" "--home" "\/h\/a&b \\"c\\"\$\$d" "gateway" "run"$/mu)
   // Environment= does not expand `$`, only `%` specifiers.
   assert.match(unit, /^Environment="PATH=\/usr\/bin:\$X%%"$/mu)
   for (const bad of ['/h/a\nExecStartPre=/bin/sh', '/h/a\rb', '/h/\u0001', '/h/\u007f']) {
@@ -227,22 +227,22 @@ test('launchd and systemd units run the gateway from this home and quote safely'
 })
 
 test('each home gets its own service names; the default home keeps the plain ones', () => {
-  assert.deepEqual(serviceNames('/u/.nearside', '/u'), {label: 'nearside.gateway', unit: 'nearside-gateway.service'})
+  assert.deepEqual(serviceNames('/u/.nearside-server', '/u'), {label: 'nearside-server.gateway', unit: 'nearside-server-gateway.service'})
   const a = serviceNames('/u/a', '/u'), b = serviceNames('/u/b', '/u')
-  assert.match(a.label, /^nearside\.gateway\.[0-9a-f]{8}$/u)
-  assert.match(a.unit, /^nearside-gateway-[0-9a-f]{8}\.service$/u)
+  assert.match(a.label, /^nearside-server\.gateway\.[0-9a-f]{8}$/u)
+  assert.match(a.unit, /^nearside-server-gateway-[0-9a-f]{8}\.service$/u)
   assert.notEqual(a.label, b.label)
-  assert.equal(a.unit.slice(17, 25), a.label.slice(17))
+  assert.equal(a.unit.slice(24, 32), a.label.slice(24))
 })
 
 test('systemd manager restarts on install so a re-run picks up new configuration, and refuses unsafe paths', () => {
   const userHome = scratch()
   const commands = []
   const run = (command, args) => { commands.push([command, ...args].join(' ')); return {status: 0, stdout: ''} }
-  const manager = createService({platform: 'linux', home: join(userHome, '.nearside'), bin: '/b', node: '/n', path: '/bin', userHome, run})
+  const manager = createService({platform: 'linux', home: join(userHome, '.nearside-server'), bin: '/b', node: '/n', path: '/bin', userHome, run})
   assert.equal(manager.install(), true)
-  assert.deepEqual(commands, ['systemctl --user daemon-reload', 'systemctl --user enable nearside-gateway.service',
-    'systemctl --user restart nearside-gateway.service'])
+  assert.deepEqual(commands, ['systemctl --user daemon-reload', 'systemctl --user enable nearside-server-gateway.service',
+    'systemctl --user restart nearside-server-gateway.service'])
   const unsafe = createService({platform: 'linux', home: join(userHome, 'x\ny'), bin: '/b', node: '/n', path: '/bin', userHome, run})
   commands.length = 0
   assert.equal(unsafe.install(), false)
@@ -266,13 +266,13 @@ test('launchd manager bootstraps, reports pid and boots out', () => {
     if (args[0] === 'bootout') loaded = false
     return {status: 0, stdout: ''}
   }
-  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, uid: 501, run})
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside-server'), bin: '/b', userHome, uid: 501, run})
   assert.equal(manager.install(), true)
-  assert.ok(readFileSync(manager.file, 'utf8').includes('<string>nearside.gateway</string>'))
+  assert.ok(readFileSync(manager.file, 'utf8').includes('<string>nearside-server.gateway</string>'))
   assert.deepEqual(manager.state(), {running: true, pid: 7})
   assert.equal(manager.stop(), true)
   assert.ok(commands.includes(`launchctl bootstrap gui/501 ${manager.file}`))
-  assert.ok(commands.includes('launchctl bootout gui/501/nearside.gateway'))
+  assert.ok(commands.includes('launchctl bootout gui/501/nearside-server.gateway'))
   assert.equal(createService({platform: 'win32'}), undefined)
 })
 
@@ -287,7 +287,7 @@ test('launchd install waits for an asynchronous bootout and retries a bootstrap 
     if (args[0] === 'bootstrap') { const status = failures.shift(); if (status) return {status, stdout: ''}; loaded = true }
     return {status: 0, stdout: ''}
   }
-  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, uid: 501, run, sleep: ms => sleeps.push(ms)})
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside-server'), bin: '/b', userHome, uid: 501, run, sleep: ms => sleeps.push(ms)})
   assert.equal(manager.install(), true)
   // Still listed right after bootout: install polls instead of skipping bootstrap because the old job looks loaded.
   assert.deepEqual(commands, ['print', 'bootout', 'print', 'print', 'print', 'print', 'bootstrap', 'bootstrap', 'bootstrap'])
@@ -301,7 +301,7 @@ test('launchd install waits for an asynchronous bootout and retries a bootstrap 
 
 test('launchd logs explain a missing log instead of failing in tail', () => {
   const userHome = scratch()
-  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, run: () => assert.fail('tail ran')})
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside-server'), bin: '/b', userHome, run: () => assert.fail('tail ran')})
   const writes = [], write = process.stdout.write
   process.stdout.write = text => { writes.push(String(text)); return true }
   try { assert.equal(manager.logs({follow: true}), 0) } finally { process.stdout.write = write }
@@ -320,7 +320,7 @@ test('doctor names each problem with its fix', async () => {
   assert.match(out.text(), /✓ Node\.js 22\.14\.0/u)
   assert.match(out.text(), /chmod 600/u)
   assert.match(out.text(), /缺少 DOUBAO_BIGMODEL_API_KEY、DEEPSEEK_API_KEY/u)
-  assert.match(out.text(), /nearside gateway install/u)
+  assert.match(out.text(), /nearside-server gateway install/u)
   assert.deepEqual(missingKeys({PIPELINE_MODE: 'cascaded', CASCADE_LLM_PROVIDER: 'ark', DOUBAO_BIGMODEL_API_KEY: 'x'}), [])
   assert.equal(missingKeys({PIPELINE_MODE: 'integrated', INTEGRATED_PROVIDER: 'openai'}), undefined)
 })
@@ -430,7 +430,7 @@ test('onboard cancelled before writing leaves no configuration', async () => {
 test('CLI failures do not expose private file paths', () => {
   const privatePath = fileURLToPath(new URL('..', import.meta.url))
   const home = scratch()
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/nearside.mjs', import.meta.url)), '--home', home, 'space', 'status'],
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../bin/nearside-server.mjs', import.meta.url)), '--home', home, 'space', 'status'],
     {encoding: 'utf8', env: {PATH: process.env.PATH, HOME: home}})
   assert.equal(result.status, 2)
   assert.ok(!result.stderr.includes(privatePath))

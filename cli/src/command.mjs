@@ -4,18 +4,16 @@ import { migrateData } from './migrate-data.mjs'
 import { assertNoPendingDataRootMigration } from './data-root.mjs'
 import { homedir } from 'node:os'
 
-export const HELP_TEXT = `Usage: npa [start|config|doctor|reset-state|migrate-data|--version|--help]
+export const HELP_TEXT = `Usage: nearside [start|config|doctor|reset-state|migrate-data|--version|--help]
 
-  npa                  Install if needed and launch NearSide
-  npa start            Install if needed and launch NearSide
-  npa config           Open the desktop settings window
-  npa doctor           Inspect local installation and configuration status
-  npa doctor --online  Also test voice keys set in the environment against their provider
-  npa reset-state      Move an unreadable personal state aside (quit Nova first); prints both paths
-  npa migrate-data     Move local data from ~/.nova-audio-agent to ~/.nova-personal-agent (optional; quit Nova first)
-  npa migrate-data --dry-run  Show what would move, conflicts and sizes without changing anything
-
-novapersonal and novaaudio remain aliases of npa.`
+  nearside                  Install if needed and launch NearSide
+  nearside start            Install if needed and launch NearSide
+  nearside config           Open the desktop settings window
+  nearside doctor           Inspect local installation and configuration status
+  nearside doctor --online  Also test voice keys set in the environment against their provider
+  nearside reset-state      Move an unreadable personal state aside (quit Nova first); prints both paths
+  nearside migrate-data     Move local data from ~/.nova-audio-agent to ~/.nova-personal-agent (optional; quit Nova first)
+  nearside migrate-data --dry-run  Show what would move, conflicts and sizes without changing anything`
 
 const VOICE_KEY_SOURCES = Object.freeze({settings: 'saved in settings', environment: 'set in environment', missing: 'missing'})
 // Names the selected providers so a missing key reads against the provider that needs it.
@@ -67,7 +65,7 @@ export async function main(argv, {
       if (report.voice.keys.length === 0) stdout.write('  No cloud API key required by the selected providers.\n')
       for (const key of report.voice.keys) stdout.write(`  ${key.name}: ${VOICE_KEY_SOURCES[key.source ?? 'missing']}${key.probe ? ` (${VOICE_KEY_PROBES[key.probe] ?? key.probe})` : ''}\n`)
       if (online && report.voice.keys.some(key => key.source === 'settings')) stdout.write('  Saved keys are encrypted; test them in the desktop setup window.\n')
-      if (missingVoiceKeys.length > 0) stdout.write(`First run: start \`npa\` and enter ${missingVoiceKeys.map(key => key.name).join(', ')} in the setup window that opens.\n`)
+      if (missingVoiceKeys.length > 0) stdout.write(`First run: start \`nearside\` and enter ${missingVoiceKeys.map(key => key.name).join(', ')} in the setup window that opens.\n`)
     }
     if (report.capabilities !== undefined) {
       const status = report.capabilities

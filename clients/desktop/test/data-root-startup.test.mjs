@@ -36,7 +36,7 @@ test('startup never moves anything: an existing user keeps resolving the legacy 
     assert.deepEqual(checkDataRootStartup({home: directory}), {ok: true, root: legacy, legacy: true})
     assert.equal(defaultDataPath('blackboard.sqlite', directory), '~/.nova-audio-agent/blackboard.sqlite')
   }
-  assert.deepEqual(legacyDataRootNotice({home: directory}), {kind: 'legacy', path: '~/.nova-audio-agent', command: 'npa migrate-data'})
+  assert.deepEqual(legacyDataRootNotice({home: directory}), {kind: 'legacy', path: '~/.nova-audio-agent', command: 'nearside migrate-data'})
   assert.deepEqual(tree(directory), before)
   assert.equal(fs.existsSync(join(directory, '.nova-personal-agent')), false)
 })
@@ -87,7 +87,7 @@ test('the journal wins over the marker, a held migrator lock stops startup, and 
   fs.writeFileSync(join(root, DATA_ROOT_MARKER), '{}')
   // Migrated, but the compatibility link is missing: still the new root, with a repair notice.
   assert.deepEqual(checkDataRootStartup({home: directory}), {ok: true, root, legacy: false, linkBroken: true})
-  assert.deepEqual(legacyDataRootNotice({home: directory}), {kind: 'link', path: '~/.nova-audio-agent', command: 'npa migrate-data'})
+  assert.deepEqual(legacyDataRootNotice({home: directory}), {kind: 'link', path: '~/.nova-audio-agent', command: 'nearside migrate-data'})
   fs.symlinkSync(join(directory, 'elsewhere'), legacy, 'dir')
   assert.equal(checkDataRootStartup({home: directory}).linkBroken, true, 'a link elsewhere is broken too')
   fs.unlinkSync(legacy)

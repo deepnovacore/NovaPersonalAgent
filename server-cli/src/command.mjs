@@ -5,7 +5,7 @@ import {
   composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, updateEnvFile, userHome, validKey,
 } from './home.mjs'
 
-export const HELP = `Usage: nearside [--home DIR] <command>
+export const HELP = `Usage: nearside-server [--home DIR] <command>
 
   onboard                    Interactive setup: credentials, voice pipeline, background service, phone
   gateway run                Run the gateway in the foreground
@@ -23,14 +23,14 @@ export const HELP = `Usage: nearside [--home DIR] <command>
   space invite               Show a join QR for a phone and admit it after the six digits match
   space remove DEVICE        Remove a device from the Space
 
-Home: --home, NEARSIDE_HOME, or ~/.nearside (server.env, token, data/, logs/).
+Home: --home, NEARSIDE_SERVER_HOME, or ~/.nearside-server (server.env, token, data/, logs/).
 `
 const modules = {
   entry: '../runtime/dist/src/server-entry.js',
   config: '../runtime/dist/src/server/server-config.js',
   space: '../runtime/scripts/space-device.mjs',
 }
-const BIN = fileURLToPath(new URL('../bin/nearside.mjs', import.meta.url))
+const BIN = fileURLToPath(new URL('../bin/nearside-server.mjs', import.meta.url))
 const TARGETS = {'linux-x64': 'linux-x64-gnu', 'darwin-arm64': 'darwin-arm64'}
 
 const ARITY = {
@@ -93,7 +93,7 @@ export async function main(argv, {
     ensureHome(home)
     try { updateEnvFile(paths.env, {[key]: sub === 'set' ? value : undefined}) }
     catch (error) { if (error?.name !== 'ServerConfigurationError') throw error; write(`${error.message}。\n`); return 2 }
-    write(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside gateway restart\` 生效。\n`)
+    write(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside-server gateway restart\` 生效。\n`)
     return 0
   }
 
@@ -124,8 +124,8 @@ export async function main(argv, {
   if (command === 'space') return await space(composed(), [sub, ...rest])
 
   if (command === 'gateway' && sub === 'run') {
-    if (target === undefined) { write('nearside gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
-    if (!existsSync(paths.env)) { write(`尚未配置：先运行 \`nearside onboard\`（将创建 ${paths.env}）。\n`); return 2 }
+    if (target === undefined) { write('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
+    if (!existsSync(paths.env)) { write(`尚未配置：先运行 \`nearside-server onboard\`（将创建 ${paths.env}）。\n`); return 2 }
     const env = composed()
     ensureHome(home)
     await ensureToken(env)
@@ -135,7 +135,7 @@ export async function main(argv, {
   }
 
   const manager = await service()
-  if (manager === undefined) { write('当前平台不支持后台服务；用 `nearside gateway run` 前台运行。\n'); return 2 }
+  if (manager === undefined) { write('当前平台不支持后台服务；用 `nearside-server gateway run` 前台运行。\n'); return 2 }
   if (command === 'logs') return manager.logs({follow: sub !== ''})
   if (sub === 'status') {
     const env = composed()
@@ -144,21 +144,21 @@ export async function main(argv, {
     const reachable = await probe(env.SERVER_PORT)
     write(`服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`)
     write(`端口：127.0.0.1:${env.SERVER_PORT} ${reachable ? '可连接' : '无响应'}\n`)
-    write(`配置：${paths.env}${existsSync(paths.env) ? '' : '（不存在，先运行 nearside onboard）'}\n`)
+    write(`配置：${paths.env}${existsSync(paths.env) ? '' : '（不存在，先运行 nearside-server onboard）'}\n`)
     if (installed) write(`单元：${manager.file}\n`)
     return reachable ? 0 : 1
   }
   if (sub === 'install') {
-    if (target === undefined) { write('nearside gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
-    if (!existsSync(paths.env)) { write('尚未配置：先运行 `nearside onboard`。\n'); return 2 }
+    if (target === undefined) { write('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
+    if (!existsSync(paths.env)) { write('尚未配置：先运行 `nearside-server onboard`。\n'); return 2 }
     await ensureToken(composed())
     if (!manager.install()) { write('✗ 安装失败。\n'); return 1 }
     write(`✓ 已安装并启动后台服务：${manager.file}\n`)
     if (platform === 'linux') write('提示：若要登出后仍常驻，运行 `loginctl enable-linger`。\n')
     return 0
   }
-  if (!manager.installed()) { write('后台服务未安装：先运行 `nearside gateway install`。\n'); return sub === 'uninstall' ? 0 : 2 }
+  if (!manager.installed()) { write('后台服务未安装：先运行 `nearside-server gateway install`。\n'); return sub === 'uninstall' ? 0 : 2 }
   const ok = manager[sub]()
-  write(ok ? `✓ ${{uninstall: '已卸载', start: '已启动', stop: '已停止', restart: '已重启'}[sub]}\n` : `✗ ${sub} 失败，运行 \`nearside logs\` 查看。\n`)
+  write(ok ? `✓ ${{uninstall: '已卸载', start: '已启动', stop: '已停止', restart: '已重启'}[sub]}\n` : `✗ ${sub} 失败，运行 \`nearside-server logs\` 查看。\n`)
   return ok ? 0 : 1
 }
