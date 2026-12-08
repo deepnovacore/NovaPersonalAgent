@@ -864,6 +864,7 @@ export class RealtimeAssembly {
             name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
           // 12 §7.1: "查看进展" from another device reaches the memory worker, which hands it here.
+          // eslint-disable-next-line @typescript-eslint/require-await -- async so a throw answers as a rejection
           this.#spaceServedOff = serveForwardedCalls(this.#spaceDirectory, async (_from, method, params) => {
             const task = params !== null && typeof params === 'object' && !Array.isArray(params) ? (params as {task?: unknown}).task : undefined
             if (method !== 'task.progress' || typeof task !== 'string') throw new DeviceCallError('unknown_method')

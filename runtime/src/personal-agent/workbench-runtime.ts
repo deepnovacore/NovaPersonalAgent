@@ -351,7 +351,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
        else if(call.name==='space_task_progress'){
         const q=progressArguments.safeParse(call.arguments)
         const out=!q.success?{error:'invalid_params'}:await (host.spaceTaskProgress?.({conversation:conversation.id,...(q.data.task?{task:q.data.task}:{})})??Promise.resolve({error:'space_unavailable'}))
-        call.result=typeof out.error==='string'?{status:'failed',code:out.error}:{status:'completed',...out} as JsonValue
+        call.result=typeof out.error==='string'?{status:'failed',code:out.error}:{status:'completed',...out}
         call.state='completed';call.finished_at=new Date().toISOString();await save()
        }
        else if(peerByName.has(call.name)){

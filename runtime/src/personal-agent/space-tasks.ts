@@ -613,7 +613,7 @@ class TaskSteps {
       if (saved !== null && typeof saved === 'object' && !Array.isArray(saved)) {
         for (const [task, steps] of Object.entries(saved).slice(-TASK_STEPS_TASKS)) {
           if (!Array.isArray(steps)) continue
-          const read = steps.flatMap(e => e !== null && typeof e === 'object' && typeof e.text === 'string' && typeof e.at === 'string' ? [{text: e.text as string, at: e.at as string}] : [])
+          const read = (steps as unknown[]).flatMap(e => { const step = e !== null && typeof e === 'object' ? e as {text?: unknown, at?: unknown} : {}; return typeof step.text === 'string' && typeof step.at === 'string' ? [{text: step.text, at: step.at}] : [] })
           if (read.length) this.#map.set(task, read.slice(-TASK_STEPS_KEEP))
         }
       }
