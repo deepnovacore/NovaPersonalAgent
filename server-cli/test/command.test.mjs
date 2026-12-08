@@ -7,8 +7,9 @@ import {join} from 'node:path'
 import {PassThrough} from 'node:stream'
 import {fileURLToPath} from 'node:url'
 import {main, parse} from '../src/command.mjs'
-import {composeEnvironment, derivedDefaults, missingKeys, updateEnvText} from '../src/home.mjs'
-import {createService, launchdPlist, systemdUnit} from '../src/service.mjs'
+import {parseEnv} from 'node:util'
+import {composeEnvironment, derivedDefaults, ensureHome, missingKeys, resolveHome, updateEnvText} from '../src/home.mjs'
+import {createService, defaultRun, launchdPlist, serviceNames, systemdUnit} from '../src/service.mjs'
 import {doctor} from '../src/doctor.mjs'
 import {onboard} from '../src/onboard.mjs'
 
@@ -42,6 +43,32 @@ test('env edits keep comments and order, quote when needed, remove on unset', ()
     '# keys\nA=1\nB=\'two words\'\nD="it\'s"\n')
 })
 
+test('every value written to server.env reads back unchanged through util.parseEnv', () => {
+  const values = ['', 'plain', 'two words', "it's", 'say "hi"', `both ' and "`, `all ' " and \``.slice(0, -1) + "x", ' padded ', '#hash', 'a\\nb',
+    `a\\nb'`, '$HOME', 'tab\there', 'ünï ☃', 'k=v', 'trailing\\']
+  for (const value of values) assert.equal(parseEnv(updateEnvText('', {K: value})).K, value, JSON.stringify(value))
+  for (const value of ['a\nb', 'a\rb', 'a\0b', `' " \``]) assert.throws(() => updateEnvText('', {K: value}), {code: 'ERR_ENV_VALUE'}, JSON.stringify(value))
+})
+
+test('changing a key removes every duplicate, including a multi-line quoted one', () => {
+  const text = "A=1\nB='x\ny'\n# keep\nA=2\nB=3\nC=4\n"
+  assert.equal(updateEnvText(text, {A: '9', B: undefined}), 'A=9\n# keep\nC=4\n')
+  assert.deepEqual({...parseEnv(updateEnvText(text, {B: 'new'}))}, {A: '2', B: 'new', C: '4'})
+})
+
+test('an empty NEARSIDE_HOME counts as unset', () => {
+  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: ''}), '/u/.nearside')
+  assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_HOME: '/x'}), '/x')
+})
+
+test('the home, data and logs directories end up private even when they already existed', () => {
+  const home = scratch()
+  mkdirSync(join(home, 'data'), {mode: 0o755}); chmodSync(join(home, 'data'), 0o755)
+  mkdirSync(join(home, 'logs'), {mode: 0o755}); chmodSync(join(home, 'logs'), 0o755)
+  ensureHome(home)
+  for (const path of [home, join(home, 'data'), join(home, 'logs')]) assert.equal(statSync(path).mode & 0o777, 0o700, path)
+})
+
 test('config set/get/list/unset with secrets masked and a private file', async () => {
   const home = join(scratch(), 'home')
   const options = {environment: {}, write: () => {}}
@@ -55,6 +82,8 @@ test('config set/get/list/unset with secrets masked and a private file', async (
   assert.equal(await main(['--home', home, 'config', 'unset', 'SERVER_PORT'], options), 0)
   assert.equal(await main(['--home', home, 'config', 'get', 'SERVER_PORT'], options), 1)
   assert.equal(await main(['--home', home, 'config', 'set', 'bad-key', 'x'], options), 2)
+  assert.equal(await main(['--home', home, 'config', 'set', 'NOTE', 'two\nlines'], options), 2)
+  assert.doesNotMatch(readFileSync(join(home, 'server.env'), 'utf8'), /NOTE/u)
 })
 
 test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', async () => {
@@ -112,19 +141,55 @@ test('service lifecycle commands drive the platform manager', async () => {
   assert.equal(await main(['--home', home, 'logs', '-f'], options), 0)
   assert.equal(await main(['--home', home, 'gateway', 'status'], options), 0)
   assert.deepEqual(calls, ['install', 'start', 'stop', ['logs', true]])
+  assert.equal(await main(['--home', home, 'gateway', 'install'], {...options, platform: 'linux', arch: 'arm64'}), 2)
+  assert.equal(calls.filter(call => call === 'install').length, 1, 'no install on an unsupported architecture')
   assert.match(out.text(), /运行中（pid 42）/u)
   assert.match(out.text(), /127\.0\.0\.1:19876 可连接/u)
 })
 
 test('launchd and systemd units run the gateway from this home and quote safely', () => {
-  const input = {node: '/n/node', bin: '/p/bin/nearside.mjs', home: '/h/a&b "c"', path: '/usr/bin:$X%'}
+  const input = {node: '/n/node', bin: '/p/bin/nearside.mjs', home: '/h/a&b "c"$d', path: '/usr/bin:$X%'}
   const plist = launchdPlist(input)
-  assert.match(plist, /<string>\/h\/a&amp;b "c"<\/string>/u)
+  assert.match(plist, /<string>\/h\/a&amp;b "c"\$d<\/string>/u)
   assert.match(plist, /<string>gateway<\/string>\s*<string>run<\/string>/u)
-  assert.match(plist, /\/h\/a&amp;b "c"\/logs\/gateway\.log/u)
+  assert.match(plist, /\/h\/a&amp;b "c"\$d\/logs\/gateway\.log/u)
   const unit = systemdUnit(input)
-  assert.match(unit, /^ExecStart="\/n\/node" "\/p\/bin\/nearside\.mjs" "--home" "\/h\/a&b \\"c\\"" "gateway" "run"$/mu)
-  assert.match(unit, /^Environment="PATH=\/usr\/bin:\$\$X%%"$/mu)
+  assert.match(unit, /^ExecStart="\/n\/node" "\/p\/bin\/nearside\.mjs" "--home" "\/h\/a&b \\"c\\"\$\$d" "gateway" "run"$/mu)
+  // Environment= does not expand `$`, only `%` specifiers.
+  assert.match(unit, /^Environment="PATH=\/usr\/bin:\$X%%"$/mu)
+  for (const bad of ['/h/a\nExecStartPre=/bin/sh', '/h/a\rb', '/h/\u0001', '/h/\u007f']) {
+    assert.throws(() => systemdUnit({...input, home: bad}), {code: 'ERR_UNIT_VALUE'}, JSON.stringify(bad))
+  }
+  assert.throws(() => systemdUnit({...input, path: '/bin\n[Install]'}), {code: 'ERR_UNIT_VALUE'})
+})
+
+test('each home gets its own service names; the default home keeps the plain ones', () => {
+  assert.deepEqual(serviceNames('/u/.nearside', '/u'), {label: 'nearside.gateway', unit: 'nearside-gateway.service'})
+  const a = serviceNames('/u/a', '/u'), b = serviceNames('/u/b', '/u')
+  assert.match(a.label, /^nearside\.gateway\.[0-9a-f]{8}$/u)
+  assert.match(a.unit, /^nearside-gateway-[0-9a-f]{8}\.service$/u)
+  assert.notEqual(a.label, b.label)
+  assert.equal(a.unit.slice(17, 25), a.label.slice(17))
+})
+
+test('systemd manager restarts on install so a re-run picks up new configuration, and refuses unsafe paths', () => {
+  const userHome = scratch()
+  const commands = []
+  const run = (command, args) => { commands.push([command, ...args].join(' ')); return {status: 0, stdout: ''} }
+  const manager = createService({platform: 'linux', home: join(userHome, '.nearside'), bin: '/b', node: '/n', path: '/bin', userHome, run})
+  assert.equal(manager.install(), true)
+  assert.deepEqual(commands, ['systemctl --user daemon-reload', 'systemctl --user enable nearside-gateway.service',
+    'systemctl --user restart nearside-gateway.service'])
+  const unsafe = createService({platform: 'linux', home: join(userHome, 'x\ny'), bin: '/b', node: '/n', path: '/bin', userHome, run})
+  commands.length = 0
+  assert.equal(unsafe.install(), false)
+  assert.deepEqual(commands, [])
+})
+
+test('Ctrl+C while following logs counts as success', () => {
+  assert.equal(defaultRun('sh', ['-c', 'kill -INT $$'], {inherit: true}).status, 0)
+  assert.equal(defaultRun('sh', ['-c', 'kill -TERM $$'], {inherit: true}).status, 1)
+  assert.equal(process.listenerCount('SIGINT'), 0)
 })
 
 test('launchd manager bootstraps, reports pid and boots out', () => {
@@ -138,7 +203,7 @@ test('launchd manager bootstraps, reports pid and boots out', () => {
     if (args[0] === 'bootout') loaded = false
     return {status: 0, stdout: ''}
   }
-  const manager = createService({platform: 'darwin', home: join(userHome, 'h'), bin: '/b', userHome, uid: 501, run})
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside'), bin: '/b', userHome, uid: 501, run})
   assert.equal(manager.install(), true)
   assert.ok(readFileSync(manager.file, 'utf8').includes('<string>nearside.gateway</string>'))
   assert.deepEqual(manager.state(), {running: true, pid: 7})
@@ -182,11 +247,12 @@ function scripted(lines) {
 test('onboard writes a private configuration, installs the service and adds a phone', async () => {
   const root = scratch()
   const home = join(root, 'home')
-  const io = scripted(['2', 'volc-key', 'ds-key', '', '', 'y', 'y'])
+  const io = scripted(['2', 'volc-key', 'ds-key', '', '', 'y', 'y', 'https://hub.example'])
   const events = []
   const code = await onboard({home, environment: {}, ...io, legacyEnvPath: join(root, 'missing.env'),
-    service: {install: () => events.push('install') > 0, start: () => events.push('start') > 0},
-    ensureToken: env => events.push(['token', env.SERVER_TOKEN_FILE]),
+    service: {install: () => events.push('install') > 0, start: () => assert.fail('install already (re)starts')},
+    // Asynchronous like the real one: the service must not be installed before the token exists.
+    ensureToken: async env => { await new Promise(resolve => setTimeout(resolve, 20)); events.push(['token', env.SERVER_TOKEN_FILE]) },
     waitForPort: async port => events.push(['wait', port]) > 0,
     space: async (_env, args) => { events.push(args); return 0 }})
   assert.equal(code, 0, io.text())
@@ -196,8 +262,39 @@ test('onboard writes a private configuration, installs the service and adds a ph
   assert.match(text, /SERVER_PORT=19876/u)
   assert.doesNotMatch(text, /TAVILY/u)
   assert.equal(statSync(join(home, 'server.env')).mode & 0o777, 0o600)
-  assert.deepEqual(events, [['token', join(home, 'token')], 'install', 'start', ['wait', '19876'], ['create'], ['invite']])
+  assert.deepEqual(events, [['token', join(home, 'token')], 'install', ['wait', '19876'], ['create', 'https://hub.example'], ['invite']])
   assert.doesNotMatch(io.text(), /volc-key/u)
+})
+
+test('onboard stops before the service when creating the token fails', async () => {
+  const home = join(scratch(), 'home')
+  const io = scripted(['1', 'key', '', '', 'y'])
+  await assert.rejects(onboard({home, environment: {}, ...io, legacyEnvPath: undefined,
+    service: {install: () => assert.fail('installed without a token')}, ensureToken: async () => { throw new Error('token_failed') },
+    waitForPort: async () => true, space: async () => 0}), /token_failed/u)
+})
+
+test('onboard uses NOVA_HUB_URL when set, and without one skips sync on an empty answer', async () => {
+  const base = {environment: {}, legacyEnvPath: undefined, service: {install: () => true}, ensureToken: () => {}, waitForPort: async () => true}
+  const seen = []
+  const space = async (_env, args) => { seen.push(args); return 0 }
+  let io = scripted(['1', 'key', '', '', 'y', 'y'])
+  assert.equal(await onboard({...base, home: join(scratch(), 'home'), environment: {NOVA_HUB_URL: 'https://set.example'}, ...io, space}), 0, io.text())
+  assert.deepEqual(seen, [['create', 'https://set.example'], ['invite']])
+  io = scripted(['1', 'key', '', '', 'y', 'y', ''])
+  assert.equal(await onboard({...base, home: join(scratch(), 'home'), ...io, space: () => assert.fail('space without a hub')}), 0, io.text())
+  assert.match(io.text(), /已跳过/u)
+})
+
+test('onboard refuses a terminal whose output is redirected, so API keys are never echoed', async () => {
+  const home = join(scratch(), 'home')
+  const input = Object.assign(new PassThrough(), {isTTY: true})
+  const output = collect()
+  const code = await onboard({home, environment: {}, input, output: {write: output.write, isTTY: false}, legacyEnvPath: undefined,
+    service: undefined, ensureToken: () => assert.fail('token'), waitForPort: async () => true, space: async () => 0})
+  assert.equal(code, 2)
+  assert.match(output.text(), /交互终端/u)
+  assert.throws(() => statSync(join(home, 'server.env')))
 })
 
 test('onboard imports a legacy configuration and keeps its values', async () => {

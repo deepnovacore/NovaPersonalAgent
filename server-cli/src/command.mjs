@@ -1,7 +1,9 @@
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, resolveHome, updateEnvFile, validKey} from './home.mjs'
+import {
+  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, updateEnvFile, validKey,
+} from './home.mjs'
 
 export const HELP = `Usage: nearside [--home DIR] <command>
 
@@ -87,6 +89,7 @@ export async function main(argv, {
       if (!Object.hasOwn(values, key)) return 1
       write(`${mask(key, values[key])}\n`); return 0
     }
+    if (sub === 'set' && !representable(value)) { write('值不能含换行或 NUL，也不能同时含 \' " ` 三种引号。\n'); return 2 }
     ensureHome(home)
     updateEnvFile(paths.env, {[key]: sub === 'set' ? value : undefined})
     write(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside gateway restart\` 生效。\n`)
@@ -145,6 +148,7 @@ export async function main(argv, {
     return reachable ? 0 : 1
   }
   if (sub === 'install') {
+    if (target === undefined) { write('nearside gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
     if (!existsSync(paths.env)) { write('尚未配置：先运行 `nearside onboard`。\n'); return 2 }
     await ensureToken(composed())
     if (!manager.install()) { write('✗ 安装失败。\n'); return 1 }

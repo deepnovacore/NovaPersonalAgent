@@ -39,6 +39,8 @@ export async function onboard({
   service, ensureToken, waitForPort, space,
 }) {
   const say = text => output.write(text)
+  // A terminal on input with output redirected would echo typed API keys: the terminal stays cooked when readline cannot drive it.
+  if (input.isTTY && !output.isTTY) { say('请在交互终端运行 nearside onboard，不要重定向输出。\n'); return 2 }
   const paths = homePaths(home)
   const io = prompter(input, output)
   const yes = async (question, fallback) => {
@@ -88,7 +90,7 @@ export async function onboard({
     writeEnvText(paths.env, updateEnvText(baseText, changes))
     written = true
     const composed = composeEnvironment(home, {...environment})
-    ensureToken(composed)
+    await ensureToken(composed)
     say(`\n✓ 已写入 ${paths.env}\n`)
 
     if (service === undefined) {
@@ -99,7 +101,8 @@ export async function onboard({
       say('之后可运行 `nearside gateway install`，或用 `nearside gateway run` 前台运行。\n')
       return 0
     }
-    if (!service.install() || !service.start()) { say('✗ 后台服务启动失败，运行 `nearside doctor` 查看原因。\n'); return 1 }
+    // install() (re)starts the service, so a re-run picks up the new configuration.
+    if (!service.install()) { say('✗ 后台服务启动失败，运行 `nearside doctor` 查看原因。\n'); return 1 }
     say('正在等待服务就绪…\n')
     if (!await waitForPort(composed.SERVER_PORT)) {
       say('✗ 服务未在 30 秒内就绪，运行 `nearside logs` 查看日志。\n')
@@ -107,8 +110,13 @@ export async function onboard({
     }
     say(`✓ 网关已在 127.0.0.1:${composed.SERVER_PORT} 运行\n`)
     if (await yes('现在开启多设备同步并添加一台手机？', true)) {
+      const hub = composed.NOVA_HUB_URL?.trim() || await io.ask('同步服务器地址（https://…，留空跳过）：')
+      if (!hub) {
+        say('已跳过。之后可运行 `nearside space create https://…` 与 `nearside space invite` 添加手机。\n')
+        return 0
+      }
       io.close()
-      const created = await space(composed, ['create'])
+      const created = await space(composed, ['create', hub])
       if (created !== 0) return created
       return await space(composed, ['invite'])
     }

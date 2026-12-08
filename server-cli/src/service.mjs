@@ -1,19 +1,31 @@
 /** Background gateway as a per-user system service: launchd on macOS, systemd --user on Linux. */
 import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs'
 import {connect} from 'node:net'
 import {homedir} from 'node:os'
-import {dirname, join} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {homePaths} from './home.mjs'
 
-export const LABEL = 'nearside.gateway'
-export const UNIT = 'nearside-gateway.service'
+/** The default home keeps the plain names; any other `--home` gets its own, so several instances can be installed. */
+export function serviceNames(home, userHome = homedir()) {
+  const suffix = resolve(home) === resolve(userHome, '.nearside') ? '' : `-${createHash('sha256').update(resolve(home)).digest('hex').slice(0, 8)}`
+  return {label: `nearside.gateway${suffix.replace('-', '.')}`, unit: `nearside-gateway${suffix}.service`}
+}
 
 const xml = value => value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
-// systemd: quote every word; escape backslash, quote and the specifier/variable sigils.
-const unitWord = value => `"${value.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"').replace(/%/gu, '%%').replace(/\$/gu, '$$$$')}"`
+// systemd: one line per setting, so line breaks and other control characters cannot be written at all.
+const unitSafe = value => {
+  if (/[\u0000-\u001f\u007f]/u.test(value)) throw Object.assign(new Error('unit_value_not_representable'), {code: 'ERR_UNIT_VALUE'})
+  return value
+}
+// Quote every word; escape backslash, quote and the specifier sigil. ExecStart also expands `$`; Environment= does not.
+const unitWord = (value, {exec = true} = {}) => {
+  const escaped = unitSafe(value).replace(/\\/gu, '\\\\').replace(/"/gu, '\\"').replace(/%/gu, '%%')
+  return `"${exec ? escaped.replace(/\$/gu, '$$$$') : escaped}"`
+}
 
-export function launchdPlist({node, bin, home, path}) {
+export function launchdPlist({node, bin, home, path, label = serviceNames(home).label}) {
   const args = [node, bin, '--home', home, 'gateway', 'run'].map(arg => `    <string>${xml(arg)}</string>`).join('\n')
   const log = xml(join(homePaths(home).logs, 'gateway.log'))
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -21,7 +33,7 @@ export function launchdPlist({node, bin, home, path}) {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${LABEL}</string>
+  <string>${xml(label)}</string>
   <key>ProgramArguments</key>
   <array>
 ${args}
@@ -56,7 +68,7 @@ After=network-online.target
 
 [Service]
 ExecStart=${[node, bin, '--home', home, 'gateway', 'run'].map(unitWord).join(' ')}
-Environment=${unitWord(`PATH=${path}`)}
+Environment=${unitWord(`PATH=${path}`, {exec: false})}
 Restart=on-failure
 RestartSec=5
 
@@ -65,20 +77,29 @@ WantedBy=default.target
 `
 }
 
-/** `run(command, args)` returns {status, stdout}; `inherit` streams to the terminal (logs -f). */
+/**
+ * `run(command, args)` returns {status, stdout}; `inherit` streams to the terminal (logs -f).
+ * There Ctrl+C is how the user stops following: this process ignores it while the child runs, and it counts as success.
+ */
 export function defaultRun(command, args, {inherit = false} = {}) {
-  const result = spawnSync(command, args, {encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe'})
-  return {status: result.status ?? 1, stdout: result.stdout ?? ''}
+  const ignore = () => {}
+  if (inherit) process.on('SIGINT', ignore)
+  try {
+    const result = spawnSync(command, args, {encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe'})
+    return {status: result.status ?? (inherit && result.signal === 'SIGINT' ? 0 : 1), stdout: result.stdout ?? ''}
+  } finally { if (inherit) process.off('SIGINT', ignore) }
 }
 
 export function createService({
   platform = process.platform, home, node = process.execPath, bin, path = process.env.PATH ?? '/usr/bin:/bin',
   userHome = homedir(), uid = process.getuid?.() ?? 0, run = defaultRun,
 } = {}) {
+  if (platform !== 'darwin' && platform !== 'linux') return undefined
+  const {label, unit} = serviceNames(home, userHome)
   if (platform === 'darwin') {
-    const file = join(userHome, 'Library/LaunchAgents', `${LABEL}.plist`)
+    const file = join(userHome, 'Library/LaunchAgents', `${label}.plist`)
     const domain = `gui/${uid}`
-    const target = `${domain}/${LABEL}`
+    const target = `${domain}/${label}`
     const loaded = () => run('launchctl', ['print', target]).status === 0
     const bootstrap = () => loaded() || run('launchctl', ['bootstrap', domain, file]).status === 0
     return {
@@ -88,7 +109,7 @@ export function createService({
         mkdirSync(dirname(file), {recursive: true})
         mkdirSync(homePaths(home).logs, {recursive: true, mode: 0o700})
         if (loaded()) run('launchctl', ['bootout', target])
-        writeFileSync(file, launchdPlist({node, bin, home, path}), {mode: 0o644})
+        writeFileSync(file, launchdPlist({node, bin, home, path, label}), {mode: 0o644})
         return bootstrap()
       },
       uninstall() { if (loaded()) run('launchctl', ['bootout', target]); rmSync(file, {force: true}); return true },
@@ -105,26 +126,29 @@ export function createService({
     }
   }
   if (platform === 'linux') {
-    const file = join(userHome, '.config/systemd/user', UNIT)
+    const file = join(userHome, '.config/systemd/user', unit)
     const systemctl = (...args) => run('systemctl', ['--user', ...args]).status === 0
     return {
       kind: 'systemd', file,
       installed: () => existsSync(file),
       install() {
+        let text
+        try { text = systemdUnit({node, bin, home, path}) } catch (error) { if (error?.code === 'ERR_UNIT_VALUE') return false; throw error }
         mkdirSync(dirname(file), {recursive: true})
-        writeFileSync(file, systemdUnit({node, bin, home, path}), {mode: 0o644})
-        return systemctl('daemon-reload') && systemctl('enable', '--now', UNIT)
+        writeFileSync(file, text, {mode: 0o644})
+        // `restart` also starts a stopped unit, and a re-run picks up the new configuration.
+        return systemctl('daemon-reload') && systemctl('enable', unit) && systemctl('restart', unit)
       },
-      uninstall() { systemctl('disable', '--now', UNIT); rmSync(file, {force: true}); systemctl('daemon-reload'); return true },
-      start: () => systemctl('start', UNIT),
-      stop: () => systemctl('stop', UNIT),
-      restart: () => systemctl('restart', UNIT),
+      uninstall() { systemctl('disable', '--now', unit); rmSync(file, {force: true}); systemctl('daemon-reload'); return true },
+      start: () => systemctl('start', unit),
+      stop: () => systemctl('stop', unit),
+      restart: () => systemctl('restart', unit),
       state() {
-        const {stdout} = run('systemctl', ['--user', 'show', UNIT, '-p', 'ActiveState', '-p', 'MainPID'])
+        const {stdout} = run('systemctl', ['--user', 'show', unit, '-p', 'ActiveState', '-p', 'MainPID'])
         const pid = Number(/MainPID=(\d+)/u.exec(stdout)?.[1] ?? 0)
         return {running: /ActiveState=active/u.test(stdout), ...(pid ? {pid} : {})}
       },
-      logs: ({follow}) => run('journalctl', ['--user', '-u', UNIT, '-n', '200', '--no-pager', ...(follow ? ['-f'] : [])], {inherit: true}).status,
+      logs: ({follow}) => run('journalctl', ['--user', '-u', unit, '-n', '200', '--no-pager', ...(follow ? ['-f'] : [])], {inherit: true}).status,
     }
   }
   return undefined

@@ -7,9 +7,11 @@ import {parseEnv} from 'node:util'
 export const DEFAULT_PORT = '19876'
 
 export function resolveHome(explicit, environment = process.env) {
-  const chosen = explicit ?? environment.NEARSIDE_HOME ?? join(environment.HOME ?? homedir(), '.nearside')
+  const chosen = explicit ?? (environment.NEARSIDE_HOME || defaultHome(environment))
   return isAbsolute(chosen) ? chosen : resolve(chosen)
 }
+
+export const defaultHome = (environment = process.env) => join(environment.HOME || homedir(), '.nearside')
 
 export function homePaths(home) {
   return {home, env: join(home, 'server.env'), token: join(home, 'token'), data: join(home, 'data'), logs: join(home, 'logs')}
@@ -33,14 +35,15 @@ export function derivedDefaults(home) {
 
 export function ensureHome(home) {
   const {data, logs} = homePaths(home)
-  for (const path of [home, data, logs]) { mkdirSync(path, {recursive: true, mode: 0o700}) }
-  chmodSync(home, 0o700)
+  for (const path of [home, data, logs]) { mkdirSync(path, {recursive: true, mode: 0o700}); chmodSync(path, 0o700) }
 }
 
 /** An explicit CAPABILITIES_CONFIG must exist; the home's own default starts as the runtime defaults. */
 export function ensureDataDefaults(home, environment) {
   const path = derivedDefaults(home).CAPABILITIES_CONFIG
-  if (environment.CAPABILITIES_CONFIG === path && !existsSync(path)) writeFileSync(path, '{"version": 1}\n', {mode: 0o600, flag: 'wx'})
+  if (environment.CAPABILITIES_CONFIG !== path || existsSync(path)) return
+  try { writeFileSync(path, '{"version": 1}\n', {mode: 0o600, flag: 'wx'}) }
+  catch (error) { if (error?.code !== 'EEXIST') throw error }
 }
 
 export function readEnvText(path) {
@@ -63,20 +66,45 @@ export function composeEnvironment(home, environment = process.env) {
 const KEY = /^[A-Z_][A-Z0-9_]*$/u
 export const validKey = key => KEY.test(key)
 
+/** True when `value` can be written to server.env and read back unchanged (no line breaks or NUL). */
+export const representable = value => !/[\n\r\0]/u.test(value) && !(value.includes("'") && value.includes('"') && value.includes('`'))
+
+/** Quotes for Node's `util.parseEnv`, which has no escapes: single quotes are literal; double quotes turn `\n` into a newline. */
 function quote(value) {
+  if (!representable(value)) throw Object.assign(new Error('value_not_representable'), {code: 'ERR_ENV_VALUE'})
   if (/^[\w@%+=:,./~-]*$/u.test(value)) return value
-  if (!value.includes("'") && !value.includes('\n')) return `'${value}'`
-  return JSON.stringify(value)
+  if (!value.includes("'")) return `'${value}'`
+  if (!value.includes('"') && !value.includes('\\n')) return `"${value}"`
+  return `\`${value}\``
 }
 
-/** Edit KEY lines in place so comments and order survive; `undefined` removes the key. */
-export function updateEnvText(text, changes) {
-  const pending = new Map(Object.entries(changes))
+const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u
+
+/** Lines grouped by entry: a quoted value left open on its line continues until its closing quote, as parseEnv reads it. */
+function entries(text) {
   const lines = text === '' ? [] : text.replace(/\n$/u, '').split('\n')
   const out = []
-  for (const line of lines) {
-    const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/u.exec(line)?.[1]
-    if (key === undefined || !pending.has(key)) { out.push(line); continue }
+  for (let index = 0; index < lines.length; index++) {
+    const match = ENTRY.exec(lines[index])
+    const quoteChar = match && /^['"`]/u.test(match[2]) ? match[2][0] : undefined
+    let end = index
+    if (quoteChar && !match[2].slice(1).includes(quoteChar)) {
+      while (end + 1 < lines.length && !lines[end + 1].includes(quoteChar)) end++
+      if (end + 1 < lines.length) end++
+    }
+    out.push({key: match?.[1], lines: lines.slice(index, end + 1)})
+    index = end
+  }
+  return out
+}
+
+/** Edit KEY entries in place so comments and order survive; every duplicate of a changed key goes; `undefined` removes it. */
+export function updateEnvText(text, changes) {
+  const pending = new Map(Object.entries(changes))
+  const out = []
+  for (const {key, lines} of entries(text)) {
+    if (key === undefined || !Object.hasOwn(changes, key)) { out.push(...lines); continue }
+    if (!pending.has(key)) continue
     const value = pending.get(key)
     pending.delete(key)
     if (value !== undefined) out.push(`${key}=${quote(value)}`)
