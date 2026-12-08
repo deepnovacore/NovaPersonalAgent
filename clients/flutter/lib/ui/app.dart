@@ -2760,6 +2760,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         if (!mounted || !identical(_rtcCall, rtc)) return;
         setState(_releaseRtcCall);
         _dismissPhoneVoice();
+        // A code that expired mid-call hides the look, as a refused dial does.
+        if (avatarAuthCodes.contains(failure)) _avatarAvailability.clear();
         if (failure != null && failure != 'call_paused_by_system') {
           NovaFloatingNotice.show(
             context,
@@ -2796,7 +2798,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       if (error case StateError(message: 'microphone_denied')) rethrow;
       if (error case RtcCallFailure(:final code, :final status)) {
         if (code == 'cancelled') return (done: true, fallback: null);
-        final reason = rtcFallbackCode(code, status);
+        final reason = rtcFailureReason(code, status);
         if (avatarAuthCodes.contains(reason) && mounted) {
           _avatarAvailability.clear();
         }

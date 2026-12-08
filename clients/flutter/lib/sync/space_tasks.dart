@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../ledger/replay.dart' show Json;
+import 'device_calls.dart' show DeviceCallError;
 import 'space_approvals.dart';
 import 'work_log.dart';
 
@@ -125,6 +126,17 @@ abstract interface class TaskExecutor {
 /// One of the executor's latest steps, as `task.progress` answers them
 /// (12 §7.1).
 typedef TaskStep = ({String text, String? at});
+
+/// A card's "查看进展" from an executor that could be reached (board
+/// space-task-progress-1207 B ④⑤). [unsupported]: it runs a version from
+/// before 2026-12-07 without the `task.progress` call; [steps] are then the
+/// ones it still wrote to the log under the old rule (16 `task.progress`),
+/// possibly none.
+class TaskProgress {
+  const TaskProgress(this.steps, {this.unsupported = false});
+  final List<TaskStep> steps;
+  final bool unsupported;
+}
 
 /// Steps an executor keeps per task for "查看进展", and how many tasks' worth.
 const taskStepsKeep = 5;
@@ -348,7 +360,9 @@ class SpaceTasks extends ChangeNotifier {
       return null;
     }
     final state = item['state'];
-    if (state == 'finished' ? item['status'] != 'unknown' : state != 'running') {
+    if (state == 'finished'
+        ? item['status'] != 'unknown'
+        : state != 'running') {
       return null;
     }
     return List.of(_steps[task] ?? const <TaskStep>[]);
@@ -356,16 +370,35 @@ class SpaceTasks extends ChangeNotifier {
 
   /// A card's "查看进展": this device's own steps, or the executor's, asked
   /// now. Null when the executor cannot be reached (board B ④⑤).
-  Future<List<TaskStep>?> progress(TaskCard card) async {
-    if (card.executor == _model?.device) return progressOf(card.task);
+  Future<TaskProgress?> progress(TaskCard card) async {
+    if (card.executor == _model?.device) {
+      final own = progressOf(card.task);
+      return own == null ? null : TaskProgress(own);
+    }
     final ask = askProgress;
     if (ask == null) return null;
     try {
-      return await ask(card.executor, card.task);
+      final steps = await ask(card.executor, card.task);
+      return steps == null ? null : TaskProgress(steps);
+    } on DeviceCallError catch (e) {
+      // An executor from before the call existed answers it as unknown: it is
+      // there but will never say more, so the card must not keep calling it
+      // unreachable; it shows what the old rule still put on the log.
+      if (e.code != 'unknown_method') return null;
+      return TaskProgress(_loggedSteps(card.task), unsupported: true);
     } catch (_) {
       return null;
     }
   }
+
+  List<TaskStep> _loggedSteps(String task) => [
+    for (final e in (_model?.item(taskKey(task))?['progress'] as List?) ?? [])
+      if (e is Map && e['text'] is String)
+        (
+          text: e['text'] as String,
+          at: e['at'] is String ? e['at'] as String : null,
+        ),
+  ];
 
   /// Hands a task to `executor`; returns its id. Throws [StateError] without
   /// a Space or with an unusable spec.

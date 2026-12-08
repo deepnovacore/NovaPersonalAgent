@@ -83,6 +83,21 @@ const TASK_STEPS_TASKS = 64
 export interface TaskStep {text: string, at: string}
 /** What the executor answers to `task.progress` (12 §7.1): its latest steps, oldest first. */
 export interface TaskProgress {steps: TaskStep[]}
+/**
+ * A card's "查看进展" (board space-task-progress-1207 B ④⑤). `unsupported`: the executor runs a version from before
+ * 2026-12-07 that has no `task.progress` call; its `steps` are the ones it still wrote to the log under the old rule
+ * (16 `task.progress`), possibly none, and without a time when it sent none.
+ */
+export type ProgressAnswer = {ok: true, steps: TaskStep[]} | {error: 'not_found' | 'unreachable'} | {error: 'unsupported', steps: {text: string, at?: string}[]}
+/** Asks a device of the Space (`space` call); resolves to its answer's `value`, or the `error` it or the hub gave. */
+export type AskProgress = (executor: string, task: string) => Promise<{value?: unknown, error?: unknown}>
+
+/** One step of a `task.progress` answer, as another device sent it; none when malformed. */
+function readStep(e: unknown): TaskStep[] {
+  if (e === null || typeof e !== 'object') return []
+  const {text, at} = e as {text?: unknown, at?: unknown}
+  return typeof text === 'string' && typeof at === 'string' ? [{text: text.slice(0, 200), at: at.slice(0, 40)}] : []
+}
 
 export interface TaskCard {
   task: string
@@ -212,6 +227,26 @@ export class SpaceTasks {
     if (!model || item?.kind !== 'task' || item.executor !== model.device) return null
     if (item.state === 'finished' ? item.status !== 'unknown' : item.state !== 'running') return null
     return {steps: this.#steps.get(task)}
+  }
+
+  /** A card's "查看进展": this device's own steps, or the executor's, asked of it now with `ask`. */
+  async progress(task: string, ask: AskProgress): Promise<ProgressAnswer> {
+    const model = this.#model, item = model?.item(taskKey(task))
+    if (!model || item?.kind !== 'task') return {error: 'not_found'}
+    if (item.executor === model.device) {
+      const local = this.progressOf(task)
+      return local ? {ok: true, steps: local.steps} : {error: 'not_found'}
+    }
+    const answer = await ask(item.executor!, task).catch((): {value?: unknown, error?: unknown} => ({error: 'unreachable'}))
+    if (answer.value === undefined) {
+      if (answer.error === 'unknown_task') return {error: 'not_found'}
+      // An executor from before the call existed answers it as unknown: reachable, but it will never say more, so the
+      // card stops calling it "unreachable" and shows what the old rule still put on the log.
+      if (answer.error === 'unknown_method') return {error: 'unsupported', steps: (this.#model?.item(taskKey(task))?.progress ?? []).map(p => ({...p}))}
+      return {error: 'unreachable'}
+    }
+    const value = answer.value, steps: unknown = value !== null && typeof value === 'object' && 'steps' in value ? value.steps : undefined
+    return {ok: true, steps: Array.isArray(steps) ? steps.flatMap(readStep).slice(-TASK_STEPS_KEEP) : []}
   }
 
   subscribe(listener: () => void): () => void {

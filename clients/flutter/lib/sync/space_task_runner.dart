@@ -141,7 +141,7 @@ class SpaceDelegateSource implements ExternalToolSource {
           'additionalProperties': false,
         },
         description:
-            'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. Mention which device answered.',
+            'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. `live: false` means the device runs an older version that cannot report live progress: say so, and any `steps` then are older ones it reported earlier. Mention which device answered.',
       ),
     ];
   }
@@ -182,13 +182,18 @@ class SpaceDelegateSource implements ExternalToolSource {
         card.state != TaskCardState.unknown) {
       return base;
     }
-    final steps = await tasks.progress(card);
+    final got = await tasks.progress(card);
+    final unsupported = got?.unsupported ?? false;
     return {
       ...base,
-      'reachable': steps != null,
-      if (steps != null)
+      'reachable': got != null,
+      // An older executor is there but cannot report live steps: the
+      // assistant says so instead of "unreachable".
+      if (unsupported) 'live': false,
+      if (got != null && (!unsupported || got.steps.isNotEmpty))
         'steps': [
-          for (final s in steps) {'text': s.text, if (s.at != null) 'at': s.at},
+          for (final s in got.steps)
+            {'text': s.text, if (s.at != null) 'at': s.at},
         ],
     };
   }
@@ -200,7 +205,10 @@ class SpaceDelegateSource implements ExternalToolSource {
     String? conversationOverride,
   }) async {
     if (tool == progressName) {
-      return _progress(arguments['task'], conversationOverride ?? conversation());
+      return _progress(
+        arguments['task'],
+        conversationOverride ?? conversation(),
+      );
     }
     final goal = arguments['goal'];
     if (tasks.runningHere) return {'status': 'failed', 'code': 'not_allowed'};

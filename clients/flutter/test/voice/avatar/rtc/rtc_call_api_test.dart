@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/voice/avatar/avatar_availability.dart';
 import 'package:nova_mobile/voice/avatar/rtc/rtc_call_api.dart';
 import 'package:nova_mobile/voice/avatar/rtc/rtc_config.dart';
 
@@ -150,6 +151,32 @@ void main() {
     expect(seen.last.path, '/prefix/rtc/v1/calls/$_id');
     expect(seen.every((s) => s.headers.value('x-rtc-pilot-mode') == 'echo'),
         isTrue);
+  });
+
+  Future<RtcCallFailure> refusal(Future<Object> request) => request.then(
+    (_) => fail('expected a refusal'),
+    onError: (Object e) => e as RtcCallFailure,
+  );
+
+  test('a 401 with no body still reads as an expired code', () async {
+    handle = (r, _) => reply(r, 401, null);
+    final failure = await refusal(api().create('k'));
+    expect(failure.code, 'http_401');
+    expect(failure.unauthorized, isTrue);
+    expect(
+      avatarAuthCodes,
+      contains(rtcFailureReason(failure.code, failure.status)),
+    );
+  });
+
+  test('a heartbeat 403 is not an expired code, whatever its detail', () async {
+    handle = (r, _) => reply(r, 403, {'detail': 'unauthorized'});
+    final failure = await refusal(api().status(_id));
+    expect(failure.status, 403);
+    expect(
+      rtcFailureReason(failure.code, failure.status),
+      'avatar_unavailable',
+    );
   });
 
   test('heartbeat maps 404 to a gone call', () async {

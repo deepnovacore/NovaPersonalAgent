@@ -267,6 +267,22 @@ void main() {
     c.dispose();
   });
 
+  for (final (failure, told) in [
+    (const RtcCallFailure('unauthorized', 403), 'avatar_unavailable'),
+    (const RtcCallFailure('http_401', 401), 'unauthorized'),
+  ]) {
+    test('a heartbeat ${failure.status} ends the call as $told', () async {
+      const beat = Duration(milliseconds: 20);
+      final c = call(heartbeat: beat);
+      await c.start();
+      api.heartbeatError = failure;
+      await Future<void>.delayed(beat * 3);
+      expect(ended, [told]);
+      expect(c.failure, told);
+      c.dispose();
+    });
+  }
+
   test('no room within the join timeout fails the call', () async {
     final c = call(joinTimeout: const Duration(milliseconds: 30));
     await c.start();

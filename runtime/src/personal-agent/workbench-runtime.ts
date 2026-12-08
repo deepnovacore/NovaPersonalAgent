@@ -40,7 +40,7 @@ function delegateTool(targets:ReadonlyArray<{name:string;kind:'desktop'|'phone'}
 }
 const progressArguments=z.object({task:z.string().trim().min(1).max(128).optional()}).strict()
 /** Board space-task-progress-1207 C: how a task handed to another device is going, asked of that device now. */
-const progressTool:CascadedLlmTool={name:'space_task_progress',description:'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. Mention which device answered.',
+const progressTool:CascadedLlmTool={name:'space_task_progress',description:'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. `live: false` means the device runs an older version that cannot report live progress: say so, and any `steps` then are older ones it reported earlier. Mention which device answered.',
  parameters:{type:'object',properties:{task:{type:'string',minLength:1,maxLength:128,description:'The task id from space_delegate; omit for the most recent one.'}},additionalProperties:false}}
 const SPACE_ASK_SUMMARY:Record<string,string>={shell_execute:'运行命令',file_write:'写入文件',file_edit:'修改文件',file_read:'读取项目外的文件'}
 const spaceAskSummary=(name:string)=>SPACE_ASK_SUMMARY[name]??(name.startsWith('computer_')?'操作电脑':'执行操作')

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/device_calls.dart' show DeviceCallError;
 import 'package:nova_mobile/sync/space_approvals.dart';
 import 'package:nova_mobile/sync/space_task_runner.dart';
 import 'package:nova_mobile/sync/space_tasks.dart';
@@ -187,10 +188,10 @@ void main() {
         ],
         conversation: () => 'chat:main',
       );
-      expect([for (final d in source.definitions) d.name], [
-        'space.delegate',
-        'space.task_progress',
-      ]);
+      expect(
+        [for (final d in source.definitions) d.name],
+        ['space.delegate', 'space.task_progress'],
+      );
       expect(
         (await source.execute('space.task_progress', {}))['code'],
         'not_found',
@@ -291,6 +292,77 @@ void main() {
     expect(find.textContaining('上线后自动刷新'), findsOneWidget);
     await tester.tap(find.text('收起进展'));
     await tester.pump();
+  });
+
+  testWidgets('查看进展 on an executor too old to answer says so, with the '
+      'steps it still wrote to the log', (tester) async {
+    final (model, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    tasks.askProgress = (_, _) async =>
+        throw const DeviceCallError('unknown_method');
+    await _pump(tester, tasks);
+    await tester.tap(find.text('查看进展'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('版本较旧，看不到实时进展'), findsOneWidget);
+    expect(find.textContaining('暂时连不上'), findsNothing);
+    expect(find.textContaining('· 刚刚'), findsNothing);
+    await tester.tap(find.text('收起进展'));
+    await tester.pump();
+    await model.apply([
+      (
+        op: {
+          'type': 'task.progress',
+          'task': 't1',
+          'step': '运行命令：npm install',
+          'n': 3,
+          'at': '2026-12-04T10:58:00.000Z',
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await tester.tap(find.text('查看进展'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('运行命令：npm install'), findsOneWidget);
+    expect(find.text('MacBook Pro 早先报告的步骤'), findsOneWidget);
+    // The assistant's tool tells the same apart from "unreachable".
+    final out = await SpaceDelegateSource(
+      tasks: tasks,
+      targets: () => [(device: 'mac', name: 'MacBook Pro', kind: 'desktop')],
+      conversation: () => 'chat:main',
+    ).execute('space.task_progress', {});
+    expect(out['reachable'], isTrue);
+    expect(out['live'], isFalse);
+    expect(out['steps'], [
+      {'text': '运行命令：npm install', 'at': '2026-12-04T10:58:00.000Z'},
+    ]);
+    await tester.tap(find.text('收起进展'));
+    await tester.pump();
+  });
+
+  testWidgets('the unsupported note in English', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskProgressPanel(
+            load: () async => const TaskProgress([], unsupported: true),
+            where: 'MacBook Pro',
+            unknown: false,
+            language: 'en',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.textContaining('MacBook Pro runs an older version'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 }
 

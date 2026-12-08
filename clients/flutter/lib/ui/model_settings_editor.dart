@@ -130,6 +130,15 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   final _key = TextEditingController();
   late var _protocol = widget.view.protocol;
   late var _thinking = widget.view.thinking;
+
+  /// The endpoint and model [_thinking] belongs to. While it differs from the
+  /// form, the level shown is still the previous model's and is not saved.
+  late var _thinkingKey = (widget.view.endpoint, widget.view.model);
+
+  /// Only the newest read of a saved level, and no read older than the
+  /// person's own pick, may fill the row.
+  var _thinkingRevision = 0;
+  (String, String) get _formKey => (_endpoint.text, _model.text);
   late String? _providerId = widget.view.providerId;
   late var _following = widget.view.canFollow && widget.view.following;
   // Opens on the provider in effect, in the order ModelSettings.read() uses:
@@ -239,7 +248,9 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     model: _model.text,
     protocol: _protocol,
     newKey: _key.text,
-    thinking: _thinking,
+    // A level read for another model is never written onto this one; null
+    // keeps whatever this model has saved.
+    thinking: _thinkingKey == _formKey ? _thinking : null,
   );
 
   @override
@@ -369,6 +380,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       problem = t('没能获取模型列表。', 'Couldn’t load the model list.');
     }
     if (!mounted || revision != _listRevision) return;
+    var suggested = false;
     setState(() {
       _loadingModels = false;
       _listed = problem == null;
@@ -379,8 +391,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         final edited = _dirty();
         _model.text = _preferred(ids);
         if (!edited) _dirty = _snapshot();
+        suggested = true;
       }
     });
+    if (suggested) _loadThinking();
   }
 
   /// The provider's recommendation when it is listed, else the first model.
@@ -409,12 +423,28 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
 
   /// Shows the level saved for the model now in the form, so saving never
   /// carries the previous model's level over to it.
+  /// Call after anything that changes the endpoint or model: typing, a
+  /// pick, a suggestion filled in.
   Future<void> _loadThinking() async {
     if (!_view.offersThinking) return;
-    final endpoint = _endpoint.text, model = _model.text;
-    final level = await widget.backend.thinkingFor(endpoint, model);
-    if (!mounted || endpoint != _endpoint.text || model != _model.text) return;
-    setState(() => _thinking = level);
+    final key = _formKey;
+    if (key == _thinkingKey) return;
+    final revision = ++_thinkingRevision;
+    final ThinkingLevel level;
+    try {
+      level = await widget.backend.thinkingFor(key.$1, key.$2);
+    } catch (_) {
+      return; // Saving then leaves this model's stored level alone.
+    }
+    // The form moved on, or the person picked a level meanwhile.
+    if (!mounted || revision != _thinkingRevision || key != _formKey) return;
+    // Showing what is stored is not an edit of the person's own.
+    final edited = _dirty();
+    setState(() {
+      _thinking = level;
+      _thinkingKey = key;
+    });
+    if (!edited) _dirty = _snapshot();
   }
 
   /// The account panel says which account route is in use now, after any
@@ -458,6 +488,8 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
       _model.text = next.model;
       _protocol = next.protocol;
       _thinking = next.thinking;
+      _thinkingKey = (next.endpoint, next.model);
+      _thinkingRevision++;
       _key.clear();
       _localModel = next.localModel;
       _localStored = _phoneLlmIds.contains(_localModel);
@@ -484,6 +516,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         _error = null;
       });
       _refreshCredential();
+      _loadThinking();
     } catch (_) {
       if (mounted) {
         setState(
@@ -671,7 +704,13 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
     final picked = await _choose(t('思考', 'Thinking'), [
       for (final level in ThinkingLevel.values) (level, _thinkingLabel(level)),
     ], _thinking);
-    if (picked != null && mounted) setState(() => _thinking = picked);
+    if (picked == null || !mounted) return;
+    setState(() {
+      _thinking = picked;
+      _thinkingKey = _formKey;
+    });
+    // A read still on its way must not undo the person's pick.
+    _thinkingRevision++;
   }
 
   List<String> get _modelOptions =>
@@ -851,6 +890,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
               onChanged: (_) {
                 _key.clear();
                 _refreshCredential(typing: true);
+                _loadThinking();
               },
             ),
           ],
@@ -915,7 +955,10 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
               label: t('模型', 'Model'),
               controller: _model,
               hint: t('输入模型名称', 'Model name'),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) {
+                setState(() {});
+                _loadThinking();
+              },
               trailing: _loadingModels
                   ? const Padding(
                       padding: EdgeInsets.only(left: 10),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/sync/device_calls.dart' show DeviceCallError;
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/space_approvals.dart';
 import 'package:nova_mobile/sync/space_tasks.dart';
@@ -594,22 +595,45 @@ void main() {
     await phone.round();
     final task = phone.tasks.cards().single.task;
     expect(mac.model.item(taskKey(task))?['progress'], isNull);
-    expect([for (final p in mac.tasks.progressOf(task)!) p.text], [
-      '运行命令：npm outdated',
-      '运行命令：npm install',
-      'a',
-      'b',
-      'c',
-    ]);
+    expect(
+      [for (final p in mac.tasks.progressOf(task)!) p.text],
+      ['运行命令：npm outdated', '运行命令：npm install', 'a', 'b', 'c'],
+    );
     expect(mac.tasks.progressOf(task)!.first.at, isNotNull);
     expect(phone.tasks.progressOf(task), isNull, reason: 'only the executor');
     // The creator asks the executor through askProgress.
     phone.tasks.askProgress = (executor, t) async =>
         executor == 'mac' ? mac.tasks.progressOf(t) : null;
     final card = phone.tasks.cards().single;
-    expect(await phone.tasks.progress(card), hasLength(5));
+    final live = await phone.tasks.progress(card);
+    expect(live!.steps, hasLength(5));
+    expect(live.unsupported, isFalse);
     phone.tasks.askProgress = (_, _) async => throw StateError('offline');
     expect(await phone.tasks.progress(card), isNull, reason: 'unreachable');
+    // An executor from before the call: reachable, but too old to answer.
+    phone.tasks.askProgress = (_, _) async =>
+        throw const DeviceCallError('unknown_method');
+    final old = await phone.tasks.progress(card);
+    expect(old!.unsupported, isTrue);
+    expect(old.steps, isEmpty, reason: 'nothing of it is on the log');
+    // Under the old rule it wrote its steps to the log: those are shown.
+    expect(
+      mac.model.write({
+        'type': 'task.progress',
+        'task': task,
+        'step': '旧版写的一步',
+      }),
+      isTrue,
+    );
+    await mac.round();
+    await phone.round();
+    final logged = (await phone.tasks.progress(card))!;
+    expect(logged.unsupported, isTrue);
+    expect([for (final s in logged.steps) s.text], ['旧版写的一步']);
+    expect(logged.steps.single.at, isNotNull, reason: 'its time, as written');
+    phone.tasks.askProgress = (_, _) async =>
+        throw const DeviceCallError('timeout');
+    expect(await phone.tasks.progress(card), isNull, reason: 'other codes');
     run.done.complete((status: 'done', text: '好了'));
     await Future<void>.delayed(Duration.zero);
     await mac.round();
