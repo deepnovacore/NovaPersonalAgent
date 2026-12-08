@@ -141,6 +141,9 @@ class HomeWidgets {
   String? _sent;
   Map<String, dynamic> Function()? _build;
   Object? _avatarKey;
+
+  /// Bumped by each [setAvatar]; only the latest one reaches the widgets.
+  int _avatarRequest = 0;
   bool _unsupported = false;
 
   /// Sends what [build] returns at most once per [delay]. It is built when
@@ -184,24 +187,29 @@ class HomeWidgets {
   }) async {
     if (_unsupported || key == _avatarKey) return;
     _avatarKey = key;
+    final request = ++_avatarRequest;
     try {
-      Uint8List? bytes;
+      Uint8List? png;
       if (file != null) {
         try {
-          bytes = await File(file).readAsBytes();
-        } on FileSystemException {
-          bytes = null;
+          png = await _firstFramePng(await File(file).readAsBytes(), 192);
+        } catch (_) {
+          // A missing or unreadable file shows the default, as in the App.
+          png = null;
         }
       }
-      bytes ??= (await (loadAsset ?? rootBundle.load)(
-        asset,
-      )).buffer.asUint8List();
-      final png = await _firstFramePng(bytes, 192);
+      png ??= await _firstFramePng(
+        (await (loadAsset ?? rootBundle.load)(asset)).buffer.asUint8List(),
+        192,
+      );
+      // A later call took over while this one decoded: its portrait goes.
+      if (request != _avatarRequest) return;
       await _channel.invokeMethod<void>('avatar', png);
     } on MissingPluginException {
       _unsupported = true;
     } catch (_) {
-      _avatarKey = null;
+      // Only the latest request's key is forgotten, so it is tried again.
+      if (request == _avatarRequest) _avatarKey = null;
     }
   }
 

@@ -7,7 +7,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
 import '../space/native_scope.dart';
-import '../space/space_storage.dart';
 import '../ui/pet_avatar.dart';
 import '../ui/theme.dart';
 
@@ -55,17 +54,18 @@ String _line(String id, String language) {
   };
 }
 
-/// Writes [preset] and [name] as the assistant after [space] was added, and
-/// gives [space] (which keeps its own portrait) that preset's picture. The
+/// Writes [preset] and [name] as the assistant after a Space was added. The
 /// assistant's name and style are shared by every Space on this phone, so
-/// [persona] false, or an unchanged choice, leaves them as they are.
+/// [persona] false, or an unchanged choice, leaves them as they are. The
+/// preset's portrait is never copied into the Space: every Space without a
+/// portrait of the user's own shows the current preset's (see
+/// [PetAvatarStore.defaultAsset]).
 /// Never throws: the Space exists either way, and the assistant can still be
 /// changed in 「定制你的伙伴」.
 Future<void> applyPresetToNewSpace(
   PersonaPreset preset,
   String name,
   String language, {
-  SpaceRecord? space,
   bool persona = true,
 }) async {
   try {
@@ -86,22 +86,6 @@ Future<void> applyPresetToNewSpace(
         style: language == 'zh' ? preset.styleZh : preset.styleEn,
         preset: preset.id,
       );
-    }
-    final avatar = PetAvatarStore(space: space);
-    try {
-      await avatar.load();
-      // A new Space has no portrait of its own, unless the person's own one
-      // was just moved into it from before Spaces kept their own; that one
-      // stays.
-      if (avatar.hasCustom) return;
-      if (preset.id != 'nova') {
-        final data = await rootBundle.load(preset.avatar);
-        await avatar.installImage(
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        );
-      }
-    } finally {
-      avatar.dispose();
     }
   } catch (_) {}
 }

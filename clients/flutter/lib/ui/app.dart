@@ -506,7 +506,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _callExperience = false;
 
   Future<CallClips?> _callClips() => callClipsFor(
-    presetId: PersonaStore.shared.persona.preset,
+    presetId: _ownPersona?.persona.preset,
     avatar: petAvatarStore,
   );
   bool _phoneVoiceWasActive = false, _phoneVoiceWasConnecting = false;
@@ -827,9 +827,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final file = pets.customFileExists ? pets.customPath : null;
       unawaited(
         _homeWidgets.setAvatar(
-          key: file ?? 'default',
+          key: file ?? pets.defaultAsset,
           file: file,
-          asset: petAvatarAnimatedAsset,
+          asset: pets.defaultAsset,
         ),
       );
     }
@@ -3057,7 +3057,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   PetAvatarStore get petAvatarStore {
     final existing = _petAvatarStore;
     if (existing != null) return existing;
-    final store = PetAvatarStore(space: widget.space);
+    final store = PetAvatarStore(space: widget.space, persona: _ownPersona);
     unawaited(store.load());
     return _petAvatarStore = store;
   }

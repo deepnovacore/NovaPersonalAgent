@@ -6,11 +6,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../persona/persona.dart';
 import '../space/space_identity.dart';
 import '../space/space_storage.dart';
 import 'theme.dart';
@@ -147,6 +149,30 @@ Future<String?> petAvatarAnimatedExtension(Uint8List bytes) async {
   }
 }
 
+/// Whether the file at [path] is byte for byte a built-in preset's
+/// portrait, as earlier versions installed them.
+Future<bool> isPetAvatarPresetCopy(String path, {AssetBundle? bundle}) async {
+  final file = File(path);
+  final length = await file.length();
+  Uint8List? bytes;
+  for (final preset in publicPersonaPresets) {
+    final ByteData data;
+    try {
+      data = await (bundle ?? rootBundle).load(preset.avatar);
+    } catch (_) {
+      continue;
+    }
+    if (data.lengthInBytes != length) continue;
+    bytes ??= await file.readAsBytes();
+    final asset = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    if (listEquals(bytes, asset)) return true;
+  }
+  return false;
+}
+
 String _extensionOf(String path) {
   final name = path.split(Platform.pathSeparator).last;
   final dot = name.lastIndexOf('.');
@@ -159,13 +185,18 @@ String _extensionOf(String path) {
 class PetAvatarStore extends ChangeNotifier {
   /// [space] keeps its own portrait (in its directory, under its own
   /// preference key); without one the store uses the legacy shared slot.
+  /// [persona] is the user's own assistant: while no portrait is installed,
+  /// its preset's portrait shows instead of Nova's. An experience Space
+  /// passes none, so it never shows the user's assistant.
   factory PetAvatarStore({
     SpaceRecord? space,
+    PersonaStore? persona,
     Future<Directory> Function()? supportDirectory,
     Future<Uint8List?> Function()? pickImage,
     Future<bool> Function(String value)? writePreference,
   }) => PetAvatarStore._(
     space,
+    persona,
     supportDirectory ??
         (space == null
             ? getApplicationSupportDirectory
@@ -176,14 +207,48 @@ class PetAvatarStore extends ChangeNotifier {
 
   PetAvatarStore._(
     this._space,
+    this._persona,
     this._supportDirectory,
     this._pickImage,
     this._writePreference,
   ) {
-    if (_space != null) _open.add(this);
+    _open.add(this);
+    _defaultAsset = _presetAsset();
+    _assistantName = _persona?.persona.name;
+    _persona?.addListener(_personaChanged);
   }
 
   final SpaceRecord? _space;
+  final PersonaStore? _persona;
+  late String _defaultAsset;
+
+  /// The bundled portrait shown while no custom one is installed: the
+  /// user's preset's, so a just-chosen assistant never shows as Nova while
+  /// its portrait is still being installed (or if installing it failed).
+  String get defaultAsset => _defaultAsset;
+
+  String _presetAsset() {
+    final id = _persona?.persona.preset;
+    for (final preset in publicPersonaPresets) {
+      if (preset.id == id) return preset.avatar;
+    }
+    return petAvatarAnimatedAsset;
+  }
+
+  /// The assistant's name as stored, for what a screen reader says; null
+  /// without the user's own assistant.
+  String? get assistantName => _assistantName;
+  String? _assistantName;
+
+  void _personaChanged() {
+    final next = _presetAsset();
+    final name = _persona?.persona.name;
+    if (next == _defaultAsset && name == _assistantName) return;
+    _defaultAsset = next;
+    _assistantName = name;
+    _notify();
+  }
+
   String get _key => spaceIdentityKey(petAvatarPreferenceKey, _space);
 
   /// Every open store, so a portrait written by one shows in the others
@@ -249,6 +314,14 @@ class PetAvatarStore extends ChangeNotifier {
       final raw = preferences.getString(_key);
       if (raw != null && raw.isNotEmpty) {
         path = await _pathFromPreferences(preferences, raw);
+      }
+      // Earlier versions copied a built-in preset's portrait into the Space;
+      // such a copy is no portrait of the user's own, so the current
+      // preset's shows instead of a stale one.
+      if (path != null && await isPetAvatarPresetCopy(path)) {
+        await preferences.remove(_key);
+        await _deleteAvatarFile(path);
+        path = null;
       }
     } catch (_) {
       path = null;
@@ -334,10 +407,8 @@ class PetAvatarStore extends ChangeNotifier {
 
   /// Shows what this store just saved in the other open stores of its Space.
   void _share() {
-    final space = _space;
-    if (space == null) return;
     for (final other in _open.toList()) {
-      if (identical(other, this) || other._space?.id != space.id) continue;
+      if (identical(other, this) || other._space?.id != _space?.id) continue;
       other._revision++;
       other._customPath = _customPath;
       other._loaded = true;
@@ -592,6 +663,7 @@ class PetAvatarStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _open.remove(this);
+    _persona?.removeListener(_personaChanged);
     for (final path in _kept) {
       if (path != _customPath) unawaited(_deleteAvatarFile(path));
     }
@@ -656,7 +728,10 @@ class PetAvatar extends StatelessWidget {
       );
       return Semantics(
         image: true,
-        label: 'Nova',
+        label: assistantNameIn(
+          store.assistantName ?? defaultAssistantName,
+          Localizations.maybeLocaleOf(context)?.languageCode ?? 'en',
+        ),
         // A looping portrait repaints every frame; keep that to its own layer.
         child: size >= petAvatarAnimatedMinSize
             ? RepaintBoundary(child: clipped)
@@ -671,7 +746,7 @@ class PetAvatar extends StatelessWidget {
   );
 
   Widget _defaultLoop(int decodeWidth) => Image.asset(
-    petAvatarAnimatedAsset,
+    store.defaultAsset,
     width: size,
     height: size,
     fit: BoxFit.cover,

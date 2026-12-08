@@ -7,6 +7,8 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/persona/persona.dart';
+import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -588,5 +590,175 @@ void main() {
     expect(await playing(36), isFalse);
     expect(await playing(52), isTrue);
     expect(await playing(148), isTrue);
+  });
+
+  group('the chosen assistant\'s portrait', () {
+    final sprig = publicPersonaPresets.singleWhere((p) => p.id == 'sprig');
+    final mallow = publicPersonaPresets.singleWhere((p) => p.id == 'mallow');
+
+    Future<PersonaStore> personaAs(String preset) async {
+      final persona = PersonaStore();
+      await persona.load();
+      await persona.apply(name: preset, style: '', preset: preset);
+      return persona;
+    }
+
+    String shownAsset(WidgetTester tester) {
+      final image = tester.widget<Image>(find.byType(Image));
+      return switch (image.image) {
+        final ResizeImage resized =>
+          (resized.imageProvider as AssetImage).assetName,
+        final AssetImage asset => asset.assetName,
+        final other => '$other',
+      };
+    }
+
+    testWidgets('shows the preset before its copy is installed', (
+      tester,
+    ) async {
+      final persona = await tester.runAsync(() => personaAs('sprig'));
+      final store = PetAvatarStore(
+        persona: persona,
+        supportDirectory: () async => support,
+      );
+      addTearDown(store.dispose);
+      await tester.runAsync(store.load);
+      expect(store.hasCustom, isFalse);
+      expect(store.defaultAsset, sprig.avatar);
+      await tester.pumpWidget(
+        MaterialApp(home: PetAvatar(store: store, size: 64)),
+      );
+      expect(shownAsset(tester), sprig.avatar);
+
+      expect(find.bySemanticsLabel('sprig'), findsOneWidget);
+      // Choosing another assistant follows at once.
+      await tester.runAsync(
+        () => persona!.apply(name: 'm', style: '', preset: 'mallow'),
+      );
+      await tester.pump();
+      expect(shownAsset(tester), mallow.avatar);
+      expect(find.bySemanticsLabel('m'), findsOneWidget);
+    });
+
+    testWidgets('the user\'s own portrait always wins', (tester) async {
+      final persona = await tester.runAsync(() => personaAs('sprig'));
+      final store = PetAvatarStore(
+        persona: persona,
+        supportDirectory: () async => support,
+      );
+      addTearDown(store.dispose);
+      await tester.runAsync(() async {
+        await store.load();
+        expect(await store.installImage(await _png(8, 8)), isNotNull);
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: PetAvatar(store: store, size: 64)),
+      );
+      final image = tester.widget<Image>(find.byType(Image)).image;
+      expect((image as ResizeImage).imageProvider, isA<FileImage>());
+    });
+
+    testWidgets('another Space without a portrait shows the shared assistant', (
+      tester,
+    ) async {
+      // The assistant is shared by every Space while portraits are kept per
+      // Space: a Space joined later installs none, yet must not show Nova
+      // beside 芽芽's name.
+      final persona = await tester.runAsync(() => personaAs('sprig'));
+      final first = PetAvatarStore(
+        space: const SpaceRecord(
+          id: 'first',
+          name: 'First',
+          mode: SpaceMode.standalone,
+        ),
+        persona: persona,
+        supportDirectory: () async => support,
+      );
+      addTearDown(first.dispose);
+      await tester.runAsync(() async {
+        await first.load();
+        await first.installImage(File(sprig.avatar).readAsBytesSync());
+      });
+      final other = await tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp('nova-other-');
+        addTearDown(() => directory.delete(recursive: true));
+        return PetAvatarStore(
+          space: const SpaceRecord(
+            id: 'joined',
+            name: 'Joined',
+            mode: SpaceMode.standalone,
+          ),
+          persona: persona,
+          supportDirectory: () async => directory,
+        );
+      });
+      addTearDown(other!.dispose);
+      await tester.runAsync(other.load);
+      await tester.pumpWidget(
+        MaterialApp(home: PetAvatar(store: other, size: 64)),
+      );
+      expect(shownAsset(tester), sprig.avatar);
+    });
+
+    testWidgets('an old copy of a preset portrait counts as none', (
+      tester,
+    ) async {
+      // 芽芽 was copied in by an earlier version; 棉棉 was chosen since.
+      final copy = File('${support.path}/${petAvatarFilePrefix}1.webp')
+        ..writeAsBytesSync(File(sprig.avatar).readAsBytesSync());
+      SharedPreferences.setMockInitialValues({
+        petAvatarPreferenceKey: jsonEncode({
+          'mode': 'custom',
+          'path': copy.path,
+        }),
+      });
+      final persona = await tester.runAsync(() => personaAs('mallow'));
+      final store = PetAvatarStore(
+        persona: persona,
+        supportDirectory: () async => support,
+      );
+      addTearDown(store.dispose);
+      await tester.runAsync(store.load);
+      expect(store.hasCustom, isFalse);
+      expect(copy.existsSync(), isFalse);
+      await tester.pumpWidget(
+        MaterialApp(home: PetAvatar(store: store, size: 64)),
+      );
+      expect(shownAsset(tester), mallow.avatar);
+      // A portrait of the user's own is kept.
+      final own = File('${support.path}/${petAvatarFilePrefix}2.png');
+      await tester.runAsync(() async {
+        own.writeAsBytesSync(await _png(8, 8));
+        expect(await isPetAvatarPresetCopy(own.path), isFalse);
+      });
+    });
+
+    testWidgets('a store without the user\'s assistant keeps Nova', (
+      tester,
+    ) async {
+      // An experience Space passes no persona even though the user's own
+      // assistant is 芽芽.
+      await tester.runAsync(() => personaAs('sprig'));
+      final store = storeWith();
+      addTearDown(store.dispose);
+      await tester.runAsync(store.load);
+      expect(store.defaultAsset, petAvatarAnimatedAsset);
+      await tester.pumpWidget(
+        MaterialApp(home: PetAvatar(store: store, size: 64)),
+      );
+      expect(shownAsset(tester), petAvatarAnimatedAsset);
+    });
+  });
+
+  test('a write shows in the other open stores of the shared slot', () async {
+    final shown = PetAvatarStore(supportDirectory: () async => support);
+    final writer = PetAvatarStore(supportDirectory: () async => support);
+    addTearDown(shown.dispose);
+    addTearDown(writer.dispose);
+    await shown.load();
+    await writer.load();
+    expect(await writer.installImage(await _png(8, 8)), isNotNull);
+    expect(shown.customPath, writer.customPath);
+    expect(shown.hasCustom, isTrue);
   });
 }

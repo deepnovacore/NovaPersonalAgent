@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/voice/voice_companion.dart';
+import 'package:nova_mobile/persona/persona.dart';
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -436,7 +437,7 @@ void main() {
           'nova-avatar-binding-',
         );
         final file = File('${directory.path}/portrait.png');
-        await file.writeAsBytes([1]);
+        await file.writeAsBytes(File(petAvatarAsset).readAsBytesSync());
         SharedPreferences.setMockInitialValues({
           petAvatarPreferenceKey: jsonEncode({
             'mode': 'custom',
@@ -455,6 +456,10 @@ void main() {
           bundled.buffer.asUint8List(),
         );
         await store.load();
+        for (var i = 0; i < 100; i++) {
+          if ((calls.last.arguments as Map)['filePath'] != null) break;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
         expect((calls.last.arguments as Map)['filePath'], file.path);
         await store.resetToDefault();
         await Future<void>.delayed(Duration.zero);
@@ -468,6 +473,69 @@ void main() {
         expect(calls.length, count);
         store.dispose();
         await directory.delete(recursive: true);
+      },
+    );
+
+    test(
+      'without a portrait the chosen preset\'s goes to the picture',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final persona = PersonaStore();
+        await persona.load();
+        await persona.apply(name: '芽芽', style: '', preset: 'sprig');
+        final store = PetAvatarStore(
+          persona: persona,
+          writePreference: (_) async => true,
+        );
+        await store.load();
+        final unbind = await bindTaskAvatar(
+          companion,
+          store,
+          onError: (e, s) => fail('$e'),
+        );
+        final sprig = await rootBundle.load('assets/personas/sprig.webp');
+        expect(
+          (calls.last.arguments as Map)['pngBytes'],
+          sprig.buffer.asUint8List(),
+        );
+        // A portrait file that won't decode shows 芽芽's too, not the orb.
+        final directory = await Directory.systemTemp.createTemp('nova-broken-');
+        final broken = File('${directory.path}/${petAvatarFilePrefix}1.png')
+          ..writeAsBytesSync([1, 2, 3]);
+        SharedPreferences.setMockInitialValues({
+          petAvatarPreferenceKey: jsonEncode({
+            'mode': 'custom',
+            'path': broken.path,
+          }),
+        });
+        final reloaded = PetAvatarStore(
+          persona: persona,
+          writePreference: (_) async => true,
+        );
+        await reloaded.load();
+        expect(reloaded.hasCustom, isTrue);
+        final rebound = await bindTaskAvatar(
+          companion,
+          reloaded,
+          onError: (e, s) => fail('$e'),
+        );
+        expect(
+          (calls.last.arguments as Map)['pngBytes'],
+          sprig.buffer.asUint8List(),
+        );
+        rebound();
+        reloaded.dispose();
+        await directory.delete(recursive: true);
+        await persona.apply(name: 'Nova', style: '', preset: 'nova');
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        final nova = await rootBundle.load(petAvatarAsset);
+        expect(
+          (calls.last.arguments as Map)['pngBytes'],
+          nova.buffer.asUint8List(),
+        );
+        unbind();
+        store.dispose();
       },
     );
 
