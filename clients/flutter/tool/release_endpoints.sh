@@ -17,7 +17,7 @@
 #   --require  fail unless the hub is set (release builds); without a push
 #              gateway the build simply never registers for wakeups,
 #              without a statistics endpoint it sends no statistics, and
-#              without an RTC origin avatar calls use the WebSocket lease path
+#              without an RTC origin the build offers no avatar call
 set -euo pipefail
 require=0
 case "${1:-}" in

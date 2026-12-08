@@ -3,7 +3,6 @@
 // one character, sees any of it; everyone else's call screen is unchanged.
 import 'package:flutter/foundation.dart';
 
-import '../voice_provider.dart';
 import 'avatar_service.dart';
 
 class AvatarAvailability extends ChangeNotifier {
@@ -83,39 +82,7 @@ class AvatarHint {
   }
 }
 
-typedef PreparedCall = ({
-  VoiceProvider provider,
-  AvatarCallSetup? avatar,
-  String? fallback,
-});
-
-/// The provider a call starts with. With no [character] it is plain voice.
-/// An avatar that cannot start never fails the call: the call goes ahead on
-/// [voice] and [PreparedCall.fallback] says why.
-Future<PreparedCall> prepareAvatarCall({
-  required AvatarCharacter? character,
-  required VoiceProvider Function() voice,
-  required Future<AvatarCallSetup> Function(
-    AvatarCharacter character,
-    VoiceProvider inner,
-  )
-  start,
-}) async {
-  final inner = voice();
-  if (character == null) {
-    return (provider: inner, avatar: null, fallback: null);
-  }
-  try {
-    final setup = await start(character, inner);
-    return (provider: setup.provider, avatar: setup, fallback: null);
-  } on AvatarServiceFailure catch (error) {
-    return (provider: inner, avatar: null, fallback: error.code);
-  } catch (_) {
-    return (provider: inner, avatar: null, fallback: 'avatar_unavailable');
-  }
-}
-
-/// Lease refusals that mean the experience code no longer counts.
+/// Refusals that mean the experience code no longer counts.
 const avatarAuthCodes = {
   'enrollment_inactive',
   'unauthorized',

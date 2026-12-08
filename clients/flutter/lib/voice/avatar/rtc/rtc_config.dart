@@ -1,7 +1,7 @@
 // Build-time configuration of the TRTC avatar call. Public source names no
 // endpoint: release builds get NOVA_RTC_URL from tool/release_endpoints.sh.
-/// The RTC service origin, or null when this build has none (the avatar call
-/// then uses the WebSocket lease path).
+/// The RTC service origin, or null when this build has none (it then offers
+/// no avatar call; calls are plain voice).
 Uri? rtcOriginFromEnvironment() {
   const raw = String.fromEnvironment('NOVA_RTC_URL');
   return parseRtcOrigin(raw);

@@ -1,14 +1,12 @@
 // Full-screen avatar call. Reads everything from [AvatarCallState]; never
 // touches sockets or providers.
 import '../../ui/motion.dart';
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'avatar_contract.dart';
-import 'avatar_decoded_layer.dart';
 
 // The outer rim of the server's composed scene, so the video has no visible edge.
 const _kScreen = Color(0xFF0E171A);
@@ -156,11 +154,8 @@ String _t(BuildContext context, String zh, String en) =>
 
 /// Wallpaper, portrait and video.
 ///
-/// The avatar worker renders the central square of the portrait at full width
-/// (resize_and_centercrop to 512x512). The video is therefore laid over exactly
-/// that part of the portrait, at the portrait's own scale. Stretching the frame
-/// over the screen would enlarge it far beyond the portrait, which reads as a
-/// zoom-in. When the speech ends the video fades back to the portrait.
+/// The portrait covers the native video until the bot's video plays, and
+/// whenever the avatar camera is off.
 class _Backdrop extends StatelessWidget {
   const _Backdrop({required this.state, required this.showFrames, this.zoom});
   final AvatarCallState state;
@@ -211,20 +206,10 @@ class _Backdrop extends StatelessWidget {
                 if (!ready || !showFrames) figure!,
               ],
             ),
-            child: _Figure(
-              portrait: look.portrait,
-              accent: accent,
-              frame: state.frame,
-              showFrames: showFrames,
-            ),
+            child: _Figure(portrait: look.portrait, accent: accent),
           )
         else
-          _Figure(
-            portrait: look.portrait,
-            accent: accent,
-            frame: state.frame,
-            showFrames: showFrames,
-          ),
+          _Figure(portrait: look.portrait, accent: accent),
       ],
     );
   }
@@ -275,39 +260,21 @@ class _FramedVideo extends StatelessWidget {
 }
 
 class _Figure extends StatefulWidget {
-  const _Figure({
-    required this.portrait,
-    required this.accent,
-    required this.frame,
-    required this.showFrames,
-  });
+  const _Figure({required this.portrait, required this.accent});
   final ImageProvider? portrait;
   final Color accent;
-  final ValueListenable<AvatarFrame?> frame;
-  final bool showFrames;
 
   @override
   State<_Figure> createState() => _FigureState();
 }
 
 class _FigureState extends State<_Figure> {
-  static const _idleAfter = Duration(milliseconds: 800);
   double? _aspect;
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener((info, _) {
     final a = info.image.width / info.image.height;
     if (mounted && a != _aspect) setState(() => _aspect = a);
   }, onError: (_, _) {});
-  AvatarFrame? _last, _decoded;
-  Timer? _idle;
-  bool _speaking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.frame.addListener(_onFrame);
-    _onFrame();
-  }
 
   @override
   void didChangeDependencies() {
@@ -318,10 +285,6 @@ class _FigureState extends State<_Figure> {
   @override
   void didUpdateWidget(covariant _Figure old) {
     super.didUpdateWidget(old);
-    if (old.frame != widget.frame) {
-      old.frame.removeListener(_onFrame);
-      widget.frame.addListener(_onFrame);
-    }
     if (old.portrait != widget.portrait) _resolve();
   }
 
@@ -331,110 +294,33 @@ class _FigureState extends State<_Figure> {
       ?..addListener(_listener);
   }
 
-  void _onFrame() {
-    final frame = widget.frame.value;
-    if (frame == null) {
-      _idle?.cancel();
-      // Keep the last completed image while an interrupted epoch is replaced.
-      if (mounted) {
-        setState(() {
-          if (_last?.mediaMs == null && _last?.nativeTextureId == null) {
-            _speaking = false;
-          }
-        });
-      }
-      return;
-    }
-    _last = frame;
-    _idle?.cancel();
-    if (frame.mediaMs == null && frame.nativeTextureId == null) {
-      _idle = Timer(_idleAfter, () {
-        if (mounted) setState(() => _speaking = false);
-      });
-    }
-    if (!_speaking && mounted) setState(() => _speaking = true);
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
-    widget.frame.removeListener(_onFrame);
     _stream?.removeListener(_listener);
-    _idle?.cancel();
     super.dispose();
-  }
-
-  Widget _video(double side, {double? height}) {
-    final frame = _last;
-    return Center(
-      child: SizedBox(
-        width: side,
-        height: height ?? side,
-        child: AnimatedOpacity(
-          key: const ValueKey('avatar-video-fade'),
-          duration: NovaMotion.base,
-          opacity: widget.showFrames && _speaking ? 1 : 0,
-          child: frame == null
-              ? null
-              : frame.nativeTextureId != null
-              ? Texture(textureId: frame.nativeTextureId!)
-              : AvatarDecodedLayer(
-                  frame: widget.frame.value,
-                  onDecoded: (frame) {
-                    if (mounted) setState(() => _decoded = frame);
-                  },
-                ),
-        ),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final portrait = widget.portrait;
-    final continuous = _decoded ?? _last;
-    if (widget.showFrames &&
-        (continuous?.mediaMs != null || continuous?.nativeTextureId != null)) {
-      // AvatarForcing supplies the complete crop; register no static body behind it.
-      return ColoredBox(
-        key: const ValueKey('avatar-continuous-stage'),
-        color: _decoded?.alphaPng == null ? _kScreen : Colors.transparent,
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final aspect = continuous!.width / continuous.height;
-            final width = math.min(c.maxWidth, c.maxHeight * aspect);
-            return _video(width, height: width / aspect);
-          },
-        ),
-      );
-    }
     if (portrait == null) {
-      // No portrait to register against: show the placeholder, and the video at
-      // its natural square, never stretched over the screen.
-      return LayoutBuilder(
-        builder: (context, c) => Stack(
-          fit: StackFit.expand,
-          children: [
-            KeyedSubtree(
-              key: const ValueKey('avatar-portrait'),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: FractionallySizedBox(
-                  widthFactor: .8,
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    alignment: Alignment.bottomCenter,
-                    child: Icon(
-                      Icons.person,
-                      size: 600,
-                      color: widget.accent.withValues(alpha: .22),
-                    ),
-                  ),
-                ),
+      // No portrait: a neutral placeholder.
+      return KeyedSubtree(
+        key: const ValueKey('avatar-portrait'),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: FractionallySizedBox(
+            widthFactor: .8,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              alignment: Alignment.bottomCenter,
+              child: Icon(
+                Icons.person,
+                size: 600,
+                color: widget.accent.withValues(alpha: .22),
               ),
             ),
-            if (_last != null) _video(math.min(c.maxWidth, c.maxHeight)),
-          ],
+          ),
         ),
       );
     }
@@ -443,19 +329,11 @@ class _FigureState extends State<_Figure> {
     return Center(
       child: AspectRatio(
         aspectRatio: aspect,
-        child: LayoutBuilder(
-          builder: (context, c) => Stack(
-            fit: StackFit.expand,
-            children: [
-              Image(
-                key: const ValueKey('avatar-portrait'),
-                image: portrait,
-                fit: BoxFit.fill,
-                gaplessPlayback: true,
-              ),
-              if (_last != null) _video(math.min(c.maxWidth, c.maxHeight)),
-            ],
-          ),
+        child: Image(
+          key: const ValueKey('avatar-portrait'),
+          image: portrait,
+          fit: BoxFit.fill,
+          gaplessPlayback: true,
         ),
       ),
     );
