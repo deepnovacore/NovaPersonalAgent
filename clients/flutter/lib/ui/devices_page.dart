@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -172,6 +173,9 @@ class _DevicesPageState extends State<DevicesPage> {
     });
     try {
       final directory = await host.syncDirectory();
+      // Opened now, before the join saves a binding: opening it afterwards
+      // would find a binding without a decided plan and drop it.
+      final ledger = await host.openLedger();
       if (!mounted) return;
       final link = await openJoinSpace(
         context,
@@ -179,6 +183,11 @@ class _DevicesPageState extends State<DevicesPage> {
         localSpace: host.syncSpaceId,
         directory: directory,
         hasContent: true,
+        // 11 §10.1: what this phone has, compared with the Space once read.
+        localState: () async {
+          if (ledger == null || !ledger.available) return null;
+          return jsonDecode(jsonEncode(ledger.state)) as Map<String, dynamic>;
+        },
       );
       if (link == null || !mounted) return;
       await host.joinSyncedSpace(link);

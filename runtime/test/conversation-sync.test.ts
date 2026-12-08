@@ -313,6 +313,23 @@ test('the schedule backup holds conversations inline and stays readable after a 
   assert.equal(backup.conversations.items[1]!.title, 'gone soon')
 })
 
+test('keeping this device\'s value for one setting pushes only that key; the rest follow the Space', async () => {
+  const {hub, settingsHub, keys, a} = pair()
+  a.settings.values = {user_name: 'Yu', assistant_name: '诺诺', diary_enabled: true}
+  await a.round()
+  const c = device(hub, settingsHub, keys, 'c')
+  c.settings.values = {user_name: 'Mine', assistant_name: 'Nova', diary_enabled: false}
+  const model = c.settingsLog.model as SettingsSyncModel
+  model.pushLocal(['user_name'])
+  await c.round()
+  await a.round()
+  assert.equal(a.settings.values.user_name, 'Mine')
+  assert.equal(a.settings.values.assistant_name, '诺诺')
+  assert.equal(a.settings.values.diary_enabled, true)
+  assert.equal(c.settings.values.assistant_name, '诺诺')
+  assert.equal(c.settings.values.diary_enabled, true)
+})
+
 test('"use this device\'s settings" writes the desktop\'s values over the Space\'s, not the owner choice', async () => {
   const {hub, settingsHub, keys, a} = pair()
   a.settings.values = {user_name: 'Yu', 'background.owner': 'a', diary_enabled: true, quiet_hours: {start: '22:00', end: '07:00'}}
