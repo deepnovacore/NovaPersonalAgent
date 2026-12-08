@@ -49,12 +49,20 @@ export const conversationLabel=(group:string)=>'c'+digest(group).slice(0,8)
 /** Numbers, times and long hex ids differ between copies of the same alert; the rest of the text does not. */
 const alertShape=(text:string)=>text.normalize('NFKC').replace(/[0-9a-f]{8,}/giu,'#').replace(/\d+/gu,'#').replace(/\s+/gu,' ').trim()
 
-/** Fold repeated notices (apps, systems, senders not known to be people) in one conversation into their newest copy plus a count. People are never folded. */
+/** A chat sender who may be folded: apps, systems and unknown senders. Mail and people are never folded: two bills or
+ * approvals from one template differ in what matters. */
+const foldable=(m:WindowMessage)=>m.kind==='im'&&m.sender_kind!=='person'
+/** May be from a person: mail connectors do not say. */
+const personal=(m:WindowMessage)=>m.kind==='mail'||m.sender_kind==='person'
+/** Fold repeated chat notices in one conversation into their newest copy plus a count. A copy stands for at most
+ * MAX_DIGEST_REFS messages, the most a cached digest may cite; more open another copy. */
 export function foldMessages(messages:readonly WindowMessage[]):{messages:FoldedMessage[];folded:number}{
- const kept=new Map<string,FoldedMessage>();let folded=0
+ const kept=new Map<string,FoldedMessage>(),buckets=new Map<string,number>();let folded=0
  for(const message of messages){
-  const key=message.sender_kind!=='person'?'alert\u0000'+message.group+'\u0000'+alertShape(message.text):'id\u0000'+message.evidence_id
-  const existing=kept.get(key)
+  const shape=foldable(message)?'alert\u0000'+message.group+'\u0000'+alertShape(message.text):'id\u0000'+message.evidence_id
+  let bucket=buckets.get(shape)??0
+  if((kept.get(shape+'\u0000'+bucket)?.folded_ids.length??0)>=MAX_DIGEST_REFS)buckets.set(shape,++bucket)
+  const key=shape+'\u0000'+bucket,existing=kept.get(key)
   if(!existing){kept.set(key,{...message,repeats:1,first_at:message.observed_at,folded_ids:[message.evidence_id]});continue}
   folded++
   const first=existing.first_at<message.observed_at?existing.first_at:message.observed_at,folded_ids=[...existing.folded_ids,message.evidence_id]
@@ -65,18 +73,19 @@ export function foldMessages(messages:readonly WindowMessage[]):{messages:Folded
 
 /**
  * Per conversation, in time order, cut at the batch size. Chats smaller than a quarter batch share batches so a window
- * of many quiet chats does not cost a call each. Conversations with people come first, then the busier ones.
+ * of many quiet chats does not cost a call each. Conversations with people, and mail (whose sender may be a person), come
+ * first, then the busier ones.
  */
 export function batchMessages(messages:readonly FoldedMessage[],consumer:string,limit=DIGEST_BATCH_CHARS):MessageBatch[]{
  const groups=new Map<string,FoldedMessage[]>()
  for(const message of messages){const list=groups.get(message.group)??[];list.push(message);groups.set(message.group,list)}
  const size=(list:readonly FoldedMessage[])=>list.reduce((sum,m)=>sum+clip(m).length,0)
- const rank=(list:readonly FoldedMessage[])=>({people:list.some(m=>m.sender_kind==='person'),size:list.length})
+ const rank=(list:readonly FoldedMessage[])=>({people:list.some(personal),size:list.length})
  const ordered=[...groups].sort(([a,x],[b,y])=>{const r=rank(x),q=rank(y);return Number(q.people)-Number(r.people)||q.size-r.size||(a<b?-1:a>b?1:0)})
  const batches:MessageBatch[]=[],small:FoldedMessage[]=[]
  const cut=(group:string,list:readonly FoldedMessage[])=>{
   let current:FoldedMessage[]=[],used=0,ids=0
-  const close=()=>{if(!current.length)return;batches.push({key:digest({recipe:MESSAGE_DIGEST_RECIPE,consumer,messages:current.map(m=>[m.evidence_id,[...m.folded_ids].sort()])}),group,kind:current[0]!.kind,messages:current,people:current.some(m=>m.sender_kind==='person')});current=[];used=0;ids=0}
+  const close=()=>{if(!current.length)return;batches.push({key:digest({recipe:MESSAGE_DIGEST_RECIPE,consumer,messages:current.map(m=>[m.evidence_id,[...m.folded_ids].sort()])}),group,kind:current[0]!.kind,messages:current,people:current.some(personal)});current=[];used=0;ids=0}
   for(const message of list){const length=clip(message).length;if(used+length>limit||current.length>=BATCH_MESSAGES||ids+message.folded_ids.length>MAX_DIGEST_REFS)close();current.push(message);used+=length;ids+=message.folded_ids.length}
   close()
  }

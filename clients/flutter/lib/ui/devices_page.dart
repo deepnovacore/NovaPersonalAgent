@@ -76,6 +76,8 @@ class _DevicesPageState extends State<DevicesPage> {
       // A build with no server of its own: pick one first, then go on.
       if (host.chosenHub.isEmpty) {
         await _server();
+        // An address typed and left with the back button is still checked.
+        await host.hubSaving;
         if (host.chosenHub.isEmpty || !mounted) return;
       }
       setState(() {

@@ -76,7 +76,7 @@ export class DesktopSpace {
   private hints: BroadcastChannel | null = null
   private hint: ReturnType<typeof setTimeout> | null = null
   /** Rounds in flight (round() may be entered by the timer, a write, a hint or an action). */
-  private rounds = 0
+  private readonly rounds = new Set<Promise<unknown>>()
 
   constructor(readonly directory: string, private readonly host: DesktopSpaceHost) {
     this.context = {store: new FileBindingStore(join(directory, 'bindings')), directory}
@@ -172,7 +172,7 @@ export class DesktopSpace {
     this.hint = setTimeout(() => {
       this.hint = null
       if (this.sync === null) return
-      if (this.rounds > 0) {
+      if (this.rounds.size > 0) {
         this.hinted()
         return
       }
@@ -192,11 +192,12 @@ export class DesktopSpace {
 
   /** One sync round, then the inbound pass and the purges it asks for (13 §3.2-§3.3). */
   async round(): Promise<{health: string, syncError: string | null}> {
-    this.rounds++
+    const round = this.runRound()
+    this.rounds.add(round)
     try {
-      return await this.runRound()
+      return await round
     } finally {
-      this.rounds--
+      this.rounds.delete(round)
     }
   }
 
@@ -370,7 +371,8 @@ export class DesktopSpace {
         if (!this.ledger.available) return {error: 'ledger_unavailable'}
         await sync.eraseHub()
         this.leave()
-        // Erased again once nothing here syncs: a round in flight may have written once more.
+        // Erased again once nothing here syncs: a round in flight may have written once more, so it ends first.
+        while (this.rounds.size > 0) await Promise.allSettled([...this.rounds])
         await sync.eraseHub().catch(() => {/* Gone already, or offline: the first pass did the work. */})
         return this.status()
       }

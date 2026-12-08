@@ -336,6 +336,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
+  /// The Sync server page's last address check, which may still be running
+  /// after the page closed; never fails.
+  Future<void> hubSaving = Future.value();
+
   Future<void> chooseHub(String? url) async {
     hubChoice = url;
     await _syncPrefs.write(_hubKey, url);
@@ -419,13 +423,12 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     await link.eraseHub();
     final directory = link.directory;
     link.detach();
+    // A round in flight (the ledger and every other log) ends first, or it
+    // could upload again after the last erase.
+    await link.settle();
     await link.eraseHub().catchError((Object _) {});
     await ledger.leaveSync();
-    await SpaceSync.unbind(
-      link.localSpace,
-      const KeychainBindingStore(),
-      directory: directory,
-    );
+    await SpaceSync.unbind(link.localSpace, link.store, directory: directory);
     link.removeListener(_syncChanged);
     if (identical(sync, link)) sync = null;
     link.dispose();
@@ -457,11 +460,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       await ledger.open();
       if (!ledger.available) return;
       await ledger.leaveSync();
-      await SpaceSync.unbind(
-        link.localSpace,
-        const KeychainBindingStore(),
-        directory: directory,
-      );
+      await SpaceSync.unbind(link.localSpace, link.store, directory: directory);
       link.removeListener(_syncChanged);
       if (identical(sync, link)) sync = null;
       link.dispose();

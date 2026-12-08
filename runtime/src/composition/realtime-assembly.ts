@@ -550,7 +550,21 @@ export class RealtimeAssembly {
   async space(input: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
     const memory = this.#personalMemory
     if (memory?.space === undefined) return {error: 'memory_unavailable'}
-    const result = await memory.space(input)
+    // Deleting the server's copy: the logs this thread syncs stop first, and a round in flight ends, so none of them
+    // uploads again after the worker's last erase. Restarted after, they find no binding and close.
+    const logs = input.action === 'erase' && this.#spaceLogs?.running === true ? this.#spaceLogs : undefined
+    let result: Record<string, unknown>
+    if (logs !== undefined) {
+      logs.stop()
+      try {
+        await logs.settle()
+        result = await memory.space(input)
+      } finally {
+        if (this.#spaceLogs === logs && this.#state === 'started') logs.start()
+      }
+    } else {
+      result = await memory.space(input)
+    }
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner'].includes(String(input.action)) || (input.action === 'join_poll' && result.admitted === true)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.

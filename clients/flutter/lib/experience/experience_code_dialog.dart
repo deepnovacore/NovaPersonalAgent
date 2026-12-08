@@ -588,7 +588,10 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
                     ),
                     onPressed: () {
                       setState(() => _joined = null);
-                      _emailFocus.requestFocus();
+                      // The email field is built by the next frame.
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _emailFocus.requestFocus();
+                      });
                     },
                     child: Text(t('修改邮箱', 'Change email')),
                   ),

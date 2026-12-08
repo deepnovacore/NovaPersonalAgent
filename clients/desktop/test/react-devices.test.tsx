@@ -175,6 +175,22 @@ test('a check still out when the default is picked again keeps the default',asyn
  ok((v.container.querySelector('#devices-server-default') as HTMLInputElement).checked,'the default stays picked')
 })
 
+test('going back while the address is checked returns once it is kept',async()=>{
+ let answer:(value:any)=>void=()=>{}
+ const s=space({status:SOLO,probe:()=>new Promise(resolve=>{answer=resolve})});const v=mount(s.api)
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
+ fireEvent.click(v.container.querySelector('#devices-server')!)
+ fireEvent.click(await waitFor(()=>v.container.querySelector('#devices-server-own')!))
+ const field=await waitFor(()=>v.container.querySelector('#devices-hub-url')!)
+ fireEvent.change(field,{target:{value:'https://sync.example.org'}})
+ fireEvent.click(v.container.querySelector('.devices-back')!)
+ await waitFor(()=>ok(s.calls.some(c=>c.action==='probe')))
+ ok(v.container.querySelector('#devices-hub-url'),'still on the server page while the check is out')
+ await act(async()=>{answer({reachable:true})})
+ await waitFor(()=>ok(v.container.querySelector('#devices-server')))
+ ok(w.localStorage.getItem(DEVICE_HUB.key)==='https://sync.example.org','kept before the list reads it')
+})
+
 test('emptying the address forgets the one kept before',async()=>{
  w.localStorage.setItem(DEVICE_HUB.key,'https://sync.example.org')
  const s=space({status:SOLO});const v=mount(s.api)

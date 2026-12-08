@@ -126,13 +126,20 @@ As a quick check, open `https://<machine>.<tailnet>.ts.net/v1/chain` in the phon
 
 ## 5. Enter the server address in the app
 
-On the first device (the one you already use), open **Settings › Devices › Add device**, choose **Use my own sync server** and enter the address from step 3:
+On the first device (the one you already use), **switch the server first, then add a device**:
 
-```text
-https://<machine>.<tailnet>.ts.net
-```
+1. Open **Settings › Devices › Advanced › Sync server**, choose **Your own server** and enter the address from step 3:
 
-Enter the origin only, with no port or path. Sync turns on and the **recovery code** is shown once; keep it safe (see [Multiple devices › Recovery code](../multi-device.md#recovery-code)).
+   ```text
+   https://<machine>.<tailnet>.ts.net
+   ```
+
+   Enter the origin only, with no port or path. The address is kept only once it shows **✓ Reachable**; back on the Devices page, the **Sync server** row shows it.
+2. Go back to **Settings › Devices** and tap **Add device**. Sync turns on, on your server.
+
+> The order matters: in a release build with the encrypted server built in, tapping **Add device** first turns sync on there at once. A Space that already syncs can’t switch servers; to switch, delete the data on the server from the **Sync server** page (which turns sync off), then start again in the order above.
+
+Once sync is on, the Devices page shows a **Save your recovery code** card; open **View and save** and keep the code safe (see [Multiple devices › Recovery code](../multi-device.md#recovery-code)).
 
 ## 6. Add a second device and check that it syncs
 

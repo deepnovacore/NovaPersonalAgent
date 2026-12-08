@@ -228,6 +228,14 @@ export class SpaceLogs {
     this.#hints = null
   }
 
+  /** Whether start() runs rounds now (not stopped). */
+  get running(): boolean { return this.#timer !== null }
+
+  /** Waits until no round is in flight; with the host stopped, none starts on its own after. */
+  async settle(): Promise<void> {
+    while (this.#round !== null) await this.#round
+  }
+
   #nudge(): void {
     if (this.#debounce !== null) return
     this.#debounce = setTimeout(() => {

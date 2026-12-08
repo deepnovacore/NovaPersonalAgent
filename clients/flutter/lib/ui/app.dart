@@ -3746,53 +3746,54 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final host = agentCore, workspace = host?.tools?.registry.workspace;
     if (host == null || workspace == null) return;
     final search = ValueNotifier(false);
-    await Navigator.of(context).push<void>(
-      CupertinoPageRoute(
-        builder: (context) => Scaffold(
-          backgroundColor: Nova.page,
-          appBar: AppBar(
-            title: Text(_t('作品', 'Works')),
-            actions: [
-              ValueListenableBuilder(
-                valueListenable: search,
-                builder: (context, open, _) => IconButton(
-                  key: const ValueKey('artifact-search-open'),
-                  tooltip: open
-                      ? _t('收起搜索', 'Close search')
-                      : _t('搜索作品', 'Search works'),
-                  icon: NovaSwitcher.icon(
-                    child: Icon(
-                      open ? LucideIcons.x : LucideIcons.search,
-                      key: ValueKey(open),
-                    ),
+    final route = CupertinoPageRoute<void>(
+      builder: (context) => Scaffold(
+        backgroundColor: Nova.page,
+        appBar: AppBar(
+          title: Text(_t('作品', 'Works')),
+          actions: [
+            ValueListenableBuilder(
+              valueListenable: search,
+              builder: (context, open, _) => IconButton(
+                key: const ValueKey('artifact-search-open'),
+                tooltip: open
+                    ? _t('收起搜索', 'Close search')
+                    : _t('搜索作品', 'Search works'),
+                icon: NovaSwitcher.icon(
+                  child: Icon(
+                    open ? LucideIcons.x : LucideIcons.search,
+                    key: ValueKey(open),
                   ),
-                  onPressed: () => search.value = !open,
                 ),
+                onPressed: () => search.value = !open,
               ),
-              const SizedBox(width: 6),
-            ],
-          ),
-          body: ArtifactsPage(
-            workspace: workspace,
-            host: host,
-            language: language,
-            search: search,
-            onOpenTask: (id) {
-              Navigator.of(context).pop();
-              setState(() {
-                taskChatId = id;
-                _taskOpen = true;
-                _tab = HomeTab.tasks;
-              });
-            },
-            onCreate: (draft) {
-              Navigator.of(context).pop();
-              unawaited(_newChat(draft: draft));
-            },
-          ),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ),
+        body: ArtifactsPage(
+          workspace: workspace,
+          host: host,
+          language: language,
+          search: search,
+          onOpenTask: (id) {
+            Navigator.of(context).pop();
+            setState(() {
+              taskChatId = id;
+              _taskOpen = true;
+              _tab = HomeTab.tasks;
+            });
+          },
+          onCreate: (draft) {
+            Navigator.of(context).pop();
+            unawaited(_newChat(draft: draft));
+          },
         ),
       ),
     );
+    await Navigator.of(context).push(route);
+    // The page still listens until its exit animation has finished.
+    await route.completed;
     search.dispose();
   }
 
