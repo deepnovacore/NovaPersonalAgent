@@ -95,3 +95,9 @@ test('a message that is only its source title does not repeat it in the body',()
  const source={type:'schedule',id:'s1',title:'每日新闻'}
  assert.deepEqual(d.observe(snapshot(message('2',' 每日新闻 \n',{proactive:{urgency:'normal',source}})),connected).items,[{id:'2',title:'每日新闻',body:''}])
 })
+test('CRLF line breaks split title and body like LF',()=>{
+ const d=create();d.observe(snapshot(),connected)
+ const source={type:'schedule',id:'s1',title:'每日新闻'}
+ assert.deepEqual(d.observe(snapshot(message('2','每日新闻\r\n第一条\r第二条',{proactive:{urgency:'normal',source}}),message('3','标题\r\n正文')),connected).items,
+  [{id:'2',title:'每日新闻',body:'第一条 第二条'},{id:'3',title:'标题',body:'正文'}])
+})
