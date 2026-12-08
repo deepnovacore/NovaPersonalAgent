@@ -2,11 +2,11 @@ import * as nodeFs from 'node:fs'
 import {dataRootPaths, LEGACY_DATA_ROOT_TILDE, resolveDataRoot} from './data-root.mjs'
 
 /** The command that moves the legacy data root; it must run with Nova closed. */
-export const MIGRATE_DATA_COMMAND = 'npa migrate-data'
+export const MIGRATE_DATA_COMMAND = 'nearside migrate-data'
 
 /**
  * Startup gate. Startup never moves data; it only resolves the data root. A pending move journal means a
- * `npa migrate-data` run was interrupted: no backend may write either root until that command finishes or rolls
+ * `nearside migrate-data` run was interrupted: no backend may write either root until that command finishes or rolls
  * it back. Returns the paths for the error dialog when startup must stop.
  */
 export function checkDataRootStartup({home, fs = nodeFs} = {}) {

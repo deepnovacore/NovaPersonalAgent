@@ -158,12 +158,12 @@ export function describePlan({plan, blockers, rewrites, fs = nodeFs}) {
   const lines = []
   const {root, legacyRoot} = plan
   if (plan.status === 'done') lines.push(`Already migrated: data lives in ${root}.`)
-  else if (plan.status === 'link_broken') lines.push(`Already migrated to ${root}, but the compatibility link ${legacyRoot} is missing or points elsewhere; \`npa migrate-data\` restores it when ${legacyRoot} is absent or an empty folder.`)
+  else if (plan.status === 'link_broken') lines.push(`Already migrated to ${root}, but the compatibility link ${legacyRoot} is missing or points elsewhere; \`nearside migrate-data\` restores it when ${legacyRoot} is absent or an empty folder.`)
   else if (plan.status === 'root_link') lines.push(`${root} is a link; the move needs a real folder there. Remove the link (or move its target into place) and run again.`)
   else if (plan.status === 'fresh') lines.push(`Nothing to migrate: ${legacyRoot} does not exist.`)
   else if (plan.status === 'foreign_link') lines.push(`${legacyRoot} is a link you created; it is used as-is and never moved.`)
   else if (plan.status === 'cross_device') lines.push(`${legacyRoot} and ${root} are on different volumes; the move needs a rename on one volume, so nothing will be moved.`)
-  if (plan.status === 'pending') lines.push(`An interrupted migration is pending; running \`npa migrate-data\` resumes it, or rolls it back if it cannot finish.`)
+  if (plan.status === 'pending') lines.push(`An interrupted migration is pending; running \`nearside migrate-data\` resumes it, or rolls it back if it cannot finish.`)
   if (plan.status === 'ready' || plan.status === 'conflict' || plan.status === 'pending') {
     const moves = plan.ops.filter(op => op.kind === 'move'), backups = plan.ops.filter(op => op.kind === 'backup')
     const total = moves.reduce((sum, op) => sum + sizeOf(fs, op.from), 0)
@@ -183,7 +183,7 @@ export function describePlan({plan, blockers, rewrites, fs = nodeFs}) {
 }
 
 /**
- * `npa migrate-data [--dry-run]`: the only way local data moves from ~/.nova-audio-agent to ~/.nova-personal-agent.
+ * `nearside migrate-data [--dry-run]`: the only way local data moves from ~/.nova-audio-agent to ~/.nova-personal-agent.
  * Optional; Nova keeps working from the legacy folder without it.
  */
 export function migrateData({
@@ -201,7 +201,7 @@ export function migrateData({
   const rewrites = ['foreign_link', 'fresh', 'cross_device', 'root_link'].includes(plan.status) ? [] : planPathRewrites({home, platform, environment, fs})
   const lockPath = dataRootPaths(home).lock
   const lockHeld = (() => { try { fs.lstatSync(lockPath); return true } catch { return false } })()
-  const lockMessage = () => `Another \`npa migrate-data\` holds ${lockPath} (owner pid ${migrationLockOwner(lockPath, fs) ?? 'unknown'}). Make sure no migrate-data is running, then delete that file and run again.`
+  const lockMessage = () => `Another \`nearside migrate-data\` holds ${lockPath} (owner pid ${migrationLockOwner(lockPath, fs) ?? 'unknown'}). Make sure no migrate-data is running, then delete that file and run again.`
   if (dryRun) {
     for (const line of describePlan({plan, blockers: blockers(), rewrites, fs})) say(line)
     if (lockHeld) say(lockMessage())
@@ -217,7 +217,7 @@ export function migrateData({
   if (lockHeld) { say(lockMessage()); return 1 }
   const busy = blockers()
   if (busy.length > 0) {
-    say('Refusing to migrate while Nova may be running. Quit Nova (desktop, runtime and any `npa` sessions) and try again:')
+    say('Refusing to migrate while Nova may be running. Quit Nova (desktop, runtime and any `nearside` sessions) and try again:')
     for (const blocker of busy) say(`  - ${blocker}`)
     return 1
   }

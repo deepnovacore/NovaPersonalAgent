@@ -9,7 +9,7 @@ import {test} from 'node:test'
 
 import {ensureDesktop, inspectDoctor, launchDesktop, parseChecksum} from '../src/runtime.mjs'
 
-const ARTIFACT = 'nova-personal-agent-1.2.0-windows-x64-portable.zip'
+const ARTIFACT = 'nearside-1.2.0-windows-x64-portable.zip'
 const TARGET_OPTIONS = Object.freeze({platform: 'win32', arch: 'x64'})
 
 async function extractFixture({artifact, payload, target}) {

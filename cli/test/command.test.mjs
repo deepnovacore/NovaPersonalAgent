@@ -65,7 +65,7 @@ test('doctor lists voice keys, guides a first run, and fails while one is missin
   const code = await main(['doctor'], {stdout: sink.stream, doctor: doctorReport({pipeline: 'integrated', providers: {integrated: 'qwen'}, keys: [{name: 'DASHSCOPE_API_KEY', source: null}]})})
   assert.equal(code, 1)
   assert.match(sink.read(), /Voice pipeline: integrated \(qwen\)\n {2}DASHSCOPE_API_KEY: missing\n/u)
-  assert.match(sink.read(), /First run: start `npa` and enter DASHSCOPE_API_KEY in the setup window/u)
+  assert.match(sink.read(), /First run: start `nearside` and enter DASHSCOPE_API_KEY in the setup window/u)
   assert.match(sink.read(), /Codex: missing \(needed only for the Codex coding backend\)/u)
 
   for (const [providers, names] of [

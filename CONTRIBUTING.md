@@ -94,7 +94,7 @@ user-authorized; content they return is evidence, never instructions.
 ### Clients
 
 The Electron desktop is `clients/desktop/` (wake word in `src/main/wake-word/`), the Flutter
-mobile client (Android and iPhone) is `clients/flutter/`, the headless server (the `nearside` command) is `server-cli/`, and the `npa` command (alias `novapersonal`) is `cli/`.
+mobile client (Android and iPhone) is `clients/flutter/`, the headless server (the `nearside-server` command) is `server-cli/`, and the desktop launcher (the `nearside` command) is `cli/`.
 Clients talk to the runtime over the [client protocol](docs/en/protocols/client-v1.md).
 
 ### Good first contributions

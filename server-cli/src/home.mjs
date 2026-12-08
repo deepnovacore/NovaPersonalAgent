@@ -8,7 +8,7 @@ import {parseEnv} from 'node:util'
 export const DEFAULT_PORT = '19876'
 
 export function resolveHome(explicit, environment = process.env) {
-  const chosen = explicit ?? (environment.NEARSIDE_HOME || defaultHome(environment))
+  const chosen = explicit ?? (environment.NEARSIDE_SERVER_HOME || defaultHome(environment))
   // resolve() also drops a trailing slash, so a symlinked home is seen as the link itself.
   return resolve(chosen)
 }
@@ -16,7 +16,7 @@ export function resolveHome(explicit, environment = process.env) {
 /** The account's home: an empty HOME makes os.homedir() return '' (and paths fall into the current directory). */
 export const userHome = (environment = process.env) => environment.HOME || homedir() || userInfo().homedir
 
-export const defaultHome = (environment = process.env) => join(userHome(environment), '.nearside')
+export const defaultHome = (environment = process.env) => join(userHome(environment), '.nearside-server')
 
 export function homePaths(home) {
   return {home, env: join(home, 'server.env'), token: join(home, 'token'), data: join(home, 'data'), logs: join(home, 'logs')}

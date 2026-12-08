@@ -114,27 +114,27 @@ jobs:
         shell: bash
         run: |
           mkdir -p candidate
-          ditto -c -k --keepParent "clients/desktop/dist/mac-arm64/NearSide.app" candidate/nova-personal-agent-${{ inputs.release_version }}-macos-arm64-app.zip
-          cp clients/desktop/dist/*.dmg candidate/nova-personal-agent-${{ inputs.release_version }}-macos-arm64.dmg
+          ditto -c -k --keepParent "clients/desktop/dist/mac-arm64/NearSide.app" candidate/nearside-${{ inputs.release_version }}-macos-arm64-app.zip
+          cp clients/desktop/dist/*.dmg candidate/nearside-${{ inputs.release_version }}-macos-arm64.dmg
       - name: Archive Windows application with native tools
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force candidate
-          tar.exe -a -c -f candidate/nova-personal-agent-${{ inputs.release_version }}-windows-x64-portable.zip -C clients/desktop/dist/win-unpacked .
+          tar.exe -a -c -f candidate/nearside-${{ inputs.release_version }}-windows-x64-portable.zip -C clients/desktop/dist/win-unpacked .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item clients/desktop/dist/*.exe candidate/nova-personal-agent-${{ inputs.release_version }}-windows-x64.exe
+          Copy-Item clients/desktop/dist/*.exe candidate/nearside-${{ inputs.release_version }}-windows-x64.exe
       - name: Verify Windows installer
         if: runner.os == 'Windows'
-        run: npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nova-personal-agent-${{ inputs.release_version }}-windows-x64.exe"
+        run: npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nearside-${{ inputs.release_version }}-windows-x64.exe"
       - name: Archive Linux desktop and headless packages
         if: runner.os == 'Linux'
         run: |
           mkdir -p candidate
-          cp clients/desktop/dist/*.AppImage candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.AppImage
-          cp clients/desktop/dist/*.deb candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.deb
-          xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.AppImage"
-          xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nova-personal-agent-${{ inputs.release_version }}-linux-x64.deb"
+          cp clients/desktop/dist/*.AppImage candidate/nearside-${{ inputs.release_version }}-linux-x64.AppImage
+          cp clients/desktop/dist/*.deb candidate/nearside-${{ inputs.release_version }}-linux-x64.deb
+          xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nearside-${{ inputs.release_version }}-linux-x64.AppImage"
+          xvfb-run -a npm run verify:release --workspace @nova-personal-agent/desktop -- --unsigned --artifact "${{ github.workspace }}/candidate/nearside-${{ inputs.release_version }}-linux-x64.deb"
       # The headless package carries each target's native resources; server-package packs them into one tarball.
       - name: Stage headless server native resources
         if: runner.os != 'Windows'
@@ -198,8 +198,8 @@ jobs:
           mkdir -p candidate
           node scripts/pack-server.mjs candidate --native server-native/server-native-linux-x64/linux-x64-gnu --native server-native/server-native-darwin-arm64/darwin-arm64
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/nearside --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
+          server-smoke/node_modules/.bin/nearside-server --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside-server
           cd candidate && for artifact in *; do sha256sum "$artifact" > "$artifact.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
@@ -227,5 +227,5 @@ jobs:
       - name: Verify the headless package on macOS
         run: |
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/nearside --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
+          server-smoke/node_modules/.bin/nearside-server --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside-server

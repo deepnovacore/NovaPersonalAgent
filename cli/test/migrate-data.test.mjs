@@ -136,7 +136,7 @@ test('migrate-data refuses while a desktop, a runtime lock or a Nova process is 
   result = run(directory, {blockers: blockers([{pid: 2 ** 30, ppid: 1, command: '/Applications/Nova Personal Agent.app/Contents/MacOS/Nova Personal Agent'}])})
   assert.match(result.output, /Nova process 1073741824 is running/u)
   assert.match(run(directory, {blockers: blockers(null)}).output, /process list could not be read/u)
-  assert.deepEqual(novaProcesses([{pid: process.pid, ppid: 1, command: 'node novapersonal.mjs migrate-data'}]), [])
+  assert.deepEqual(novaProcesses([{pid: process.pid, ppid: 1, command: 'node nearside.mjs migrate-data'}]), [])
 
   // A memory repository lock deep inside a user workspace counts: no depth limit, no workspace exclusion.
   const lock = join(legacy, 'workspaces', 'default', 'project', 'ledger.sqlite.memory', '.nova-memory.lock')
@@ -225,7 +225,7 @@ test('a rollback that would overwrite keeps the journal, blocks startup and prin
   assert.equal(code, 1)
   assert.match(output, /journal is kept/u)
   assert.ok(output.includes(`cannot move ${join(root, 'goals.md')} back to ${join(legacy, 'goals.md')}: both exist`), output)
-  assert.match(output, /run `npa migrate-data` again/u)
+  assert.match(output, /run `nearside migrate-data` again/u)
   assert.equal(fs.existsSync(join(root, DATA_ROOT_JOURNAL)), true)
   assert.equal(fs.existsSync(join(root, DATA_ROOT_MARKER)), false)
   assert.equal(fs.readFileSync(join(legacy, 'goals.md'), 'utf8'), 'written meanwhile')
@@ -311,7 +311,7 @@ test('settings and an existing-data Space config follow the move and match the r
   }
 })
 
-test('npa routes migrate-data and its dry run, and rejects other arguments', async () => {
+test('nearside routes migrate-data and its dry run, and rejects other arguments', async () => {
   const calls = []
   const stdout = {write() {}}
   assert.equal(await main(['migrate-data', '--dry-run'], {stdout, migrate: options => { calls.push(options.dryRun); return 0 }}), 0)

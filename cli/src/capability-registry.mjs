@@ -287,7 +287,7 @@ function capabilitiesMigrated(home) {
         return false;
     } };
     if (pending(join(home, '.nova-personal-agent', '.data-root-migration.journal.json')) || pending(join(home, '.nova-personal-agent.migration.lock'))) {
-        throw Object.assign(new Error('Nova data migration is incomplete. Quit Nova and run `npa migrate-data` to finish or roll it back.'), { code: 'data_root_migration_pending' });
+        throw Object.assign(new Error('Nova data migration is incomplete. Quit Nova and run `nearside migrate-data` to finish or roll it back.'), { code: 'data_root_migration_pending' });
     }
     try {
         return statSync(join(home, '.nova-personal-agent', '.data-root-migrated.json')).isFile();

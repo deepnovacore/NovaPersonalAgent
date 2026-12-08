@@ -8,7 +8,7 @@ import {CLEARABLE_VOICE_SECRETS, VOICE_DEFAULTS, VOICE_SECRET_KEYS} from '../../
 import {isEndpointSecret} from '../src/renderer/compatible-providers.mjs'
 import * as voice from '../../../cli/src/voice-credentials.mjs'
 
-// `npa doctor` reads the desktop settings file without loading the desktop, so its copies must stay in step.
+// `nearside doctor` reads the desktop settings file without loading the desktop, so its copies must stay in step.
 test('CLI voice tables follow the desktop provider enums, defaults and secret names', () => {
   assert.deepEqual([...voice.INTEGRATED_PROVIDERS], [...INTEGRATED_PROVIDERS])
   assert.deepEqual([...voice.CASCADED_ASR_PROVIDERS], [...CASCADED_ASR_PROVIDERS])

@@ -54,7 +54,7 @@ export async function runServerEntry(options: {
         return 2
       } finally { await server.close() }
     }
-    // `nearside space` makes the Space and admits phones through this loopback endpoint.
+    // `nearside-server space` makes the Space and admits phones through this loopback endpoint.
     const spaceAdmin = new SpaceAdmin(config.token)
     pairing.routes.push(spaceAdmin)
     const {runDesktopEntry} = await import('./desktop/desktop-session.js')

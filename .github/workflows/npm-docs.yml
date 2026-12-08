@@ -66,8 +66,8 @@ jobs:
           print('Only README, homepage, keywords and patch version differ from npm latest')
           PY
           npm install --prefix smoke --ignore-scripts ./candidate/*.tgz
-          test "$(smoke/node_modules/.bin/novapersonal --version)" = "$(node --input-type=module -e "import {PRODUCT_VERSION} from './cli/src/target.mjs'; console.log(PRODUCT_VERSION)")"
-          smoke/node_modules/.bin/novapersonal --help
+          test "$(smoke/node_modules/.bin/nearside --version)" = "$(node --input-type=module -e "import {PRODUCT_VERSION} from './cli/src/target.mjs'; console.log(PRODUCT_VERSION)")"
+          smoke/node_modules/.bin/nearside --help
       - name: Publish the audited tarball
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

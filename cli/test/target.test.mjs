@@ -19,11 +19,11 @@ import {
 
 test('public version and target matrix are stable', () => {
   assert.equal(PRODUCT_VERSION, '1.2.0')
-  assert.equal(resolveTarget('darwin', 'arm64').artifact, 'nova-personal-agent-1.2.0-macos-arm64-app.zip')
+  assert.equal(resolveTarget('darwin', 'arm64').artifact, 'nearside-1.2.0-macos-arm64-app.zip')
   assert.equal(resolveTarget('win32', 'x64').executable, 'NearSide.exe')
   assert.throws(() => resolveTarget('darwin', 'x64'), /unsupported platform/u)
   assert.equal(resolveTarget('linux', 'x64').archive, 'file')
-  assert.equal(resolveTarget('linux', 'x64').artifact, 'nova-personal-agent-1.2.0-linux-x64.AppImage')
+  assert.equal(resolveTarget('linux', 'x64').artifact, 'nearside-1.2.0-linux-x64.AppImage')
   assert.throws(() => resolveTarget('linux', 'arm64'), /unsupported platform/u)
 })
 
@@ -131,9 +131,7 @@ test('published package and release metadata use strict public allowlists', asyn
   const assets = JSON.parse(await readFile(new URL('../release-assets.json', import.meta.url), 'utf8'))
   assert.equal(packageJson.version, PRODUCT_VERSION)
   assert.equal(packageJson.name, 'nova-personal-agent')
-  assert.equal(packageJson.bin.npa, './bin/novapersonal.mjs')
-  assert.equal(packageJson.bin.novapersonal, packageJson.bin.npa)
-  assert.equal(packageJson.bin.novaaudio, packageJson.bin.novapersonal)
+  assert.deepEqual(packageJson.bin, {nearside: './bin/nearside.mjs'})
   assert.deepEqual(packageJson.files, ['bin/', 'src/', 'release-assets.json', 'README.md', 'LICENSE'])
   const builder = await readFile(new URL('../../clients/desktop/electron-builder.yml', import.meta.url), 'utf8')
   const productName = builder.match(/^productName: (.+)$/mu)?.[1]

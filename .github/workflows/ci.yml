@@ -314,7 +314,7 @@ jobs:
           umask 077
           tarball="$(node scripts/pack-server.mjs server-candidate)"
           npm install --prefix server-smoke "$tarball"
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside-server
 
   # Recorded only when every job above really ran and passed; plan and the release candidate look it up.
   evidence:

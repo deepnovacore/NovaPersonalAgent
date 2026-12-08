@@ -9,7 +9,7 @@ import {releaseChannel} from './release-channel.mjs'
 export async function verifyCandidateArtifacts(root, version) {
   releaseChannel(version)
   const names = ['macos-arm64-app.zip', 'macos-arm64.dmg', 'windows-x64-portable.zip', 'windows-x64.exe', 'linux-x64.AppImage', 'linux-x64.deb']
-    .map(suffix => `nova-personal-agent-${version}-${suffix}`)
+    .map(suffix => `nearside-${version}-${suffix}`)
   names.push(`nova-personal-agent-server-${version}.tgz`)
   assert.deepEqual((await readdir(root)).sort(), names.flatMap(name => [name, `${name}.sha256`]).sort(), 'candidate asset names mismatch')
   for (const name of names) {
