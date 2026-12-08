@@ -21,10 +21,24 @@ export function timelineContextInputs(files:readonly ContextEntry[],memories:rea
 export function selectTimelineInputs(inputs:readonly TimelineInput[]):TimelineInput[]{
  const groups=new Map<string,TimelineInput[]>(),seen=new Set<string>()
  for(const input of inputs){if(seen.has(input.id))continue;seen.add(input.id);const key=input.group??input.kind,rows=groups.get(key)??[];rows.push({...input,text:input.text.slice(0,4000)});groups.set(key,rows)}
- return interleave(groups.values(),5200)
+ return interleave(groups.values(),Number.POSITIVE_INFINITY)
 }
 
-/** Each input is inspected in exactly one bounded screening request. */
+/**
+ * Screening batches cut at day boundaries (the UTC day of each input), each day in a fixed order (group, time, id), and
+ * split only when one day exceeds a request. A batch's content then depends on its own day alone: when the two-week
+ * window slides past midnight or a new message arrives, only the first and the latest day change, and every other batch
+ * repeats its earlier request (and cached reply) exactly.
+ */
+export function timelineScreeningBatches(inputs:readonly TimelineInput[]):TimelineInput[][]{
+ const days=new Map<string,{input:TimelineInput;at:number}[]>()
+ inputs.forEach((input,at)=>{const day=input.observed_at?.slice(0,10)??'',rows=days.get(day)??[];rows.push({input,at});days.set(day,rows)})
+ // Ties keep the incoming order, which is already stable within one conversation.
+ const order=(a:{input:TimelineInput;at:number},b:{input:TimelineInput;at:number})=>(a.input.group??a.input.kind).localeCompare(b.input.group??b.input.kind)||(a.input.observed_at??'').localeCompare(b.input.observed_at??'')||a.at-b.at
+ return [...days.keys()].sort().flatMap(day=>timelineBatches(days.get(day)!.sort(order).map(row=>row.input)))
+}
+
+/** Each input is inspected in exactly one bounded request. */
 export function timelineBatches(inputs:readonly TimelineInput[]):TimelineInput[][]{
  const batches:TimelineInput[][]=[];let batch:TimelineInput[]=[],size=0
  for(const input of inputs){if(batch.length&&(size+input.text.length>60000||batch.length>=200)){batches.push(batch);batch=[];size=0}batch.push(input);size+=input.text.length}

@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readdirSync,readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
-import {displayContractJsonSchemas,legacyInterestParts,profileContract,profileEntryIds,TIMELINE_CARD_KINDS,TIMELINE_FACT_TONES,timelineCardContract,timelineFeedContract} from '../src/personal-agent/display-contract.js'
+import {addressUser,displayContractJsonSchemas,legacyInterestParts,profileContract,profileEntryIds,TIMELINE_CARD_KINDS,TIMELINE_FACT_TONES,timelineCardContract,timelineFeedContract} from '../src/personal-agent/display-contract.js'
 import {profileDraftSchema} from '../src/personal-agent/profile-warmup.js'
 import {assignProfileIds} from '../src/personal-agent/profile-entries.js'
 import {timelineReplySchema} from '../src/personal-agent/timeline-brief.js'
@@ -74,4 +74,11 @@ test('the contract strips unknown keys, rejects blank ids and nonexistent dates'
  const profile=read('valid/profile-full.json') as {work:{id:string}[]}
  assert.equal(profileContract.safeParse({...profile,work:[{...profile.work[0],id:' \t '}]}).success,false)
  assert.equal(profileContract.parse({...profile,work:[{...profile.work[0],id:' w_1 '}]}).work[0]!.id,'w_1')
+})
+
+test('owner token takes the form of address, else 你, and leaves other text alone',()=>{
+ const card={title:'{user}要在周五前回复评审',facts:[{text:'用户反馈集中在登录',quote:'{user}原文'}],n:3}
+ assert.deepEqual(addressUser(card,' 小雨 '),{title:'小雨要在周五前回复评审',facts:[{text:'用户反馈集中在登录',quote:'小雨原文'}],n:3})
+ assert.equal(addressUser('{user}这周在收尾',undefined),'你这周在收尾')
+ assert.equal(addressUser('{user}这周在收尾',''),'你这周在收尾')
 })

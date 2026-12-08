@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/profile_writer.dart'
+    show ProfileResponseFormatFailure;
+import 'package:nova_mobile/context/timeline_groups.dart';
 import 'package:nova_mobile/context/timeline_pipeline.dart';
 import 'package:nova_mobile/context/profile_agent.dart';
 
@@ -184,6 +187,9 @@ void main() {
   pipelineIntegrationTests();
   pipelineScopeTests();
   pipelineTitleRepairTests();
+  reconcileRepairTests();
+  reconcileTooLargeTests();
+  reconcileUnreadableRepairTests();
   hostFallbackTests();
   test(
     'all 624 complete observations retain their global indices across batches',
@@ -209,6 +215,36 @@ void main() {
       }
     },
   );
+  test('screening batches repeat when the window slides a day', () {
+    Map<String, dynamic> row(int i) => {
+      'key': i,
+      'group': 'c${i % 5}',
+      'at': DateTime.utc(2026, 10, 1 + i ~/ 40, 9, i % 40).toIso8601String(),
+      'text': '消息$i${'甲' * 200}',
+    };
+    final before = timelineSelectionBatches(
+      [for (var i = 0; i < 14 * 40; i++) row(i)],
+      maxCharacters: 48000,
+      maxBytes: 160000,
+    );
+    // The oldest day leaves, a new message arrives; positions in the window
+    // all move, so batches are compared by their records' text.
+    final after = timelineSelectionBatches(
+      [for (var i = 40; i < 14 * 40 + 1; i++) row(i)],
+      maxCharacters: 48000,
+      maxBytes: 160000,
+    );
+    String text(List<Map<String, dynamic>> batch) =>
+        batch.map((row) => row['text']).join('|');
+    final earlier = before.map(text).toSet();
+    expect(after.where((batch) => !earlier.contains(text(batch))).length, 1);
+    for (final batch in before) {
+      expect(
+        batch.map((row) => (row['at'] as String).substring(0, 10)).toSet(),
+        hasLength(1),
+      );
+    }
+  });
   test(
     'writing capacity applies per batch; a giant topic keeps its newest part',
     () {
@@ -372,16 +408,16 @@ Future<Map<String, dynamic>> normalComplete(
   if (stage == 'timeline_reconcile') {
     final topics = input['topics'] as List;
     return {
-      'groups': [
+      'new_groups': [
         if (topics.length == 4) ...[
           {
-            'members': ['t0', 't2'],
+            'members': ['n0', 'n2'],
           },
           {
-            'members': ['t1'],
+            'members': ['n1'],
           },
           {
-            'members': ['t3'],
+            'members': ['n3'],
           },
         ] else
           for (final topic in topics)
@@ -406,7 +442,7 @@ void pipelineIntegrationTests() {
         cacheScope: 'account-source-model-recipe',
         authorize: () async {},
         loadCheckpoint: (key) async => cache[key],
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         onPublish: (result) async {
@@ -455,7 +491,12 @@ void pipelineIntegrationTests() {
       expect(publications.single.completedBatches, 0);
       expect(publications.single.pendingBatches, 2);
       expect(publications.single.partial, true);
-      expect(publications.single.coverage['final_original_records'], 120);
+      // With the 07 size cap (rolling grouping on) the first batch holds one
+      // 80-original topic; without it, the 120-original merge the reply asks.
+      expect(
+        publications.single.coverage['final_original_records'],
+        timelineRollingReconcile ? 80 : 120,
+      );
       pause = false;
       final result = await create().generate(
         data.observations,
@@ -465,19 +506,21 @@ void pipelineIntegrationTests() {
       );
       // Screening and reconciliation replay from the checkpoint; the
       // interrupted writing batch and the next one are written and reviewed.
-      expect(requests.length, 8);
+      // Four groups now (the capped merge stays apart), so one more batch.
       expect(result.coverage['final_original_records'], 160);
       expect(result.coverage['timeline_cached_stages'], 3);
-      expect(result.completedBatches, 2);
+      expect(result.completedBatches, result.totalBatches);
       expect(result.pendingBatches, 0);
       expect(result.partial, false);
-      expect((jsonDecode(result.entries) as List).length, 3);
+      // One card per group: four groups with the size cap, three without.
+      final groupsWritten = timelineRollingReconcile ? 4 : 3;
+      expect((jsonDecode(result.entries) as List).length, groupsWritten);
       expect(
         (jsonDecode(result.entries) as List)
             .map((e) => e['key'])
             .toSet()
             .length,
-        3,
+        groupsWritten,
       );
     },
   );
@@ -492,7 +535,7 @@ void pipelineIntegrationTests() {
           if (denied) throw StateError('authorization_changed');
         },
         loadCheckpoint: (key) async => cache[key],
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = value;
         },
         onPublish: (_) async {
@@ -544,22 +587,30 @@ void pipelineIntegrationTests() {
     },
   );
   test(
-    'global index belonging to another screening batch is rejected twice before writing',
+    'an index outside its screening batch is rejected twice, then that batch waits for the next round',
     () async {
       final data = fixture(121);
-      var calls = 0;
+      var badCalls = 0;
+      Object? firstBatch;
+      late int outside;
       final pipeline = TimelinePipeline(
         cacheScope: 'scope',
         authorize: () async {},
         complete: (stage, instructions, input) async {
-          calls++;
-          expect(stage, 'timeline_select');
-          if ((input['allowed_indices'] as List).first != 0) {
+          if (stage != 'timeline_select') {
+            return normalComplete(stage, instructions, input);
+          }
+          // Keys are batch-local; the second batch cites one past its end.
+          final records = input['records'] as List;
+          firstBatch ??= records.first['text'];
+          if (records.first['text'] != firstBatch) {
+            badCalls++;
+            outside = records.length;
             return {
               'topics': [
                 {
                   'title': '错误索引',
-                  'observation_indices': [0],
+                  'observation_indices': [outside],
                 },
               ],
             };
@@ -567,27 +618,23 @@ void pipelineIntegrationTests() {
           return normalComplete(stage, instructions, input);
         },
       );
-      await expectLater(
-        pipeline.generate(
-          data.observations,
-          data.records,
-          now: DateTime(2026, 10, 30),
-          historyComplete: true,
-        ),
-        throwsA(
-          isA<TimelinePipelineValidationFailure>().having(
-            (e) => e.detail['reason'],
-            'reason',
-            'index_outside_batch',
-          ),
-        ),
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
       );
-      expect(calls, 3);
+      // The request and its one repair both fail; the batch is left, not the
+      // round.
+      expect(badCalls, 2);
+      expect(result.partial, isTrue);
+      expect(result.coverage['timeline_failed_selection_batches'], 1);
+      expect(jsonDecode(result.entries), isNotEmpty);
       final diagnostic = pipeline.validationDiagnostics!;
       expect(diagnostic['first']['reason'], 'index_outside_batch');
       expect(diagnostic['last']['reason'], 'index_outside_batch');
       expect(diagnostic['last']['stage'], 'timeline_select');
-      expect(diagnostic['last']['invalid_index'], 0);
+      expect(diagnostic['last']['invalid_index'], outside);
       expect(diagnostic['last'].keys.toSet(), {
         'stage',
         'reason',
@@ -617,7 +664,7 @@ void pipelineIntegrationTests() {
         loadCheckpoint: (key) async => cache[key] == null
             ? null
             : jsonDecode(jsonEncode(cache[key])) as Map<String, dynamic>,
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         complete: (stage, instructions, input) async {
@@ -635,9 +682,9 @@ void pipelineIntegrationTests() {
           }
           if (stage == 'timeline_reconcile') {
             return {
-              'groups': [
+              'new_groups': [
                 {
-                  'members': ['t0', 't1'],
+                  'members': ['n0', 'n1'],
                 },
               ],
             };
@@ -702,7 +749,7 @@ void pipelineIntegrationTests() {
           }
           if (stage == 'timeline_reconcile') {
             reconciliations++;
-            return {'groups': []};
+            return {'new_groups': []};
           }
           if (stage == 'timeline_compose') {
             written.addAll(
@@ -720,16 +767,24 @@ void pipelineIntegrationTests() {
         now: DateTime(2026, 10, 30),
         historyComplete: false,
       );
-      expect(reconciliations, 1);
-      expect(written, List.generate(239, (i) => 'e$i'));
+      // 07 step 2 (paused): 239 topics in one call; rolling would take ten.
+      expect(reconciliations, timelineRollingReconcile ? 10 : 1);
+      // Changed groups are written in group id order (earliest original's
+      // id and date), so the order does not depend on the reply (07).
+      expect(
+        written,
+        List.generate(239, (i) => 'e$i')
+          ..sort((a, b) => '$a@'.compareTo('$b@')),
+      );
       expect(result.coverage['timeline_reconcile_unlisted_topics'], 239);
       expect(result.coverage['timeline_selected_topics'], 239);
-      expect(result.completedBatches, 60);
+      expect(result.completedBatches, result.totalBatches);
+      expect(result.totalBatches, greaterThanOrEqualTo(60));
       expect(result.coverage['timeline_repair_requests'], 0);
     },
   );
   test(
-    'reconciliation repair resets unlisted count and retains writing capacity gates',
+    'a merged group over writing capacity is written from its latest originals, not re-split',
     () async {
       final data = fixture(2);
       var reconciliations = 0;
@@ -742,23 +797,20 @@ void pipelineIntegrationTests() {
             return normalComplete(stage, instructions, input);
           }
           if (stage == 'timeline_reconcile') {
+            // 07: a group only grows, so a long matter outgrowing one writing
+            // request is truncated to its latest originals instead of being
+            // sent back to the model to split.
             reconciliations++;
-            if (reconciliations == 1) {
-              return {
-                'groups': [
-                  {
-                    'members': ['t0', 't1'],
-                  },
-                ],
-              };
-            }
-            expect(
-              input['validation_detail']['reason'],
-              'group_exceeds_writing_capacity',
-            );
-            return {'groups': []};
+            return {
+              'new_groups': [
+                {
+                  'members': ['n0', 'n1'],
+                },
+              ],
+            };
           }
           expect((input['messages'] as List).length, 1);
+          expect(input['history_complete'], false);
           return normalComplete(stage, instructions, input);
         },
       );
@@ -768,10 +820,11 @@ void pipelineIntegrationTests() {
         now: DateTime(2026, 10, 30),
         historyComplete: true,
       );
-      expect(reconciliations, 2);
-      expect(result.coverage['timeline_reconcile_unlisted_topics'], 2);
-      expect(result.completedBatches, 2);
-      expect(result.coverage['timeline_repair_requests'], 1);
+      expect(reconciliations, 1);
+      expect(result.coverage['timeline_reconcile_unlisted_topics'], 0);
+      expect(result.coverage['timeline_truncated_topics'], 1);
+      expect(result.completedBatches, 1);
+      expect(result.coverage['timeline_repair_requests'], 0);
       expect(result.coverage['timeline_reconcile_host_fallback'], 0);
     },
   );
@@ -784,52 +837,83 @@ void pipelineIntegrationTests() {
       [null],
     ],
     [
-      ['t0'],
-      ['t0'],
-    ],
-    [
-      ['t0'],
+      ['n0'],
       ['foreign'],
     ],
+    [
+      ['n0', 'n00'],
+    ],
   ]) {
-    test(
-      'host fallback discards malformed or repeated reconciliation: $members',
-      () async {
-        final data = screeningFixture(2);
-        var calls = 0;
-        final pipeline = TimelinePipeline(
-          maxWritingRecords: 2,
-          cacheScope: 'scope',
-          authorize: () async {},
-          complete: (stage, instructions, input) async {
-            calls++;
-            if (stage == 'timeline_select') {
-              return normalComplete(stage, instructions, input);
-            }
-            if (stage == 'timeline_reconcile') {
-              return {
-                'groups': [
-                  for (final ids in members) {'members': ids},
-                ],
-              };
-            }
-            expect((input['timeline_topics'] as List).length, 2);
+    test('host fallback discards malformed reconciliation: $members', () async {
+      final data = screeningFixture(2);
+      var calls = 0;
+      final pipeline = TimelinePipeline(
+        maxWritingRecords: 2,
+        cacheScope: 'scope',
+        authorize: () async {},
+        complete: (stage, instructions, input) async {
+          calls++;
+          if (stage == 'timeline_select') {
             return normalComplete(stage, instructions, input);
-          },
-        );
-        final result = await pipeline.generate(
-          data.observations,
-          data.records,
-          now: DateTime(2026, 10, 30),
-          historyComplete: true,
-        );
-        expect(calls, 4);
-        expect(result.coverage['timeline_reconcile_host_fallback'], 1);
-        expect(result.coverage['timeline_repair_requests'], 0);
-        expect(result.coverage['timeline_reconcile_unlisted_topics'], 2);
+          }
+          if (stage == 'timeline_reconcile') {
+            return {
+              'new_groups': [
+                for (final ids in members) {'members': ids},
+              ],
+            };
+          }
+          expect((input['timeline_topics'] as List).length, 2);
+          return normalComplete(stage, instructions, input);
+        },
+      );
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
+      );
+      expect(calls, 5);
+      expect(result.coverage['timeline_reconcile_host_fallback'], 1);
+      expect(result.coverage['timeline_repair_requests'], 1);
+      expect(result.coverage['timeline_reconcile_unlisted_topics'], 2);
+    });
+  }
+  test('a topic listed twice keeps its first place without a repair', () async {
+    final data = screeningFixture(2);
+    var reconciles = 0;
+    final pipeline = TimelinePipeline(
+      maxWritingRecords: 2,
+      cacheScope: 'scope',
+      authorize: () async {},
+      complete: (stage, instructions, input) async {
+        if (stage == 'timeline_reconcile') {
+          reconciles++;
+          return {
+            'new_groups': [
+              {
+                'members': ['n0', 'n1'],
+              },
+              {
+                'members': ['n0'],
+              },
+            ],
+          };
+        }
+        return normalComplete(stage, instructions, input);
       },
     );
-  }
+    final result = await pipeline.generate(
+      data.observations,
+      data.records,
+      now: DateTime(2026, 10, 30),
+      historyComplete: true,
+    );
+    expect(reconciles, 1);
+    expect(result.coverage['timeline_reconcile_repeated_kept_first'], 1);
+    expect(result.coverage['timeline_reconcile_host_fallback'], 0);
+    expect(result.coverage['timeline_group_count'], 1);
+  });
   test(
     'oversized complete topic keeps its newest part after one refinement',
     () async {
@@ -982,7 +1066,7 @@ void pipelineScopeTests() {
         cacheScope: scope,
         authorize: () async {},
         loadCheckpoint: (key) async => cache[key],
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = value;
         },
         complete: (stage, instructions, input) async {
@@ -1116,7 +1200,7 @@ void pipelineTitleRepairTests() {
         loadCheckpoint: (key) async => cache[key] == null
             ? null
             : jsonDecode(jsonEncode(cache[key])) as Map<String, dynamic>,
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         complete: (stage, instructions, input) async {
@@ -1138,15 +1222,12 @@ void pipelineTitleRepairTests() {
             };
           }
           if (stage == 'timeline_reconcile') {
-            expect(
-              (input['topics'] as List)
-                  .map((t) => t['observation_indices'])
-                  .toList(),
-              [
-                [0],
-                [1],
-              ],
-            );
+            // Only the new topics, by request-local id; never the members.
+            expect((input['topics'] as List).map((t) => t['id']).toList(), [
+              'n0',
+              'n1',
+            ]);
+            expect(jsonEncode(input), isNot(contains('observation_indices')));
             expect(input['topics'][0]['title'], '接口 [redacted] 已核验');
           }
           return normalComplete(stage, instructions, input);
@@ -1280,7 +1361,7 @@ void pipelineTitleRepairTests() {
         loadCheckpoint: (key) async => cache[key] == null
             ? null
             : jsonDecode(jsonEncode(cache[key])) as Map<String, dynamic>,
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         complete: (stage, instructions, input) async {
@@ -1327,7 +1408,7 @@ void pipelineTitleRepairTests() {
         maxWritingRecords: 1,
         cacheScope: 'expanded-overlength',
         authorize: () async {},
-        saveCheckpoint: (_, _) async {
+        saveCheckpoint: (_, _, _) async {
           saves++;
         },
         complete: (stage, instructions, input) async {
@@ -1535,6 +1616,153 @@ void pipelineTitleRepairTests() {
   });
 }
 
+void reconcileRepairTests() {
+  test(
+    'a corrected merge proposal is kept instead of the host fallback',
+    () async {
+      final data = screeningFixture(2);
+      var reconciles = 0;
+      final pipeline = TimelinePipeline(
+        maxWritingRecords: 2,
+        cacheScope: 'scope',
+        authorize: () async {},
+        complete: (stage, instructions, input) async {
+          if (stage == 'timeline_reconcile') {
+            reconciles++;
+            if (reconciles == 1) {
+              return {
+                'new_groups': [
+                  {
+                    'members': ['n0', 'made-up'],
+                  },
+                ],
+              };
+            }
+            expect(
+              input['validation_detail']['reason'],
+              'member_unknown_or_repeated',
+            );
+            return {
+              'new_groups': [
+                {
+                  'members': ['n0', 'n1'],
+                },
+              ],
+            };
+          }
+          if (stage == 'timeline_compose') {
+            expect((input['timeline_topics'] as List), hasLength(1));
+          }
+          return normalComplete(stage, instructions, input);
+        },
+      );
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
+      );
+      expect(reconciles, 2);
+      expect(result.coverage['timeline_reconcile_host_fallback'], 0);
+      expect(result.coverage['timeline_repair_requests'], 1);
+    },
+  );
+}
+
+void reconcileUnreadableRepairTests() {
+  test('a correction that is not even JSON still keeps every topic', () async {
+    final data = screeningFixture(2);
+    var reconciles = 0;
+    final pipeline = TimelinePipeline(
+      maxWritingRecords: 2,
+      cacheScope: 'scope',
+      authorize: () async {},
+      complete: (stage, instructions, input) async {
+        if (stage == 'timeline_reconcile') {
+          reconciles++;
+          if (reconciles == 1) {
+            return {
+              'new_groups': [
+                {
+                  'members': ['n0', 'n9'],
+                },
+              ],
+            };
+          }
+          throw const ProfileResponseFormatFailure();
+        }
+        return normalComplete(stage, instructions, input);
+      },
+    );
+    final result = await pipeline.generate(
+      data.observations,
+      data.records,
+      now: DateTime(2026, 10, 30),
+      historyComplete: true,
+    );
+    expect(reconciles, 2);
+    expect(result.coverage['timeline_reconcile_host_fallback'], 1);
+    expect(result.coverage['timeline_reconcile_unlisted_topics'], 2);
+  });
+}
+
+void reconcileTooLargeTests() {
+  test(
+    'a large topic index is one call while rolling is paused, chunks once on',
+    () async {
+      // 120 distinct originals, so no topic falls inside another's group.
+      final data = screeningFixture(120);
+      var reconciles = 0;
+      final topicsPerCall = <int>[];
+      final pipeline = TimelinePipeline(
+        cacheScope: 'scope',
+        authorize: () async {},
+        complete: (stage, instructions, input) async {
+          if (stage == 'timeline_select') {
+            final keys = (input['allowed_indices'] as List).cast<int>();
+            // Long titles: one request could not hold all their summaries.
+            return {
+              'topics': [
+                for (final key in keys)
+                  {
+                    'title': '事项$key ${'很长的标题' * 17}',
+                    'observation_indices': [key],
+                  },
+              ],
+            };
+          }
+          if (stage == 'timeline_reconcile') {
+            reconciles++;
+            topicsPerCall.add((input['topics'] as List).length);
+            return {'new_groups': <Object>[]};
+          }
+          // The writing stages have nothing to say: this test is about the
+          // grouping requests alone.
+          return {'timeline': <Object>[]};
+        },
+      );
+      final result = await pipeline.generate(
+        data.observations,
+        data.records,
+        now: DateTime(2026, 10, 30),
+        historyComplete: true,
+      );
+      if (!timelineRollingReconcile) {
+        // 07 step 2 is paused: every new topic is placed in one call, as in
+        // step 1, unless that one request would exceed its limit; then they
+        // stand alone (the 120 long titles here fit).
+        expect(reconciles, 1);
+        expect(result.coverage['timeline_reconcile_chunks'], 1);
+        return;
+      }
+      expect(reconciles, greaterThan(1));
+      expect(result.coverage['timeline_reconcile_chunks'], reconciles);
+      expect(topicsPerCall.every((n) => n <= timelineChunkTopics), isTrue);
+      expect(result.coverage['timeline_reconcile_skipped_too_large'], isNull);
+    },
+  );
+}
+
 void hostFallbackTests() {
   test(
     'host fallback persists explicit provenance and replays without another model request',
@@ -1549,7 +1777,7 @@ void hostFallbackTests() {
         loadCheckpoint: (key) async => cache[key] == null
             ? null
             : jsonDecode(jsonEncode(cache[key])) as Map<String, dynamic>,
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         complete: (stage, instructions, input) async {
@@ -1557,9 +1785,9 @@ void hostFallbackTests() {
           if (stage == 'timeline_reconcile') {
             // Discard even the valid merge when any later member is invalid.
             return {
-              'groups': [
+              'new_groups': [
                 {
-                  'members': ['t0', 't1'],
+                  'members': ['n0', 'n1'],
                 },
                 {
                   'members': ['synthetic-invalid-id'],
@@ -1598,13 +1826,16 @@ void hostFallbackTests() {
         'outcome': 'host_fallback',
         'version': 1,
         'reason': 'member_unknown_or_repeated',
-        'response': {'groups': []},
+        'response': {'new_groups': []},
       });
       expect(jsonEncode(cache), isNot(contains('synthetic-invalid-id')));
       expect(result.coverage['timeline_reconcile_host_fallback'], 1);
-      expect(result.coverage['timeline_repair_requests'], 0);
+      expect(result.coverage['timeline_repair_requests'], 1);
+      // The rejected proposal is asked for once more before the host keeps
+      // every topic on its own.
       expect(requests, [
         'timeline_select',
+        'timeline_reconcile',
         'timeline_reconcile',
         'timeline_compose',
         'timeline_review',
@@ -1631,16 +1862,16 @@ void hostFallbackTests() {
         {
           ...saved,
           'response': {
-            'groups': [
+            'new_groups': [
               {
-                'members': ['t0', 't1'],
+                'members': ['n0', 'n1'],
               },
             ],
           },
         },
         {
           ...saved,
-          'response': {'groups': [], 'unexpected': true},
+          'response': {'new_groups': [], 'unexpected': true},
         },
       ]) {
         cache[fallbackKey] = corrupt;
@@ -1685,11 +1916,11 @@ void hostFallbackTests() {
     },
   );
   for (final response in <Map<String, dynamic>>[
-    {'groups': 'invalid'},
+    {'new_groups': 'invalid'},
     {
-      'groups': [
+      'new_groups': [
         {
-          'members': ['t0'],
+          'members': ['n0'],
           'extra': true,
         },
       ],
@@ -1698,7 +1929,7 @@ void hostFallbackTests() {
       'outcome': 'host_fallback',
       'version': 1,
       'reason': 'made-up',
-      'groups': [],
+      'new_groups': [],
     },
   ]) {
     test(
@@ -1711,7 +1942,7 @@ void hostFallbackTests() {
           maxWritingRecords: 2,
           cacheScope: 'host-schema',
           authorize: () async {},
-          saveCheckpoint: (_, value) async {
+          saveCheckpoint: (_, value, _) async {
             if (value['outcome'] == 'host_fallback') {
               envelope = value;
             }
@@ -1730,18 +1961,65 @@ void hostFallbackTests() {
           now: DateTime(2026, 10, 30),
           historyComplete: true,
         );
-        expect(reconcileCalls, 1);
-        expect(result.coverage['timeline_repair_requests'], 0);
+        expect(reconcileCalls, 2);
+        expect(result.coverage['timeline_repair_requests'], 1);
         expect(
           envelope!['reason'],
-          response['groups'] is List && !response.containsKey('outcome')
+          response['new_groups'] is List && !response.containsKey('outcome')
               ? 'members_schema'
               : 'groups_schema',
         );
-        expect(envelope!['response'], {'groups': []});
+        expect(envelope!['response'], {'new_groups': []});
       },
     );
   }
+  test('a topic with no members is dropped, not failed', () async {
+    final data = screeningFixture(2);
+    final pipeline = TimelinePipeline(
+      maxWritingRecords: 2,
+      cacheScope: 'empty-topic',
+      authorize: () async {},
+      complete: (stage, instructions, input) async {
+        final reply = await normalComplete(stage, instructions, input);
+        return stage == 'timeline_select'
+            ? {
+                'topics': [
+                  ...reply['topics'] as List,
+                  {'title': '空主题', 'observation_indices': []},
+                ],
+              }
+            : reply;
+      },
+    );
+    final result = await pipeline.generate(
+      data.observations,
+      data.records,
+      now: DateTime(2026, 10, 30),
+      historyComplete: true,
+    );
+    expect(result.coverage['timeline_repair_requests'], 0);
+  });
+  test('an echoed response-format key beside the topics is ignored', () async {
+    final data = screeningFixture(2);
+    final pipeline = TimelinePipeline(
+      maxWritingRecords: 2,
+      cacheScope: 'stray-key',
+      authorize: () async {},
+      complete: (stage, instructions, input) async {
+        final reply = await normalComplete(stage, instructions, input);
+        return stage == 'timeline_select'
+            ? {'type': 'json_object', ...reply}
+            : reply;
+      },
+    );
+    final result = await pipeline.generate(
+      data.observations,
+      data.records,
+      now: DateTime(2026, 10, 30),
+      historyComplete: true,
+    );
+    expect(result.coverage['timeline_repair_requests'], 0);
+  });
   for (final code in [
     'model_timeout',
     'profile_budget_exhausted',
@@ -1756,7 +2034,7 @@ void hostFallbackTests() {
         maxWritingRecords: 2,
         cacheScope: 'host-fail-closed',
         authorize: () async {},
-        saveCheckpoint: (_, value) async {
+        saveCheckpoint: (_, value, _) async {
           if (value['outcome'] == 'host_fallback') {
             fallbacks++;
           }
@@ -1791,7 +2069,7 @@ void hostFallbackTests() {
           throw StateError('authorization_changed');
         }
       },
-      saveCheckpoint: (_, value) async {
+      saveCheckpoint: (_, value, _) async {
         if (value['outcome'] == 'host_fallback') {
           revoked = true;
         }
@@ -1799,7 +2077,7 @@ void hostFallbackTests() {
       complete: (stage, instructions, input) async {
         if (stage == 'timeline_reconcile') {
           return {
-            'groups': [
+            'new_groups': [
               {
                 'members': ['foreign'],
               },

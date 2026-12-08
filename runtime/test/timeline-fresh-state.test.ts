@@ -79,11 +79,16 @@ test('another card citing recovery cannot cover a stale revision',async()=>{
 
 for(const includeStale of [true,false])test(includeStale?'a failed repair retains valid revisions from unrelated topics':'an unrelated state change does not trigger repair',async()=>{
  const inputs=[input('a0','node is down','2026-10-16T00:00:00Z'),input('a1','node recovered','2026-10-17T00:00:00Z'),input('b0','design draft','2026-10-16T00:00:00Z'),input('b1','design feedback','2026-10-17T00:00:00Z')]
- const gateway=new StateGateway({card:request=>{const rows=(JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]}).inputs;return [...(includeStale?[card(rows.find(row=>row.text==='node is down')!.key,'node is down','a')]:[]),card(rows.find(row=>row.text==='design feedback')!.key,'design feedback','b')]}})
+ const gateway=new StateGateway({card:request=>{const rows=(JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]}).inputs;const key=(text:string)=>rows.find(row=>row.text===text)?.key
+  // Groups may be written in separate batches (07): each batch only writes the cards whose originals it holds.
+  return [...(includeStale&&key('node is down')?[card(key('node is down')!,'node is down','a')]:[]),...(key('design feedback')?[card(key('design feedback')!,'design feedback','b')]:[])]}})
  const complete=gateway.complete.bind(gateway)
  gateway.complete=async request=>{
-  if(request.usage?.operation?.startsWith('select'))return {text:JSON.stringify({topics:[{title:'Node',refs:['e0','e1']},{title:'Design',refs:['e2','e3']}]})}
-  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({groups:[{members:['t0']},{members:['t1']}]})}
+  // Screening batches are per day, so each batch groups whatever node and design messages it holds.
+  if(request.usage?.operation?.startsWith('select')){const rows=(JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]}).inputs
+   return {text:JSON.stringify({topics:['node','design'].map(word=>({title:word,refs:rows.filter(row=>row.text.includes(word)).map(row=>row.key)})).filter(topic=>topic.refs.length)})}}
+  if(request.usage?.operation==='reconcile'){const topics=(JSON.parse(request.prompt) as {topics:{id:string;title:string}[]}).topics
+   return {text:JSON.stringify({attach:[],new_groups:['node','design'].map(word=>({members:topics.filter(topic=>topic.title===word).map(topic=>topic.id)})).filter(group=>group.members.length)})}}
   return complete(request)
  }
  const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
@@ -111,7 +116,7 @@ test('a state change beyond a composition split blocks an earlier stale revision
  const complete=gateway.complete.bind(gateway)
  gateway.complete=async request=>{
   if(request.usage?.operation?.startsWith('select')){const rows=(JSON.parse(request.prompt) as {inputs:{key:string}[]}).inputs;return {text:JSON.stringify({topics:[{title:'Node',refs:rows.map(row=>row.key)}]})}}
-  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({groups:[{members:['t0','t1']}]})}
+  if(request.usage?.operation==='reconcile'){const topics=(JSON.parse(request.prompt) as {topics:{id:string}[]}).topics;return {text:JSON.stringify({new_groups:[{members:topics.map(topic=>topic.id)}]})}}
   return complete(request)
  }
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{...context,prior_cards:[prior('prior','old')],new_input_ids:inputs.slice(1).map(input=>input.id)},new AbortController().signal)
@@ -129,4 +134,26 @@ test('identical person statements keep both speakers and user attribution',async
  const body=JSON.parse(gateway.requests.find(request=>request.usage?.operation==='compose')!.prompt) as {inputs:{author:{name:string;is_user:boolean}}[]}
  assert.deepEqual(body.inputs.map(input=>[input.author.name,input.author.is_user]),[['User',true],['Peer',false]])
  assert.equal(result.diagnostics?.duplicates_folded,0)
+})
+
+test("a batch cannot revise a published card that belongs to another group's batch",async()=>{
+ const inputs=[input('a0','node is down','2026-10-16T00:00:00Z'),input('a1','node recovered','2026-10-17T00:00:00Z'),input('b0','design draft','2026-10-16T00:00:00Z'),input('b1','design feedback','2026-10-17T00:00:00Z')]
+ // Every draft names card `a` explicitly, including the design batch's, which owns only card `b`.
+ const gateway=new StateGateway({card:request=>{const rows=(JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]}).inputs;const key=(text:string)=>rows.find(row=>row.text===text)?.key
+  return [...(key('node recovered')?[card(key('node recovered')!,'node recovered','a')]:[]),...(key('design feedback')?[card(key('design feedback')!,'design feedback','a')]:[])]}})
+ const complete=gateway.complete.bind(gateway)
+ gateway.complete=async request=>{
+  if(request.usage?.operation?.startsWith('select')){const rows=(JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]}).inputs
+   return {text:JSON.stringify({topics:['node','design'].map(word=>({title:word,refs:rows.filter(row=>row.text.includes(word)).map(row=>row.key)})).filter(topic=>topic.refs.length)})}}
+  if(request.usage?.operation==='reconcile'){const topics=(JSON.parse(request.prompt) as {topics:{id:string;title:string}[]}).topics
+   return {text:JSON.stringify({new_groups:['node','design'].map(word=>({members:topics.filter(topic=>topic.title===word).map(topic=>topic.id)})).filter(group=>group.members.length)})}}
+  return complete(request)
+ }
+ const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
+ const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{...context,prior_cards:[prior('a','a0'),prior('b','b0')],new_input_ids:['a1','b1']},new AbortController().signal,undefined,{cache,scope:'local',force:false})
+ const design=result.cards.find(card=>card.refs.includes('b1'))
+ assert.ok(design)
+ // The design batch was never shown card `a`, so its explicit claim is dropped: it does not overwrite the node group's card.
+ assert.notEqual(design.prior_id,'a')
+ assert.equal(result.cards.filter(card=>card.prior_id==='a').length,1)
 })

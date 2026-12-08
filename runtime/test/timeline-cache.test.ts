@@ -96,13 +96,13 @@ test('topic and screened indexes keep only their newest bounded entries',async()
   const cache=new TimelineCache(path)
   await cache.open()
   const run=cache.beginRun('local')
-  run.appendBatchResult({topics:Array.from({length:300},(_,i)=>topic('topic '+i,['m'+i])),screened:Array.from({length:5000},(_,i)=>({id:'s'+i,version:'v1'}))})
-  assert.equal(run.getTopics().length,256)
+  run.appendBatchResult({topics:Array.from({length:1100},(_,i)=>topic('topic '+i,['m'+i])),screened:Array.from({length:5000},(_,i)=>({id:'s'+i,version:'v1'}))})
+  assert.equal(run.getTopics().length,1024)
   assert.equal(run.getScreened().length,4096)
-  assert.equal(run.getTopics()[0]!.title,'topic 44','the oldest topics are evicted first')
+  assert.equal(run.getTopics()[0]!.title,'topic 76','the oldest topics are evicted first')
   await run.commit()
   const saved=await file(path)
-  assert.equal(saved.topics.length,256);assert.equal(saved.screened.length,4096)
+  assert.equal(saved.topics.length,1024);assert.equal(saved.screened.length,4096)
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 
@@ -127,6 +127,24 @@ test('a write that cannot fit drops the oldest staged replies instead of growing
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 
+test('an index too large to write keeps its newest topics instead of leaving the old file',async()=>{
+ const dir=await directory('timeline-cache-index-bytes-'),path=join(dir,'cache.json')
+ try{
+  const cache=new TimelineCache(path)
+  await cache.open()
+  const first=cache.beginRun('local')
+  first.appendBatchResult({topics:[topic('earlier',['old'])],screened:[]})
+  await first.commit()
+  // 1,000 topics of 40 long member ids: well past the write budget with no stage to drop.
+  const run=cache.beginRun('local')
+  run.appendBatchResult({topics:Array.from({length:1000},(_,i)=>topic('topic '+i,Array.from({length:40},(_,j)=>'member-'+i+'-'+j+'-'+'x'.repeat(60)))),screened:[]})
+  await run.commit()
+  const saved=await file(path)
+  assert.ok(!saved.topics.some(entry=>entry.title==='earlier')||saved.topics.length>1,'the file was rewritten')
+  assert.ok(saved.topics.some(entry=>entry.title==='topic 999'),'the newest topic is kept')
+  assert.ok(saved.topics.length<1001)
+ }finally{await rm(dir,{recursive:true,force:true})}
+})
 test('a corrupt cache is ignored and replaced by the next successful write',async()=>{
  const dir=await directory('timeline-cache-corrupt-'),path=join(dir,'cache.json')
  try{

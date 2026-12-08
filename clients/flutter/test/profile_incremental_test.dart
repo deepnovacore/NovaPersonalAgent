@@ -13,6 +13,7 @@ import 'package:nova_mobile/context/profile_stage_events.dart';
 import 'package:nova_mobile/context/profile_writer.dart';
 import 'package:nova_mobile/context/secure_persistence.dart';
 import 'package:nova_mobile/context/source_store.dart';
+import 'package:nova_mobile/context/timeline_groups.dart';
 import 'package:nova_mobile/context/timeline_pipeline.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -320,7 +321,7 @@ void main() {
           cacheScope: 'cut-short',
           authorize: () async {},
           loadCheckpoint: (key) async => cache[key],
-          saveCheckpoint: (key, value) async => cache[key] = value,
+          saveCheckpoint: (key, value, _) async => cache[key] = value,
           complete: (stage, instructions, input) async => {'timeline': []},
           completeLines: (stage, instructions, input, onRow) async {},
         );
@@ -333,7 +334,18 @@ void main() {
           ),
           throwsA(isA<TimelinePipelineValidationFailure>()),
         );
-        expect(cache, isEmpty);
+        // No stage is saved for the undone batch. The group index alone is:
+        // it is written before writing starts (07), so the paid grouping
+        // is not bought again and the unwritten group stays pending.
+        expect(cache, hasLength(1));
+        final index = cache.values.single['response'] as Map;
+        expect(index['schema_version'], timelineGroupIndexVersion);
+        expect(
+          (index['groups'] as List).every(
+            (group) => group['published_refs_hash'] == null,
+          ),
+          isTrue,
+        );
         expect(pipeline.coverage['timeline_completed_batches'], 0);
         expect(pipeline.completedEvidenceIds, isEmpty);
 
@@ -399,6 +411,109 @@ void main() {
       expect(second.retractedKeys, isEmpty);
     });
 
+    test('a group whose revision the review rejected still owns the card '
+        'and revises it next round', () async {
+      final data = fixture(2), cache = <String, Map<String, dynamic>>{};
+      final offered = <List<String>>[];
+      // An edit changes the record's text, so the writing request is new (a
+      // saved stage would otherwise answer it).
+      List<Map<String, dynamic>> edited(String id, int round) => [
+        for (final record in data.records)
+          record['evidence_id'] == id
+              ? {...record, 'text': '${record['text']}（第$round次更新）'}
+              : record,
+      ];
+      Future<TimelinePipelineResult> run({
+        required bool reject,
+        List<Map<String, dynamic>> priorCards = const [],
+        String? changed,
+        int round = 1,
+      }) =>
+          TimelinePipeline(
+            cacheScope: 'keeps-owner',
+            authorize: () async {},
+            loadCheckpoint: (key) async => cache[key],
+            saveCheckpoint: (key, value, _) async => cache[key] =
+                jsonDecode(jsonEncode(value)) as Map<String, dynamic>,
+            complete: (stage, instructions, input) async {
+              if (stage == 'timeline_compose') {
+                offered.add([
+                  for (final card
+                      in (input['context']['prior_cards'] as List?) ?? const [])
+                    card['id'] as String,
+                ]);
+              }
+              if (stage == 'timeline_review') {
+                final draft =
+                    jsonDecode(jsonEncode(input['draft']))
+                        as Map<String, dynamic>;
+                if (reject) (draft['timeline'] as List).clear();
+                return draft;
+              }
+              final response = await normalComplete(stage, instructions, input);
+              if (priorCards.isNotEmpty) {
+                for (final row in response['timeline'] as List) {
+                  (row as Map)['prior_id'] = priorCards.first['key'];
+                }
+              }
+              return response;
+            },
+          ).generate(
+            data.observations,
+            changed == null ? data.records : edited(changed, round),
+            now: DateTime(2026, 10, 30),
+            historyComplete: true,
+            priorCards: priorCards,
+            newInputIds: changed == null ? null : [changed],
+            changedInputIds: changed == null ? null : [changed],
+          );
+      List<Map> groups() {
+        final saved = cache.values.singleWhere(
+          (value) =>
+              (value['response'] as Map?)?['schema_version'] ==
+              timelineGroupIndexVersion,
+        );
+        return [for (final g in saved['response']['groups'] as List) g as Map];
+      }
+
+      // Round one publishes the cards and records each under its group.
+      final first = await run(reject: false);
+      final prior = Map<String, dynamic>.from(
+        (jsonDecode(first.entries) as List).first as Map,
+      );
+      final key = prior['key'] as String;
+      final owner = groups().singleWhere(
+        (g) => (g['card_ids'] as List).contains(key),
+      );
+      final ref = (owner['refs'] as List).first as String;
+      // Round two edits that group's original and offers the card; the
+      // review rejects the revision, so the card stands as it was and its
+      // group still owns it.
+      final second = await run(
+        reject: true,
+        priorCards: [prior],
+        changed: ref,
+        round: 2,
+      );
+      expect(offered.last, contains(key));
+      expect(
+        (jsonDecode(second.entries) as List).singleWhere(
+          (e) => e['key'] == key,
+        )['brief'],
+        prior['brief'],
+      );
+      expect(second.retractedKeys, isEmpty);
+      expect(
+        groups().singleWhere(
+          (g) => g['group_id'] == owner['group_id'],
+        )['card_ids'],
+        contains(key),
+      );
+      // Round three edits it again: the card is offered for revision again.
+      await run(reject: false, priorCards: [prior], changed: ref, round: 3);
+      expect(offered.last, contains(key));
+    });
+
     test('a saved stage is reused only for the very records it read', () async {
       final data = fixture(2), cache = <String, Map<String, dynamic>>{};
       var calls = 0;
@@ -407,7 +522,7 @@ void main() {
         authorize: () async {},
         evidenceDigests: digests,
         loadCheckpoint: (key) async => cache[key],
-        saveCheckpoint: (key, value) async {
+        saveCheckpoint: (key, value, _) async {
           cache[key] = jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
         },
         complete: (stage, instructions, input) async {

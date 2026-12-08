@@ -1,6 +1,7 @@
 import {renderScheduledTasksPage} from './scheduled-tasks-page.mjs'
 import {createComputerUseIndicator} from './computer-use-indicator.mjs'
 import {renderTimeline,timelineDate} from './timeline-view.mjs'
+import {renderOwnerGateNotice} from './owner-gate-notice.mjs'
 import {summarizeTasks} from './task-banner.mjs'
 import {createStartupNotice} from './startup-notice.mjs'
 import {t} from './locale.mjs'
@@ -167,6 +168,7 @@ export function mountPersonalView({send,start,stop,tasks,taskAction,results,api,
    if(caps.schedules&&taskTab==='schedules')scheduleView=renderScheduledTasksPage(panel,{snapshot:s,command:(...args)=>c.command(...args),openTask,openResult:async run_id=>{await c.command('schedules.open_result',{run_id});chat.reveal()},local:scheduleLocal,connected:c.connected,rerender:renderPanel})
    else renderConversationTasks(panel,{c,el,button,openTask})
   }else if(selected==='profile'){
+   renderOwnerGateNotice(panel,{gate:s?.owner_gate,command:(m,p)=>c.command(m,p),el,button})
    renderProfile(panel,{soul:{view:s?.soul,openSettings},products:s?.derived_understanding,state:s?.life,news:s?.news,life:s?.life,discuss,warmup:s?.profile_preparation,preferencesLocal,delegate:text=>chat.focusDraft(text),command:(m,p)=>c.command(m,p),button,local:lifeLocal,rerender:renderPanel})
    if(pending.children?.length||pending.childElementCount)panel.append(pending)
    renderMemorySection(panel,{snapshot:s,caps,el,button,chips,command:(m,p)=>c.command(m,p),continueChat,bindPending,connected:c.connected,local:lifeLocal})

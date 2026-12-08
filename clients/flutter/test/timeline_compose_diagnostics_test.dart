@@ -92,6 +92,37 @@ void main() {
       );
     }
   });
+  test('a card without its temporal block is told exactly that', () {
+    final value = output();
+    (value['timeline'][0]['brief'] as Map).remove('temporal');
+    detail(
+      () => ProfileWriter.encodeEntries(value, records(), requireBrief: true),
+      'temporal_missing',
+      'timeline[0].brief.temporal',
+      code: 'timeline_time_not_grounded',
+    );
+    for (final reason in [
+      'temporal_missing',
+      'invalid_temporal',
+      'brief_kind',
+      'brief_category',
+    ]) {
+      expect(
+        safeTimelineValidationDetail(
+          ProfileValidationFailure('ungrounded_projection', {
+            'reason': reason,
+            'path':
+                'timeline[0].brief.${reason == 'brief_kind'
+                    ? 'kind'
+                    : reason == 'brief_category'
+                    ? 'category'
+                    : 'temporal'}',
+          }),
+        ),
+        isNotNull,
+      );
+    }
+  });
   // A fact whose ref is not real evidence of this input is dropped; a card
   // left without facts is rejected at the first fact's ref.
   for (final entry in {

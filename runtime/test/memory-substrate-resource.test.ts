@@ -10,6 +10,28 @@ import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
 
+test('profile sources spread each kind over its whole window instead of its newest messages',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-profile-spread-'));
+ const gateway:ModelGateway={async *stream(){/* extraction uses complete */},complete:()=>Promise.resolve({text:'{"entries":[]}'})};
+ const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'profile',gateway,model:'fixture',personalMemoryEnabled:false});
+ try{
+  await memory.open();const grant=memory.processingGrant(true),day=86400000,now=Date.now()
+  // Thirty days, four of the user's own messages a day: 120 candidates for 32 places.
+  for(let d=0;d<30;d++)for(let n=0;n<4;n++)
+   await memory.ingestEvidence({sourceId:'im',locator:'m'+d+'-'+n,text:'day '+d,observedAt:new Date(now-d*day-n*60000).toISOString(),kind:'im',im:{sender_id:'ou_self',recipient_id:'ou_self',account_id:'opaque-account'},processingConsent:grant});
+  const sources=await memory.profileSources()
+  assert.equal(sources.length,32)
+  const days=new Set(sources.map(input=>input.content))
+  assert.ok(days.has('day 0'),'the newest day is kept')
+  assert.ok(days.has('day 29')||days.has('day 28'),'the oldest days are reached')
+  assert.ok(days.size>=25,'the month is covered, not its last eight days: '+days.size)
+  // One more message today changes at most one place in the sample.
+  await memory.ingestEvidence({sourceId:'im',locator:'new',text:'day 0',observedAt:new Date(now+60000).toISOString(),kind:'im',im:{sender_id:'ou_self',recipient_id:'ou_self',account_id:'opaque-account'},processingConsent:grant});
+  const again=new Set((await memory.profileSources()).map(input=>input.id)),before=new Set(sources.map(input=>input.id))
+  assert.ok([...again].filter(id=>!before.has(id)).length<=2,'the sample stays put')
+ }finally{await memory.close();await rm(root,{recursive:true,force:true})}
+})
+
 test('profile sources include only authorized self-authored messages and mail before extraction finishes',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-profile-evidence-'));
  const gateway:ModelGateway={async *stream(){/* extraction uses complete */},complete:()=>Promise.resolve({text:'{"entries":[]}'})};

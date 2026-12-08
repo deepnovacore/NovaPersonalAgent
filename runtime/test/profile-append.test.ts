@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {GatewayPersonalWriter,keywordShape} from '../src/model/personal-writer.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
-import {appendProfileEntries,assignProfileIds,mergeCompacted,normalizedEntryText,profileCompactionDue,visibleProfile,PROFILE_ENTRY_REFS,PROFILE_LIMITS} from '../src/personal-agent/profile-entries.js'
+import {appendProfileEntries,assignProfileIds,mergeCompacted,normalizedEntryText,profileCompactionDue,visibleProfile,PROFILE_ENTRY_REFS,PROFILE_LIMITS,PROFILE_STORE_FACTOR} from '../src/personal-agent/profile-entries.js'
 import {profileInterestSchema,type ProfileDraft,type ProfileInput} from '../src/personal-agent/profile-warmup.js'
 
 test('a stored interest text is kept as is: ASCII colon, long unpunctuated text, and parsing twice never rewrite it',()=>{
@@ -88,8 +88,8 @@ test('append never rewrites stored entries, deduplicates by name or by body with
  assert.deepEqual(stats,{candidates:6,dedup_dropped:2,appended:4,overflow:0})
 })
 
-test('append stops at four times the cap and counts the overflow',()=>{
- const full=assignProfileIds(profile({about:null,work:Array.from({length:PROFILE_LIMITS.work*4},(_,i)=>({title:'W'+i,text:'t'+i,refs:ref('a')})),interests:[]}))
+test('append stops at the store bound and counts the overflow',()=>{
+ const full=assignProfileIds(profile({about:null,work:Array.from({length:PROFILE_LIMITS.work*PROFILE_STORE_FACTOR},(_,i)=>({title:'W'+i,text:'t'+i,refs:ref('a')})),interests:[]}))
  const {stats}=appendProfileEntries(full,{work:[{title:'New',text:'new',refs:ref('b')}],interests:[]},undefined)
  assert.deepEqual(stats,{candidates:1,dedup_dropped:0,appended:0,overflow:1})
 })
@@ -129,6 +129,14 @@ test('compaction triggers: first, rebuild, manual, oversize, and at most once pe
  assert.equal(profileCompactionDue(base),null,'nothing appended since the last compaction')
 })
 
+test('a build with a backlog appends first and compacts once it is drained, unless a kind reached the store bound',()=>{
+ const work=(n:number)=>Array.from({length:n},(_,i)=>({title:'W'+i,text:'t',refs:ref('a')}))
+ const base={draft:{about:null,work:work(PROFILE_LIMITS.work*2+1),interests:[]},generation_current:true,manual:false,compacted_day:'2026-11-23',appended_since:3,local_day:'2026-11-23'}
+ assert.equal(profileCompactionDue({...base,backlog:true}),null,'more source events follow: keep appending')
+ assert.equal(profileCompactionDue({...base,backlog:false}),'oversize','the backlog is drained: one compaction over everything')
+ assert.equal(profileCompactionDue({...base,backlog:true,draft:{...base.draft,work:work(PROFILE_LIMITS.work*PROFILE_STORE_FACTOR)}}),'oversize','a full store compacts so nothing overflows')
+})
+
 test('dedup keeps symbols that carry meaning inside a word: C, C++ and C#, .NET and NET stay distinct',()=>{
  // The loose body key keeps meaningful symbols too.
  for(const [a,b] of [['C','C++'],['C','C#'],['C++','C#'],['.NET','NET'],['Node.js','Nodejs']] as const)assert.notEqual(normalizedEntryText(a),normalizedEntryText(b),a+' vs '+b)
@@ -156,4 +164,16 @@ test('a compaction that leaves a section out keeps it; only an explicit [] retir
  const retired=new GatewayPersonalWriter({gateway:gatewayOf(()=>({work:[],interests:[],keywords:[]})),model:'fixture'})
  const cleared=(await retired.compactProfile([input('c','I build Orchard.')],signal,[],previous)).draft as ProfileDraft
  assert.equal(cleared.about?.text,'Old about','a missing about is kept');assert.deepEqual(cleared.work,[]);assert.deepEqual(cleared.interests,[])
+})
+
+test('a style observation cites only the user own words, and an unknown kind drops one observation, not the batch',async()=>{
+ const im=(id:string,relation:'self'|'participant'):ProfileInput=>({...input(id,relation==='self'?'Try it small first, then scale':'Have a look at this plan'),source:{project:'IM',document:'chat',kind:'im',relation}})
+ const writer=new GatewayPersonalWriter({gateway:gatewayOf(()=>({observations:[
+  {kind:'style',relevance:'repeated_pattern',text:'Tries things small before scaling',refs:['e0','e2']},
+  {kind:'style',relevance:'repeated_pattern',text:'Follows the plans others send',refs:['e0','e1']},
+  {kind:'mood',relevance:'identity',text:'Not a kind',refs:['e0']},
+  {kind:'work',relevance:'ongoing_work',text:'Builds Orchard',refs:['e0']},
+ ],candidates:{work:[],interests:[],keywords:[]}})),model:'fixture'})
+ const result=await writer.observeProfile([im('own1','self'),im('other','participant'),im('own2','self')],signal,null)
+ assert.deepEqual(result.observations.map(item=>item.text),['Tries things small before scaling','Builds Orchard'])
 })

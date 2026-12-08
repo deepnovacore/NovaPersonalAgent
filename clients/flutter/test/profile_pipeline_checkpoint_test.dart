@@ -64,26 +64,30 @@ void main() {
     },
   );
 
-  test(
-    'scope change or shorter authorized expiry discards stale data',
-    () async {
-      for (final changedExpiry in [false, true]) {
-        final disk = CheckpointDisk();
-        await cache(disk).save('stage', response);
-        expect(
-          await cache(
-            disk,
-            scope: changedExpiry ? 'scope-a' : 'scope-b',
-            expiresAt: changedExpiry
-                ? expiry.subtract(const Duration(seconds: 1))
-                : expiry,
-          ).load('stage'),
-          isNull,
-        );
-        expect(disk.value, 'null');
-      }
-    },
-  );
+  test('scope change discards stale data', () async {
+    final disk = CheckpointDisk();
+    await cache(disk).save('stage', response);
+    expect(await cache(disk, scope: 'scope-b').load('stage'), isNull);
+    expect(disk.value, 'null');
+  });
+  test('a stage past its own deadline goes, the others stay', () async {
+    // The oldest record of the window leaving takes its own stages, not every
+    // stage paid for since.
+    final disk = CheckpointDisk();
+    final soon = start.add(const Duration(hours: 2));
+    final later = start.add(const Duration(days: 20));
+    final run = start.add(const Duration(days: 30));
+    await cache(disk, expiresAt: run).save('old', response, expiresAt: soon);
+    await cache(disk, expiresAt: run).save('kept', {}, expiresAt: later);
+    final next = cache(
+      disk,
+      expiresAt: run,
+      now: () => start.add(const Duration(days: 1)),
+    );
+    expect(await next.load('old'), isNull);
+    expect(await next.load('kept'), isEmpty);
+    expect((jsonDecode(disk.value!)['entries'] as Map).keys, ['kept']);
+  });
   test(
     'renewed source access reuses stages only until their original expiry',
     () async {
@@ -91,32 +95,23 @@ void main() {
       final oldExpiry = start.add(const Duration(days: 3));
       final renewedExpiry = start.add(const Duration(days: 4));
       await cache(disk, expiresAt: oldExpiry).save('stage', response);
-      expect(
-        await cache(
-          disk,
-          expiresAt: renewedExpiry,
-          now: () => start.add(const Duration(days: 2)),
-        ).load('stage'),
-        response,
-      );
-      await cache(
+      final renewed = cache(
         disk,
         expiresAt: renewedExpiry,
         now: () => start.add(const Duration(days: 2)),
-      ).save('new-stage', {});
-      expect(
-        jsonDecode(disk.value!)['expires_at'],
-        oldExpiry.toIso8601String(),
       );
-      expect(
-        await cache(
-          disk,
-          expiresAt: renewedExpiry,
-          now: () => start.add(const Duration(days: 3, hours: 12)),
-        ).load('stage'),
-        isNull,
+      expect(await renewed.load('stage'), response);
+      await renewed.save('new-stage', {});
+      final saved = jsonDecode(disk.value!)['expiry'] as Map;
+      expect(saved['stage'], oldExpiry.toIso8601String());
+      expect(saved['new-stage'], renewedExpiry.toIso8601String());
+      final after = cache(
+        disk,
+        expiresAt: renewedExpiry,
+        now: () => start.add(const Duration(days: 3, hours: 12)),
       );
-      expect(disk.value, 'null');
+      expect(await after.load('stage'), isNull);
+      expect(await after.load('new-stage'), isEmpty);
     },
   );
   test(
@@ -137,7 +132,7 @@ void main() {
         },
       ).load('stage');
       expect(value, isNull);
-      expect(disk.value, 'null');
+      expect(jsonDecode(disk.value!)['entries'], isEmpty);
     },
   );
 

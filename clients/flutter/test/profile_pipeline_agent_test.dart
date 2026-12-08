@@ -40,6 +40,7 @@ class _Fixture {
   bool revokeDuringCompaction = false;
   String? profileAtRevocation;
   bool revokeDuringReview = false;
+  bool reviewDropsAll = false;
   bool revoked = false;
   final now = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
   String get provider => '${models.configuration.endpoint}|fixture';
@@ -170,10 +171,12 @@ class _Fixture {
             ],
           };
         } else if (stage == 'timeline_reconcile') {
+          // Only new topics are asked about (07): two on a first build, one
+          // when the other group survived an edit.
           final topics = input['topics'] as List;
-          expect(topics, hasLength(2));
+          expect(topics.length, inInclusiveRange(1, 2));
           response = {
-            'groups': [
+            'new_groups': [
               for (final topic in topics)
                 {
                   'members': [topic['id']],
@@ -188,7 +191,12 @@ class _Fixture {
             true,
           );
           final second = originals.any((r) => r['evidence_id'] == 'e4');
-          if (stage == 'timeline_compose' && second && failSecondCompose) {
+          // Fails the second writing request of the run, whichever batch it
+          // is: batches go in group id order (07), which follows durable ids.
+          final secondRequest = counts['timeline_compose'] == 2;
+          if (stage == 'timeline_compose' &&
+              secondRequest &&
+              failSecondCompose) {
             request.response.statusCode = 503;
             await request.response.close();
             return;
@@ -199,6 +207,26 @@ class _Fixture {
               'nova.profile.local.v1',
             ).read();
             await sources.grantProcessing(provider, 'profile', false);
+          }
+          if (stage == 'timeline_review' && reviewDropsAll) {
+            response = {'timeline': <Object>[]};
+            request.response.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+            );
+            request.response.add(
+              utf8.encode(
+                'data: ${jsonEncode({
+                  'choices': [
+                    {
+                      'delta': {'content': jsonEncode(response)},
+                    },
+                  ],
+                })}\n\ndata: [DONE]\n\n',
+              ),
+            );
+            await request.response.close();
+            return;
           }
           final id = originals.last['evidence_id'];
           final quote = (originals.last['text'] as String)
@@ -451,10 +479,13 @@ void main() {
       final context =
           fixture.bodies['timeline_compose']!.last['context'] as Map;
       expect(context['new_input_ids'], ['e1']);
-      expect(
-        (context['prior_cards'] as List).map((c) => c['id']).toSet(),
-        firstKeys,
-      );
+      // 07: the batch sees only the published cards of its own groups.
+      final shown = (context['prior_cards'] as List)
+          .map((c) => c['id'])
+          .toSet();
+      expect(shown, isNotEmpty);
+      expect(firstKeys.containsAll(shown), isTrue);
+      expect(shown.length, lessThan(firstKeys.length));
       expect(agent.repository.value!['timeline_input_basis'], hasLength(6));
       await fixture.sources.grantProcessing(fixture.provider, 'profile', false);
       await fixture.sources.grantProcessing(fixture.provider, 'profile', true);
@@ -715,9 +746,9 @@ void main() {
       expect(partial['timeline_input_basis'], hasLength(3));
       expect(partial['coverage']['timeline_completed_batches'], 1);
       expect(partial['coverage']['timeline_pending_batches'], 1);
-      // The profile's only reference is the earliest original, which the
-      // first Timeline batch already read.
-      expect(partial['coverage']['final_original_records'], 3);
+      // The first batch written (group id order) holds three originals; the
+      // profile's only reference, the earliest original, is in the other.
+      expect(partial['coverage']['final_original_records'], 4);
       final state = await first.inspectGeneration();
       expect(state!.pendingOutput, true);
       expect(state.complete, false);
@@ -728,8 +759,9 @@ void main() {
       final savedStages = await SecureContextPersistence(
         ProfilePipelineCheckpoint.storageKey,
       ).read();
-      // Timeline stages only; the appended profile lives in the publication.
-      expect((jsonDecode(savedStages!)['entries'] as Map).length, 5);
+      // Timeline stages and the group index (07) only; the appended profile
+      // lives in the publication.
+      expect((jsonDecode(savedStages!)['entries'] as Map).length, 6);
       first.dispose();
       fixture.failSecondCompose = false;
       final next = fixture.createAgent();
@@ -762,10 +794,12 @@ void main() {
         )['text'],
         contains('项目核验'),
       );
-      expect(completed['coverage']['timeline_completed_batches'], 2);
+      // 07: the resumed round writes only the group still left; the group
+      // published in the first round is not even replayed.
+      expect(completed['coverage']['timeline_dirty_groups'], 1);
+      expect(completed['coverage']['timeline_completed_batches'], 1);
       expect(completed['coverage']['timeline_pending_batches'], 0);
       expect(completed['coverage']['profile_pending'], 0);
-      expect(completed['coverage']['final_original_records'], 6);
       expect(completed['partial'], false);
       final finalState = await next.inspectGeneration();
       expect(finalState!.pendingOutput, false);
@@ -968,10 +1002,8 @@ void main() {
         fixture.counts['timeline_compose'],
         greaterThan(before['timeline_compose']!),
       );
-      final priors = later
-          .map((input) => (input['context'] as Map?)?['prior_cards'])
-          .whereType<List>();
-      expect(priors, isNotEmpty);
+      // 07: prior cards go only to their own group's batch; the new messages
+      // form a new group, which owns none.
       final wire = jsonEncode(later);
       expect(wire, isNot(contains(removed['brief']['title'])));
       expect(wire, isNot(contains('乙专属背景')));
@@ -982,6 +1014,68 @@ void main() {
           .expand((cards) => cards)
           .map((card) => card['id']);
       expect(offered, isNot(contains(removed['key'])));
+    },
+  );
+
+  test(
+    'a revision the review drops puts the published card back as it was',
+    () async {
+      // The second round hands the first round's cards to the writer, in
+      // this round's terms (publication would fail as ungrounded otherwise).
+      // A rewrite the review then drops leaves the published card as it was:
+      // the review rejected the rewrite, not the matter.
+      final fixture = _Fixture()..failSecondCompose = false;
+      await fixture.open();
+      final agent = fixture.createAgent();
+      addTearDown(agent.dispose);
+      await agent.run();
+      List<Map> timeline() => [
+        for (final entry in agent.repository.value!['entries'] as List)
+          if (entry['kind'] == 'timeline') entry as Map,
+      ];
+      final before = jsonEncode(timeline());
+      expect(timeline(), hasLength(2));
+      for (final card in timeline()) {
+        final ids = card['evidence_ids'] as List;
+        expect(ids.every((id) => !(id as String).startsWith('e')), isTrue);
+        for (final fact in card['brief']['facts'] as List) {
+          expect(ids, contains(fact['ref']));
+        }
+      }
+      await fixture.sources.ingestPage(
+        fixture.sources.fence('c'),
+        [
+          {
+            // An edit of a message the card does not cite: the batch is
+            // written again and its card revises the published one.
+            'message_id': 'm0',
+            'sender': {'id_type': 'open_id', 'id': 'self'},
+            'create_time': '${fixture.now.millisecondsSinceEpoch}',
+            'msg_type': 'text',
+            'body': {
+              'content': jsonEncode({
+                'text': '本人关注项目核验；本人完成项目核验 0 已复核 ${'甲' * 13000}',
+              }),
+            },
+          },
+        ],
+        nextPage: null,
+        windowEnd: fixture.now.add(const Duration(minutes: 1)),
+      );
+      fixture.reviewDropsAll = true;
+      final reviews = fixture.counts['timeline_review'] ?? 0;
+      await agent.run();
+      expect(fixture.counts['timeline_review'], greaterThan(reviews));
+      expect(
+        fixture.bodies['timeline_compose']!.last['context']['prior_cards'],
+        isNotEmpty,
+      );
+      // Both cards as they were (in any order): the edited record's group
+      // was written again, but the review dropped its rewrite.
+      expect(
+        {for (final card in timeline()) jsonEncode(card)},
+        {for (final card in jsonDecode(before) as List) jsonEncode(card)},
+      );
     },
   );
 }

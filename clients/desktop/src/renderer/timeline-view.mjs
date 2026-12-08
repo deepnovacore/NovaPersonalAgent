@@ -1,6 +1,7 @@
 import {attachSources,attachSourceTags,disposeSources} from './source-popover.mjs'
 import {renderSourceStatus,timelineMeta} from './source-status.mjs'
 import {t,currentLanguage} from './locale.mjs'
+import {renderOwnerGateNotice} from './owner-gate-notice.mjs'
 import {renderCardTags} from './card-tags.mjs'
 import {markOpensConversation} from './new-conversation-mark.mjs'
 const LABEL={overdue:'已过截止',current:'今天到期',soon:'接下来 7 天',later:'之后',waiting:'等待中 · 未设期限',unscheduled:'尚未安排',completed:'已完成'}
@@ -40,6 +41,7 @@ export function renderTimeline(parent,{snapshot,el,button,discuss,startConversat
   const waiting=active.filter(item=>item.status==='waiting').length;if(waiting)summary.append(el('span',t('{0} 项等待回复',waiting)))
   if(!snapshot.timeline)overview.append(summary);root.append(overview)
  }
+ if(!compact)renderOwnerGateNotice(root,{gate:snapshot.owner_gate,command,el,button})
  const separate=(snapshot?.derived_understanding?.suggestions??[]).filter(item=>snapshot.timeline||item.kind==='idea'||item.kind==='goal')
  if(separate.length){
   const section=el('section',undefined,'timeline-suggestions');section.append(el('h3',t('待确认建议'),'timeline-group-title'));root.append(section)

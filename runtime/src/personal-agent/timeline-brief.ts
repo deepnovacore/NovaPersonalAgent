@@ -10,6 +10,7 @@ import {sourceTagSchema,type SourceTag} from '../memory/provenance.js'
 import type {TimelineCachePort,TimelineRunOptions} from './timeline-cache.js'
 import {clusterCards} from './timeline-cluster.js'
 import {FOREGROUND_RETRY_MS,type BackgroundJob,type JobOutcome} from './background-job.js'
+const NOT_OWNER_RETRY_MS=10*60_000
 import {profileAddedAt,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
@@ -27,7 +28,12 @@ export function timelineRevisionId(priorId:string|undefined,refs:readonly string
 const CHECKING_GRACE_MS=4000
 /** Scheduled synthesis is batched by events, not polled. */
 const TIMELINE_BATCH_INPUTS=20
+/** A 30-day window of a busy account holds a few hundred cards and the versions of several thousand inputs: about 4 MB, past the
+ * default store limit, which would fail every save and so every run. */
+const TIMELINE_STATE_BYTES=16*1024*1024
 const TIMELINE_BATCH_SPACING_MS=10*60_000
+/** A backlog the call budget cut short continues almost at once: each run stays bounded, the whole build does not wait hours. */
+const TIMELINE_BACKLOG_SPACING_MS=60_000
 const TIMELINE_DAY_SPACING_MS=30*60_000
 const TIMELINE_IDLE_SPACING_MS=4*3600_000
 const MESSAGE_KINDS=new Set(['im','mail','calendar'])
@@ -161,14 +167,24 @@ export const timelineDiagnosticsSchema=z.object({
  quotes_dropped:count.default(0),date_claims_dropped:count.default(0),
  /** Topic reconciliation fell back to treating every topic as independent. */
  reconcile_degraded:count.default(0),
+ /** Incremental grouping (07): groups in the index, groups written this run, topics placed without and with the model. */
+ group_count:count.default(0),dirty_groups:count.default(0),attached_topics:count.default(0),pending_topics:count.default(0),
+ /** Why a grouping reply was rejected, by reason (fixed codes only). */
+ reconcile_invalid:z.record(z.string(),count).default({}),
+ /** Rolling grouping calls (07 step 2), and those that saw only their candidate groups. */
+ reconcile_chunks:count.default(0),reconcile_candidate_chunks:count.default(0),
+ /** Writing parts holding one group that still wrote more than one card (the rule is one card per group). */
+ multi_card_groups:count.default(0),
+ /** Originals in the largest group (groups stop taking topics at TIMELINE_GROUP_MAX_REFS). */
+ largest_group_refs:count.default(0),
  /** Cards removed because their matter left the two-week window. */
  cards_retired:count.default(0),
 })
 export type TimelineDiagnostics=z.infer<typeof timelineDiagnosticsSchema>
-export type TimelineGenerated=z.input<typeof timelineReplySchema>&{diagnostics?:z.input<typeof timelineDiagnosticsSchema>;/** Inputs whose screening and composition completed, including valid empty results. */completed_input_ids?:string[];/** The inputs the opening line was written from (its batch's final cards); the host binds the opening to the cards citing them. */opening_refs?:string[]}
+export type TimelineGenerated=z.input<typeof timelineReplySchema>&{diagnostics?:z.input<typeof timelineDiagnosticsSchema>;/** Inputs whose screening and composition completed, including valid empty results. */completed_input_ids?:string[];/** The inputs the opening line was written from (its batch's final cards); the host binds the opening to the cards citing them. */opening_refs?:string[];/** The generator already settled each card's revision (`prior_id`); the host infers none. */revisions_resolved?:boolean}
 /** `prior_cards` and `new_input_ids` only describe what is already published and what changed since the last checkpoint; they are never evidence. */
-export interface TimelineContext {local_date:string;timezone:string;viewer_names?:string[];prior_cards?:TimelinePriorCard[];new_input_ids?:string[]}
-export type TimelineGenerator=(inputs:readonly TimelineInput[],context:TimelineContext,signal:AbortSignal,progress?:(result:TimelineGenerated)=>Promise<void>,run?:TimelineRunOptions)=>Promise<TimelineGenerated>
+export interface TimelineContext {local_date:string;timezone:string;viewer_names?:string[];prior_cards?:TimelinePriorCard[];new_input_ids?:string[];/** Inputs covered by the last synthesis whose version changed since: edits, never ones left uncovered by a failure. */changed_input_ids?:string[];/** Nothing is published: a stored group index describes cards that are gone and is not trusted. */regroup?:boolean}
+export type TimelineGenerator=(inputs:readonly TimelineInput[],context:TimelineContext,signal:AbortSignal,progress?:(result:TimelineGenerated)=>Promise<unknown>,run?:TimelineRunOptions)=>Promise<TimelineGenerated>
 const cardSchema=timelineReplySchema.shape.cards.element.omit({prior_id:true}).extend({id:z.string(),version:z.string(),timezone:z.string().optional(),artifact_scope:z.string().optional(),evidence_basis:z.array(z.object({id:ref,version:z.string()})).optional(),policy_revision:z.number().int().optional(),sources:z.array(sourceTagSchema),time:resolvedTimeSchema,
  /** Newest source time among the card's verified references, computed when the card is generated. */
  observed_at:z.string().optional()})
@@ -213,7 +229,9 @@ export class TimelineBrief {
  #access:TimelineAccess|undefined;#cache:TimelineCachePort|undefined;#pendingValidation=false;#epoch=0;#suspendedAt=0;#tail:Promise<void>=Promise.resolve();#defer=true;#store:BoundedJsonStore<State>;#state=empty();#inputs:TimelineInput[]=[];#date='';#timezone='UTC';#status='idle';#error:string|null=null;#opened=false;#timer:ReturnType<typeof setTimeout>|undefined;#abort=new AbortController();#run:Promise<void>|undefined
  /** The host's job for this synthesis: its run record and the backoff after failed runs. Without one, runs are neither recorded nor held back. */
  #job:BackgroundJob|undefined;#foregroundBusy:(()=>boolean)|undefined
- constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort;readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean}){this.#store=new BoundedJsonStore(path,stateSchema);this.#cache=options?.cache;this.#jobOf=options?.job;this.#foregroundBusy=options?.foregroundBusy}
+ /** D14: false while another device of the synced Space owns this work and the user has not chosen to update here too. */
+ #allowed:(()=>boolean)|undefined
+ constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort;readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean;readonly allowed?:()=>boolean}){this.#store=new BoundedJsonStore(path,stateSchema,TIMELINE_STATE_BYTES);this.#cache=options?.cache;this.#jobOf=options?.job;this.#foregroundBusy=options?.foregroundBusy;this.#allowed=options?.allowed}
  #jobOf:(()=>BackgroundJob)|undefined
  async open(){this.#loadFailed=false;try{this.#state=await this.#store.read(empty());if(this.#state.timezone)for(const card of this.#state.cards)card.timezone??=this.#state.timezone}catch(error){if(!(error instanceof z.ZodError)&&!(error instanceof SyntaxError))throw error;this.#loadFailed=true;this.#state=empty()}
   if(this.#dropDuplicates())await this.#save()
@@ -331,15 +349,24 @@ export class TimelineBrief {
   * at most every ten minutes, a new day or an edited file/memory within half an hour, and a trickle of fewer new messages only after
   * hours. Version drift on a message that is already covered (pause, resume, rescan) teaches nothing, so it never triggers a run.
   */
+ /** When the last run ended, in this process: the backlog pause counts from it. */
+ #lastFinished=0
+ /** Pending batches after the last two runs: a backlog that did not shrink falls back to the ordinary spacing. */
+ #pendingAfter:[number|undefined,number|undefined]=[undefined,undefined]
  #scheduleDelay():number|undefined{
   const state=this.#state,now=Date.now()
   const covered=new Map(state.checkpoint.input_versions.map(input=>[input.id,input.version]))
   const live=this.#inputs.filter(input=>!input.history_only)
   const added=live.filter(input=>!covered.has(input.id)).length
   const wait=(spacing:number)=>Math.max(1000,state.last_attempt+spacing-now)
-  // The call budget ended the last run early: its remaining batches continue at the batch spacing, however few messages they
-  // hold, and also during a first synthesis that has no successful checkpoint yet.
-  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length)return wait(TIMELINE_BATCH_SPACING_MS)
+  // The call budget ended the last run early: its remaining batches continue a minute later, run after run until none are left,
+  // however few messages they hold, and also during a first synthesis that has no successful checkpoint yet.
+  // Counted from the end of the last run, so a long run is still followed by a full minute's pause. A run that left as much
+  // pending as the one before it made no progress: the rest waits the ordinary batch spacing instead of retrying every minute.
+  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length){
+   const [before,after]=this.#pendingAfter,stalled=!!before&&after!==undefined&&after>=before
+   return Math.max(1000,Math.max(state.last_attempt,this.#lastFinished)+(stalled?TIMELINE_BATCH_SPACING_MS:TIMELINE_BACKLOG_SPACING_MS)-now)
+  }
   if(state.perspective_revision!==1||!state.checkpoint.generation||!state.checkpoint.last_success_at)return 1000
   const editedStatic=live.some(input=>covered.has(input.id)&&covered.get(input.id)!==input.version&&!MESSAGE_KINDS.has(input.kind))
   const dayChanged=!!state.local_date&&state.local_date!==this.#date
@@ -362,44 +389,60 @@ export class TimelineBrief {
   // one the user asked for does neither.
   if(!force&&this.#job&&!this.#job.ready()){this.#schedule();return}
   if(!force&&this.#foregroundBusy?.()){this.#arm(FOREGROUND_RETRY_MS);return}
+  // A paused device checks again later: ownership moves after two days, or the user turns on updating here.
+  if(!force&&this.#allowed?.()===false){this.#arm(NOT_OWNER_RETRY_MS);return}
   const checkpointVersions=new Map(this.#state.checkpoint.input_versions.map(({id,version})=>[id,version]))
   const inputs=structuredClone(selectTimelineInputs(this.#inputs.filter(input=>!input.history_only)).map(source=>{const input={...source};delete input.account_scope;return input}))
   const newInputIds=inputs.filter(input=>checkpointVersions.get(input.id)!==input.version).map(input=>input.id)
+  // Nothing was ever published here (a first synthesis, or state that was reset while the stage cache survived): the writer
+  // regroups instead of trusting a group index whose cards are gone (07).
+  // A run that covered inputs without writing any card is not one: its groups stand.
+  const fresh=this.#state.checkpoint.last_success_at===null&&this.#state.cards.length===0&&this.#state.checkpoint.input_versions.length===0
+  const changedInputIds=inputs.filter(input=>checkpointVersions.has(input.id)&&checkpointVersions.get(input.id)!==input.version).map(input=>input.id)
   // A card's title and reason were written from its sources. Only a card whose every source is an input of this run, at the
   // version the card was written from, counts as published for this run: its text goes to the model, the generator's check of
   // the inputs covers it, and the host matches revisions against the same list the model saw.
   const inputIds=new Set(inputs.map(input=>input.id))
   const priorCards=this.#visibleCards().filter(card=>card.refs.every(id=>inputIds.has(id))&&this.#sourcesAvailable(card)).map(card=>({id:card.id,title:card.title,category:card.category,why_now:card.why_now.slice(0,120),anchor_date:card.time.anchor_date,evidence_ids:[...new Set(card.refs)].slice(0,TIMELINE_MAX_REFS)}))
-  const context:TimelineContext={local_date:this.#date,timezone:this.#timezone,...(priorCards.length?{prior_cards:priorCards}:{}),new_input_ids:newInputIds},cancel=this.#abort.signal,timeout=AbortSignal.timeout(600000),signal=AbortSignal.any([cancel,timeout])
+  const context:TimelineContext={local_date:this.#date,timezone:this.#timezone,...(priorCards.length?{prior_cards:priorCards}:{}),new_input_ids:newInputIds,...(fresh?{regroup:true}:{}),...(changedInputIds.length?{changed_input_ids:changedInputIds}:{})},cancel=this.#abort.signal,timeout=AbortSignal.timeout(600000),signal=AbortSignal.any([cancel,timeout])
   this.#status='working';this.#error=null;this.changed()
+  // The id a generated card is published under, or why it is dropped. Shared by publication and the writer's group index.
+  const byId=new Map(inputs.map(input=>[input.id,input]))
+  const identity=(raw:TimelineReplyCard,infer:boolean)=>{
+   const grounded=groundTimelineCard(raw,id=>byId.get(id),context)
+   if('reason' in grounded)return {reason:grounded.reason}
+   const card={...grounded.card,people:groundedTimelinePeople(grounded.card,byId)},time=grounded.time
+   const priorId=card.prior_id;delete card.prior_id
+   const refs=timelineCardRefs(card)
+   if(sensitive(JSON.stringify(card)))return {reason:'sensitive_content'}
+   if(outsideWindow(time,context.local_date))return {reason:'outside_window'}
+   const newInputs=context.new_input_ids??[]
+   const stable=timelineRevisionId(priorId,refs,priorCards,infer&&newInputs.length>0)
+   // A revision has to be grounded in at least one new original: unchanged sources alone cannot
+   // justify rewriting a published conclusion, so the previous card is kept instead.
+   // A run with no new input at all (a manual refresh, or a first group index) rewrites groups as they are: its revisions stand.
+   if(stable&&newInputs.length>0&&!refs.some(id=>newInputs.includes(id)))return {reason:'unsupported_revision'}
+   // Hidden cards of this scope are matched on their own (never in the prompt, never as the sole sharer of one source): only a card
+   // most of whose refs are a hidden card's evidence is that hidden matter rewritten, keeps its id and stays hidden.
+   const hiddenCards=this.#access?.allowed?this.#state.cards.filter(card=>card.artifact_scope===this.#access!.scope&&this.#dismissed(card)).map(card=>({id:card.id,evidence_ids:[...new Set(card.refs)]})):[]
+   const hidden=stable?undefined:hiddenCards.find(prior=>2*refs.filter(id=>prior.evidence_ids.includes(id)).length>refs.length)
+   return {card,time,refs,grounded,id:stable??hidden?.id??hash([card.title,refs.sort()])}
+  }
+  const identify=(cards:readonly TimelineReplyCard[])=>{const seen=new Set<string>();return cards.map(raw=>{try{const result=identity(timelineReplySchema.shape.cards.element.parse(raw),false);if('reason' in result||seen.has(result.id))return undefined;seen.add(result.id);return result.id}catch{return undefined}})}
   const publish=async(generated:TimelineGenerated,done:boolean)=>{
    if(signal.aborted||!this.#compatible(inputs,context.local_date,context.timezone)||!this.#opened)return false
    const result=timelineReplySchema.parse({cards:generated.cards,...(generated.opening!==undefined?{opening:generated.opening}:{})});
    const diagnostics=timelineDiagnosticsSchema.parse(generated.diagnostics??{input_count:inputs.length,selected_inputs:inputs.length,screened_topics:0,composition_batches:1,stages:[]})
    diagnostics.host_received=result.cards.length;diagnostics.host_dropped={}
    const drop=(reason:string)=>{diagnostics.host_dropped[reason]=(diagnostics.host_dropped[reason]??0)+1;return []}
-   const byId=new Map(inputs.map(input=>[input.id,input])),seen=new Set<string>()
+   const seen=new Set<string>()
    // A delta synthesis may revise an already published card; prior_id keeps that card's stable identity and history.
-   // Hidden cards of this scope are matched on their own (never in the prompt, never as the sole sharer of one source): only a card
-   // most of whose refs are a hidden card's evidence is that hidden matter rewritten, keeps its id and stays hidden.
-   const hiddenCards=this.#access?.allowed?this.#state.cards.filter(card=>card.artifact_scope===this.#access!.scope&&this.#dismissed(card)).map(card=>({id:card.id,evidence_ids:[...new Set(card.refs)]})):[]
    const cards=result.cards.flatMap(raw=>{
-    const grounded=groundTimelineCard(raw,id=>byId.get(id),context)
-    if('reason' in grounded)return drop(grounded.reason)
+    const identified=identity(raw,generated.revisions_resolved!==true)
+    if('reason' in identified)return drop(identified.reason)
+    const {card,time,refs,grounded,id}=identified
     diagnostics.quotes_dropped+=grounded.quotes_dropped;diagnostics.date_claims_dropped+=grounded.date_claims_dropped
-    const card={...grounded.card,people:groundedTimelinePeople(grounded.card,byId)},time=grounded.time
-    const priorId=card.prior_id;delete card.prior_id
-    const refs=timelineCardRefs(card)
-    if(sensitive(JSON.stringify(card)))return drop('sensitive_content')
-    if(outsideWindow(time,context.local_date))return drop('outside_window')
-    const newInputs=context.new_input_ids??[]
-    const stable=timelineRevisionId(priorId,refs,priorCards,newInputs.length>0)
-    // A revision has to be grounded in at least one new original: unchanged sources alone cannot
-    // justify rewriting a published conclusion, so the previous card is kept instead.
-    if(stable&&!refs.some(id=>newInputs.includes(id)))return drop('unsupported_revision')
-    // A rewrite of a hidden matter (more than half of its refs are a hidden card's evidence) takes that hidden id, so it stays hidden.
-    const hidden=stable?undefined:hiddenCards.find(prior=>2*refs.filter(id=>prior.evidence_ids.includes(id)).length>refs.length)
-    const id=stable??hidden?.id??hash([card.title,refs.sort()]);if(seen.has(id))return drop('duplicate');seen.add(id)
+    if(seen.has(id))return drop('duplicate');seen.add(id)
     const sources=refs.flatMap(id=>{const source=byId.get(id)!.source;return source?[{...source,summary:card.facts.filter(fact=>fact.ref===id&&fact.quote).map(fact=>fact.quote).join('\n').slice(0,700)||source.summary}]:[]})
     const observedAt=timelineObservedAt(refs.map(id=>byId.get(id)!))
     return [{...card,time,timezone:context.timezone,artifact_scope:this.#access!.scope,evidence_basis:refs.map(id=>({id,version:byId.get(id)!.version})),policy_revision:1,refs,id,version:hash([card,refs.map(id=>byId.get(id)!.version)]),sources,...(observedAt?{observed_at:observedAt}:{})}]
@@ -434,11 +477,11 @@ export class TimelineBrief {
    this.#state.last_attempt=Date.now();this.#state.failure=null;await this.#save();signal.throwIfAborted()
    end=await this.#job?.begin(key)
    // Every refresh is cache-first, manual ones included; the generator re-authorizes through the host wrapper and only pays for changed input.
-   const generated=await abortable(this.generate!(inputs,context,signal,async result=>{await publish(result,false)},{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force,onModelCall:()=>{modelCalls++}}),signal)
+   const generated=await abortable(this.generate!(inputs,context,signal,async result=>publish(result,false),{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force,onModelCall:()=>{modelCalls++},identify}),signal)
    signal.throwIfAborted()
    // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
    if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.length?'failed':'completed'
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#run=undefined;this.changed();this.#schedule()}})()
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches];this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}

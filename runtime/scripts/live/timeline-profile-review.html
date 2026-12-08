@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>时间线评审</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#E9ECF1;font:14px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;color:#1F2733;display:flex;flex-direction:column;min-width:1500px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid #2E62F0;outline-offset:2px}
+header{display:flex;align-items:center;gap:22px;padding:12px 24px;background:#fff;border-bottom:1px solid #D7DCE4;flex:none}
+header h1{font-size:17px;margin:0;font-weight:600}
+.tabs{display:flex;gap:4px}.tabs button{padding:5px 13px;border-radius:8px;color:#5B6675;border:0;background:none}.tabs button[aria-selected=true]{background:#1F2733;color:#fff}
+.sel{border:1px solid #CBD2DC;border-radius:8px;padding:5px 10px;background:#F7F8FA}
+.clock{color:#7A5A00;background:#FFF4D6;border-radius:8px;padding:5px 10px;font-size:12.5px}
+.score{margin-left:auto;display:flex;gap:18px}.score div{font-size:12px;color:#5B6675;text-align:right}.score b{font-size:17px;display:block;color:#1F2733}.score .warn{color:#B42318}
+.saved{font-size:12px;color:#7B8594;min-width:60px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(700px,840px) 430px minmax(380px,1fr);gap:22px;padding:18px 24px}
+main.wide{grid-template-columns:1fr}
+.col{display:flex;flex-direction:column;min-height:0}
+.col h2{font-size:12.5px;font-weight:600;color:#5B6675;margin:0 0 8px;display:flex;gap:8px;align-items:baseline}.col h2 small{font-weight:400;color:#7B8594}
+.win{flex:1;min-height:0;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 1px 0 #CBD2DC,0 12px 30px -18px #3a4a6080;overflow:hidden}
+.bar{height:32px;flex:none;background:#F1F3F6;display:flex;align-items:center;gap:7px;padding:0 14px;border-bottom:1px solid #E1E5EB}
+.bar i{width:11px;height:11px;border-radius:50%;background:#D5DAE1}.bar em{font-style:normal;color:#7B8594;font-size:12px;margin-left:12px}
+.stage{position:relative;flex:1;min-height:0}
+.stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.layer{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.phone{flex:1;min-height:0;width:418px;border-radius:50px;background:#1B1F26;padding:14px;margin:0 auto;display:flex}
+.screen{flex:1;border-radius:38px;overflow:hidden;background:#F2F2F7;display:flex;flex-direction:column}
+.sb{height:40px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:13px;font-weight:600;background:#fff}
+.scroll{position:relative;flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.pg{position:relative;width:390px}.pg img{display:block;width:390px}
+.hl{position:absolute;border:3px solid #2E62F0;border-radius:16px;box-shadow:0 0 0 6px #2E62F033;pointer-events:none}
+.hl.other{border-color:#8A5A00;box-shadow:0 0 0 6px #8A5A0026;border-style:dashed}
+.tag{position:absolute;background:#2E62F0;color:#fff;font-size:12px;padding:1px 8px;border-radius:6px;white-space:nowrap;pointer-events:none}
+.tag.other{background:#8A5A00}
+.note{position:absolute;background:#FFFBEA;border:1px solid #E8D48A;border-radius:10px;padding:6px 9px;font-size:12.5px;max-width:260px;box-shadow:0 6px 16px -10px #0006;pointer-events:none}
+.empty{padding:40px;color:#7B8594;text-align:center}
+.rail{background:#fff;border-radius:12px;box-shadow:0 1px 0 #CBD2DC;display:flex;flex-direction:column;min-height:0}
+.rail-head{padding:14px 16px 8px;border-bottom:1px solid #EEF1F5}
+.rail-head h3{font-size:14px;margin:0;display:flex;justify-content:space-between;align-items:baseline}.rail-head h3 small{color:#7B8594;font-weight:400;font-size:12px}
+.filters{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.filters button{border:1px solid #CBD2DC;background:#fff;border-radius:999px;padding:1px 10px;font-size:12px}.filters button[aria-pressed=true]{background:#1F2733;border-color:#1F2733;color:#fff}
+.list{overflow-y:auto;padding:12px 16px;flex:1}
+.g{border:1px solid #E1E5EB;border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:#fff}
+.g:hover{border-color:#B8C2D0}
+.g.on{border:2px solid #2E62F0;background:#F4F7FF;cursor:default;padding:9px 11px}
+.g.deleted{opacity:.5}.g.deleted .t{text-decoration:line-through}
+.g .t{font-weight:600}.g .w{color:#5B6675;font-size:13px;margin:2px 0 6px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;font-size:12px}.chips span{padding:1px 7px;border-radius:6px;background:#EEF1F5}
+.must{background:#FDE7E7!important;color:#B42318}.ok{background:#E3F4E8!important;color:#1E7A3C}.bad{background:#FDE7E7!important;color:#B42318}.part{background:#FFF1D6!important;color:#8A5A00}.done{background:#E6ECFF!important;color:#2448B8}
+.acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}.acts button{font-size:12.5px;border:1px solid #CBD2DC;background:#fff;border-radius:7px;padding:3px 10px}.acts button.pri{background:#1F2733;color:#fff;border-color:#1F2733}.acts button[aria-pressed=true]{background:#1F2733;color:#fff;border-color:#1F2733}
+.acts label{font-size:12.5px;display:flex;gap:4px;align-items:center}
+.field{width:100%;margin-top:6px;border:1px solid #CBD2DC;border-radius:8px;padding:5px 8px;font-size:13px;background:#fff}
+textarea.field{height:48px;resize:vertical}
+.side{margin-top:8px;padding-top:8px;border-top:1px dashed #E1E5EB;font-size:12.5px}
+.side b{display:inline-block;width:44px;font-weight:600}
+.ev{font-size:12px;color:#5B6675;background:#F7F8FA;border-radius:8px;padding:6px 8px;margin-top:8px;max-height:220px;overflow-y:auto}
+.ev div{padding:2px 0;border-bottom:1px solid #EEF1F5}.ev div:last-child{border:0}.ev time{color:#98A1AE;margin-right:4px}
+.sec{font-size:12.5px;font-weight:600;color:#5B6675;margin:14px 0 8px;display:flex;justify-content:space-between}.sec small{font-weight:400;color:#7B8594}
+.foot{padding:10px 16px;border-top:1px solid #EEF1F5;display:flex;gap:8px;align-items:center;font-size:12px;color:#7B8594}
+.foot button{margin-left:auto;background:#1F2733;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:13px}
+.panel{background:#fff;border-radius:12px;box-shadow:0 1px 0 #CBD2DC;padding:18px 22px;overflow:auto;min-height:0}
+.panel h3{margin:18px 0 8px;font-size:14px}.panel h3:first-child{margin-top:0}
+table{border-collapse:collapse;font-size:13px;width:100%}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #EEF1F5;vertical-align:top}th{color:#5B6675;font-weight:600;font-size:12px}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.chain{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid #EEF1F5}.chain s{color:#98A1AE}
+.stat{display:flex;gap:26px;margin-bottom:6px}.stat div{font-size:12px;color:#5B6675}.stat b{display:block;font-size:20px;color:#1F2733}
+</style>
+</head>
+<body>
+<header>
+ <h1>时间线评审</h1>
+ <div class="tabs" role="tablist" id="tabs"></div>
+ <select class="sel" id="date" aria-label="截至时刻"></select>
+ <span class="sel" id="run"></span>
+ <span class="clock" id="clock"></span>
+ <span class="saved" id="saved" role="status"></span>
+ <div class="score" id="score"></div>
+</header>
+<main id="main"></main>
+<script>
+const D=/*__DATA__*/null
+const $=(s,r=document)=>r.querySelector(s),h=(s)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const TABS=[['timeline','时间线'],['profile','画像'],['facts','事实'],['tokens','Token']]
+let tab=location.hash.slice(1)||'timeline',selected=null,filter='all'
+let S={cards:{},added:[],extras:{},profile:{},profileAdded:[],profileExtras:{},facts:{}}
+
+// ---------------------------------------------------------------- state
+async function load(){try{const r=await fetch('/api/state/'+D.date);if(r.ok)S={...S,...await r.json()}}catch{}}
+let timer=null
+function persist(){$('#saved').textContent='保存中…';clearTimeout(timer);timer=setTimeout(async()=>{try{const r=await fetch('/api/state/'+D.date,{method:'PUT',body:JSON.stringify(S)});$('#saved').textContent=r.ok?'已自动保存':'保存失败'}catch{$('#saved').textContent='保存失败（服务没开？）'}},400)}
+const edit=(bag,id)=>bag[id]??={}
+
+// ---------------------------------------------------------------- items and matching
+function goldCards(){
+ // A confirmed gold already holds the items added earlier; the saved state only overrides them.
+ const base=(D.gold?.cards??[]).map(c=>({...c,origin:c.from?'added':'draft'})),added=S.added.filter(c=>!base.some(b=>b.id===c.id)).map(c=>({...c,origin:'added'}))
+ return [...base,...added].map(c=>{const e=S.cards[c.id]??{};return {...c,title:e.title??c.title,why:e.why??c.why,importance:e.importance??c.importance,must_report:e.must_report??c.must_report,status:e.status??(c.origin==='added'?'confirmed':'pending'),note:e.note??'',pc:e.pc??{},mobile:e.mobile??{}}})
+}
+function goldProfile(){
+ const base=(D.gold?.profile??[]).map(p=>({...p,origin:p.from?'added':'draft'})),added=S.profileAdded.filter(p=>!base.some(b=>b.id===p.id)).map(p=>({...p,origin:'added'}))
+ return [...base,...added].map(p=>{const e=S.profile[p.id]??{};return {...p,text:e.text??p.text,status:e.status??(p.origin==='added'?'confirmed':'pending'),note:e.note??'',pc:e.pc??{},mobile:e.mobile??{}}})
+}
+const sideItems=(side)=>tab==='profile'?(D[side]?.profile??[]):(D[side]?.cards??[])
+const goldItems=()=>tab==='profile'?goldProfile():goldCards()
+/** Cards sharing at least one source with the gold item, most shared first. */
+function matches(item,side){const refs=new Set(item.refs??[]);return sideItems(side).map(c=>({card:c,shared:(c.refs??[]).filter(r=>refs.has(r)).length})).filter(m=>m.shared>0).sort((a,b)=>b.shared-a.shared)}
+function extras(side){const live=goldItems().filter(g=>g.status!=='deleted'),refs=new Set(live.flatMap(g=>g.refs??[]));return sideItems(side).filter(c=>!(c.refs??[]).some(r=>refs.has(r)))}
+function hit(item,side){const m=matches(item,side);if(!D[side])return null;return m.length?m:false}
+
+// ---------------------------------------------------------------- header
+function header(){
+ $('#tabs').innerHTML=TABS.map(([k,v])=>`<button role="tab" aria-selected="${k===tab}" data-tab="${k}">${v}</button>`).join('')
+ $('#date').innerHTML=D.dates.map(d=>`<option ${d===D.date?'selected':''} value="${d}">截至 ${d.slice(5).replace('-','月')}日 ${D.as_of.slice(11,16)}</option>`).join('')
+ $('#run').textContent='运行：'+D.run
+ $('#clock').textContent='两端画面都按截至时刻渲染（回放时钟），不是今天'
+ score()
+}
+function score(){
+ if(tab==='facts'||tab==='tokens'){$('#score').innerHTML='';return}
+ const live=goldItems().filter(g=>g.status!=='deleted'),must=live.filter(g=>g.must_report)
+ const cell=(side,name)=>{if(!D[side])return `<div><b>—</b>${name}无结果</div>`;const n=live.filter(g=>hit(g,side)).length,miss=must.filter(g=>!hit(g,side)).length;return `<div><b>${n} / ${live.length}</b>${name}覆盖金标准</div>`+(tab==='timeline'?`<div><b class="${miss?'warn':''}">${miss} / ${must.length}</b>${name}必报漏报</div>`:'')}
+ const pending=live.filter(g=>g.status==='pending').length
+ $('#score').innerHTML=cell('pc','PC ')+cell('mobile','手机 ')+`<div><b>${extras('pc').length} / ${extras('mobile').length}</b>金标准外（PC / 手机）</div><div><b>${pending}</b>待你确认</div>`
+}
+
+// ---------------------------------------------------------------- frames
+const pcSrc=()=>`pc.html?page=${tab==='profile'?'profile':'timeline'}&theme=light&data=file&src=pc-data.json&bar=0&width=760`
+function frames(){
+ const pages=(D.mobile?.manifest??[]).filter(p=>p.page.startsWith(tab==='profile'?'profile':'timeline'))
+ return `<section class="col"><h2>PC 真实渲染 <small>桌面端 WorkspacePage · ${D.status.pc?`${D.status.pc.cards} 张卡`:'无 PC 结果'}${D.status.pc?.failed_batches?.length?` · ${D.status.pc.failed_batches.length} 批失败`:''}</small></h2>
+ <div class="win"><div class="bar"><i></i><i></i><i></i><em>Nova · 工作台 · ${tab==='profile'?'画像':'时间线'}</em></div>
+ <div class="stage">${D.pc?`<iframe id="pc" title="PC 页面" src="${pcSrc()}"></iframe><div class="layer" id="pcLayer"></div>`:'<p class="empty">这次运行没有 PC 结果</p>'}</div></div></section>
+ <section class="col"><h2>手机真实渲染 <small>Flutter · ${D.status.mobile?`${D.status.mobile.cards} 张卡`:'无手机结果'}${D.status.mobile?.failure?` · 末轮：${h(D.status.mobile.failure)}`:''}</small></h2>
+ <div class="phone"><div class="screen"><div class="sb"><span>${D.as_of.slice(11,16)}</span><span>5G</span></div>
+ <div class="scroll" id="phone">${pages.length?pages.map((p,i)=>`<div class="pg" data-page="${i}" style="height:${p.height}px"><img src="mobile/${p.file}" alt="" loading="lazy" style="height:${p.height}px"></div>`).join(''):'<p class="empty">没有手机画面</p>'}</div></div></div></section>`
+}
+
+/** Highlights: selected gold item → its matched cards on both sides; a selected extra card → itself and same-source cards. */
+function targets(){
+ if(!selected)return {pc:[],mobile:[]}
+ if(selected.kind==='gold'){const g=goldItems().find(x=>x.id===selected.id);if(!g)return {pc:[],mobile:[]};const n=(g.refs??[]).length
+  const pick=side=>matches(g,side).map((m,i)=>({card:m.card,label:`${g.id} · 共享来源 ${m.shared}/${n}`,other:i>0,note:i===0&&g[side]?.verdict?`${{right:'对',partial:'部分对',wrong:'错'}[g[side].verdict]}${g[side].note?'：'+g[side].note:''}`:''}))
+  return {pc:pick('pc'),mobile:pick('mobile')}}
+ const card=sideItems(selected.side).find(c=>c.id===selected.id);if(!card)return {pc:[],mobile:[]};const refs=new Set(card.refs??[])
+ const same=side=>side===selected.side?[{card,label:'金标准外'}]:sideItems(side).map(c=>({c,n:(c.refs??[]).filter(r=>refs.has(r)).length})).filter(x=>x.n).sort((a,b)=>b.n-a.n).map(x=>({card:x.c,label:`同来源 ${x.n}`,other:true}))
+ return {pc:same('pc'),mobile:same('mobile')}
+}
+function pcDoc(){try{return $('#pc')?.contentDocument}catch{return null}}
+function pcElement(doc,card){
+ if(tab!=='profile')return doc.querySelector(`[data-object-id="${CSS.escape(card.id)}"]`)
+ const text=(card.find??card.text??'').slice(0,40);if(!text)return null
+ let best=null;for(const el of doc.querySelectorAll('main *')){if(el.children.length>3)continue;const t=el.textContent.trim();if(t&&t.includes(text)&&(!best||t.length<best.textContent.trim().length))best=el}
+ return best?.closest('li,article,button,[class*="tag"],[class*="chip"],p,div')??best
+}
+let pcTargets=[]
+function highlight(scroll){
+ const t=targets(),doc=pcDoc()
+ // PC: outline the real elements, labels drawn over the frame.
+ if(doc?.body){doc.querySelectorAll('[data-review-hl]').forEach(el=>{el.removeAttribute('data-review-hl');el.style.outline='';el.style.boxShadow='';el.style.outlineOffset=''})
+  pcTargets=t.pc.map(x=>({...x,el:pcElement(doc,x.card)})).filter(x=>x.el)
+  for(const x of pcTargets){x.el.setAttribute('data-review-hl','');x.el.style.outline=`3px ${x.other?'dashed #8A5A00':'solid #2E62F0'}`;x.el.style.outlineOffset='3px';x.el.style.boxShadow=`0 0 0 9px ${x.other?'#8A5A0022':'#2E62F02a'}`}
+  // The page scrolls inside its own container, so the browser finds the scroller.
+  if(scroll&&pcTargets[0])pcTargets[0].el.scrollIntoView({block:'center'})
+  doc.defaultView.onscroll=pcLabels}
+ pcLabels()
+ // Phone: boxes from the manifest, inside the page images.
+ const phone=$('#phone');if(!phone)return
+ phone.querySelectorAll('.hl,.tag,.note').forEach(el=>el.remove())
+ const pages=(D.mobile?.manifest??[]).filter(p=>p.page.startsWith(tab==='profile'?'profile':'timeline'));let first=null
+ for(const x of t.mobile){pages.forEach((p,i)=>{const r=tab==='profile'?p.texts.find(r=>r.text===(x.card.find??'')):p.cards.find(r=>r.key===x.card.id);if(!r)return
+  const pg=phone.querySelector(`.pg[data-page="${i}"]`),pad=tab==='profile'?6:4
+  pg.insertAdjacentHTML('beforeend',`<div class="hl ${x.other?'other':''}" style="left:${r.left-pad}px;top:${r.top-pad}px;width:${r.width+pad*2}px;height:${r.height+pad*2}px"></div><div class="tag ${x.other?'other':''}" style="left:${r.left+4}px;top:${Math.max(0,r.top-pad-11)}px">${h(x.label)}</div>`+(x.note?`<div class="note" style="left:${Math.min(r.left+60,130)}px;top:${r.top+r.height+10}px">手机：${h(x.note)}</div>`:''))
+  if(!first)first=pg.offsetTop+r.top})}
+ if(scroll&&first!=null)phone.scrollTo({top:first-60})
+}
+function pcLabels(){
+ const layer=$('#pcLayer');if(!layer)return;const frame=$('#pc');layer.innerHTML=''
+ for(const x of pcTargets){const r=x.el.getBoundingClientRect();if(r.bottom<0||r.top>frame.clientHeight)continue
+  layer.insertAdjacentHTML('beforeend',`<div class="tag ${x.other?'other':''}" style="left:${r.left+8}px;top:${Math.max(2,r.top-14)}px">${h(x.label)}</div>`+(x.note?`<div class="note" style="left:${Math.min(r.right-250,frame.clientWidth-270)}px;top:${r.bottom+10}px">PC：${h(x.note)}</div>`:''))}
+}
+
+// ---------------------------------------------------------------- rail
+const verdicts=[['right','对'],['partial','部分对'],['wrong','错']]
+function chipsFor(g){
+ const side=(s,name)=>{const m=hit(g,s);return m===null?'':m?`<span class="ok">${name}命中</span>`:`<span class="bad">${name}漏</span>`}
+ return `<div class="chips">${g.status==='confirmed'?'<span class="done">已确认</span>':''}${g.must_report?'<span class="must">必报</span>':''}${tab==='timeline'?`<span>重要 ${g.importance}</span>`:`<span>${h(g.section)}</span>`}${side('pc','PC ')}${side('mobile','手机 ')}${g.origin==='added'?'<span>你补的</span>':''}</div>`
+}
+function evidence(refs){const rows=(refs??[]).map(k=>D.sources[k]).filter(Boolean).sort((a,b)=>String(a.at).localeCompare(String(b.at)))
+ return rows.length?`<div class="ev">${rows.map(m=>`<div><time>${h(String(m.at).slice(5,16).replace('T',' '))}</time>#${h(m.chat)} ${h(m.who)}：${h(m.text)}</div>`).join('')}</div>`:'<div class="ev">没有可显示的原文</div>'}
+function goldRow(g){
+ const on=selected?.kind==='gold'&&selected.id===g.id
+ if(!on)return `<div class="g ${g.status==='deleted'?'deleted':''}" data-pick="gold" data-id="${h(g.id)}"><div class="t">${h(tab==='profile'?g.text:g.title)}</div>${tab==='timeline'?`<div class="w">${h(g.why)}</div>`:''}${chipsFor(g)}</div>`
+ const sideBox=(s,name)=>D[s]?`<div><b>${name}</b>${verdicts.map(([k,v])=>`<button class="v" data-side="${s}" data-v="${k}" aria-pressed="${g[s]?.verdict===k}">${v}</button>`).join(' ')}<input class="field" data-side-note="${s}" placeholder="${name}这张卡哪里对、哪里不对" value="${h(g[s]?.note??'')}"></div>`:''
+ return `<div class="g on ${g.status==='deleted'?'deleted':''}" data-id="${h(g.id)}">
+  ${tab==='timeline'?`<input class="field" data-f="title" value="${h(g.title)}" aria-label="标题"><input class="field" data-f="why" value="${h(g.why)}" aria-label="为什么现在值得看">`:`<textarea class="field" data-f="text" aria-label="画像条目">${h(g.text)}</textarea>`}
+  <div style="margin-top:6px">${chipsFor(g)}</div>${g.must_report_reason&&tab==='timeline'?`<div class="w" style="margin-top:4px">必报理由：${h(g.must_report_reason)}</div>`:''}
+  <div class="acts"><button class="pri" data-act="confirm">${g.status==='confirmed'?'已确认':'确认'}</button><button data-act="${g.status==='deleted'?'restore':'delete'}">${g.status==='deleted'?'恢复':'其实不该有'}</button>
+  ${tab==='timeline'?`<label>重要 <select data-f="importance">${[3,2,1].map(n=>`<option ${n===g.importance?'selected':''}>${n}</option>`).join('')}</select></label><label><input type="checkbox" data-f="must_report" ${g.must_report?'checked':''}> 必报</label>`:''}</div>
+  <div class="side">${sideBox('pc','PC')}${sideBox('mobile','手机')}</div>
+  <textarea class="field" data-f="note" placeholder="备注（写进金标准）">${h(g.note)}</textarea>
+  ${evidence(g.refs)}</div>`
+}
+function extraRow(side,c){
+ const key=side+':'+c.id,mark=(tab==='profile'?S.profileExtras:S.extras)[key],on=selected?.kind==='extra'&&selected.id===c.id&&selected.side===side
+ return `<div class="g ${on?'on':''}" data-pick="extra" data-side="${side}" data-id="${h(c.id)}"><div class="t">${h(tab==='profile'?c.text:c.title)}</div><div class="chips"><span>${side==='pc'?'PC':'手机'}</span>${mark==='useful'?'<span class="ok">已补进金标准</span>':mark==='noise'?'<span class="bad">噪音</span>':''}</div>
+ ${on?`<div class="acts"><button class="pri" data-extra="useful" ${mark==='useful'?'disabled':''}>有用，补进金标准</button><button data-extra="noise" aria-pressed="${mark==='noise'}">噪音</button></div>${evidence(c.refs)}`:''}</div>`
+}
+function rail(){
+ const items=goldItems().sort((a,b)=>(a.status==='deleted')-(b.status==='deleted')||(b.must_report?1:0)-(a.must_report?1:0)||(b.importance??0)-(a.importance??0))
+ const shown=items.filter(g=>filter==='all'||filter==='must'&&g.must_report||filter==='pending'&&g.status==='pending'||filter==='miss'&&(hit(g,'pc')===false||hit(g,'mobile')===false))
+ const ex=[...extras('pc').map(c=>['pc',c]),...extras('mobile').map(c=>['mobile',c])]
+ const conf=D.gold?.confirmed
+ return `<aside class="rail"><div class="rail-head"><h3>金标准 ${items.filter(g=>g.status!=='deleted').length} 条 <small>${conf?'已确认过一版，可以继续改':`${h(D.gold?.model??'')} 预标，待你确认`}</small></h3>
+ <div class="filters">${[['all','全部'],['must','必报'],['pending','待确认'],['miss','有一端漏']].map(([k,v])=>`<button data-filter="${k}" aria-pressed="${filter===k}">${v}</button>`).join('')}</div></div>
+ <div class="list" id="list">${D.gold?shown.map(goldRow).join('')||'<p class="empty">没有符合的条目</p>':'<p class="empty">这个时刻还没有金标准草稿</p>'}
+ <div class="sec">金标准外的${tab==='profile'?'条目':'卡'} ${ex.length} <small>标一下是好是坏</small></div>${ex.map(([s,c])=>extraRow(s,c)).join('')}
+ <p style="font-size:12px;color:#7B8594">配对规则：和金标准至少共享 1 条来源算命中，框上标出共享比例；虚线框是同一条金标准的其他命中卡。${tab==='profile'?'手机画像只按整段记来源，所以同段条目共享来源。':''}</p></div>
+ <div class="foot"><span>${items.filter(g=>g.status==='pending').length} 条待确认</span><button id="export">保存为金标准</button></div></aside>`
+}
+
+// ---------------------------------------------------------------- facts and tokens
+function factsPanel(){
+ const F=D.facts;if(!F)return '<section class="panel"><p class="empty">还没有事实评测结果</p></section>'
+ const exp=new Map(F.expected.map(f=>[f.id,f])),mem=F.facts,byFact=new Map();for(const m of mem)for(const id of m.matches??[])(byFact.get(id)??byFact.set(id,[]).get(id)).push(m)
+ const sc=F.scores??{}
+ const chain=(c)=>{const o=exp.get(c.id),n=exp.get(c.replaced_by);return `<div class="chain"><s>${h(o?.fact)}</s><span>→</span><span>${h(n?.fact)}</span><span class="chips">${c.old_still_active?'<span class="bad">旧事实仍在</span>':'<span class="ok">旧事实已作废</span>'}${c.new_recalled?'<span class="ok">新事实已记住</span>':'<span class="bad">新事实没记住</span>'}<span>${c.status==='corrected'?'纠正':'变化'}</span></span></div>`}
+ const row=f=>{const ms=byFact.get(f.id)??[];const cur=f.status==='active'||!f.status||f.status==='current';return `<tr><td>${h(f.id)}</td><td>${h(f.category)}</td><td>${h(f.fact)}</td><td>${h(f.status??'')}</td><td>${ms.length?ms.map(m=>`<div>${h(m.content)} <span class="chips"><span class="${m.status==='active'?'ok':'part'}">${m.status}</span></span></div>`).join(''):cur?'<span class="chips"><span class="bad">没记住</span></span>':''}</td><td><input class="field" style="margin:0" data-fact="${h(f.id)}" value="${h(S.facts[f.id]??'')}" placeholder="备注"></td></tr>`}
+ const odd=mem.filter(m=>m.verdict==='stale'||m.verdict==='wrong'||m.verdict==='valid_other')
+ return `<section class="panel"><h3>事实抽取 · ${h(F.label)}</h3><div class="stat"><div><b>${Math.round((sc.recall??0)*100)}%</b>召回（${sc.recalled}/${sc.current_expected}）</div><div><b>${Math.round((sc.precision??0)*100)}%</b>精确</div><div><b>${sc.verdicts?.stale??0}</b>过时仍在</div><div><b>${sc.verdicts?.wrong??0}</b>错误</div><div><b>${sc.verdicts?.valid_other??0}</b>标准外但成立</div></div>
+ <h3>变化与纠正</h3>${(sc.changes??[]).map(chain).join('')}
+ <h3>每条预期事实</h3><table><tr><th>编号</th><th>类别</th><th>预期</th><th>状态</th><th>记下的记忆</th><th>备注</th></tr>${F.expected.map(row).join('')}</table>
+ <h3>标准外、过时或错误的记忆</h3><table><tr><th>判定</th><th>记忆</th><th>状态</th></tr>${odd.map(m=>`<tr><td><span class="chips"><span class="${m.verdict==='valid_other'?'ok':'bad'}">${{stale:'过时',wrong:'错误',valid_other:'标准外但成立'}[m.verdict]}</span></span></td><td>${h(m.content)}</td><td>${h(m.status)}</td></tr>`).join('')}</table></section>`
+}
+function tokensPanel(){
+ const T=D.tokens,n=v=>v==null?'—':Number(v).toLocaleString('en-US'),rate=r=>r.cached==null||!r.input?'—':Math.round(r.cached/r.input*100)+'%'
+ const table=(rows,name)=>rows.length?`<h3>${name}</h3><table><tr><th>阶段</th><th>调用</th><th>输入</th><th>缓存命中</th><th>命中率</th><th>输出</th></tr>${rows.map(r=>`<tr><td>${h(r.stage)}</td><td class="n">${r.calls}</td><td class="n">${n(r.input)}</td><td class="n">${n(r.cached)}</td><td class="n">${rate(r)}</td><td class="n">${n(r.output)}</td></tr>`).join('')}</table>`:`<h3>${name}</h3><p class="empty">无</p>`
+ const costs=Object.entries(T.costs??{})
+ return `<section class="panel">${table(T.pc,'PC 分阶段')}${table(T.mobile,'手机分阶段')}<h3>费用（按北京时间峰谷计价）</h3><table><tr><th>项目</th><th>调用</th><th>输入</th><th>缓存命中</th><th>输出</th><th>费用</th></tr>${costs.map(([k,r])=>`<tr><td>${h(k)}</td><td class="n">${r.calls}</td><td class="n">${n(r.input_tokens)}</td><td class="n">${n(r.cached_tokens)}</td><td class="n">${n(r.output_tokens)}</td><td class="n">¥${r.cost.toFixed(2)}${r.estimated?' 估':''}${r.upper_bound?' 上限':''}</td></tr>`).join('')}</table>
+ ${T.total?`<p>实验至今合计：${T.total.calls} 次调用，输入 ${n(T.total.input_tokens)}（缓存命中 ${n(T.total.cached_tokens)}），输出 ${n(T.total.output_tokens)}，约 ¥${T.total.cost.toFixed(2)}${T.total.upper_bound?'（含上限估算）':''}</p>`:''}</section>`
+}
+
+// ---------------------------------------------------------------- render and events
+function render(){
+ header();const main=$('#main')
+ if(tab==='facts'||tab==='tokens'){main.className='wide';main.innerHTML=tab==='facts'?factsPanel():tokensPanel();return}
+ main.className='';main.innerHTML=frames()+rail()
+ // The real page shows 8 cards at a time; the review opens all of them, as pressing "continue" would.
+ const frame=$('#pc');if(frame)frame.addEventListener('load',()=>{const doc=pcDoc();let seen=0;const tries=setInterval(()=>{if(!doc?.querySelector('main [data-object-id], main .profile, main section'))return
+  const more=[...doc.querySelectorAll('button')].find(b=>/^继续查看进展/.test(b.textContent.trim()));if(more){more.click();return}
+  if(++seen<3)return;clearInterval(tries);highlight(true)},150);setTimeout(()=>clearInterval(tries),15000)})
+}
+function refreshRail(){const list=$('#list'),top=list?.scrollTop??0;const old=$('.rail');if(!old)return;old.outerHTML=rail();$('#list').scrollTop=top;score();highlight(false)}
+function pick(next){selected=next;refreshRail();highlight(true)}
+
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-tab]');if(t){tab=t.dataset.tab;location.hash=tab;selected=null;filter='all';render();return}
+ const f=e.target.closest('[data-filter]');if(f){filter=f.dataset.filter;refreshRail();return}
+ if(e.target.id==='export')return exportGold()
+ const card=e.target.closest('.g');if(!card)return
+ if(card.dataset.pick&&!card.classList.contains('on')){pick(card.dataset.pick==='gold'?{kind:'gold',id:card.dataset.id}:{kind:'extra',side:card.dataset.side,id:card.dataset.id});return}
+ const bag=tab==='profile'?S.profile:S.cards,id=card.dataset.id
+ const act=e.target.closest('[data-act]');if(act){edit(bag,id).status={confirm:'confirmed',delete:'deleted',restore:'pending'}[act.dataset.act];persist();refreshRail();return}
+ const v=e.target.closest('.v');if(v){const s=edit(bag,id),side=s[v.dataset.side]??={};side.verdict=side.verdict===v.dataset.v?undefined:v.dataset.v;persist();refreshRail();return}
+ const x=e.target.closest('[data-extra]');if(x){const side=selected.side,c=sideItems(side).find(c=>c.id===id),marks=tab==='profile'?S.profileExtras:S.extras;marks[side+':'+id]=x.dataset.extra
+  if(x.dataset.extra==='useful'){const nid='a'+(Date.now()%1e8)
+   if(tab==='profile')S.profileAdded.push({id:nid,section:c.section,text:c.text,refs:c.refs,from:{side,id}})
+   else S.added.push({id:nid,title:c.title,why:'',kind:'progress',importance:2,must_report:false,refs:c.refs,from:{side,id}})
+   persist();selected={kind:'gold',id:nid};refreshRail();highlight(true);return}
+  persist();refreshRail()}
+})
+document.addEventListener('change',e=>{
+ if(e.target.id==='date'){location.href='../'+e.target.value+'/#'+tab;return}
+ const card=e.target.closest('.g.on'),fact=e.target.dataset.fact
+ if(fact){S.facts[fact]=e.target.value;persist();return}
+ if(!card)return
+ const bag=tab==='profile'?S.profile:S.cards,s=edit(bag,card.dataset.id)
+ if(e.target.dataset.f){const k=e.target.dataset.f;s[k]=k==='importance'?Number(e.target.value):k==='must_report'?e.target.checked:e.target.value;persist();if(k==='importance'||k==='must_report'){refreshRail()}else{score()};return}
+ if(e.target.dataset.sideNote){(s[e.target.dataset.sideNote]??={}).note=e.target.value;persist();highlight(false)}
+})
+
+async function exportGold(){
+ const strip=({origin,status,pc,mobile,note,...rest})=>({...rest,reviewed:status!=='pending',note:note||undefined,annotations:{pc:pc?.verdict||pc?.note?pc:undefined,mobile:mobile?.verdict||mobile?.note?mobile:undefined}})
+ const cards=goldCards(),profile=goldProfile()
+ const body={version:1,kind:'timeline-profile-gold',private_data:true,local_date:D.date,as_of:D.as_of,drafted_by:D.gold?.model??null,confirmed_at:new Date().toISOString(),reviewed_against:D.run,
+  cards:cards.filter(g=>g.status!=='deleted').map(strip),profile:profile.filter(g=>g.status!=='deleted').map(strip),
+  dropped:{cards:cards.filter(g=>g.status==='deleted').map(g=>({id:g.id,title:g.title,note:g.note||undefined})),profile:profile.filter(g=>g.status==='deleted').map(g=>({id:g.id,text:g.text,note:g.note||undefined}))},
+  extras:{cards:S.extras,profile:S.profileExtras},fact_notes:S.facts}
+ try{const r=await fetch('/api/gold/'+D.date,{method:'PUT',body:JSON.stringify(body,null,1)});$('#saved').textContent=r.ok?`已保存 gold/${D.date}.json`:'保存失败'}catch{$('#saved').textContent='保存失败（服务没开？）'}
+}
+
+load().then(render)
+</script>
+</body>
+</html>

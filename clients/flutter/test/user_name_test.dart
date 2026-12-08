@@ -153,4 +153,17 @@ void main() {
       contains('do not ask for confirmation'),
     );
   });
+
+  test('the owner token takes the form of address, else 你', () {
+    final card = <String, dynamic>{
+      'title': '{user}要在周五前回复评审',
+      'facts': [
+        {'text': '用户反馈集中在登录'},
+      ],
+    };
+    final named = addressUser(card, '小雨');
+    expect(named['title'], '小雨要在周五前回复评审');
+    expect(addressUser('{user}这周在收尾', ''), '你这周在收尾');
+    expect(identical(addressUser(card['facts'], '小雨'), card['facts']), isTrue);
+  });
 }

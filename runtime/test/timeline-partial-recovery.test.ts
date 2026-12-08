@@ -15,7 +15,7 @@ test('retrying a split topic does not compose its already completed old-only bat
  const gateway:ModelGateway={stream(){throw Error('unexpected streaming request')},complete(request){
   const body=JSON.parse(request.prompt) as {inputs:{key:string;text:string}[];topics:{id:string}[]}
   if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:[{title:'Release',refs:body.inputs.map(input=>input.key)}]})})
-  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:[{members:body.topics.map(topic=>topic.id)}]})})
+  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({new_groups:[{members:body.topics.map(topic=>topic.id)}]})})
   assert.equal(request.usage?.operation,'compose')
   const ids=body.inputs.map(input=>input.text.split(' ')[1]!)
   calls.push(ids)
@@ -41,7 +41,7 @@ for(const restart of [false,true])for(const empty of [false,true])test(`partial 
   const body=JSON.parse(request.prompt) as {inputs:{key:string;text:string}[];topics:{id:string}[];cards:unknown[]}
   const operation=request.usage?.operation
   if(operation==='select')return Promise.resolve({text:JSON.stringify({topics:body.inputs.map(input=>({title:input.text,refs:[input.key]}))})})
-  if(operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
+  if(operation==='reconcile')return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})})
   if(operation==='review')return Promise.resolve({text:JSON.stringify({cards:body.cards})})
   assert.equal(operation,'compose')
   composed.push(body.inputs.map(input=>input.text))
@@ -53,17 +53,19 @@ for(const restart of [false,true])for(const empty of [false,true])test(`partial 
  let cache=new TimelineCache(cachePath),brief=new TimelineBrief(path,writer.generateTimeline,()=>undefined,{cache})
  try{
   await cache.open();await brief.open();brief.update(inputs,'2026-10-31','UTC');await brief.refresh()
-  assert.equal(brief.snapshot().cards.length,empty?0:4)
+  // Batch cuts follow the group ids (07): the groups written alongside 'Update 4' fail with it.
+  const failed=composed.find(texts=>texts.includes('Update 4'))!,failedIds=inputs.filter(input=>failed.includes(input.text)).map(input=>input.id)
+  assert.equal(brief.snapshot().cards.length,empty?0:5-failed.length)
   assert.equal(brief.snapshot().diagnostics?.failed_batches.length,1)
   const partial=JSON.parse(await readFile(path,'utf8')) as {checkpoint:{generation:string;input_versions:{id:string}[]}}
-  assert.deepEqual(partial.checkpoint.input_versions.map(input=>input.id).sort(),['m0','m1','m2','m3'],'failed input must remain dirty')
+  assert.deepEqual(partial.checkpoint.input_versions.map(input=>input.id).sort(),inputs.map(input=>input.id).filter(id=>!failedIds.includes(id)),'failed inputs must remain dirty')
   assert.equal(partial.checkpoint.generation,'','partial result must not claim a complete generation')
   if(restart){await brief.close();await cache.flush();cache=new TimelineCache(cachePath);await cache.open();brief=new TimelineBrief(path,writer.generateTimeline,()=>undefined,{cache});await brief.open();brief.update(inputs,'2026-10-31','UTC')}
   fail=false
   const before=composed.length
   await brief.refresh({force:!restart})
   assert.equal(brief.snapshot().cards.length,empty?0:5)
-  assert.deepEqual(composed.slice(before),[['Update 4']],'successful batch must not be billed again')
+  assert.deepEqual(composed.slice(before),[failed],'successful batch must not be billed again')
   assert.deepEqual(brief.snapshot().diagnostics?.failed_batches,[])
   assert.ok(brief.snapshot().checkpoint.generation)
   await brief.refresh({force:true})

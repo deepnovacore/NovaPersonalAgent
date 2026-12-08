@@ -10,8 +10,11 @@ import {profileAddedAt,profileEntryBaseId,profileEntryKey} from './display-contr
 export const PROFILE_LIMITS={work:6,interests:8,keywords:6} as const
 /** Any kind beyond twice its cap asks for a compaction. */
 export const PROFILE_COMPACT_FACTOR=2
-/** Appends stop at four times the cap; candidates beyond it wait for the next compaction. */
-export const PROFILE_STORE_FACTOR=4
+/**
+ * Appends stop at eight times the cap (48 work entries, as the phone keeps); candidates beyond it wait for the next compaction.
+ * A first build appends its whole backlog before one compaction, so the store must hold a month of candidates.
+ */
+export const PROFILE_STORE_FACTOR=8
 /**
  * Every reference an entry depends on is kept, so deleting any of its sources still finds it. A merge whose union would exceed
  * this bound is not applied (its stored entries stay as they are); display code limits what it shows on its own.
@@ -124,12 +127,16 @@ export type CompactionReason='first'|'rebuild'|'manual'|'daily'|'oversize'
  * changed, a manual refresh, any kind beyond twice its cap, or a new local day with appends since the last compaction
  * (at most once per natural day).
  */
-export function profileCompactionDue(state:{draft:ProfileEntries|null;generation_current:boolean;manual:boolean;compacted_day?:string|undefined;appended_since:number;local_day:string|undefined}):CompactionReason|null{
+export function profileCompactionDue(state:{draft:ProfileEntries|null;generation_current:boolean;manual:boolean;compacted_day?:string|undefined;appended_since:number;local_day:string|undefined;backlog?:boolean}):CompactionReason|null{
  if(!state.draft)return 'first'
  if(!state.generation_current)return 'rebuild'
  if(state.manual)return 'manual'
  // Only appends make a kind oversized; a compaction that could not shrink it is not retried until something new arrives.
- if(state.appended_since>0&&(['work','interests','keywords'] as const).some(kind=>(state.draft![kind]?.length??0)>PROFILE_LIMITS[kind]*PROFILE_COMPACT_FACTOR))return 'oversize'
+ // While a backlog of source events remains, appends keep accumulating and one compaction follows once it is drained, as
+ // the phone compacts once over all of a build's candidates: compacting every few batches drops what only one batch showed
+ // and can never be recovered. A kind that reached the store bound compacts anyway, so no candidate overflows.
+ const size=(kind:ProfileKind)=>state.draft![kind]?.length??0
+ if(state.appended_since>0&&(['work','interests','keywords'] as const).some(kind=>size(kind)>PROFILE_LIMITS[kind]*PROFILE_COMPACT_FACTOR&&(!state.backlog||size(kind)>=PROFILE_LIMITS[kind]*PROFILE_STORE_FACTOR)))return 'oversize'
  if(state.appended_since>0&&state.local_day&&state.compacted_day!==state.local_day)return 'daily'
  return null
 }

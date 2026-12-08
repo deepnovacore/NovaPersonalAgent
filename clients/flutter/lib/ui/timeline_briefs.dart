@@ -8,6 +8,7 @@ import 'timeline_page.dart';
 import 'timeline_palette.dart';
 import '../context/evidence_source.dart';
 import '../context/timeline_time.dart';
+import '../persona/user_name.dart' show activeUserName, addressUser;
 
 String timelineSourceTime(String value, String language) {
   final date = DateTime.tryParse(value)?.toLocal();
@@ -210,7 +211,19 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
   /// Cards shown; a refresh keeps what the user already expanded.
   int visible = 8;
   final _peopleOpen = <String>{};
-  List<Map> get entries => widget.entries;
+  List<Map>? _addressedFrom, _addressed;
+  String _addressedName = '';
+
+  /// The cards with their owner token swapped for the user's form of address.
+  List<Map> get entries {
+    if (!identical(_addressedFrom, widget.entries) ||
+        _addressedName != activeUserName) {
+      _addressedFrom = widget.entries;
+      _addressedName = activeUserName;
+      _addressed = [for (final entry in widget.entries) addressUser(entry)];
+    }
+    return _addressed!;
+  }
   String get language => widget.language;
   List get availableEvidenceIds => widget.availableEvidenceIds;
   void Function(Map entry)? get onOpenSources => widget.onOpenSources;

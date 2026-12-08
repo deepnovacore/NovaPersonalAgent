@@ -609,7 +609,7 @@ test('one timeline refresh stops composing at its call budget and leaves the rem
  const gateway={complete:(request:CompleteRequest)=>{
   const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
   if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})})
-  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})
+  if(request.usage?.operation==='reconcile')return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})})
   composition++;if(request.usage?.operation==='compose')compose++
   return Promise.resolve({text:'{"cards":[]}'})
  }} as unknown as ModelGateway
@@ -625,7 +625,7 @@ test('two overlapping refreshes on one writer each spend their own call budget',
  const gateway={complete:async(request:CompleteRequest)=>{
   const body=JSON.parse(request.prompt) as {inputs:{key:string}[];topics:{id:string}[]}
   if(request.usage?.operation==='select')return {text:JSON.stringify({topics:body.inputs.map(input=>({title:'Topic '+input.key,refs:[input.key]}))})}
-  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})}
+  if(request.usage?.operation==='reconcile')return {text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})}
   // Yield so the two refreshes interleave their composition calls.
   await new Promise(resolve=>setImmediate(resolve))
   if(request.usage?.operation==='compose')compose[request.prompt.includes('Pool A matter')?'A':request.prompt.includes('Pool B matter')?'B':'C']++
@@ -716,7 +716,7 @@ test('timeline prose does not expose evidence keys while exact quotes and refere
 test('timeline composes every screened topic in batches and reports validation losses',async()=>{
  const inputs=Array.from({length:201},(_,i)=>({id:'m'+i,version:'1',kind:'im',text:'Update '+i,observed_at:'2026-10-17T00:00:00Z'}))
  const gateway={complete:(request:CompleteRequest)=>{try{
-  if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})});}
+  if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})});}
   const prompt=JSON.parse(request.prompt) as {output_schema?:unknown;inputs:{key:string;text:string}[];cards?:unknown[]}
   if(prompt.output_schema)return Promise.resolve({text:JSON.stringify({topics:prompt.inputs.slice(0,12).map(input=>({title:input.text,refs:[input.key]}))})});
   if(prompt.cards)return Promise.resolve({text:JSON.stringify({cards:prompt.cards})});
@@ -733,7 +733,7 @@ test('timeline composes every screened topic in batches and reports validation l
 test('a failed composition batch does not discard separately grounded updates',async()=>{
  const inputs=Array.from({length:201},(_,i)=>({id:'m'+i,version:'1',kind:'im',text:'Update '+i,observed_at:'2026-10-17T00:00:00Z'}))
  const gateway={complete:(request:CompleteRequest)=>{try{
-  if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})});}
+  if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})});}
   const prompt=JSON.parse(request.prompt) as {output_schema?:unknown;inputs:{key:string;text:string}[];cards?:unknown[]}
   if(prompt.output_schema)return Promise.resolve({text:JSON.stringify({topics:prompt.inputs.slice(0,4).map(input=>({title:input.text,refs:[input.key]}))})});
   if(prompt.inputs[0]!.text==='Update 0')throw Error('transport unavailable')
@@ -742,8 +742,11 @@ test('a failed composition batch does not discard separately grounded updates',a
   return Promise.resolve({text:JSON.stringify({cards:[{temporal:{kind:'event',dates:[]},category:'Progress',title:input.text,why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.key}],uncertainty:'',actions:[],refs:[input.key]}]})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(result.cards.length,1);assert.deepEqual(result.cards[0]!.refs,['m200'])
- assert.deepEqual(result.diagnostics?.failed_batches,[{batch:0,reason:'generation_failed'}])
+ // Batches are cut by group id (07), so which topics share the failing batch depends on the ids: every other batch still
+ // publishes its card, and nothing from the failed one is published.
+ assert.equal(result.diagnostics?.failed_batches?.length,1);assert.equal(result.diagnostics?.failed_batches?.[0]?.reason,'generation_failed')
+ assert.ok(result.cards.length>=1);assert.equal(result.cards.length,(result.diagnostics?.composition_batches??0)-1)
+ assert.ok(result.cards.every(card=>!card.refs.includes('m0')))
 })
 
 test('timeline writer grounds name-only people tags and restores their evidence keys',async()=>{
@@ -803,7 +806,7 @@ test('timeline diagnostics default the incremental cache counters when no run is
  const inputs=Array.from({length:201},(_,i)=>({id:'m'+i,version:'1',kind:'im',text:'Update '+i,observed_at:'2026-10-17T00:00:00Z'}))
  const card=(input:{key:string;text:string})=>({temporal:{kind:'event' as const,dates:[]},category:'Progress',title:input.text,why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.key}],uncertainty:'',actions:[],refs:[input.key]})
  const gateway={complete:(request:CompleteRequest)=>{try{
-   if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({groups:body.topics.map(topic=>({members:[topic.id]}))})})}
+   if(request.usage?.operation==='reconcile'){const body=JSON.parse(request.prompt) as {topics:{id:string}[]};return Promise.resolve({text:JSON.stringify({new_groups:body.topics.map(topic=>({members:[topic.id]}))})})}
    const prompt=JSON.parse(request.prompt) as {output_schema?:unknown;inputs:{key:string;text:string}[];cards?:unknown[]}
    if(prompt.output_schema)return Promise.resolve({text:JSON.stringify({topics:prompt.inputs.slice(0,1).map(entry=>({title:entry.text,refs:[entry.key]}))})})
    if(prompt.cards)return Promise.resolve({text:JSON.stringify({cards:prompt.cards})})

@@ -1,3 +1,5 @@
+import '../context/owner_gate.dart';
+import 'owner_gate_notice.dart';
 import '../persona/persona.dart';
 import '../voice/voice_self_test.dart';
 import '../persona/user_name.dart';
@@ -193,6 +195,7 @@ import 'pending_delete.dart';
 import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
+import '../sync/space_sync.dart' show SpaceSync;
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
 import 'space_task_cards.dart';
@@ -604,6 +607,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   ProfileGenerationCoordinator? profileGeneration;
+
+  /// D14: whether this device updates the Timeline and profile while another
+  /// device of the Space owns that work.
+  OwnerGate? ownerGate;
   String? _demoRemark;
 
   /// What the run under way last said, for Nova's progress line.
@@ -1731,6 +1738,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         }
       } catch (_) {}
     }
+    final gate = OwnerGate(
+      persistence: SecureContextPersistence('nova.profile.run_here.v1'),
+      ownerName: () {
+        final sync = lifeHost.sync;
+        final owner = sync?.ownerOf(BackgroundWork.all);
+        return owner == null ? null : sync!.deviceNames[owner];
+      },
+    );
+    await gate.load();
     final generation = ProfileGenerationCoordinator(
       autoSchedule: autoSchedule,
       pauseAfterRound: const bool.fromEnvironment(
@@ -1749,10 +1765,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       failureCode: profileRunErrorCode,
       processedRecords: () =>
           profile.lastCoverage['validated_observation_records'] ?? 0,
-      inputs: [connector, lifeHost.publication],
+      inputs: [connector, lifeHost.publication, gate],
       progress: profile,
       onExplicitRetry: profile.requestCompaction,
       yieldTo: () => ModelActivity.busy,
+      refreshHostCards: profile.refreshHostCards,
+      allowsRun: () => gate.allowsRun,
     );
     final diagnostics = await ProfileAcceptanceDiagnostics.open(
       profile,
@@ -1760,6 +1778,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
     if (!mounted) {
       generation.dispose();
+      gate.dispose();
       profile.dispose();
       return;
     }
@@ -1831,8 +1850,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     setState(() {
       profileAgent = profile;
       profileGeneration = generation;
+      ownerGate = gate;
       profileProgress = ProfileProgress(profile.events, generation);
     });
+    _watchOwner();
     _profileChanges.value++;
     await generation.start();
   }
@@ -1955,9 +1976,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ReminderMisses.shared.prune(_todoRows());
     }
     _attachSpaceLogs();
+    _watchOwner();
     _showRemovedNotice();
     if (mounted) setState(() {});
   }
+
+  /// D14: each sync round decides the background owner again; the
+  /// Timeline and profile notice follows that decision.
+  SpaceSync? _ownerSync;
+  void _watchOwner() {
+    final sync = lifeHost.sync;
+    if (!identical(sync, _ownerSync)) {
+      _ownerSync?.removeListener(_ownerChanged);
+      _ownerSync = sync?..addListener(_ownerChanged);
+    }
+    _ownerChanged();
+  }
+
+  void _ownerChanged() => ownerGate?.refresh();
 
   /// Board space-removed-1205 A: one line on the home screen, once, after
   /// another device removed this phone from the Space.
@@ -4075,12 +4111,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : () => unawaited(photos.native.openPhotos()),
       progress: generation == null || progress == null
           ? null
-          : NovaProgressLine(
-              generation: generation,
-              progress: progress,
-              language: language,
-              avatar: _progressAvatar,
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (ownerGate case final gate?)
+                  OwnerGateNotice(
+                    gate: gate,
+                    language: language,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  ),
+                NovaProgressLine(
+                  generation: generation,
+                  progress: progress,
+                  language: language,
+                  avatar: _progressAvatar,
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+                ),
+              ],
             ),
       language: language,
       assistantName: _assistantName,
@@ -4290,6 +4337,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _spaceSchedules = null;
     _spaceLogs?.detach();
     _spaceLogs = null;
+    _ownerSync?.removeListener(_ownerChanged);
+    _ownerSync = null;
     _approvals.dispose();
     _homeWidgets.dispose();
     if (_homeWidgetAvatarWatched) {
@@ -4358,6 +4407,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _memoryObserver?.dispose();
     profileProgress?.dispose();
     profileGeneration?.dispose();
+    ownerGate?.dispose();
     profileAgent?.dispose();
     _profileChanges.dispose();
     _photoChanges.dispose();
@@ -5238,6 +5288,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                   profileAgent?.repository,
                                               generation: profileGeneration,
                                               progress: profileProgress,
+                                              ownerGate: ownerGate,
                                               avatar: _progressAvatar,
                                               language: language,
                                               revision: _profileRevision,

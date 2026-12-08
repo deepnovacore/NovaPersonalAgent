@@ -1,12 +1,12 @@
 import type {TestContext} from 'node:test'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm,realpath,readFile,writeFile} from 'node:fs/promises'
+import {mkdtemp,rm,realpath,readFile,writeFile,stat} from 'node:fs/promises'
 import {readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,resolve as resolvePath} from 'node:path'
 import {createHash} from 'node:crypto'
-import {affirmsCompletion,TimelineBrief,type TimelineInput} from '../src/personal-agent/timeline-brief.js'
+import {affirmsCompletion,TimelineBrief,type TimelineInput,type TimelineGenerator} from '../src/personal-agent/timeline-brief.js'
 const input:TimelineInput={id:'message',version:'v1',kind:'im',text:'Synthetic node is still down',observed_at:'2026-10-17T01:00:00Z',relation:'participant'}
 const reply={cards:[{category:'需要关注',title:'Check the node',why_now:'Repeated alert needs checking',facts:[{text:'The node is down',quote:'node is still down',ref:'message'}],uncertainty:'No recovery confirmed',actions:[{label:'Draft a question',kind:'draft' as const}],refs:['message']}]}
 test('timeline uses ordinary evidence, caches across restart, and keeps a fact whose quote no longer matches without the quote',async()=>{
@@ -591,7 +591,7 @@ test('scheduled synthesis ignores permission drift and waits hours for a trickle
   assert.equal(brief.snapshot().status==='working',false)
  })
 })
-test('batches left over by the call budget resume after the batch spacing, not after hours',async(t)=>{
+test('batches left over by the call budget resume a minute later, not after hours',async(t)=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-pending-'));let calls=0
  const pending={input_count:4,selected_inputs:4,screened_topics:2,composition_batches:2,pending_batches:1,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{}}
  // The second run covers only the original message: three new ones wait in a batch the budget did not reach.
@@ -601,19 +601,42 @@ test('batches left over by the call budget resume after the batch spacing, not a
   brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC');await brief.refresh();assert.equal(calls,2)
   assert.equal(brief.snapshot().diagnostics?.pending_batches,1)
   t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
-  t.mock.timers.tick(5*60_000);assert.equal(brief.snapshot().status==='working',false,'not before the batch spacing')
-  t.mock.timers.tick(6*60_000);assert.equal(brief.snapshot().status,'working','three uncovered messages would otherwise wait four hours')
+  t.mock.timers.tick(30_000);assert.equal(brief.snapshot().status==='working',false,'not at once')
+  t.mock.timers.tick(31_000);assert.equal(brief.snapshot().status,'working','three uncovered messages would otherwise wait four hours')
  }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
 })
-test('a first synthesis cut by the call budget also waits the batch spacing before it resumes',async(t)=>{
+test('a month of a busy account (a state past 4 MB) still saves and runs',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-large-'));let calls=0
+ const many=Array.from({length:6000},(_,i)=>({...input,id:'m'+i,version:'v'.repeat(400)+i}))
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>{calls++;return Promise.resolve(reply)},()=>undefined)
+ try{
+  await brief.open();brief.update(many,'2026-10-17','UTC');await brief.refresh()
+  assert.equal(calls,1);assert.equal(brief.snapshot().status,'ready')
+  assert.ok((await stat(join(dir,'timeline.json'))).size>4*1024*1024,'the fixture really is past the old limit')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+test('a backlog that did not shrink waits the batch spacing instead of every minute',async(t)=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-stalled-'));let calls=0
+ const pending={input_count:4,selected_inputs:4,screened_topics:2,composition_batches:2,pending_batches:1,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{}}
+ // Every run leaves the same batch pending.
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>{calls++;return Promise.resolve({...reply,diagnostics:pending,completed_input_ids:[input.id]})},()=>undefined)
+ try{
+  await brief.open();brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC')
+  await brief.refresh({force:false});await brief.refresh({force:false});assert.equal(calls,2)
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
+  t.mock.timers.tick(2*60_000);assert.equal(brief.snapshot().status==='working',false,'no retry every minute')
+  t.mock.timers.tick(9*60_000);assert.equal(brief.snapshot().status,'working')
+ }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+test('a first synthesis cut by the call budget also resumes a minute later',async(t)=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-pending-first-'));let calls=0
  const pending={input_count:4,selected_inputs:4,screened_topics:2,composition_batches:2,pending_batches:1,failed_batches:[],stages:[],host_received:0,published:0,host_dropped:{}}
  const brief=new TimelineBrief(join(dir,'timeline.json'),()=>Promise.resolve(++calls===1?{...reply,diagnostics:pending,completed_input_ids:[input.id]}:reply),()=>undefined)
  try{
   await brief.open();brief.update([input,...['a','b','c'].map(id=>({...input,id}))],'2026-10-17','UTC');await brief.refresh();assert.equal(calls,1)
   t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});brief.startGeneration()
-  t.mock.timers.tick(5*60_000);assert.equal(brief.snapshot().status==='working',false,'no immediate rerun while the first synthesis is incomplete')
-  t.mock.timers.tick(6*60_000);assert.equal(brief.snapshot().status,'working')
+  t.mock.timers.tick(30_000);assert.equal(brief.snapshot().status==='working',false,'no immediate rerun while the first synthesis is incomplete')
+  t.mock.timers.tick(31_000);assert.equal(brief.snapshot().status,'working')
  }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 test('a batch of new messages triggers synthesis once the minimum spacing has passed',async(t)=>{
@@ -794,6 +817,26 @@ test('each card stores the newest source time of its verified references',async(
  try{
   await brief.open();brief.update([{...input,source:{evidence_id:'message',type:'im',label:'Chat',observed_at:'2026-10-17T01:00:00Z'}},note],'2026-10-17','Asia/Shanghai');await brief.refresh()
   assert.equal((brief.snapshot().cards[0] as {observed_at?:string}).observed_at,'2026-10-17T03:00:00Z','an unlabelled reference still counts')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a run with no new input keeps the revisions it writes instead of dropping them as unsupported',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-force-revision-'))
+ const input:TimelineInput={id:'m',version:'1',kind:'im',text:'Release passed',observed_at:'2026-10-31T00:00:00Z'}
+ let round=0
+ const generate:TimelineGenerator=async(_inputs,context)=>{
+  round++
+  const prior=context.prior_cards?.[0]
+  return {cards:[{category:'Release',title:round===1?'Release passed':'Release passed review',why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.id}],uncertainty:'',actions:[],refs:[input.id],...(prior?{prior_id:prior.id}:{})}],revisions_resolved:true}
+ }
+ const brief=new TimelineBrief(join(dir,'timeline.json'),generate,()=>undefined)
+ try{
+  await brief.open();brief.update([input],'2026-10-31','UTC');await brief.refresh()
+  const first=brief.snapshot().cards;assert.equal(first.length,1)
+  // A manual refresh with nothing new: the writer revises the published card.
+  await brief.refresh({force:true})
+  const after=brief.snapshot().cards
+  assert.equal(after.length,1);assert.equal(after[0]!.id,first[0]!.id);assert.equal(after[0]!.title,'Release passed review')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 test('after invalidate the timeline cannot tell which cards are current until its inputs are read again; an update with no inputs can',async()=>{

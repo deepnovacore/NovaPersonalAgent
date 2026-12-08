@@ -46,10 +46,17 @@ Map<String, String>? safeTimelineValidationDetail(
     'internal_alias',
     'local_address',
     'time_ref_not_cited',
+    'temporal_missing',
+    'invalid_temporal',
+    'brief_kind',
+    'brief_category',
+    'fact_tone',
+    'actions_type',
+    'action_schema',
   };
   final reason = error.detail['reason'], path = error.detail['path'];
   final schemaPath = RegExp(
-    r'^timeline(?:\[[0-9]+\](?:\.(?:key|text|time_ref|evidence_ids(?:\[[0-9]+\])?|brief(?:\.(?:title|status_label|why_now|uncertainty|facts(?:\[[0-9]+\](?:\.(?:text|ref|quote))?)?|next_steps(?:\[[0-9]+\](?:\.(?:title|detail))?)?))?))?)?$',
+    r'^timeline(?:\[[0-9]+\](?:\.(?:key|text|time_ref|evidence_ids(?:\[[0-9]+\])?|brief(?:\.(?:title|status_label|why_now|uncertainty|kind|category|temporal|actions(?:\[[0-9]+\](?:\.(?:label|kind))?)?|facts(?:\[[0-9]+\](?:\.(?:text|ref|quote|tone))?)?|next_steps(?:\[[0-9]+\](?:\.(?:title|detail))?)?))?))?)?$',
   );
   if (reason is! String ||
       !reasons.contains(reason) ||

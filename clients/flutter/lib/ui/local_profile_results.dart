@@ -1,3 +1,5 @@
+import '../context/owner_gate.dart';
+import 'owner_gate_notice.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 
@@ -122,7 +124,11 @@ class LocalProfileResults extends StatelessWidget
     this.onAction,
     this.progress,
     this.avatar,
+    this.ownerGate,
   });
+
+  /// D14: names the device that owns the work while this one is paused.
+  final OwnerGate? ownerGate;
 
   /// What the run under way last said; with [generation] it puts Nova's
   /// progress line under the Timeline header.
@@ -207,15 +213,27 @@ class LocalProfileResults extends StatelessWidget
       kind == 'timeline' && generation != null && progress != null;
 
   @override
-  Widget? timelineProgress() => _lineShown
-      ? NovaProgressLine(
-          generation: generation!,
-          progress: progress!,
-          language: language,
-          avatar: avatar,
-          padding: const EdgeInsets.only(bottom: 18),
-        )
-      : null;
+  Widget? timelineProgress() {
+    final line = _lineShown
+        ? NovaProgressLine(
+            generation: generation!,
+            progress: progress!,
+            language: language,
+            avatar: avatar,
+            padding: const EdgeInsets.only(bottom: 18),
+          )
+        : null;
+    final gate = kind == 'timeline' ? ownerGate : null;
+    if (gate == null) return line;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OwnerGateNotice(gate: gate, language: language),
+        ?line,
+      ],
+    );
+  }
 
   /// A round is under way and may still publish cards. Between rounds
   /// (`continuing`) nothing is being written, so no card is promised.

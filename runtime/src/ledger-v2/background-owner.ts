@@ -68,6 +68,22 @@ export function cachedOwns(directory: string, work: BackgroundWork, now = Date.n
 export const backgroundAllows = (directory: string | null, work: BackgroundWork): boolean =>
   directory === null || (cachedOwns(directory, work) ?? true)
 
+/** D14: this device's own choice to update the Timeline and profile while another device owns that work. Device-local:
+ * the file sits beside the owner decision and never enters the Space log. */
+export const RUN_HERE_FILE = 'run-here.json'
+
+export function runsHere(directory: string | null): boolean {
+  if (directory === null) return false
+  try {
+    return (JSON.parse(readFileSync(join(directory, RUN_HERE_FILE), 'utf8')) as {on?: unknown}).on === true
+  } catch {
+    return false
+  }
+}
+
+/** Whether the Timeline and profile may call the model on this desktop: the owner decision, or the user's choice. */
+export const timelineProfileAllows = (directory: string | null): boolean =>
+  backgroundAllows(directory, 'all') || runsHere(directory)
 /**
  * The owner of `all` and each member's last contact with the hub (this device's clock) from the last decision in
  * `directory`; null when there is none or it is older than OFFLINE_GRACE (a device that cannot reach the hub claims

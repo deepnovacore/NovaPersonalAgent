@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>画像评审</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#E9ECF1;font:14px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;color:#1F2733;display:flex;flex-direction:column;min-width:1400px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid #2E62F0;outline-offset:2px}
+header{display:flex;align-items:center;gap:18px;padding:12px 24px;background:#fff;border-bottom:1px solid #D7DCE4;flex:none;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:600}
+.sel{border:1px solid #CBD2DC;border-radius:8px;padding:5px 10px;background:#F7F8FA}
+.saved{font-size:12px;color:#7B8594;min-width:60px}
+.hint{font-size:12px;color:#7A5A00;background:#FFF4D6;border-radius:8px;padding:5px 10px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:440px 1fr 1fr;gap:18px;padding:16px 24px}
+.rail{background:#fff;border-radius:12px;box-shadow:0 1px 0 #CBD2DC;display:flex;flex-direction:column;min-height:0}
+.rail-head{padding:12px 16px 8px;border-bottom:1px solid #EEF1F5}
+.rail-head h3{font-size:14px;margin:0;display:flex;justify-content:space-between;align-items:baseline;gap:8px}.rail-head h3 small{color:#7B8594;font-weight:400;font-size:12px}
+.filters{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.filters button{border:1px solid #CBD2DC;background:#fff;border-radius:999px;padding:1px 10px;font-size:12px}.filters button[aria-pressed=true]{background:#1F2733;border-color:#1F2733;color:#fff}
+.score{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}.score div{font-size:11.5px;color:#5B6675}.score b{display:block;font-size:16px;color:#1F2733}
+.list{overflow-y:auto;padding:10px 14px;flex:1}
+.g{border:1px solid #E1E5EB;border-radius:10px;padding:9px 11px;margin-bottom:8px;cursor:pointer;background:#fff}
+.g:hover{border-color:#B8C2D0}
+.g.on{border:2px solid #2E62F0;background:#F4F7FF;cursor:default;padding:8px 10px}
+.g.lit{border:2px solid #2E62F0;padding:8px 10px}
+.g.lit.other{border:2px dashed #8A5A00}
+.g.deleted{opacity:.5}.g.deleted .t{text-decoration:line-through}
+.g .t{font-weight:500;white-space:pre-line}
+.chips{display:flex;flex-wrap:wrap;gap:5px;font-size:12px;margin-top:4px}.chips span{padding:1px 7px;border-radius:6px;background:#EEF1F5}
+.t1{background:#1F2733!important;color:#fff}.ok{background:#E3F4E8!important;color:#1E7A3C}.bad{background:#FDE7E7!important;color:#B42318}.part{background:#FFF1D6!important;color:#8A5A00}.done{background:#E6ECFF!important;color:#2448B8}.mute{color:#7B8594}
+.acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}.acts button{font-size:12.5px;border:1px solid #CBD2DC;background:#fff;border-radius:7px;padding:3px 10px}.acts button[aria-pressed=true]{background:#1F2733;color:#fff;border-color:#1F2733}
+.acts select{font-size:12.5px;border:1px solid #CBD2DC;border-radius:7px;padding:2px 6px}
+.field{width:100%;margin-top:6px;border:1px solid #CBD2DC;border-radius:8px;padding:5px 8px;font-size:13px;background:#fff}
+textarea.field{height:64px;resize:vertical}
+.ev{font-size:12px;color:#5B6675;background:#F7F8FA;border-radius:8px;padding:6px 8px;margin-top:8px;max-height:240px;overflow-y:auto}
+.ev div{padding:2px 0;border-bottom:1px solid #EEF1F5}.ev div:last-child{border:0}.ev time{color:#98A1AE;margin-right:4px}.ev .me{color:#1E7A3C;font-weight:600}
+.sec{font-size:12.5px;font-weight:600;color:#5B6675;margin:12px 0 6px;display:flex;justify-content:space-between}.sec small{font-weight:400;color:#7B8594}
+.note{font-size:12px;color:#5B6675;margin-top:4px}
+.foot{padding:10px 16px;border-top:1px solid #EEF1F5;display:flex;gap:8px;align-items:center;font-size:12px;color:#7B8594}
+.foot button{margin-left:auto;background:#1F2733;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:13px}
+.empty{padding:30px;color:#7B8594;text-align:center}
+</style>
+</head>
+<body>
+<header>
+ <h1>画像评审</h1>
+ <select class="sel" id="date" aria-label="截至时刻"></select>
+ <span class="hint" id="gsrc"></span>
+ <span class="saved" id="saved" role="status"></span>
+ <span class="hint">点左侧金标准看哪些输出命中它；选中一条输出后，点左侧金标准可增删配对</span>
+</header>
+<main id="main"></main>
+<script>
+const D=/*__DATA__*/null
+const $=(s,r=document)=>r.querySelector(s),h=(s)=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const VERDICT={match:'命中',extra:'有依据但金标准没收',others:'把别人的事写成我的',reply:'只靠我答复',one_off:'一次性事务',bot:'来自通知',vague:'空泛',wrong:'与依据不符',unjudged:'未判'}
+const BADV=new Set(['others','reply','one_off','bot','vague','wrong'])
+const SECTIONS=['关于','工作','兴趣','风格','关键词']
+const PAIRS=[['兴趣','工作'],['兴趣','风格'],['关于','风格']].map(p=>p.sort().join()),compatible=(a,b)=>a===b||PAIRS.includes([a,b].sort().join())
+let S={gold:{},added:[],items:{}}   // gold edits by id; added gold items; per output item overrides {gold:[ids],verdict}
+let sel=null, filt='all', runSel={pc:null,mobile:null}
+const runs=side=>D.runs.filter(r=>r.side===side)
+for(const side of ['pc','mobile'])runSel[side]=runs(side)[0]?.label??null
+const run=side=>D.runs.find(r=>r.side===side&&r.label===runSel[side])
+const key=(side,label,id)=>`${side}:${label}:${id}`
+
+function gold(){
+ const base=D.gold.items.map(g=>({...g,origin:'draft'})),added=S.added.map(g=>({...g,origin:'added'}))
+ return [...base,...added].map(g=>{const e=S.gold[g.id]??{};return {...g,text:e.text??g.text,tier:e.tier??g.tier??2,section:e.section??g.section,
+  status:e.status??(g.origin==='added'?'confirmed':'pending')}})
+}
+const liveGold=()=>gold().filter(g=>g.status!=='deleted')
+/** An output item's matches: the owner's override, else the judge's, else none; only compatible sections count. */
+function matchOf(side,item){
+ const r=run(side),o=S.items[key(side,r.label,item.id)],j=r.judged?.[item.id]
+ const ids=(o?.gold??j?.gold??[]).filter(id=>{const g=liveGold().find(g=>g.id===id);return g&&compatible(g.section,item.section)})
+ const verdict=o?.verdict??(ids.length?'match':j&&j.verdict!=='match'?j.verdict:j?'extra':'unjudged')
+ return {ids,verdict:ids.length?'match':verdict,note:j?.note??'',overridden:!!o}
+}
+const refHit=(item)=>liveGold().filter(g=>g.refs?.some(r=>item.refs?.includes(r))).map(g=>g.id)
+function scores(side){
+ const r=run(side);if(!r)return null
+ const gs=liveGold(),t1=gs.filter(g=>g.tier===1),cov=new Set()
+ let hit=0;for(const it of r.items){const m=matchOf(side,it);if(m.ids.length)hit++;m.ids.forEach(id=>cov.add(id))}
+ const rc=new Set(r.items.flatMap(it=>refHit(it))),rp=r.items.filter(it=>refHit(it).length).length
+ const pct=(n,d)=>d?Math.round(n/d*100)+'%':'—'
+ return {recall:pct(cov.size,gs.length),t1:pct(t1.filter(g=>cov.has(g.id)).length,t1.length),prec:pct(hit,r.items.length),ref:`${pct(rc.size,gs.length)} / ${pct(rp,r.items.length)}`,cov}
+}
+
+function goldCard(g){
+ const on=sel?.kind==='gold'&&sel.id===g.id
+ const hits=['pc','mobile'].map(side=>{const r=run(side);if(!r)return '';const n=r.items.filter(it=>matchOf(side,it).ids.includes(g.id)).length
+  return `<span class="${n?'ok':'bad'}">${side==='pc'?'PC':'手机'} ${n?'命中 '+n:'漏'}</span>`}).join('')
+ const lit=sel?.kind==='item'&&(()=>{const r=run(sel.side),it=r?.items.find(i=>i.id===sel.id);return it&&matchOf(sel.side,it).ids.includes(g.id)})()
+ const chips=`<div class="chips">${g.tier===1?'<span class="t1">核心</span>':'<span>次要</span>'}<span>${h(g.section)}</span>${hits}${g.status==='confirmed'?'<span class="done">已确认</span>':''}${g.origin==='added'?'<span class="part">新增</span>':''}</div>`
+ if(!on)return `<div class="g ${g.status==='deleted'?'deleted':''} ${lit?'lit':''}" data-pick="gold" data-id="${h(g.id)}"><div class="t">${h(g.text)}</div>${chips}</div>`
+ return `<div class="g on" data-id="${h(g.id)}"><textarea class="field" data-f="text" aria-label="画像条目">${h(g.text)}</textarea>${chips}
+  <div class="acts"><button data-g="confirmed" aria-pressed="${g.status==='confirmed'}">确认</button><button data-g="deleted" aria-pressed="${g.status==='deleted'}">删除</button>
+  <button data-tier="1" aria-pressed="${g.tier===1}">核心</button><button data-tier="2" aria-pressed="${g.tier!==1}">次要</button>
+  <select data-f="section" aria-label="栏目">${SECTIONS.map(s=>`<option ${s===g.section?'selected':''}>${s}</option>`).join('')}</select></div>
+  ${sources(g.refs??[],g.refs?.length??0)}</div>`
+}
+function sources(refs,total){
+ const list=refs.filter(r=>D.sources[r])
+ if(!list.length)return `<div class="ev">没有可显示的来源</div>`
+ return `<div class="ev">${list.slice(0,10).map(r=>{const m=D.sources[r];return `<div><time>${h((m.at||'').slice(5,16))}</time><span class="${m.self?'me':''}">${h(m.who)}</span> · ${h(m.chat)}：${h(m.text.slice(0,220))}</div>`}).join('')}${total>list.slice(0,10).length?`<div class="mute">共 ${total} 条来源，只显示 ${list.slice(0,10).length} 条（本人消息优先）</div>`:''}</div>`
+}
+function itemCard(side,it){
+ const r=run(side),m=matchOf(side,it),on=sel?.kind==='item'&&sel.side===side&&sel.id===it.id
+ const lit=sel?.kind==='gold'&&m.ids.includes(sel.id),litRef=sel?.kind==='gold'&&!lit&&refHit(it).includes(sel.id)
+ const v=m.verdict,cls=v==='match'?'ok':BADV.has(v)?'bad':v==='extra'?'part':''
+ const chips=`<div class="chips"><span>${h(it.section)}</span><span class="${cls}">${VERDICT[v]??v}${m.ids.length?' '+m.ids.join(' '):''}</span>${m.overridden?'<span class="done">已改</span>':''}<span class="mute">来源 ${it.refs_total}</span>${refHit(it).length?`<span class="mute">共享来源命中 ${refHit(it).length}</span>`:''}</div>`
+ if(!on)return `<div class="g ${lit?'lit':''} ${litRef?'lit other':''}" data-pick="item" data-side="${side}" data-id="${h(it.id)}"><div class="t">${h(it.text)}</div>${chips}</div>`
+ return `<div class="g on"><div class="t">${h(it.text)}</div>${chips}${m.note?`<div class="note">判分理由：${h(m.note)}</div>`:''}
+  <div class="acts"><select data-v aria-label="判定"><option value="">按配对自动</option>${Object.entries(VERDICT).filter(([k])=>k!=='match'&&k!=='unjudged').map(([k,t])=>`<option value="${k}" ${S.items[key(side,r.label,it.id)]?.verdict===k?'selected':''}>${t}</option>`).join('')}</select>
+  <button data-add>补进金标准</button><button data-reset>恢复判分结果</button></div>
+  ${sources(it.shown,it.refs_total)}</div>`
+}
+function column(side){
+ const r=run(side),title=side==='pc'?'PC 画像':'手机画像'
+ if(!r)return `<div class="rail"><div class="rail-head"><h3>${title}</h3></div><div class="empty">这一天没有${title}结果</div></div>`
+ const s=scores(side)
+ const order=SECTIONS.map(sec=>[sec,r.items.filter(it=>it.section===sec)]).filter(([,l])=>l.length)
+ return `<div class="rail"><div class="rail-head"><h3>${title} <select class="sel" data-run="${side}" aria-label="运行">${runs(side).map(x=>`<option ${x.label===r.label?'selected':''}>${h(x.label)}</option>`).join('')}</select>
+  <small>${r.items.length} 条 · 输入 ${r.sources_total??'—'} 条 · ${r.calls??'—'} 次调用${r.judged?'':' · 未判分'}</small></h3>
+  <div class="score"><div><b>${s.recall}</b>召回（意思）</div><div><b>${s.t1}</b>核心召回</div><div><b>${s.prec}</b>精确</div><div><b style="font-size:13px">${s.ref}</b>共享来源 召回/精确</div></div></div>
+  <div class="list">${order.map(([sec,l])=>`<div class="sec">${sec}<small>${l.length}</small></div>${l.map(it=>itemCard(side,it)).join('')}`).join('')}</div></div>`
+}
+function render(){
+ const gs=gold(),shown=gs.filter(g=>filt==='all'||(filt==='t1'&&g.tier===1)||(filt==='miss'&&['pc','mobile'].some(side=>run(side)&&!scores(side).cov.has(g.id)))||(filt==='pending'&&g.status==='pending'))
+ const counts=SECTIONS.map(s=>`${s} ${gs.filter(g=>g.section===s&&g.status!=='deleted').length}`).join(' · ')
+ $('#main').innerHTML=`<div class="rail"><div class="rail-head"><h3>金标准 <small>${liveGold().length} 条，核心 ${liveGold().filter(g=>g.tier===1).length}</small></h3><div class="note">${counts}</div>
+  <div class="filters">${[['all','全部'],['t1','核心'],['miss','有一端漏'],['pending','未确认']].map(([k,t])=>`<button data-filt="${k}" aria-pressed="${filt===k}">${t}</button>`).join('')}</div></div>
+  <div class="list">${SECTIONS.map(sec=>{const l=shown.filter(g=>g.section===sec);return l.length?`<div class="sec">${sec}<small>${l.length}</small></div>${l.map(goldCard).join('')}`:''}).join('')}</div>
+  <div class="foot">已确认 ${gs.filter(g=>g.status==='confirmed').length} / ${gs.length}<button id="savegold">保存金标准</button></div></div>${column('pc')}${column('mobile')}`
+}
+let timer=null
+function persist(){clearTimeout(timer);$('#saved').textContent='保存中…';timer=setTimeout(async()=>{
+ const r=await fetch(`/api/state/${D.date}`,{method:'PUT',body:JSON.stringify(S)}).catch(()=>null);$('#saved').textContent=r?.ok?'已自动保存':'保存失败'},400)}
+document.addEventListener('click',async e=>{
+ const t=e.target
+ if(t.closest('select,textarea'))return
+ if(t.dataset.filt){filt=t.dataset.filt;return render()}
+ if(t.id==='savegold'){
+  const gs=gold(),body={version:2,kind:'timeline-profile-profile-gold',private_data:true,local_date:D.date,drafted_from:D.gold.source,drafted_by:D.gold.model,confirmed_at:new Date().toISOString(),
+   profile:gs.filter(g=>g.status!=='deleted').map(({origin,status,...g})=>g),dropped:gs.filter(g=>g.status==='deleted').map(g=>({id:g.id,text:g.text})),
+   unreviewed:gs.filter(g=>g.status==='pending').map(g=>g.id),item_overrides:S.items}
+  const r=await fetch(`/api/gold/${D.date}`,{method:'PUT',body:JSON.stringify(body)}).catch(()=>null);$('#saved').textContent=r?.ok?'金标准已保存':'保存失败';return}
+ const card=t.closest('.g.on')
+ if(card&&sel?.kind==='gold'){
+  const e2=S.gold[sel.id]??={}
+  if(t.dataset.g){e2.status=e2.status===t.dataset.g?'pending':t.dataset.g;persist();return render()}
+  if(t.dataset.tier){e2.tier=Number(t.dataset.tier);persist();return render()}
+  return
+ }
+ if(card&&sel?.kind==='item'){
+  const r=run(sel.side),it=r.items.find(i=>i.id===sel.id),k=key(sel.side,r.label,it.id)
+  if('add' in t.dataset){const id='a'+(Date.now()%1e8);S.added.push({id,section:it.section,text:it.text,tier:2,refs:it.shown});S.items[k]={...(S.items[k]??{}),gold:[...matchOf(sel.side,it).ids,id]};persist();return render()}
+  if('reset' in t.dataset){delete S.items[k];persist();return render()}
+  return
+ }
+ const pick=t.closest('[data-pick]');if(!pick)return
+ if(pick.dataset.pick==='gold'&&sel?.kind==='item'){ // toggle a pairing
+  const r=run(sel.side),it=r.items.find(i=>i.id===sel.id),k=key(sel.side,r.label,it.id),ids=new Set(matchOf(sel.side,it).ids),id=pick.dataset.id
+  ids.has(id)?ids.delete(id):ids.add(id);S.items[k]={...(S.items[k]??{}),gold:[...ids]};persist();return render()
+ }
+ sel=pick.dataset.pick==='gold'?{kind:'gold',id:pick.dataset.id}:{kind:'item',side:pick.dataset.side,id:pick.dataset.id};render()
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){sel=null;render()}})
+document.addEventListener('change',e=>{
+ const t=e.target
+ if(t.dataset.run){runSel[t.dataset.run]=t.value;sel=null;return render()}
+ if('v' in t.dataset&&sel?.kind==='item'){const r=run(sel.side),k=key(sel.side,r.label,sel.id);S.items[k]={...(S.items[k]??{}),verdict:t.value||undefined};persist();return render()}
+ if(t.dataset.f&&sel?.kind==='gold'){(S.gold[sel.id]??={})[t.dataset.f]=t.value;persist();render()}
+})
+$('#date').innerHTML=D.dates.map(d=>`<option ${d===D.date?'selected':''}>${d}</option>`).join('')
+$('#date').addEventListener('change',e=>location.href=`/${e.target.value}/`)
+$('#gsrc').textContent={confirmed:'金标准：已确认','draft-v2':'金标准：v2 草稿（按三条判断重标）','draft-v3':'金标准：v3 草稿（第二人称、关于分段、加风格栏）','draft-v4':'金标准：v4 草稿（风格只写性格和做事方式）','card-gold-v1':'金标准：v1（随卡片确认，未单独审画像）','draft-v1':'金标准：v1 草稿'}[D.gold.source]??D.gold.source
+fetch(`/api/state/${D.date}`).then(r=>r.ok?r.json():null).then(s=>{if(s)S={gold:{},added:[],items:{},...s};render()}).catch(render)
+render()
+</script>
+</body>
+</html>

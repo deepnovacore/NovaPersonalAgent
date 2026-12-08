@@ -8,8 +8,8 @@ import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ServedCallForwarder} from '../ledger-v2/served-calls.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
-import {readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
-import {SpaceLedger} from '../ledger-v2/space-ledger.js'
+import {readOwnerPreferences, RUN_HERE_FILE, runsHere, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
+import {SpaceLedger, writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {clearJoinPlan, hasJoinContent, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, mergeTooLarge, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
 import type {LedgerState} from '../ledger-v2/replay.js'
 import type {SyncFile} from '../ledger-v2/sync.js'
@@ -45,6 +45,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('probe'), hubUrl: z.url()}).strict(),
   // S7: 'auto' or a member's device id; the settings log carries it to the other devices as `background.owner`.
   z.object({action: z.literal('owner'), preference: z.string().min(1).max(200), work: z.enum(['extraction', 'all']).optional()}).strict(),
+  // D14: update the Timeline and profile here too while another device owns that work; this device only.
+  z.object({action: z.literal('run_here'), on: z.boolean()}).strict(),
   // 15 §P3: one call on another online device (12 §7.1), for the main thread's conversation loop.
   z.object({action: z.literal('call'), to: z.string().min(1).max(256), method: z.string().min(1).max(64), params: z.json(), timeoutMs: z.number().int().min(1).max(600_000).optional()}).strict(),
 ])
@@ -288,6 +290,7 @@ export class DesktopSpace {
       owner: {preference: sync.ownerPreferences.all, extractionPreference: sync.ownerPreferences.extraction, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
       // Members that learn no memories: never chosen for memory extraction.
       extractionOff: [...sync.extractionOff],
+      runHere: runsHere(this.directory),
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
       ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
     }
@@ -444,6 +447,9 @@ export class DesktopSpace {
           await this.round()
           if (running) await this.round()
         }
+        return this.status()
+      case 'run_here':
+        writeFileAtomic(join(this.directory, RUN_HERE_FILE), JSON.stringify({on: value.on}))
         return this.status()
       case 'erase': {
         const sync = this.requireSync()

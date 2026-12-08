@@ -99,13 +99,34 @@ test('global topic reconciliation co-locates non-overlapping old plans and later
  assert.equal(result.length,1);assert.deepEqual(result[0]!.inputs.map(i=>i.id),['old','done']);assert.equal(timelineCompositionBatches(result)[0]![0]!.history_complete,true)
  // A non-compliant reply is asked for once more; a second failure keeps every topic independent instead of failing the briefing.
  let calls=0,degraded=0
- const invalid={complete:()=>{calls++;return Promise.resolve({text:JSON.stringify({groups:[{members:['t0']}]})})}} as unknown as ModelGateway
+ const invalid={complete:()=>{calls++;return Promise.resolve({text:JSON.stringify({groups:[{members:['t0','t9']}]})})}} as unknown as ModelGateway
  const fallback=await reconcileTimelineTopics(invalid,'fixture',[{title:'a',inputs:[old]},{title:'b',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)
  assert.equal(calls,2);assert.equal(degraded,1);assert.deepEqual(fallback.map(topic=>topic.title),['a','b'])
  calls=0;degraded=0
- const repaired={complete:()=>Promise.resolve({text:JSON.stringify({groups:calls++?[{members:['t0']},{members:['t1']}]:[{members:['t0','t0']}]})})} as unknown as ModelGateway
+ const repaired={complete:()=>Promise.resolve({text:JSON.stringify({groups:calls++?[]:[{members:['t0','t0']}]})})} as unknown as ModelGateway
  assert.equal((await reconcileTimelineTopics(repaired,'fixture',[{title:'a',inputs:[old]},{title:'b',inputs:[done]}],{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)).length,2)
  assert.equal(calls,2);assert.equal(degraded,0,'a compliant retry is not a degradation')
+})
+
+test('a long index drops its excerpts, and topics left out of every group stay independent',async()=>{
+ const {reconcileTimelineTopics}=await import('../src/model/timeline-selection.js')
+ const topics=Array.from({length:300},(_,i)=>({title:'topic '+i,inputs:[{id:String(i),version:'1',kind:'im',group:'g'+(i%7),text:'正文 '.repeat(200)+i,observed_at:'2026-10-17T00:00:00Z'}]}))
+ let prompt:Record<string,unknown>|undefined,degraded=0
+ const gateway={complete:(request:{prompt:string})=>{prompt=JSON.parse(request.prompt) as Record<string,unknown>;return Promise.resolve({text:JSON.stringify({groups:[{members:['t3','t5']}]})})}} as unknown as ModelGateway
+ const result=await reconcileTimelineTopics(gateway,'fixture',topics,{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,undefined,()=>degraded++)
+ assert.equal(degraded,0)
+ assert.ok((prompt!.topics as Record<string,unknown>[]).every(row=>!('excerpts' in row)))
+ assert.equal(result.length,299)
+ assert.deepEqual(result[3]!.inputs.map(input=>input.id),['3','5'])
+ assert.deepEqual(result[0]!.inputs.map(input=>input.id),['0'])
+})
+
+test('a merge keeps every other topic in its place',async()=>{
+ const {reconcileTimelineTopics}=await import('../src/model/timeline-selection.js')
+ const topics=Array.from({length:5},(_,i)=>({title:'topic '+i,inputs:[{id:String(i),version:'1',kind:'im',text:'message '+i,observed_at:'2026-10-17T00:00:00Z'}]}))
+ const gateway={complete:()=>Promise.resolve({text:JSON.stringify({groups:[{members:['t3','t1']}]})})} as unknown as ModelGateway
+ const result=await reconcileTimelineTopics(gateway,'fixture',topics,{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal)
+ assert.deepEqual(result.map(topic=>topic.inputs.map(input=>input.id).sort().join('+')),['0','1+3','2','4'])
 })
 
 test('a topic index beyond the reconciliation budget composes every topic independently without a model call',async()=>{
@@ -148,4 +169,56 @@ test('a cached screening reply skips the model and an invalid reply is dropped a
  const repaired=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,{stage})
  assert.equal(calls,2,'an invalid cached reply is discarded instead of trusted')
  assert.equal(repaired.length,2)
+})
+
+test('screening and reconciliation replies survive a new local date and new reused-topic hints',async()=>{
+ const {selectTimelineTopics,reconcileTimelineTopics}=await import('../src/model/timeline-selection.js')
+ const entries=new Map<string,{kind:string;payload:unknown}>();let hits=0,misses=0
+ const stage={get:(key:string)=>entries.get(key) as never,put:(key:string,kind:string,payload:unknown)=>{entries.set(key,{kind,payload})},delete:(key:string)=>{entries.delete(key)},hit:()=>{hits++},miss:()=>{misses++}}
+ let calls=0
+ const gateway={complete:(request:{prompt:string;usage?:{operation?:string}})=>{
+  calls++
+  const body=JSON.parse(request.prompt) as {output_schema?:unknown;inputs?:{key:string}[];topics?:{id:string}[]}
+  // The PC gateway sends response_format json_object only, so the schema must stay in the prompt.
+  assert.ok(body.output_schema,'JSON-mode providers read the schema from the prompt')
+  if(request.usage?.operation==='select')return Promise.resolve({text:JSON.stringify({topics:[{title:'t',refs:body.inputs!.map(row=>row.key)}]})})
+  return Promise.resolve({text:JSON.stringify({groups:body.topics!.map(topic=>({members:[topic.id]}))})})
+ }} as unknown as ModelGateway
+ const inputs=Array.from({length:240},(_,i)=>({id:String(i),version:'1',kind:'im',group:'chat',text:'message '+i,observed_at:'2026-10-17T00:00:00Z'}))
+ const run=async(local_date:string,hints?:string[])=>{
+  const topics=await selectTimelineTopics(gateway,'fixture',inputs,{local_date,timezone:'UTC'},new AbortController().signal,{stage,screen:true,...(hints?{hints}:{})})
+  return reconcileTimelineTopics(gateway,'fixture',topics,{local_date,timezone:'UTC'},new AbortController().signal,stage)
+ }
+ await run('2026-10-17')
+ const firstCalls=calls;assert.equal(misses,3,'two screening batches and one reconciliation')
+ await run('2026-10-18',['an older topic'])
+ assert.equal(calls,firstCalls,'a new day and a new hint spend no model call')
+ assert.equal(hits,3)
+ const edited=inputs.map((input,i)=>i===0?{...input,text:'edited'}:input)
+ await selectTimelineTopics(gateway,'fixture',edited,{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,{stage,screen:true})
+ assert.equal(calls,firstCalls+1,'only the batch whose text changed is screened again')
+})
+
+test('stage keys move with the recipe inputs but not with fields the caller leaves out',async()=>{
+ const {timelineStageKey,TIMELINE_RECIPE_VERSION}=await import('../src/model/timeline-selection.js')
+ const request={model:'m',system:'s'}
+ assert.equal(timelineStageKey('select',request,{inputs:[1]}),timelineStageKey('select',request,{inputs:[1]}))
+ assert.notEqual(timelineStageKey('select',request,{inputs:[1]}),timelineStageKey('select',request,{inputs:[2]}))
+ assert.notEqual(timelineStageKey('select',request,{inputs:[1]}),timelineStageKey('reconcile',request,{inputs:[1]}))
+ assert.notEqual(timelineStageKey('select',request,{inputs:[1]}),timelineStageKey('select',{...request,system:'s2'},{inputs:[1]}))
+ assert.notEqual(timelineStageKey('select',request,{inputs:[1]}),timelineStageKey('select',{...request,model:'m2'},{inputs:[1]}))
+ assert.match(TIMELINE_RECIPE_VERSION,/^timeline-recipe-\d+$/u)
+})
+
+test('a cold start asks for new groups only, so no reply can name a group that does not exist',async()=>{
+ const {reconcileTimelineIncrement}=await import('../src/model/timeline-selection.js')
+ const requests:{system:string;prompt:string;jsonSchema?:unknown}[]=[]
+ const gateway={complete:(request:{system:string;prompt:string;jsonSchema?:unknown})=>{requests.push(request);return Promise.resolve({text:JSON.stringify({new_groups:[{members:['n0','n1']}]})})}} as unknown as ModelGateway
+ const topics=[{title:'a',refs:['r0']},{title:'b',refs:['r1']}]
+ const reply=await reconcileTimelineIncrement(gateway,'fixture',[],topics,[{topic:0,overlaps:[]},{topic:1,overlaps:[]}],id=>({at:'2026-10-01T00:00:00Z',chat:'c',text:id}),{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal)
+ assert.deepEqual(reply,{attach:[],new_groups:[{members:['n0','n1']}]})
+ const body=JSON.parse(requests[0]!.prompt) as Record<string,unknown>
+ assert.equal('groups' in body,false)
+ assert.equal('attach' in ((requests[0]!.jsonSchema as {properties:Record<string,unknown>}).properties),false)
+ assert.ok(!requests[0]!.system.includes('attach'))
 })

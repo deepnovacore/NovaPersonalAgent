@@ -125,3 +125,13 @@ export function profileEntryIds(prefix:string,keys:readonly string[]):string[]{
   return count===1?base:`${base}-${count}`
  })
 }
+
+/** Timeline and profile text names its owner by this token, so a new form of address needs no regeneration. */
+export const USER_TOKEN='{user}'
+/** Swaps the token for the form of address the assistant uses for the owner, or 你 when none is set. Strings without it are kept as they are. */
+export function addressUser<T>(value:T,name:string|undefined):T{
+ const address=name?.trim()||'你'
+ const walk=(item:unknown):unknown=>typeof item==='string'?(item.includes(USER_TOKEN)?item.replaceAll(USER_TOKEN,address):item)
+  :Array.isArray(item)?item.map(walk):item&&typeof item==='object'?Object.fromEntries(Object.entries(item).map(([key,entry])=>[key,walk(entry)])):item
+ return walk(value) as T
+}
