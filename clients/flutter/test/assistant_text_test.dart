@@ -321,4 +321,85 @@ void main() {
       );
     });
   }
+
+  group('tables', () {
+    const table =
+        '| 渠道 | 基础价 |\n|---|---|\n| 拼多多 | 约 687 元 |\n| 京东 | 764.15 元 |';
+
+    test('a table is one whole piece between its paragraphs', () {
+      final blocks = replyBlocks('其他渠道对照\n$table\n\n结论在这');
+      expect(blocks, hasLength(4));
+      expect(blocks[0]!.text, '其他渠道对照');
+      expect(blocks[1]!.fenced, isTrue);
+      expect(blocks[1]!.text, table);
+      expect(blocks[2], isNull);
+      expect(blocks[3]!.text, '结论在这');
+    });
+
+    test('a table without outer pipes is still one piece', () {
+      final blocks = replyBlocks('a | b\n--- | :---:\n1 | 2\nAfter');
+      expect(blocks.first!.fenced, isTrue);
+      expect(blocks.first!.text, 'a | b\n--- | :---:\n1 | 2');
+      expect(blocks.last!.text, 'After');
+    });
+
+    test('a one-column table with only trailing pipes is a table', () {
+      final blocks = replyBlocks('Name |\n--- |\nAlice |');
+      expect(blocks.single!.fenced, isTrue);
+    });
+
+    test('a fence right after a table keeps its code', () {
+      final blocks = replyBlocks(
+        '| a |\n|---|\n| 1 |\n~~~sh | x\nls\n~~~\nAfter',
+      );
+      expect(blocks[0]!.text, '| a |\n|---|\n| 1 |');
+      expect(blocks[1]!.fenced, isTrue);
+      expect(blocks[1]!.text, '~~~sh | x\nls\n~~~');
+      expect(blocks.last!.text, 'After');
+    });
+
+    test('inline triple backticks in a row stay in the table', () {
+      final blocks = replyBlocks(
+        '| a | b |\n|---|---|\n```x``` | 1 |\n| y | 2 |',
+      );
+      expect(blocks.single!.fenced, isTrue);
+    });
+
+    test('a header alone (mid-stream) stays a plain line', () {
+      final blocks = replyBlocks('| 渠道 | 基础价 |');
+      expect(blocks.single!.fenced, isFalse);
+    });
+
+    test('a rule under a line with a pipe is not a table', () {
+      final blocks = replyBlocks('a | b\n---');
+      expect(blocks.every((b) => b == null || !b.fenced), isTrue);
+    });
+
+    testWidgets('renders as a table that slides sideways in the card', (
+      tester,
+    ) async {
+      const reply = '对照\n$table';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              child: ReplyBubble(measure: reply, child: AssistantText(reply)),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.text('764.15 元', findRichText: true), findsOneWidget);
+      expect(find.textContaining('|---'), findsNothing);
+      final scroll = tester.widget<SingleChildScrollView>(
+        find.ancestor(
+          of: find.byType(Table),
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      expect(scroll.scrollDirection, Axis.horizontal);
+    });
+  });
 }

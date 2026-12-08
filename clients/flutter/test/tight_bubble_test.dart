@@ -108,4 +108,9 @@ void main() {
       isNull,
     );
   });
+
+  test('a table, with or without outer pipes, keeps the full card', () {
+    expect(width('| a | b |\n|---|---|\n| 1 | 2 |'), isNull);
+    expect(width('a | b\n--- | ---\n1 | 2'), isNull);
+  });
 }
