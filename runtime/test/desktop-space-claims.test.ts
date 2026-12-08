@@ -174,7 +174,25 @@ test('a recovery cancelled after its chain write went out completes, so the hub 
   assert.equal((await space.action({action: 'join_cancel'})).mode, 'local')
   hub.releaseWrite()
   assert.deepEqual(await recovering, {admitted: true, reading: true})
+  // Said as it is, though the page was told "local" by the cancel: a join waiting to be decided, so nothing
+  // else starts until it is cancelled again.
+  const status = space.status()
+  assert.equal(status.joining, true)
+  assert.equal(status.admitted, true)
+  assert.deepEqual(await space.action({action: 'create', hubUrl: 'http://hub.invalid'}), {error: 'space_already_synced'})
   assert.equal(hub.records.length, 2)
   assert.equal(binding()?.hubSpace, hub.space)
   assert.equal(binding()?.chain.members.has(binding()!.device), true)
+})
+
+test('a recovered join cancelled again leaves this desktop local and free to start over', async t => {
+  const hub = stubHub(t)
+  const {space, binding} = desktop(t)
+  assert.deepEqual(await space.action({action: 'recover', hubUrl: 'http://hub.invalid', hubSpace: hub.space, code: hub.code}), {admitted: true, reading: true})
+  const cancelled = await space.action({action: 'join_cancel'})
+  assert.equal(cancelled.mode, 'local')
+  assert.equal(cancelled.joining, false)
+  assert.equal(binding(), null)
+  const created = await space.action({action: 'create', hubUrl: 'http://hub.invalid'})
+  assert.equal(created.mode, 'synced', JSON.stringify(created))
 })

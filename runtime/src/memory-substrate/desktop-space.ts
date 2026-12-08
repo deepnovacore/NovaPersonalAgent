@@ -268,7 +268,9 @@ export class DesktopSpace {
   status(): JsonRecord {
     const sync = this.sync
     // Why the ledger is not available (ledger_damaged, sync_setup_missing...): the devices page names it.
-    if (sync === null) return {mode: 'local', available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}), joining: this.pending !== null, ...(this.pending ? {code: this.pending.code} : {})}
+    // `joining` covers both waits: for an approval (`code`), and admitted or recovered but not decided yet (`admitted`,
+    // which a recovery finishing after a cancel lands in too): until it is decided or cancelled, nothing else starts.
+    if (sync === null) return {mode: 'local', available: this.ledger.available, ...(this.ledger.available ? {} : {unavailable: this.ledger.unavailable ?? 'ledger_unavailable'}), joining: this.pending !== null || this.joined !== null, ...(this.pending ? {code: this.pending.code} : {}), ...(this.joined ? {admitted: true} : {})}
     // Read again, not the last round's copy: the owner action checks the file, so the page must offer what it accepts.
     sync.extractionOff = this.extractionOff()
     return {
@@ -410,7 +412,10 @@ export class DesktopSpace {
             throw error
           }
           // Here the hub has this device: kept, even if cancelled after the write went out, so the Space holds no
-          // member whose keys are gone. Nothing else can have claimed the binding meanwhile (see `claiming`).
+          // member whose keys are gone. Nothing else can have claimed the binding meanwhile (see `claiming`). Marked
+          // as a join before the binding is written: a cancel may have cleared the mark, and a binding without it
+          // would be taken for a decided join on the next open.
+          markJoinPending(this.directory, true)
           sync.persist()
           return this.startJoin(sync)
         })

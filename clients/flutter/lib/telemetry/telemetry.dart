@@ -111,6 +111,9 @@ class Telemetry extends ChangeNotifier {
     } catch (_) {}
     if (!usage) _days.clear();
     _loaded = true;
+    // A count made while the file was read (a crash at start-up) is on disk
+    // now, merged, rather than only after the next save.
+    _saveNow();
     if (!_ready.isCompleted) _ready.complete();
     notifyListeners();
   }
