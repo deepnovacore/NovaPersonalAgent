@@ -509,7 +509,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       'Asking an online service',
     ),
     null =>
-      host.draft.isEmpty
+      host.draft.trim().isEmpty
           ? t('正在思考', 'Thinking')
           : t('正在回复', 'Writing the reply'),
     _ => t('正在处理', 'Working'),
@@ -2522,7 +2522,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final reply = messages.lastIndexWhere(
       (m) =>
           m['role'] == 'assistant' &&
-          (m['content'] as String).isNotEmpty &&
+          (m['content'] as String).trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty &&
           !validProactiveEnvelope(m['proactive']),
     );
@@ -2576,7 +2576,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (data['available'] == true) legal = data;
         } catch (_) {}
       } else if (m['role'] == 'assistant' &&
-          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty) {
         reply = i;
       }
@@ -2684,7 +2684,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final reply = messages.cast<Map>().lastWhere(
       (m) =>
           m['role'] == 'assistant' &&
-          (m['content'] as String? ?? '').isNotEmpty &&
+          (m['content'] as String? ?? '').trim().isNotEmpty &&
           (m['tool_calls'] as List? ?? []).isEmpty &&
           !validProactiveEnvelope(m['proactive']),
       orElse: () => const {},
@@ -4011,6 +4011,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
+        // A tool round's text may be only whitespace (newlines left around
+        // the calls): no words, the same as an empty envelope.
+        if (message['role'] == 'assistant' &&
+            message['content'] is String &&
+            (message['content'] as String).isNotEmpty &&
+            (message['content'] as String).trim().isEmpty) {
+          message = {...message, 'content': ''};
+        }
         if (newTurn) {
           turnEnd = messageWidgets.length;
           newTurn = false;
@@ -4296,7 +4304,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                                     case final name?)
                                   _nameReceipt(name),
                               if (widget.showProcess &&
-                                  host.draft.isNotEmpty &&
+                                  host.draft.trim().isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
                                 NovaEnter(
@@ -4339,7 +4347,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
                                       ? t('正在回复', 'Waiting for reply')
                                       : _toolLabel(host),
                                   summary:
-                                      widget.showProcess && host.draft.isEmpty
+                                      widget.showProcess &&
+                                          host.draft.trim().isEmpty
                                       ? thinkingSummary(liveReasoning)
                                       : null,
                                   startedAt:
@@ -4407,7 +4416,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                                                         '正在把模型读进内存，第一次要多等一会儿。',
                                                         'Loading the model into memory; the first reply takes a little longer.',
                                                       )
-                                                    : host.draft.isEmpty
+                                                    : host.draft.trim().isEmpty
                                                     ? t(
                                                         '正在等待模型输出；收到内容后会显示在这里。',
                                                         'Waiting for model output; received content will appear here.',

@@ -774,7 +774,7 @@ class ConversationStore extends ChangeNotifier {
         final reply = messages.lastIndexWhere(
           (m) =>
               m['role'] == 'assistant' &&
-              (m['content'] as String).isNotEmpty &&
+              (m['content'] as String).trim().isNotEmpty &&
               (m['tool_calls'] as List? ?? []).isEmpty &&
               !validProactiveEnvelope(m['proactive']),
         );

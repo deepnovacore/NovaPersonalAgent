@@ -429,7 +429,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _avatarAvailability = AvatarAvailability(
     enrolled: () async =>
         _canUseExperience && await _experienceSession.enrolled(),
-    fetch: _avatarService.characters,
+    fetch: () async =>
+        _rtcOrigin == null ? const [] : await _avatarService.characters(),
   )..addListener(_avatarChanged);
   // A code redeemed anywhere (settings, the sample chooser, the chat) may
   // open calls and dictation, and changes what Me says about the trial.
@@ -441,9 +442,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         VoiceSettings.saved.value++;
       });
   AvatarHint? _avatarHint;
-  AvatarCallSetup? _avatarCall;
 
-  /// Where avatar calls go over TRTC; null keeps the WebSocket lease path.
+  /// Where avatar calls go over TRTC; with none this build offers no avatar.
   static final _rtcOrigin = rtcOriginFromEnvironment();
   RtcAvatarCall? _rtcCall;
 
@@ -2654,15 +2654,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// An avatar call over TRTC: the server bot listens to the microphone and
   /// answers with this phone's persona and memory; the phone keeps the turns.
-  /// Returns false when the call should go ahead another way instead.
-  Future<bool> _startRtcCall(
+  /// [done] once the call is up or no longer wanted; otherwise the call goes
+  /// ahead as plain voice and [fallback] says why, when the user should know.
+  Future<({bool done, String? fallback})> _startRtcCall(
     AvatarCharacter character,
     PhoneVoiceSession call,
     String conversation,
     String personal,
   ) async {
     final origin = _rtcOrigin;
-    if (origin == null) return false;
+    if (origin == null) return (done: false, fallback: null);
     final memory = call.spaceMode == SpaceMode.standalone
         ? call.localMemory?.summary() ?? ''
         : '';
@@ -2678,7 +2679,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final portrait = await _avatarService
         .portrait(character)
         .timeout(const Duration(seconds: 2), onTimeout: () => null);
-    if (!mounted || chatId != conversation) return true;
+    if (!mounted || chatId != conversation) return (done: true, fallback: null);
     late final RtcAvatarCall rtc;
     rtc = RtcAvatarCall(
       api: RtcCallApi(
@@ -2740,12 +2741,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       await audioOwner.acquire(rtc, () async {});
     } on StateError {
       rtc.dispose();
-      return false;
+      return (done: false, fallback: null);
     }
     if (!mounted || chatId != conversation) {
       unawaited(audioOwner.release(rtc, () async {}));
       rtc.dispose();
-      return true;
+      return (done: true, fallback: null);
     }
     setState(() {
       _rtcCall = rtc;
@@ -2753,25 +2754,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
     try {
       await rtc.start();
-      return true;
+      return (done: true, fallback: null);
     } catch (error) {
       if (mounted && identical(_rtcCall, rtc)) setState(_releaseRtcCall);
+      if (error case StateError(message: 'microphone_denied')) rethrow;
       if (error case RtcCallFailure(:final code)) {
-        if (code == 'cancelled') return true;
+        if (code == 'cancelled') return (done: true, fallback: null);
         if (avatarAuthCodes.contains(code) && mounted) {
           _avatarAvailability.clear();
         }
+        // Busy (429 avatar_capacity), already in a call, warming up: the
+        // call goes on as voice and the reason is told once it is up.
+        return (done: false, fallback: code);
       }
-      if (error case StateError(message: 'microphone_denied')) rethrow;
-      return false;
+      return (done: false, fallback: 'avatar_unavailable');
     }
-  }
-
-  void _releaseAvatarCall() {
-    final avatar = _avatarCall;
-    if (avatar == null) return;
-    _avatarCall = null;
-    avatar.controller.dispose();
   }
 
   /// Once, the first time a call runs with the avatar on offer.
@@ -2782,7 +2779,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         call == null ||
         !(call.active || call.connecting) ||
         !_phoneVoiceExpanded ||
-        _avatarCall != null ||
+        _rtcCall != null ||
         !hint.pending(_avatarAvailability.available)) {
       return;
     }
@@ -2814,7 +2811,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     setState(() => _lookDot = false);
     unawaited(_avatarHint?.markSeen());
     final call = phoneVoice;
-    // A start still preparing (reading the look, leasing) counts as a call:
+    // A start still preparing (reading the look, dialling) counts as a call:
     // it has already picked the saved look, which choosing must still change.
     final starting = _phoneVoiceStarting;
     final running =
@@ -2823,7 +2820,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final current = _rtcCall != null
         ? _rtcCharacter
         : running
-        ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
+        ? (starting ? saved.avatarCharacter : null)
         : saved.avatarCharacter;
     final choice = await showAvatarLookSheet(
       context,
@@ -2832,9 +2829,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       petAvatar: petAvatarStore,
       language: language,
       portrait: _avatarService.portrait,
-      // Framing applies to the TRTC video only: not offered where it would
-      // change nothing (no TRTC here, or a call on the older stream).
-      zoom: _rtcOrigin != null && _avatarCall == null ? _avatarZoom : null,
+      zoom: _avatarZoom,
       onZoom: (zoom) {
         _avatarZoom.value = zoom;
         unawaited(saved.saveAvatarZoom(zoom).catchError((_) {}));
@@ -2906,12 +2901,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     while (_phoneVoiceStarting && mounted) {
       await _phoneVoiceStarted?.future;
     }
-    // The call may have ended while the sheet was open: never restart it.
-    // Nor for a look withdrawn meanwhile (the code no longer counts): the
-    // call goes on as it is.
+    // A voice call with a look chosen dials the avatar again (it may have
+    // been busy). Never when the call ended while the sheet was open, for
+    // plain voice again, or for a look withdrawn meanwhile.
     if (!(call.active || call.connecting) ||
-        _avatarCall?.character.id == choice.id ||
-        (choice.id != null && _avatarAvailability.byId(choice.id) == null) ||
+        choice.id == null ||
+        _avatarAvailability.byId(choice.id) == null ||
         !mounted) {
       return;
     }
@@ -2935,13 +2930,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   void _phoneVoiceChanged() {
     final call = phoneVoice;
     final active = call?.active == true, connecting = call?.connecting == true;
-    if (_avatarCall != null &&
-        !active &&
-        !connecting &&
-        !_phoneVoiceStarting &&
-        mounted) {
-      setState(_releaseAvatarCall);
-    }
     final lifecycleChanged =
         active != _phoneVoiceWasActive ||
         connecting != _phoneVoiceWasConnecting;
@@ -3877,63 +3865,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       } else {
         unawaited(_avatarAvailability.refresh());
       }
-      setState(_releaseAvatarCall);
-      if (character != null &&
-          _rtcCall == null &&
-          await _startRtcCall(character, call, id, personal)) {
-        return;
+      String? fallback;
+      if (character != null && _rtcCall == null) {
+        final rtc = await _startRtcCall(character, call, id, personal);
+        if (rtc.done) return;
+        fallback = rtc.fallback;
       }
       if (!mounted || chatId != id) return;
-      final prepared = await prepareAvatarCall(
-        character: character,
-        voice: () => createVoiceProvider(voice, language: language),
-        start: (character, inner) async => _avatarService.start(
-          character: character,
-          inner: inner,
-          session: _AvatarControls(call),
-          language: language,
-          portrait: await _avatarService
-              .portrait(character)
-              .timeout(const Duration(seconds: 2), onTimeout: () => null),
-        ),
+      await call.start(
+        provider: createVoiceProvider(voice, language: language),
+        recordingCompatible: voice.recordingCompatible,
+        conversation: id,
+        personalContext: personal,
+        language: language,
       );
-      // The code no longer counts whether or not this call goes ahead (a
-      // refused microphone, another chat opened meanwhile): the entry goes.
-      if (prepared.fallback case final code?
-          when mounted && avatarAuthCodes.contains(code)) {
-        _avatarAvailability.clear();
-      }
-      if (!mounted || chatId != id) {
-        prepared.avatar?.controller.dispose();
-        await prepared.provider.close();
-        return;
-      }
-      if (prepared.avatar != null) {
-        setState(() => _avatarCall = prepared.avatar);
-      }
-      try {
-        await call.start(
-          provider: prepared.provider,
-          recordingCompatible: voice.recordingCompatible,
-          conversation: id,
-          personalContext: personal,
-          language: language,
-        );
-      } catch (_) {
-        // Refused before the session owned it: give the lease back now.
-        if (prepared.avatar != null) {
-          if (mounted && identical(_avatarCall, prepared.avatar)) {
-            setState(_releaseAvatarCall);
-          }
-          unawaited(prepared.provider.close().catchError((Object _) {}));
-        }
-        rethrow;
-      }
       // Only once the call is admitted and the microphone allowed: a refused
-      // call must not leave the model loading.
+      // call must not leave the model loading, nor say it went on as voice.
       if (call.active || call.connecting) {
         prewarmVoiceModel(voice, language: language);
-        if (prepared.fallback case final code? when mounted) {
+        if (fallback case final code? when mounted) {
           final copy = avatarFallbackCopy(code, language);
           NovaFloatingNotice.show(
             context,
@@ -3944,11 +3894,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         } else {
           _maybeShowAvatarHint();
         }
-      } else if (prepared.avatar != null) {
-        if (mounted && identical(_avatarCall, prepared.avatar)) {
-          setState(_releaseAvatarCall);
-        }
-        unawaited(prepared.provider.close().catchError((Object _) {}));
       }
     } catch (error) {
       if (mounted) {
@@ -4384,7 +4329,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _watchedSources?.removeListener(_profileAccessListener);
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
-    _releaseAvatarCall();
     _releaseRtcCall();
     unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
@@ -5425,13 +5369,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: _rtcCall != null || _avatarCall != null
+              child: _rtcCall != null
                   ? AvatarCallPage(
-                      key: ObjectKey(_rtcCall ?? _avatarCall),
-                      state: _rtcCall ?? _avatarCall!.controller,
+                      key: ObjectKey(_rtcCall),
+                      state: _rtcCall!,
                       language: language,
                       onBack: _minimizePhoneVoice,
-                      minimizable: _rtcCall == null,
+                      minimizable: false,
                       onHangUp: _dismissPhoneVoice,
                       zoom: _avatarZoom,
                       onLook: _avatarAvailability.available
@@ -5545,19 +5489,6 @@ class _ResumeObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) onResume();
   }
-}
-
-final class _AvatarControls implements AvatarSessionControls {
-  _AvatarControls(this._session);
-  final PhoneVoiceSession _session;
-  @override
-  bool get muted => _session.muted;
-  @override
-  Future<void> toggleMute() => _session.toggleMute();
-  @override
-  Future<void> stop() => _session.stop();
-  @override
-  Listenable get changes => _session;
 }
 
 /// Nova's scroll edge under a still header: the page runs on beneath it,

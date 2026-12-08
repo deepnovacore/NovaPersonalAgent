@@ -44,8 +44,6 @@ class _State implements AvatarCallState {
   @override
   final mode = ValueNotifier<AvatarCallMode>((avatar: null, voice: null));
   @override
-  final frame = ValueNotifier<AvatarFrame?>(null);
-  @override
   final turns = ValueNotifier<List<AvatarTurn>>(const []);
   @override
   final elapsed = ValueNotifier(Duration.zero);
