@@ -175,4 +175,113 @@ void main() {
     await tester.pump();
     expect(find.text('Video reconnecting · voice continues'), findsOneWidget);
   });
+
+  testWidgets('framing shows with a character and switches in place', (
+    tester,
+  ) async {
+    final zoom = ValueNotifier(false);
+    addTearDown(zoom.dispose);
+    final picked = <bool>[];
+    String? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAvatarLookSheet(
+              context,
+              characters: const [_a],
+              selected: selected,
+              petAvatar: PetAvatarStore(),
+              language: 'zh',
+              portrait: (_) async => null,
+              zoom: zoom,
+              onZoom: (value) {
+                picked.add(value);
+                zoom.value = value;
+              },
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    // Voice has no video to frame.
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('avatar-look-framing')), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    selected = 'look-a';
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('avatar-look-framing')), findsOneWidget);
+    await tester.tap(find.text('放大'));
+    await tester.pumpAndSettle();
+    expect(picked, [true]);
+    // The sheet stays open for another change.
+    expect(find.text('通话形象'), findsOneWidget);
+    final segmented = tester.widget<SegmentedButton<bool>>(
+      find.byKey(const ValueKey('avatar-look-framing')),
+    );
+    expect(segmented.selected, {true});
+  });
+
+  testWidgets('the native video is whole by default and enlarges in place', (
+    tester,
+  ) async {
+    final state = _VideoState();
+    final zoom = ValueNotifier(false);
+    addTearDown(zoom.dispose);
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            disableAnimations: true,
+          ),
+          child: AvatarCallPage(state: state, zoom: zoom),
+        ),
+      ),
+    );
+    state.phase.value = AvatarCallPhase.live;
+    await tester.pumpAndSettle();
+    final video = find.byKey(const ValueKey('bot-video'));
+    final whole = tester.getRect(video);
+    expect(whole.width, 390);
+    expect(whole.height, 390);
+    expect(whole.left, 0);
+    final view = tester.state(video);
+
+    zoom.value = true;
+    await tester.pumpAndSettle();
+    final closer = tester.getRect(video);
+    expect(closer.width, closeTo(390 * kAvatarZoom, .01));
+    expect(closer.center.dx, closeTo(195, .01));
+    // Moved, not rebuilt: the native view survives the switch.
+    expect(tester.state(video), same(view));
+  });
+}
+
+class _VideoState extends _State implements AvatarVideoSurface {
+  @override
+  final videoReady = ValueNotifier(true);
+  @override
+  Widget buildVideo() => const _BotVideo(key: ValueKey('bot-video'));
+}
+
+class _BotVideo extends StatefulWidget {
+  const _BotVideo({super.key});
+  @override
+  State<_BotVideo> createState() => _BotVideoState();
+}
+
+class _BotVideoState extends State<_BotVideo> {
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }

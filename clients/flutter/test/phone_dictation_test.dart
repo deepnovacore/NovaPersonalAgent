@@ -126,6 +126,22 @@ void main() {
       expect(output, ['你好 Nova']);
     },
   );
+  for (final (code, notice) in [
+    ('experience_quota_exhausted', 'experience_quota_exhausted'),
+    ('experience_busy', 'experience_busy'),
+    ('speech_http_failed', 'dictation_unavailable'),
+  ]) {
+    test('a $code refusal ends as $notice', () async {
+      await input.begin('zh');
+      audio.pcm(Uint8List.fromList([1, 0, 2, 0]));
+      final ending = input.finish();
+      await until(() => asr.inputs.isNotEmpty);
+      asr.events.addError(CascadeFailure(code));
+      await ending;
+      expect(input.notice, notice);
+      expect(output, isEmpty);
+    });
+  }
   test(
     'the meter follows captured audio and clears when capture ends',
     () async {

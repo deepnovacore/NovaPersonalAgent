@@ -138,6 +138,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
         appearanceSettingsRow(language),
         ('language', _t('语言', 'Language'), LucideIcons.globe),
+        (
+          'privacy_data',
+          _t('隐私与数据', 'Privacy and data'),
+          LucideIcons.shieldCheck,
+        ),
       ], hue: NovaHue.conversation),
       if (_canUseExperience && !trialOpen)
         SettingsSection(
@@ -274,6 +279,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await openNotificationSettings(context, language: language);
       case 'language':
         await _languageSettings();
+      case 'privacy_data':
+        await openPrivacyData(context, language: language);
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);
@@ -424,6 +431,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       if (mounted) {
         _update(() => language = selected);
         NovaAppearance.setLanguage(selected);
+        Telemetry.instance.language = selected;
         announceAssistantName(_assistantName);
       }
     } catch (_) {

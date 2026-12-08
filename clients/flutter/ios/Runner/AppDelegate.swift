@@ -57,11 +57,32 @@ import Network
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
     NovaSpacePush.shared.wake(completionHandler)
   }
+  // A reminder the user set rings with Nova on screen too; anything else is as before.
+  override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if notification.request.identifier.hasPrefix(NovaReminders.prefix) {
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+    super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+  }
   override func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     NovaSpacePush.shared.opened(response.notification.request.content.userInfo)
-    let info = response.notification.request.content.userInfo
+    let request = response.notification.request
+    var info = request.content.userInfo
+    // A remote notice opens only what is sealed inside it (12-hub-spec §2.7.1): if the extension did not run (no
+    // mutable-content, or it timed out), the routing keys beside the ciphertext came from the hub or gateway.
+    if request.trigger is UNPushNotificationTrigger {
+      var sealed: [String: String]?
+      if let handle = info["handle"] as? String, let encrypted = info["ciphertext"] as? String {
+        sealed = try? NovaPushCrypto.decrypt(handle: handle, compact: encrypted)
+      }
+      info = [:]
+      for (field, key) in [("task", "nova_task"), ("conversation", "nova_conversation"), ("message", "nova_message")] {
+        if let value = sealed?[field] { info[key] = value }
+      }
+    }
     var opened: [String: String] = [:]
-    for (key, field) in [("nova_task", "task"), ("nova_conversation", "conversation"), ("nova_message", "message")] {
+    for (key, field) in [("nova_task", "task"), ("nova_conversation", "conversation"), ("nova_message", "message"), ("nova_todo", "todo")] {
       if let value = info[key] as? String { opened[field] = value }
     }
     if !opened.isEmpty {

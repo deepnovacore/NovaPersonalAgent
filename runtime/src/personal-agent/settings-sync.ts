@@ -70,6 +70,26 @@ export const devicePushKey = (key: string): string | null => {
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
 const pushedKey = (key: string): boolean => !ownerKey(key) && !key.startsWith(DEVICE_KEY_PREFIX)
+const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
+
+/** 14 §3.3: the persona's portable part, which both kinds of device keep. */
+const portable = (key: string, value: unknown): unknown => key === 'persona' && value !== null && typeof value === 'object'
+  ? {style: (value as Record<string, unknown>).style ?? null, preset: (value as Record<string, unknown>).preset ?? null} : value
+
+/**
+ * 14 §3.3, 11 §10.3: the synced settings a joining device and the Space both set, to different values. A value equal to
+ * `defaults` (this device never changed it) is not set.
+ */
+export function joinSettingConflicts(space: Record<string, unknown>, mine: Record<string, unknown>, defaults: Record<string, unknown>): {key: string, space: unknown, mine: unknown}[] {
+  const out: {key: string, space: unknown, mine: unknown}[] = []
+  for (const key of SYNCED_SETTINGS) {
+    if (!pushedKey(key)) continue
+    const theirs = space[key] ?? null, own = mine[key] ?? null
+    if (theirs === null || own === null || canon(own) === canon(defaults[key] ?? null)) continue
+    if (canon(portable(key, theirs)) !== canon(portable(key, own))) out.push({key, space: theirs, mine: own})
+  }
+  return out
+}
 const syncedKey = (key: unknown): key is string => typeof key === 'string' && (SYNCED_SETTINGS.has(key) || keyOwner(key) !== null)
 
 export interface SettingsBinding {
@@ -89,7 +109,7 @@ export class SettingsSyncModel implements LogModel {
    * `base`: per key, the local value as of the last time it matched the Space (sorted JSON). A key
    * without one was never reconciled: on joining, the Space's value wins over this device's own.
    */
-  readonly #state: {settings: Record<string, unknown>, base: Record<string, string>, push?: boolean}
+  readonly #state: {settings: Record<string, unknown>, base: Record<string, string>, push?: boolean | string[]}
   /** This device's `device.<id>.tools` (15 §P3); undefined leaves the entry alone. */
   tools?: DeviceTools
   constructor(readonly binding: SettingsBinding, state?: Obj | null, readonly device?: string, public self?: DeviceInfo) {
@@ -98,13 +118,16 @@ export class SettingsSyncModel implements LogModel {
   }
 
   #unsent(local: Record<string, unknown>, key: string): boolean {
-    return key in local && ((this.pushPending && pushedKey(key) && local[key] != null) || (key in this.#state.base && canon(local[key]) !== this.#state.base[key]))
+    return key in local && ((pushes(this.#state.push, key) && local[key] != null) || (key in this.#state.base && canon(local[key]) !== this.#state.base[key]))
   }
 
-  /** Whether "use this device's settings" asked the next round to write all of this device's values (14 §3.3). */
-  get pushPending(): boolean { return this.#state.push === true }
-  /** 14 §3.3: the next round writes every value of this device, even those equal to the Space's, and keeps them over what it reads first. */
-  pushLocal(): void { this.#state.push = true }
+  /** Whether the join flow asked the next round to write some of this device's values (14 §3.3). */
+  get pushPending(): boolean { return this.#state.push !== undefined && this.#state.push !== false }
+  /**
+   * 14 §3.3: the next round writes this device's values of `keys` (all pushed keys when omitted), even those equal to
+   * the Space's, and keeps them over what it reads first.
+   */
+  pushLocal(keys?: string[]): void { this.#state.push = keys ?? true }
 
   /** Runs `change`; if it fails the state is as before, so the engine can apply the same ops again. */
   async #guard(change: () => Promise<void>): Promise<void> {
@@ -168,7 +191,8 @@ export class SettingsSyncModel implements LogModel {
   async changes(): Promise<Obj[]> {
     const ops: Obj[] = []
     const local = this.binding.read()
-    const push = this.pushPending
+    // The keys the join flow chose (or true for all), not whether there are any: `pushes` reads the list.
+    const push = this.#state.push
     delete this.#state.push
     if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
     if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)
@@ -178,7 +202,7 @@ export class SettingsSyncModel implements LogModel {
       const owner = keyOwner(key)
       if (owner !== null && owner !== this.device) continue
       // An unset value is not pushed: it would clear what the Space has.
-      const now = canon(value), forced = push && pushedKey(key) && value != null
+      const now = canon(value), forced = pushes(push, key) && value != null
       if (this.#state.base[key] === now && !forced) continue
       this.#state.base[key] = now
       if (now === canon(this.#state.settings[key]) && !forced) continue

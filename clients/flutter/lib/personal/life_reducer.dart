@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
+import '../ledger/primitives.dart' show isMoment;
+
 Map<String, dynamic> copyJson(Map<String, dynamic> value) =>
     jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
 Map<String, dynamic> emptyLife() => {
@@ -61,6 +63,7 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       'importance',
       'goal_id',
       'due',
+      'remind_at',
       'success_criteria',
     ],
     'update' => [
@@ -74,6 +77,7 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       'status',
       'goal_id',
       'due',
+      'remind_at',
       'success_criteria',
     ],
     'convert' => ['op', 'id', 'target', 'expected_version'],
@@ -117,11 +121,17 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       throw StateError('invalid_due');
     }
   }
+  if (p['remind_at'] != null && !isMoment(p['remind_at'])) {
+    throw StateError('invalid_remind_at');
+  }
   final kind = p['kind'] as String?;
   if (kind != null) {
     lifeCollection(kind);
     if (kind != 'todo' && p['due'] != null) {
       throw StateError('due_only_for_todo');
+    }
+    if (kind != 'todo' && p.containsKey('remind_at')) {
+      throw StateError('remind_only_for_todo');
     }
     if (kind != 'goal' &&
         p['success_criteria'] != null &&
@@ -175,6 +185,7 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
         'due': p['due'],
         'goal_id': p['goal_id'],
         'idea_id': null,
+        if (p['remind_at'] != null) 'remind_at': p['remind_at'],
       },
       'idea' => {'status': 'active', 'goal_id': p['goal_id']},
       _ => {
@@ -265,7 +276,8 @@ Map<String, dynamic>? lifeRow(Map<String, dynamic> state, String id) {
       if (p.containsKey('status') && !states.contains(p['status'])) {
         throw StateError('invalid_status');
       }
-      if (kind != 'todo' && p.containsKey('due') ||
+      if (kind != 'todo' &&
+              (p.containsKey('due') || p.containsKey('remind_at')) ||
           kind != 'goal' && p.containsKey('success_criteria') ||
           kind == 'goal' && p.containsKey('goal_id')) {
         throw StateError('invalid_field');

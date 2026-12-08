@@ -1,5 +1,6 @@
 import 'space/space_storage.dart';
 import 'space/native_scope.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/preferences.dart';
+import 'telemetry/telemetry.dart';
 import 'ui/app.dart';
 import 'ui/appearance.dart';
 import 'ui/document_font_license.dart';
@@ -26,7 +28,51 @@ Future<void> main() async {
   } catch (_) {
     // Unreadable preferences fall back to following the system.
   }
+  _countCrashes();
+  unawaited(_openTelemetry());
   runApp(const NovaApp());
+}
+
+/// Counts uncaught errors by type and this app's own frames (never the
+/// message) when usage statistics are on, then handles them as before.
+void _countCrashes() {
+  final flutterError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    Telemetry.instance.count(
+      'crash',
+      telemetryCrash(details.exception, details.stack),
+    );
+    flutterError?.call(details);
+  };
+  final platformError = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    Telemetry.instance.count('crash', telemetryCrash(error, stack));
+    return platformError?.call(error, stack) ?? false;
+  };
+}
+
+Future<void> _openTelemetry() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await Telemetry.instance.open(
+      prefs: prefs,
+      directory: await getApplicationSupportDirectory(),
+      language: Preferences(
+        prefs,
+      ).language(PlatformDispatcher.instance.locale.languageCode),
+    );
+    WidgetsBinding.instance.addObserver(_TelemetryResume());
+    unawaited(Telemetry.instance.foreground());
+  } catch (_) {}
+}
+
+class _TelemetryResume with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(Telemetry.instance.foreground());
+    }
+  }
 }
 
 /// Debug and profile builds also append every debugPrint line to

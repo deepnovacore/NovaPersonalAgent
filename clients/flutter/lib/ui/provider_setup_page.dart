@@ -199,9 +199,15 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     }
   }
 
+  /// Written deletes stay off the list until it reloads without them.
+  Set<String> _wasHidden = providerDeletes.hidden;
+  final _settling = <String>{};
+
   void _deletesChanged() {
     if (!mounted) return;
-    setState(() {});
+    final hidden = providerDeletes.hidden;
+    setState(() => _settling.addAll(_wasHidden.difference(hidden)));
+    _wasHidden = hidden;
     // Any write or undo, even under another delete's window: the saved list
     // catches up, so a written provider never shows from the cached list.
     unawaited(_refreshSaved());
@@ -209,7 +215,9 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
 
   List<SavedProvider> get _shownSaved => [
     for (final p in _saved)
-      if (!providerDeletes.isHidden(providerDeleteKey(p.id))) p,
+      if (!providerDeletes.isHidden(providerDeleteKey(p.id)) &&
+          !_settling.contains(providerDeleteKey(p.id)))
+        p,
   ];
 
   @override
@@ -222,12 +230,18 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
     super.dispose();
   }
 
+  var _refreshes = 0;
+
   Future<void> _refreshSaved({bool initial = false}) async {
     try {
+      final settled = {..._settling};
+      final refresh = ++_refreshes;
       final saved = await widget.backend.savedProviders();
       final next = await widget.backend.load();
-      if (!mounted) return;
+      // A later refresh already showed a newer list.
+      if (!mounted || refresh != _refreshes) return;
       setState(() {
+        _settling.removeAll(settled);
         _saved = saved;
         _view = next;
         if (initial) _formOpen = saved.isEmpty;
@@ -605,7 +619,12 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
             note = copy.probeNote(result);
         }
       }
-      await backend.saveCredential(_input(selected ?? '', key));
+      // Taken before waiting: the form may change meanwhile.
+      final input = _input(selected ?? '', key);
+      // A delete of this provider still in its window must not land after
+      // the new key and erase it.
+      await providerDeletes.flush();
+      await backend.saveCredential(input);
       checkFresh();
       await _refreshSaved();
       if (!mounted) return;

@@ -116,6 +116,25 @@ final class NovaScheduleBridge {
           try NovaReminders.book(list) { error in
             reply(error == nil ? true : FlutterError(code: "schedule_unavailable", message: "Reminders unavailable", details: nil))
           }
+        case "reminderReadiness":
+          // iOS delivers calendar triggers on time: `exact` is always true.
+          UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let state: String
+            switch settings.authorizationStatus {
+            case .notDetermined: state = "undecided"
+            case .denied: state = "denied"
+            default: state = "granted"
+            }
+            DispatchQueue.main.async { reply(["notifications": state, "exact": true]) }
+          }
+        case "openNotificationSettings":
+          let page: String
+          if #available(iOS 16.0, *) { page = UIApplication.openNotificationSettingsURLString } else { page = UIApplication.openSettingsURLString }
+          if let url = URL(string: page) { UIApplication.shared.open(url) }
+          reply(nil)
+        case "dismissReminders":
+          guard let tags = args["tags"] as? [String] else { throw Failure.invalid }
+          NovaReminders.dismiss(tags); reply(nil)
         default: reply(FlutterMethodNotImplemented)
         }
       } catch { reply(FlutterError(code: "schedule_unavailable", message: "Schedule operation unavailable", details: nil)) }

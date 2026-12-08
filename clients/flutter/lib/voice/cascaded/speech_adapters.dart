@@ -508,7 +508,19 @@ Future<(Uint8List, String)> _compatibleSpeechRequest(
   apiKey,
   cancel,
   write,
+  failure: _compatibleFailure,
 );
+
+/// Only the experience gateway's refusals are told apart.
+CascadeFailure _compatibleFailure(int status, Uint8List body) {
+  try {
+    final code = (jsonDecode(utf8.decode(body)) as Map)['error']['code'];
+    if (code == 'experience_quota_exhausted' || code == 'experience_busy') {
+      return CascadeFailure(code as String);
+    }
+  } catch (_) {}
+  return const CascadeFailure('speech_http_failed');
+}
 
 Future<(Uint8List, String)> _speechHttpRequest(
   String endpoint,

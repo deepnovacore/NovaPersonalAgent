@@ -107,6 +107,13 @@ final class Preferences {
     }
   }
 
+  /// The avatar video in a call is enlarged instead of shown whole. One
+  /// choice for every look; whole is the default.
+  bool get avatarZoom => storage.getBool('avatar_zoom') ?? false;
+  Future<void> saveAvatarZoom(bool zoom) async {
+    await storage.setBool('avatar_zoom', zoom);
+  }
+
   /// The one-time avatar hint (notice and button dot) has been seen.
   bool get avatarHintSeen => storage.getBool('avatarHintSeen') ?? false;
   Future<void> saveAvatarHintSeen() async {
