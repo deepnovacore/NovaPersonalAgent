@@ -1,7 +1,7 @@
 // One TRTC avatar call: the phone publishes its microphone, the server bot
 // listens, answers with the persona and memory it was dialled with, and its
 // voice and picture come back through the room. Implements the call page's
-// contract so the page is the same as for the WebSocket avatar.
+// contract (avatar_contract.dart).
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -76,8 +76,6 @@ class RtcAvatarCall
     avatar: AvatarPerformanceRoute.relay,
     voice: AvatarVoiceRoute.realtime,
   ));
-  @override
-  final ValueNotifier<AvatarFrame?> frame = ValueNotifier(null);
   @override
   final ValueNotifier<List<AvatarTurn>> turns = ValueNotifier(const []);
   @override
@@ -365,7 +363,6 @@ class RtcAvatarCall
     for (final n in <ChangeNotifier>[
       phase,
       mode,
-      frame,
       turns,
       elapsed,
       micMuted,

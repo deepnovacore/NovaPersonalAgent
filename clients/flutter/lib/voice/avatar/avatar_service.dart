@@ -1,22 +1,16 @@
 // ignore_for_file: prefer_initializing_formals
-// The experience gateway's avatar service: which characters exist, and a
-// leased video stream that follows the phone's own voice call. Nothing about a
-// character is built into the app; everything arrives with the manifest.
+// The experience gateway's avatar catalogue: which characters exist and their
+// portraits. The call itself goes over TRTC (rtc/). Nothing about a character
+// is built into the app; everything arrives with the manifest.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show Listenable, visibleForTesting;
 import 'package:flutter/painting.dart' show FileImage, ImageProvider;
 
 import '../../experience/experience_session.dart' show ExperienceFailure;
-import '../voice_provider.dart';
-import 'avatar_call_controller.dart';
-import 'avatar_contract.dart';
-import 'avatar_synced_voice_provider.dart';
-import 'ws_avatar_relay.dart';
 
 final class AvatarServiceFailure implements Exception {
   const AvatarServiceFailure(this.code);
@@ -91,70 +85,24 @@ typedef AvatarHttp =
       int limit,
     });
 
-typedef AvatarLease = ({String id, DateTime expiresAt});
-
-/// What the phone voice session offers to an avatar call.
-abstract interface class AvatarSessionControls {
-  bool get muted;
-  Future<void> toggleMute();
-  Future<void> stop();
-
-  /// Notifies when [muted] may have changed.
-  Listenable? get changes;
-}
-
-/// A prepared avatar call: hand [provider] to the voice session and show
-/// [controller] on the avatar call page.
-final class AvatarCallSetup {
-  AvatarCallSetup({
-    required this.character,
-    required this.provider,
-    required this.controller,
-  });
-  final AvatarCharacter character;
-  final AvatarSyncedVoiceProvider provider;
-  final AvatarCallController controller;
-}
-
-/// Lease failures that leave the call on plain voice.
-const avatarFallbackCodes = {
-  'avatar_busy',
-  'avatar_capacity',
-  'avatar_quota',
-  'avatar_quota_exceeded',
-  'avatar_unavailable',
-  'avatar_service_unavailable',
-};
-
 final class AvatarService {
   AvatarService({
     required this.token,
     required this.origin,
     AvatarHttp? http,
-    Future<WebSocket> Function(Uri uri, String bearer)? dial,
     Future<Directory> Function()? cacheDirectory,
   }) : _http = http ?? _defaultHttp,
-       _dial = dial ?? _defaultDial,
        _cacheDirectory = cacheDirectory;
 
   /// An experience token with the `avatar` scope.
   final Future<String> Function() token;
   final Uri origin;
   final AvatarHttp _http;
-  final Future<WebSocket> Function(Uri, String) _dial;
   final Future<Directory> Function()? _cacheDirectory;
 
   static const _prefix = '/nearside/beta/avatar';
 
-  Uri _endpoint(
-    String path, {
-    Map<String, String>? query,
-    bool websocket = false,
-  }) => origin.replace(
-    path: '$_prefix/$path',
-    queryParameters: query,
-    scheme: websocket ? (origin.scheme == 'https' ? 'wss' : 'ws') : null,
-  );
+  Uri _endpoint(String path) => origin.replace(path: '$_prefix/$path');
 
   Future<String> _bearer() async {
     final value = await token().timeout(const Duration(seconds: 8));
@@ -167,14 +115,13 @@ final class AvatarService {
   Future<Map<String, dynamic>> _json(
     String method,
     String path, {
-    Map<String, String>? query,
     int limit = 4096,
   }) async {
     final AvatarHttpResponse response;
     try {
       response = await _http(
         method,
-        _endpoint(path, query: query),
+        _endpoint(path),
         await _bearer(),
         limit: limit,
       ).timeout(const Duration(seconds: 10));
@@ -227,28 +174,6 @@ final class AvatarService {
     }
   }
 
-  Future<AvatarLease> lease(String character) async {
-    final value = await _json('POST', 'lease', query: {'character': character});
-    final id = value['id'], expiry = value['expires_at'];
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (id is! String ||
-        !RegExp(r'^[0-9a-f]{32}$').hasMatch(id) ||
-        expiry is! int ||
-        expiry <= now ||
-        expiry > now + const Duration(hours: 2).inMilliseconds) {
-      throw const AvatarServiceFailure('avatar_unavailable');
-    }
-    return (id: id, expiresAt: DateTime.fromMillisecondsSinceEpoch(expiry));
-  }
-
-  Future<void> release(String lease) async {
-    try {
-      await _json('POST', '$lease/release');
-    } catch (_) {
-      // The gateway closes the reservation at its deadline anyway.
-    }
-  }
-
   final _portraits = <String, Future<ImageProvider?>>{};
 
   /// The portrait, cached on disk; null keeps the neutral placeholder. A
@@ -291,62 +216,6 @@ final class AvatarService {
     }
   }
 
-  /// Leases a stream for [character] and wraps [inner], the call's own voice.
-  /// Throws [AvatarServiceFailure]; the caller then calls with [inner] alone.
-  Future<AvatarCallSetup> start({
-    required AvatarCharacter character,
-    required VoiceProvider inner,
-    required AvatarSessionControls session,
-    required String language,
-    ImageProvider? portrait,
-  }) async {
-    var current = await lease(character.id);
-    var closed = false;
-    final relay = WsAvatarRelay(
-      uri: _endpoint('${current.id}/stream', websocket: true),
-      token: current.id,
-      expiresAt: current.expiresAt,
-      character: character.id,
-      // The stream path names the lease, so every dial uses the newest one.
-      connector: (_) async => _dial(
-        _endpoint('${current.id}/stream', websocket: true),
-        await _bearer(),
-      ),
-      renewLease: () async {
-        final previous = current.id;
-        final next = await lease(character.id);
-        if (closed) {
-          // The call ended while renewing: the new lease is never used.
-          unawaited(release(next.id));
-          throw const AvatarServiceFailure('avatar_closed');
-        }
-        current = next;
-        unawaited(release(previous));
-        return (token: current.id, expiresAt: current.expiresAt);
-      },
-    );
-    final provider = AvatarSyncedVoiceProvider(
-      inner: inner,
-      relay: relay,
-      sendMicrophoneToAvatar: false,
-      // Never holds up the call's own teardown; the gateway also expires it.
-      onClosed: () async {
-        closed = true;
-        unawaited(release(current.id));
-      },
-    );
-    final controller = AvatarCallController(
-      look: AvatarLook(name: character.name(language), portrait: portrait),
-      feed: provider.feed,
-      host: _Host(session, provider),
-    );
-    return AvatarCallSetup(
-      character: character,
-      provider: provider,
-      controller: controller,
-    );
-  }
-
   static Future<AvatarHttpResponse> _defaultHttp(
     String method,
     Uri uri,
@@ -357,7 +226,6 @@ final class AvatarService {
     try {
       final request = await client.openUrl(method, uri);
       request.followRedirects = false;
-      if (method == 'POST') request.contentLength = 0;
       if (bearer != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
       }
@@ -374,71 +242,4 @@ final class AvatarService {
       client.close(force: true);
     }
   }
-
-  @visibleForTesting
-  static Future<WebSocket> defaultDial(Uri uri, String bearer) =>
-      _defaultDial(uri, bearer);
-
-  static Future<WebSocket> _defaultDial(Uri uri, String bearer) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    final upgrade = _NoRedirectUpgradeClient(client);
-    try {
-      return await WebSocket.connect(
-        uri.toString(),
-        headers: {HttpHeaders.authorizationHeader: 'Bearer $bearer'},
-        customClient: upgrade,
-      );
-    } on WebSocketException {
-      // The exception does not say why; the recorded status does.
-      if (upgrade.status case 401 || 403) throw const AvatarRelayRefused();
-      rethrow;
-    } finally {
-      // A successful upgrade detaches the socket from the HTTP client.
-      client.close(force: true);
-    }
-  }
-}
-
-final class _Host implements AvatarCallHost {
-  _Host(this._session, this._provider);
-  final AvatarSessionControls _session;
-  final AvatarSyncedVoiceProvider _provider;
-
-  @override
-  bool get muted => _session.muted;
-  @override
-  Future<void> toggleMute() => _session.toggleMute();
-  @override
-  Future<void> stop() => _session.stop();
-  @override
-  void setAvatarEnabled(bool on) => _provider.setAvatarEnabled(on);
-  @override
-  Listenable? get changes => _session.changes;
-}
-
-// WebSocket.connect uses its custom client's openUrl for the upgrade request.
-class _NoRedirectUpgradeClient implements HttpClient {
-  _NoRedirectUpgradeClient(this.client);
-  final HttpClient client;
-
-  /// The upgrade response's status, once it arrived.
-  int? status;
-
-  @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    final request = await client.openUrl(method, url);
-    request.followRedirects = false;
-    // Registered before WebSocket.connect listens, so it is set by the time
-    // a refused upgrade throws.
-    unawaited(
-      request.done.then(
-        (response) => status = response.statusCode,
-        onError: (Object _) => null,
-      ),
-    );
-    return request;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
