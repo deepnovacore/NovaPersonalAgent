@@ -1,7 +1,6 @@
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { ensureWakeWordModel, WAKE_WORD_MODEL_FILES } from './model-manager.mjs'
+import { ensureWakeWordModel, modelTokens, supportedKeywords, WAKE_WORD_KEYWORDS, WAKE_WORD_MODEL_FILES } from './model-manager.mjs'
 
 const require = createRequire(import.meta.url)
 const engines = new Map()
@@ -16,13 +15,11 @@ function pcm16Base64ToFloat32(audio) {
   return samples
 }
 
-async function createEngine({ modelRoot }) {
+async function createEngine({ modelRoot, keywords: wanted }) {
   const modelDirectory = await ensureWakeWordModel(modelRoot)
   const { createKws } = require('sherpa-onnx')
-  const keywords = readFileSync(
-    resolve(modelDirectory, WAKE_WORD_MODEL_FILES.keywords),
-    'utf8',
-  )
+  // The phrases follow the assistant's name; a line the model cannot spell is dropped, and none left means the default.
+  const keywords = supportedKeywords(wanted ?? '', modelTokens(modelDirectory)) || WAKE_WORD_KEYWORDS
   const keywordSpotter = createKws({
     featConfig: { samplingRate: 16000, featureDim: 80 },
     modelConfig: {
@@ -52,7 +49,7 @@ async function createEngine({ modelRoot }) {
 }
 
 async function engineFor(options) {
-  const key = resolve(options.modelRoot)
+  const key = `${resolve(options.modelRoot)}\n${options.keywords ?? ''}`
   if (!engines.has(key)) {
     engines.set(key, createEngine(options).catch(error => {
       engines.delete(key)
@@ -62,8 +59,8 @@ async function engineFor(options) {
   return engines.get(key)
 }
 
-export async function createSherpaWakeWordDetector({ modelRoot }) {
-  const keywordSpotter = await engineFor({ modelRoot })
+export async function createSherpaWakeWordDetector({ modelRoot, keywords }) {
+  const keywordSpotter = await engineFor({ modelRoot, keywords })
   const stream = keywordSpotter.createStream()
   return {
     accept(audio, sampleRate = 16000) {

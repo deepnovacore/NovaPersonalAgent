@@ -13,6 +13,7 @@ void main() {
     bool callVisible = true,
     VoidCallback? onSettings,
     VoidCallback? onCall,
+    Widget? speaker,
   }) => tester.pumpWidget(
     MaterialApp(
       theme: novaTheme(),
@@ -24,12 +25,45 @@ void main() {
           calling: calling,
           callAvailable: callAvailable,
           callVisible: callVisible,
+          speaker: speaker,
         ),
       ),
     ),
   );
 
   for (final width in [320.0, 430.0]) {
+    testWidgets('the speaker key sits right of the call key at $width pt', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final avatar = PetAvatarStore();
+      addTearDown(avatar.dispose);
+      var muted = 0;
+      await pump(
+        tester,
+        avatar,
+        speaker: HeaderKey(
+          key: const ValueKey('home.speaker'),
+          icon: Icons.volume_up,
+          tooltip: 'Mute read-aloud',
+          onPressed: () => muted++,
+        ),
+      );
+      final pet = tester.getRect(find.byKey(const ValueKey('home-pet')));
+      final call = tester.getRect(find.byKey(const ValueKey('home.call')));
+      final speaker = tester.getRect(
+        find.byKey(const ValueKey('home.speaker')),
+      );
+      expect(speaker.left, greaterThanOrEqualTo(call.right));
+      expect(call.left, greaterThan(pet.right));
+      expect(speaker.right, lessThanOrEqualTo(width - 16 + .5));
+      expect(speaker.size, const Size(44, 44));
+      await tester.tap(find.byKey(const ValueKey('home.speaker')));
+      expect(muted, 1);
+    });
+
     testWidgets('settings left, pet centred, call right at $width pt', (
       tester,
     ) async {

@@ -16,6 +16,7 @@ import {threadId} from 'node:worker_threads'
 import {setTimeout as delay} from 'node:timers/promises'
 import tar from 'tar-stream'
 import unbzip2 from 'unbzip2-stream'
+import {DEFAULT_WAKE_NAME, wakeKeywordsFor} from './keywords.mjs'
 
 export const WAKE_WORD_MODEL_NAME = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 export const WAKE_WORD_MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/${WAKE_WORD_MODEL_NAME}.tar.bz2`
@@ -35,10 +36,21 @@ const ARCHIVE_FILES = new Set([
   WAKE_WORD_MODEL_FILES.joiner,
   WAKE_WORD_MODEL_FILES.tokens,
 ])
-export const WAKE_WORD_KEYWORDS = 'n ǐ h ǎo x īng h é @你好星核\nHH AY1 N OW1 V AH0 @HI_NOVA\n'
+/** The default character's phrases; the live list follows the assistant's name (see keywords.mjs). */
+export const WAKE_WORD_KEYWORDS = wakeKeywordsFor(DEFAULT_WAKE_NAME).keywords
+
+export function modelTokens(directory) {
+  return new Set(readFileSync(resolve(directory, WAKE_WORD_MODEL_FILES.tokens), 'utf8').split(/\r?\n/).map(line => line.trim().split(/\s+/)[0]))
+}
+
+/** Keeps only the lines whose every token the model knows; an empty result means the caller falls back. */
+export function supportedKeywords(text, tokens) {
+  const lines = String(text).split(/\r?\n/).filter(line => line.trim() && line.trim().split(/\s+/).filter(token => !token.startsWith('@')).every(token => tokens.has(token)))
+  return lines.length ? lines.join('\n') + '\n' : ''
+}
 
 export function validateKeywords(directory) {
-  const tokens = new Set(readFileSync(resolve(directory, WAKE_WORD_MODEL_FILES.tokens), 'utf8').split(/\r?\n/).map(line => line.trim().split(/\s+/)[0]))
+  const tokens = modelTokens(directory)
   for (const token of WAKE_WORD_KEYWORDS.trim().split(/\s+/).filter(token => !token.startsWith('@'))) {
     if (!tokens.has(token)) throw new Error('唤醒词包含模型不支持的 token')
   }

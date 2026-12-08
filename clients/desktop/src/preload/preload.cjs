@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     onRefresh:callback=>{const listener=()=>{lastVisorState=null;callback()};ipcRenderer.on('nova:visor:refresh',listener);return ()=>ipcRenderer.removeListener('nova:visor:refresh',listener)},
   }),
   welcome: Object.freeze({
+    /** Local models run only on Apple-silicon Macs (main/local-models/service.mjs); the first screen offers them only there. */
+    localModels:process.platform==='darwin'&&process.arch==='arm64',
     get:()=>ipcRenderer.invoke('nova:welcome:get'),
     save:patch=>ipcRenderer.invoke('nova:welcome:save',patch),
     avatar:(reset=false)=>ipcRenderer.invoke('nova:welcome:avatar',reset),
@@ -50,6 +52,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     chooseBuildDirectory: () => ipcRenderer.invoke('nova:personal:build-directory'),
     chooseWorkspaceDirectory: () => ipcRenderer.invoke('nova:orch:workspace-directory'),
     setUnread: value => ipcRenderer.invoke('nova:personal:unread', value),
+    setActiveTasks: value => ipcRenderer.invoke('nova:personal:active-tasks', value),
     notify: payload => ipcRenderer.invoke('nova:personal:notify', payload),
     remind: payload => ipcRenderer.invoke('nova:personal:remind', payload),
     onReminderAction: callback => {

@@ -319,7 +319,7 @@ test('页面读取飞书缓存状态，只有刷新状态才联网校验', async
   assert.deepEqual(reads()[1]![2], {})
 })
 
-test('读取失败的卡片点击后重试而不是进入详情', async () => {
+test('读取失败的卡片照样进入详情，重试留在错误条上', async () => {
   const b = bridge()
   let fail = true
   const feishuCommand = b.api.feishuCommand
@@ -330,11 +330,9 @@ test('读取失败的卡片点击后重试而不是进入详情', async () => {
   }
   const v = render(<ConnectorsPage api={b.api}/>)
   await waitFor(() => assert.equal(statusOf(v.container, 'feishu'), '读取失败'))
-  assert.match(description(v.container, 'feishu'), /点此重试/)
-  fail = false
+  assert.doesNotMatch(description(v.container, 'feishu'), /点此重试/)
   fireEvent.click(cardById(v.container, 'feishu'))
-  await waitFor(() => assert.equal(statusOf(v.container, 'feishu'), '已连接'))
-  assert.equal(v.container.querySelector('.connector-detail'), null)
+  await waitFor(() => assert.ok(v.container.querySelector('.connector-detail')))
 })
 
 test('卡片副文案说明当前状态与下一步', async () => {

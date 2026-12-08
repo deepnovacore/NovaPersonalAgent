@@ -14,6 +14,15 @@ class AutoRead {
   static const tag = 'auto-read';
 
   static final enabled = ValueNotifier<bool>(false);
+
+  /// Silenced from the speaker key on the main chat, without turning the
+  /// setting off: replies are not read until it is lifted. Kept across runs.
+  static final muted = ValueNotifier<bool>(false);
+  static const mutedPrefsKey = 'nova.chat.autoRead.muted.v1';
+  static bool _mutedTouched = false;
+
+  /// Replies are read aloud now: switched on and not silenced.
+  static bool get reading => enabled.value && !muted.value;
   static Future<void>? _loading;
 
   /// A [set] has been made: whatever [load] read before it is stale.
@@ -29,6 +38,7 @@ class AutoRead {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!_touched) enabled.value = prefs.getBool(prefsKey) ?? false;
+      if (!_mutedTouched) muted.value = prefs.getBool(mutedPrefsKey) ?? false;
     } catch (_) {}
   }();
 
@@ -40,10 +50,23 @@ class AutoRead {
     } catch (_) {}
   }
 
+  static Future<void> setMuted(bool value) async {
+    _mutedTouched = true;
+    muted.value = value;
+    try {
+      await (await SharedPreferences.getInstance()).setBool(
+        mutedPrefsKey,
+        value,
+      );
+    } catch (_) {}
+  }
+
   @visibleForTesting
   static void reset() {
     _loading = null;
     _touched = false;
+    _mutedTouched = false;
+    muted.value = false;
     failureNoticed = false;
     enabled.value = false;
   }

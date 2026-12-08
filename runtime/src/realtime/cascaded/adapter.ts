@@ -4,6 +4,7 @@ import {abortable} from '../../core/camera-session.js'
 import type {PromptLanguage} from '../prompt-language.js'
 import {dispatchSourceContext} from '../history.js'
 import {cascadedResponseGuidance, validateOriginalImage,TASK_CONTINUATION_INSTRUCTIONS,SCHEDULED_TASK_INSTRUCTIONS} from './llm.js'
+import type {ReplyStyle} from '../frontend-instructions.js'
 import type {Frame} from '../../executors/watcher.js'
 import { randomUUID } from 'node:crypto'
 import {jsonValueSchema} from '../../core/events.js'
@@ -63,6 +64,8 @@ export const CASCADED_PREEMPTIVE_ALERT_POLICY = Object.freeze({
 export interface CascadedRealtimeAdapterOptions {
   readonly scheduledTask?: boolean
   readonly textOnly?: boolean
+  /** Text conversations only: how long and how structured replies are by default. */
+  readonly replyStyle?: ReplyStyle
   readonly history?: readonly CommittedConversationPair[]
   readonly endpointing?: EndpointingPort
   readonly asr?: AsrClient
@@ -311,6 +314,7 @@ export class CascadedRealtimeAdapter implements RealtimeProvider {
   readonly userResponseMode = 'requested' as const
   readonly #scheduledTask:boolean
   readonly #textOnly:boolean
+  readonly #replyStyle:ReplyStyle|undefined
   readonly #initialHistory:readonly CommittedConversationPair[]|undefined
   readonly #endpointing: EndpointingPort|undefined
   readonly #asrClient: AsrClient|undefined
@@ -342,6 +346,7 @@ export class CascadedRealtimeAdapter implements RealtimeProvider {
   constructor(options: CascadedRealtimeAdapterOptions) {
     this.#scheduledTask=options.scheduledTask===true
     this.#textOnly=options.textOnly===true
+    this.#replyStyle=this.#textOnly?options.replyStyle:undefined
     this.#initialHistory=options.history===undefined?undefined:committedConversationPairsSchema.parse(options.history)
     if(!this.#textOnly&&(!options.endpointing||!options.asr||!options.tts))throw new CascadedRealtimeError('configuration')
     this.#endpointing = this.#textOnly?undefined:options.endpointing
@@ -1175,7 +1180,7 @@ export class CascadedRealtimeAdapter implements RealtimeProvider {
           allowTools ? [...owner.pending.values()].filter(pending => pending.item.speech_content !== undefined)
             .map(pending => pending.item.content).join('\n') : null,
           allowTools ? dispatchSourceContext(owner.responseAdaptation?.user_sources) : null,
-          taskContinuation==='content'?TASK_CONTINUATION_INSTRUCTIONS:taskContinuation==='scheduled'||this.#scheduledTask?SCHEDULED_TASK_INSTRUCTIONS:cascadedResponseGuidance(allowTools, language),
+          taskContinuation==='content'?TASK_CONTINUATION_INSTRUCTIONS:taskContinuation==='scheduled'||this.#scheduledTask?SCHEDULED_TASK_INSTRUCTIONS:cascadedResponseGuidance(allowTools, language, this.#replyStyle),
         ].filter(Boolean).join('\n'),
         ...(owner.responseAdaptation?.identity === undefined ? {} : {identity: owner.responseAdaptation.identity}),
         signal,

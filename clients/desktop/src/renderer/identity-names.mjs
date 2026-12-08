@@ -10,11 +10,19 @@ import {portraitFor} from './persona-stills.mjs'
  * user's own is set it replaces the default one, and its animated loop replaces Nova's idle loop.
  */
 export function withRuntimeNames(value,controller,portraits={}){
- const snapshot=controller.ordinarySpace?controller.snapshot:null
- if(!value?.profile||!snapshot?.soul)return value
- const soul=snapshot.soul,portrait=!soul.avatar&&typeof soul.preset==='string'&&soul.preset!=='nova'&&Object.hasOwn(portraits,soul.preset)?portraits[soul.preset]:undefined
+ // An experience Space carries its own sample persona: the user's character never shows there.
+ if(!value?.profile||!controller.ordinarySpace)return value
+ const soul=controller.snapshot?.soul
+ // The character picked on the first screen shows at once, before the runtime has it (or while it cannot connect);
+ // once the runtime knows a character, the runtime decides. A portrait of the user's own always wins.
+ // The pick is handed to the runtime once (namesMigrated); after that a runtime persona without a preset stays without one.
+ const preset=!soul?value.profile.preset:typeof soul.preset==='string'&&soul.preset?soul.preset:value.profile.namesMigrated?undefined:value.profile.preset
+ const own=soul?soul.avatar:value.profile.avatar
+ const portrait=!own&&typeof preset==='string'&&preset!=='nova'&&Object.hasOwn(portraits,preset)?portraits[preset]:undefined
  // The still is the template's first frame under Reduce Motion; the loop stays the animated file.
- return {...value,...(portrait?{defaultAvatar:portraitFor(portrait),defaultLoop:portrait}:{}),profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:snapshot.settings?.user_name??''}}
+ const shown=portrait?{...value,defaultAvatar:portraitFor(portrait),defaultLoop:portrait}:value
+ if(!soul)return shown
+ return {...shown,profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:controller.snapshot.settings?.user_name??''}}
 }
 
 /**

@@ -77,7 +77,7 @@ let pendingNarrationMode = null
 let wakeSnapshot = null
 function updateSleepTitle() {
  if (wakeSnapshot === null) return
- ui.set({sleepTitle:wakeSnapshot?.status === 'ready' && !axes.muted ? t("休眠（Ctrl+L）；点击或说“你好星核 / Hi Nova”唤醒") : t("休眠；唤醒词不可用时请点击恢复")})
+ ui.set({sleepTitle:wakeSnapshot?.status === 'ready' && !axes.muted ? t("休眠（Ctrl+L）；点击或说“{0}”唤醒",(wakeSnapshot?.phrases?.length?wakeSnapshot.phrases:["你好诺诺","Hi Nova"]).join(" / ")) : t("休眠；唤醒词不可用时请点击恢复")})
 }
 function updateResultButton() {
  const tasks = taskBanner?.state()
