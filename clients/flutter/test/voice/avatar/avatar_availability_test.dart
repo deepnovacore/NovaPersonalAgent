@@ -113,22 +113,32 @@ void main() {
     test('a busy avatar says so and that the call goes on as voice', () {
       for (final code in ['avatar_capacity', 'avatar_busy']) {
         final copy = avatarFallbackCopy(code, 'zh');
-        expect(copy.title, '数字人正忙，已切回语音');
-        expect(copy.detail, '通话照常进行，稍后可再换回');
+        expect(copy.title, '视频通话有人在用，先语音聊着');
+        expect(copy.detail, '过一会儿点右上角的形象，就能换回视频');
       }
     });
 
     test('a code that no longer counts is said so, not as unavailable', () {
       for (final code in avatarAuthCodes) {
-        expect(avatarFallbackCopy(code, 'zh').title, '体验码已失效，已切回语音');
+        expect(avatarFallbackCopy(code, 'zh').title, '体验码过期了，先语音聊着');
       }
+    });
+
+    test('a 403 is not told as an expired code; a 401 is', () {
+      expect(rtcFallbackCode('unauthorized', 403), 'avatar_unavailable');
+      expect(
+        avatarFallbackCopy(rtcFallbackCode('unauthorized', 403), 'zh').title,
+        '视频没连上，先语音聊着',
+      );
+      expect(rtcFallbackCode('unauthorized', 401), 'unauthorized');
+      expect(rtcFallbackCode('avatar_capacity', 429), 'avatar_capacity');
     });
 
     test('anything else is unavailable', () {
       for (final code in ['call_in_progress', 'http_503', 'network']) {
         expect(
           avatarFallbackCopy(code, 'en').title,
-          'Avatar unavailable, using voice',
+          'Video didn’t connect, so this call is voice',
         );
       }
     });

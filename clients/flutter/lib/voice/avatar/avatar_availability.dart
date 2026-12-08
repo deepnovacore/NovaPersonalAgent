@@ -89,29 +89,36 @@ const avatarAuthCodes = {
   'invalid_token',
 };
 
-/// The notice for a call that fell back to voice.
+/// Why a refused TRTC dial falls back to voice. A 403 means this identity may
+/// not use the avatar (the code still counts), so it is not told as an
+/// expired code and the look stays on offer; only a 401 says the code is gone.
+String rtcFallbackCode(String code, int? status) =>
+    status == 403 ? 'avatar_unavailable' : code;
+
+/// The notice for a call that fell back to voice: what happened in plain
+/// words, and how to get video back where there is a way.
 ({String title, String detail}) avatarFallbackCopy(String code, String lang) {
   String t(String zh, String en) => lang == 'zh' ? zh : en;
-  final detail = t(
-    '通话照常进行，稍后可再换回',
-    'Your call continues; switch back any time',
+  final later = t(
+    '过一会儿点右上角的形象，就能换回视频',
+    'Tap the look at the top right in a while to switch back to video',
   );
   return switch (code) {
     'avatar_busy' || 'avatar_capacity' => (
-      title: t('数字人正忙，已切回语音', 'Avatar is busy, using voice'),
-      detail: detail,
+      title: t('视频通话有人在用，先语音聊着', 'Video is in use, so this call is voice'),
+      detail: later,
     ),
     final String code when avatarAuthCodes.contains(code) => (
-      title: t('体验码已失效，已切回语音', 'Experience code expired, using voice'),
-      detail: t('通话照常进行', 'Your call continues'),
+      title: t('体验码过期了，先语音聊着', 'Your code has expired, so this call is voice'),
+      detail: t('换个新的体验码就能继续视频', 'Redeem a new code to use video again'),
     ),
     'avatar_quota' || 'avatar_quota_exceeded' => (
-      title: t('数字人体验时长已用完，已切回语音', 'Avatar time is used up, using voice'),
-      detail: detail,
+      title: t('视频时长用完了，先语音聊着', 'Video time is used up, so this call is voice'),
+      detail: t('语音通话不受影响', 'Voice calls are not affected'),
     ),
     _ => (
-      title: t('数字人暂不可用，已切回语音', 'Avatar unavailable, using voice'),
-      detail: detail,
+      title: t('视频没连上，先语音聊着', 'Video didn’t connect, so this call is voice'),
+      detail: later,
     ),
   };
 }
@@ -121,13 +128,13 @@ const avatarAuthCodes = {
 String avatarEndedReason(String code, String lang) {
   String t(String zh, String en) => lang == 'zh' ? zh : en;
   return switch (code) {
-    'avatar_busy' || 'avatar_capacity' => t('数字人正忙', 'The avatar is busy'),
+    'avatar_busy' || 'avatar_capacity' => t('视频通话有人在用', 'Video is in use'),
     final String code when avatarAuthCodes.contains(code) => t(
-      '体验码已失效',
-      'The experience code has expired',
+      '体验码过期了',
+      'Your code has expired',
     ),
     'avatar_quota' ||
-    'avatar_quota_exceeded' => t('数字人体验时长已用完', 'Avatar time is used up'),
+    'avatar_quota_exceeded' => t('视频时长用完了', 'Video time is used up'),
     _ => t('连接断开了，可以重新拨打', 'The connection dropped; you can call again'),
   };
 }
