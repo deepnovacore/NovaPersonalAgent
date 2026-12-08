@@ -351,6 +351,8 @@ export class PersonalAgentHost {
     setSpaceTasks(source:{cards():unknown[],subscribe(listener:()=>void):()=>void}|undefined):void{this.#spaceTasksOff?.();this.#spaceTasksOff=source?.subscribe(()=>this.#notify());this.#spaceTasks=source?()=>source.cards():undefined;this.#notify()}
     /** 15 §P4: hands a task to another device of the Space (Plan and Build sessions); set by the assembly. */
     spaceDelegate:((input:{goal:string;acceptance:string[];title?:string|undefined;device?:string|undefined;conversation:string})=>{task:string;device:string}|{error:string})|undefined;
+    /** Board space-task-progress-1207 C: a delegated task's state and latest steps, asked of its executor now. */
+    spaceTaskProgress:((input:{conversation:string;task?:string})=>Promise<Record<string,unknown>>)|undefined;
     spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
     /** The user's "@设备名 …" message and the hand-over reply, stored as one completed exchange. */
     #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{

@@ -16,7 +16,7 @@ export interface SpaceControl {
   deviceNames(): Record<string, DeviceInfo>
   self: DeviceInfo
   answerApproval?(input: Readonly<Record<string, unknown>>): Record<string, unknown>
-  task?(input: Readonly<Record<string, unknown>>): Record<string, unknown>
+  task?(input: Readonly<Record<string, unknown>>): Record<string, unknown> | Promise<Record<string, unknown>>
 }
 
 /** The QR code's modules, row by row, as '0'/'1'; the page draws them (no markup crosses the bridge). */

@@ -1,4 +1,4 @@
-import React,{useRef,useState} from 'react'
+import React,{useEffect,useRef,useState} from 'react'
 import {t} from '../../locale.mjs'
 import {Action,type Context} from './controls'
 
@@ -27,9 +27,9 @@ export function SpaceTaskCards({c,run,api}:Context){
     :<><Action className="ghost space-task-link" aria-expanded={menu===card.task} disabled={disabled} onClick={()=>setMenu(menu===card.task?null:card.task)}>{t('换一台')}</Action>
      {menu===card.task&&<span className="space-task-menu" role="menu">{others.map(o=><Action key={o.device} role="menuitem" className="ghost" onClick={()=>act(card,{action:'reassign',device:o.device})}>{o.name}</Action>)}</span>}</>}
   </span>
-  // "查看进展": the executor's latest steps, live while it runs, kept when it broke off (board A ①).
-  const steps:any[]=Array.isArray(card.progress)?card.progress:[],expanded=open.has(card.task)
-  const view=steps.length>0&&(card.state==='running'||card.state==='unknown')&&<Action className="ghost space-task-link" aria-expanded={expanded} onClick={()=>setOpen(s=>{const next=new Set(s);if(!next.delete(card.task))next.add(card.task);return next})}>{expanded?t('收起进展'):t('查看进展')}</Action>
+  // "查看进展": asked of the executor while open (board space-task-progress-1207 A); nothing of it is on the log.
+  const expanded=open.has(card.task)
+  const view=(card.state==='running'||card.state==='unknown')&&<Action className="ghost space-task-link" aria-expanded={expanded} onClick={()=>setOpen(s=>{const next=new Set(s);if(!next.delete(card.task))next.add(card.task);return next})}>{expanded?t('收起进展'):t('查看进展')}</Action>
   let status:string,note:string|null=null,actions:React.ReactNode=null
   switch(card.state){
    case 'running':{
@@ -61,10 +61,40 @@ export function SpaceTaskCards({c,run,api}:Context){
    <h3 className="space-task-title">{card.title}</h3>
    <p className="space-task-status" data-state={card.state}>{status}</p>
    {note&&<p className="space-task-note">{note}</p>}
-   {view&&expanded&&<ol className="space-task-steps" aria-label={t('最近几步')}>{steps.map((step,i)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{step.text}</span></li>)}</ol>}
+   {view&&expanded&&<TaskProgress task={card.task} where={where} unknown={card.state==='unknown'} api={api} connected={c.connected}/>}
    {actions&&<div className="space-task-actions">{actions}{errors[card.task]&&<small className="hint" role="alert">{errors[card.task]}</small>}</div>}
   </article>
  })}</section>
+}
+
+/** While the card is open it asks again this often; closing it stops (board space-task-progress-1207 A ③). */
+export const PROGRESS_REFRESH_MS=15_000
+
+/**
+ * The executor's latest steps, asked of it now (board A ②③). An executor that cannot be reached says so without an
+ * error or a retry button, and the next ask fills it in once it is back (board B ④⑤).
+ */
+function TaskProgress({task,where,unknown,api,connected}:{task:string,where:string,unknown:boolean,api:any,connected:boolean}){
+ const [state,setState]=useState<{steps:any[]}|'loading'|'unreachable'>('loading')
+ useEffect(()=>{
+  let live=true
+  const ask=async()=>{
+   try{
+    const result=await api?.space?.task?.({task,action:'progress'})
+    if(!live)return
+    setState(Array.isArray(result?.steps)?{steps:result.steps}:'unreachable')
+   }catch{if(live)setState('unreachable')}
+  }
+  if(connected)void ask()
+  const timer=setInterval(()=>{if(connected)void ask()},PROGRESS_REFRESH_MS)
+  return()=>{live=false;clearInterval(timer)}
+ },[task,api,connected])
+ if(state==='loading')return <div className="space-task-progress" aria-busy="true"><p className="space-task-note"><span className="space-task-spinner" aria-hidden="true"/>{t('正在问 {0}…',where)}</p></div>
+ if(state==='unreachable')return <div className="space-task-progress"><p className="space-task-note">{unknown?t('{0} 上线后可以在这里看它做到了哪一步。',where):t('{0} 暂时连不上，看不到进展。任务还在它那里继续做，做完结果会发回这里。',where)}</p>{!unknown&&<p className="space-task-meta">{t('{0} 上线后自动刷新',where)}</p>}</div>
+ return <div className="space-task-progress">
+  {state.steps.length?<ol className="space-task-steps" aria-label={t('最近几步')}>{state.steps.map((step:any,i:number)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{step.text}</span></li>)}</ol>:<p className="space-task-note">{t('还没有可以看的步骤')}</p>}
+  <p className="space-task-meta"><span className="space-task-live" aria-hidden="true"/>{t('来自 {0} · 刚刚',where)}</p>
+ </div>
 }
 
 /** A step's time as the clock shows it (local, hours and minutes). */

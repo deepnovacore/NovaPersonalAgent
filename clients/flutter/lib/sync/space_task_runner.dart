@@ -35,6 +35,9 @@ class SpaceDelegateSource implements ExternalToolSource {
 
   static const name = 'space.delegate';
 
+  /// Board space-task-progress-1207 C: how a handed-over task is going.
+  static const progressName = 'space.task_progress';
+
   /// Devices "@" can name: none while no task can be handed over.
   List<DelegateTarget> mentionTargets() =>
       tasks.model == null || tasks.runningHere ? const [] : targets();
@@ -122,7 +125,72 @@ class SpaceDelegateSource implements ExternalToolSource {
         description:
             'Hand a task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (do not wait for it). Use it for anything that needs the computer: coding, running commands, files and projects there, long jobs. If the device is offline the task waits until it comes online (24 hours at most). Devices: $list.',
       ),
+      const ToolDefinition(
+        progressName,
+        'read',
+        false,
+        {
+          'type': 'object',
+          'properties': {
+            'task': {
+              'type': 'string',
+              'description':
+                  'The task id from space.delegate; omit for the most recent one.',
+            },
+          },
+          'additionalProperties': false,
+        },
+        description:
+            'How a task this conversation handed to another of the user\'s devices is going: its state and the latest steps, asked of that device now. Without `task` it looks at the most recent unfinished one. When the device cannot be reached only the state is known: say so plainly and do not guess the progress. Mention which device answered.',
+      ),
     ];
+  }
+
+  /// The named task, or the most recent unfinished one of [conversationId],
+  /// with its state and the steps asked of its executor (board C).
+  Future<Map<String, dynamic>> _progress(
+    Object? task,
+    String conversationId,
+  ) async {
+    const active = {
+      TaskCardState.waiting,
+      TaskCardState.confirm,
+      TaskCardState.running,
+      TaskCardState.unknown,
+    };
+    final card = tasks
+        .cards()
+        .where(
+          (c) =>
+              c.conversation == conversationId &&
+              (task is String ? c.task == task : active.contains(c.state)),
+        )
+        .lastOrNull;
+    if (card == null) return {'status': 'failed', 'code': 'not_found'};
+    final device =
+        targets().where((t) => t.device == card.executor).firstOrNull?.name ??
+        card.executor;
+    final base = <String, dynamic>{
+      'status': 'completed',
+      'task': card.task,
+      'title': card.title,
+      'device': device,
+      'state': card.state.name,
+      if (card.since != null) 'since': card.since,
+    };
+    if (card.state != TaskCardState.running &&
+        card.state != TaskCardState.unknown) {
+      return base;
+    }
+    final steps = await tasks.progress(card);
+    return {
+      ...base,
+      'reachable': steps != null,
+      if (steps != null)
+        'steps': [
+          for (final s in steps) {'text': s.text, if (s.at != null) 'at': s.at},
+        ],
+    };
   }
 
   @override
@@ -131,6 +199,9 @@ class SpaceDelegateSource implements ExternalToolSource {
     Map<String, dynamic> arguments, {
     String? conversationOverride,
   }) async {
+    if (tool == progressName) {
+      return _progress(arguments['task'], conversationOverride ?? conversation());
+    }
     final goal = arguments['goal'];
     if (tasks.runningHere) return {'status': 'failed', 'code': 'not_allowed'};
     if (tool != name || goal is! String || goal.trim().isEmpty) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../sync/space_task_runner.dart' show DelegateTarget;
@@ -167,12 +169,11 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
       icon: Icon(Icons.close, size: 18, color: Nova.tertiary),
       onPressed: () => setState(() => closed.add(c.task)),
     );
-    // "查看进展": the executor's latest steps, live while it runs, kept when it
-    // broke off (board A ①).
+    // "查看进展": asked of the executor while open (board
+    // space-task-progress-1207 A); nothing of it is on the log.
     final expanded = open.contains(c.task);
     final canView =
-        c.progress.isNotEmpty &&
-        (c.state == TaskCardState.running || c.state == TaskCardState.unknown);
+        c.state == TaskCardState.running || c.state == TaskCardState.unknown;
     if (canView) {
       actions.add(
         TextButton(
@@ -351,48 +352,12 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
                     ),
                   ),
                 if (canView && expanded)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final (i, step) in c.progress.indexed)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 2),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (_clock(step.at) case final at?)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: Text(
-                                      at,
-                                      style: TextStyle(
-                                        color: Nova.tertiary,
-                                        fontSize: 13,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                Expanded(
-                                  child: Text(
-                                    step.text,
-                                    style: TextStyle(
-                                      color: i == c.progress.length - 1
-                                          ? Nova.text
-                                          : Nova.secondary,
-                                      fontSize: 13,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
+                  TaskProgressPanel(
+                    key: ValueKey('progress-${c.task}'),
+                    load: () => widget.tasks.progress(c),
+                    where: where,
+                    unknown: c.state == TaskCardState.unknown,
+                    language: widget.language,
                   ),
                 if (actions.isNotEmpty || error != null)
                   Wrap(
@@ -410,6 +375,179 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// While a card is open it asks again this often; closing it stops (board
+/// space-task-progress-1207 A ③).
+const progressRefresh = Duration(seconds: 15);
+
+/// The executor's latest steps, asked of it now (board A ②③). An executor
+/// that cannot be reached says so without an error or a retry button; the
+/// next ask fills it in once it is back (board B ④⑤).
+class TaskProgressPanel extends StatefulWidget {
+  const TaskProgressPanel({
+    super.key,
+    required this.load,
+    required this.where,
+    required this.unknown,
+    this.language = 'zh',
+    this.refresh = progressRefresh,
+  });
+  final Future<List<TaskStep>?> Function() load;
+  final String where;
+  final bool unknown;
+  final String language;
+  final Duration refresh;
+
+  @override
+  State<TaskProgressPanel> createState() => _TaskProgressPanelState();
+}
+
+class _TaskProgressPanelState extends State<TaskProgressPanel> {
+  List<TaskStep>? steps;
+  bool loading = true;
+  Timer? timer;
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+    timer = Timer.periodic(widget.refresh, (_) => _ask());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _ask() async {
+    List<TaskStep>? got;
+    try {
+      got = await widget.load();
+    } catch (_) {
+      got = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      loading = false;
+      steps = got;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final where = widget.where;
+    Widget note(String text) => Text(
+      text,
+      style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.45),
+    );
+    Widget meta(String text, {bool live = false}) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          if (live)
+            Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                color: Nova.ok,
+                shape: BoxShape.circle,
+              ),
+            ),
+          Text(text, style: TextStyle(color: Nova.tertiary, fontSize: 12.5)),
+        ],
+      ),
+    );
+    final List<Widget> body;
+    final got = steps;
+    if (loading) {
+      body = [
+        Row(
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Nova.accent,
+              ),
+            ),
+            const SizedBox(width: 8),
+            note(t('正在问 $where…', 'Asking $where…')),
+          ],
+        ),
+      ];
+    } else if (got == null) {
+      body = [
+        note(
+          widget.unknown
+              ? t(
+                  '$where 上线后可以在这里看它做到了哪一步。',
+                  'Once $where is back online, you can see here how far it got.',
+                )
+              : t(
+                  '$where 暂时连不上，看不到进展。任务还在它那里继续做，做完结果会发回这里。',
+                  '$where can’t be reached right now, so progress isn’t available. The task keeps running there and the result will come back here.',
+                ),
+        ),
+        if (!widget.unknown)
+          meta(t('$where 上线后自动刷新', 'Refreshes when $where is back online')),
+      ];
+    } else {
+      body = [
+        if (got.isEmpty) note(t('还没有可以看的步骤', 'No steps to show yet')),
+        for (final (i, step) in got.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_clock(step.at) case final at?)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      at,
+                      style: TextStyle(
+                        color: Nova.tertiary,
+                        fontSize: 13,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: Text(
+                    step.text,
+                    style: TextStyle(
+                      color: i == got.length - 1 ? Nova.text : Nova.secondary,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        meta(t('来自 $where · 刚刚', 'From $where · just now'), live: true),
+      ];
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Nova.separator, width: .5)),
+      ),
+      child: Semantics(
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: body,
         ),
       ),
     );

@@ -2097,6 +2097,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       args,
       'peer-$from-${DateTime.now().microsecondsSinceEpoch}',
     );
+    // "查看进展" (board space-task-progress-1207): asked of the executor while
+    // a card is open; this phone answers for the tasks it runs.
+    sync.progressHandler = _tasks.progressOf;
+    _tasks.askProgress = (executor, task) async => readTaskSteps(
+      await sync.callDevice(
+        executor,
+        'task.progress',
+        {'task': task},
+        timeout: const Duration(seconds: 5),
+      ),
+    );
     _approvals.bind(_spaceLogs?.work);
     // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
     unawaited(
