@@ -1,6 +1,8 @@
 import {bindExperienceController} from '../experience-controller.mjs'
 import {withRuntimeNames,createNameMirror} from '../identity-names.mjs'
 import {createAvatarMirror} from '../persona-avatar.mjs'
+import {PERSONA_PORTRAITS} from './pet-clips'
+import {onStillReady} from '../persona-stills.mjs'
 import React,{createRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
@@ -34,13 +36,15 @@ export class WorkbenchRuntime{
   this.names=createNameMirror({controller:this.controller,save:options.api.welcome?.save})
   this.avatar=createAvatarMirror({controller:this.controller,adopt:options.api.welcome?.adoptAvatar?(image:string|null)=>options.api.welcome.adoptAvatar(image):undefined})
   this.experience=bindExperienceController(this.controller,options.api.experience,()=>this.refresh())
+  // A portrait's first frame (Reduce Motion) arrives after the first draw; draw again when it does.
+  onStillReady(()=>this.refresh())
  }
  subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener)}}
  snapshot=()=>this.revision
  /** Keeps its reference while nothing visible changed, so effects may depend on it. */
  get identityValue(){
-  const next=withRuntimeNames(this.storedIdentity,this.controller),shown=this.shownIdentity
-  if(shown?.source===this.storedIdentity&&shown.value?.profile?.assistantName===next?.profile?.assistantName&&shown.value?.profile?.userName===next?.profile?.userName)return shown.value
+  const next=withRuntimeNames(this.storedIdentity,this.controller,PERSONA_PORTRAITS),shown=this.shownIdentity
+  if(shown?.source===this.storedIdentity&&shown.value?.profile?.assistantName===next?.profile?.assistantName&&shown.value?.profile?.userName===next?.profile?.userName&&shown.value?.defaultAvatar===next?.defaultAvatar)return shown.value
   this.shownIdentity={source:this.storedIdentity,value:next}
   return next
  }

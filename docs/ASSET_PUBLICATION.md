@@ -18,7 +18,7 @@ On 2026-10-19, the project owner explicitly approved the following exact version
 
 | File | SHA-256 |
 | --- | --- |
-| `clients/desktop/src/main/nova-avatar.png` | `06d05cefc061a8f30d154f8a10e4c564d5c703f8d689f657c99d81e522b32469` |
+| ~~`clients/desktop/src/main/nova-avatar.png`~~ (replaced on 2026-12-08 by the mobile Nova still, see "Redrawn Nova and persona templates") | `06d05cefc061a8f30d154f8a10e4c564d5c703f8d689f657c99d81e522b32469` |
 | `clients/desktop/src/renderer/assets/nova-idle.mp4` | `25ae979111e3334a8f08d54e7eb65b18c307834c506f8ae65e7cf7b9ee3ff33c` |
 | `clients/flutter/packages/nova_audio/android/src/main/res/drawable-nodpi/nova_orb_avatar.png` | `77fce72aae44c5da545f146c5a1162a05ccf13ed606f0c248e417400354fd1cf` |
 | `clients/flutter/packages/nova_audio/ios/nova_audio/Sources/nova_audio/Resources/nova_orb_avatar.png` (identical copy) | `77fce72aae44c5da545f146c5a1162a05ccf13ed606f0c248e417400354fd1cf` |
@@ -339,6 +339,16 @@ The rejected soft-vinyl Nova stays in Git history (commit `0ec9efec`) only. It w
 The mobile app no longer bundles the 2026-11-23 Star Beast call clips; their files stay in the repository unreferenced. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives of these characters need separate review.
 
 On 2026-11-28 the owner chose the Chinese name 诺诺 for Nova. The Chinese interface and Chinese prompts call the default persona 诺诺; English keeps Nova, and the product, the app and NovaCore keep the name Nova. On 2026-11-30 the owner renamed the app NearSide (dev builds NearSideDev); the persona names are unchanged. The stored default persona stays `Nova`, so the name follows the interface language.
+
+On 2026-12-08 the desktop client started shipping the same approved files so its persona templates match mobile. They are byte-identical copies (same SHA-256, no re-encoding, resizing or new derivative) of the current mobile versions recorded in this file: the Nova idle loop and still of 2026-12-05 and the 芽芽 (head close-up, 2026-11-28), 棉棉 and 啾啾 loops. The desktop's default portrait `nova-avatar.png` now holds the mobile Nova still, so the 2026-10-19 desktop portrait (`06d05cef…`) remains in Git history only. The 2026-10-19 idle movie `nova-idle.mp4` and the 2026-11-23 Star Beast startup clips stay in the repository, but the chat companion and the startup screen now play the Nova idle loop instead.
+
+| Desktop file | Copy of | SHA-256 |
+| --- | --- | --- |
+| `clients/desktop/src/renderer/assets/personas/nova.webp` | `clients/flutter/assets/pets/nova.webp` | `3739bbb9255e8d6023423ae17f71cbbc15f4745edaa3a4b762964be15f103a61` |
+| `clients/desktop/src/main/nova-avatar.png` | `clients/flutter/assets/pets/nova.png` | `46c56d8662338416c4bebd2917e1e05e4e44fa7a106447d3cc97c72e09b8bb46` |
+| `clients/desktop/src/renderer/assets/personas/sprig.webp` | `clients/flutter/assets/personas/sprig.webp` | `ad4a9e58ff11583c08c1d5b080e5dfb93ac5adfec11cd4b8f898ff13a9b5b5d8` |
+| `clients/desktop/src/renderer/assets/personas/mallow.webp` | `clients/flutter/assets/personas/mallow.webp` | `4bb94b46bebad847e897c9e8c51c8868d9b383954e7494bbf3bfc9ffcddcf6da` |
+| `clients/desktop/src/renderer/assets/personas/pip.webp` | `clients/flutter/assets/personas/pip.webp` | `f1161b905d8fe48cc49f2de3bfca2cee1a6bdb552b07908ac1a5d11313243799` |
 
 ## Persona call clips and the big-head 芽芽 (2026-11-28)
 

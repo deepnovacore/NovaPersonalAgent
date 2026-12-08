@@ -102,6 +102,7 @@ import { startWithSelectedCamera } from './camera-source.mjs'
 import { createDragController } from './drag-controller.mjs'
 import { configureWorkbenchNativeDrag } from './workbench-drag.mjs'
 import { createWorkbenchFrame } from './workbench-frame.mjs'
+import { appMenuTemplate } from './app-menu.mjs'
 import { createWindowsPresentationWindows } from './windows-presentation.mjs'
 import { executorResultDialogOptions, executorResultMenuTemplate } from './executor-result.mjs'
 import { shouldOpenSettings } from './launch-command.mjs'
@@ -1076,7 +1077,7 @@ function applySavedInterfaceLanguage() {
   syncInterfaceLanguage({
     language: currentSettings.language, current: currentLanguage, setLanguage,
     contents: windows.filter(window => window && !window.isDestroyed()).map(window => window.webContents),
-    onChanged: () => tray?.setContextMenu(trayMenu()),
+    onChanged: () => { tray?.setContextMenu(trayMenu()); refreshAppMenu() },
   })
 }
 
@@ -1225,6 +1226,25 @@ const systemNotifier = createSystemNotifier({
   // The OS refused a banner after show() returned: the workbench resends the same list with its next snapshot.
   reminderFailed: () => { sendToOrb('nova:personal:reminder-failed') },
 })
+
+// macOS only: Windows and Linux keep their frameless workbench without a menu bar.
+function refreshAppMenu() {
+  if (process.platform !== 'darwin') return
+  const launched = () => activeLaunchId !== null
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({
+    productName: DESKTOP_PRODUCT_NAME, ready: launched(),
+    actions: {
+      about: () => app.showAboutPanel(),
+      settings: () => { if (launched()) openSettingsWindow(activeLaunchId) },
+      newTask: () => sendToOrb('nova:menu:command', 'new-task'),
+      presentation: mode => requestPresentation(mode),
+      visor: toggleVisor,
+      memoryBoard: () => { if (launched()) openMemoryBoard(activeLaunchId) },
+      microphone: () => sendToOrb('nova:microphone:toggle'),
+      sleep: sleepOrb,
+    },
+  })))
+}
 
 function trayMenu() {
   return Menu.buildFromTemplate([
@@ -1668,7 +1688,8 @@ async function launchBackend(smokeChannel, onExit) {
     if (blocking && blocking.missing.length > 0) {
       runtimeCapabilities = Object.freeze({state: 'startup_failed', toolCount: null, toolBudget: 24,
         reason: 'configuration_required', pipeline: blocking.pipeline, missing: blocking.missing, generation, diskGeneration})
-      if (smokeChannel === null) void openSetupWindow()
+      // The startup screen offers the ways to connect a model (experience code, own key, local model, later);
+      // the key window opens from there or from Settings instead of popping up by itself.
       throw classifyBackendFailure('configuration_required')
     }
     await feishuSetupOwner.release()
@@ -1805,6 +1826,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   if (!prepareLocalData()) return
   settingsReady = await loadStartupSettings()
   setLanguage(currentSettings.language)
+  refreshAppMenu()
   initializeDesktopBootstrap(camera.source)
   const launchId = randomBytes(8).toString('hex')
   if (process.platform === 'linux') await wait(LINUX_WINDOW_DELAY_MS)
@@ -2821,6 +2843,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   // launch id or open them until the asynchronous asset graph is registered.
   await Promise.all([rendererLoaded, windowShown])
   activeLaunchId = launchId
+  refreshAppMenu()
   initializeVisor(launchId)
   initializeComputerOverlay(launchId)
   if (settingsReady) {

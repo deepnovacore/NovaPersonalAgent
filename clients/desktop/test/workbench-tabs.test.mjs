@@ -24,7 +24,7 @@ test('English workspace navigation uses the same language for labels and accessi
  try{
   const root=new Node('body');mountWorkspaceTabs(root,{document:dom,onSelect:()=>{}})
   const buttons=all(root).filter(n=>n.tag==='button')
-  assert.deepEqual(buttons.map(b=>b.children.find(n=>n.className==='workspace-tab-label').textContent),['Timeline','Ideas','Goals','Feeds','Task','Profile'])
+  assert.deepEqual(buttons.map(b=>b.children.find(n=>n.className==='workspace-tab-label').textContent),['Timeline','Ideas','Goals','News','Tasks','Profile'])
   assert(buttons.every(b=>!/[\u4e00-\u9fff]/u.test(b.attrs['aria-label'])))
  }finally{setLanguage('zh-CN')}
 })

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Action, Card, Field, useCommand } from './controls';
 import { t } from '../../locale.mjs';
+import { usePendingDelete } from '../ui/pending-delete';
 
 // The runtime delivery enum is fixed (runtime/src/notifications/contracts.ts). Every
 // status gets a human label so the panel never renders a raw key such as `cancelled`.
@@ -76,7 +77,7 @@ export function ImPanel({ api }: any) {
     const [appId, setAppId] = useState('');
     const [verification, setVerification] = useState('');
     const [outbound, setOutbound] = useState('');
-    const [deleting, setDeleting] = useState(false);
+    const pending = usePendingDelete();
     const appSecret = useRef<HTMLInputElement>(null);
     const opened = useRef('');
     const account = state?.account_id ?? state?.account_name;
@@ -111,6 +112,17 @@ export function ImPanel({ api }: any) {
             await api.openFeishuVerification(opened.current);
         }
         return result;
+    }
+
+    // The history goes after the undo window; Feishu's own messages are never touched.
+    function deleteHistory() {
+        pending.remove({ key: 'feishu-history', title: t('飞书本地历史'), detail: t('飞书中的原消息不会被删除。'), reveal: true, commit: async () => {
+            for (let attempt = 0; ; attempt++) {
+                try { await call('delete'); break; }
+                catch (error: any) { if (error?.message !== t('请等待当前操作完成') || attempt >= 50) throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+            }
+            setChats(null);
+        } });
     }
 
     async function loadChats() {
@@ -274,14 +286,10 @@ export function ImPanel({ api }: any) {
             {state?.available && <div className="im-feishu-actions">
                 <Action disabled={busy} action={() => call('status')}>{t('刷新状态')}</Action>
                 {state.configured && <>
-                    <Action disabled={busy} action={() => setDeleting(true)}>{t('删除本地历史')}</Action>
-                    {deleting && <div className="im-delete-history" role="group" aria-label={t('确认删除飞书历史')}>
-                        <p>{t('删除本地已保存的飞书消息及其索引？依赖这些消息的记忆和建议会更新或撤回。飞书中的原消息不会被删除。')}</p>
-                        <Action disabled={busy} action={async () => { await call('delete'); setChats(null); setDeleting(false); }}>{t('确认删除本地历史')}</Action>
-                        <Action action={() => setDeleting(false)}>{t('取消')}</Action>
-                    </div>}
+                    {!pending.isHidden('feishu-history') && <Action disabled={busy} action={deleteHistory}>{t('删除本地历史')}</Action>}
                 </>}
             </div>}
         </Card>
+        {pending.notice}
     </div>;
 }

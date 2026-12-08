@@ -4,7 +4,8 @@ import {mkdtemp,readFile,readdir,rm,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import type {ModelGateway} from '../src/model/model-gateway.js'
-import {PersonaAvatarStore,decodeAvatar,draftPersona} from '../src/persona/persona.js'
+import {PersonaAvatarStore,decodeAvatar,draftPersona,personaSettingsSchema,personaStyles} from '../src/persona/persona.js'
+import {LIGHT_STYLE_LINE,soulRoleContext} from '../src/composition/soul-context.js'
 import {identityContext} from '../src/composition/identity-context.js'
 import {ProfileRemark,profileRemarkKey,profileText,writeProfileRemark} from '../src/persona/profile-remark.js'
 
@@ -86,4 +87,27 @@ test('the persona context fixture shared with the phone matches the runtime',asy
  const actual=PERSONA_CONTEXT_CASES.map(row=>({...row,expected:identityContext(row)}))
  if(process.env.UPDATE_PERSONA_FIXTURE==='1'){const {mkdir,writeFile}=await import('node:fs/promises');await mkdir(new URL('.',url),{recursive:true});await writeFile(url,JSON.stringify(actual,null,2)+'\n')}
  assert.deepEqual(JSON.parse(await readFile(url,'utf8')),actual)
+})
+
+test('persona strength: standard is the shared text, light adds the mobile line, off sends nothing; scopes gate the style',()=>{
+ const standard=soulRoleContext('说话简短')!,light=soulRoleContext('说话简短','light')!
+ assert.equal(soulRoleContext('说话简短','standard'),standard)
+ assert.equal(soulRoleContext('说话简短','off'),null)
+ assert.equal(light.replace(LIGHT_STYLE_LINE+'\n',''),standard);assert.ok(light.indexOf(LIGHT_STYLE_LINE)<light.indexOf('<user_role_setting>'))
+ assert.equal(identityContext({assistant_name:'Nova',user_name:'',style:'说话简短',strength:'off'}),null)
+ assert.match(identityContext({assistant_name:'Nova',user_name:'',style:'说话简短',strength:'light'})!,/Use this style lightly/u)
+ // A persona file written before these settings existed parses and gets the defaults.
+ const older=personaSettingsSchema.parse({style:'x',version:3})
+ assert.equal(personaStyles(older,'chat'),true);assert.equal(personaStyles(older,'diary'),true);assert.equal(personaStyles(older,'tasks'),false)
+ assert.equal(personaStyles({strength:'off'},'chat'),false);assert.equal(personaStyles({scopes:['tasks']},'chat'),false);assert.equal(personaStyles({scopes:['tasks']},'tasks'),true)
+ assert.throws(()=>personaSettingsSchema.parse({style:'x',version:1,scopes:['chat','elsewhere']}))
+})
+
+test('a remark written at one strength is not reused at another, and an impression at off speaks plainly',async()=>{
+ const base={assistantName:'阿简',style:'温和幽默',profile:'在做一个语音个人助手'}
+ assert.equal(profileRemarkKey(base),profileRemarkKey({...base,strength:'standard'}),'the full strength keeps existing cache keys')
+ assert.notEqual(profileRemarkKey(base),profileRemarkKey({...base,strength:'light'}))
+ const seen:{system?:string}={}
+ await writeProfileRemark(replying('{"remark":"你呀。"}',seen),'m',{...base,strength:'off'},AbortSignal.timeout(1000))
+ assert.doesNotMatch(seen.system!,/温和幽默/u)
 })

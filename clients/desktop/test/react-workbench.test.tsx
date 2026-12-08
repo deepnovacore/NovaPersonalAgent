@@ -24,9 +24,9 @@ test('React workbench preserves left chat and right workspace while keyboard tab
  const first=root.querySelector<HTMLButtonElement>('[role="tab"][data-page="timeline"]')!
  assert.equal(first.getAttribute('aria-selected'),'true')
  await act(async()=>fireEvent.keyDown(first,{key:'ArrowRight'}))
- const ideas=root.querySelector<HTMLButtonElement>('[data-page="ideas"]')!
- assert.equal(ideas.getAttribute('aria-selected'),'true');assert.equal(document.activeElement,ideas)
- assert.equal(document.getElementById('workbench-panel')!.getAttribute('aria-labelledby'),ideas.id)
+ const next=root.querySelector<HTMLButtonElement>('[data-page="tasks"]')!
+ assert.equal(next.getAttribute('aria-selected'),'true');assert.equal(document.activeElement,next)
+ assert.equal(document.getElementById('workbench-panel')!.getAttribute('aria-labelledby'),next.id)
  assert.equal(view.controller.selectedId,'chat:main')
 })
 test('proactive work appears as one 工作 tab only when the runtime offers orchestration',async()=>{
@@ -73,13 +73,15 @@ test('a system notification opens main chat even when an unrelated approval is p
 test('unsaved workspace edits survive Tasks and return without changing the conversation',async()=>{
  const {view}=await mount()
  const tab=(page:string)=>document.querySelector<HTMLButtonElement>(`[role="tab"][data-page="${page}"]`)!
- await act(async()=>fireEvent.click(tab('ideas')))
+ await act(async()=>fireEvent.click(tab('goals')))
+ await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('#workbench-panel [role="tab"]')].find(b=>b.textContent==='想法')!))
  const edit=[...document.querySelectorAll<HTMLButtonElement>('#workbench-panel button')].find(button=>button.textContent==='编辑')!
  await act(async()=>fireEvent.click(edit))
  const title=document.querySelector<HTMLInputElement>('[aria-label="想法标题"]')!
  await act(async()=>fireEvent.change(title,{target:{value:'保留跨页面草稿'}}))
  await act(async()=>fireEvent.click(tab('tasks')))
- await act(async()=>fireEvent.click(tab('ideas')))
+ await act(async()=>fireEvent.click(tab('goals')))
+ await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('#workbench-panel [role="tab"]')].find(b=>b.textContent==='想法')!))
  assert.equal(document.querySelector<HTMLInputElement>('[aria-label="想法标题"]')?.value,'保留跨页面草稿')
  assert.equal(view.controller.selectedId,'chat:main')
 })
@@ -143,16 +145,19 @@ test('runtime names win over the desktop profile everywhere once a snapshot exis
  const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'旧副本',userName:'旧称呼',namesMigrated:true}}))
  const state:any=personalState(2);state.soul={assistant_name:'小星'};state.settings={...state.settings,user_name:'小林'}
  await act(async()=>view.receive(state))
- assert.equal(document.querySelector('[data-page="assistant"]')!.textContent,'小星')
+ assert.equal(document.querySelector('.chat-assistant .conversation-title')!.textContent,'小星')
  assert.equal(document.body.textContent!.includes('旧副本'),false);assert.equal(document.body.textContent!.includes('旧称呼'),false)
 })
 
-test('assistant tab follows the saved user name and stays beside the personal profile',async()=>{
+test('the assistant opens from its portrait in the chat header, beside the four phone destinations',async()=>{
  const {view}=await mount();await act(async()=>view.identity({profile:{assistantName:'小星'}}));
- const tab=document.querySelector<HTMLButtonElement>('[data-page="assistant"]');assert.ok(tab);assert.equal(tab.textContent,'小星');assert.equal(tab.previousElementSibling?.getAttribute('data-page'),'profile');assert.equal(tab.previousElementSibling?.textContent,'关于我');
- await act(async()=>fireEvent.click(tab));assert.equal(tab.getAttribute('aria-selected'),'true');assert.ok(document.querySelector('.soul-card'));
- const {setLanguage}=await import('../src/renderer/locale.mjs');try{await act(async()=>{setLanguage('en');view.identity({profile:{assistantName:'设置'}})});assert.equal(tab.textContent,'设置','user names are displayed without translation')}finally{setLanguage('zh-CN')}
- await act(async()=>fireEvent.keyDown(tab,{key:'ArrowRight'}));assert.equal(document.querySelector('[data-page="timeline"]')?.getAttribute('aria-selected'),'true');
+ assert.deepEqual([...document.querySelectorAll('.workspace-tab')].map(tab=>tab.getAttribute('data-page')),['timeline','tasks','goals','me'])
+ const head=document.querySelector<HTMLButtonElement>('.chat-assistant');assert.ok(head);assert.equal(head.textContent,'小星')
+ await act(async()=>fireEvent.click(head));assert.equal(head.getAttribute('aria-pressed'),'true');assert.ok(document.querySelector('.assistant-home'))
+ assert.ok([...document.querySelectorAll('.workspace-tab')].every(tab=>tab.getAttribute('aria-selected')==='false'))
+ await act(async()=>fireEvent.click(document.querySelector<HTMLButtonElement>('.assistant-home-portrait')!));assert.ok(document.querySelector('.soul-card'))
+ const {setLanguage}=await import('../src/renderer/locale.mjs');try{await act(async()=>{setLanguage('en');view.identity({profile:{assistantName:'设置'}})});assert.equal(head.textContent,'设置','user names are displayed without translation')}finally{setLanguage('zh-CN')}
+ await act(async()=>fireEvent.click(document.querySelector('[data-page="timeline"]')!));assert.equal(document.querySelector('[data-page="timeline"]')?.getAttribute('aria-selected'),'true');assert.equal(head.getAttribute('aria-pressed'),'false')
 })
 
 
@@ -213,7 +218,8 @@ test('shared ideas use the same sample in Ideas and the greeting-only composer',
  await act(async()=>fireEvent.change(draft,{target:{value:'保留我的草稿'}}))
  assert.equal(composer(),null)
  await act(async()=>view.controller.select('topic:review'))
- await act(async()=>fireEvent.click(document.querySelector('[data-page="ideas"]')!))
+ await act(async()=>fireEvent.click(document.querySelector('[data-page="goals"]')!))
+ await act(async()=>fireEvent.click([...document.querySelectorAll<HTMLButtonElement>('#workbench-panel [role="tab"]')].find(b=>b.textContent==='想法')!))
  const card=document.querySelector<HTMLButtonElement>('.shared-ideas-list button')!
  assert.equal(card.textContent,sample[0].text)
  await act(async()=>{fireEvent.click(card);fireEvent.click(card)})

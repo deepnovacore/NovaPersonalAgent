@@ -92,10 +92,10 @@ test('a renderer follows pushed changes and catches up on start and on focus', a
   assert.deepEqual(seen, ['en', 'zh-CN', 'en'])
   // Tables built at module load still answer in the current language.
   assert.equal(compactOrbLabel('listening'), 'Listening')
-  assert.equal(SETTINGS_CATEGORIES[0].label, 'General')
+  assert.equal(SETTINGS_CATEGORIES.find(category => category.id === 'general').label, 'General')
   setLanguage('zh-CN')
   assert.equal(compactOrbLabel('listening'), '聆听中')
-  assert.equal(SETTINGS_CATEGORIES[0].label, '通用')
+  assert.equal(SETTINGS_CATEGORIES.find(category => category.id === 'general').label, '通用')
 })
 
 test('an answer to an earlier question never overrides a newer push', async () => {

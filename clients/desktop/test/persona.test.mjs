@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {exportPersona,parsePersonaFile,PERSONA_PRESETS} from '../src/renderer/persona-file.mjs'
+import {assistantNameIn,exportPersona,parsePersonaFile,PERSONA_PRESETS,presetName,presetStoredName,presetStyle} from '../src/renderer/persona-file.mjs'
+import {readFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import {avatarDigest,createAvatarMirror} from '../src/renderer/persona-avatar.mjs'
 import {createWelcomeStore,validateWelcomePatch} from '../src/main/welcome-store.mjs'
 import {mkdtemp,rm} from 'node:fs/promises'
@@ -9,8 +11,25 @@ import {join} from 'node:path'
 
 const PNG='data:image/png;base64,iVBORw0KGgo='
 
-test('only reviewed public templates ship: the default Nova alone',()=>{
- assert.deepEqual(PERSONA_PRESETS.map(preset=>preset.id),['nova'])
+test('the templates are the four reviewed public ones, word for word as on mobile',async()=>{
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>preset.id),['nova','sprig','mallow','pip'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'zh-CN')),['诺诺','芽芽','棉棉','啾啾'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'en')),['Nova','Sprig','Mallow','Pip'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetStoredName(preset,'zh-CN')),['Nova','芽芽','棉棉','啾啾'],'Nova stays stored as the default')
+ const dart=await readFile(new URL('../../flutter/lib/persona/persona.dart',import.meta.url),'utf8')
+ for(const preset of PERSONA_PRESETS.slice(1))for(const language of ['zh-CN','en'])assert.ok(dart.includes(`'${presetStyle(preset,language).replaceAll("'","\\'")}'`),`${preset.id} ${language} style matches mobile`)
+})
+
+test('the default name reads 诺诺 in Chinese and Nova in English; a chosen name reads the same everywhere',()=>{
+ assert.equal(assistantNameIn('Nova','zh-CN'),'诺诺');assert.equal(assistantNameIn(' Nova ','zh-CN'),'诺诺');assert.equal(assistantNameIn('Nova','en'),'Nova')
+ assert.equal(assistantNameIn('','zh-CN'),'诺诺');assert.equal(assistantNameIn(undefined,'en'),'Nova')
+ assert.equal(assistantNameIn('芽芽','en'),'芽芽');assert.equal(assistantNameIn('nova','zh-CN'),'nova')
+})
+
+test('the desktop ships the approved portraits byte for byte',async()=>{
+ const sha=async path=>createHash('sha256').update(await readFile(new URL(path,import.meta.url))).digest('hex')
+ for(const [desktop,mobile] of [['../src/renderer/assets/personas/nova.webp','../../flutter/assets/pets/nova.webp'],['../src/renderer/assets/personas/sprig.webp','../../flutter/assets/personas/sprig.webp'],['../src/renderer/assets/personas/mallow.webp','../../flutter/assets/personas/mallow.webp'],['../src/renderer/assets/personas/pip.webp','../../flutter/assets/personas/pip.webp'],['../src/main/nova-avatar.png','../../flutter/assets/pets/nova.png']])
+  assert.equal(await sha(desktop),await sha(mobile),desktop)
 })
 
 test('a persona file round-trips and is read as untrusted data',()=>{

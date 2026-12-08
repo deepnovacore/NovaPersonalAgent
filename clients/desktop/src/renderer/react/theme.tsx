@@ -2,6 +2,7 @@ import React,{Component,cloneElement,isValidElement,useEffect,useState,useSyncEx
 import {Theme,Button,Callout} from '@radix-ui/themes'
 import {TriangleAlert,RotateCcw} from 'lucide-react'
 import {currentLanguage,followInterfaceLanguage,subscribeLanguage,translateTitle} from '../locale.mjs'
+import {installAccentTint} from '../accent-tint.mjs'
 
 // The entry trees are static elements, so re-rendering this component alone would let React
 // reuse them untouched. Fresh copies (same type, key and props) make every component below
@@ -17,6 +18,8 @@ let titleSource:string|null=null
 export function DesktopTheme({children,transparent=false}:{children:ReactNode,transparent?:boolean}){
  const language=useSyncExternalStore(subscribeLanguage,currentLanguage)
  useEffect(()=>{followInterfaceLanguage()},[])
+ // Every window paints the accent family chosen on this machine and follows a change made in another window.
+ useEffect(()=>installAccentTint(),[])
  useEffect(()=>{document.documentElement.lang=language;titleSource??=document.title;if(titleSource)document.title=translateTitle(titleSource)},[language])
  const [dark,setDark]=useState(()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches??false)
  useEffect(()=>{const query=globalThis.matchMedia?.('(prefers-color-scheme: dark)');if(!query)return;const update=()=>setDark(query.matches);query.addEventListener('change',update);return()=>query.removeEventListener('change',update)},[])

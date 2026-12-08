@@ -55,3 +55,15 @@ export function mountOrbIdle(orb,canvas,video) {
   destroy(){observer.disconnect();control.destroy();layer.remove();canvas.style.visibility=''},
  }
 }
+
+/**
+ * Lets an <img> stand in for the idle movie: the default Nova's idle loop is an animated WebP, the same file mobile plays.
+ * `play` loads the loop and reports it playing once it has painted; `pause` drops it so nothing animates off screen.
+ */
+export function loopPlayer(image,url){
+ const player=Object.assign(image,{
+  play(){if(image.getAttribute('src')!==url)image.setAttribute('src',url);const ready=()=>image.dispatchEvent(new Event('playing'));if(image.complete&&image.naturalWidth>0)queueMicrotask(ready);else image.addEventListener('load',ready,{once:true});return Promise.resolve()},
+  pause(){image.removeAttribute('src')},
+ })
+ return player
+}

@@ -2,9 +2,10 @@ import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useS
 import {Segmented} from './ui/kit'
 import {createPortal} from 'react-dom'
 import {Button,Tooltip} from '@radix-ui/themes'
-import {Settings,Minimize2,X,Minus,Square,Clock3,Lightbulb,Target,Newspaper,Zap,User,Bot,ArrowLeft,Briefcase} from 'lucide-react'
+import {Settings,Minimize2,X,Minus,Square,Clock3,Target,Zap,User,ArrowLeft,Briefcase} from 'lucide-react'
 import {currentLanguage,t} from '../locale.mjs'
 import {attentionTarget} from '../attention-target.mjs'
+import {assistantNameIn} from '../persona-file.mjs'
 import {createProactiveNotifyDetector} from '../proactive-notify.mjs'
 import {createReminderRelay,reminderMutation} from '../todo-reminders.mjs'
 import {OrbDragGesture} from '../drag-gesture.mjs'
@@ -19,7 +20,12 @@ import {PluginPageView} from './orchestration/pages'
 import {GithubSettingsPanel} from './orchestration/settings-panel'
 import {tabBadge,workTabs as orchWorkTabs,type PluginPage} from './orchestration/registry'
 
-const BASE_PAGES=[{id:'timeline',label:'时间线',Icon:Clock3},{id:'ideas',label:'想法',Icon:Lightbulb},{id:'goals',label:'目标',Icon:Target},{id:'feeds',label:'资讯',Icon:Newspaper},{id:'tasks',label:'任务',Icon:Zap},{id:'profile',label:'关于我',Icon:User},{id:'assistant',label:'Nova',Icon:Bot}]
+// Same four destinations, names and order as the phone (朝暮 · 任务 · 目标 · 我的). Ideas live inside 目标,
+// news inside 我的, and the assistant's own page (关于你 · 记忆 · 日记 · 形象) opens from its portrait in the chat header.
+const BASE_PAGES=[{id:'timeline',label:'朝暮',Icon:Clock3},{id:'tasks',label:'任务',Icon:Zap},{id:'goals',label:'目标',Icon:Target},{id:'me',label:'我的',Icon:User}]
+// Older routes still open: each lands on the tab that now holds it.
+const TAB_OF:Record<string,string>={ideas:'goals',feeds:'me',profile:'assistant'}
+const tabOf=(id:string)=>TAB_OF[id]??id
 function activeCount(c:any,work:any){const tasks=c.snapshot?.tasks??[],owned=new Set(tasks.flatMap((task:any)=>task.work_ids??[]));return tasks.filter((task:any)=>!task.trigger?.schedule_id?.startsWith('builtin-source-')&&['queued','running','verifying','waiting'].includes(task.phase)).length+(work?.tasks??[]).filter((task:any)=>!owned.has(task.work_id)&&['started','working'].includes(task.phase)).length}
 function WindowGrip({api}:{api:any}){
  const gesture=useMemo(()=>new OrbDragGesture(),[])
@@ -30,7 +36,7 @@ function WindowGrip({api}:{api:any}){
 function BuildSwitchDialog({runtime}:{runtime:WorkbenchRuntime}){
  const dialog=useRef<HTMLDialogElement>(null)
  useEffect(()=>{if(runtime.confirmation)dialog.current?.showModal?.();else dialog.current?.close?.()},[runtime.confirmation])
- return <dialog ref={dialog} className="build-switch-dialog" onCancel={event=>{event.preventDefault();runtime.confirm(false)}}><h2>{t('Build 正在执行')}</h2><p>{t('停止并保存进度后再切换，返回时点击“继续”。')}</p><div className="build-switch-actions"><Button variant="soft" onClick={()=>runtime.confirm(false)}>{t('继续执行')}</Button><Button onClick={()=>runtime.confirm(true)}>{t('停止并切换')}</Button></div></dialog>
+ return <dialog ref={dialog} className="build-switch-dialog" onCancel={event=>{event.preventDefault();runtime.confirm(false)}}><h2>{t('任务正在运行')}</h2><p>{t('停止并保存进度后再切换，返回时点击“继续”。')}</p><div className="build-switch-actions"><Button variant="soft" onClick={()=>runtime.confirm(false)}>{t('继续执行')}</Button><Button onClick={()=>runtime.confirm(true)}>{t('停止并切换')}</Button></div></dialog>
 }
 function ScrollPanel({pageKey,children,...props}:{pageKey:string;children:React.ReactNode;[key:string]:any}){
  const panel=useRef<HTMLDivElement>(null),positions=useRef(new Map<string,number>()),shown=useRef<string|null>(null),fade=useRef<Animation|null>(null)
@@ -49,7 +55,7 @@ function SharedIdeas({ideas,compact=false,disabled,onSend}:{ideas:SharedIdea[],c
 }
 export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const revision=useSyncExternalStore(runtime.subscribe,runtime.snapshot,runtime.snapshot)
- const assistantName=((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'Nova').trim()||'Nova'
+ const assistantName=assistantNameIn(((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'Nova').trim()||'Nova',currentLanguage())
  const pageLabel=(id:string,label:string)=>id==='assistant'?assistantName:t(label)
  const c=runtime.controller,{api,tasks,speakingLevel}=runtime.options,run=runtime.run
  const [selected,setSelected]=useState('timeline'),[taskTab,setTaskTab]=useState('tasks'),[taskId,setTaskId]=useState<string|null>(null),[approvalFocus,setApprovalFocus]=useState(false),[scheduleId,setScheduleId]=useState<string|null>(null),[previewPlan,setPreviewPlan]=useState(false),[planPending,setPlanPending]=useState(false),[maximized,setMaximized]=useState(false),[clock,setClock]=useState(0)
@@ -114,7 +120,8 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const startConversation=async(request:any)=>{await c.startConversationWithReference(request);runtime.chat.current?.reveal()}
  const openSchedule=(id:string)=>{setSelected('tasks');setPreviewPlan(false);setTaskId(null);setTaskTab('schedules');setScheduleId(id)}
  const openPlan=()=>{setSelected('tasks');setTaskId(null);setPreviewPlan(true);setPlanPending(false)}
- const selectPage=(id:string)=>{setSelected(id);setTaskId(null);setPreviewPlan(false);if(id==='tasks'&&planPending)openPlan()}
+ const goalsView=useRef('goals')
+ const selectPage=(id:string)=>{if(id==='profile')id='assistant';if(id==='goals'&&tabOf(selected)!=='goals')id=goalsView.current;if(id==='goals'||id==='ideas')goalsView.current=id;setSelected(id);setTaskId(null);setPreviewPlan(false);if(id==='tasks'&&planPending)openPlan()}
  const openWork=(tab:string)=>{setWorkTab(tab);selectPage('work')}
  const active=activeCount(c,c.ordinarySpace?tasks?.():[]),startupFailed=c.ordinarySpace&&runtime.startupValue?.stage==='failed',pending=[...(c.snapshot?.pending_approvals??[]),...(c.snapshot?.pending_confirmations??[])]
  useEffect(()=>{setTaskId(null);setPreviewPlan(false);taskHistories.current.clear();viewedCursors.current.clear();opening.current++},[c.experience?.id])
@@ -148,6 +155,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
   if(payload)void Promise.resolve(api.personal?.remind?.(payload)).then(status=>relay.settled(status),()=>relay.settled('failed'))
  },[c.snapshot,c.connected,api])
  useEffect(()=>api.personal?.onReminderFailed?.(()=>{(reminderRelay.current??=createReminderRelay()).settled('failed')}),[api])
+ useEffect(()=>api.personal?.onMenuCommand?.((command:string)=>{if(command!=='new-task'||!c.connected)return;void run(async()=>{if(c.presentationMode!=='workbench')await c.setPresentation('workbench');selectPage('tasks');setTaskTab('tasks');await c.create()})}),[c,run])
  useEffect(()=>api.personal?.onReminderAction?.((action:any)=>{
   const params=reminderMutation(c.snapshot,action)
   if(params)void Promise.resolve(c.command('life.mutate',params)).catch(()=>{ /* the todo stays as it was; the reminder list shows the truth */ })
@@ -169,20 +177,20 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  // Inline so the orb window never shows workbench layout even before body[data-personal-collapsed] is applied;
  // the subtree stays mounted so drafts, scroll and voice continue across the switch.
  return <><main id="personal-workspace" className="workbench personal-workspace" data-task-detail={String(Boolean(taskId))} data-clock={clock} style={c.collapsed?{display:'none'}:undefined}>
-  <section className="nova-column" aria-label={t('Nova · 主对话')}>
+  <section className="nova-column" aria-label={assistantName}>
    <header className="page-head"><WindowGrip api={api}/><span className="workbench-status" role="status" data-state={startupFailed?'disconnected':c.connected?'connected':c.everConnected?'disconnected':'connecting'}>{status}</span><select aria-label={t('显示模式')} value={c.presentationMode} disabled={c.presentationPending} onChange={event=>void run(()=>c.setPresentation(event.target.value))}>{[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}</select><Tooltip content={t('打开设置')}><button type="button" className="workspace-utility" aria-label={`${t('设置')} · ${t('打开设置')}`} onClick={()=>openSettings()}><Settings/><span className="utility-label">{t('设置')}</span></button></Tooltip><Tooltip content={t('收起为悬浮球')}><button type="button" className="workspace-utility" aria-label={`${t('收起')} · ${t('收起为悬浮球')}`} onClick={()=>void run(()=>c.setPresentation('orb'))}><Minimize2/><span className="utility-label">{t('收起')}</span></button></Tooltip></header>
    {(c.ordinarySpace||runtime.startupValue?.stage==='credentials')&&startupMessage(runtime.startupValue)&&<p id="startup-notice" data-stage={runtime.startupValue?.stage} className={startupFailed?'page-error':'page-notice'} role={startupFailed?'alert':'status'}>{startupMessage(runtime.startupValue)}{startupFailed&&<Button variant="soft" onClick={()=>openSettings()}>{t('打开设置')}</Button>}</p>}
    {c.experience&&<Button variant="soft" onClick={()=>openSettings('experience')}>{c.snapshot?.experience?.name} · Space</Button>}
    {stateNotice&&<p className="page-notice" role="status">{t('状态文件无法读取（{0}），已从空状态启动。原文件：{1}；已保留备份：{2}。',stateNotice.code,stateNotice.original_path,stateNotice.backup_path)}</p>}
    {c.error&&<p className="page-error" role="alert">{t(c.error)}</p>}{c.taskNotice&&<p className="chat-notice" role="status" aria-live="polite">{t(c.taskNotice)}</p>}
-   <ChatPane key={c.experience?.id??'personal'} ref={runtime.chat} c={c} run={run} api={pageApi} onHome={showHome} openTask={(id:string)=>void run(()=>openTask(id))} openSchedule={openSchedule} onPreviewPlan={openPlan} speakingLevel={speakingLevel} revision={revision} companionForm={runtime.companionForm} openingIdeas={canSendIdea()&&<SharedIdeas ideas={ideas.slice(0,3)} compact disabled={false} onSend={sendIdea}/>}/>
+   <ChatPane key={c.experience?.id??'personal'} ref={runtime.chat} c={c} run={run} api={pageApi} onHome={showHome} assistantName={assistantName} onAssistant={()=>selectPage('assistant')} assistantOpen={selected==='assistant'} openTask={(id:string)=>void run(()=>openTask(id))} openSchedule={openSchedule} onPreviewPlan={openPlan} speakingLevel={speakingLevel} revision={revision} companionForm={runtime.companionForm} openingIdeas={canSendIdea()&&<SharedIdeas ideas={ideas.slice(0,3)} compact disabled={false} onSend={sendIdea}/>}/>
   </section>
   <section className="workspace" aria-label={t('工作区')}>
-   <nav className="workspace-topbar" aria-label={t('工作区')}><div className="workspace-tabs" role="tablist" aria-label={t('工作区')} aria-orientation="horizontal">{PAGES.map(({id,label,Icon})=><button key={id} ref={node=>{if(node)tabRefs.current.set(id,node);else tabRefs.current.delete(id)}} type="button" className="workspace-tab" id={`workspace-tab-${id}`} role="tab" data-page={id} aria-selected={selected===id} aria-controls="workbench-panel" tabIndex={selected===id?0:-1} title={pageLabel(id,label)} onClick={()=>selectPage(id)} onKeyDown={event=>{const index=PAGES.findIndex(page=>page.id===id),next=event.key==='Home'?0:event.key==='End'?PAGES.length-1:event.key==='ArrowLeft'?(index+PAGES.length-1)%PAGES.length:event.key==='ArrowRight'?(index+1)%PAGES.length:null;if(next===null)return;event.preventDefault();selectPage(PAGES[next].id);tabRefs.current.get(PAGES[next].id)?.focus()}}><Icon aria-hidden="true"/><span className="workspace-tab-label">{pageLabel(id,label)}</span>{id==='tasks'&&active>0&&<span className="workspace-tab-badge">{active}</span>}{id==='work'&&workBadge>0&&<span className="workspace-tab-badge" aria-label={t('{0} 项待处理',workBadge)}>{workBadge}</span>}{id==='tasks'&&planPending&&<span className="workspace-tab-plan-badge" aria-hidden="true"/>}</button>)}</div></nav>
+   <nav className="workspace-topbar" aria-label={t('工作区')}><div className="workspace-tabs" role="tablist" aria-label={t('工作区')} aria-orientation="horizontal">{PAGES.map(({id,label,Icon})=><button key={id} ref={node=>{if(node)tabRefs.current.set(id,node);else tabRefs.current.delete(id)}} type="button" className="workspace-tab" id={`workspace-tab-${id}`} role="tab" data-page={id} aria-selected={tabOf(selected)===id} aria-controls="workbench-panel" tabIndex={tabOf(selected)===id||(tabOf(selected)==='assistant'&&id===PAGES[0].id)?0:-1} title={pageLabel(id,label)} onClick={()=>selectPage(id)} onKeyDown={event=>{const index=PAGES.findIndex(page=>page.id===id),next=event.key==='Home'?0:event.key==='End'?PAGES.length-1:event.key==='ArrowLeft'?(index+PAGES.length-1)%PAGES.length:event.key==='ArrowRight'?(index+1)%PAGES.length:null;if(next===null)return;event.preventDefault();selectPage(PAGES[next].id);tabRefs.current.get(PAGES[next].id)?.focus()}}><Icon aria-hidden="true"/><span className="workspace-tab-label">{pageLabel(id,label)}</span>{id==='tasks'&&active>0&&<span className="workspace-tab-badge">{active}</span>}{id==='work'&&workBadge>0&&<span className="workspace-tab-badge" aria-label={t('{0} 项待处理',workBadge)}>{workBadge}</span>}{id==='tasks'&&planPending&&<span className="workspace-tab-plan-badge" aria-hidden="true"/>}</button>)}</div></nav>
    {taskId&&<h2 className="page-title">{t('任务详情')}</h2>}
    <div className="presentation-waiting">{pending.map((item:any)=><Button key={item.id??item.request_id??item.summary} variant="soft" disabled={!c.connected} onClick={()=>void run(()=>openDecision(item))}>{t('处理审批：{0}',item.summary)}</Button>)}</div>
    <OrchProvider value={{...orchSource,orch,api:pageApi,run,openSettings,openWorker:(id:string)=>{setWorkerId(id);openWork('agents')},openWorkspace:(id:string)=>{setWorkspaceId(id);openWork('workspaces')},openFeishuChat:(id:string)=>{setFeishuChatId(id);openWork('feishu-work')},openTask:(id:string)=>openTask(id),openPage:(id:string)=>id==='work'||workTabs.some(tab=>tab.id===id)?openWork(id==='work'?shownWork:id):selectPage(id)}}>
-   <ScrollPanel pageKey={taskId?`detail:${taskId}`:selected==='tasks'?`${selected}:${previewPlan?'plan':shownTab}`:selected==='work'?`work:${shownWork}`:selected} id="workbench-panel" role="tabpanel" tabIndex={0} aria-labelledby={`workspace-tab-${selected}`}>
+   <ScrollPanel pageKey={taskId?`detail:${taskId}`:selected==='tasks'?`${selected}:${previewPlan?'plan':shownTab}`:selected==='work'?`work:${shownWork}`:selected} id="workbench-panel" role="tabpanel" tabIndex={0} aria-labelledby={selected==='assistant'?undefined:`workspace-tab-${tabOf(selected)}`} aria-label={selected==='assistant'?assistantName:undefined}>
     {taskId?<TaskDetail ref={runtime.detail} id={taskId} c={c} run={run} onClose={closeTask} history={taskHistories.current.get(taskId)} after={viewedCursors.current.get(taskId)??0} focusApproval={approvalFocus} visible={c.presentationMode==='workbench'} onViewed={(id:string,cursor:number,phase:string)=>{if(c.presentationMode!=='workbench')return;viewedCursors.current.set(id,cursor);if(phase==='completed')setViewedResults(prior=>prior.has(id)?prior:new Set([...prior,id]))}}/>:previewPlan?<section className="workbench-plan-preview" tabIndex={-1} aria-label={t('计划预览')}><header className="workbench-plan-preview-head"><h2>{t('计划预览')}</h2><Button variant="ghost" disabled={!c.connected} onClick={()=>{setPreviewPlan(false);setTaskTab('tasks')}}><ArrowLeft size={15}/>{t('返回任务列表')}</Button></header><PlanPreview c={c} run={run} api={pageApi}/></section>:selected==='tasks'?<>
      {taskTabs.length>1&&<Segmented className="schedule-tabs" label={t('任务类型')} value={shownTab} options={taskTabs.map(([id,label])=>({value:id,label:t(label)}))} onChange={value=>setTaskTab(value as any)}/>}
      {shownTab==='schedules'?<ScheduledTasksPage c={c} run={run} api={{...pageApi,revealChat:()=>runtime.chat.current?.reveal()}} openTask={openTask} selectedId={scheduleId??undefined}/>:shownTab==='artifacts'?<ArtifactsPage c={c} run={run} api={pageApi} openTask={openTask} openConversation={async(id:string)=>{await c.select(id);runtime.chat.current?.reveal()}} compose={(text:string)=>runtime.chat.current?.focusDraft(text)}/>:<TasksPage c={c} run={run} openTask={openTask} api={pageApi}/>}
@@ -190,7 +198,7 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
      {workTabs.length>1&&<div className="schedule-tabs" role="tablist" aria-label={t('工作类型')}>{workTabs.map(tab=><button type="button" key={tab.id} role="tab" aria-selected={shownWork===tab.id} onClick={()=>setWorkTab(tab.id)}>{t(tab.short??tab.label)}{tabBadge(tab.id,orch)>0&&<span className="workspace-tab-badge">{tabBadge(tab.id,orch)}</span>}</button>)}</div>}
      {shownWork==='work-settings'?<GithubSettingsPanel api={workSettingsApi}/>:<PluginPageView page={shownWork} workerId={workerId} onWorker={setWorkerId} workspaceId={workspaceId} onWorkspace={setWorkspaceId} feishuChatId={feishuChatId} clearFeishuChat={()=>setFeishuChatId(null)}/>}
     </>:null}
-    <div className="workspace-page-host" hidden={Boolean(taskId)||previewPlan||selected==='tasks'||selected==='work'}><WorkspacePage key={c.experience?.id??'personal'} identity={c.ordinarySpace?runtime.identityValue:undefined} page={lastWorkspacePage.current} c={c} run={run} api={pageApi} discuss={discuss} startConversation={startConversation} openTask={openTask} openSettings={c.ordinarySpace?openSettings:undefined} delegate={(text:string)=>runtime.chat.current?.focusDraft(text)} continueChat={(text:string)=>runtime.chat.current?.focusDraft(`关于「${text}」：`)}/>{ideasVisible&&<SharedIdeas ideas={ideas} disabled={!canSendIdea()} onSend={sendIdea}/>}</div>
+    <div className="workspace-page-host" hidden={Boolean(taskId)||previewPlan||selected==='tasks'||selected==='work'}><WorkspacePage key={c.experience?.id??'personal'} identity={c.ordinarySpace?runtime.identityValue:undefined} page={lastWorkspacePage.current} c={c} run={run} api={pageApi} discuss={discuss} startConversation={startConversation} openTask={openTask} selectPage={selectPage} openSettings={c.ordinarySpace?openSettings:undefined} delegate={(text:string)=>runtime.chat.current?.focusDraft(text)} continueChat={(text:string)=>runtime.chat.current?.focusDraft(`关于「${text}」：`)}/>{ideasVisible&&<SharedIdeas ideas={ideas} disabled={!canSendIdea()} onSend={sendIdea}/>}</div>
    </ScrollPanel>
    </OrchProvider>
   </section>

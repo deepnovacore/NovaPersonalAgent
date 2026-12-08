@@ -88,3 +88,47 @@ export function subscribeDisplayPreferences(listener, {target = globalThis, stor
     target?.removeEventListener?.(DISPLAY_CHANGE_EVENT, onCustom)
   }
 }
+
+// What a chat message shows besides the reply (mobile's 消息显示 / show_process). Replies only by default: tool calls
+// fold into one quiet line that opens on click. Build execution cards and approvals show either way.
+export const PROCESS_STORAGE_KEY = 'nova.chat.process'
+export const PROCESS_CHANGE_EVENT = 'nova-process-preference'
+export const PROCESS_MODES = Object.freeze(['replies', 'all'])
+export const PROCESS_DEFAULT = 'replies'
+
+export function normalizeProcessPreference(value) {
+  return PROCESS_MODES.includes(value) ? value : PROCESS_DEFAULT
+}
+
+export function readProcessPreference(storage = defaultStorage()) {
+  try {
+    return normalizeProcessPreference(storage?.getItem?.(PROCESS_STORAGE_KEY))
+  } catch {
+    return PROCESS_DEFAULT
+  }
+}
+
+export function writeProcessPreference(value, {storage = defaultStorage(), target = globalThis} = {}) {
+  const next = normalizeProcessPreference(value)
+  try {
+    storage?.setItem?.(PROCESS_STORAGE_KEY, next)
+  } catch {
+    // Unavailable storage still applies to this window.
+  }
+  if (target && typeof target.dispatchEvent === 'function') {
+    const CustomEventCtor = target.CustomEvent ?? globalThis.CustomEvent
+    target.dispatchEvent(typeof CustomEventCtor === 'function' ? new CustomEventCtor(PROCESS_CHANGE_EVENT, {detail: next}) : {type: PROCESS_CHANGE_EVENT, detail: next})
+  }
+  return next
+}
+
+export function subscribeProcessPreference(listener, {target = globalThis, storage = defaultStorage()} = {}) {
+  const onStorage = event => { if (event?.key === PROCESS_STORAGE_KEY || event?.key === null) listener(readProcessPreference(storage)) }
+  const onCustom = event => listener(normalizeProcessPreference(event?.detail))
+  target?.addEventListener?.('storage', onStorage)
+  target?.addEventListener?.(PROCESS_CHANGE_EVENT, onCustom)
+  return () => {
+    target?.removeEventListener?.('storage', onStorage)
+    target?.removeEventListener?.(PROCESS_CHANGE_EVENT, onCustom)
+  }
+}

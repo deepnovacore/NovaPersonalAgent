@@ -20,7 +20,7 @@ function InterestTags({interests,lastViewed,labels}:{interests:ProfileInterest[]
 /** The model's current judgement of a project (corrections are already applied by the host). */
 const projectState=(project:any)=>project.relation==='reference'?'参考资料':project.status==='historical'?'历史项目':project.relation==='participating'&&project.status==='current'?'正在参与':'尚不确定'
 
-export function ProfilePage(){
+export function ProfilePage({withMemory=true,heading=true}:{withMemory?:boolean,heading?:boolean}={}){
  const {snapshot:s,command,delegate}=usePage(),state=s?.life,warmup=s?.profile_preparation,products=s?.derived_understanding
  // The profile is written only by source processing; a legacy hand-written introduction is shown until a portrait exists.
  const saved=!warmup?.draft?warmup?.last_success:null,portrait=warmup?.draft??saved?.draft
@@ -32,7 +32,7 @@ export function ProfilePage(){
  const [lastViewed]=React.useState(readLastViewed),hasEntries=interests.length+keywords.length>0,newestShown=visitedAt(0,[...interests,...keywords])
  React.useEffect(()=>{if(hasEntries)writeLastViewed(Math.max(Date.now(),newestShown))},[hasEntries,newestShown])
  const noticed=noticedLabels(interests,keywords,lastViewed)
- return <><h2>{t('关于我')}</h2><Warmup/><div className="profile-main">
+ return <>{heading&&<h2>{t('关于你')}</h2>}<Warmup/><div className="profile-main">
   <section className="preference-card"><h3>{t('我眼中的你')}</h3>
     {typeof s?.profile_remark==='string'&&s.profile_remark&&<p className="profile-remark">{s.profile_remark}</p>}
     {noticed.length>0&&<p className="profile-notice">{t('这周我注意到你开始关心 {0}',noticed.join(currentLanguage()==='en'?' and ':'、'))}</p>}
@@ -44,5 +44,5 @@ export function ProfilePage(){
     <div className="preference-actions"><Action action={()=>delegate(t('我想聊聊自己，和你一起补充对我的了解。'))}>{t('聊聊我')}</Action>{warmup&&<Action actionKey="profile:refresh" disabled={warmup.status==='working'} action={()=>command('profile.refresh',{})}>{t(warmup.status==='working'?'正在整理…':'更新一下')}</Action>}</div>
   </section>
   {products?.projects?.length>0&&<section className="profile-projects"><h3>{t('项目与参与')}</h3>{products.projects.map((project:any)=>{const correction=products.corrections?.[project.id]??'automatic';return <article className="profile-project" key={project.id}><h4>{project.name}</h4><p className="profile-project-state">{t('目前判断：{0}',t(projectState(project)))}</p><p>{project.summary}</p><div className="card-actions">{[['participating','正在参与'],['historical','历史项目'],['reference','参考资料'],['automatic','自动判断']].map(([value,label])=><Action key={value} className="quiet" aria-pressed={correction===value} actionKey={`project:${project.id}`} action={()=>command('projects.correct',{id:project.id,value})}>{t(label)}</Action>)}</div></article>})}</section>}
- <DiarySection/></div><MemorySection/></>
+ {withMemory&&<DiarySection/>}</div>{withMemory&&<MemorySection/>}</>
 }

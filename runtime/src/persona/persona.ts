@@ -16,14 +16,31 @@ export const personaAvatarMimeSchema=z.enum(['image/png','image/jpeg','image/web
 /** Built-in or community template the persona started from; display-only, never read by a model. */
 export const personaPresetIdSchema=z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u)
 export const personaStyleSchema=z.string().max(PERSONA_STYLE_MAX).refine(value=>!value.includes('<!--'),'invalid_style')
+/** How strongly the style shows; the names always apply and `off` sends no style at all. */
+export const PERSONA_STRENGTHS=['off','light','standard'] as const
+export type PersonaStrength=typeof PERSONA_STRENGTHS[number]
+export const personaStrengthSchema=z.enum(PERSONA_STRENGTHS)
+/** Where the style may be used. `tasks` is every conversation other than the main chat. */
+export const PERSONA_SCOPES=['chat','diary','memory','impression','tasks'] as const
+export type PersonaScope=typeof PERSONA_SCOPES[number]
+export const personaScopesSchema=z.array(z.enum(PERSONA_SCOPES)).max(PERSONA_SCOPES.length).refine(values=>new Set(values).size===values.length,'duplicate_scope')
+/** A persona written before these settings existed: light strength as on the phone, every scope except tasks (tasks stay plain until opted in). */
+export const DEFAULT_PERSONA_STRENGTH:PersonaStrength='light'
+export const DEFAULT_PERSONA_SCOPES:readonly PersonaScope[]=Object.freeze(['chat','diary','memory','impression'])
 export const personaSettingsSchema=z.object({
   style:personaStyleSchema,
   preset:personaPresetIdSchema.optional(),
+  strength:personaStrengthSchema.optional(),
+  scopes:personaScopesSchema.optional(),
   avatar:z.object({sha256:sha256Schema,mime:personaAvatarMimeSchema}).strict().optional(),
   version:z.number().int().nonnegative(),
 }).strict()
 export type PersonaSettings=z.infer<typeof personaSettingsSchema>
 export type PersonaAvatarRef=NonNullable<PersonaSettings['avatar']>
+export const personaStrength=(persona:Pick<PersonaSettings,'strength'>|undefined):PersonaStrength=>persona?.strength??DEFAULT_PERSONA_STRENGTH
+export const personaScopes=(persona:Pick<PersonaSettings,'scopes'>|undefined):readonly PersonaScope[]=>persona?.scopes??DEFAULT_PERSONA_SCOPES
+/** Whether the style (never the names) is sent for `scope`. */
+export const personaStyles=(persona:Pick<PersonaSettings,'strength'|'scopes'>|undefined,scope:PersonaScope):boolean=>personaStrength(persona)!=='off'&&personaScopes(persona).includes(scope)
 
 const DATA_URL=/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/u
 const EXTENSION:Record<PersonaAvatarRef['mime'],string>={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}
