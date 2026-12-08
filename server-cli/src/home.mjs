@@ -87,7 +87,8 @@ function quote(value) {
   return text
 }
 
-const ENTRY = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/su
+// Only spaces and tabs separate the parts: parseEnv keeps other whitespace (U+2028…) as part of the value.
+const ENTRY = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$/su
 
 /** Lines grouped by entry: a quoted value left open on its line continues until its closing quote, as parseEnv reads it. */
 function entries(text) {
@@ -103,9 +104,14 @@ function entries(text) {
       while (close < lines.length && !lines[close].includes(quoteChar)) close++
       if (close < lines.length) end = close
       else {
-        // Rewritten with the value parseEnv reads today, so a quote in a later line can never close it.
-        const value = parseEnv(lines[index])[match[1]]
-        if (value !== undefined && representable(value)) { out.push({key: match[1], lines: [`${match[1]}=${quote(value)}`]}); continue }
+        // Rewritten with the value parseEnv reads today (which keeps trailing blanks unless it is the last line),
+        // so a quote in a later line can never close it. One that cannot be rewritten stops the edit.
+        const value = parseEnv(index === lines.length - 1 ? lines[index] : `${lines[index]}\nNEARSIDE_SENTINEL=\n`)[match[1]]
+        if (value === undefined || !representable(value)) {
+          throw Object.assign(new Error(`server.env 第 ${index + 1} 行的引号没有闭合，请先手工修正`), {name: 'ServerConfigurationError'})
+        }
+        out.push({key: match[1], lines: [`${match[1]}=${quote(value)}`]})
+        continue
       }
     }
     out.push({key: match?.[1], lines: lines.slice(index, end + 1)})

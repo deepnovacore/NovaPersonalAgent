@@ -61,6 +61,14 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   assert.deepEqual({...parseEnv(updateEnvText("NOTE='unfinished\nSERVER_PORT=19876\n", {NAME: 'two words'}))},
     {NOTE: "'unfinished", SERVER_PORT: '19876', NAME: 'two words'})
   assert.equal(updateEnvText('A=a\u2028b\nB=1\n', {A: undefined}), 'B=1\n', 'U+2028 inside a value')
+  // A value that starts with U+2028 is unquoted to parseEnv, so it does not swallow the lines after it.
+  const leading = "NOTE=\u2028'x\nSERVER_PORT=1\nNAME='two words'\n"
+  assert.deepEqual({...parseEnv(updateEnvText(leading, {SERVER_PORT: undefined}))}, {NOTE: "\u2028'x", NAME: 'two words'})
+  // An unclosed entry keeps the exact value parseEnv read, trailing blank included.
+  const open = "NOTE='abc \nB=1\n"
+  assert.equal({...parseEnv(updateEnvText(open, {B: '2'}))}.NOTE, {...parseEnv(open)}.NOTE)
+  // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
+  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /第 1 行/u})
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
@@ -97,6 +105,11 @@ test('config set/get/list/unset with secrets masked and a private file', async (
   assert.equal(await main(['--home', home, 'config', 'set', 'bad-key', 'x'], options), 2)
   assert.equal(await main(['--home', home, 'config', 'set', 'NOTE', 'two\nlines'], options), 2)
   assert.doesNotMatch(readFileSync(join(home, 'server.env'), 'utf8'), /NOTE/u)
+  writeFileSync(join(home, 'server.env'), "NOTE='a`\\n\nSERVER_PORT=1\n", {mode: 0o600})
+  const refused = collect()
+  assert.equal(await main(['--home', home, 'config', 'set', 'NAME', 'two words'], {...options, ...refused}), 2)
+  assert.match(refused.text(), /引号没有闭合/u)
+  assert.equal(readFileSync(join(home, 'server.env'), 'utf8'), "NOTE='a`\\n\nSERVER_PORT=1\n")
 })
 
 test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', async () => {
