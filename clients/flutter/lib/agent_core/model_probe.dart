@@ -189,13 +189,14 @@ const _nonChatWords = [
   'audio',
   'realtime',
   'image',
+  'video',
   'dall',
   'moderation',
   'ocr',
   'asr',
 ];
 
-/// Looks like embeddings, rerank, speech, image or moderation: what the listing
+/// Looks like embeddings, rerank, speech, image, video or moderation: what the listing
 /// states wins, otherwise the name's words are checked.
 bool looksNonChat(ModelOption option) {
   final chat = option.chat;

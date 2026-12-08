@@ -7,7 +7,14 @@ import 'package:nova_mobile/ui/provider_logo.dart';
 
 void main() {
   test('every model preset has a bundled logo that exists', () {
+    // Presets whose artwork has not been through publication review yet show
+    // their first letter (docs/ASSET_PUBLICATION.md).
+    const awaitingArtwork = {'agnes-cn', 'agnes-global'};
     for (final preset in modelPresets) {
+      if (awaitingArtwork.contains(preset.id)) {
+        expect(ProviderLogo.assetFor(preset.id), isNull, reason: preset.id);
+        continue;
+      }
       final asset = ProviderLogo.assetFor(preset.id);
       expect(asset, isNotNull, reason: preset.id);
       expect(File(asset!).existsSync(), isTrue, reason: asset);
