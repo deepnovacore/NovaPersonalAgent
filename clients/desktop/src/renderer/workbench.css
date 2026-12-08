@@ -788,6 +788,12 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .space-task-steps time{flex:none;font-variant-numeric:tabular-nums}
 .space-task-steps span{min-width:0;overflow-wrap:anywhere}
 .space-task-steps li:last-child{color:var(--ink)}
+.space-task-progress{margin-top:6px;padding-top:6px;border-top:1px solid var(--line,rgba(0,0,0,.08))}
+.space-task-meta{margin:4px 0 0;font-size:11.5px;color:var(--ink-faint);display:flex;align-items:center;gap:6px}
+.space-task-live{width:6px;height:6px;border-radius:50%;background:var(--success,#1e7a3a);box-shadow:0 0 0 3px color-mix(in srgb,var(--success,#1e7a3a) 15%,transparent)}
+.space-task-spinner{display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:50%;border:1.5px solid var(--line,rgba(0,0,0,.12));border-top-color:var(--accent);vertical-align:-1px;animation:space-task-spin .9s linear infinite}
+@keyframes space-task-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.space-task-spinner{animation:none}}
 .space-task-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
 .space-task-link{color:var(--accent)}
 .space-task-swap{position:relative;display:inline-flex}

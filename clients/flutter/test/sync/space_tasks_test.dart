@@ -75,7 +75,6 @@ class _Device {
     Map<String, dynamic>? file,
     Duration hold = approvalHold,
     int failDeliver = 0,
-    Duration progressGap = taskProgressGap,
     ParkedTasks? parked,
   }) : _failures = failDeliver,
        model = WorkModel(
@@ -101,7 +100,6 @@ class _Device {
       parked: parked,
       name: (d) => _names[d] ?? d,
       now: now,
-      progressGap: progressGap,
     )..bind(model);
     log = OpLog.open(
       name: 'work',
@@ -571,42 +569,67 @@ void main() {
     expect([for (final r in pad.executor!.runs) r.task], [moved]);
   });
 
-  test('the executor\'s steps reach the creator live, one write per gap, '
-      'and stay on a "result unknown" card', () async {
+  test('the executor keeps its steps to itself and answers progressOf with '
+      'the latest few; a result ends them', () async {
     final hub = FakeHub('space-1'), keys = Keyring();
     final phone = _Device(hub, keys, 'phone');
-    final mac = _Device(
-      hub,
-      keys,
-      'mac',
-      executor: true,
-      progressGap: const Duration(milliseconds: 30),
-    );
+    final mac = _Device(hub, keys, 'mac', executor: true);
     _create(phone);
     await phone.round();
     await mac.round();
     await mac.round();
     final run = mac.executor!.runs.single;
-    run.progress('读取文件：package.json');
-    run.progress('运行命令：npm   outdated');
-    run.progress('运行命令：npm install');
+    for (final step in [
+      '读取文件：package.json',
+      '运行命令：npm   outdated',
+      '运行命令：npm outdated',
+      '运行命令：npm install',
+      'a',
+      'b',
+      'c',
+    ]) {
+      run.progress(step);
+    }
     await mac.round();
     await phone.round();
-    List<String> steps() => [
-      for (final p in phone.tasks.cards().single.progress) p.text,
-    ];
-    expect(steps(), ['读取文件：package.json']);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final task = phone.tasks.cards().single.task;
+    expect(mac.model.item(taskKey(task))?['progress'], isNull);
+    expect([for (final p in mac.tasks.progressOf(task)!) p.text], [
+      '运行命令：npm outdated',
+      '运行命令：npm install',
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(mac.tasks.progressOf(task)!.first.at, isNotNull);
+    expect(phone.tasks.progressOf(task), isNull, reason: 'only the executor');
+    // The creator asks the executor through askProgress.
+    phone.tasks.askProgress = (executor, t) async =>
+        executor == 'mac' ? mac.tasks.progressOf(t) : null;
+    final card = phone.tasks.cards().single;
+    expect(await phone.tasks.progress(card), hasLength(5));
+    phone.tasks.askProgress = (_, _) async => throw StateError('offline');
+    expect(await phone.tasks.progress(card), isNull, reason: 'unreachable');
+    run.done.complete((status: 'done', text: '好了'));
+    await Future<void>.delayed(Duration.zero);
     await mac.round();
-    await phone.round();
-    expect(steps(), ['读取文件：package.json', '运行命令：npm install']);
-    final file = mac.file;
-    mac.close();
-    final again = _Device(hub, keys, 'mac', executor: true, file: file);
-    await again.round();
-    await again.round();
-    await phone.round();
-    expect(phone.tasks.cards().single.state, TaskCardState.unknown);
-    expect(steps(), hasLength(2));
+    expect(mac.tasks.progressOf(task), isNull);
+  });
+
+  test('readTaskSteps keeps the last five well-formed steps', () {
+    expect(readTaskSteps(null), isNull);
+    expect(readTaskSteps({'steps': 1}), isNull);
+    expect(
+      [
+        for (final s in readTaskSteps({
+          'steps': [
+            for (var i = 0; i < 7; i++) {'text': 's$i', 'at': 'x'},
+            {'oops': true},
+          ],
+        })!)
+          s.text,
+      ],
+      ['s2', 's3', 's4', 's5', 's6'],
+    );
   });
 }
