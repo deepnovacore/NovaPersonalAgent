@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline/promises'
 import {Writable} from 'node:stream'
 import {parseEnv} from 'node:util'
 import {
-  composeEnvironment, ensureHome, homePaths, mask, pipelineOf, PIPELINES, readEnvText, updateEnvText, writeEnvText, DEFAULT_PORT,
+  composeEnvironment, ensureHome, homePaths, mask, pipelineOf, PIPELINES, readEnvText, representable, updateEnvText, writeEnvText, DEFAULT_PORT,
 } from './home.mjs'
 
 const OPTIONAL = [['TAVILY_API_KEY', 'Tavily 搜索 API Key（可留空）']]
@@ -71,6 +71,7 @@ export async function onboard({
       for (;;) {
         const have = current[key]
         const answer = await io.ask(`${label}${have ? `（已设置 ${mask(key, have)}，回车保留）` : ''}：`, {secret: true})
+        if (answer !== '' && !representable(answer)) { say('  这个值无法写入 server.env（不能同时含 \' " ` 三种引号），请重新输入。\n'); continue }
         if (answer !== '') { changes[key] = answer; return }
         if (have || !required) return
         say('  这一项必填。\n')
