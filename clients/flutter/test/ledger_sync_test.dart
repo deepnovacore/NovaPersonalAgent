@@ -577,6 +577,160 @@ void main() {
     timeout: const Timeout(Duration(minutes: 5)),
   );
 
+  test('forgetting an item an unfolded merge skipped as identical forks no '
+      'ghost and equals folding first', () async {
+    for (final foldFirst in [false, true]) {
+      final hub = FakeHub(_space);
+      final keys = Keyring();
+      final a = _make(hub, keys, 'A', 'create');
+      _write(a, _put('e1', 'SECRET-COFFEE'));
+      await a.ledger.sync(a.hub); // e1 is in the genesis checkpoint
+      final b = _make(hub, keys, 'B', 'join', foldAt: foldFirst ? 1 : null);
+      await _settle([a, b], 3);
+      final hash = 'a' * 64;
+      _write(b, {
+        'by': 'system',
+        'type': 'merge',
+        'body': {
+          'memory': [
+            {
+              'id': 'e1',
+              'kind': 'fact',
+              'origin': 'stated',
+              'written_by': 'user',
+              'deleted': null,
+              'content': {'text': 'SECRET-COFFEE'},
+              'evidence': [
+                {
+                  'ref': 'local:chat:c9:e1',
+                  'quote': 'SECRET-COFFEE',
+                  'hash': hash,
+                },
+              ],
+              'hashes': [hash],
+              'valid_until': null,
+              'created_at': '2026-11-01T00:00:00Z',
+              'updated_at': '2026-11-01T00:00:00Z',
+            },
+          ],
+        },
+      });
+      await _settle([a, b], 3);
+      expect(b.saved!['confirmed'] as List, hasLength(foldFirst ? 0 : 1));
+      hub.offline.add('B');
+      b.forbidden.add('SECRET-COFFEE');
+      _write(b, _forget('e1'));
+      expect(
+        (b.ledger.state()['entries'] as Json).keys,
+        ['e1'],
+        reason: 'no ghost (foldFirst=$foldFirst)',
+      );
+      // 11 §10.4: a merge copy that decided by comparing keeps its text
+      // until the erase is folded in.
+      if (foldFirst) {
+        expect(b.leaks, isEmpty);
+      } else {
+        expect(
+          reveal({...b.saved!, 'confirmed': const []}),
+          isNot(contains('SECRET-COFFEE')),
+        );
+      }
+      hub.offline.clear();
+      await _settle([a, b], 12);
+      _converged([a, b]);
+      expect((a.ledger.state()['entries'] as Json).keys, ['e1']);
+      expect(_entryOf(a, 'e1')['deleted'], 'user');
+      expect(reveal(b.saved), isNot(contains('SECRET-COFFEE')));
+    }
+  });
+
+  Json mergeCopy(String id, Json content, {String? quote}) => {
+    'id': id,
+    'kind': 'fact',
+    'origin': 'stated',
+    'written_by': 'user',
+    'deleted': null,
+    'content': content,
+    'evidence': [
+      {'ref': 'local:chat:c9:$id', 'quote': ?quote, 'hash': 'a' * 64},
+    ],
+    'hashes': ['a' * 64],
+    'valid_until': null,
+    'created_at': '2026-11-01T00:00:00Z',
+    'updated_at': '2026-11-01T00:00:00Z',
+  };
+
+  test('11 §9: forgetting offline before an identical merge arrives forks no '
+      'copy of the forgotten text', () async {
+    final hub = FakeHub(_space);
+    final keys = Keyring();
+    final a = _make(hub, keys, 'A', 'create');
+    _write(a, _put('e1', 'SECRET-TEA'));
+    await a.ledger.sync(a.hub);
+    final b = _make(hub, keys, 'B', 'join');
+    await _settle([a, b], 3);
+    // B forgets e1 offline: its checkpoint item is blanked before the merge
+    // is read.
+    hub.offline.add('B');
+    _write(b, _forget('e1'));
+    // A publishes a merge whose copy of e1 is identical: skipped on the
+    // formal log.
+    _write(a, {
+      'by': 'system',
+      'type': 'merge',
+      'body': {
+        'memory': [
+          mergeCopy('e1', {'text': 'SECRET-TEA'}, quote: 'SECRET-TEA'),
+        ],
+      },
+    });
+    await a.ledger.sync(a.hub);
+    hub.offline.clear();
+    await _settle([a, b], 12);
+    _converged([a, b]);
+    expect((b.ledger.state()['entries'] as Json).keys, ['e1']);
+    expect(_entryOf(b, 'e1')['deleted'], 'user');
+    expect(reveal(b.saved), isNot(contains('SECRET-TEA')));
+    expect(
+      (b.saved!['checkpoint'] as Map).containsKey('erased'),
+      isFalse,
+      reason: 'the comparison hashes go once the erase is folded',
+    );
+  });
+
+  test('11 §9: forgetting offline keeps the fork a merge makes of a different '
+      'copy', () async {
+    final hub = FakeHub(_space);
+    final keys = Keyring();
+    final a = _make(hub, keys, 'A', 'create');
+    _write(a, _put('e1', 'SECRET-MILK'));
+    await a.ledger.sync(a.hub);
+    final b = _make(hub, keys, 'B', 'join');
+    await _settle([a, b], 3);
+    hub.offline.add('B');
+    _write(b, _forget('e1'));
+    // Blanked in B's checkpoint, e1 now reads like this copy; on the formal
+    // log they differ and the merge forks.
+    _write(a, {
+      'by': 'system',
+      'type': 'merge',
+      'body': {
+        'memory': [mergeCopy('e1', <String, dynamic>{})],
+      },
+    });
+    await a.ledger.sync(a.hub);
+    final forked = (a.ledger.state()['entries'] as Json).keys.firstWhere(
+      (id) => id.startsWith('e1~'),
+    );
+    hub.offline.clear();
+    await _settle([a, b], 12);
+    _converged([a, b]);
+    expect((b.ledger.state()['entries'] as Json).keys.toList()..sort(), [
+      'e1',
+      forked,
+    ]);
+  });
+
   group('regressions from the S4 code review', () {
     test(
       'an answer for an abandoned genesis keeps the next generation',
@@ -853,6 +1007,65 @@ void main() {
       _converged([a, b]);
       expect(_todos(b), isEmpty);
       expect(_entryOf(b, 'e1')['content'], {'text': 'real'});
+    });
+
+    test(
+      '11 §10.1: a read that stops at a key not here yet is not a read to the head',
+      () async {
+        final (:hub, :keys, :a, :b) = await _twoDevices();
+        keys.epoch = 2;
+        keys.grant('A', 2);
+        _write(a, _todo('r1', 'new epoch'));
+        await _settle([a, b], 3);
+        expect(_todos(b), isEmpty);
+        expect(b.ledger.readToHead, isFalse);
+        keys.grant('B', 2);
+        await _settle([a, b], 3);
+        expect(b.ledger.readToHead, isTrue);
+        expect(_todos(b), hasLength(1));
+        expect(hub.entries, isNotEmpty);
+      },
+    );
+
+    test('writeAll saves all of its ops and local values, or none', () async {
+      final (hub: _, keys: _, :a, b: _) = await _twoDevices();
+      final before = a.ledger.state();
+      expect(
+        () => a.ledger.writeAll(
+          [
+            (
+              by: 'user',
+              type: 'life.apply',
+              body: _todo('r1', 'one')['body'],
+              at: _at(),
+            ),
+            (
+              by: 'user',
+              type: 'life.apply',
+              body: _todo('r2', 'bad')['body'],
+              at: 'not a time',
+            ),
+          ],
+          local: {'mark': true},
+        ),
+        throwsStateError,
+      );
+      expect(a.ledger.state(), before);
+      expect(a.ledger.local['mark'], isNull);
+      final ops = a.ledger.writeAll(
+        [
+          (
+            by: 'user',
+            type: 'life.apply',
+            body: _todo('r3', 'two')['body'],
+            at: _at(),
+          ),
+        ],
+        local: {'mark': true},
+      );
+      expect(ops, hasLength(1));
+      expect(a.ledger.local['mark'], true);
+      expect((a.saved!['local'] as Json)['mark'], true);
     });
 
     test('a record sealed under an old key is resealed', () async {
@@ -1327,22 +1540,25 @@ void main() {
       },
     );
 
-    test('a page replaying records at or before the cursor is a reset', () async {
-      final (:hub, keys: _, :a, :b) = await _twoDevices();
-      for (var index = 0; index < 3; index += 1) {
-        _write(a, _todo('r$index', 't$index'));
-        await a.ledger.sync(a.hub);
-      }
-      await _settle([b], 2);
-      final cursor = b.saved!['cursor'] as int;
-      expect(cursor, greaterThan(1));
-      // The hub ignores the cursor and serves the log from the start again.
-      await b.ledger.sync(
-        _Hub(b.hub, onRead: (after, limit) => b.hub.read(0, limit)),
-      );
-      expect(b.ledger.broken, 'hub_reset');
-      expect(b.saved!['cursor'], cursor);
-    });
+    test(
+      'a page replaying records at or before the cursor is a reset',
+      () async {
+        final (:hub, keys: _, :a, :b) = await _twoDevices();
+        for (var index = 0; index < 3; index += 1) {
+          _write(a, _todo('r$index', 't$index'));
+          await a.ledger.sync(a.hub);
+        }
+        await _settle([b], 2);
+        final cursor = b.saved!['cursor'] as int;
+        expect(cursor, greaterThan(1));
+        // The hub ignores the cursor and serves the log from the start again.
+        await b.ledger.sync(
+          _Hub(b.hub, onRead: (after, limit) => b.hub.read(0, limit)),
+        );
+        expect(b.ledger.broken, 'hub_reset');
+        expect(b.saved!['cursor'], cursor);
+      },
+    );
 
     test('an unsafe integer ledger version is malformed, not newer', () async {
       final (:hub, :keys, :a, :b) = await _twoDevices();

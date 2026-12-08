@@ -1,6 +1,6 @@
 import {BroadcastChannel} from 'node:worker_threads'
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto'
-import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs'
+import {mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
 import {cachedShared, readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
@@ -13,7 +13,9 @@ import {sealNotice, type Notice} from '../ledger-v2/push-notice.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
-import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+import {joinPending} from '../ledger-v2/join-merge.js'
+import {initialState} from './store.js'
 
 // 14 §4.2 on the desktop: the `conversations` and `settings` logs run beside the personal host, on the main
 // thread. The memory worker owns the Space binding (13 §6) and is its only writer; this side only reads it each
@@ -49,6 +51,21 @@ export interface SpaceLogsHost {
 export function bindingLink(directory: string): SpaceLogsLink | null {
   const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
   if (sync === null || sync.removed) return null
+  return linkOf(sync)
+}
+
+/**
+ * For a join still being decided: the saved binding with the chain read again. The join's own read of the Space
+ * (peekLedger) does not save what it learned, so keys handed out since the admission are only on the hub.
+ */
+async function joiningLink(directory: string): Promise<SpaceLogsLink | null> {
+  const sync = SpaceSync.load(DESKTOP_SPACE, {store: new FileBindingStore(join(directory, 'bindings')), directory})
+  if (sync === null) return null
+  await sync.refreshChain(false)
+  return sync.removed ? null : linkOf(sync)
+}
+
+function linkOf(sync: SpaceSync): SpaceLogsLink {
   return {hubSpace: sync.hubSpace, device: sync.device, identity: sync.identity, isOwner: sync.isOwner, ownerNow: () => sync.owns('all'), members: new Set(sync.chain.members.keys()), log: name => sync.session.log(name),
     notify: async (device, ciphertext, tag) => String(((await sync.session.call('POST', '/v1/push/notify', {device, ciphertext, ...(tag ? {tag} : {})})) as {status?: unknown}).status)}
 }
@@ -56,12 +73,21 @@ export function bindingLink(directory: string): SpaceLogsLink | null {
 const PUSH_MARKER = 'settings-push'
 
 /**
- * 14 §3.3, for the join flow: the next settings round writes all of this desktop's settings to the Space instead
- * of taking the Space's. The marker stays until a round has sent them.
+ * 14 §3.3, for the join flow: the next settings round writes this desktop's values of `keys` (the ones the user chose
+ * to keep from here) to the Space instead of taking the Space's. The marker stays until a round has sent them.
  */
-export function useThisDeviceSettings(directory: string): void {
+export function useThisDeviceSettings(directory: string, keys: string[]): void {
   mkdirSync(directory, {recursive: true})
-  writeFileAtomic(join(directory, PUSH_MARKER), '1')
+  writeFileAtomic(join(directory, PUSH_MARKER), JSON.stringify(keys))
+}
+
+function pushedKeys(directory: string): string[] | null {
+  try {
+    const keys = JSON.parse(readFileSync(join(directory, PUSH_MARKER), 'utf8')) as unknown
+    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : null
+  } catch {
+    return null
+  }
 }
 
 /** What this desktop says about itself on the devices page. */
@@ -221,6 +247,8 @@ export class SpaceLogs {
 
   stop(): void {
     this.#epoch++
+    // The round queued before stop() is dropped; a call after start() queues its own.
+    this.#again = null
     if (this.#timer !== null) clearInterval(this.#timer)
     if (this.#debounce !== null) clearTimeout(this.#debounce)
     this.#timer = this.#debounce = null
@@ -254,16 +282,19 @@ export class SpaceLogs {
     if (this.#again === null) {
       // A round that failed still lets the queued one run; one queued before stop() never does.
       const epoch = this.#epoch
-      this.#again = this.#round.catch(() => undefined).then(() => {
-        this.#again = null
+      const again: Promise<void> = this.#round.catch(() => undefined).then(() => {
+        if (this.#again === again) this.#again = null
         return epoch === this.#epoch ? this.round() : undefined
       })
+      this.#again = again
     }
     return this.#again
   }
 
   async #run(): Promise<void> {
     let link: SpaceLogsLink | null
+    // 11 §10.1: a join the user has not decided yet takes nothing of the Space's.
+    if (joinPending(this.options.directory)) return
     try {
       link = (this.options.link ?? (() => bindingLink(this.options.directory)))()
     } catch {
@@ -282,7 +313,8 @@ export class SpaceLogs {
     this.#device = link.device
     const logs = this.#open(link)
     const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
-    if (existsSync(marker)) settings.pushLocal()
+    const keys = pushedKeys(this.options.directory)
+    if (keys !== null) settings.pushLocal(keys)
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
     const each: [string, OpLog][] = [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work]]
@@ -296,6 +328,25 @@ export class SpaceLogs {
     }
     if (!settings.pushPending) rmSync(marker, {force: true})
     this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
+  }
+
+  /**
+   * 14 §3.3, 11 §10.1: the join flow's read of the Space's settings, before any log is attached: the synced settings
+   * both sides set to different values. Throws when the Space cannot be read.
+   */
+  async joinSettings(): Promise<{key: string, space: unknown, mine: unknown}[]> {
+    const link = this.options.link ? this.options.link() : await joiningLink(this.options.directory)
+    if (link === null) throw new Error('not_joining')
+    const model = new SettingsSyncModel({read: () => ({}), write: async () => {}})
+    const log = OpLog.open({name: 'settings', space: link.hubSpace, model, options: {identity: link.identity, owner: false, ownerNow: () => false, save: () => {}}})
+    await log.pull(link.log('settings'))
+    const space = (model.state as {settings: Record<string, unknown>}).settings
+    return joinSettingConflicts(space, this.options.host.syncSettings().read(), personalSettingsView(initialState().settings))
+  }
+
+  /** 14 §3.3: the settings the user kept from this desktop when joining go out with the next round. */
+  keepThisDeviceSettings(keys: string[]): void {
+    useThisDeviceSettings(this.options.directory, keys)
   }
 
   #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, credentials: OpLog | null} {

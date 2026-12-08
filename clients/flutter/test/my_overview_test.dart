@@ -39,7 +39,7 @@ void main() {
       );
       expect(find.text('阿哲的 MacBook Pro'), findsOneWidget);
       expect(find.text('在线'), findsOneWidget);
-      expect(find.text('诺诺可以在这台电脑上读写文件、跑浏览器、执行长任务。'), findsOneWidget);
+      expect(find.text('诺诺可以在这台电脑上读写文件、跑浏览器。'), findsOneWidget);
 
       await pump(
         tester,
@@ -198,7 +198,7 @@ void main() {
       );
       expect(find.text('已连接'), findsOneWidget);
       expect(find.text('可连接'), findsOneWidget);
-      expect(find.text('连上后我能更懂你'), findsOneWidget);
+      expect(find.text('连上后我能更懂你'), findsNothing);
       // A glance where there is one, the purpose otherwise.
       expect(find.text('下一个：今晚 19:30 演讲彩排'), findsOneWidget);
       expect(find.text('看懂你拍的照片，帮你回忆和整理'), findsOneWidget);

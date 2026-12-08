@@ -1,0 +1,13 @@
+<resources>
+    <string name="reminder_channel_name">提醒</string>
+    <string name="reminder_action_done">完成</string>
+    <string name="reminder_action_snooze">稍后 10 分钟</string>
+    <string name="reminder_action_undo">撤销</string>
+    <string name="reminder_done">已完成 · %1$s</string>
+    <string name="reminder_done_plain">已完成</string>
+    <string name="reminder_snoozed">已推迟到 %1$s</string>
+    <string name="reminder_missed_title">关机时错过 %1$d 条提醒</string>
+    <string name="channel_tasks">Nova 任务结果</string>
+    <string name="channel_schedules">Nova 定时任务</string>
+    <string name="channel_schedules_quiet">Nova 定时任务（免打扰）</string>
+</resources>

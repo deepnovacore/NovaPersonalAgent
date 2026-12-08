@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../ledger/ledger.dart';
-import '../ledger/replay.dart' show isValidOp;
 import '../ledger/sync.dart';
 import '../space/push_client.dart';
 import 'background_owner.dart';
@@ -19,6 +18,7 @@ import 'member_chain.dart';
 import 'owner_prefs.dart';
 import 'op_log.dart';
 import 'sync_crypto.dart';
+import '../telemetry/telemetry.dart';
 
 // One Space's link to its hub (11, 12): the device's keys, the member chain,
 // the content keys, and the sync rounds of its logs. Holds no ledger state of
@@ -283,6 +283,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'space-tasks-delivered.json',
       'space-tasks-parked.json',
       'calls-seen.json',
+      joinPlanFile,
     ]) {
       final file = File('${directory.path}/$name');
       if (file.existsSync()) await file.delete();
@@ -518,8 +519,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     session.forget();
   }
 
-  /// New chain records and the content keys they carry.
-  Future<void> refreshChain() async {
+  /// New chain records and the content keys they carry. [persist] false:
+  /// only this run knows them (a join still being read may yet be
+  /// cancelled, and its binding must not be written back).
+  Future<void> refreshChain({bool persist = true}) async {
     final records = await client.readChain(hubSpace);
     if (records.length < chain.length) {
       throw const ChainFailure('chain_shortened');
@@ -532,7 +535,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     if (records.length == chain.length) return;
     final next = MemberChain.replay(records);
     identity.update(next, next.keysFor(device, keys.encryption));
-    await _persist();
+    if (persist) await _persist();
     notifyListeners();
     if (removed) {
       unawaited(_retire());
@@ -1006,6 +1009,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       _round ??= _syncLedger(ledger).whenComplete(() => _round = null);
 
   Future<void> _syncLedger(Ledger ledger) async {
+    var telemetryKind = 'other';
     health = SyncHealth.syncing;
     notifyListeners();
     try {
@@ -1017,10 +1021,16 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       }
       final hub = session.log('ledger');
       await ledger.runSync((engine) => engine.sync(hub));
-      await _applyPendingMerge(ledger);
       // One log stopping (capacity, a key not fetched yet) does not hold
       // back the others or the owner decision; the round still reports it.
       Object? stopped;
+      // The join's merge goes out in the round that read the genesis, not
+      // one round later. One too large for an op is kept (it is this
+      // device's only copy of what it brings) and the round says so, without
+      // holding back the rest.
+      final merge = await applyPendingMerge(ledger);
+      stopped = merge.stopped;
+      if (merge.wrote) await ledger.runSync((engine) => engine.sync(hub));
       // A copy: logs attach and detach while a round awaits (the credentials
       // log after its keychain read).
       for (final log in logs.toList()) {
@@ -1039,43 +1049,124 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     } on HubFailure catch (failure) {
       health = failure.unreachable ? SyncHealth.offline : SyncHealth.failed;
       lastError = failure.code;
+      telemetryKind = 'hub';
     } on OpLogStop catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.reason;
+      telemetryKind = 'oplog';
     } on ChainFailure catch (failure) {
       health = SyncHealth.failed;
       lastError = failure.code;
+      telemetryKind = 'chain';
     } catch (error) {
       health = SyncHealth.failed;
       lastError = '$error';
+      telemetryKind = 'other';
+    }
+    if (health == SyncHealth.offline || health == SyncHealth.failed) {
+      Telemetry.instance.count('sync_error', {
+        'kind': health == SyncHealth.offline ? 'offline' : telemetryKind,
+      });
     }
     notifyListeners();
   }
 
-  /// 11 §10: once the Space joined has been read, this device's own data is
-  /// merged into it as one `merge` op.
-  Future<void> _applyPendingMerge(Ledger ledger) async {
-    final engine = ledger.syncLedger;
-    final body = engine?.local['pending_merge'];
-    if (engine == null || body == null || !engine.reachedGenesis) return;
-    final probe = {
-      'id': 'x:1',
-      'device': 'x',
-      'n': 1,
-      'at': '2026-01-01T00:00:00.000Z',
-      'by': 'system',
-      'type': 'merge',
-      'body': body,
-    };
-    if (isValidOp(probe)) {
-      await ledger.append(
-        type: 'merge',
-        by: 'system',
-        body: Map<String, dynamic>.from(body as Map),
-      );
+  /// 11 §10.1: the Space's ledger read once, read only, before this device's
+  /// ledger joins it: the engine file to start from (so it is not downloaded
+  /// again), the state to compare with, and whether the Space has its genesis.
+  /// Throws when the hub cannot be read to the end (offline, a key not here
+  /// yet, a newer ledger version, a broken read): then nothing is merged.
+  /// Writes nothing here, the counters included. A Space with no genesis (its
+  /// content deleted from the server, or the creator's genesis unfinished)
+  /// reads as empty with `genesis: false`.
+  Future<({Json file, Json state, bool genesis})> peekLedger() async {
+    // Keys handed out since the admission are on chain records not read yet;
+    // not saved, as a peek only reads.
+    await refreshChain(persist: false);
+    Json? file;
+    final base = options((next) => file = next);
+    // Never the snapshot writer, and counters kept in memory: a peek only reads.
+    final peek = SyncOptions(
+      identity: base.identity,
+      counters: _MemoryCounters(),
+      save: base.save,
+      maxEntryBytes: base.maxEntryBytes,
+      owner: false,
+      ownerNow: () => false,
+      foldAt: base.foldAt,
+      snapshotEvery: base.snapshotEvery,
+      snapshotBytes: base.snapshotBytes,
+      capacity: base.capacity,
+      pageSize: base.pageSize,
+    );
+    final engine = SyncLedger.join(hubSpace, peek);
+    await engine.sync(session.log('ledger'));
+    if (engine.broken != null) {
+      throw StateError('join_read_broken:${engine.broken}');
     }
-    await ledger.setLocal('pending_merge', null);
+    if (!engine.readToHead) throw StateError('join_read_incomplete');
+    return (
+      file: file ?? engine.snapshotFile(),
+      state: engine.state(),
+      genesis: engine.reachedGenesis,
+    );
   }
+}
+
+class _MemoryCounters implements CounterStore {
+  ({int n, int t})? _value;
+  @override
+  ({int n, int t})? read() => _value;
+  @override
+  void write(({int n, int t}) value) => _value = value;
+}
+
+/// 11 §10.1: once the Space joined has been read, this device's own data goes
+/// in as one `merge` op, as the user decided; then the deletions the user
+/// chose, as the user's own forget and delete ops. One write with the pending
+/// mark cleared, so a stop halfway never sends the merge twice. `wrote` when
+/// it wrote. A merge too large for one op (11 §1) is found before any number
+/// is taken: the plan stays pending (this device's only copy of what it
+/// brings) and `stopped` is `merge_too_large`, so the round goes on and
+/// reports it.
+@visibleForTesting
+Future<({bool wrote, String? stopped})> applyPendingMerge(Ledger ledger) async {
+  final engine = ledger.syncLedger;
+  final pending = engine?.local['pending_merge'];
+  if (engine == null || pending is! Map || !engine.reachedGenesis) {
+    return (wrote: false, stopped: null);
+  }
+  final plan = JoinPlan.fromJson(Map<String, dynamic>.from(pending));
+  if (plan.merge != null &&
+      mergeTooLarge(
+        engine.device,
+        plan.merge!,
+        capacity: engine.payloadCapacity,
+      )) {
+    return (wrote: false, stopped: 'merge_too_large');
+  }
+  await ledger.appendAll(
+    [
+      if (plan.merge != null)
+        (type: 'merge', by: 'system', body: plan.merge!, at: null),
+      for (final entry in plan.forget)
+        (
+          type: 'entry.forget',
+          by: 'user',
+          body: <String, dynamic>{'entry': entry},
+          at: null,
+        ),
+      for (final day in plan.days)
+        (
+          type: 'diary.delete',
+          by: 'user',
+          body: <String, dynamic>{'day': day},
+          at: null,
+        ),
+    ],
+    local: const {'pending_merge': null},
+  );
+  return (wrote: true, stopped: null);
 }
 
 /// A device waiting for a member to admit it.

@@ -20,7 +20,8 @@ abstract final class NovaFloatingNotice {
   static void Function([VoidCallback?])? _finish;
 
   /// Shows a notice on the root overlay, so it works from any route or sheet.
-  static void show(
+  /// Returns a handle for [dismissIf], or null when there is no overlay.
+  static Object? show(
     BuildContext context, {
     required String title,
     String? detail,
@@ -33,8 +34,8 @@ abstract final class NovaFloatingNotice {
     IconData? icon,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
-    showIn(
+    if (overlay == null) return null;
+    return showIn(
       overlay,
       title: title,
       detail: detail,
@@ -50,7 +51,7 @@ abstract final class NovaFloatingNotice {
 
   /// [show] for a caller that must outlive its widget (a closed sheet): keep
   /// `Overlay.maybeOf(context, rootOverlay: true)` and check `mounted`.
-  static void showIn(
+  static Object showIn(
     OverlayState overlay, {
     required String title,
     String? detail,
@@ -106,10 +107,22 @@ abstract final class NovaFloatingNotice {
     _finish = finish;
     overlay.insert(entry);
     inserted = true;
+    return entry;
   }
 
   /// Dismisses the current notice, if any.
   static void dismiss() => _card?._dismiss();
+
+  /// Dismisses the notice [show] returned [handle] for, if still showing.
+  static void dismissIf(Object? handle) {
+    if (handle == null || !identical(_entry, handle)) return;
+    // Not drawn yet (shown this frame): it goes without its exit.
+    if (_card == null) {
+      _removeNow();
+    } else {
+      dismiss();
+    }
+  }
 
   static void _removeNow() {
     final finish = _finish;
@@ -271,12 +284,21 @@ class _NoticeCardState extends State<_NoticeCard>
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final reduce = _reduce = media.disableAnimations;
-    final (toneIcon, fg, wash) = _look;
+    var (toneIcon, fg, wash) = _look;
     final icon = widget.icon ?? toneIcon;
     final detail = widget.detail;
     // iOS 26: regular glass, the one material of floating chrome; the action
     // stays monochrome, leaving tinted glass to a screen's primary action.
     final glass = novaGlassAvailable;
+    // On glass a coloured disc reads as a sticker: plain notes go
+    // monochrome, and only warnings and errors keep their colour.
+    final calm =
+        widget.tone == NovaNoticeTone.success ||
+        widget.tone == NovaNoticeTone.info;
+    if (glass && calm) {
+      fg = Nova.text;
+      wash = Nova.text.withValues(alpha: .08);
+    }
     final card = NovaGlass(
       radius: 20,
       fallback: BoxDecoration(
@@ -353,13 +375,29 @@ class _NoticeCardState extends State<_NoticeCard>
                       minWidth: 44,
                     ),
                     alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      widget.actionLabel!,
-                      style: TextStyle(
-                        color: glass ? Nova.text : Nova.accent,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
+                    padding: EdgeInsets.symmetric(horizontal: glass ? 2 : 8),
+                    // On glass the action is a translucent capsule; the hit
+                    // area stays 44 points either way.
+                    child: Container(
+                      padding: glass
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            )
+                          : EdgeInsets.zero,
+                      decoration: glass
+                          ? ShapeDecoration(
+                              color: Nova.text.withValues(alpha: .07),
+                              shape: const StadiumBorder(),
+                            )
+                          : null,
+                      child: Text(
+                        widget.actionLabel!,
+                        style: TextStyle(
+                          color: glass ? Nova.text : Nova.accent,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),

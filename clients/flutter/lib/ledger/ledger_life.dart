@@ -46,6 +46,7 @@ const _allowed = <String, List<String>>{
     'importance',
     'goal_id',
     'due',
+    'remind_at',
     'success_criteria',
   ],
   'update': [
@@ -59,6 +60,7 @@ const _allowed = <String, List<String>>{
     'status',
     'goal_id',
     'due',
+    'remind_at',
     'success_criteria',
   ],
   'convert': ['op', 'id', 'target', 'expected_version'],
@@ -144,12 +146,18 @@ Map<String, dynamic> reduceLife(
     fail('invalid_importance');
   }
   if (p['due'] != null && !isDay(p['due'])) fail('invalid_due');
+  if (p['remind_at'] != null && !isMoment(p['remind_at'])) {
+    fail('invalid_remind_at');
+  }
 
   final kind = p['kind'];
   if (kind != null && kind is! String) fail('invalid_kind');
   if (kind != null) {
     _collection(state, kind);
     if (kind != 'todo' && p['due'] != null) fail('due_only_for_todo');
+    if (kind != 'todo' && p.containsKey('remind_at')) {
+      fail('remind_only_for_todo');
+    }
     final criteria = p['success_criteria'];
     if (kind != 'goal' && criteria != null && criteria != '') {
       fail('criteria_only_for_goal');
@@ -214,6 +222,7 @@ Map<String, dynamic> reduceLife(
         'due': p['due'],
         'goal_id': p['goal_id'],
         'idea_id': null,
+        if (p['remind_at'] != null) 'remind_at': p['remind_at'],
       });
     } else if (kind == 'idea') {
       row.addAll({'status': 'active', 'goal_id': p['goal_id']});
@@ -328,7 +337,8 @@ Map<String, dynamic> reduceLife(
           !states.any((status) => _dartEq(p['status'], status))) {
         fail('invalid_status');
       }
-      if ((kind != 'todo' && p.containsKey('due')) ||
+      if ((kind != 'todo' &&
+              (p.containsKey('due') || p.containsKey('remind_at'))) ||
           (kind != 'goal' && p.containsKey('success_criteria')) ||
           (kind == 'goal' && p.containsKey('goal_id'))) {
         fail('invalid_field');

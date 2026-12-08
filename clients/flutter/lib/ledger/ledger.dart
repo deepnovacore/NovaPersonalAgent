@@ -6,12 +6,14 @@ import 'package:flutter/foundation.dart';
 
 import '../personal/local_life.dart';
 import '../protocol/request_id.dart';
+import 'join_merge.dart';
 import 'legacy_import.dart';
 import 'replay.dart';
 import 'sync.dart';
 
 export 'legacy_import.dart'
     show LedgerLegacy, LegacySource, FileLegacySource, formatTimestamp;
+export 'join_merge.dart';
 export 'replay.dart' show LedgerOutcome;
 
 // §7 on-disk ledger: one file, one writer. §8 one-time import of the legacy
@@ -75,6 +77,18 @@ abstract interface class LedgerSyncSetup {
   String get hubSpace;
   String get device;
   SyncOptions options(void Function(Json file) save);
+}
+
+/// A join of an existing Space (11 §10.1): the user's decisions ([plan], null
+/// when this device has nothing of its own to merge) and the Space's engine
+/// file read by the join flow ([peeked]; null starts from the hub).
+class JoinStart {
+  const JoinStart({this.plan, this.peeked, this.planId});
+  final JoinPlan? plan;
+  final Json? peeked;
+
+  /// The saved plan's id, kept as `join_plan_done` with the plan (11 §10.1).
+  final String? planId;
 }
 
 /// Which legacy file a ledger's own persistence may still hold (see
@@ -363,11 +377,19 @@ class Ledger extends ChangeNotifier {
   /// possible. An op's `at` replaces the clock: data only, never an order
   /// (§3). With [allOrNothing], an op that is not accepted means nothing
   /// is written: throws [LedgerFailure] `batch_rejected`.
+  ///
+  /// [local]: file-local values (null removes) saved in the same write as the
+  /// ops; only on a synced ledger (11 §10.1: a join's merge and its pending
+  /// mark go together).
   Future<List<LedgerAppend>> appendAll(
     List<LedgerOpSpec> ops, {
     bool allOrNothing = false,
+    Map<String, Object?> local = const {},
   }) => _serial(() async {
     _requireWritable();
+    if (local.isNotEmpty && _sync == null) {
+      throw ArgumentError('local values go with a synced ledger only');
+    }
     final results = <LedgerAppend>[];
     final stored = <_Json>[];
     final applied = <int>[];
@@ -435,7 +457,15 @@ class Ledger extends ChangeNotifier {
       if (allOrNothing && !results.every((r) => r.accepted)) {
         throw const LedgerFailure('batch_rejected');
       }
-      if (stored.isEmpty) return results;
+      if (stored.isEmpty) {
+        if (sync != null && local.isNotEmpty) {
+          for (final e in local.entries) {
+            sync.setLocal(e.key, e.value);
+          }
+          _local = Map<String, dynamic>.from(sync.local);
+        }
+        return results;
+      }
       final redacting = stored.any((op) => _redacting.contains(op['type']));
       if (sync != null) {
         // The engine keeps its own file (11 §2).
@@ -464,15 +494,19 @@ class Ledger extends ChangeNotifier {
       _replayer.rollback();
     }
     if (sync != null) {
-      for (final op in stored) {
-        final written = sync.write(
-          by: op['by'] as String,
-          type: op['type'] as String,
-          body: op['body'],
-          at: op['at'] as String,
-        );
-        if (written['id'] != op['id']) throw StateError('ledger_sync_id');
+      final written = sync.writeAll([
+        for (final op in stored)
+          (
+            by: op['by'] as String,
+            type: op['type'] as String,
+            body: op['body'],
+            at: op['at'] as String,
+          ),
+      ], local: local);
+      for (final (i, op) in stored.indexed) {
+        if (written[i]['id'] != op['id']) throw StateError('ledger_sync_id');
       }
+      if (local.isNotEmpty) _local = Map<String, dynamic>.from(sync.local);
       _replayer = LedgerReplayer.resume(sync.head());
       for (final (i, index) in applied.indexed) {
         final result = results[index];
@@ -684,25 +718,50 @@ class Ledger extends ChangeNotifier {
 
   /// Turns this local ledger into a synced one (11 §2): the whole state goes
   /// into the engine's checkpoint and is sent as the genesis on the first
-  /// connection. [join]: start from the hub instead and merge this device's
-  /// own decisions and diary into the Space joined once it has been read
-  /// (11 §10, D18).
-  Future<void> startSync({LedgerSyncSetup? setup, bool join = false}) =>
+  /// connection. [join]: start from the Space read by the join flow
+  /// ([JoinStart.peeked], its engine file) and write this device's data as the
+  /// user decided ([JoinStart.plan], 11 §10) once read. A join with something
+  /// of this device's to merge and no plan is refused: nothing is merged
+  /// without the user's choices.
+  Future<void> startSync({LedgerSyncSetup? setup, JoinStart? join}) =>
       _serial(() async {
         _requireWritable();
         if (_sync != null) return;
+        final checkpoint = jsonDecode(_encodeCheckpoint()) as Json;
+        if (join != null &&
+            join.plan == null &&
+            hasJoinContent(checkpoint['state'] as Json)) {
+          throw const LedgerFailure('join_unresolved');
+        }
         if (setup != null) syncSetup = setup;
         final setupNow =
             syncSetup ?? (throw const LedgerFailure('ledger_unavailable'));
-        final checkpoint = jsonDecode(_encodeCheckpoint()) as Json;
         final SyncLedger sync;
-        if (join) {
-          final merge = mergeBodyOf(checkpoint['state'] as Json);
-          sync = SyncLedger.join(setupNow.hubSpace, setupNow.options(_saver()));
-          final local = {..._local, if (merge != null) 'pending_merge': merge};
-          for (final e in local.entries) {
-            sync.setLocal(e.key, e.value);
+        if (join != null) {
+          final options = setupNow.options(_saver());
+          final peeked = join.peeked;
+          // 11 §8: a Space read to its head just now knows this key's
+          // counters; without them stored, the first write or round would
+          // stop at `counter_unknown`.
+          if (peeked != null && options.counters.read() == null) {
+            options.counters.write((
+              n: peeked['n'] as int,
+              t: peeked['t'] as int,
+            ));
           }
+          sync = peeked == null
+              ? SyncLedger.join(setupNow.hubSpace, options)
+              : SyncLedger.open(peeked, options);
+          final plan = join.plan, planId = join.planId;
+          // One save: a stop between this device's values and the merge plan
+          // would join without the merge, and the plan's id marks it taken,
+          // so a plan file a stop left behind is not applied again (11
+          // §10.1).
+          sync.setLocalAll({
+            ..._local,
+            if (plan != null && !plan.isEmpty) 'pending_merge': plan.toJson(),
+            if (planId != null && planId.isNotEmpty) 'join_plan_done': planId,
+          });
         } else {
           sync = SyncLedger.adopt(
             setupNow.hubSpace,
@@ -715,6 +774,27 @@ class Ledger extends ChangeNotifier {
         _adoptEngine(sync);
         _notify();
       });
+
+  /// 11 §10.1: a synced ledger next to a saved [plan] it has neither pending
+  /// nor marked taken (`join_plan_done` equal to [id]): an older build saved
+  /// the file-local values one by one and stopped in between. The merge is
+  /// written as the user decided.
+  Future<void> restoreJoinPlan(JoinPlan plan, String id) => _serial(() async {
+    _requireWritable();
+    final sync = _sync;
+    final local = sync?.local;
+    if (sync == null ||
+        local == null ||
+        local['pending_merge'] != null ||
+        (id.isNotEmpty && local['join_plan_done'] == id)) {
+      return;
+    }
+    sync.setLocalAll({
+      if (!plan.isEmpty) 'pending_merge': plan.toJson(),
+      if (id.isNotEmpty) 'join_plan_done': id,
+    });
+    _local = Map<String, dynamic>.from(sync.local);
+  });
 
   /// Turns a synced ledger back into a local one (this device was removed
   /// from its Space): what it shows now, its own pending writes included,
@@ -731,7 +811,12 @@ class Ledger extends ChangeNotifier {
       'state': {..._replayer.state, 'space': space},
       'seen': _replayer.seen,
     });
-    final encoded = _encode(_device!, 0, checkpoint, const [], _local);
+    // As the desktop (11 §10.1): a merge or plan mark not yet written
+    // belongs to the Space being left, never to one made or joined next.
+    final local = {..._local}
+      ..remove('pending_merge')
+      ..remove('join_plan_done');
+    final encoded = _encode(_device!, 0, checkpoint, const [], local);
     _syncEpoch++;
     await persistence.write(encoded);
     _sync = null;

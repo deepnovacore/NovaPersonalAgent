@@ -333,6 +333,12 @@ class _DictationPadState extends State<DictationPad> {
     }
   }
 
+  /// At rest the pad is a faint wash of the text colour, so the glass
+  /// composer shows through instead of a solid patch; off glass, the inset
+  /// grey of other wells.
+  Color get _idleFill =>
+      novaGlassAvailable ? Nova.text.withValues(alpha: .07) : Nova.inset;
+
   @override
   Widget build(BuildContext context) {
     final dictation = widget.dictation, mode = widget.mode;
@@ -386,8 +392,8 @@ class _DictationPadState extends State<DictationPad> {
                 : live
                 ? (mode.armed ? Nova.red : Nova.voice)
                 : dictation.transcribing
-                ? Nova.page.withValues(alpha: 0)
-                : Nova.page,
+                ? _idleFill.withValues(alpha: 0)
+                : _idleFill,
             // Concentric with the composer pill: 26 less its 6 padding.
             borderRadius: BorderRadius.circular(20),
           ),
@@ -489,6 +495,18 @@ class DictationStatus extends StatelessWidget {
     'dictation_empty' => t(
       '没有识别到内容，草稿已保留',
       'No speech recognized. Draft preserved.',
+    ),
+    'experience_quota_exhausted' => t(
+      '今天的体验听写时长用完了，明天恢复；也可以在语音设置里填自己的服务。',
+      'Today’s trial dictation time is used up. It comes back tomorrow, or add your own service in voice settings.',
+    ),
+    'experience_busy' => t(
+      '体验听写现在有点忙，过一会儿再试。草稿给你留着。',
+      'Trial dictation is busy right now. Try again in a moment. Your draft is kept.',
+    ),
+    'experience_inactive' => t(
+      '体验码已失效，听写用不了了。可以在语音设置里填自己的服务。',
+      'The trial code is no longer active, so dictation is off. You can add your own service in voice settings.',
     ),
     'audio_in_use' => t(
       '麦克风正被其他功能使用',

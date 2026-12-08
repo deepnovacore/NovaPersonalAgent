@@ -100,6 +100,20 @@ Future<void> _openSettings(
   await tester.pumpAndSettle();
 }
 
+/// Opens the step-by-step cards that are still closed.
+Future<void> _openFolds(WidgetTester tester) async {
+  for (final slot in ['listen', 'think']) {
+    final head = find.byKey(ValueKey('call.fold.$slot'));
+    if (head.evaluate().isEmpty) continue;
+    if (find.byKey(ValueKey('call.fold.$slot.body')).evaluate().isNotEmpty) {
+      continue;
+    }
+    await tester.ensureVisible(head);
+    await tester.tap(head);
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<void> _switchTab(WidgetTester tester, Key tab) async {
   await tester.tap(find.byKey(tab));
   await tester.pumpAndSettle();
@@ -469,6 +483,12 @@ void main() {
     tester,
   ) async {
     await _openSettings(tester, initial: _validCascaded());
+    // Everything is set up, so the cards start closed: one line each.
+    expect(find.byKey(_asrProviderKey), findsNothing);
+    expect(find.text('听 · 语音识别'), findsOneWidget);
+    expect(find.text('想 · 对话模型'), findsOneWidget);
+    expect(find.text('说 · 朗读的声音'), findsOneWidget);
+    await _openFolds(tester);
     // Saved cascaded pipeline starts on tab 2 and hides the integrated fields.
     expect(find.byKey(_asrProviderKey), findsOneWidget);
     expect(find.byKey(_fastLlmProtocolKey), findsOneWidget);
@@ -486,6 +506,26 @@ void main() {
     expect(find.byKey(_keyKey), findsNothing);
     expect(find.byKey(_asrProviderKey), findsNothing);
     expect(find.byKey(_ttsProviderKey), findsNothing);
+  });
+
+  testWidgets('a card missing its key opens by itself and says so', (
+    tester,
+  ) async {
+    final initial = _validCascaded().copyWith(
+      fastLlm: const VoiceServiceConfiguration(
+        endpoint: 'https://example.com/v1/chat/completions',
+        model: 'fast-model',
+      ),
+    );
+    await _openSettings(tester, initial: initial);
+    // Hearing is set up and stays closed; thinking has no key and opens.
+    expect(find.byKey(const ValueKey('call.fold.listen.body')), findsNothing);
+    expect(find.byKey(const ValueKey('call.fold.think.body')), findsOneWidget);
+    expect(find.textContaining('还没配密钥'), findsWidgets);
+    // Closing it is the user's call, and it stays closed.
+    await tester.tap(find.byKey(const ValueKey('call.fold.think')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('call.fold.think.body')), findsNothing);
   });
 
   testWidgets('saving persists the selected tab pipeline', (tester) async {
@@ -541,10 +581,11 @@ void main() {
 
   testWidgets('English labels cover the step-by-step tab', (tester) async {
     await _openSettings(tester, initial: _validCascaded(), language: 'en');
+    await _openFolds(tester);
     expect(find.text('Service'), findsOneWidget);
-    expect(find.text('The reading voice'), findsOneWidget);
+    expect(find.text('Speak · the reading voice'), findsOneWidget);
     expect(find.text('API protocol'), findsOneWidget);
-    expect(find.text('Conversation model'), findsOneWidget);
+    expect(find.text('Think · conversation model'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(RegExp(r'[\u4e00-\u9fff]').hasMatch(_visibleText(tester)), isFalse);
   });
@@ -553,6 +594,7 @@ void main() {
     tester,
   ) async {
     await _openSettings(tester, initial: _validCascaded(), language: 'en');
+    await _openFolds(tester);
     await _openDropdown(tester, const ValueKey('fastLlm.provider'));
     for (final preset in modelPresets) {
       expect(find.text(preset.label('en')), findsWidgets, reason: preset.id);
@@ -576,10 +618,11 @@ void main() {
           }),
         },
       );
+      await _openFolds(tester);
       expect(find.text('服务'), findsOneWidget);
       expect(find.text('ASR'), findsNothing);
       expect(find.byKey(const ValueKey('ASR.endpoint')), findsNothing);
-      expect(find.text('对话模型'), findsOneWidget);
+      expect(find.text('想 · 对话模型'), findsOneWidget);
       expect(find.text('快速前脑模型'), findsNothing);
       expect(
         _textField(tester, const ValueKey('fastLlm.endpoint')).controller!.text,
@@ -660,6 +703,7 @@ void main() {
   testWidgets('ElevenLabs is never offered for recognition', (tester) async {
     await _openSettings(tester, initial: _validCascaded());
     await _switchTab(tester, _tabCascaded);
+    await _openFolds(tester);
     await _openDropdown(tester, _asrProviderKey);
     expect(find.text('ElevenLabs'), findsNothing);
     await _closeDropdown(tester);

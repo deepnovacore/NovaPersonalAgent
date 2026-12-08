@@ -1,3 +1,5 @@
+import '../sync/reminder_misses.dart';
+import 'reminder_marks.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'shared_idea_suggestions.dart';
@@ -420,11 +422,21 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               total: progress?['total'] as num? ?? 0,
             )
           : Icon(LucideIcons.lightbulb, size: 22, color: Nova.amber),
-      subtitle: hasMeta
-          ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
-          : null,
+      subtitle: switch ((
+        hasMeta
+            ? MetaLine(meta, urgent: {if (due?.urgent == true) due!.text})
+            : null,
+        kind == 'todo' ? reminderMissLine(row, widget.language) : null,
+      )) {
+        (final meta?, final miss?) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [meta, miss],
+        ),
+        (final meta, final miss) => meta ?? miss,
+      },
       trailing: kind == 'todo'
-          ? null
+          ? reminderBadge(row, widget.language)
           : Icon(LucideIcons.ellipsis, size: 18, color: Nova.tertiary),
       onTap: store.available
           ? () => kind == 'todo' ? _editTodo(item) : _rowActions(item)
@@ -1964,7 +1976,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, ReminderMisses.shared]),
     builder: (context, _) {
       final snapshot = store.snapshot, life = snapshot?.object('life') ?? {};
       final todos = _rows(life['todos']);
@@ -2037,6 +2049,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           child: RefreshIndicator(
             color: Nova.accent,
             backgroundColor: Nova.cell,
+            edgeOffset: MediaQuery.paddingOf(context).top,
             onRefresh: () async {
               if (widget.page == 1) {
                 await _runNews(() => store.command('news.refresh'));
@@ -2048,7 +2061,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               key: _viewport,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.only(
-                top: 4,
+                top: 4 + MediaQuery.paddingOf(context).top,
                 bottom: 104 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [

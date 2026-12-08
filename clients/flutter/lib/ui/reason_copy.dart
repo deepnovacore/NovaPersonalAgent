@@ -226,6 +226,10 @@ const _reasons = <String, (String, String)>{
     '需要你确认才能继续，回到前台后会重新开始这次任务',
     'This needs your confirmation; it restarts when you return to the app',
   ),
+  'wake_expired': (
+    '后台时间用完，还没开始；回到前台后会重新开始这次任务',
+    'Background time ran out before it started; it restarts when you return to the app',
+  ),
   'foreground_confirmation_expired': (
     '等待确认超过 2 小时，这次任务没有执行',
     'Confirmation waited more than 2 hours; this run did not execute',

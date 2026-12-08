@@ -5,6 +5,7 @@ import '../agent_core/scheduled_agent_runner.dart';
 import '../sync/space_task_runner.dart' show FileDeliveredTasks;
 import 'local_conversation_store.dart';
 import 'proactive_envelope.dart';
+import '../telemetry/telemetry.dart';
 
 /// Writes a proactive message into [conversation] once per [id]; a message
 /// already there (it may have come through the conversation sync) is kept.
@@ -28,6 +29,7 @@ Future<void> deliverProactive(
     'content': text,
     'proactive': envelope,
   }, external: true);
+  Telemetry.instance.count('usage', {'group': 'proactive', 'key': 'delivered'});
 }
 
 /// On first use, runs that ended within this window are still imported: a

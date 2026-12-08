@@ -256,6 +256,38 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     session.dispose();
   });
+  for (final (code, experience, expected) in [
+    ('provider_experience_quota_exhausted', true, '今天的体验通话时长用完了'),
+    ('provider_experience_busy', true, '过一会儿再打'),
+    ('provider_experience_replaced', true, '这一通已结束'),
+    ('provider_experience_revoked', true, '体验码已停用'),
+    ('provider_experience_upstream_unavailable', true, '暂时用不了'),
+    ('provider_experience_invalid_request', true, '暂时用不了'),
+    ('connection_http_401', true, '体验通话没接通'),
+  ]) {
+    testWidgets('$code never sends a trial caller to check a key', (
+      tester,
+    ) async {
+      final session = PanelSession()..error = code;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PhoneVoicePanel(
+              session: session,
+              petAvatar: PetAvatarStore(),
+              experience: experience,
+              onSettings: () {},
+              onStart: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(find.textContaining('密钥'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+    });
+  }
   testWidgets('capture failure is not mislabeled as a network failure', (
     tester,
   ) async {

@@ -74,6 +74,13 @@ test('§6 redact(ops) matches the hand-written redacted logs exactly', () => {
   assert.ok(checked >= 15)
 })
 
+test('§6 redact treats a checkpoint-shaped base that does not hold as the empty checkpoint', () => {
+  const c = (read('merge.json') as {cases: Case[]}).cases.find(item => item.redacted_ops && item.ops.some(op => (op as {type: string}).type === 'merge'))!
+  for (const base of [{state: {}, seen: {}}, {state: {space: 's1'}, seen: {}}, {state: emptyState('s1'), seen: 'x'}]) {
+    assert.deepEqual(redact(c.ops, base as unknown as Checkpoint), c.redacted_ops)
+  }
+})
+
 test('§6 redaction is idempotent and never changes replay, for every vector case', () => {
   let redactedSomething = false
   for (const file of scenarioFiles) {
@@ -191,8 +198,8 @@ test('§7.1 every cut of every scenario vector replays to the same checkpoint', 
         const head = replayFrom(emptyCheckpoint(c.space), c.ops.slice(0, k))
         assert.ok(isCheckpoint(c.space, JSON.parse(JSON.stringify(head))), `${file}: ${c.name} @${k} valid`)
         assert.deepEqual(replayFrom(head, c.ops.slice(k)), whole, `${file}: ${c.name} @${k}`)
-        // Redacting only the tail, with the head's seen ids, replays the same.
-        assert.deepEqual(replayFrom(head, redact(c.ops.slice(k), head.seen)), whole, `${file}: ${c.name} @${k} redacted tail`)
+        // Redacting only the tail, from the head it follows (its seen ids, and the state a merge compares with), replays the same.
+        assert.deepEqual(replayFrom(head, redact(c.ops.slice(k), head)), whole, `${file}: ${c.name} @${k} redacted tail`)
         cuts += 1
       }
     }

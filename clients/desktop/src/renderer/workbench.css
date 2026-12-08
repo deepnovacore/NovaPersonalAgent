@@ -483,7 +483,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench .message-role{margin-bottom:8px;letter-spacing:.04em;color:var(--ink-dim)}
 .workbench .chat-intro{margin:auto 0;max-width:520px;padding:24px 0}
 .workbench .chat-intro h1{font-size:25px;line-height:1.4;font-weight:600;margin-bottom:12px}
-.workbench .composer{margin:var(--space-3) var(--space-6) var(--space-6);border:1px solid var(--line);border-radius:var(--radius-xl);padding:var(--space-3);background:var(--surface-raised);box-shadow:var(--shadow-1)}
+.workbench .composer{margin:var(--space-3) var(--space-6) var(--space-6)}
 .workbench .composer textarea{font-size:14px;min-height:72px}
 .workbench .chat-home{border:0;padding:5px 9px;margin-right:4px;background:var(--accent-wash);color:var(--accent);font-size:12px;font-weight:500}
 .chat-new-messages{align-self:center;margin:6px 12px;color:var(--accent)!important;background:var(--accent-wash)!important}

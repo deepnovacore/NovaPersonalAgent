@@ -1777,3 +1777,9 @@ label.toggle-row:last-child,
 #tts-voice-section > input[type="text"], #tts-voice-section > #gemini-tts-settings > input { width: 100%; margin-top: 8px; }
 #tts-preview-status:empty { display: none; }
 #tts-preview-status[data-tone="warning"] { color: var(--warn); }
+/* 隐私与数据 · 查看发送内容: the exact JSON, monospaced and unformatted beyond its own indentation. */
+.telemetry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.telemetry-content [role="tablist"] { display: flex; gap: 6px; margin: 6px 0; }
+.telemetry-content [role="tab"] { border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.telemetry-content [role="tab"][aria-selected="true"] { background: var(--accent-wash); color: var(--ink); }
+.telemetry-content pre { margin: 0; padding: 12px; max-height: 320px; overflow: auto; border-radius: var(--radius-lg, 10px); background: var(--surface-sunken, var(--surface)); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }

@@ -88,7 +88,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
     const manifest = {
       name: 'nova-personal-agent-server', version: cli.version,
       description: 'Headless Nova Personal Agent service and terminal Space management.',
-      type: 'module', bin: {'npa-server': 'bin/npa-server.mjs'},
+      type: 'module', bin: {nearside: 'bin/nearside.mjs'},
       engines: {node: '>=22.14.0'}, os: [...new Set(platforms.map(([os]) => os))], cpu: [...new Set(platforms.map(([, cpu]) => cpu))],
       files: ['bin/', 'src/', 'runtime/dist/src/', 'runtime/dist/eval/', 'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'resources/', 'README.md', 'LICENSE'],
       dependencies: runtime.dependencies, bundleDependencies: await bundleServerRelay({root, stage, dependencies: runtime.dependencies}), license: cli.license,
@@ -102,7 +102,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
       await cp(join(root, 'runtime', path), join(stage, 'runtime', path), {recursive: true, filter: source => !source.endsWith('.map') && !source.endsWith('.d.ts')})
     }
     const expected = new Set()
-    const executables = new Set(['bin/npa-server.mjs'])
+    const executables = new Set(['bin/nearside.mjs'])
     for (const [index, target] of targets.entries()) {
       for (const file of [...SHARED_FILES, ...TARGET_FILES[target]]) {
         const path = `resources/${target}/${file}`
@@ -119,7 +119,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
     const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['pack', stage, '--ignore-scripts', '--pack-destination', output, '--json'], {encoding: 'utf8'})
     if (result.status !== 0) throw new Error(result.stderr || 'server npm pack failed')
     const [{filename, files}] = JSON.parse(result.stdout)
-    const allowed = new Set(['package.json', 'README.md', 'LICENSE', 'bin/npa-server.mjs', 'src/command.mjs',
+    const allowed = new Set(['package.json', 'README.md', 'LICENSE', 'bin/nearside.mjs', ...['command', 'home', 'service', 'doctor', 'onboard'].map(name => `src/${name}.mjs`),
       'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'runtime/dist/src/news/sources.json', ...expected,
       ...['LICENSE', 'NOTICE.md', 'PATCH-NOTICE.md'].map(name => `runtime/dist/src/memory/voicemem-sdk/${name}`),
       'node_modules/@nova-personal-agent/relay/package.json'])

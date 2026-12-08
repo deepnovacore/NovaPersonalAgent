@@ -5,6 +5,7 @@ import 'dart:math';
 import 'chatgpt_accounts.dart';
 import 'model_catalog.dart';
 import 'model_presets.dart';
+import '../telemetry/telemetry.dart';
 
 class AgentFailure implements Exception {
   const AgentFailure(this.code);
@@ -175,6 +176,62 @@ class ModelConfiguration {
           ['qwen-flash', 'qwen3-vl-plus'].contains(model);
 }
 
+/// [source], with the time to its first output and any failure counted for
+/// usage statistics (provider preset, failure class; nothing else). Every
+/// model path goes through it: cloud, the iOS native transfer, on-device.
+Stream<Map<String, dynamic>> countedModelStream(
+  ModelConfiguration configuration,
+  Stream<Map<String, dynamic>> source,
+) {
+  final provider = telemetryProviderOf(configuration);
+  final started = Stopwatch()..start();
+  var first = true;
+  // A transformer, not a generator: [source] is listened to at once, as
+  // callers counting activity from the listen expect.
+  return source.transform(
+    StreamTransformer.fromHandlers(
+      handleData: (delta, sink) {
+        // The on-device model still loading is not its first word.
+        if (first && !delta.containsKey(localWakingDelta)) {
+          first = false;
+          Telemetry.instance.count('latency', {
+            'provider': provider,
+            'bucket': telemetryLatencyBucket(started.elapsed),
+          });
+        }
+        sink.add(delta);
+      },
+      handleError: (error, stack, sink) {
+        if (error is AgentFailure && error.code != 'cancelled') {
+          final (kind, httpClass) = telemetryModelFailure(
+            error.code,
+            error is ModelRequestFailure ? error.status : null,
+          );
+          Telemetry.instance.count('model_error', {
+            'provider': provider,
+            'http_class': httpClass,
+            'kind': kind,
+            'phase': first ? 'connect' : 'stream',
+          });
+        }
+        sink.addError(error, stack);
+      },
+    ),
+  );
+}
+
+/// The provider as usage statistics name it: a preset id from this
+/// repository, or `experience`, `chatgpt`, `local` or `custom`; never the
+/// endpoint or the model name.
+String telemetryProviderOf(ModelConfiguration configuration) =>
+    configuration.isLocal
+    ? 'local'
+    : configuration.isExperienceGateway
+    ? 'experience'
+    : configuration.protocol == ModelProtocol.chatgptResponses
+    ? 'chatgpt'
+    : telemetryProvider(ModelPreset.forEndpoint(configuration.endpoint)?.id);
+
 /// One client per turn: cancellation closes connections, including a pending open.
 class ModelClient {
   ModelClient({
@@ -210,7 +267,18 @@ class ModelClient {
     _http?.close(force: true);
   }
 
+  /// [_stream], with the time to the first output and any failure counted
+  /// for usage statistics (see [countedModelStream]).
   Stream<Map<String, dynamic>> stream(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) => countedModelStream(
+    configuration,
+    _stream(configuration, messages, tools: tools),
+  );
+
+  Stream<Map<String, dynamic>> _stream(
     ModelConfiguration configuration,
     List<Map<String, dynamic>> messages, {
     List<Map<String, dynamic>> tools = const [],

@@ -8,6 +8,7 @@ import '../space/space_root.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
 import '../experience/experience_session.dart';
+import '../experience/experience_voice.dart';
 import '../experience/experience_code_dialog.dart';
 import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
@@ -18,6 +19,8 @@ import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
 import '../sync/space_schedules.dart';
+import '../sync/reminder_actions.dart';
+import '../sync/reminder_misses.dart';
 import '../sync/schedule_reminders.dart';
 import '../sync/schedule_view.dart' show ScheduleSpaceView;
 import '../sync/work_log.dart' show WorkModel, scheduleKey;
@@ -66,8 +69,14 @@ import '../voice/auto_read.dart';
 import '../voice/voice_provider_factory.dart';
 import '../voice/avatar/avatar_availability.dart';
 import '../voice/avatar/avatar_call_page.dart';
+import '../voice/avatar/avatar_contract.dart' show AvatarLook;
 import '../voice/avatar/avatar_look_sheet.dart';
 import '../voice/avatar/avatar_service.dart';
+import '../voice/avatar/rtc/rtc_avatar_call.dart';
+import '../voice/avatar/rtc/rtc_call_api.dart';
+import '../voice/avatar/rtc/rtc_call_context.dart';
+import '../voice/avatar/rtc/rtc_config.dart';
+import '../voice/avatar/rtc/rtc_engine.dart';
 import '../agent/native_chat_task.dart';
 import '../agent/phone_channel.dart';
 import '../agent/phone_run.dart';
@@ -75,6 +84,8 @@ import 'phone_control_page.dart';
 import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/shell_jobs.dart';
+import '../agent_core/model_presets.dart' show ModelPreset;
+import '../settings/model_settings_backend.dart' show LocalModelSettingsBackend;
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
@@ -98,12 +109,16 @@ import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
 import '../photos/photo_summary.dart';
 import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
-import 'new_task_sheet.dart';
+import 'device_menu.dart';
 import 'task_device_filter.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import '../telemetry/telemetry.dart';
+import 'privacy_data_page.dart';
 import 'motion.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/cupertino.dart';
@@ -408,20 +423,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     origin: ExperienceSession.origin,
     cacheDirectory: getApplicationCacheDirectory,
   );
+
+  /// Avatar video enlarged rather than whole; restored with the preferences.
+  final _avatarZoom = ValueNotifier<bool>(false);
   late final _avatarAvailability = AvatarAvailability(
     enrolled: () async =>
         _canUseExperience && await _experienceSession.enrolled(),
     fetch: _avatarService.characters,
   )..addListener(_avatarChanged);
   // A code redeemed anywhere (settings, the sample chooser, the chat) may
-  // open calls, and changes what Me says about the trial.
+  // open calls and dictation, and changes what Me says about the trial.
   late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
       .listen((_) {
         unawaited(_avatarAvailability.refresh());
         _readExperienceEnrolled();
+        // Composers re-check whether they can dictate.
+        VoiceSettings.saved.value++;
       });
   AvatarHint? _avatarHint;
   AvatarCallSetup? _avatarCall;
+
+  /// Where avatar calls go over TRTC; null keeps the WebSocket lease path.
+  static final _rtcOrigin = rtcOriginFromEnvironment();
+  RtcAvatarCall? _rtcCall;
+
+  /// The look [_rtcCall] shows.
+  String? _rtcCharacter;
   bool _lookDot = false, _switchingLook = false;
   SpaceLeave? _spaceLeave;
   bool get _canUseExperience => widget.space?.mode == SpaceMode.standalone;
@@ -454,7 +481,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _callSheetOpen = false, _resumeVoiceAfterCall = false;
   VoiceDelegateBridge? voiceDelegates;
   (bool, bool, bool)? _voiceUiState;
-  final voiceSettings = VoiceSettings();
+  late final voiceSettings = VoiceSettings(
+    experience: _canUseExperience
+        ? (slot) => experienceVoice(_experienceSession, slot)
+        : null,
+    experienceHeld: _canUseExperience ? _experienceSession.enrolled : null,
+  );
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
 
@@ -466,6 +498,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The running call hears and speaks on the phone (the mint dot).
   bool _callOnDevice = false;
+
+  /// The running call goes through the experience gateway.
+  bool _callExperience = false;
 
   Future<CallClips?> _callClips() => callClipsFor(
     presetId: PersonaStore.shared.persona.preset,
@@ -670,6 +705,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _resumed = _ResumeObserver(() {
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
     _reminders?.refresh(force: true);
     unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
@@ -680,7 +717,71 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (_photos case final photos?) photos.recheck();
     // 15 §P4: tasks handed to the phone run only in the foreground.
     _tasks.poke();
+    unawaited(_reportSetup());
   });
+
+  /// Today's setup snapshot for usage statistics: which kind of model and
+  /// voice path is in use, never an address, key or model name. Read from
+  /// what is saved on the device only: no token refresh, no trial lease.
+  Future<void> _reportSetup() async {
+    final telemetry = Telemetry.instance;
+    await telemetry.ready;
+    if (!telemetry.usage || !mounted) return;
+    try {
+      telemetry.setup('text_provider', await _savedTextProvider());
+      final voice = await voiceSettings.readDraft();
+      telemetry.setup(
+        'voice_mode',
+        voice == null
+            ? 'none'
+            : (voice.pipeline == VoicePipeline.integrated
+                      ? 'integrated_${voice.integratedProfile.name}'
+                      : 'cascaded_${voice.asrProvider.name}')
+                  .toLowerCase(),
+      );
+      telemetry.setup('space_mode', widget.space?.mode.name ?? 'standalone');
+    } catch (_) {}
+  }
+
+  Future<String> _savedTextProvider() async {
+    final settings = agentCore?.settings ?? ModelSettings();
+    if (await settings.chatGpt.active() != null) return 'chatgpt';
+    final record = await settings.readConversationDraft();
+    if (record == null) return 'none';
+    final protocol = ModelProtocol.values.asNameMap()[record['protocol']];
+    final model = record['model'];
+    if (protocol == ModelProtocol.local) return 'local';
+    final endpoint = record['endpoint'];
+    if (model is! String || endpoint is! String) return 'custom';
+    try {
+      // Only classified: the placeholder key never leaves this method.
+      return telemetryProviderOf(
+        ModelConfiguration(
+          endpoint: endpoint,
+          model: model,
+          key: 'saved',
+          protocol: protocol ?? ModelProtocol.chatCompletions,
+        ),
+      );
+    } catch (_) {
+      return 'custom';
+    }
+  }
+
+  /// Once, a moment after the shell first shows: the usage statistics
+  /// question (board ①). Waits for the counter to load its preferences.
+  Future<void> _askTelemetry() async {
+    final telemetry = Telemetry.instance;
+    for (var i = 0; i < 20 && !telemetry.opened; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted || !telemetry.shouldAsk) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    await askTelemetryOnce(context, language: language);
+    unawaited(_reportSetup());
+  }
+
   bool _takingShared = false;
 
   /// More was shared than one message: the next goes once this one is sent.
@@ -756,10 +857,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final opened = await ScheduleWake.takeOpened();
     final host = agentCore;
     if (!mounted || host == null) return;
-    if (openedMessage(opened) case final target?) {
+    final message = opened == null
+        ? null
+        : (
+            task: opened.task,
+            conversation: opened.conversation,
+            message: opened.message,
+          );
+    if (openedMessage(message) case final target?) {
       await _openMessage(target.conversation, target.message);
     } else if (opened?.task case final id?) {
       _openTask(id);
+    } else if (opened?.todo != null) {
+      // A todo's reminder: 朝暮 shows it on its day, with its reminder.
+      setState(() => _tab = HomeTab.timeline);
     }
   }
 
@@ -924,6 +1035,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_permissions.refresh());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
     SpaceStorage.runScoped(SpaceStorage.active, _initialize);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_askTelemetry());
+    }
+    unawaited(_reportSetup());
   }
 
   void _initialize() {
@@ -976,14 +1091,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         records: records,
         language: () => language,
         present: _presentCall,
-        voiceReady: () async => await voiceSettings.read() != null,
+        // Never the experience voice here: the other party's audio would go
+        // through our gateway.
+        voiceReady: () async =>
+            await voiceSettings.read(allowExperience: false) != null,
         openVoiceSettings: () async {
           if (mounted) {
             await showVoiceSettings(context, voiceSettings, language: language);
           }
         },
         createProvider: () async {
-          final config = await voiceSettings.read();
+          final config = await voiceSettings.read(allowExperience: false);
           return config == null
               ? null
               : createVoiceProvider(config, language: language);
@@ -1070,13 +1188,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_openAgentCore());
     unawaited((feishu ??= FeishuHost()).open().catchError((Object _) {}));
     unawaited(_watchOfflineVoice());
-    // iOS asks nothing at launch: calendar, reminders and notifications are
-    // requested from Connectors or by the first task that needs them.
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_prepareStartupPermissions());
-      });
-    }
+    // Nothing is asked at launch: calendar, reminders and notifications are
+    // requested from Connectors or by the first task or reminder needing them.
+    _bindReminders();
+    ScheduleWake.onReminderAction(() => unawaited(_takeReminderActions()));
+    unawaited(_takeReminderActions());
+    unawaited(_takeReminderMisses());
+  }
+
+  /// Reminders that could not show here, marked on their todos; the marks
+  /// go once the todo moves on or notifications are back.
+  Future<void> _takeReminderMisses() async {
+    final misses = ReminderMisses.shared;
+    await misses.load();
+    misses.add(await ScheduleWake.takeUndelivered());
+    final readiness = await ScheduleWake.reminderReadiness();
+    if (!mounted || lifeHost.store?.snapshot == null) return;
+    misses.prune(
+      _todoRows(),
+      notificationsOn: readiness?.notifications == 'granted',
+    );
   }
 
   OfflineVoiceAutoEnable? _offlineVoice;
@@ -1142,25 +1273,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           save: saved.saveAvatarHintSeen,
         );
       });
+      _avatarZoom.value = saved.avatarZoom;
       unawaited(_avatarAvailability.refresh());
       NovaAppearance.setLanguage(language);
+      Telemetry.instance.language = language;
       announceAssistantName(_assistantName);
     }
     await saved.retireRuntimeConnection();
-  }
-
-  /// Android only: the one-time notification request it has always made.
-  Future<void> _prepareStartupPermissions() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      if (preferences.getBool('notifications_requested_v1') != true) {
-        await ScheduleWake.requestNotifications();
-        await preferences.setBool('notifications_requested_v1', true);
-      }
-    } catch (_) {
-      // A native channel failure can be retried on the next app launch.
-    }
   }
 
   /// Standalone Space chat owns local execution.
@@ -1831,6 +1950,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _lifeChanged() {
+    if (_reminderActionsWaiting) unawaited(_takeReminderActions());
+    if (lifeHost.store?.snapshot != null) {
+      ReminderMisses.shared.prune(_todoRows());
+    }
     _attachSpaceLogs();
     _showRemovedNotice();
     if (mounted) setState(() {});
@@ -1981,58 +2104,304 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return devices.any((d) => d.device == v && !d.here) ? v : null;
   }
 
-  /// 「新建任务」: with another device in the Space, asks what and where
-  /// (board cross-device-1206 ②); alone, a new conversation here as before.
+  /// 「新建任务」: straight into an empty task chat; with another device in
+  /// the Space, the task bar says where it will run (board task-entry-1207 B).
   Future<void> _newTask() async {
-    final devices = _spaceDevices();
-    if (!hasOtherDevices(devices) || _tasks.model == null) {
-      return _newChat();
+    final id = await _newChat();
+    if (id == null) return;
+    // Ready to type, as a new message would be.
+    await WidgetsBinding.instance.endOfFrame;
+    // Still looking at that task: not another one opened meanwhile, not
+    // after a switch of tab, nor under a call that took the whole screen.
+    final fullCall = _phoneVoiceExpanded && phoneVoice != null;
+    if (mounted &&
+        _tab == HomeTab.tasks &&
+        _taskOpen &&
+        chatId == id &&
+        !fullCall) {
+      localConversation.currentState?.focusInput();
     }
-    final request = await showNewTaskSheet(
-      context,
-      devices: devices,
-      language: language,
-    );
-    if (request == null || !mounted) return;
-    // The Space may have changed while the sheet was open: pick from it now.
-    final now = _tasks.model == null ? const <SpaceDevice>[] : _spaceDevices();
-    final here = now.where((d) => d.here).firstOrNull;
-    final target = request.target == 'auto'
-        ? autoTarget(now)
-        : now.where((d) => d.device == request.target).firstOrNull;
-    if (target == null || target.here || request.target == here?.device) {
-      final acceptance = request.acceptance.isEmpty
-          ? ''
-          : '\n\n${_t('怎样算完成：', 'Done when: ')}${request.acceptance.join(_t('；', '; '))}';
-      return _newChat(send: '${request.goal}$acceptance');
-    }
-    await _handToDevice(request.goal, request.acceptance, target);
   }
 
-  /// A new task conversation whose work runs on [target]: the request and the
-  /// hand-over reply are written at once, its card shows the progress and
-  /// the result comes back to it.
+  /// Where each new, still empty task goes once its first message is sent:
+  /// `auto`, `''` for this device, or a device id.
+  final _taskTargets = <String, String>{};
+
+  /// Tasks being handed over right now, so a second tap cannot run them here.
+  final _handingOff = <String>{};
+
+  String get _taskSpace => SpaceStorage.active?.id ?? '';
+
+  /// The device choice for the new task [conversation]: the one picked for
+  /// it, else the last one picked in this Space, else automatic. Null when
+  /// it can only run here, or it is no longer new.
+  String? _taskTarget(String conversation) {
+    final devices = _tasks.model == null
+        ? const <SpaceDevice>[]
+        : _spaceDevices();
+    // Only a task: the main conversation always runs here.
+    if (!hasOtherDevices(devices) || conversation == ConversationStore.mainId) {
+      return null;
+    }
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    if (row == null ||
+        row['source_todo'] != null ||
+        (row['messages'] as List? ?? []).isNotEmpty) {
+      return null;
+    }
+    bool ok(String v) =>
+        v == 'auto' ||
+        v.isEmpty ||
+        devices.any((d) => d.device == v && !d.here);
+    final picked = _taskTargets[conversation];
+    // A device picked for this task and gone since is not swapped for
+    // another behind the user's back: [_holdSend] asks for a new pick.
+    if (picked != null) return picked;
+    final last = preferences?.taskDevice(_taskSpace);
+    if (last != null && ok(last)) return last;
+    return 'auto';
+  }
+
+  /// Why the first message of [conversation] cannot go yet, or null: the
+  /// device picked for it has left the Space, or attachments would go to
+  /// another device.
+  String? _holdSend(String conversation, bool files) {
+    final choice = _taskTarget(conversation);
+    if (choice == null) return null;
+    final devices = _spaceDevices();
+    if (choice != 'auto' &&
+        choice.isNotEmpty &&
+        !devices.any((d) => d.device == choice && !d.here)) {
+      return _t(
+        '选的设备已不在空间里，换一台再发',
+        'That device has left the Space. Pick another, then send.',
+      );
+    }
+    if (files && _resolveTarget(choice) != null) {
+      return _t(
+        '交给别的设备时先只发文字，附件稍后再发',
+        'Another device takes words only. Send the attachments afterwards.',
+      );
+    }
+    return null;
+  }
+
+  /// The device [choice] means now; null for this device.
+  SpaceDevice? _resolveTarget(String choice) {
+    final devices = _spaceDevices();
+    final target = choice == 'auto'
+        ? autoTarget(devices)
+        : devices.where((d) => d.device == choice).firstOrNull;
+    return target == null || target.here ? null : target;
+  }
+
+  /// The first message of a new task bound for another device: handed over
+  /// instead of answered here. False when it stays on this device.
+  Future<bool> _handOffFirst(String conversation, String text) async {
+    if (_handingOff.contains(conversation)) return true;
+    final choice = _taskTarget(conversation);
+    final target = choice == null ? null : _resolveTarget(choice);
+    if (target == null) return false;
+    _handingOff.add(conversation);
+    try {
+      await _handToDevice(text.trim(), target, conversation: conversation);
+    } finally {
+      _handingOff.remove(conversation);
+    }
+    return true;
+  }
+
+  /// Picks where the new task [conversation] runs, from the task bar.
+  Future<void> _pickTaskDevice(BuildContext anchor, String conversation) async {
+    final current = _taskTarget(conversation);
+    if (current == null) return;
+    final devices = _spaceDevices();
+    final auto = autoTarget(devices);
+    final here = devices.where((d) => d.here).firstOrNull;
+    final picked = await showDeviceMenu(
+      anchor,
+      keyPrefix: 'task.device',
+      current: current,
+      items: [
+        DeviceMenuItem(
+          value: 'auto',
+          icon: LucideIcons.sparkles,
+          title: _t('自动', 'Automatic'),
+          detail: auto == null
+              ? null
+              : _t('会交给 ${auto.name} 做', '${auto.name} will do it'),
+          divider: true,
+        ),
+        DeviceMenuItem(
+          value: '',
+          icon: deviceIcon(here?.kind ?? thisDeviceKind),
+          title: _t('本机', 'This device'),
+        ),
+        for (final d in devices)
+          if (!d.here) deviceMenuItem(d, language),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _taskTargets[conversation] = picked);
+    unawaited(preferences?.saveTaskDevice(_taskSpace, picked));
+  }
+
+  /// The line under a task's title: where it runs. A new task's is a pull-
+  /// down; once the first message is sent it only says where, since a task
+  /// does not move. Null when the Space has no other device.
+  Widget? _taskDeviceLine(String conversation) {
+    final devices = _tasks.model == null
+        ? const <SpaceDevice>[]
+        : _spaceDevices();
+    if (!hasOtherDevices(devices)) return null;
+    final choice = _taskTarget(conversation);
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    if (choice == null && row?['source_todo'] != null) return null;
+    final SpaceDevice? device;
+    final String name;
+    if (choice != null) {
+      device = _resolveTarget(choice);
+    } else {
+      final id = _conversationDevice(conversation);
+      device = devices.where((d) => d.device == id).firstOrNull;
+    }
+    // A pick whose device has since left the Space asks for another.
+    final gone =
+        choice != null &&
+        choice != 'auto' &&
+        choice.isNotEmpty &&
+        device == null;
+    name = gone
+        ? _t('选个设备', 'Pick a device')
+        : device?.name ?? _t('本机', 'This device');
+    final icon = deviceIcon(device?.kind ?? thisDeviceKind);
+    final text = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: Nova.secondary,
+    );
+    if (choice != null) {
+      return Builder(
+        builder: (anchor) => Semantics(
+          button: true,
+          label: _t('在 $name 做，点按更换', 'Runs on $name; tap to change'),
+          excludeSemantics: true,
+          onTap: () => unawaited(_pickTaskDevice(anchor, conversation)),
+          child: GestureDetector(
+            key: const ValueKey('task.device'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => unawaited(_pickTaskDevice(anchor, conversation)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: NovaGlass(
+                fallback: BoxDecoration(
+                  color: Nova.cell,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_t('在 ', 'On '), style: text),
+                      Icon(icon, size: 13, color: Nova.secondary),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.copyWith(color: Nova.text),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        LucideIcons.chevronDown,
+                        size: 13,
+                        color: Nova.secondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final online = device == null || deviceOnline(device);
+    return GestureDetector(
+      key: const ValueKey('task.device.fixed'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => NovaFloatingNotice.show(
+        context,
+        title: device == null
+            ? _t(
+                '在本机做，换设备请新建任务',
+                'Runs here. Start a new task to use another device.',
+              )
+            : _t(
+                '已交给 ${device.name}，换设备请新建任务',
+                'With ${device.name}. Start a new task to use another device.',
+              ),
+        tone: NovaNoticeTone.info,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: Nova.secondary),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text,
+              ),
+            ),
+            if (device != null) ...[
+              Text(' · ', style: text),
+              PresenceDot(online: online),
+              const SizedBox(width: 4),
+              Text(
+                online ? _t('在线', 'Online') : _t('上线后开始', 'Starts once online'),
+                style: text,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A task whose work runs on [target]: the request and the hand-over reply
+  /// are written at once into [conversation] (a new one when null), its card
+  /// shows the progress and the result comes back to it.
   Future<void> _handToDevice(
     String goal,
-    List<String> acceptance,
-    SpaceDevice target,
-  ) async {
+    SpaceDevice target, {
+    String? conversation,
+  }) async {
     final store = agentCore?.store;
     if (store == null) return;
-    final id = await store.create();
+    final id = conversation ?? await store.create();
     final title = goal.length > 40 ? goal.substring(0, 40) : goal;
     await store.setAutoTitle(id, title);
-    await store.append(id, {
-      'role': 'user',
-      'content': acceptance.isEmpty
-          ? goal
-          : '$goal\n\n${_t('怎样算完成：', 'Done when: ')}${acceptance.join(_t('；', '; '))}',
-    });
+    await store.append(id, {'role': 'user', 'content': goal});
     String? error;
     try {
       _tasks.create(
         goal: goal,
-        acceptance: acceptance,
+        acceptance: const [],
         title: title,
         conversation: id,
         executor: target.device,
@@ -2044,7 +2413,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       'role': 'assistant',
       'content': mentionReply(goal, target.name, error),
     });
-    if (!mounted) return;
+    _taskTargets.remove(id);
+    // A task handed over from its own chat stays where the user is now.
+    if (!mounted || conversation != null) return;
     setState(() {
       taskChatId = id;
       _taskOpen = true;
@@ -2158,15 +2529,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       NoticePrefsStore.shared.pushed.addListener(_noticePrefsChanged);
     }
     final repository = localSchedules?.repository;
-    if (!identical(_reminders?.repository, repository)) {
+    // A trial Space is someone else's sample: its todos never ring here.
+    final todos = !_experience;
+    if (_reminders == null ||
+        !identical(_reminders?.repository, repository) ||
+        (_reminders?.todos != null) != todos) {
+      final had = _reminders != null;
+      final off = repository == null && !todos;
       _reminders?.dispose();
-      // Another Space, or none that runs tasks here: its reminders go too.
-      if (_reminders != null && repository == null) {
-        unawaited(ScheduleWake.remind(const []));
-      }
-      _reminders = repository == null
+      // Only turning reminders off clears what was booked. A replacement
+      // books its own set on creation (overdue and snoozed ones kept), and
+      // another Space's set is cleared by SpaceRoot before this shell opens.
+      if (had && off) unawaited(ScheduleWake.remind(const [], clear: true));
+      _reminders = off
           ? null
-          : ScheduleReminders(repository: repository, space: _reminderSpace);
+          : ScheduleReminders(
+              repository: repository,
+              space: _reminderSpace,
+              todos: todos ? _todoRowsReady : null,
+              todoChanges: todos ? lifeHost : null,
+            );
     }
     final work = repository == null ? null : _spaceLogs?.work;
     if (!identical(_remindersWork?.$1, work)) {
@@ -2184,6 +2566,45 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.refresh();
     _scheduleSpaceTick.value++;
   }
+
+  /// Buttons pressed on todo reminders, applied once life is open; kept
+  /// saved until written (see [ReminderActionInbox]).
+  bool _reminderActionsBusy = false, _reminderActionsWaiting = true;
+  final _reminderInbox = ReminderActionInbox();
+  Future<void> _takeReminderActions() async {
+    _reminderActionsWaiting = true;
+    if (_reminderActionsBusy || lifeHost.store?.snapshot == null) return;
+    _reminderActionsBusy = true;
+    try {
+      while (_reminderActionsWaiting) {
+        _reminderActionsWaiting = false;
+        final done = await _reminderInbox.drain(
+          row: (todo) => _todoRows()
+              .whereType<Map>()
+              .where((r) => r['id'] == todo)
+              .firstOrNull,
+          write: (update, opId) => lifeHost.mutate(update, operationId: opId),
+        );
+        // A stale press may have moved a native alarm: book the plan again.
+        _reminders?.refresh(force: true);
+        if (!done) {
+          // Life not ready for writes: the next life change tries again.
+          _reminderActionsWaiting = true;
+          break;
+        }
+      }
+    } finally {
+      _reminderActionsBusy = false;
+    }
+  }
+
+  /// Null until life is open: the planner then books nothing yet.
+  List<Object?>? _todoRowsReady() => lifeHost.store?.snapshot == null
+      ? null
+      : lifeHost.store!.snapshot!.object('life')['todos'] as List? ?? const [];
+
+  List<Object?> _todoRows() =>
+      lifeHost.store?.snapshot?.object('life')['todos'] as List? ?? const [];
 
   /// Board B ④: who else is in the Space, for the schedule pages.
   final _scheduleSpaceTick = ValueNotifier<int>(0);
@@ -2221,6 +2642,129 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (!mounted) return;
     setState(() {});
     _maybeShowAvatarHint();
+  }
+
+  void _releaseRtcCall() {
+    final rtc = _rtcCall;
+    if (rtc == null) return;
+    _rtcCall = null;
+    rtc.dispose();
+    unawaited(audioOwner.release(rtc, () async {}));
+  }
+
+  /// An avatar call over TRTC: the server bot listens to the microphone and
+  /// answers with this phone's persona and memory; the phone keeps the turns.
+  /// Returns false when the call should go ahead another way instead.
+  Future<bool> _startRtcCall(
+    AvatarCharacter character,
+    PhoneVoiceSession call,
+    String conversation,
+    String personal,
+  ) async {
+    final origin = _rtcOrigin;
+    if (origin == null) return false;
+    final memory = call.spaceMode == SpaceMode.standalone
+        ? call.localMemory?.summary() ?? ''
+        : '';
+    final recent = <RtcContextTurn>[
+      for (final m in call.store.conversation(conversation)['messages'] as List)
+        if (m is Map &&
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            m['tool_calls'] == null &&
+            m['nova_welcome'] != true &&
+            m['content'] is String)
+          RtcContextTurn(m['role'] as String, m['content'] as String),
+    ];
+    final portrait = await _avatarService
+        .portrait(character)
+        .timeout(const Duration(seconds: 2), onTimeout: () => null);
+    if (!mounted || chatId != conversation) return true;
+    late final RtcAvatarCall rtc;
+    rtc = RtcAvatarCall(
+      api: RtcCallApi(
+        origin: origin,
+        token: () async => _experienceSession.token(
+          await _experienceSession.enrolledTester(),
+          'avatar',
+        ),
+        echo: rtcPilotEcho,
+      ),
+      engine: TrtcEngine.create,
+      look: AvatarLook(name: character.name(language), portrait: portrait),
+      requestMicrophone: requestMicrophone,
+      context: buildRtcCallContext(
+        locale: language == 'zh' ? 'zh-CN' : 'en',
+        character: character.id,
+        assistantName: _assistantName,
+        persona: personaContext(
+          PersonaStore.shared.persona,
+          language: language,
+          userName: UserNameStore.shared.name,
+        ),
+        memorySummary: memory,
+        profile: personal,
+        recentTurns: recent,
+      ),
+      onTurn: (turn) {
+        final id = 'rtc:${rtc.callId}:${turn.turn}';
+        unawaited(
+          call.store
+              .upsertVoiceMessage(
+                conversation,
+                itemId: '$id:${turn.role}',
+                role: turn.role,
+                text: turn.text,
+                turnId: id,
+              )
+              .catchError((Object _) {}),
+        );
+      },
+      onEnded: (failure) {
+        if (!mounted || !identical(_rtcCall, rtc)) return;
+        setState(_releaseRtcCall);
+        _dismissPhoneVoice();
+        if (failure != null && failure != 'call_paused_by_system') {
+          NovaFloatingNotice.show(
+            context,
+            title: _t('数字人通话已结束', 'Avatar call ended'),
+            detail: avatarEndedReason(failure, language),
+            tone: NovaNoticeTone.warning,
+          );
+        }
+      },
+    );
+    // The call holds the phone's audio: read-aloud stops, and neither it nor
+    // dictation can take the session or the microphone while it lasts.
+    await speechPlayer.stop();
+    try {
+      await audioOwner.acquire(rtc, () async {});
+    } on StateError {
+      rtc.dispose();
+      return false;
+    }
+    if (!mounted || chatId != conversation) {
+      unawaited(audioOwner.release(rtc, () async {}));
+      rtc.dispose();
+      return true;
+    }
+    setState(() {
+      _rtcCall = rtc;
+      _rtcCharacter = character.id;
+    });
+    try {
+      await rtc.start();
+      return true;
+    } catch (error) {
+      if (mounted && identical(_rtcCall, rtc)) setState(_releaseRtcCall);
+      if (error case RtcCallFailure(:final code)) {
+        if (code == 'cancelled') return true;
+        if (avatarAuthCodes.contains(code) && mounted) {
+          _avatarAvailability.clear();
+        }
+      }
+      if (error case StateError(message: 'microphone_denied')) rethrow;
+      return false;
+    }
   }
 
   void _releaseAvatarCall() {
@@ -2274,8 +2818,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // it has already picked the saved look, which choosing must still change.
     final starting = _phoneVoiceStarting;
     final running =
+        _rtcCall != null ||
         call != null && (call.active || call.connecting || starting);
-    final current = running
+    final current = _rtcCall != null
+        ? _rtcCharacter
+        : running
         ? _avatarCall?.character.id ?? (starting ? saved.avatarCharacter : null)
         : saved.avatarCharacter;
     final choice = await showAvatarLookSheet(
@@ -2285,6 +2832,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       petAvatar: petAvatarStore,
       language: language,
       portrait: _avatarService.portrait,
+      // Framing applies to the TRTC video only: not offered where it would
+      // change nothing (no TRTC here, or a call on the older stream).
+      zoom: _rtcOrigin != null && _avatarCall == null ? _avatarZoom : null,
+      onZoom: (zoom) {
+        _avatarZoom.value = zoom;
+        unawaited(saved.saveAvatarZoom(zoom).catchError((_) {}));
+      },
     );
     if (choice == null || !mounted) return;
     try {
@@ -2293,6 +2847,59 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Not compared with the look shown when the sheet opened: a start may
     // since have fallen back to voice, so the call's real look decides below.
     if (!running || !mounted) return;
+    // A call still dialling finishes first: a restart would be refused while
+    // it does, and ending it then would leave no call at all.
+    while (_phoneVoiceStarting && mounted) {
+      await _phoneVoiceStarted?.future;
+    }
+    if (!mounted) return;
+    // A TRTC call: ended quietly (not as the call ending) and started again
+    // with the new look, or as a voice call when none was chosen; muted if
+    // it was.
+    if (_rtcCall case final rtc?) {
+      if (_rtcCharacter == choice.id ||
+          (choice.id != null && _avatarAvailability.byId(choice.id) == null)) {
+        return;
+      }
+      final muted = rtc.micMuted.value;
+      // Detached first, so its end is not taken for the call ending; the
+      // room and the audio are let go only once it has really left (the
+      // TRTC SDK holds one room at a time).
+      setState(() {
+        _rtcCall = null;
+        _swappingRtcLook = true;
+      });
+      try {
+        await rtc.hangUp().catchError((Object _) {});
+        rtc.dispose();
+        await audioOwner.release(rtc, () async {});
+        // Hung up or closed while it left: nothing to dial again.
+        if (!mounted || !_phoneVoiceShown) return;
+        await _startPhoneVoice();
+        // A start the user made from the panel meanwhile finishes first: the
+        // gap lasts until the call it brings is up.
+        while (_phoneVoiceStarting && mounted) {
+          await _phoneVoiceStarted?.future;
+        }
+        // A TRTC call is shown whole: it has no compact bar to fall back to.
+        if (mounted && _rtcCall != null && !_phoneVoiceExpanded) {
+          setState(() => _phoneVoiceExpanded = true);
+        }
+      } finally {
+        _swappingRtcLook = false;
+      }
+      if (!muted || !mounted) return;
+      if (_rtcCall case final next?) {
+        next.setMicMuted(true);
+      } else if (phoneVoice case final voice?
+          when voice.active && !voice.muted) {
+        try {
+          await voice.toggleMute();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (call == null) return;
     // A call still starting is let finish first: stopping it now would leave
     // the restart below refused while that start winds down, and the call
     // would simply end.
@@ -2435,9 +3042,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Opens an empty task, optionally with [draft] waiting in its composer for
   /// the user to finish and send. [send] instead goes out at once, always in
   /// a chat of its own (the developer test cases).
-  Future<void> _newChat({String? draft, String? send}) async {
+  /// The chat it opened; null when none was (the user moved on meanwhile).
+  Future<String?> _newChat({String? draft, String? send}) async {
     final host = agentCore;
-    if (host == null || _creatingChat) return;
+    if (host == null || _creatingChat) return null;
     setState(() => _creatingChat = true);
     try {
       final empty = host.store.conversations
@@ -2456,19 +3064,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         true),
           )
           .toList();
+      // Where the user was when asking: moved elsewhere while the new chat
+      // was written, they are not pulled back to it.
+      final from = (_tab, _taskOpen);
       final id = send != null
           ? await host.store.create()
           : empty.where((c) => c['id'] == taskChatId).firstOrNull?['id']
                     as String? ??
                 (empty.lastOrNull?['id'] as String?) ??
                 await host.store.create();
-      if (mounted) {
-        setState(() {
-          taskChatId = id;
-          _taskOpen = true;
-          _tab = HomeTab.tasks;
-        });
+      if (!mounted) return null;
+      // A plain new task only; one carrying a draft or a message to send is
+      // still shown, so nothing goes out unseen.
+      // The empty task it made is the one reused next time.
+      if ((_tab, _taskOpen) != from && send == null && draft == null) {
+        return null;
       }
+      setState(() {
+        taskChatId = id;
+        _taskOpen = true;
+        _tab = HomeTab.tasks;
+      });
       if (draft != null) {
         await WidgetsBinding.instance.endOfFrame;
         if (mounted && chatId == id) {
@@ -2479,6 +3095,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // The turn may run for minutes and reports its own failures; the
       // chat is open either way, so it is not awaited here.
       if (send != null) unawaited(_sendWhenShown(id, send));
+      return id;
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(
@@ -2487,6 +3104,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           tone: NovaNoticeTone.error,
         );
       }
+      return null;
     } finally {
       if (mounted) setState(() => _creatingChat = false);
     }
@@ -2928,6 +3546,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// again after a redemption.
   bool? _experienceEnrolled;
 
+  /// How tall the notices and cards over the top of the pages are; the
+  /// pages start that much lower so the cards never cover their first row.
+  final _topCards = ValueNotifier<double>(0);
+
+  /// What the conversation runs on, as Settings shows it under 模型服务;
+  /// read before Settings opens and again when a model page closes.
+  String? _conversationModelLabel;
+
+  /// Tells pages pushed over the shell (Settings) that [_experienceEnrolled]
+  /// or [_conversationModelLabel] changed.
+  final _settingsChanges = _Changes();
+
   void _readExperienceEnrolled() {
     if (!_canUseExperience) return;
     unawaited(
@@ -2936,6 +3566,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           .then((value) {
             if (mounted && value != _experienceEnrolled) {
               setState(() => _experienceEnrolled = value);
+              _settingsChanges.changed();
             }
           })
           .catchError((Object _) {}),
@@ -3039,7 +3670,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   void _openVoice() {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) {
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
       _expandPhoneVoice();
       return;
     }
@@ -3085,7 +3718,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// A TRTC call is being swapped for one with another look.
+  bool _swappingRtcLook = false;
+
   void _minimizePhoneVoice() {
+    // A TRTC call has no compact bar: it stays on screen until hung up,
+    // the gap while its look is swapped included.
+    if (_rtcCall != null || _swappingRtcLook) return;
     if (mounted) setState(() => _phoneVoiceExpanded = false);
   }
 
@@ -3098,7 +3737,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   Future<void> _voiceSettings() async {
-    if (phoneVoice?.active == true || phoneVoice?.connecting == true) return;
+    if (_rtcCall != null ||
+        phoneVoice?.active == true ||
+        phoneVoice?.connecting == true) {
+      return;
+    }
     await showVoiceSettings(
       context,
       voiceSettings,
@@ -3177,6 +3820,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         id == null ||
         call.active ||
         call.connecting ||
+        _rtcCall != null ||
         _phoneVoiceStarting) {
       return;
     }
@@ -3208,6 +3852,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           config.asrProvider == SpeechProvider.local &&
           config.ttsProvider == SpeechProvider.local;
       if (onDevice != _callOnDevice) setState(() => _callOnDevice = onDevice);
+      final experience = isExperienceCall(config);
+      if (experience != _callExperience) {
+        setState(() => _callExperience = experience);
+      }
       String personal = '';
       try {
         // User profile only; tool access retrieves other personal data on demand.
@@ -3230,6 +3878,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         unawaited(_avatarAvailability.refresh());
       }
       setState(_releaseAvatarCall);
+      if (character != null &&
+          _rtcCall == null &&
+          await _startRtcCall(character, call, id, personal)) {
+        return;
+      }
+      if (!mounted || chatId != id) return;
       final prepared = await prepareAvatarCall(
         character: character,
         voice: () => createVoiceProvider(voice, language: language),
@@ -3296,13 +3950,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         }
         unawaited(prepared.provider.close().catchError((Object _) {}));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(
-          () => _phoneVoiceStartError = _t(
-            '语音暂不可用，请检查配置或等待当前文字任务结束。',
-            'Voice unavailable. Check settings or wait for the text task.',
-          ),
+          () => _phoneVoiceStartError =
+              error is StateError && error.message == 'microphone_denied'
+              ? _t(
+                  '麦克风没有权限。去系统设置里允许 NearSide 使用麦克风，再重新开始通话。',
+                  'Microphone permission was denied. Allow NearSide to use the microphone in system settings.',
+                )
+              : _t(
+                  '语音暂不可用，请检查配置或等待当前文字任务结束。',
+                  'Voice unavailable. Check settings or wait for the text task.',
+                ),
         );
       }
     } finally {
@@ -3654,7 +4314,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   String? _leaveLoss() =>
-      phoneVoice?.active == true ||
+      _rtcCall != null ||
+          phoneVoice?.active == true ||
           phoneVoice?.connecting == true ||
           callController?.idle == false
       ? _t('正在进行的通话会挂断。', 'The call in progress will end.')
@@ -3674,6 +4335,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.dispose();
     _remindersWork?.$2();
     _scheduleSpaceTick.dispose();
+    _topCards.dispose();
+    _settingsChanges.dispose();
     if (_remindersPrefs) {
       NoticePrefsStore.shared.pushed.removeListener(_noticePrefsChanged);
     }
@@ -3695,6 +4358,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
+    ScheduleWake.onReminderAction(null);
     _mcp.dispose();
     for (final account in _accounts) {
       account.dispose();
@@ -3721,9 +4385,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     agentCore?.removeListener(_agentChanged);
     voiceDelegates?.removeListener(_agentChanged);
     _releaseAvatarCall();
+    _releaseRtcCall();
     unawaited(_redeemed.cancel());
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
+    _avatarZoom.dispose();
     _experienceSession.dispose();
     _personaSources?.snapshot.dispose();
     // Before the tracker and the avatar store it uses.
@@ -4111,12 +4777,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       commit: () async {
         // A call or a run started inside the window: keep everything.
         if (_mainClearBlocked(host)) throw StateError('main_busy');
-        await host.clearConversation(
+        final cleared = await host.clearConversation(
           ConversationStore.mainId,
           only: taken,
           clearDerivedContext: () async => voiceDelegates
               ?.clearConversationContext(ConversationStore.mainId),
         );
+        // Refused (busy, closed): the messages stay, and the user is told.
+        if (!cleared) throw StateError('main_busy');
       },
       title: _t('已清空主对话', 'Main conversation cleared'),
       detail: cited
@@ -4127,25 +4795,57 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// An open task keeps only the back affordance; the tab bar says “Tasks”.
-  PreferredSizeWidget _taskBar() => AppBar(
-    toolbarHeight: 44,
+  bool get _taskBarTall =>
+      _tasks.model != null && hasOtherDevices(_spaceDevices());
+
+  PreferredSizeWidget _taskBar() {
+    // A second line under the title says where the task runs; it grows with
+    // the text size so neither line is cut off.
+    final tall = _taskBarTall;
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return _taskAppBar(tall, tall ? 36 + 38 * scale : 44);
+  }
+
+  PreferredSizeWidget _taskAppBar(bool tall, double height) => AppBar(
+    toolbarHeight: height,
     centerTitle: true,
     leadingWidth: 56,
     automaticallyImplyLeading: false,
     // The task's name: written after its first turn, the first message
     // until then.
     title: ListenableBuilder(
-      listenable: Listenable.merge([?agentCore?.store, _chatOnDevice]),
+      // The device line follows the Space's tasks and devices too.
+      listenable: Listenable.merge([
+        ?agentCore?.store,
+        _chatOnDevice,
+        _tasks,
+        _scheduleSpaceChanges,
+      ]),
       builder: (context, _) {
+        // The bar's height was set when the shell built it: a line that
+        // came or went asks for another build.
+        if (_taskBarTall != tall) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() {});
+          });
+        }
         final row = agentCore?.store.conversations
             .where((c) => c['id'] == taskChatId)
             .firstOrNull;
         if (row == null) return const SizedBox.shrink();
         final hasMessage = (row['messages'] as List? ?? []).isNotEmpty;
-        return NovaSwitcher(
+        final title = NovaSwitcher(
           style: NovaSwitch.fade,
           child: !hasMessage && row['title'] is! String
-              ? const SizedBox.shrink()
+              ? Text(
+                  _t('新任务', 'New task'),
+                  key: const ValueKey('new'),
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                )
               : Text(
                   taskTitle(row, language),
                   key: ValueKey(row['title'] ?? 'first'),
@@ -4158,6 +4858,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   ),
                 ),
         );
+        final line = _taskDeviceLine(row['id'] as String);
+        if (line == null) return title;
+        return Column(mainAxisSize: MainAxisSize.min, children: [title, line]);
       },
     ),
     actions: [
@@ -4186,6 +4889,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
     onDevice: _callOnDevice,
+    experience: _callExperience,
     session: phoneVoice!,
     language: language,
     compact: true,
@@ -4261,10 +4965,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       canPop: !fullCall && (_tab == HomeTab.chat || host == null),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
+          // A TRTC call has no compact bar: back keeps it on screen.
+          if (fullCall) return _minimizePhoneVoice();
           setState(() {
-            if (fullCall) {
-              _phoneVoiceExpanded = false;
-            } else if (_tab == HomeTab.tasks && _taskOpen) {
+            if (_tab == HomeTab.tasks && _taskOpen) {
               _taskOpen = false;
             } else {
               _tab = HomeTab.chat;
@@ -4284,13 +4988,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 // Clear, so the home tabs stand on the app's ground.
                 backgroundColor: Colors.transparent,
                 extendBody: true,
-                extendBodyBehindAppBar: floatingHeader,
+                // Pages scroll on under the header; only a chat with its
+                // own bar (a task, or a call in the header) starts below it.
+                extendBodyBehindAppBar: !callInHeader && !taskChat,
                 appBar: appBar,
                 bottomNavigationBar: HomeTabBarSlot(
                   tab: _tab,
                   language: language,
+                  avatar: petAvatarStore,
                   onTap: (tab) {
                     FocusManager.instance.primaryFocus?.unfocus();
+                    Telemetry.instance.count('usage', {
+                      'group': 'tab',
+                      'key': tab.name,
+                    });
                     setState(() => _tab = tab);
                   },
                 ),
@@ -4303,311 +5014,358 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     children: [
                       Column(
                         children: [
-                          if (_localMemory != null && !_localMemory!.available)
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Text(
-                                _t(
-                                  '此空间的本地记忆不可用。聊天和语音仍可使用。',
-                                  'Local memory is unavailable in this Space. Chat and voice still work.',
-                                ),
-                              ),
-                            ),
-                          if (compactCall && !callInHeader) _compactCallPanel(),
-                          SpaceApprovalCards(
-                            approvals: _approvals,
-                            names: () => _spaceLogs?.sync.deviceNames ?? {},
-                            language: language,
-                          ),
-                          SpaceTaskCards(
-                            tasks: _tasks,
-                            names: () => _spaceLogs?.sync.deviceNames ?? {},
-                            conversation: () => chatId,
-                            targets: _delegateTargets,
-                            language: language,
-                          ),
                           Expanded(
-                            // Below a still header the pages scroll in
-                            // under a short fade, not a hard edge; the chat's
-                            // floating header fades its own messages.
+                            // Pages scroll on under the still header and
+                            // fade out behind the pet; the chat's floating
+                            // header fades its own messages.
                             child: _UnderHeaderFade(
                               enabled: !floatingHeader && !taskChat,
-                              child: NovaFadeIndexedStack(
-                                trigger: _tab,
-                                index: switch (_tab) {
-                                  HomeTab.chat => host == null ? 0 : 1,
-                                  HomeTab.tasks =>
-                                    host != null && _taskOpen ? 1 : 0,
-                                  HomeTab.timeline => 2,
-                                  HomeTab.goals => 3,
-                                  HomeTab.me => 4,
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: _topCards,
+                                builder: (context, cards, pages) {
+                                  final media = MediaQuery.of(context);
+                                  return MediaQuery(
+                                    data: media.copyWith(
+                                      padding: media.padding.copyWith(
+                                        top: media.padding.top + cards,
+                                      ),
+                                    ),
+                                    child: pages!,
+                                  );
                                 },
-                                children: [
-                                  if (host != null)
-                                    ConversationHome(
-                                      host: host,
-                                      changes: voiceDelegates,
-                                      activeConversationId: taskChatId,
-                                      language: language,
-                                      schedules: localSchedules,
-                                      scheduleSpace: _scheduleSpace,
-                                      scheduleSpaceChanges:
-                                          _scheduleSpaceChanges,
-                                      permissions: _permissions,
-                                      workspace: host.tools?.registry.workspace,
-                                      onNew: () => unawaited(_newTask()),
-                                      onCreateArtifact: (draft) =>
-                                          unawaited(_newChat(draft: draft)),
-                                      segment: _taskSegment,
-                                      deviceOf: _conversationDevice,
-                                      deviceName: (d) =>
-                                          _spaceDevices()
-                                              .where((x) => x.device == d)
-                                              .firstOrNull
-                                              ?.name ??
-                                          _spaceLogs?.sync.deviceNames[d] ??
-                                          d,
-                                      deviceIcon: (d) => deviceIcon(
-                                        _spaceDevices()
+                                child: NovaFadeIndexedStack(
+                                  trigger: _tab,
+                                  index: switch (_tab) {
+                                    HomeTab.chat => host == null ? 0 : 1,
+                                    HomeTab.tasks =>
+                                      host != null && _taskOpen ? 1 : 0,
+                                    HomeTab.timeline => 2,
+                                    HomeTab.goals => 3,
+                                    HomeTab.me => 4,
+                                  },
+                                  children: [
+                                    if (host != null)
+                                      ConversationHome(
+                                        host: host,
+                                        changes: voiceDelegates,
+                                        activeConversationId: taskChatId,
+                                        language: language,
+                                        schedules: localSchedules,
+                                        scheduleSpace: _scheduleSpace,
+                                        scheduleSpaceChanges:
+                                            _scheduleSpaceChanges,
+                                        permissions: _permissions,
+                                        workspace:
+                                            host.tools?.registry.workspace,
+                                        onNew: () => unawaited(_newTask()),
+                                        onCreateArtifact: (draft) =>
+                                            unawaited(_newChat(draft: draft)),
+                                        segment: _taskSegment,
+                                        deviceOf: _conversationDevice,
+                                        deviceName: (d) =>
+                                            _spaceDevices()
                                                 .where((x) => x.device == d)
                                                 .firstOrNull
-                                                ?.kind ??
-                                            'desktop',
-                                      ),
-                                      deviceFilter: () =>
-                                          _taskFilter(_spaceDevices()),
-                                      // Names and members change with the
-                                      // Space as well as with the cards.
-                                      deviceChanges: Listenable.merge([
-                                        _tasks,
-                                        _scheduleSpaceChanges,
-                                      ]),
-                                      onOpen: (id) => setState(() {
-                                        taskChatId = id;
-                                        _taskOpen = true;
-                                      }),
-                                    )
-                                  else
-                                    Center(
-                                      child: startupError == null
-                                          ? const CircularProgressIndicator()
-                                          : Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(startupError!),
-                                                TextButton(
-                                                  onPressed: () {
-                                                    setState(
-                                                      () => startupError = null,
-                                                    );
-                                                    unawaited(_openAgentCore());
-                                                  },
-                                                  child: Text(
-                                                    _t('重试', 'Retry'),
+                                                ?.name ??
+                                            _spaceLogs?.sync.deviceNames[d] ??
+                                            d,
+                                        deviceIcon: (d) => deviceIcon(
+                                          _spaceDevices()
+                                                  .where((x) => x.device == d)
+                                                  .firstOrNull
+                                                  ?.kind ??
+                                              'desktop',
+                                        ),
+                                        deviceFilter: () =>
+                                            _taskFilter(_spaceDevices()),
+                                        // Names and members change with the
+                                        // Space as well as with the cards.
+                                        deviceChanges: Listenable.merge([
+                                          _tasks,
+                                          _scheduleSpaceChanges,
+                                        ]),
+                                        onOpen: (id) => setState(() {
+                                          taskChatId = id;
+                                          _taskOpen = true;
+                                        }),
+                                      )
+                                    else
+                                      Center(
+                                        child: startupError == null
+                                            ? const CircularProgressIndicator()
+                                            : Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(startupError!),
+                                                  TextButton(
+                                                    onPressed: () {
+                                                      setState(
+                                                        () =>
+                                                            startupError = null,
+                                                      );
+                                                      unawaited(
+                                                        _openAgentCore(),
+                                                      );
+                                                    },
+                                                    child: Text(
+                                                      _t('重试', 'Retry'),
+                                                    ),
                                                   ),
-                                                ),
-                                              ],
-                                            ),
-                                    ),
-                                  if (hasChat)
-                                    LocalChatPanel(
-                                      key: localConversation,
-                                      mentionTargets: _mentionTargets,
-                                      handOffTargets:
-                                          _delegateTool.mentionTargets,
-                                      mentionDetail: _mentionDetail,
-                                      onMention: (id, text) {
-                                        final store = agentCore?.store;
-                                        return store == null
-                                            ? Future.value(false)
-                                            : _delegateTool.handOffMention(
-                                                store,
-                                                id,
-                                                text,
-                                              );
-                                      },
-                                      clears: _conversationClears,
-                                      clearedThrough: (id) =>
-                                          _clearedThrough[id],
-                                      speech: speechPlayer,
-                                      bottomReserve: _chatReserve,
-                                      headerCollapsed: floatingHeader
-                                          ? _chatHeaderCollapsed
-                                          : null,
-                                      onChooseModel: _chooseConversationModel,
-                                      shellJobs: !kIsWeb && Platform.isIOS
-                                          ? ShellJobs.instance
-                                          : null,
-                                      onOpenLocalUrl: (url) =>
-                                          unawaited(browser?.openForUser(url)),
-                                      onLocalModels:
-                                          !kIsWeb &&
-                                              (Platform.isIOS ||
-                                                  Platform.isAndroid)
-                                          ? () => unawaited(
-                                              _openLocalChatModels(),
-                                            )
-                                          : null,
-                                      onExperienceCode: _canUseExperience
-                                          ? _openExperienceCode
-                                          : null,
-                                      voiceBusy:
-                                          phoneVoice?.active == true ||
-                                          phoneVoice?.connecting == true,
-                                      audioOwner: audioOwner,
-                                      dictationAudio: audio,
-                                      requestMicrophone: requestMicrophone,
-                                      voiceSettings: voiceSettings,
-                                      notionPageTitle: _notion.pageTitle,
-                                      scheduleRule: (id) => localSchedules
-                                          ?.repository
-                                          .items
-                                          .where((e) => e['id'] == id)
-                                          .firstOrNull,
-                                      scheduleIds: () => {
-                                        for (final e
-                                            in localSchedules
-                                                    ?.repository
-                                                    .items ??
-                                                const <Map>[])
-                                          if (e['id'] is String)
-                                            e['id'] as String,
-                                      },
-                                      onOpenSchedule: (_) => setState(() {
-                                        _tab = HomeTab.tasks;
-                                        _taskOpen = false;
-                                        _taskSegment = HomeSegment.schedules;
-                                      }),
-                                      onConnectWeather:
-                                          _weather == null ||
-                                              _weather!.connected
-                                          ? null
-                                          : _connectWeather,
-                                      onConnectSkill: _connectForSkill,
-                                      canConnectSkill: _canConnectForSkill,
-                                      externalTaskBusy:
-                                          voiceDelegates?.busy == true &&
-                                          (voiceDelegates?.conversationId ==
-                                                  chatId ||
-                                              voiceDelegates
-                                                      ?.taskConversationId ==
-                                                  chatId),
-                                      onCancelExternalTask: () {
-                                        final task = voiceDelegates?.id;
-                                        if (task != null) {
-                                          voiceDelegates!.cancel(task);
-                                        }
-                                      },
-                                      onTaskText: delegatedTask
-                                          ? (text, approve) =>
-                                                voiceDelegates!.continueTask(
-                                                  selectedChat!,
-                                                  text,
-                                                  approve: approve,
-                                                  language: language,
-                                                )
-                                          : null,
-                                      onOpenTask: (id) => setState(() {
-                                        taskChatId = id;
-                                        _taskOpen = true;
-                                        _tab = HomeTab.tasks;
-                                      }),
-                                      onUserName: _experience
-                                          ? null
-                                          : (name) => _saveUserName(name),
-                                      onVoiceText:
-                                          phoneVoice?.active == true &&
-                                              phoneVoice?.conversationId ==
-                                                  chatId
-                                          ? phoneVoice!.submitText
-                                          : null,
-                                      active:
-                                          (_tab == HomeTab.chat ||
-                                              (_tab == HomeTab.tasks &&
-                                                  _taskOpen)) &&
-                                          !fullCall,
-                                      header: _taskContext(host),
-                                      phoneRun: phoneRun,
-                                      calls: callController,
-                                      onOpenCall: _presentCall,
-                                      onCallSettings: () =>
-                                          unawaited(_openSetting('calls')),
-                                      floating: phoneRun == null
-                                          ? null
-                                          : VirtualScreenPip(
-                                              key: const ValueKey('chat-pip'),
-                                              tracker: phoneRun!,
-                                              language: language,
-                                              visible: !fullCall,
-                                              onStop: _stopPhoneTask,
-                                            ),
-                                      host: selectedHost!,
-                                      conversationId: chatId!,
-                                      language: language,
-                                      showProcess: showProcess,
-                                      modelRevision: _modelRevision,
-                                      onModelSettings: _canUseExperience
-                                          ? _chooseConversationModel
-                                          : _settings,
-                                    )
-                                  else
-                                    const SizedBox(),
-                                  TimelinePage(
-                                    store: lifeHost.store ?? emptyStore,
-                                    language: language,
-                                    sourceTimeline: _experience
-                                        ? ExperiencePersonaTimeline(
-                                            personaId: widget.space!.personaId!,
-                                            anchor: widget
-                                                .space!
-                                                .experienceSeededAt,
-                                            sources: _personaSources,
-                                            language: language,
-                                            onAction: (draft) =>
-                                                unawaited(_delegate(draft)),
-                                          )
-                                        : connector == null
-                                        ? null
-                                        : LocalProfileResults(
-                                            host: connector,
-                                            publication: lifeHost.publication,
-                                            kind: 'timeline',
-                                            repository:
-                                                profileAgent?.repository,
-                                            generation: profileGeneration,
-                                            progress: profileProgress,
-                                            avatar: _progressAvatar,
-                                            language: language,
-                                            revision: _profileRevision,
-                                            emptyHint: profileHint.hint,
-                                            onAction: (draft) =>
-                                                unawaited(_delegate(draft)),
-                                            connectHint:
-                                                (feishu?.auth.configured ??
-                                                    false)
-                                                ? profileHint.hint
-                                                : null,
-                                            onOpenConnectors:
-                                                _timelineNeedsSource(
-                                                  profileHint,
-                                                )
-                                                ? () => unawaited(
-                                                    _openConnectors(),
+                                                ],
+                                              ),
+                                      ),
+                                    if (hasChat)
+                                      LocalChatPanel(
+                                        key: localConversation,
+                                        mentionTargets: _mentionTargets,
+                                        handOffTargets:
+                                            _delegateTool.mentionTargets,
+                                        mentionDetail: _mentionDetail,
+                                        onMention: (id, text) async {
+                                          final store = agentCore?.store;
+                                          if (store == null) return false;
+                                          // "@设备" first; else a new task
+                                          // bound for another device.
+                                          return await _delegateTool
+                                                  .handOffMention(
+                                                    store,
+                                                    id,
+                                                    text,
+                                                  ) ||
+                                              await _handOffFirst(id, text);
+                                        },
+                                        holdSend: _holdSend,
+                                        clears: _conversationClears,
+                                        clearedThrough: (id) =>
+                                            _clearedThrough[id],
+                                        speech: speechPlayer,
+                                        bottomReserve: _chatReserve,
+                                        headerCollapsed: floatingHeader
+                                            ? _chatHeaderCollapsed
+                                            : null,
+                                        topCards: _topCards,
+                                        onChooseModel: _chooseConversationModel,
+                                        shellJobs: !kIsWeb && Platform.isIOS
+                                            ? ShellJobs.instance
+                                            : null,
+                                        onOpenLocalUrl: (url) => unawaited(
+                                          browser?.openForUser(url),
+                                        ),
+                                        onLocalModels:
+                                            !kIsWeb &&
+                                                (Platform.isIOS ||
+                                                    Platform.isAndroid)
+                                            ? () => unawaited(
+                                                _openLocalChatModels(),
+                                              )
+                                            : null,
+                                        onExperienceCode: _canUseExperience
+                                            ? _openExperienceCode
+                                            : null,
+                                        voiceBusy:
+                                            _rtcCall != null ||
+                                            phoneVoice?.active == true ||
+                                            phoneVoice?.connecting == true,
+                                        audioOwner: audioOwner,
+                                        dictationAudio: audio,
+                                        requestMicrophone: requestMicrophone,
+                                        voiceSettings: voiceSettings,
+                                        notionPageTitle: _notion.pageTitle,
+                                        scheduleRule: (id) => localSchedules
+                                            ?.repository
+                                            .items
+                                            .where((e) => e['id'] == id)
+                                            .firstOrNull,
+                                        scheduleIds: () => {
+                                          for (final e
+                                              in localSchedules
+                                                      ?.repository
+                                                      .items ??
+                                                  const <Map>[])
+                                            if (e['id'] is String)
+                                              e['id'] as String,
+                                        },
+                                        onOpenSchedule: (_) => setState(() {
+                                          _tab = HomeTab.tasks;
+                                          _taskOpen = false;
+                                          _taskSegment = HomeSegment.schedules;
+                                        }),
+                                        onConnectWeather:
+                                            _weather == null ||
+                                                _weather!.connected
+                                            ? null
+                                            : _connectWeather,
+                                        onConnectSkill: _connectForSkill,
+                                        canConnectSkill: _canConnectForSkill,
+                                        externalTaskBusy:
+                                            voiceDelegates?.busy == true &&
+                                            (voiceDelegates?.conversationId ==
+                                                    chatId ||
+                                                voiceDelegates
+                                                        ?.taskConversationId ==
+                                                    chatId),
+                                        onCancelExternalTask: () {
+                                          final task = voiceDelegates?.id;
+                                          if (task != null) {
+                                            voiceDelegates!.cancel(task);
+                                          }
+                                        },
+                                        onTaskText: delegatedTask
+                                            ? (text, approve) =>
+                                                  voiceDelegates!.continueTask(
+                                                    selectedChat!,
+                                                    text,
+                                                    approve: approve,
+                                                    language: language,
                                                   )
-                                                : null,
-                                          ),
-                                    onDiscuss: (text) =>
-                                        unawaited(_delegate(text)),
-                                    onStartTask: (todo) =>
-                                        unawaited(_startTodoTask(todo)),
-                                  ),
-                                  _goalsPage(),
-                                  _myPage(),
-                                ],
+                                            : null,
+                                        onOpenTask: (id) => setState(() {
+                                          taskChatId = id;
+                                          _taskOpen = true;
+                                          _tab = HomeTab.tasks;
+                                        }),
+                                        onUserName: _experience
+                                            ? null
+                                            : (name) => _saveUserName(name),
+                                        onVoiceText:
+                                            phoneVoice?.active == true &&
+                                                phoneVoice?.conversationId ==
+                                                    chatId
+                                            ? phoneVoice!.submitText
+                                            : null,
+                                        active:
+                                            (_tab == HomeTab.chat ||
+                                                (_tab == HomeTab.tasks &&
+                                                    _taskOpen)) &&
+                                            !fullCall,
+                                        header: _taskContext(host),
+                                        phoneRun: phoneRun,
+                                        calls: callController,
+                                        onOpenCall: _presentCall,
+                                        onCallSettings: () =>
+                                            unawaited(_openSetting('calls')),
+                                        floating: phoneRun == null
+                                            ? null
+                                            : VirtualScreenPip(
+                                                key: const ValueKey('chat-pip'),
+                                                tracker: phoneRun!,
+                                                language: language,
+                                                visible: !fullCall,
+                                                onStop: _stopPhoneTask,
+                                              ),
+                                        host: selectedHost!,
+                                        conversationId: chatId!,
+                                        language: language,
+                                        showProcess: showProcess,
+                                        modelRevision: _modelRevision,
+                                        onModelSettings: _canUseExperience
+                                            ? _chooseConversationModel
+                                            : _settings,
+                                      )
+                                    else
+                                      const SizedBox(),
+                                    TimelinePage(
+                                      store: lifeHost.store ?? emptyStore,
+                                      language: language,
+                                      sourceTimeline: _experience
+                                          ? ExperiencePersonaTimeline(
+                                              personaId:
+                                                  widget.space!.personaId!,
+                                              anchor: widget
+                                                  .space!
+                                                  .experienceSeededAt,
+                                              sources: _personaSources,
+                                              language: language,
+                                              onAction: (draft) =>
+                                                  unawaited(_delegate(draft)),
+                                            )
+                                          : connector == null
+                                          ? null
+                                          : LocalProfileResults(
+                                              host: connector,
+                                              publication: lifeHost.publication,
+                                              kind: 'timeline',
+                                              repository:
+                                                  profileAgent?.repository,
+                                              generation: profileGeneration,
+                                              progress: profileProgress,
+                                              avatar: _progressAvatar,
+                                              language: language,
+                                              revision: _profileRevision,
+                                              emptyHint: profileHint.hint,
+                                              onAction: (draft) =>
+                                                  unawaited(_delegate(draft)),
+                                              connectHint:
+                                                  (feishu?.auth.configured ??
+                                                      false)
+                                                  ? profileHint.hint
+                                                  : null,
+                                              onOpenConnectors:
+                                                  _timelineNeedsSource(
+                                                    profileHint,
+                                                  )
+                                                  ? () => unawaited(
+                                                      _openConnectors(),
+                                                    )
+                                                  : null,
+                                            ),
+                                      onDiscuss: (text) =>
+                                          unawaited(_delegate(text)),
+                                      onStartTask: (todo) =>
+                                          unawaited(_startTodoTask(todo)),
+                                    ),
+                                    _goalsPage(),
+                                    _myPage(),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ],
+                      ),
+                      // Notices and cards sit just under the header; the pages
+                      // move down by their height (see [_topCards]).
+                      Builder(
+                        // Under the Scaffold, where the top inset includes
+                        // the header.
+                        builder: (context) => Positioned(
+                          top: MediaQuery.paddingOf(context).top,
+                          left: 0,
+                          right: 0,
+                          child: _SizeReport(
+                            onHeight: (h) => _topCards.value = h,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_localMemory != null &&
+                                    !_localMemory!.available)
+                                  NovaNotice(
+                                    tone: NovaTone.warning,
+                                    _t(
+                                      '此空间的本地记忆不可用。聊天和语音仍可使用。',
+                                      'Local memory is unavailable in this Space. Chat and voice still work.',
+                                    ),
+                                  ),
+                                if (compactCall && !callInHeader)
+                                  _compactCallPanel(),
+                                SpaceApprovalCards(
+                                  approvals: _approvals,
+                                  names: () =>
+                                      _spaceLogs?.sync.deviceNames ?? {},
+                                  language: language,
+                                ),
+                                SpaceTaskCards(
+                                  tasks: _tasks,
+                                  names: () =>
+                                      _spaceLogs?.sync.deviceNames ?? {},
+                                  conversation: () => chatId,
+                                  targets: _delegateTargets,
+                                  language: language,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                       // iOS 26: pages scroll on under the glass tab bar, so
                       // they soften into the ground where they meet it. The
@@ -4663,13 +5421,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
           if (fullCall)
             Positioned.fill(
-              child: _avatarCall != null
+              child: _rtcCall != null || _avatarCall != null
                   ? AvatarCallPage(
-                      key: ObjectKey(_avatarCall),
-                      state: _avatarCall!.controller,
+                      key: ObjectKey(_rtcCall ?? _avatarCall),
+                      state: _rtcCall ?? _avatarCall!.controller,
                       language: language,
                       onBack: _minimizePhoneVoice,
+                      minimizable: _rtcCall == null,
                       onHangUp: _dismissPhoneVoice,
+                      zoom: _avatarZoom,
                       onLook: _avatarAvailability.available
                           ? () => unawaited(_chooseLook())
                           : null,
@@ -4678,6 +5438,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                       petAvatar: petAvatarStore,
                       callClips: _callClips,
                       onDevice: _callOnDevice,
+                      experience: _callExperience,
                       session: phoneVoice!,
                       startupError: _phoneVoiceStartError,
                       language: language,
@@ -4795,8 +5556,11 @@ final class _AvatarControls implements AvatarSessionControls {
   Listenable get changes => _session;
 }
 
-/// A short fade at the top of a root page, so what scrolls up meets the
-/// header softly. Only opacity is masked; nothing moves.
+/// Nova's scroll edge under a still header: the page runs on beneath it,
+/// clear behind the top half of the pet and coming in over
+/// [novaScrollEdgeLength] points down to just above the header's bottom
+/// edge. At rest the page's top padding sits there, so nothing shows; only
+/// what scrolls up fades. Only opacity is masked; nothing moves.
 class _UnderHeaderFade extends StatelessWidget {
   const _UnderHeaderFade({required this.enabled, required this.child});
   final bool enabled;
@@ -4805,17 +5569,66 @@ class _UnderHeaderFade extends StatelessWidget {
   // Always a ShaderMask, so turning the fade off never remounts the pages
   // (and every tab's scroll and state with them); off, the mask is opaque.
   @override
-  Widget build(BuildContext context) => ShaderMask(
-    blendMode: BlendMode.dstIn,
-    shaderCallback: (bounds) => LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        enabled ? const Color(0x00000000) : const Color(0xFF000000),
-        const Color(0xFF000000),
-      ],
-      stops: [0, (14 / bounds.height).clamp(0, 1)],
-    ).createShader(bounds),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).top;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) {
+        if (!enabled) {
+          return const LinearGradient(
+            colors: [Color(0xFF000000), Color(0xFF000000)],
+          ).createShader(bounds);
+        }
+        final (colors, stops) = novaScrollEdgeStops(
+          bounds.height,
+          bottom - novaScrollEdgeLength - 8,
+        );
+        return LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: colors,
+          stops: stops,
+        ).createShader(bounds);
+      },
+      child: child,
+    );
+  }
+}
+
+/// A bare change signal.
+class _Changes extends ChangeNotifier {
+  void changed() => notifyListeners();
+}
+
+/// Reports its child's height after each layout that changes it.
+class _SizeReport extends SingleChildRenderObjectWidget {
+  const _SizeReport({required this.onHeight, super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSizeReport(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSizeReport render) =>
+      render.onHeight = onHeight;
+}
+
+class _RenderSizeReport extends RenderProxyBox {
+  _RenderSizeReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _last) return;
+    _last = height;
+    // Not during layout: the pages listening rebuild in the next frame,
+    // unless this left the tree (and the shell its notifier) meanwhile.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
+  }
 }

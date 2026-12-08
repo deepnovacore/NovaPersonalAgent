@@ -167,6 +167,33 @@ void main() {
     },
   );
 
+  test('dictation readiness never leases a trial token', () async {
+    var leased = 0;
+    Future<bool> held = Future.value(true);
+    final settings = VoiceSettings(
+      localInstalled: (_) async => false,
+      experience: (_) async {
+        leased++;
+        return const VoiceConfiguration();
+      },
+      experienceHeld: () => held,
+    );
+    expect(await settings.dictationReady(), isTrue);
+    held = Future.value(false);
+    expect(await settings.dictationReady(), isFalse);
+    expect(leased, 0);
+    await settings.saveAsr(
+      provider: SpeechProvider.volcengine,
+      asr: const VoiceServiceConfiguration(
+        endpoint: 'wss://example.com/asr',
+        key: 'asr-key',
+        resourceId: 'asr-resource',
+      ),
+    );
+    expect(await settings.dictationReady(), isTrue);
+    expect(leased, 0);
+  });
+
   test('Volcengine needs only a key on its official endpoints', () async {
     final asr = VoiceConfiguration.speechDefaults(
       SpeechProvider.volcengine,

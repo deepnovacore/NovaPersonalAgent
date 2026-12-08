@@ -100,6 +100,7 @@ jobs:
         env:
           # The encrypted server new Spaces use (board official-hub-1205): only in repository secrets, empty on forks.
           NOVA_HUB_URL: ${{ secrets.NOVA_HUB_URL }}
+          NOVA_TELEMETRY_URL: ${{ secrets.NOVA_TELEMETRY_URL }}
           PACKAGE_SCRIPT: ${{ fromJSON('{"darwin-arm64":"package:mac:candidate","win32-x64":"package:win","linux-x64":"package:linux"}')[matrix.target] }}
         shell: bash
         run: npm run "$PACKAGE_SCRIPT" --workspace @nova-personal-agent/desktop
@@ -197,8 +198,8 @@ jobs:
           mkdir -p candidate
           node scripts/pack-server.mjs candidate --native server-native/server-native-linux-x64/linux-x64-gnu --native server-native/server-native-darwin-arm64/darwin-arm64
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/npa-server --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/npa-server
+          server-smoke/node_modules/.bin/nearside --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside
           cd candidate && for artifact in *; do sha256sum "$artifact" > "$artifact.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
@@ -226,5 +227,5 @@ jobs:
       - name: Verify the headless package on macOS
         run: |
           npm install --prefix server-smoke ./candidate/nova-personal-agent-server-${{ inputs.release_version }}.tgz
-          server-smoke/node_modules/.bin/npa-server --help
-          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/npa-server
+          server-smoke/node_modules/.bin/nearside --help
+          node scripts/verify-server-package.mjs server-smoke/node_modules/.bin/nearside

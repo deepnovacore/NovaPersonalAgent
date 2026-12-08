@@ -191,12 +191,15 @@ void main() {
         expect(panel.widget.conversationId, ConversationStore.mainId);
         // Persona Spaces share ordinary Spaces' voice and dictation (9af6dabe); only the persona flag differs.
         expect(panel.dictation, isNotNull);
+        // A standalone Space can borrow the experience code's voice.
+        expect(panel.widget.voiceSettings!.experience, isNotNull);
         expect(panel.widget.host.experienceModel, isNotNull);
         expect(panel.widget.host.experiencePersona, mode == 'persona');
         await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);
-        expect(find.text('Configure keys'), findsOneWidget);
+        // Keys live inside Model services.
+        expect(find.text('Configure keys'), findsNothing);
         // The conversation model lives under Model services only.
         expect(find.text('Conversation model'), findsNothing);
         expect(find.text('Model services'), findsOneWidget);

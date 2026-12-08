@@ -68,20 +68,20 @@ button.nv-menu-item[aria-checked="true"] svg{color:var(--nova-accent-ink)}
 .nv-menu-caption{display:block;margin-top:1px;color:var(--nova-ink-faint);font-size:11.5px}
 .nv-menu-key{color:var(--nova-ink-faint);font-size:11.5px;font-variant-numeric:tabular-nums}
 
-/* Tray: a recessed base that holds a raised writing page and a tool row. */
-.nv-tray{display:flex;flex-direction:column;padding:5px;border-radius:var(--nova-radius-sheet);background:var(--nova-inset);box-shadow:var(--nova-well),0 0 0 .6px var(--nova-rim)}
-.nv-tray-page{border-radius:19px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 2px 8px -2px rgba(20,30,50,.12);transition:box-shadow var(--dur-quick) var(--ease-standard)}
-.nv-tray:focus-within .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 30%,var(--nova-rim)),0 6px 18px -6px rgba(20,30,50,.18)}
-.nv-tray-bar{display:flex;align-items:center;gap:2px;min-height:38px;padding:3px 2px 0 2px}
+/* Tray: one raised card — writing area on top, tool row inside the same card below it. */
+.nv-tray{display:flex;flex-direction:column;padding:4px 8px 8px;border-radius:var(--nova-radius-sheet);background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 1px 2px rgba(20,30,50,.04),0 8px 24px -12px rgba(20,30,50,.16);transition:box-shadow var(--dur-quick) var(--ease-standard)}
+.nv-tray:focus-within{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 30%,var(--nova-rim)),0 1px 2px rgba(20,30,50,.04),0 10px 28px -12px rgba(20,30,50,.2)}
+.nv-tray-page{background:transparent}
+.nv-tray-bar{display:flex;align-items:center;gap:2px;min-height:38px;padding:2px 0 0}
 
 @media(prefers-color-scheme:dark){
- .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 2px 8px -2px rgba(0,0,0,.5)}
- .nv-tray:focus-within .nv-tray-page{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 35%,var(--nova-rim)),0 6px 18px -6px rgba(0,0,0,.6)}
+ .nv-tray{box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),0 8px 24px -12px rgba(0,0,0,.6)}
+ .nv-tray:focus-within{box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 35%,var(--nova-rim)),0 10px 28px -12px rgba(0,0,0,.7)}
  button.nv-primary-key{background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 88%,#fff),var(--nova-accent))}
 }
-@media(prefers-reduced-motion:reduce){.nv-surface,.nv-tray-page,button.nv-segment,button.nv-icon-button{transition:none}}
+@media(prefers-reduced-motion:reduce){.nv-surface,.nv-tray,button.nv-segment,button.nv-icon-button{transition:none}}
 @media(forced-colors:active){
- .nv-surface,.nv-well,.nv-tray,.nv-tray-page,.nv-menu,.nv-segmented{border:1px solid CanvasText}
+ .nv-surface,.nv-well,.nv-tray,.nv-menu,.nv-segmented{border:1px solid CanvasText}
  .nv-surface[data-level="lifted"]{outline:2px solid Highlight}
  button.nv-segment[aria-selected="true"],button.nv-segment[aria-pressed="true"],button.nv-menu-item[aria-checked="true"],button.nv-icon-button[aria-pressed="true"]{outline:1px solid Highlight;color:Highlight}
  button.nv-primary-key{background:Highlight;color:HighlightText}

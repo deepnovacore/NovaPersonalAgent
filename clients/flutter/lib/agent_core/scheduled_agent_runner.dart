@@ -250,7 +250,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static bool _isAway(AppLifecycleState? state) =>
-      state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.paused ||
+      state == AppLifecycleState.detached;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -306,6 +308,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   };
 
   Future<void> _wake() async {
+    _expired = false;
     try {
       // An expired run settles before the next slot is collected, so it
       // does not cost that slot.
@@ -333,7 +336,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       for (final queued in repository.runs.where(
         (r) => r['status'] == 'claimed' || r['status'] == 'deferred',
       )) {
-        if (_disposed) break;
+        // The system's time is up: nothing more starts without its lease.
+        if (_disposed || _expired) break;
         // iOS suspends an app that left the screen: what has not started
         // waits for the app or the next OS wake.
         if (_away &&
@@ -365,6 +369,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           // A released run too: it may have been parked before this phone
           // joined the Space.
           if (!await _admit(repository.run(run['run_id']))) continue;
+          if (_expired) break;
           await _execute(repository.run(run['run_id']));
         } catch (_) {
           // One unreadable run must not starve the rules queued behind it.
@@ -431,6 +436,25 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     activeRun = id;
     AgentCoreHost? agent;
     var deferred = false, granted = false;
+    // A model request has gone out: before that, nothing of the run happened.
+    // AgentCoreHost asks [beforeModel] once as the turn starts (before the
+    // message is written) and again right before each request, so the
+    // second call is the first request.
+    var checks = 0;
+    bool requested() => checks > 1;
+    // The system's time ran out before the first request: nothing has run,
+    // so it is parked and starts over in the foreground.
+    Future<bool> parkUnstarted() async {
+      if (!_expired || requested() || journal.hasUnresolved) return false;
+      await repository.checkpoint(
+        id,
+        revision,
+        'deferred',
+        reason: 'wake_expired',
+      );
+      return true;
+    }
+
     Future<void> park() async {
       await repository.checkpoint(
         id,
@@ -450,6 +474,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       // on-device, never creates, binds or starts a task; that model only chats in the foreground.
       final provider = definition['provider'];
       final config = await models.read();
+      // The system's time ran out while this was admitted or read: still
+      // claimed, it starts on the next wake.
+      if (_expired) return;
       if ((provider is String && provider.startsWith('$localModelEndpoint|')) ||
           config?.isLocal == true) {
         await repository.checkpoint(
@@ -529,12 +556,14 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
               repository.run(id)['control_revision'] != revision) {
             throw StateError('authorization_changed');
           }
+          checks++;
         },
       );
       _active = host;
       _changed();
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
+      if (await parkUnstarted()) return;
       await host.send(
         taskId,
         language: language,
@@ -588,6 +617,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         await park();
         return;
       }
+      if (await parkUnstarted()) return;
       final outcome = journal.hasUnresolved
           ? 'outcome_unknown'
           : host.lastTurnCompleted
@@ -621,6 +651,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             (status == 'running' || status == 'waiting_approval') &&
             !journal.hasUnresolved) {
           await park();
+        } else if (status == 'running' && await parkUnstarted()) {
+          // Ended by the wake's expiry before its first request.
         } else {
           await repository.checkpoint(
             id,
@@ -668,7 +700,11 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Set by [expire] until the next wake: the runs queued behind wait.
+  bool _expired = false;
+
   void expire() {
+    _expired = true;
     approve(false);
     _active?.cancel();
   }

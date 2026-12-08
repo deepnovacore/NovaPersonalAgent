@@ -206,12 +206,8 @@ void main() {
       final runner = await open(tester, settings: settings);
       await tester.tap(find.byKey(const ValueKey('schedule.manual')));
       await settle(tester);
-      await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
-      await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('schedule.save')));
-      await settle(tester);
-      await settle(tester);
+      // Known before anything is typed: the form does not open at all.
+      expect(find.byKey(const ValueKey('schedule.save')), findsNothing);
       expect(runner.repository.items, isEmpty);
       final shown = tester.widget(find.textContaining('操作未完成').first);
       return shown is Text
