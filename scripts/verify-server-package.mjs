@@ -78,7 +78,7 @@ try {
   const tokenFile = join(root, 'token')
   const envFile = join(root, 'server.env')
   const settings = {
-    SERVER_PORT: String(port), SERVER_TOKEN_FILE: tokenFile,
+    SERVER_PORT: String(port),
     QWEN_REALTIME_URL: `wss://127.0.0.1:${provider.address().port}/`,
     CAPABILITIES_CONFIG: capabilities,
     CODEX_WORKSPACE: root, EXECUTORS: 'fast_sim', EXECUTOR: 'fast_sim',
@@ -86,13 +86,11 @@ try {
   }
   await writeFile(envFile, Object.entries(settings).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n'), {mode: 0o600})
   const env = {PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8', NODE_EXTRA_CA_CERTS: certificate}
-  const run = args => spawnSync(executable, ['--env-file', envFile, ...args], {env, encoding: 'utf8', timeout: 15000})
-  assert.equal(run(['token-init']).status, 0)
-  const token = (await readFile(tokenFile, 'utf8')).trim()
-  assert.equal((await stat(tokenFile)).mode & 0o777, 0o600)
-  assert.equal(run(['token-init']).status, 2, 'must not replace a credential')
-  assert.equal((await readFile(tokenFile, 'utf8')).trim(), token)
-  child = spawn(executable, ['--env-file', envFile, 'start'], {env, stdio: ['ignore', 'pipe', 'pipe']})
+  // The home supplies the credential path and data defaults; `gateway run` creates the credential.
+  const run = args => spawnSync(executable, ['--home', root, ...args], {env, encoding: 'utf8', timeout: 15000})
+  assert.equal(run(['config', 'get', 'SERVER_PORT']).stdout.trim(), String(port))
+  assert.ok(!run(['config', 'list']).stdout.includes('smoke-key'), 'secrets must be masked')
+  child = spawn(executable, ['--home', root, 'gateway', 'run'], {env, stdio: ['ignore', 'pipe', 'pipe']})
   const exited = once(child, 'exit')
   child.stdout.on('data', bytes => {output += bytes})
   await new Promise((done, reject) => {
@@ -104,6 +102,8 @@ try {
       if (output.includes('[server-ready]')) {clearTimeout(timeout); done()}
     })
   })
+  const token = (await readFile(tokenFile, 'utf8')).trim()
+  assert.equal((await stat(tokenFile)).mode & 0o777, 0o600)
   const invitation = await exchange(port, '/client/pair-admin', {type: 'pair.create', token, server: 'wss://example.test'})
   assert.equal(invitation.type, 'nova.pair')
   const device = await exchange(port, '/client/pair', {type: 'pair.redeem', code: invitation.code, device_name: 'package-smoke'})
