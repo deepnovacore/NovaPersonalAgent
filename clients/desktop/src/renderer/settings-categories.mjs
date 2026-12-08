@@ -74,6 +74,7 @@ const CATEGORY_ALIASES = Object.freeze({
   im: 'connectors',
   connections: 'connectors',
   pipeline: 'models',
+  'local-models': 'models',
   codex: 'capabilities',
 })
 

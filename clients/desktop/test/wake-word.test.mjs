@@ -405,7 +405,7 @@ test('a workbench reached from a sleeping orb wakes the detector without re-show
     assert.equal(s.runtime.sleep('bubble'), true)
     const shown = s.shown(), sender = {}
     let handler
-    new Function('ipcMain', 'mainWindow', 'setPersonalCollapsed', 'wakeWord', `let presentationMode='orb';const settingsReady=false,settingsWriter=null,currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)(
+    new Function('ipcMain', 'mainWindow', 'setPersonalCollapsed', 'wakeWord', `let presentationMode='orb';const resumeHiddenStartup=()=>{},settingsReady=false,settingsWriter=null,currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)(
       {handle: (_name, callback) => { handler = callback }}, {webContents: sender, isVisible: () => true, show() {}, focus() {}}, () => {}, s.runtime)
     await handler({sender}, mode, false)
     assert.equal(s.runtime.state, expected, mode)

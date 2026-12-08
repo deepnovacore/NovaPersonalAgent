@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     onRefresh:callback=>{const listener=()=>{lastVisorState=null;callback()};ipcRenderer.on('nova:visor:refresh',listener);return ()=>ipcRenderer.removeListener('nova:visor:refresh',listener)},
   }),
   welcome: Object.freeze({
+    /** Local models run only on Apple-silicon Macs (main/local-models/service.mjs); the first screen offers them only there. */
+    localModels:process.platform==='darwin'&&process.arch==='arm64',
     get:()=>ipcRenderer.invoke('nova:welcome:get'),
     save:patch=>ipcRenderer.invoke('nova:welcome:save',patch),
     avatar:(reset=false)=>ipcRenderer.invoke('nova:welcome:avatar',reset),

@@ -53,7 +53,8 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
     async function reloadHost() {
         if (busy) return;
         setBusy(true);
-        try { const result = await api.get(); onSaved?.(result); setDraft(null); setCustom({}); setAutoPicked({}); setNote(''); }
+        // Re-reading refreshes what the Space has; the user's own unsaved choices stay (a stale one is caught by the version on save).
+        try { const result = await api.get(); onSaved?.(result); if (!hostDirty) { setDraft(null); setCustom({}); setAutoPicked({}); } setNote(''); }
         catch { setNote(message('模型选择暂时无法读取，请稍后重试。')); }
         finally { setBusy(false); }
     }

@@ -872,7 +872,7 @@ test('the unsaved-settings question brings a minimized settings window back firs
     const steps = []
     let guard
     const context = vm.createContext({
-      createCloseGuard: deps => (guard = deps), app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
+      createCloseGuard: deps => (guard = deps), resumeHiddenStartup() {}, app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
       settingsWindow: {isMinimized: () => minimized, restore: () => steps.push('restore'), show: () => steps.push('show'), focus: () => steps.push('focus')},
       dialog: {showMessageBox: async () => { steps.push('ask'); return {response: 1} }},
     })
@@ -1176,7 +1176,7 @@ for (const acceptance of [null, {}]) test(`presentation IPC validates sender and
  const sender={},calls=[],wakeSettings=[],saved=[];let handler
  const currentSettings={wakeWordEnabled:true}
  const background=source.slice(source.indexOf('function enterBackground(){'),source.indexOf('const requestPresentation ='))
- const install=new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord','nativeAudio','currentSettings','acceptance','acceptanceWakeSettings','settingsWriter',`const settingsReady=true;let presentationMode='workbench';${background};${body};return ()=>presentationMode`)
+ const install=new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord','nativeAudio','currentSettings','acceptance','acceptanceWakeSettings','settingsWriter',`const settingsReady=true,resumeHiddenStartup=()=>{};let presentationMode='workbench';${background};${body};return ()=>presentationMode`)
  const mode=install({handle:(_name,callback)=>{handler=callback}},{webContents:sender,isVisible:()=>true,hide:()=>calls.push('hide'),show:()=>calls.push('show'),focus:()=>calls.push('focus')},value=>calls.push(value),{stop(){},reset(){},configure:settings=>wakeSettings.push(settings)},null,currentSettings,acceptance,acceptanceWakeSettings,async patch=>{saved.push(patch.lastPresentation)})
  await assert.rejects(()=>handler({sender:{}},'background'),/rejected/);await assert.rejects(()=>handler({sender},'invalid'),/rejected/)
  await handler({sender},'background');assert.equal(mode(),'background');assert.deepEqual(calls,['hide'])
@@ -1199,7 +1199,7 @@ for(const configureShows of [false,true])test(`presentation acknowledgement wait
  const start=source.indexOf("ipcMain.handle('nova:personal:presentation',"),body=source.slice(start,source.indexOf('\n  })',start)+5)
  let handler,onShow,visible=false,acknowledged=false
  const sender={},mainWindow={webContents:sender,isVisible:()=>visible,once:(name,callback)=>{assert.equal(name,'show');onShow=callback},show(){visible=true},focus(){}}
- new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord',`let presentationMode='background';const settingsReady=true,settingsWriter=async()=>{},currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)({handle:(_name,callback)=>{handler=callback}},mainWindow,()=>{},configureShows?{configure:()=>mainWindow.show()}:null)
+ new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord',`let presentationMode='background';const resumeHiddenStartup=()=>{},settingsReady=true,settingsWriter=async()=>{},currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)({handle:(_name,callback)=>{handler=callback}},mainWindow,()=>{},configureShows?{configure:()=>mainWindow.show()}:null)
  const pending=Promise.resolve(handler({sender},'orb')).then(()=>{acknowledged=true})
  await Promise.resolve();assert.equal(acknowledged,false,'renderer must not reconcile ahead of the native show reset')
  visible=true;onShow();await pending;assert.equal(acknowledged,true)

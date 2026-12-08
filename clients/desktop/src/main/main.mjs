@@ -632,6 +632,16 @@ function publishStartup(stage, code = null, startupConfiguration = null) {
   sendToSettings('nova:settings:changed', settingsView())
 }
 
+/**
+ * A start that needed the credential notice while only the orb (or nothing) was showing stops with
+ * startup_presentation_required. It is the system's job to finish it: as soon as the workbench or settings
+ * window is in front again, try once more instead of leaving a retry button for the user.
+ */
+function resumeHiddenStartup() {
+  if (backendStatus.state !== 'unavailable' || backendStatus.diagnostic !== 'startup_presentation_required') return
+  setTimeout(() => { void backendSupervisor?.retry().catch(() => {}) }, 300)
+}
+
 async function paintStartup(stage) {
   publishStartup(stage)
   const visible = window => window && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
@@ -869,6 +879,7 @@ function openMemoryBoard(launchId) {
 }
 
 function revealSettingsWindow() {
+  resumeHiddenStartup()
   // macOS restores a minimized window on show; other platforms may not, leaving a question attached to it unseen.
   if (settingsWindow.isMinimized()) settingsWindow.restore()
   settingsWindow.show()
@@ -906,7 +917,7 @@ function openSettingsWindow(launchId, { category } = {}) {
   window.webContents.on('will-navigate', (event, url) => {
     if (!allowRendererNavigation(url)) event.preventDefault()
   })
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => { window.show(); resumeHiddenStartup() })
   window.on('close', event => {
     if (!settingsGuard.blocks()) return
     event.preventDefault()
@@ -1946,6 +1957,7 @@ async function startSelectedCamera(camera, smokeChannel) {
     if(wasBackground)wakeWord?.configure(acceptanceWakeSettings(currentSettings,!!acceptance))
     // Sleep is an orb state: a workbench reached from a sleeping orb must hear its voice session, not the wake detector.
     if(mode==='workbench'&&['sleeping','blocked'].includes(wakeWord?.state))wakeWord.wake({show:false})
+    if(mode==='workbench')resumeHiddenStartup()
     if(activate){mainWindow.show();mainWindow.focus();return shown}
   })
   ipcMain.handle('nova:personal:notify', (event, payload) => {

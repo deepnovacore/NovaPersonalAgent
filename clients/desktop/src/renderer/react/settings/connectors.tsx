@@ -107,7 +107,7 @@ function formatTime(value: unknown) {
 }
 
 function failedStatus(failure: ReadFailure): ConnectorStatus {
-    return { ...STATUS.failed!, detail: t('{0}，点此重试', t(FAILURE_REASON[failure])), retry: true };
+    return { ...STATUS.failed!, detail: t(FAILURE_REASON[failure]), retry: true };
 }
 
 /** Coarse Feishu status from the cached `feishu.status` snapshot. */
@@ -310,7 +310,8 @@ const CONNECTOR_CARDS: ConnectorCard[] = [
     },
 ];
 
-function ConnectorGrid({ statuses, loading, onOpen, onRetry, cardRefs }: any) {
+// A card always opens its connector; a failed status read is retried from the error bar above, not by the card.
+function ConnectorGrid({ statuses, loading, onOpen, cardRefs }: any) {
     if (loading) {
         return <ul className="connector-grid" aria-label={t('正在读取连接状态…')} aria-busy="true">
             {CONNECTOR_CARDS.map((card) => <li key={card.id}>
@@ -335,7 +336,7 @@ function ConnectorGrid({ statuses, loading, onOpen, onRetry, cardRefs }: any) {
                     data-connector={card.id}
                     data-tone={status.tone}
                     ref={(element) => { cardRefs.current[card.id] = element; }}
-                    onClick={() => status.retry ? onRetry() : onOpen(card.id)}
+                    onClick={() => onOpen(card.id)}
                 >
                     <span className="connector-card-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.8}/></span>
                     <span className="connector-card-copy">
@@ -427,7 +428,7 @@ export function ConnectorsPage({ api, view: settingsView, stage, timeoutMs = REA
             {errors.map((message) => <p key={message}>{message}</p>)}
             <Button type="button" className="ghost connector-retry" disabled={overview.loading} onClick={retry}>{t('重试')}</Button>
         </div>}
-        <ConnectorGrid statuses={statuses} loading={skeleton} onOpen={setView} onRetry={retry} cardRefs={cardRefs}/>
+        <ConnectorGrid statuses={statuses} loading={skeleton} onOpen={setView} cardRefs={cardRefs}/>
     </div>;
 }
 

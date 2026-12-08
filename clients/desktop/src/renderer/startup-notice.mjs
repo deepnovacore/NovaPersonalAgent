@@ -33,7 +33,7 @@ export function startupMessage(value) {
       : t('请检查这些记忆配置项的格式与连接模式，再重试。远程连接的引擎由服务端配置。')
     return `${configuration.code} · ${configuration.variables.join(', ')} — ${hint}`
   }
-  if (value.code === 'startup_presentation_required') return t('请打开工作台或设置后重试，以便显示凭据授权提示。')
+  if (value.code === 'startup_presentation_required') return t('打开工作台后会自动继续连接。')
   if (value.code === 'credential_invalid') return t('已保存的凭据格式无效。请在设置中更新对应密钥后重试。')
   if (value.code === 'filesystem_permissions') return t('无法访问启动所需的文件或目录。请检查相关目录权限后重试。')
   if (value.code === 'credential_access_failed') return t('凭据访问未完成。请检查系统授权弹窗或更新凭据，再在设置中重试。')

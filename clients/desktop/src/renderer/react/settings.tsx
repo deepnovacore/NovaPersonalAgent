@@ -5,6 +5,7 @@ import { Button } from '@radix-ui/themes';
 import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
 import { t, currentLanguage, message, shown } from '../locale.mjs';
 import { createSettingsController, settingsButtonState } from '../settings-controller.mjs';
+import { useAssistantName } from './use-assistant-name';
 import { SETTINGS_CATEGORIES, categoryTabForKey, categoryTitle, groupedCategories, isValidCategory, readLastCategory, resolveCategory, writeLastCategory } from '../settings-categories.mjs';
 import { COMPATIBLE_STAGES, COMPATIBLE_FIELDS, COMPATIBLE_PRESETS, isEndpointSecret } from '../compatible-providers.mjs';
 import { SELF_HOSTED_STAGES, endpointOrigin, TTS_DRAFT_FIELDS, ttsSecretName } from '../voice-preset.mjs';
@@ -37,6 +38,7 @@ function onlyAutoPicked(drafts: any, autoLanes: string[]) {
 const toOptions = (values: any[]) => values.map(v => typeof v === 'string' ? { value: v, label: v } : v);
 export default function SettingsApp({ bridge = (window as any).novaPersonalAgentDesktop, api = bridge?.settings }: any) {
     const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState(() => readLastCategory() ?? 'general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null), [secretClears, setSecretClears] = useState<Record<string, 'user' | 'endpoint'>>({}), [secretEditing, setSecretEditing] = useState<Set<string>>(new Set()), [routeDraft, setRouteDraft] = useState<any>({ hostDirty: false, autoLanes: [] });
+    const assistantName = useAssistantName(bridge?.welcome);
     const experience = useExperienceState(bridge?.experience), [experienceState] = experience, navCategories = SETTINGS_CATEGORIES.filter((c: any) => c.id !== 'experience' || experienceState?.available === true), navIds = navCategories.map((c: any) => c.id), navFocus = navIds.includes(category) ? category : navIds[0];
     // A remembered 体验码 page falls back to 通用 once the build turns out not to ship it; an explicit
     // request for that page (focusCategory) still lands there and explains why it is unavailable.
@@ -53,7 +55,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             setSnapshot({ view, drafts, ...state }); }, status: (s: string) => { if (mounted.current)
             setStatus(s); }, notice: (s?: string) => { if (mounted.current)
             setNotice(s ?? ''); } } as any), [api]);
-    const applyFocus = (focus: any) => { if (!isValidCategory(focus)) return; if (focus === 'codex') setExecutorPane('coding'); if (isValidCategory(focus))
+    const applyFocus = (focus: any) => { if (!isValidCategory(focus)) return; if (focus === 'codex') setExecutorPane('coding'); if (focus === 'local-models') setModelPane('local'); if (isValidCategory(focus))
         setCategory(resolveCategory(focus)); };
     useEffect(() => { mounted.current = true; const off = api?.onChanged?.((view: any) => { applyFocus(view?.focusCategory); controller.syncView(view); }); void api?.get?.().then((view: any) => { if (!mounted.current)
         return; applyFocus(view?.focusCategory); controller.setView(view); }).catch(() => { if (mounted.current)
@@ -478,7 +480,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return createElement(tag, p, experienceSection, ...children.map(renderNode));
         }
         if (tag === 'main' && category === 'devices')
-            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
+            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} assistantName={assistantName} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
         return createElement(tag, p, ...children.map(renderNode));
     }
     return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{shown(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{groupedCategories(navCategories).map(({ group, categories }: any) => <div key={group.id} className="nav-group" role="group" aria-labelledby={'settings-group-' + group.id}><p className="nav-group-label" id={'settings-group-' + group.id}>{group.label}</p>{categories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
