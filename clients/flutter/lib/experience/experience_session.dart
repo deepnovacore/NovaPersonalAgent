@@ -215,9 +215,14 @@ final class ExperienceSession {
     }
     final id = (testerId, scope);
     final cached = _tokens[id];
-    final margin = scope == 'profile'
-        ? profileRequestTimeout.inMilliseconds
-        : 15_000;
+    // A voice token is checked when the request arrives, so it has to outlast
+    // what happens first: recording and upload, or a clip's segments.
+    final margin = switch (scope) {
+      'profile' => profileRequestTimeout.inMilliseconds,
+      'asr' => 150_000,
+      'tts' => 90_000,
+      _ => 15_000,
+    };
     if (cached != null &&
         cached.expiresAt > DateTime.now().millisecondsSinceEpoch + margin) {
       return cached.token;

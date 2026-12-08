@@ -1,19 +1,46 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:convert';
+
 import 'package:nova_mobile/ledger/ledger.dart';
-import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/ledger/replay.dart' show Json, emptyState;
 import 'package:nova_mobile/ledger/sync.dart';
 import 'package:nova_mobile/personal/local_life.dart';
+import 'package:nova_mobile/sync/space_sync.dart' show applyPendingMerge;
 
 import 'support/sync_fake_hub.dart';
 
 class _Memory implements LifePersistence {
   String? value;
+  final writes = <String>[];
   @override
   Future<String?> read() async => value;
   @override
-  Future<void> write(String next) async => value = next;
+  Future<void> write(String next) async {
+    writes.add(next);
+    value = next;
+  }
+}
+
+class _Shared implements LedgerSyncSetup {
+  _Shared(this.device, Keyring keys, {this.capacity = 256 * 1024 * 1024})
+    : identity = FakeIdentity(device, keys);
+  @override
+  final String device;
+  final FakeIdentity identity;
+  final int capacity;
+  final counters = MemoryCounters();
+  @override
+  String get hubSpace => 'hub-1';
+  @override
+  SyncOptions options(void Function(Json file) save) => SyncOptions(
+    identity: identity,
+    counters: counters,
+    save: save,
+    capacity: capacity,
+  );
 }
 
 class _Setup implements LedgerSyncSetup {
@@ -126,4 +153,153 @@ void main() {
       expect(_texts(local), ['juice', 'tea']);
     },
   );
+
+  test('11 §10.1: a join saves this phone\'s values and its merge plan in '
+      'one write', () async {
+    final file = _Memory();
+    final ledger = Ledger(file, space: 'local-1', syncSetup: _Setup('phoneB'));
+    await ledger.open();
+    await ledger.append(type: 'entry.put', by: 'user', body: _put('e1', 'tea'));
+    await ledger.setLocal('mark', true);
+    final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+    final before = file.writes.length;
+    await ledger.startSync(
+      join: JoinStart(plan: plan, planId: 'p1'),
+    );
+    expect(file.writes.length - before, 1);
+    final local = (jsonDecode(file.writes.last) as Map)['local'] as Map;
+    expect(local['mark'], true);
+    expect(local['pending_merge'], plan.toJson());
+    expect(local['join_plan_done'], 'p1');
+  });
+
+  test(
+    'leaving takes an unwritten merge and its plan mark with the Space',
+    () async {
+      final file = _Memory();
+      final ledger = Ledger(
+        file,
+        space: 'local-1',
+        syncSetup: _Setup('phoneB'),
+      );
+      await ledger.open();
+      await ledger.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e1', 'tea'),
+      );
+      await ledger.setLocal('mark', true);
+      final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+      await ledger.startSync(
+        join: JoinStart(plan: plan, planId: 'p1'),
+      );
+      await ledger.leaveSync();
+      expect(ledger.local('pending_merge'), isNull);
+      expect(ledger.local('join_plan_done'), isNull);
+      expect(ledger.local('mark'), true);
+      final local = (jsonDecode(file.writes.last) as Map)['local'] as Map;
+      expect(local.containsKey('pending_merge'), isFalse);
+      expect(local.containsKey('join_plan_done'), isFalse);
+    },
+  );
+
+  test('11 §10.1: a plan file a stop left behind after the join was saved is '
+      'deleted on open, never applied again', () async {
+    for (final mergedBeforeRestart in [false, true]) {
+      final dir = Directory.systemTemp.createTempSync('join-plan-done-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final ledger = Ledger(
+        _Memory(),
+        space: 'local-1',
+        syncSetup: _Setup('phoneB'),
+      );
+      await ledger.open();
+      await ledger.append(
+        type: 'entry.put',
+        by: 'user',
+        body: _put('e1', 'tea'),
+      );
+      final base = joinPlan(emptyState('hub-1'), ledger.state, const {});
+      final plan = JoinPlan(merge: base.merge, forget: ['e7'], days: []);
+      final planId = await saveJoinPlan(dir, plan, null);
+      // The join saved its plan with the ledger, then the app stopped before
+      // the plan file was removed.
+      await ledger.startSync(
+        join: JoinStart(plan: plan, planId: planId),
+      );
+      expect(ledger.syncLedger!.local['join_plan_done'], planId);
+      // Restarted with the merge still pending, or after a round wrote it.
+      if (mergedBeforeRestart) await ledger.setLocal('pending_merge', null);
+      // What opening does with a joined ledger and a saved plan (LifeHost).
+      for (var restart = 0; restart < 2; restart++) {
+        final decided = loadJoinPlan(dir);
+        if (decided != null) {
+          await ledger.restoreJoinPlan(decided.plan, decided.id);
+          await clearJoinPlan(dir);
+        }
+        expect(loadJoinPlan(dir), isNull);
+        expect(
+          ledger.syncLedger!.local['pending_merge'],
+          mergedBeforeRestart ? isNull : plan.toJson(),
+        );
+      }
+    }
+  });
+
+  test('11 §10.1: a joined ledger missing its merge mark takes the saved '
+      'plan', () async {
+    final ledger = Ledger(
+      _Memory(),
+      space: 'local-1',
+      syncSetup: _Setup('phoneB'),
+    );
+    await ledger.open();
+    await ledger.append(type: 'entry.put', by: 'user', body: _put('e1', 'tea'));
+    final plan = joinPlan(emptyState('hub-1'), ledger.state, const {});
+    await ledger.startSync(
+      join: const JoinStart(
+        plan: JoinPlan(merge: null, forget: [], days: []),
+      ),
+    );
+    expect(ledger.syncLedger!.local['pending_merge'], isNull);
+    await ledger.restoreJoinPlan(plan, 'p1');
+    expect(ledger.syncLedger!.local['pending_merge'], plan.toJson());
+    expect(ledger.syncLedger!.local['join_plan_done'], 'p1');
+  });
+
+  test('a join merge too large to write is kept, takes no number and is '
+      'said every round', () async {
+    final hub = FakeHub('hub-1');
+    final keys = Keyring();
+    final a = Ledger(
+      _Memory(),
+      space: 'local-a',
+      syncSetup: _Shared('A', keys),
+    );
+    await a.open();
+    await a.startSync();
+    await a.runSync((engine) => engine.sync(hub.as('A')));
+    final b = Ledger(
+      _Memory(),
+      space: 'local-b',
+      syncSetup: _Shared('B', keys, capacity: 4000),
+    );
+    await b.open();
+    await b.append(type: 'entry.put', by: 'user', body: _put('e1', 'x' * 2000));
+    final plan = joinPlan(emptyState('hub-1'), b.state, const {});
+    expect(mergeTooLarge('B', plan.merge!, capacity: 4000), isTrue);
+    await b.startSync(join: JoinStart(plan: plan));
+    await b.runSync((engine) => engine.sync(hub.as('B')));
+    expect(b.syncLedger!.reachedGenesis, isTrue);
+    final next = b.syncLedger!.nextN;
+    for (var round = 0; round < 2; round++) {
+      final result = await applyPendingMerge(b);
+      expect(result.wrote, isFalse);
+      expect(result.stopped, 'merge_too_large');
+      // This phone's only copy of what it brings stays pending.
+      expect(b.syncLedger!.local['pending_merge'], plan.toJson());
+      expect(b.syncLedger!.nextN, next, reason: 'no number taken');
+    }
+    expect(b.entries, isEmpty);
+  });
 }

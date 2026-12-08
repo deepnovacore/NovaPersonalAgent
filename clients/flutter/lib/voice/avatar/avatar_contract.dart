@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/painting.dart' show ImageProvider;
+import 'package:flutter/widgets.dart' show Widget;
 
 /// One chunk of assistant speech sent to the relay. PCM16 LE mono.
 class AvatarAudioChunk {
@@ -230,4 +231,11 @@ abstract interface class AvatarCallState {
   void setUserCamera(bool on);
   void setNovaVideo(bool on);
   Future<void> hangUp();
+}
+
+/// A call whose avatar video is rendered natively (TRTC) instead of through
+/// [AvatarCallState.frame]. The page shows [buildVideo] while [videoReady].
+abstract interface class AvatarVideoSurface {
+  ValueListenable<bool> get videoReady;
+  Widget buildVideo();
 }

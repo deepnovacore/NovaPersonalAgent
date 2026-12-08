@@ -484,6 +484,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.3.5+2"
+  json_annotation:
+    dependency: transitive
+    description:
+      name: json_annotation
+      sha256: "2a743920d81b7910627f68ee2c9ac1fc0bfee32b9fc3403587d7c6791ca12f80"
+      url: "https://pub.dev"
+    source: hosted
+    version: "4.12.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -919,6 +927,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  super_player:
+    dependency: transitive
+    description:
+      name: super_player
+      sha256: aa3183b479bf541f96f370c79950214066452efcf3af358315ad130b70c48476
+      url: "https://pub.dev"
+    source: hosted
+    version: "13.6.1"
   sync_http:
     dependency: transitive
     description:
@@ -927,6 +943,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.3.1"
+  tencent_rtc_sdk:
+    dependency: "direct main"
+    description:
+      name: tencent_rtc_sdk
+      sha256: "5976a13625aaef856f4b7b18c22b483c2ddcdb73aa1f707fe24b5561a9efabae"
+      url: "https://pub.dev"
+    source: hosted
+    version: "13.6.0"
   term_glyph:
     dependency: transitive
     description:

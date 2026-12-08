@@ -117,7 +117,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     // now, so the platform (which takes calls in order and books one set at a
     // time) has it before anything the next Space's shell books.
     if (_booked != null && _booked != catalog.selectedId) {
-      unawaited(ScheduleWake.remind(const []));
+      unawaited(ScheduleWake.remind(const [], clear: true));
     }
     // Transitions run in selection order, so a slow one never lands last.
     final next = _scopeTail.then((_) => SpaceNativeScope.activate(selected));
@@ -195,7 +195,9 @@ class _SpaceRootState extends State<SpaceRoot> {
       final leave = choice == 'leave';
       if (leave != true || !mounted) return false;
     }
-    return true;
+    // Deletes still in their undo window belong to the Space being left.
+    await PendingDelete.flushAll();
+    return mounted;
   }
 
   /// The sample people, opened from a Space's 「定制你的伙伴」.

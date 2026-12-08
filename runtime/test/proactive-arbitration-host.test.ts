@@ -241,6 +241,9 @@ test('feedback: three dismissals lower the class one tier, a like restores it, r
   // Reset: a fresh streak is cleared by the command; signals before it no longer count.
   f.advance(1000);for(const t of ['E1','E2','E3']){await f.suggest(t,['conversation:'+t]);await f.host.action({id:f.item(t).id,action:'dismiss'});f.advance(1000)}
   assert.equal(f.arbitration().downgraded.length,1)
+  // Classes not held down are no-ops: they must not fill the 256 reset slots and block the real one.
+  for(let i=0;i<300;i++)assert.equal((await f.host.command({type:'personal.command',request_id:'reset-junk-'+i,method:'proactive.arbitration.reset',params:{class:'junk:'+i}}) as {ok:boolean}).ok,true)
+  assert.equal(f.arbitration().downgraded.length,1)
   const reset=await f.host.command({type:'personal.command',request_id:'reset',method:'proactive.arbitration.reset',params:{class:'conversation:suggestion'}}) as {ok:boolean;data:unknown}
   assert.equal(reset.ok,true);assert.deepEqual(reset.data,{downgraded:[],pending_digest:f.arbitration().pending_digest})
   assert.deepEqual(f.arbitration().downgraded,[])

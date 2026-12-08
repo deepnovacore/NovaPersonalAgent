@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/model_client.dart' show AgentFailure;
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/local_models/local_model_catalog.dart';
@@ -207,14 +208,46 @@ void main() {
       expect((await voice.readDraft())!.pipeline, VoicePipeline.cascaded);
     });
 
-    test('deleting the pack after adoption falls back as before', () async {
+    test('deleting the pack after adoption falls back to a configured cloud '
+        'voice', () async {
       final voice = VoiceSettings();
       await voice.adoptLocalVoice();
+      await voice.credentials.save(
+        endpoint: const VoiceConfiguration().asr.endpoint,
+        key: 'k',
+      );
       await voice.forgetLocalModels({iosDefaultAsrId, iosDefaultTtsId});
       final draft = (await voice.readDraft())!;
       const stock = VoiceConfiguration();
       expect(draft.asrProvider, stock.asrProvider);
       expect(draft.ttsProvider, stock.ttsProvider);
+    });
+
+    test('deleting the pack with no cloud key never borrows the trial '
+        'gateway', () async {
+      var borrowed = 0;
+      final voice = VoiceSettings(
+        localInstalled: (_) async => false,
+        experience: (_) async {
+          borrowed++;
+          return const VoiceConfiguration();
+        },
+      );
+      await voice.saveAsr(
+        provider: SpeechProvider.local,
+        asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
+      );
+      await voice.saveTts(
+        provider: SpeechProvider.local,
+        tts: VoiceConfiguration.speechDefaults(
+          SpeechProvider.local,
+          asr: false,
+        ),
+      );
+      await voice.forgetLocalModels({iosDefaultAsrId, iosDefaultTtsId});
+      await expectLater(voice.readForDictation(), throwsA(isA<AgentFailure>()));
+      await expectLater(voice.readForSpeech(), throwsA(isA<AgentFailure>()));
+      expect(borrowed, 0);
     });
 
     test('with the on-device model installed, calls think on the phone too '

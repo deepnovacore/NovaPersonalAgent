@@ -7,3 +7,6 @@
 -keep class com.nova.nova_mobile.phone.shell.INovaShell$* { *; }
 -keep class com.nova.nova_mobile.phone.shell.ShellContext { *; }
 # Platform methods are accessed by their platform names; no app reflection targets beyond these.
+# TRTC (tencent_rtc_sdk / LiteAVSDK) reaches its classes from native code and ships no consumer rules;
+# its own example app keeps them all.
+-keep class com.tencent.** { *; }

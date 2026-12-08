@@ -9,6 +9,9 @@ import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ChainFailure} from '../ledger-v2/member-chain.js'
 import {readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
 import {SpaceLedger} from '../ledger-v2/space-ledger.js'
+import {clearJoinPlan, hasJoinContent, joinConflicts, joinPending, joinPlan, loadJoinPlan, markJoinPending, mergeTooLarge, saveJoinPlan, type JoinSide} from '../ledger-v2/join-merge.js'
+import type {LedgerState} from '../ledger-v2/replay.js'
+import type {SyncFile} from '../ledger-v2/sync.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
@@ -28,6 +31,9 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({action: z.literal('join'), invitation: z.string().min(1).max(4096)}).strict(),
   z.object({action: z.literal('join_poll')}).strict(),
   z.object({action: z.literal('join_cancel')}).strict(),
+  // 11 §10.1: read the Space again after a failed read; then the user's choice for every conflict (key -> side).
+  z.object({action: z.literal('join_peek')}).strict(),
+  z.object({action: z.literal('join_resolve'), choices: z.record(z.string().max(300), z.enum(['space', 'mine', 'both']))}).strict(),
   z.object({action: z.literal('recover'), hubUrl: z.url(), hubSpace: z.string().min(1).max(256), code: z.string().min(1).max(64)}).strict(),
   z.object({action: z.literal('sync')}).strict(),
   z.object({action: z.literal('leave')}).strict(),
@@ -55,6 +61,11 @@ export class DesktopSpace {
   readonly ledger: SpaceLedger
   sync: SpaceSync | null = null
   private pending: PendingJoin | null = null
+  /**
+   * 11 §10.1: admitted (or recovered) but not merged yet: the binding is saved, the ledger is still local, and the Space
+   * read once (`peeked`, null until a read succeeded) waits for the user's choices.
+   */
+  private joined: {sync: SpaceSync, peeked: {file: SyncFile, state: LedgerState, genesis: boolean} | null} | null = null
   /** Bumped by `join` and `join_cancel`: a join request answered after a cancel is dropped, not adopted. */
   private joinTicket = 0
   /**
@@ -92,7 +103,11 @@ export class DesktopSpace {
     // A binding next to a local (version 2) ledger: the app stopped between binding and `startSync`. The creator adopts
     // its own data as the genesis; a device that joined or recovered starts from the hub and merges (as `bind` would).
     if (this.sync !== null && this.ledger.available && this.ledger.syncLedger === null) {
-      this.ledger.startSync(this.sync, this.sync.chain.creator !== this.sync.device)
+      if (this.sync.chain.creator === this.sync.device) this.ledger.startSync(this.sync)
+      else this.resumeJoin(this.sync)
+    } else if (this.sync !== null && this.ledger.available && !joinPending(this.directory) && loadJoinPlan(this.directory) !== null) {
+      // Joined, and the plan file is still here: taken already (`join_plan_done`), or never saved with the ledger.
+      this.resumeJoin(this.sync)
     }
     attachSpaceLedger(db, this.ledger.available ? this.ledger : null)
     this.ledger.onChange(() => this.written())
@@ -278,10 +293,12 @@ export class DesktopSpace {
       case 'status':
         return this.status()
       case 'create': {
-        if (this.sync !== null) return {error: 'space_already_synced'}
+        // A join under way (or waiting for approval) is this device's Space-to-be: not two at once.
+        // A join still asking (marked before its request returns) counts too.
+        if (this.sync !== null || this.joined !== null || this.pending !== null || joinPending(this.directory)) return {error: 'space_already_synced'}
         const {sync, code} = await SpaceSync.create({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, ...(value.bootstrapToken ? {bootstrapToken: value.bootstrapToken} : {}), ...this.context})
         this.recoveryCode = code
-        this.bind(sync, false)
+        this.bind(sync)
         await this.round()
         return this.status()
       }
@@ -327,7 +344,13 @@ export class DesktopSpace {
         const invitation = decodeInvitation(value.invitation)
         if (invitation === null) return {error: 'invalid_invitation'}
         const ticket = ++this.joinTicket
-        const pending = await SpaceSync.requestJoin(invitation)
+        this.dropJoin()
+        markJoinPending(this.directory, true)
+        const pending = await SpaceSync.requestJoin(invitation).catch((error: unknown) => {
+          // Nothing was bound: no join waits here.
+          if (ticket === this.joinTicket) markJoinPending(this.directory, false)
+          throw error
+        })
         // Cancelled while the request was out: nothing waits for it, so a later approval binds nothing.
         if (ticket !== this.joinTicket) return {error: 'not_joining'}
         this.pending = pending
@@ -344,20 +367,36 @@ export class DesktopSpace {
         }
         if (sync === null) return {admitted: false, code: pending.code}
         this.pending = null
-        this.bind(sync, true)
-        await this.round()
-        return {admitted: true, ...this.status()}
+        return this.startJoin(sync)
       }
+      case 'join_peek':
+        return this.peekJoin()
+      case 'join_resolve':
+        return this.resolveJoin(value.choices)
       case 'join_cancel':
         this.joinTicket++
         this.pending = null
+        this.dropJoin()
+        markJoinPending(this.directory, false)
         return this.status()
       case 'recover': {
-        if (this.sync !== null) return {error: 'space_already_synced'}
-        const sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
-        this.bind(sync, true)
-        await this.round()
-        return this.status()
+        if (this.sync !== null || this.joined !== null) return {error: 'space_already_synced'}
+        const ticket = ++this.joinTicket
+        markJoinPending(this.directory, true)
+        let sync: SpaceSync
+        try {
+          sync = await SpaceSync.recover({localSpace: LOCAL_SPACE, hubUrl: value.hubUrl, hubSpace: value.hubSpace, code: value.code, ...this.context})
+        } catch (error) {
+          if (ticket === this.joinTicket) markJoinPending(this.directory, false)
+          throw error
+        }
+        // Cancelled while recovering: drop the binding, as for an approval that arrives after a cancel; unless a Space
+        // made or joined since owns it now.
+        if (ticket !== this.joinTicket) {
+          if (this.sync === null && this.joined === null && this.pending === null) SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
+          return {error: 'not_joining'}
+        }
+        return this.startJoin(sync)
       }
       case 'sync':
         await this.round()
@@ -418,11 +457,109 @@ export class DesktopSpace {
     }
   }
 
-  private bind(sync: SpaceSync, join: boolean): void {
+  private bind(sync: SpaceSync, join: Parameters<SpaceLedger['startSync']>[1] = null): void {
     sync.ownerPreferences = readOwnerPreferences(this.directory)
     sync.extractionOff = this.extractionOff()
     this.sync = sync
     this.ledger.startSync(sync, join)
+    clearJoinPlan(this.directory)
     this.schedule()
+  }
+
+  /**
+   * A joined binding next to a local ledger after a restart: a decided join (its plan saved, even an empty one)
+   * finishes; one never decided is dropped, as a cancel would, since nothing of either side is taken over without
+   * the user's choices, settings included (11 §10.1).
+   */
+  private resumeJoin(sync: SpaceSync): void {
+    const decided = joinPending(this.directory) ? null : loadJoinPlan(this.directory)
+    if (this.ledger.syncLedger !== null) {
+      // A plan the ledger has pending or marked taken is only deleted; one it never saw is written as decided.
+      if (decided !== null) this.ledger.restoreJoinPlan(decided.plan, decided.id)
+      clearJoinPlan(this.directory)
+      return
+    }
+    try {
+      if (decided === null) throw new Error('join_unresolved')
+      this.ledger.startSync(sync, {plan: decided.plan, peeked: decided.peeked, planId: decided.id})
+      clearJoinPlan(this.directory)
+    } catch {
+      SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
+      this.sync = null
+      this.ledger.syncSetup = null
+    }
+  }
+
+  /**
+   * 11 §10.1: reads the Space once and answers with what differs. A Space with no genesis (its content deleted from
+   * the server) can take nothing: this device's data would wait for a genesis no member can write, so such a join
+   * of a device with data of its own is refused.
+   */
+  private async peekJoin(): Promise<JsonRecord> {
+    const joined = this.joined
+    if (joined === null) return {error: 'not_joining'}
+    if (!this.ledger.available) return {error: 'ledger_unavailable'}
+    let peeked: Awaited<ReturnType<SpaceSync['peekLedger']>>
+    try {
+      peeked = await joined.sync.peekLedger()
+    } catch {
+      if (this.joined !== joined) return {error: 'not_joining'}
+      return {admitted: true, unread: true}
+    }
+    // Cancelled (or another join begun) while the Space was read.
+    if (this.joined !== joined) return {error: 'not_joining'}
+    joined.peeked = peeked
+    if (!joined.peeked.genesis && hasJoinContent(this.ledger.state())) {
+      joined.peeked = null
+      return {admitted: true, unread: true, reason: 'space_without_genesis'}
+    }
+    // The main thread adds the settings that differ and asks the user, or resolves at once when nothing does.
+    return {admitted: true, conflicts: joinConflicts(joined.peeked.state, this.ledger.state()) as unknown as JsonValue}
+  }
+
+  /**
+   * The user's choices. This device may have written since the Space was read: the conflicts are worked out again,
+   * and when they changed the page gets the new list (`changed`) to answer instead of a failure.
+   */
+  private async resolveJoin(choices: Record<string, JoinSide>): Promise<JsonRecord> {
+    const joined = this.joined
+    if (joined === null || joined.peeked === null) return {error: 'not_joining'}
+    if (!this.ledger.available) return {error: 'ledger_unavailable'}
+    const mine = this.ledger.state()
+    // This device may have written since an empty Space was read: it can take nothing then (as peekJoin says).
+    if (!joined.peeked.genesis && hasJoinContent(mine)) {
+      joined.peeked = null
+      return {admitted: true, unread: true, reason: 'space_without_genesis'}
+    }
+    const conflicts = joinConflicts(joined.peeked.state, mine)
+    if (conflicts.some(c => !Object.hasOwn(choices, c.key) || !c.options.includes(choices[c.key]!))) {
+      return {admitted: true, changed: true, conflicts: conflicts as unknown as JsonValue}
+    }
+    const plan = joinPlan(joined.peeked.state, mine, choices)
+    // 11 §1: a merge the ledger would refuse at write time is refused before it is saved.
+    if (plan.merge !== null && mergeTooLarge(joined.sync.device, plan.merge)) return {error: 'payload_too_large'}
+    const planId = saveJoinPlan(this.directory, plan, joined.peeked.file)
+    markJoinPending(this.directory, false)
+    this.joined = null
+    this.bind(joined.sync, {plan, peeked: joined.peeked.file, planId})
+    await this.round()
+    return {admitted: true, ...this.status()}
+  }
+
+  /**
+   * Admitted or recovered: the join waits for the Space to be read (`join_peek`, so the page can say it is comparing)
+   * and for the user to decide (11 §10.1).
+   */
+  private startJoin(sync: SpaceSync): JsonRecord {
+    markJoinPending(this.directory, true)
+    this.joined = {sync, peeked: null}
+    return {admitted: true, reading: true}
+  }
+
+  /** Cancelled after the binding was saved: this device leaves again, the ledger never joined. */
+  private dropJoin(): void {
+    if (this.joined === null) return
+    this.joined = null
+    SpaceSync.unbind(LOCAL_SPACE, this.context.store, this.directory)
   }
 }

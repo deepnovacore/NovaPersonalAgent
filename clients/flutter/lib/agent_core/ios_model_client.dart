@@ -66,6 +66,17 @@ class IosModelClient extends ModelClient {
     if (configuration.isExperienceGateway) {
       return super.stream(configuration, messages, tools: tools);
     }
+    return countedModelStream(
+      configuration,
+      _native(configuration, messages, tools: tools),
+    );
+  }
+
+  Stream<Map<String, dynamic>> _native(
+    ModelConfiguration configuration,
+    List<Map<String, dynamic>> messages, {
+    List<Map<String, dynamic>> tools = const [],
+  }) {
     final id = requestId();
     final controller = StreamController<Map<String, dynamic>>();
     String? reservation;

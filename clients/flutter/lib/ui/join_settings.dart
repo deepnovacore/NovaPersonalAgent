@@ -3,30 +3,74 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../persona/persona.dart';
-import 'theme.dart';
-import 'motion.dart';
+import '../space/notice_prefs.dart';
 
-// Board C ③ (S6): when the phone joins a Space whose settings differ from its
-// own, it asks once which side to keep (14 §3.3).
+// 14 §3.3, 11 §10.1: when the phone joins a Space whose settings differ from
+// its own, each difference is a row of the join's conflict list.
 
-/// One differing setting: its name, the Space's value, this phone's.
-typedef JoinSettingRow = ({String label, String space, String phone});
+/// One differing setting: its conflict key, its name, the Space's value, this
+/// phone's, and the synced keys pushed when the user keeps this phone's.
+typedef JoinSettingRow = ({
+  String key,
+  String label,
+  String space,
+  String phone,
+  List<String> keys,
+});
 
-String _canon(Object? v) => jsonEncode(v);
+Object? _sorted(Object? v) => v is List
+    ? [for (final e in v) _sorted(e)]
+    : v is Map
+    ? {
+        for (final k in (v.keys.map((k) => '$k').toList()..sort()))
+          k: _sorted(v[k]),
+      }
+    : v;
 
-String _personaLabel(Object? persona, String language) {
+/// Key order does not count (14 §3): both ends compare sorted JSON.
+String _canon(Object? v) => jsonEncode(_sorted(v));
+
+/// 14 §3.3: the persona's portable part, which both kinds of device keep.
+Object? _portable(String key, Object? v) => key == 'persona' && v is Map
+    ? {'style': v['style'], 'preset': v['preset']}
+    : v;
+
+/// The keys of [keys] both sides set, to different values: the same rule as
+/// the desktop's `joinSettingConflicts`. The phone's binding reads a value it
+/// never changed as null, so null is "not set" on either side.
+List<String> _conflicting(
+  List<String> keys,
+  Map<String, Object?> space,
+  Map<String, Object?> phone,
+) => [
+  for (final key in keys)
+    if (space[key] != null &&
+        phone[key] != null &&
+        _canon(_portable(key, space[key])) !=
+            _canon(_portable(key, phone[key])))
+      key,
+];
+
+String _personaLabel(Object? persona, String language, {bool full = false}) {
   if (persona is! Map) return '';
   final preset = persona['preset'];
   for (final p in publicPersonaPresets) {
     if (p.id == preset) return presetName(p, language);
   }
   final style = (persona['style'] as String? ?? '').trim();
+  if (full) return style;
   final head = style.characters.take(8).toString();
   return head.length < style.length ? '$head…' : head;
 }
 
-/// The synced settings where both sides have a value and the values differ.
-/// A setting only one side has is no conflict: the other side takes it.
+String _quiet(Object? value) {
+  final q = quietHoursFrom(value);
+  return q == null ? '—' : '${q.start}–${q.end}';
+}
+
+/// The synced settings this phone has a place for where both sides set a
+/// value and the values differ. A setting only one side set is no conflict:
+/// the other side takes it (14 §3).
 List<JoinSettingRow> joinSettingDifferences(
   Map<String, Object?> space,
   Map<String, Object?> phone,
@@ -34,213 +78,63 @@ List<JoinSettingRow> joinSettingDifferences(
 ) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   final rows = <JoinSettingRow>[];
-  final spaceName = space['user_name'], phoneName = phone['user_name'];
-  if (spaceName is String && phoneName is String && spaceName != phoneName) {
+  if (_conflicting(const ['user_name'], space, phone).isNotEmpty) {
     rows.add((
+      key: 'setting:user_name',
       label: t('你的称呼', 'What I call you'),
-      space: spaceName,
-      phone: phoneName,
+      space: space['user_name'] as String? ?? '',
+      phone: phone['user_name'] as String? ?? '',
+      keys: const ['user_name'],
     ));
   }
-  // The assistant: its name, and its persona's style and template (what
-  // both kinds of device keep).
-  Object? portable(Object? p) =>
-      p is Map ? {'style': p['style'], 'preset': p['preset']} : null;
-  // Unset is the default assistant, named in the language on screen.
-  final fallback = t(defaultAssistantNameZh, defaultAssistantName);
-  String nameOf(Object? v) => v is String && v.isNotEmpty ? v : fallback;
-  final names = (
-    nameOf(space['assistant_name']),
-    nameOf(phone['assistant_name']),
+  // The assistant: its name and its persona, one row on the phone, though
+  // each key is decided as on the desktop. A key not in conflict ends the
+  // same whichever is picked (the Space's when it has one, else this
+  // phone's), so each side shows what the assistant would then be.
+  final assistant = _conflicting(
+    const ['assistant_name', 'persona'],
+    space,
+    phone,
   );
-  final personas = (portable(space['persona']), portable(phone['persona']));
-  final spaceSet = space['assistant_name'] != null || space['persona'] != null;
-  final phoneSet = phone['assistant_name'] != null || phone['persona'] != null;
-  if (spaceSet &&
-      phoneSet &&
-      (names.$1 != names.$2 || _canon(personas.$1) != _canon(personas.$2))) {
+  if (assistant.isNotEmpty) {
+    Object? outcome(String key, Map<String, Object?> side) =>
+        assistant.contains(key) ? side[key] : space[key] ?? phone[key];
+    // Unset is the default assistant, named in the language on screen.
+    final fallback = t(defaultAssistantNameZh, defaultAssistantName);
+    String nameOf(Object? v) => v is String && v.isNotEmpty ? v : fallback;
+    final names = (
+      nameOf(outcome('assistant_name', space)),
+      nameOf(outcome('assistant_name', phone)),
+    );
+    final personas = (outcome('persona', space), outcome('persona', phone));
+    final short = (
+      _personaLabel(personas.$1, language),
+      _personaLabel(personas.$2, language),
+    );
+    // Two styles that start alike are told apart in full.
+    final full = short.$1 == short.$2;
     String show(String name, Object? persona) {
       if (names.$1 != names.$2) return name;
-      final label = _personaLabel(persona, language);
+      final label = _personaLabel(persona, language, full: full);
       return label.isEmpty ? name : '$name · $label';
     }
 
     rows.add((
+      key: 'setting:assistant',
       label: t('助手形象', 'Assistant'),
-      space: show(names.$1, space['persona']),
-      phone: show(names.$2, phone['persona']),
+      space: show(names.$1, personas.$1),
+      phone: show(names.$2, personas.$2),
+      keys: assistant,
+    ));
+  }
+  if (_conflicting(const ['quiet_hours'], space, phone).isNotEmpty) {
+    rows.add((
+      key: 'setting:quiet_hours',
+      label: t('免打扰', 'Quiet hours'),
+      space: _quiet(space['quiet_hours']),
+      phone: _quiet(phone['quiet_hours']),
+      keys: const ['quiet_hours'],
     ));
   }
   return rows;
-}
-
-/// Asks which side's settings to keep; true for this phone's. No sheet, and
-/// false, when nothing differs.
-Future<bool> chooseJoinSettings(
-  BuildContext context, {
-  required String language,
-  required List<JoinSettingRow> rows,
-}) async {
-  if (rows.isEmpty) return false;
-  final usePhone = await showNovaSheet<bool>(
-    context,
-    isDismissible: false,
-    enableDrag: false,
-    isScrollControlled: true,
-    backgroundColor: Nova.sheet,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (_) => _JoinSettingsSheet(language: language, rows: rows),
-  );
-  return usePhone == true;
-}
-
-class _JoinSettingsSheet extends StatefulWidget {
-  const _JoinSettingsSheet({required this.language, required this.rows});
-  final String language;
-  final List<JoinSettingRow> rows;
-  @override
-  State<_JoinSettingsSheet> createState() => _JoinSettingsSheetState();
-}
-
-class _JoinSettingsSheetState extends State<_JoinSettingsSheet> {
-  bool usePhone = false;
-  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
-
-  Widget _row(
-    List<Widget> cells, {
-    bool last = false,
-    bool header = false,
-  }) => Container(
-    padding: EdgeInsets.symmetric(horizontal: 16, vertical: header ? 10 : 12),
-    decoration: BoxDecoration(
-      border: last ? null : Border(bottom: BorderSide(color: Nova.separator)),
-    ),
-    child: Row(children: [for (final c in cells) Expanded(child: c)]),
-  );
-
-  Widget _option(bool value, String label, {bool last = false}) => InkWell(
-    onTap: () => setState(() => usePhone = value),
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: Nova.separator)),
-      ),
-      child: Row(
-        children: [
-          Radio<bool>(
-            key: ValueKey('join.settings.${value ? 'phone' : 'space'}'),
-            value: value,
-            activeColor: Nova.accent,
-          ),
-          const SizedBox(width: 4),
-          Expanded(child: Text(label, style: NovaText.body)),
-        ],
-      ),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final header = TextStyle(color: Nova.tertiary, fontSize: 12);
-    final cell = TextStyle(color: Nova.text, fontSize: 15);
-    final rows = widget.rows;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Nova.separator,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              t('这两处设置不一样', 'These settings differ'),
-              style: TextStyle(
-                color: Nova.text,
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: ColoredBox(
-                color: Nova.sheetCell,
-                child: Column(
-                  children: [
-                    _row(header: true, [
-                      const SizedBox.shrink(),
-                      Text(t('Space 里', 'In the Space'), style: header),
-                      Text(t('这部手机', 'This phone'), style: header),
-                    ]),
-                    for (var i = 0; i < rows.length; i++)
-                      _row(last: i == rows.length - 1, [
-                        Text(
-                          rows[i].label,
-                          style: cell.copyWith(color: Nova.secondary),
-                        ),
-                        Text(rows[i].space, style: cell),
-                        Text(rows[i].phone, style: cell),
-                      ]),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: ColoredBox(
-                color: Nova.sheetCell,
-                child: RadioGroup<bool>(
-                  groupValue: usePhone,
-                  onChanged: (v) => setState(() => usePhone = v ?? false),
-                  child: Column(
-                    children: [
-                      _option(false, t('用 Space 里的', 'Use the Space’s')),
-                      _option(
-                        true,
-                        t('用这部手机的', 'Use this phone’s'),
-                        last: true,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                key: const ValueKey('join.settings.continue'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Nova.accent,
-                  foregroundColor: Nova.onAccent,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  textStyle: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onPressed: () => Navigator.pop(context, usePhone),
-                child: Text(t('继续', 'Continue')),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
