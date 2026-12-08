@@ -276,6 +276,8 @@ async function runCapabilityStatus() {
         }}), shutdownBackend, shutdownBackendBestEffort, watchBackendExit, waitForBackendReadiness, validateBootstrap, backendLaunchSpec, randomBytes, resolve, realpathSync, existsSync,
         // This standalone capability fixture has no Host Space model configuration.
         refreshSpaceModels: async () => {},
+        // No statistics in the fixture: the connected callback only nudges them.
+        telemetry: {foreground: async () => {}}, askTelemetry: async () => {},
         chatGptFile: () => resolve(root, 'chatgpt-accounts.json'), refreshRuntimeUsage: () => {},
         acceptance: null, acceptanceBackendSettings, allowAcceptanceLoopback, preferredLanguage, configWarnings, startupErrors, searchProxyUrlFromRules,
         accessCredentials: action => action(), refreshCapabilityEditor: () => {}, feishuSetupOwner: {release: async () => {}},

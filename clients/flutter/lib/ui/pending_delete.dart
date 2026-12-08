@@ -21,6 +21,12 @@ class PendingDelete extends ChangeNotifier {
     _Background.instance.add(this);
   }
 
+  /// Writes every pending delete now: before a Space is left, whose stores
+  /// the writes belong to.
+  static Future<void> flushAll() => Future.wait([
+    for (final pending in _Background.instance._all.toList()) pending.flush(),
+  ]);
+
   /// How long a delete can be taken back; the notice stays as long.
   static const defaultWindow = Duration(seconds: 6);
 
@@ -32,10 +38,17 @@ class PendingDelete extends ChangeNotifier {
 
   final _hidden = <String>{};
   final _reveal = <String>{};
+
+  /// Deletes of each key so far: only the latest one's write shows it again.
+  final _generation = <String, int>{};
   String? _key;
   Future<void> Function()? _commit;
   Timer? _timer;
   bool _disposed = false;
+
+  /// The undo notice on screen and the key it undoes.
+  Object? _notice;
+  String? _noticeKey;
 
   /// The write under way, so a flush that finds nothing pending still waits
   /// for it.
@@ -58,6 +71,7 @@ class PendingDelete extends ChangeNotifier {
     bool reveal = false,
   }) {
     unawaited(flush());
+    _generation[key] = (_generation[key] ?? 0) + 1;
     if (reveal) _reveal.add(key);
     _hidden.add(key);
     _key = key;
@@ -79,7 +93,7 @@ class PendingDelete extends ChangeNotifier {
   }
 
   /// Writes the pending delete now; returns once it (or one already under
-  /// way) is written.
+  /// way) is written. Writes run one after another, in the order deleted.
   Future<void> flush() async {
     final key = _key, commit = _commit;
     _timer?.cancel();
@@ -88,26 +102,41 @@ class PendingDelete extends ChangeNotifier {
     _commit = null;
     final earlier = _writing;
     if (key == null || commit == null) return earlier;
-    // Waits for every write still under way, not only this one.
-    final writing = _writing = Future.wait([
-      ?earlier,
-      _write(key, commit),
-    ]).then((_) {});
+    // Its undo can no longer be taken: the notice must not offer it.
+    if (_noticeKey == key) {
+      NovaFloatingNotice.dismissIf(_notice);
+      _notice = _noticeKey = null;
+    }
+    final generation = _generation[key];
+    Future<void> run() async {
+      if (earlier != null) await earlier;
+      await _write(key, commit, generation);
+    }
+
+    final writing = _writing = run();
     await writing;
     if (identical(_writing, writing)) _writing = null;
   }
 
-  Future<void> _write(String key, Future<void> Function() commit) async {
+  Future<void> _write(
+    String key,
+    Future<void> Function() commit,
+    int? generation,
+  ) async {
+    // The same key deleted again meanwhile stays hidden for that delete.
+    bool latest() => _generation[key] == generation;
     try {
       await commit();
-      if (_reveal.remove(key)) {
+      if (latest() && _reveal.remove(key)) {
         _hidden.remove(key);
         _changed();
       }
     } catch (error) {
-      _reveal.remove(key);
-      _hidden.remove(key);
-      _changed();
+      if (latest()) {
+        _reveal.remove(key);
+        _hidden.remove(key);
+        _changed();
+      }
       onError?.call(error);
     }
   }
@@ -157,15 +186,18 @@ class PendingDelete extends ChangeNotifier {
     required String language,
     String? detail,
     IconData icon = LucideIcons.trash2,
-  }) => NovaFloatingNotice.show(
-    context,
-    title: title,
-    detail: detail,
-    actionLabel: language == 'zh' ? '撤销' : 'Undo',
-    onAction: () => undo(key),
-    duration: window,
-    icon: icon,
-  );
+  }) {
+    _noticeKey = key;
+    _notice = NovaFloatingNotice.show(
+      context,
+      title: title,
+      detail: detail,
+      actionLabel: language == 'zh' ? '撤销' : 'Undo',
+      onAction: () => undo(key),
+      duration: window,
+      icon: icon,
+    );
+  }
 
   void _changed() {
     if (!_disposed) notifyListeners();

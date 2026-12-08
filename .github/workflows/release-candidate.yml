@@ -100,6 +100,7 @@ jobs:
         env:
           # The encrypted server new Spaces use (board official-hub-1205): only in repository secrets, empty on forks.
           NOVA_HUB_URL: ${{ secrets.NOVA_HUB_URL }}
+          NOVA_TELEMETRY_URL: ${{ secrets.NOVA_TELEMETRY_URL }}
           PACKAGE_SCRIPT: ${{ fromJSON('{"darwin-arm64":"package:mac:candidate","win32-x64":"package:win","linux-x64":"package:linux"}')[matrix.target] }}
         shell: bash
         run: npm run "$PACKAGE_SCRIPT" --workspace @nova-personal-agent/desktop

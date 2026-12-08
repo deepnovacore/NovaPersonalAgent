@@ -127,6 +127,15 @@ const TIMESTAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9
 const DAY = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/
 const KIND = /^[a-z_]{1,32}$/
 
+const MOMENT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$/
+
+/** A todo's reminder: a wall-clock second with its offset, e.g. 2026-12-08T15:00:00+08:00. */
+export function isMoment(value: unknown): value is string {
+  return typeof value === 'string' && MOMENT.test(value) && isDay(value.slice(0, 10)) &&
+    Number(value.slice(11, 13)) < 24 && Number(value.slice(14, 16)) < 60 && Number(value.slice(17, 19)) < 60 &&
+    (value.endsWith('Z') || (Number(value.slice(20, 22)) < 24 && Number(value.slice(23, 25)) < 60))
+}
+
 export function isTimestamp(value: unknown): value is string {
   return typeof value === 'string' && TIMESTAMP.test(value)
 }

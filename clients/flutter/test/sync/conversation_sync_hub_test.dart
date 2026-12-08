@@ -48,7 +48,7 @@ class _Device {
       syncSetup: sync,
     );
     await ledger.open();
-    await ledger.startSync(join: join);
+    await ledger.startSync(join: join ? const JoinStart() : null);
     SpaceLogs.attach(sync, store: store, directory: dir, settings: settings);
   }
 

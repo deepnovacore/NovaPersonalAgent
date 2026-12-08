@@ -328,17 +328,22 @@ class SettingsSyncModel implements LogModel {
 
   bool _unsent(Map<String, Object?> local, String key) =>
       local.containsKey(key) &&
-      (pushPending && pushedKey(key) && local[key] != null ||
+      (pushes(_state['push'], key) && local[key] != null ||
           _base.containsKey(key) && _canon(local[key]) != _base[key]);
 
-  /// Whether "use this device's settings" asked for the next round to write
-  /// every value of this device to the Space (14 §3.3).
-  bool get pushPending => _state['push'] == true;
+  /// Whether the join flow asked the next round to write some of this
+  /// device's values to the Space (14 §3.3).
+  bool get pushPending => _state['push'] == true || _state['push'] is List;
 
-  /// 14 §3.3: the next round writes all of this device's values, even those
-  /// equal to the Space's, and keeps them over what it reads first. Not the
-  /// owner choice, not the device entries.
-  void pushLocal() => _state['push'] = true;
+  /// 14 §3.3: the next round writes this device's values of [keys] (all
+  /// pushed keys when omitted), even those equal to the Space's, and keeps
+  /// them over what it reads first. Never the owner choice or the device
+  /// entries.
+  void pushLocal([List<String>? keys]) => _state['push'] = keys ?? true;
+
+  /// Whether a push request ([push]: true, or a list of keys) covers [key].
+  static bool pushes(Object? push, String key) =>
+      pushedKey(key) && (push == true || (push is List && push.contains(key)));
 
   static bool pushedKey(String key) =>
       !_ownerKey(key) && !key.startsWith(deviceKeyPrefix);
@@ -380,8 +385,7 @@ class SettingsSyncModel implements LogModel {
   Future<List<Json>> changes() async {
     final ops = <Json>[];
     final local = binding.read();
-    final push = pushPending;
-    _state.remove('push');
+    final push = _state.remove('push');
     if (device != null && self != null) {
       local['$deviceKeyPrefix$device'] = self!.toJson();
     }
@@ -397,7 +401,7 @@ class SettingsSyncModel implements LogModel {
       if (keyOwner(key) case final owner? when owner != device) return;
       final canon = _canon(value);
       // An unset value is not pushed: it would clear what the Space has.
-      final forced = push && pushedKey(key) && value != null;
+      final forced = pushes(push, key) && value != null;
       if (_base[key] == canon && !forced) return;
       _base[key] = canon;
       if (canon == _canon(_formal[key]) && !forced) return;

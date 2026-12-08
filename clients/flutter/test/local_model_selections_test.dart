@@ -147,10 +147,10 @@ void main() {
     await delete([iosDefaultAsrId, iosDefaultTtsId]);
 
     expect(speech.unloads, 1);
+    // No cloud key: the offline choice stays, so nothing borrows the trial
+    // gateway and dictation asks for voice settings.
     final draft = (await voice.readDraft())!;
-    expect(draft.asrProvider, const VoiceConfiguration().asrProvider);
-    expect(draft.asr.endpoint, const VoiceConfiguration().asr.endpoint);
-    // Unconfigured cloud (no key), not a missing local model.
+    expect(draft.asrProvider, SpeechProvider.local);
     await expectLater(
       voice.readForDictation(),
       throwsA(
@@ -178,8 +178,13 @@ void main() {
         {LocalModelUse.readAloud},
       );
 
+      await voice.credentials.save(
+        endpoint: const VoiceConfiguration().asr.endpoint,
+        key: 'gemini-secret',
+      );
       await delete([iosDefaultAsrId, iosDefaultTtsId]);
 
+      // With a cloud key the stock voice takes over.
       final draft = (await voice.readDraft())!;
       expect(draft.ttsProvider, const VoiceConfiguration().ttsProvider);
       expect(draft.tts.model, const VoiceConfiguration().tts.model);
@@ -287,10 +292,8 @@ void main() {
       await open(a);
       // The next send in A no longer routes to the deleted files.
       expect(await model.read(), isNull);
-      expect(
-        (await voice.readDraft())!.asrProvider,
-        const VoiceConfiguration().asrProvider,
-      );
+      // No cloud key: dictation asks for settings instead of using them.
+      await expectLater(voice.readForDictation(), throwsA(isA<AgentFailure>()));
     });
 
     test('another Space keeps a choice that does not use the files', () async {

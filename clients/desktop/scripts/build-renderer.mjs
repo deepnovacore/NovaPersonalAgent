@@ -41,6 +41,8 @@ export async function buildRenderer({outputRoot=process.env.NOVA_DESKTOP_RENDERE
   const html=`<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>${titles[name]??DESKTOP_PRODUCT_NAME}</title>${styleLinks}\n<link rel="stylesheet" href="./theme.css">\n<link rel="stylesheet" href="./kit.css"></head><body class="nova-window-${name}${name==='computer-bar'?' computer-bar-page':name==='computer-edge'?' computer-edge-page':''}"><div id="root"></div><script type="module" src="./react/${name}.mjs"></script></body></html>\n`
   await writeFile(resolve(out,`${name}.html`),html)
  }
+ // Main is not bundled, so build-time endpoints reach it through this file; public builds leave it empty.
+ await writeFile(resolve(out,'build-config.json'),JSON.stringify({telemetryUrl:(process.env.NOVA_TELEMETRY_URL??'').trim().replace(/\/+$/u,'')})+'\n')
  await cp(resolve(sourceRoot,'react/theme.css'),resolve(out,'theme.css'))
  await cp(resolve(sourceRoot,'react/ui/kit.css'),resolve(out,'kit.css'))
  await writeFile(resolve(out,'renderer-manifest.json'),JSON.stringify({version:1,entries:Object.keys(rendererEntries),outputs:Object.keys(result.metafile.outputs)},null,2)+'\n')
