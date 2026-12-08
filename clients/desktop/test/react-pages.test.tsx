@@ -6,11 +6,12 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {url:'https:/
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element,Node:dom.window.Node,NodeFilter:dom.window.NodeFilter,HTMLInputElement:dom.window.HTMLInputElement,CustomEvent:dom.window.CustomEvent,MutationObserver:dom.window.MutationObserver,getComputedStyle:dom.window.getComputedStyle,Event:dom.window.Event,MouseEvent:dom.window.MouseEvent,IS_REACT_ACT_ENVIRONMENT:true})
 const {createRoot}=await import('react-dom/client')
 const {WorkspacePage}=await import('../src/renderer/react/pages.tsx')
-async function mount(page:string,snapshot:any,handler:any=async()=>{}){
- const host=document.createElement('div');document.body.append(host);const root=createRoot(host),calls:any[]=[]
+async function mount(route:string,snapshot:any,handler:any=async()=>{}){
+ const [page,section]=route.split('#'); const host=document.createElement('div');document.body.append(host);const root=createRoot(host),calls:any[]=[]
  const c={connected:true,everConnected:true,snapshot,command:async(m:any,p:any)=>{calls.push([m,p]);return handler(m,p)}}
  const props:any={page,c,run:async(fn:any)=>{try{await fn()}catch{}},api:{personal:{openArticle:async()=>{}}},discuss:async(...args:any[])=>calls.push(['discuss',...args]),startConversation:async(...args:any[])=>calls.push(['start',...args]),openTask:()=>{},openSettings:()=>{}}
  await act(async()=>{root.render(<WorkspacePage {...props}/>)});
+ if(section){const tab=[...host.querySelectorAll('button')].find(n=>n.textContent===section);assert.ok(tab,`tab ${section}`);await act(async()=>{tab!.click()})}
  const click=async(text:string,scope:Element=host)=>{const node=[...scope.querySelectorAll('button')].find(n=>n.textContent===text);assert.ok(node,`button ${text}`);await act(async()=>{node!.click()})}
  const input=async(label:string,value:string)=>{const node=host.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;assert.ok(node,label);await act(async()=>{Object.getOwnPropertyDescriptor(node.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype,'value')!.set!.call(node,value);node.dispatchEvent(new dom.window.Event('input',{bubbles:true}));node.dispatchEvent(new dom.window.Event('change',{bubbles:true}))})}
  return {host,c,calls,click,input,api:props.api,props,render:async()=>act(async()=>root.render(<WorkspacePage {...props}/>)),close:async()=>{await act(async()=>root.unmount());host.remove()}}
@@ -50,13 +51,13 @@ test('article conversion disables saving when the referenced content changes',as
  const item={id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary'};const p=await mount('feeds',{life,news:{enabled:true,items:[item],saved:[],interests:[],sources:[]}});await p.click('转为个人事项');await p.input('个人事项标题','Keep my title');p.c.snapshot={...p.c.snapshot,news:{...p.c.snapshot.news,items:[{...item,content_hash:'hash2'}]}};await p.render();const save=[...p.host.querySelectorAll('button')].find(b=>b.textContent==='保存个人事项')!;assert.equal(save.disabled,true);assert.equal((p.host.querySelector('[aria-label="个人事项标题"]') as HTMLInputElement).value,'Keep my title');await p.close()
 })
 test('memory corrections retain editing version and text after a conflict',async()=>{
- const entry={id:'m1',topic:'Note',content:'Original memory',status:'active',version:11};const p=await mount('profile',{life,memory:{entries:[entry]},capabilities:{memory:{list:true,correct:true,forgetEntry:true,purgeEntry:true}}},async()=>{throw Error('version_conflict')});await p.click('纠正');await p.input('纠正记忆内容','Corrected memory');p.c.snapshot={...p.c.snapshot,memory:{entries:[{...entry,version:12,content:'Remote update'}]}};await p.render();await p.click('保存纠正');assert.deepEqual(p.calls[0],['memory.correct',{id:'m1',expected_version:11,content:'Corrected memory'}]);assert.equal((p.host.querySelector('[aria-label="纠正记忆内容"]') as HTMLTextAreaElement).value,'Corrected memory');await p.close()
+ const entry={id:'m1',topic:'Note',content:'Original memory',status:'active',version:11};const p=await mount('profile#记忆',{life,memory:{entries:[entry]},capabilities:{memory:{list:true,correct:true,forgetEntry:true,purgeEntry:true}}},async()=>{throw Error('version_conflict')});await p.click('纠正');await p.input('纠正记忆内容','Corrected memory');p.c.snapshot={...p.c.snapshot,memory:{entries:[{...entry,version:12,content:'Remote update'}]}};await p.render();await p.click('保存纠正');assert.deepEqual(p.calls[0],['memory.correct',{id:'m1',expected_version:11,content:'Corrected memory'}]);assert.equal((p.host.querySelector('[aria-label="纠正记忆内容"]') as HTMLTextAreaElement).value,'Corrected memory');await p.close()
 })
 test('archive filter reveals retained ideas without changing their status',async()=>{
  const p=await mount('ideas',{life:{...life,ideas:[...life.ideas,{id:'old',title:'Archived idea',status:'archived',version:2}]}});assert.equal(p.host.textContent?.includes('Archived idea'),false);await p.click('显示已完成／归档');assert.equal(p.host.textContent?.includes('Archived idea'),true);assert.equal(p.calls.length,0);await p.close()
 })
 test('disconnected workspace leaves edits visible and prevents mutations',async()=>{
- const p=await mount('ideas',{life});await p.click('编辑');await p.input('想法标题','Unsaved idea');p.c.connected=false;await p.render();assert.equal((p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,'Unsaved idea');assert.ok([...p.host.querySelectorAll('button,input,textarea,select')].every((el:any)=>el.disabled));await p.close()
+ const p=await mount('ideas',{life});await p.click('编辑');await p.input('想法标题','Unsaved idea');p.c.connected=false;await p.render();assert.equal((p.host.querySelector('[aria-label="想法标题"]') as HTMLInputElement).value,'Unsaved idea');assert.ok([...p.host.querySelectorAll('button:not([role=tab]),input,textarea,select')].every((el:any)=>el.disabled));await p.close()
 })
 test('brief pagination preserves date grouping and historical action restrictions',async()=>{
  const cards=Array.from({length:10},(_,i)=>({id:'b'+i,title:'Brief '+i,version:1,kind:'progress',historical:i===0,time:{anchor_date:'2026-10-28',anchor_basis:'reported'},facts:[],actions:[{kind:'discuss',label:'Discuss '+i}],sources:[]}));const p=await mount('timeline',{life,timeline:{status:'ready',generation_id:'g1',cards}});assert.equal(p.host.querySelectorAll('.timeline-attention-card').length,8);assert.equal([...p.host.querySelectorAll('button')].some(b=>b.textContent==='Discuss 0'),false);await p.click('继续查看进展（还有 2 条）');assert.equal(p.host.querySelectorAll('.timeline-attention-card').length,10);assert.equal(document.activeElement?.getAttribute('data-object-id'),'b8');assert.equal(p.host.querySelectorAll('[data-date="2026-10-28"]').length,1);await p.close()
@@ -77,7 +78,7 @@ test('saved empty lists beside suggestions explain that suggestions stay separat
  const p=await mount('ideas',{life:{...life,ideas:[]},workbench_context:{cards:[{id:'s1',tab:'ideas',title:'Suggestion',body:'Grounded suggestion'}]}});assert.equal(p.host.textContent?.includes('还没有保存想法'),false);assert.ok(p.host.textContent?.includes('不会自动加入'));await p.close()
 })
 test('soul conflicts retain the role draft and show the specific stale message',async()=>{
- const p=await mount('assistant',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'Nova'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='编辑') as HTMLButtonElement).click()});await p.input('角色设定','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="角色设定"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
+ const p=await mount('assistant#人设',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'Nova'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='编辑') as HTMLButtonElement).click()});await p.input('性格','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="性格"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
 })
 test('reading articles records read state only after successful opening',async()=>{
  const article={id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary',url:'https://example.com/news'};const p=await mount('feeds',{life,news:{enabled:true,items:[article],saved:[],interests:[],sources:[]}});await p.click('阅读原文');assert.deepEqual(p.calls[0],['news.action',{action:'read',id:'a1',value:true}]);await p.click('收藏',p.host.querySelector('.news-card')!);assert.deepEqual(p.calls[1],['news.action',{action:'save',id:'a1',value:true}]);await p.close()
@@ -86,21 +87,21 @@ test('goal reminder cadence and deletion use the current record version',async()
  const p=await mount('goals',{life:{...life,goals:[{id:'g1',title:'Learn',status:'active',version:3,progress:{total:0,done:0}}]}});const select=p.host.querySelector('[aria-label="Learn的提醒节奏"]') as HTMLSelectElement;await act(async()=>{select.value='daily';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'goal',id:'g1',expected_version:3,cadence:'daily'}]);const previous=globalThis.confirm;globalThis.confirm=()=>true;try{await p.click('删除');assert.deepEqual(p.calls[1],['life.mutate',{op:'delete',kind:'goal',id:'g1',expected_version:3}])}finally{globalThis.confirm=previous;await p.close()}
 })
 test('the diary is visible outside the collapsed memory section and explains why it is empty',async()=>{
- const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[],diary_status:{day:'2026-10-27',state:'fact_mismatch'}}})
+ const p=await mount('profile#日记',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[],diary_status:{day:'2026-10-27',state:'fact_mismatch'}}})
  const section=p.host.querySelector('.diary-section')!;assert.equal(section.closest('.memory-section'),null);assert.match(section.textContent!,/对不上/);await p.close()
- const q=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4},{id:'d0',day:'2026-10-26',text:'Older',version:1}]}})
+ const q=await mount('profile#日记',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4},{id:'d0',day:'2026-10-26',text:'Older',version:1}]}})
  assert.deepEqual([...q.host.querySelectorAll('.diary-section details')].map(node=>(node as HTMLDetailsElement).open),[true,false]);await q.close()
  const r=await mount('profile',{life,capabilities:{},memory:{}});assert.equal(r.host.querySelector('.diary-section'),null);await r.close()
 })
 test('diary actions use versioned forgetting and retain pagination commands',async()=>{
- const p=await mount('profile',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4}],diary_before:'2026-10-27'}});await p.click('删除日记');assert.deepEqual(p.calls[0],['memory.forget',{id:'d1',expected_version:4}]);await p.click('最新日记');assert.deepEqual(p.calls[1],['memory.diaries',{}]);await p.close()
+ const p=await mount('profile#日记',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[{id:'d1',day:'2026-10-27',text:'Diary',version:4}],diary_before:'2026-10-27'}});await p.click('删除日记');assert.deepEqual(p.calls[0],['memory.forget',{id:'d1',expected_version:4}]);await p.click('最新日记');assert.deepEqual(p.calls[1],['memory.diaries',{}]);await p.close()
 })
 
 
 test('about me hides history and generation mechanics while preserving current content',async()=>{
  const p=await mount('profile',{life:{...life,profile:{version:0,about:''}},profile_preparation:{status:'failed',needs_update:true,automatic_available:false,last_attempt_at:'2026-10-18T12:00:00Z',draft:{about:{text:'Current portrait',refs:[]},work:[],interests:[]},history:[{about:'Archived portrait'}]}})
  try{
-  assert.equal(p.host.querySelector('h2')?.textContent,'关于我')
+  assert.equal(p.host.querySelector('[role=tab][aria-selected=true]')?.textContent,'关于你')
   assert.equal(p.host.querySelector('.profile-about')?.textContent,'Current portrait')
   const card=p.host.querySelector('.profile-main')!
   for(const text of ['历史版本','只读','每天最多','资料需要更新','资料尚未更新','Archived portrait'])assert.equal(card.textContent!.includes(text),false,text)
@@ -149,7 +150,7 @@ test('personal profile contains neither assistant personality nor news preferenc
 })
 
 test('both names save through the runtime, keep a failed draft and let the user name be cleared',async()=>{
- let fail=true;const p=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
+ let fail=true;const p=await mount('assistant#人设',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
  await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星')
  assert.equal(p.host.querySelector('[role="alert"].soul-error')?.textContent,'保存失败：write_failed');await p.input('助手名字','小星 ');assert.equal(p.host.querySelector('[role="alert"].soul-error'),null,'editing clears the error')
  fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null)
@@ -159,7 +160,7 @@ test('both names save through the runtime, keep a failed draft and let the user 
 })
 
 test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
- const p=await mount('assistant',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
+ const p=await mount('assistant#人设',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
  assert.ok(p.host.querySelector('.soul-intro')?.textContent?.includes('我叫小星。'));assert.equal(p.host.textContent?.includes('Old copy'),false);assert.ok(p.host.textContent?.includes('你还没告诉我该怎么称呼你'))
  for(const text of ['改名字','改称呼'])assert.equal([...p.host.querySelectorAll('button')].find(button=>button.textContent===text)!.disabled,true)
  assert.equal(p.host.textContent?.includes('语音对话里不会生效'),false);p.props.c.snapshot={...p.props.c.snapshot,capabilities:{native_full_duplex:true}};await p.render();assert.ok(p.host.textContent?.includes('语音对话里不会生效'))
@@ -242,7 +243,7 @@ test('profile shows warmup status, icon work cards and read-only interest tags',
 
 test('memory expired-history control is unavailable unless the backend supports it',async()=>{
  for(const includeExpired of [false,true]){
-  const p=await mount('profile',{life,memory:{entries:[]},capabilities:{memory:{list:true,includeExpired}}})
+  const p=await mount('profile#记忆',{life,memory:{entries:[]},capabilities:{memory:{list:true,includeExpired}}})
   const checkbox=p.host.querySelector('.memory-section input[type="checkbox"]') as HTMLInputElement
   assert.ok(checkbox);assert.equal(checkbox.disabled,!includeExpired)
   await act(async()=>checkbox.click())
@@ -284,5 +285,20 @@ test('generated ideas stay reachable from the history block and can be kept or h
   assert.ok(p.calls.some(([method,params])=>method==='context.dismiss'&&params.id==='h1'))
   await p.click('聊聊这个')
   assert.ok(p.calls.some(([method])=>method==='discuss'))
+ }finally{await p.close()}
+})
+test('the assistant page offers the four templates with portraits and sets how much personality shows',async()=>{
+ const p=await mount('assistant#人设',{life,soul:{available:true,role:'',version:3,assistant_name:'Nova',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
+ try{
+  const templates=[...p.host.querySelectorAll('.persona-template')]
+  assert.deepEqual(templates.map(node=>node.textContent),['诺诺','芽芽','棉棉','啾啾'])
+  assert.ok(templates.every(node=>node.querySelector('img.persona-template-portrait')),'each template shows its portrait')
+  assert.equal(templates[0]!.getAttribute('aria-pressed'),'true')
+  assert.ok(p.host.querySelector('.persona-hero strong')?.textContent==='诺诺','the default name reads 诺诺 in Chinese')
+  assert.equal(p.host.querySelector('.persona-strength [aria-pressed="true"]')?.textContent,'一点点')
+  await p.click('满满');assert.deepEqual(p.calls.at(-1),['persona.configure',{strength:'standard',expected_version:3}])
+  await p.click('芽芽')
+  const applied=p.calls.find(call=>call[0]==='persona.apply')
+  assert.equal(applied[1].assistant_name,'芽芽');assert.equal(applied[1].preset,'sprig');assert.equal(applied[1].image,null);assert.match(applied[1].style,/小园丁/u)
  }finally{await p.close()}
 })

@@ -197,7 +197,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   async #prepareDiary(days:readonly string[],timezone:string):Promise<{plan:DiaryPlan;contexts:ResolutionContext[];sources:{id:string;stamp:string}[];soul?:ResolutionContext;role?:string}|null>{
     const authorized=await this.#authorizedRows(await this.#rows(false,false,true)),provider=this.#extractionFingerprint()
     const conversations=await this.#diaryConversations(days,timezone,provider)
-    const hostStyle=this.#diarySettings.personaStyle,soulRow=hostStyle===undefined?this.#soulRow(authorized.entries):null,soulText=hostStyle??this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText):null
+    const hostStyle=this.#diarySettings.personaStyle,soulRow=hostStyle===undefined?this.#soulRow(authorized.entries):null,soulText=hostStyle??this.#soulRole(authorized.entries),role=soulText?soulRoleContext(soulText,hostStyle===undefined?'standard':this.#diarySettings.personaStrength):null
     const soul=soulRow?authorized.contexts.get(soulRow.entry_id)!:undefined
     for(const day of days){
       const plan=prepareDiary(authorized.entries,conversations,day,new Date(),timezone)

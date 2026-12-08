@@ -15,6 +15,8 @@ export interface PersonalIdentity {
   readonly user_reset?: boolean
   /** The persona's style. Only conversations with the user carry it; scheduled and workbench output stay neutral. */
   readonly style?: string
+  /** How strongly the style shows; absent is the full style. */
+  readonly strength?: 'off' | 'light' | 'standard'
 }
 
 /**
@@ -22,7 +24,7 @@ export interface PersonalIdentity {
  * refresh reads the current names and none of them enter conversation history. Names never set produce nothing.
  */
 export function identityContext(identity: PersonalIdentity): string | null {
-  const names = namesContext(identity), style = identity.style ? soulRoleContext(identity.style) : null
+  const names = namesContext(identity), style = identity.style ? soulRoleContext(identity.style, identity.strength) : null
   return names === null && style === null ? null : [names, style].filter(Boolean).join('\n')
 }
 

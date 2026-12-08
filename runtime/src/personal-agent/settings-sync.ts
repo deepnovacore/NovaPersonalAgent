@@ -268,7 +268,7 @@ export function applyPersonalSettings(settings: PersonalSettings, values: Record
       case 'persona': {
         if (value === null || value === undefined) { delete next.persona; break }
         const current = settings.persona
-        next.persona = {...(current?.avatar ? {avatar: current.avatar} : {}), style: typeof group.style === 'string' ? group.style : '',
+        next.persona = {...(current?.avatar ? {avatar: current.avatar} : {}), ...(current?.strength ? {strength: current.strength} : {}), ...(current?.scopes ? {scopes: current.scopes} : {}), style: typeof group.style === 'string' ? group.style : '',
           ...(typeof group.preset === 'string' ? {preset: group.preset} : {}), version: (current?.version ?? settings.persona_base_version ?? 0) + 1}
         break
       }

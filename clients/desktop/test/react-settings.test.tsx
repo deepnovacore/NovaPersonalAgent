@@ -343,8 +343,8 @@ test('experience Spaces read their state once and tell loading apart from unavai
  let resolve:any;const b=experienceBridge({list:()=>new Promise(done=>{resolve=done})}),v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.equal(v.container.querySelector('#experience-section .hint')?.textContent,'正在读取…'));
  const tabStops=()=>[...v.container.querySelectorAll<HTMLElement>('.settings-nav .nav-item')].filter(item=>item.tabIndex===0).map(item=>item.id);
- assert.deepEqual(tabStops(),['category-general'],'the nav keeps a tab stop while its category is hidden');
- fireEvent.keyDown(v.container.querySelector('#category-general')!,{key:'ArrowDown'});assert.deepEqual(tabStops(),['category-diary']);
+ assert.deepEqual(tabStops(),['category-secrets'],'the nav keeps a tab stop on the first visible page while its category is hidden');
+ fireEvent.keyDown(v.container.querySelector('#category-secrets')!,{key:'ArrowDown'});assert.deepEqual(tabStops(),['category-models']);
  v.unmount();
  const absent=experienceBridge({list:async()=>({available:false})}),w=render(<SettingsApp bridge={absent.bridge}/>);
  await waitFor(()=>assert.match(w.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));

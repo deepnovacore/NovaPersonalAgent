@@ -448,15 +448,18 @@ test('last-online wording',()=>{
  assert.equal(lastOnline(undefined,now),'还没联系过')
 })
 
-test('the 设备 category sits between 连接器 and 权限 and hides the save footer',async()=>{
+test('the 设备 category stands alone under 设备与空间 and hides the save footer',async()=>{
  const view={language:'zh-CN',startupView:'workbench',focusCategory:'devices',secretsPresent:{},capabilities:{}}
  const settings={get:async()=>view,onChanged:()=>()=>{},personalCommand:async()=>({settings:{},capabilities:{}}),feishuCommand:async()=>({available:false,configured:false}),voiceprint:async()=>({healthy:false}),set:async()=>view}
  const s=space({status:SOLO})
  const v=render(<SettingsApp bridge={{settings,space:s.api,wakeWord:{activity(){}}}}/>)
  await waitFor(()=>assert.equal(v.container.querySelector('#category-devices')?.getAttribute('aria-current'),'true'))
  const ids=[...v.container.querySelectorAll('.settings-nav .nav-item')].map(b=>b.id)
- assert.equal(ids.indexOf('category-devices'),ids.indexOf('category-connectors')+1)
- assert.equal(ids.indexOf('category-permissions'),ids.indexOf('category-devices')+1)
+ assert.equal(ids.indexOf('category-devices'),ids.indexOf('category-permissions')+1)
+ assert.equal(ids.indexOf('category-general'),ids.indexOf('category-devices')+1)
+ const group=v.container.querySelector('#category-devices')!.closest('.nav-group')!
+ assert.equal(group.querySelector('.nav-group-label')!.textContent,'设备与空间')
+ assert.equal(group.querySelectorAll('.nav-item').length,1)
  await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
  assert.equal((v.container.querySelector('footer') as HTMLElement).hidden,true)
 })

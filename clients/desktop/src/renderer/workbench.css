@@ -919,6 +919,9 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .workbench .persona-undo{display:flex;align-items:center;gap:8px;color:var(--ink-dim);font-size:13px}
 .workbench .persona-template-list{display:flex;flex-wrap:wrap;gap:8px}
 .workbench .persona-template.selected{box-shadow:0 0 0 2px var(--accent)}
+.workbench .persona-template{display:inline-flex;align-items:center;gap:8px}
+.workbench .persona-template-portrait{width:26px;height:26px;margin-left:-6px;border-radius:50%;object-fit:cover;flex:none;background:var(--nova-plate)}
+.workbench .persona-strength-example{font-size:14px;line-height:1.6;color:var(--ink-dim);overflow-wrap:anywhere}
 .workbench .persona-idea{width:100%}
 .workbench .persona-idea input{width:100%}
 .workbench-plan .workbench-runner-note{margin:4px 0 8px;font-size:12px}
@@ -1017,7 +1020,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
    consume the shared data-companion-state aura tokens defined in index.css. */
 .workbench .chat-companion{position:relative}
 .workbench .chat-companion[data-form=pet] .idle-avatar img{background:var(--nova-plate);object-fit:cover;animation:companion-bob 5.5s ease-in-out infinite}
-.workbench .chat-companion[data-form=pet] .idle-avatar video{border-radius:0;background:var(--nova-plate)}
+.workbench .chat-companion[data-form=pet] .idle-avatar video,.workbench .chat-companion[data-form=pet] .idle-avatar img.idle-avatar-loop{border-radius:0;background:var(--nova-plate);animation:none}
 .workbench .chat-companion-orb{display:block;width:84px;height:84px;border-radius:50%;pointer-events:none}
 .workbench .chat-companion[data-form=pet]::after{
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
@@ -1184,3 +1187,28 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .owner-gate-title{font-size:12px;color:var(--ink)}
 .owner-gate-detail{font-size:11px;color:var(--ink-faint)}
 .workbench button.owner-gate-action{color:var(--accent);font-weight:600}
+
+/* Chat header: the assistant's portrait and name open its own page (关于你 · 记忆 · 日记 · 形象). */
+.workbench .chat-assistant{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:3px 8px 3px 4px;margin-left:-4px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.workbench .chat-assistant:hover,.workbench .chat-assistant[aria-pressed=true]{background:var(--surface-inset)}
+.chat-assistant:focus-visible{outline:2px solid var(--nova-accent);outline-offset:1px}
+.chat-assistant-avatar{width:26px;height:26px;border-radius:8px;object-fit:cover;flex:none;background:var(--nova-accent-wash)}
+
+/* The assistant's page. */
+.assistant-home{display:grid;gap:14px}
+.assistant-home-head{display:flex;align-items:center;gap:14px}
+.assistant-home-head h2{margin:0}
+.assistant-home-portrait{width:64px;height:64px;padding:0;border:0;border-radius:var(--radius-xl);overflow:hidden;background:var(--nova-accent-wash);cursor:pointer;flex:none}
+.assistant-home-portrait img{width:100%;height:100%;object-fit:cover;display:block}
+.assistant-home-portrait:focus-visible{outline:2px solid var(--nova-accent);outline-offset:2px}
+
+/* 我的: rows that lead to the settings owning each thing. */
+.me-links{display:grid;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-raised);overflow:hidden;margin-bottom:18px}
+.me-link{display:flex;align-items:center;gap:12px;padding:11px 14px;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.me-link+.me-link{border-top:1px solid var(--line)}
+.me-link:hover{background:var(--surface-inset)}
+.me-link:focus-visible{outline:2px solid var(--nova-accent);outline-offset:-2px}
+.me-link>svg:first-child{color:var(--nova-accent);flex:none}
+.me-link>svg:last-child{color:var(--ink-faint);flex:none}
+.me-link-text{display:grid;gap:2px;flex:1;min-width:0}
+.me-link-text span{font-size:12px;color:var(--ink-faint)}

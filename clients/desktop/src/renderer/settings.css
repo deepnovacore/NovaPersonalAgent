@@ -1783,3 +1783,19 @@ label.toggle-row:last-child,
 .telemetry-content [role="tab"] { border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; cursor: pointer; }
 .telemetry-content [role="tab"][aria-selected="true"] { background: var(--accent-wash); color: var(--ink); }
 .telemetry-content pre { margin: 0; padding: 12px; max-height: 320px; overflow: auto; border-radius: var(--radius-lg, 10px); background: var(--surface-sunken, var(--surface)); border: 1px solid var(--line); font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; user-select: text; }
+
+/* Rail headings follow the phone app's groups: small secondary text above each
+   run of categories, macOS-settings-like. Only buttons take focus, so arrow-key
+   navigation steps over the headings. */
+.settings-nav .nav-group { display: flex; flex-direction: column; gap: inherit; flex-shrink: 0; }
+.settings-nav .nav-group + .nav-group { margin-top: 10px; }
+.settings-nav .nav-group-label { margin: 0; padding: 4px 12px 2px; color: var(--ink-faint); font-size: 11px; font-weight: 600; line-height: 16px; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+@media (max-width: 640px) {
+  .settings-nav .nav-group { display: contents; }
+  .settings-nav .nav-group-label { display: none; }
+}
+
+/* Shown only while saved settings wait for a backend restart. */
+.footer-copy .restart-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--ink-dim); font-size: 11px; }
+.footer-copy .restart-pending button { min-height: 24px; padding: 0 10px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; }
+.footer-copy .restart-pending button:disabled { cursor: default; opacity: .55; }

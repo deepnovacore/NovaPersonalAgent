@@ -84,7 +84,7 @@ button.welcome-primary{border-radius:999px;padding:13px 22px}
 
 .idle-avatar{display:inline-block;position:relative;vertical-align:middle;flex-shrink:0;line-height:0}
 .idle-avatar img{display:block}
-.idle-avatar video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:24%;pointer-events:none}
+.idle-avatar video,.idle-avatar img.idle-avatar-loop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:24%;pointer-events:none}
 .idle-avatar [hidden]{display:none!important}
 .orb-idle-avatar{position:absolute;inset:0;pointer-events:none;border-radius:inherit;overflow:hidden}
 .orb-idle-avatar img,.orb-idle-avatar video{width:100%;height:100%;object-fit:contain;background:var(--nova-plate);pointer-events:none}

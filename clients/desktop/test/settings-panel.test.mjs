@@ -763,13 +763,14 @@ test('the sidebar renders one button per category with the first current', () =>
 
 test('sidebar navigation cycles vertically and passes other keys through', () => {
   const {categoryTabForKey} = settingsCategories
-  assert.equal(categoryTabForKey('general', 'ArrowDown'), 'experience', '体验码 follows 通用 when the build offers it')
+  assert.equal(categoryTabForKey('privacy', 'ArrowDown'), 'experience', '体验码 leads the rail when the build offers it')
   const visible = settingsCategories.SETTINGS_CATEGORIES.map(c => c.id).filter(id => id !== 'experience')
-  assert.equal(categoryTabForKey('general', 'ArrowDown', visible), 'diary', 'a hidden 体验码 is skipped')
-  assert.equal(categoryTabForKey('general', 'ArrowUp'), 'knowledge', 'wraps backwards')
-  assert.equal(categoryTabForKey('knowledge', 'ArrowDown'), 'general', 'wraps forwards')
-  assert.equal(categoryTabForKey('secrets', 'Home'), 'general')
-  assert.equal(categoryTabForKey('secrets', 'End'), 'knowledge')
+  assert.equal(categoryTabForKey('privacy', 'ArrowDown', visible), 'secrets', 'a hidden 体验码 is skipped')
+  assert.equal(categoryTabForKey('usage', 'ArrowDown'), 'connectors', 'moves across a group heading')
+  assert.equal(categoryTabForKey('experience', 'ArrowUp'), 'privacy', 'wraps backwards')
+  assert.equal(categoryTabForKey('privacy', 'ArrowDown'), 'experience', 'wraps forwards')
+  assert.equal(categoryTabForKey('secrets', 'Home'), 'experience')
+  assert.equal(categoryTabForKey('secrets', 'End'), 'privacy')
   assert.equal(categoryTabForKey('general', 'Tab'), null)
   assert.equal(categoryTabForKey('general', 'Enter'), null)
   assert.equal(categoryTabForKey('unknown-category', 'ArrowDown'), null)

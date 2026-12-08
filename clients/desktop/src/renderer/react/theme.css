@@ -11,7 +11,7 @@
  --nova-voice:#5a5fd6;--nova-on-voice:#ffffff;--nova-voice-wash:#ecedfd;
  --nova-star:#f29a1f;--nova-star-ink:#884d07;--nova-star-wash:#fff1dc;--nova-amber:#884d07;
  --nova-user-mark:#e8664f;
- --nova-ok:#1e7a3a;--nova-ok-wash:#e6f4ea;--nova-danger:#b42318;--nova-danger-wash:#fdecea;--nova-on-danger:#ffffff;
+ --nova-ok:#1e7a3a;--nova-ok-wash:#e6f4ea;--nova-mint:#3dbe8b;--nova-danger:#b42318;--nova-danger-wash:#fdecea;--nova-on-danger:#ffffff;
  --nova-plate:#fefbf2;
  /* Timeline insight cards keep the shared kind-tone contract (kind-tone-palette.json). */
  --nova-insight-ink:#2251c6;--nova-insight-wash:#e4edfe;
@@ -37,7 +37,7 @@
  --nova-voice:#818cf8;--nova-on-voice:#0b1220;--nova-voice-wash:#23244a;
  --nova-star:#f2a93b;--nova-star-ink:#f2b54f;--nova-star-wash:#2e2414;--nova-amber:#f2a93b;
  --nova-user-mark:#f07a64;
- --nova-ok:#4cc27a;--nova-ok-wash:#13281b;--nova-danger:#ff7b72;--nova-danger-wash:#34181a;--nova-on-danger:#1a0b0b;
+ --nova-ok:#4cc27a;--nova-ok-wash:#13281b;--nova-mint:#4cc27a;--nova-danger:#ff7b72;--nova-danger-wash:#34181a;--nova-on-danger:#1a0b0b;
  --nova-insight-ink:#9ebdfd;--nova-insight-wash:#1a2742;
  --nova-ground-cool:#162331;--nova-ground-warm:#231d25;
  --nova-level-resting:0 1px 2px rgba(0,0,0,.18),0 4px 12px -4px rgba(0,0,0,.3);
@@ -49,6 +49,22 @@
  --nova-process:rgba(230,233,238,.07);
 }}
 @media(prefers-contrast:more){:root{--nova-rim:var(--nova-line-strong);--nova-highlight:none}}
+/* Accent families (mobile NovaTint): accent-tint.mjs sets data-nova-tint on the root; Nova blue is the default above.
+   Semantic colours (ok, amber, danger), voice and the star never follow the accent. */
+:root[data-nova-tint="sprig"]{--nova-accent:#4f7a55;--nova-accent-hover:#42684a;--nova-accent-press:color-mix(in srgb,#42684a 85%,#000);--nova-accent-wash:#e9f0ea;--nova-accent-ink:#3d6043;}
+:root[data-nova-tint="mallow"]{--nova-accent:#6e679e;--nova-accent-hover:#5d578a;--nova-accent-press:color-mix(in srgb,#5d578a 85%,#000);--nova-accent-wash:#ecebf4;--nova-accent-ink:#575080;}
+:root[data-nova-tint="pip"]{--nova-accent:#96612f;--nova-accent-hover:#82532a;--nova-accent-press:color-mix(in srgb,#82532a 85%,#000);--nova-accent-wash:#f4ede6;--nova-accent-ink:#7a4f27;}
+:root[data-nova-tint="rose"]{--nova-accent:#a35a73;--nova-accent-hover:#8c4c62;--nova-accent-press:color-mix(in srgb,#8c4c62 85%,#000);--nova-accent-wash:#f4eaee;--nova-accent-ink:#834659;}
+:root[data-nova-tint="slate"]{--nova-accent:#4d5560;--nova-accent-hover:#3f4650;--nova-accent-press:color-mix(in srgb,#3f4650 85%,#000);--nova-accent-wash:#eceef1;--nova-accent-ink:#3b424b;}
+/* Radix controls read their own accent scale; the solid, hover, text and soft steps follow the chosen family. */
+:root[data-nova-tint] .radix-themes{--accent-9:var(--nova-accent);--accent-10:var(--nova-accent-hover);--accent-11:var(--nova-accent-ink);--accent-a3:var(--nova-accent-wash);--accent-a4:var(--nova-accent-wash);--focus-8:var(--nova-accent)}
+@media(prefers-color-scheme:dark){
+ :root[data-nova-tint="sprig"]{--nova-accent:#8fbf96;--nova-accent-hover:#aed3b3;--nova-accent-press:color-mix(in srgb,#8fbf96 85%,#000);--nova-accent-wash:rgba(143,191,150,.16);--nova-accent-ink:#b8dcbd;}
+ :root[data-nova-tint="mallow"]{--nova-accent:#a9a3d9;--nova-accent-hover:#c2bde6;--nova-accent-press:color-mix(in srgb,#a9a3d9 85%,#000);--nova-accent-wash:rgba(169,163,217,.16);--nova-accent-ink:#cbc7ee;}
+ :root[data-nova-tint="pip"]{--nova-accent:#d6a370;--nova-accent-hover:#e3bc93;--nova-accent-press:color-mix(in srgb,#d6a370 85%,#000);--nova-accent-wash:rgba(214,163,112,.16);--nova-accent-ink:#ecc9a3;}
+ :root[data-nova-tint="rose"]{--nova-accent:#dc97ae;--nova-accent-hover:#e8b4c6;--nova-accent-press:color-mix(in srgb,#dc97ae 85%,#000);--nova-accent-wash:rgba(220,151,174,.16);--nova-accent-ink:#f0c3d2;}
+ :root[data-nova-tint="slate"]{--nova-accent:#aab3be;--nova-accent-hover:#c3cad3;--nova-accent-press:color-mix(in srgb,#aab3be 85%,#000);--nova-accent-wash:rgba(170,179,190,.16);--nova-accent-ink:#ccd3dc;}
+}
 /* Radix accent = Nova blue. Radix defines --blue-* on .light/.dark; the theme
    root and its portals carry `radix-themes light|dark`, so this wins everywhere. */
 .radix-themes.light{

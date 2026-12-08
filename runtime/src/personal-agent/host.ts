@@ -90,7 +90,7 @@ import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
 import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
 import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
-import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaStyleSchema, PERSONA_HINT_MAX, type PersonaSettings } from '../persona/persona.js';
+import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaScopes, personaScopesSchema, personaStrength, personaStrengthSchema, personaStyleSchema, personaStyles, PERSONA_HINT_MAX, type PersonaScope, type PersonaSettings } from '../persona/persona.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem, type DeadlineTodoRef, type TimelineCardRef } from './contracts.js';
 import { PersonalStore, PersonalStoreError, acquirePersonalLock, initialState, type PersonalState } from './store.js';
 import {TaskService,taskInputSchema,taskFenceSchema,type TaskRecord,type TaskFence,type TaskActor} from './tasks.js';
@@ -1600,7 +1600,7 @@ export class PersonalAgentHost {
     #remarkTimer:ReturnType<typeof setTimeout>|undefined;
     /** Profile and persona changes arrive in bursts; the remark is checked once they settle. */
     #scheduleRemark():void{if(!this.#opened||!this.options.writeProfileRemark)return;clearTimeout(this.#remarkTimer);this.#remarkTimer=setTimeout(()=>{if(this.#opened)this.profileRemark.refresh(this.#remarkInput())},3000);this.#remarkTimer.unref?.()}
-    #remarkInput():ProfileRemarkInput|null{const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft,profile=profileText(draft);return profile?{assistantName:this.identity().assistant_name,style:this.#persona().style,profile}:null}
+    #remarkInput():ProfileRemarkInput|null{const draft=(this.sourceProcessingAgent.enabled?this.sourceProcessingAgent.profileSnapshot():this.profileWarmup.snapshot()).draft,profile=profileText(draft);const persona=this.#persona();return profile?{assistantName:this.identity().assistant_name,style:personaStyles(persona,'impression')?persona.style:'',profile,strength:personaStrength(persona)}:null}
     /** The Space's ownership answer moved: push a new snapshot so the pages' notice follows. */
     ownerGateChanged(): void { this.#notify() }
     #notify(): void { this.#scheduleRemark(); this.#readingCopies?.schedule(); this.#projectionRevision = Math.max(this.#projectionRevision, this.#state.revision) + 1; for (const listener of this.#listeners) { try { listener(); } catch { /* observer only */ } } }
@@ -2393,7 +2393,7 @@ export class PersonalAgentHost {
     }
     /** A digest landed or left: the profile input and todo candidates move; the digest set itself is already current. */
     #digestsChanged():void{if(this.#opened){const files=this.#sources?.contextEntries?.()??[];this.#updateProfileWarmup(files);this.#updateContext(files);this.#notify()}}
-    #diarySettings(){const {assistant_name,user_name}=this.identity(),style=this.#state.settings.persona?.style;return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name,...(style===undefined?{}:{personaStyle:style})}}
+    #diarySettings(){const {assistant_name,user_name}=this.identity(),persona=this.#state.settings.persona,style=persona===undefined?undefined:personaStyles(persona,'diary')?persona.style:'';return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name,...(style===undefined?{}:{personaStyle:style,personaStrength:personaStrength(persona)})}}
     #diaryRefresh=0;
     /** After a withdrawal: only the diaries, so it cannot fail with anything else. What cannot be read is not shown. */
     async #refreshDiaries():Promise<void>{
@@ -2545,8 +2545,12 @@ export class PersonalAgentHost {
     identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#state.settings.assistant_name!,user_name:this.#state.settings.user_name??''}}
     /** Names for a model. A name set back to its default is told apart from one never set, so it can end an earlier name's use. */
     modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name===DEFAULT_ASSISTANT_NAME?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
-    /** Names and style for a conversation with the user. Before an older role is adopted the style is absent and memory still supplies it. */
-    modelPersona():PersonalIdentity{const style=this.#state.settings.persona?.style;return {...this.modelIdentity(),...(style?{style}:{})}}
+    /**
+     * Names and style for a conversation with the user. Before an older role is adopted the style is absent and memory still supplies it.
+     * The style is sent only where the persona's scopes allow it (`chat` for the main chat, `tasks` for every other conversation) and
+     * with its strength.
+     */
+    modelPersona(scope:PersonaScope='chat'):PersonalIdentity{const persona=this.#state.settings.persona,style=persona&&personaStyles(persona,scope)?persona.style:undefined;return {...this.modelIdentity(),...(style?{style,strength:personaStrength(persona)}:{})}}
     #persona():PersonaSettings{return this.#state.settings.persona??{style:'',version:this.#state.settings.persona_base_version??0}}
     get #avatars(){return new PersonaAvatarStore(personaAvatarDirectory(this.options.path))}
     /**
@@ -2558,9 +2562,9 @@ export class PersonalAgentHost {
         return this.#serial(async()=>{
             if(options.adopt&&this.#state.settings.persona!==undefined)return undefined;
             const current=this.#persona();if(expected!==undefined&&expected!==current.version)throw Error('stale');
-            const {preset,avatar,style,assistant_name}=await change(current),next=structuredClone(this.#state);
+            const {preset,avatar,style,assistant_name,strength=current.strength,scopes=current.scopes}=await change(current),next=structuredClone(this.#state);
             if(assistant_name!==undefined&&!(assistant_name===DEFAULT_ASSISTANT_NAME&&this.#assistantNameUnset()))next.settings.assistant_name=assistant_name;
-            next.settings.persona={style,...(preset?{preset}:{}),...(avatar?{avatar}:{}),version:current.version+1};delete next.settings.persona_base_version;
+            next.settings.persona={style,...(preset?{preset}:{}),...(avatar?{avatar}:{}),...(strength?{strength}:{}),...(scopes?{scopes}:{}),version:current.version+1};delete next.settings.persona_base_version;
             // The command's receipt lands in the same write: a retry after a stop before its final receipt learns the outcome is
             // unknown, and is never mistaken for a new request against a newer persona.
             if(options.receipt){const {id,requestId,payload}=options.receipt;next.receipts[id]={payload,result:{type:'personal.result',request_id:requestId,ok:false,error:'outcome_unknown'}};const keys=Object.keys(next.receipts);for(const key of keys.slice(0,Math.max(0,keys.length-256)))delete next.receipts[key]}
@@ -2590,7 +2594,7 @@ export class PersonalAgentHost {
         return this.options.draftPersona({language:q.language,assistantName:q.assistant_name,...(q.hint?{hint:q.hint}:{}),...(q.style!==undefined?{style:q.style}:{})},signal);
     }
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
-    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
+    #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),strength:personaStrength(persona),scopes:[...personaScopes(persona)],assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
     async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
         const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
         const messages=await this.#productMemory()?.timelineEvidence?.(history)??[];
@@ -3134,9 +3138,15 @@ export class PersonalAgentHost {
         else if(command.method==='persona.apply'){
             // A template or an undo sets name, style and template together, so no half-applied persona is ever visible.
             // A file or an undo may carry its portrait too (null for the default); it is validated and written before anything is committed.
-            const q=z.object({assistant_name:identityNameSchema.min(1),style:personaStyleSchema,preset:personaPresetIdSchema.nullable(),image:z.string().max(2_010_000).nullable().optional(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
-            await this.#savePersona(async current=>{const avatar=q.image===undefined?current.avatar:q.image===null?undefined:await this.#avatars.write(q.image);return {assistant_name:q.assistant_name,style:q.style.trim(),...(q.preset?{preset:q.preset}:{}),...(avatar?{avatar}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
+            const q=z.object({assistant_name:identityNameSchema.min(1),style:personaStyleSchema,preset:personaPresetIdSchema.nullable(),image:z.string().max(2_010_000).nullable().optional(),strength:personaStrengthSchema.optional(),scopes:personaScopesSchema.optional(),expected_version:z.number().int().nonnegative().optional()}).strict().parse(p);
+            await this.#savePersona(async current=>{const avatar=q.image===undefined?current.avatar:q.image===null?undefined:await this.#avatars.write(q.image);return {assistant_name:q.assistant_name,style:q.style.trim(),...(q.preset?{preset:q.preset}:{}),...(avatar?{avatar}:{}),...(q.strength?{strength:q.strength}:{}),...(q.scopes?{scopes:q.scopes}:{})}},q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
             if(q.image!==undefined)await this.#serial(()=>this.#avatars.prune(this.#persona().avatar).catch(()=>{ /* an unreferenced file is pruned next time */ }));
+            this.#personaChanged();data=this.#soulView();
+        }
+        else if(command.method==='persona.configure'){
+            // How much personality and where it shows; name, style, template and portrait stay as they are.
+            const q=z.object({strength:personaStrengthSchema.optional(),scopes:personaScopesSchema.optional(),expected_version:z.number().int().nonnegative().optional()}).strict().refine(value=>value.strength!==undefined||value.scopes!==undefined,'strength_or_scopes').parse(p);
+            await this.#savePersona(current=>({style:current.style,...(current.preset?{preset:current.preset}:{}),...(current.avatar?{avatar:current.avatar}:{}),strength:q.strength??personaStrength(current),scopes:q.scopes??[...personaScopes(current)]}),q.expected_version,{receipt:{id:receiptId,requestId:command.request_id,payload}});
             this.#personaChanged();data=this.#soulView();
         }
         else if(command.method==='persona.avatar.set'){

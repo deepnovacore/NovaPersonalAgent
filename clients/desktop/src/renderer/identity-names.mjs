@@ -1,11 +1,16 @@
+export {assistantNameIn} from './persona-file.mjs'
+
 /**
  * The runtime owns both names. The desktop profile only keeps a copy for the startup screen, where no snapshot exists yet.
  * Until that profile has loaded there is no avatar either, so nothing is shown rather than half an identity.
+ * A persona template other than Nova brings its own portrait (`portraits`, by template id): while no portrait of the
+ * user's own is set it replaces the default one, and its animated loop replaces Nova's idle loop.
  */
-export function withRuntimeNames(value,controller){
+export function withRuntimeNames(value,controller,portraits={}){
  const snapshot=controller.ordinarySpace?controller.snapshot:null
  if(!value?.profile||!snapshot?.soul)return value
- return {...value,profile:{...value.profile,assistantName:snapshot.soul.assistant_name||'Nova',userName:snapshot.settings?.user_name??''}}
+ const soul=snapshot.soul,portrait=!soul.avatar&&typeof soul.preset==='string'&&soul.preset!=='nova'&&Object.hasOwn(portraits,soul.preset)?portraits[soul.preset]:undefined
+ return {...value,...(portrait?{defaultAvatar:portrait,defaultLoop:portrait}:{}),profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:snapshot.settings?.user_name??''}}
 }
 
 /**

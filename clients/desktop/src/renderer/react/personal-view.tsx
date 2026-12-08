@@ -1,6 +1,7 @@
 import {bindExperienceController} from '../experience-controller.mjs'
 import {withRuntimeNames,createNameMirror} from '../identity-names.mjs'
 import {createAvatarMirror} from '../persona-avatar.mjs'
+import {PERSONA_PORTRAITS} from './pet-clips'
 import React,{createRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
@@ -39,8 +40,8 @@ export class WorkbenchRuntime{
  snapshot=()=>this.revision
  /** Keeps its reference while nothing visible changed, so effects may depend on it. */
  get identityValue(){
-  const next=withRuntimeNames(this.storedIdentity,this.controller),shown=this.shownIdentity
-  if(shown?.source===this.storedIdentity&&shown.value?.profile?.assistantName===next?.profile?.assistantName&&shown.value?.profile?.userName===next?.profile?.userName)return shown.value
+  const next=withRuntimeNames(this.storedIdentity,this.controller,PERSONA_PORTRAITS),shown=this.shownIdentity
+  if(shown?.source===this.storedIdentity&&shown.value?.profile?.assistantName===next?.profile?.assistantName&&shown.value?.profile?.userName===next?.profile?.userName&&shown.value?.defaultAvatar===next?.defaultAvatar)return shown.value
   this.shownIdentity={source:this.storedIdentity,value:next}
   return next
  }

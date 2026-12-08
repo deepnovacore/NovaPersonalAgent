@@ -59,3 +59,12 @@ test('migration is single flight, waits for a ready ordinary Space, and retries 
  fail=false;mirror.reconnected();const retry=mirror.sync(value);release();await retry
  assert.equal(c.commands.length,2);assert.equal(saved[0].assistantName,'小星')
 })
+
+test('a template other than Nova brings its portrait and loop until the user picks one of their own',()=>{
+ const portraits={nova:'N.webp',sprig:'S.webp'},view=soul=>withRuntimeNames(profile(),{ordinarySpace:true,snapshot:{soul:{assistant_name:'芽芽',...soul},settings:{}}},portraits)
+ assert.deepEqual([view({preset:'sprig'}).defaultAvatar,view({preset:'sprig'}).defaultLoop],['S.webp','S.webp'])
+ assert.equal(view({preset:'nova'}).defaultAvatar,'D','Nova keeps the built-in portrait')
+ assert.equal(view({preset:'sprig',avatar:{sha256:'x',mime:'image/png'}}).defaultAvatar,'D','a portrait of their own wins')
+ assert.equal(view({preset:'toString'}).defaultAvatar,'D')
+ assert.equal(view({}).defaultLoop,undefined)
+})

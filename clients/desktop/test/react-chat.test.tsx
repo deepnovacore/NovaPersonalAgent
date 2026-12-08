@@ -497,7 +497,7 @@ test('voice stage surfaces the conversation notice while voice is active',async(
 test('the pending reply names the assistant and the draft refits when the window resizes',async()=>{
  const h=await mount();try{
   h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'hi',generation_status:'pending',created_at:'2026-11-23T08:00:00Z'}]
-  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'Nova 正在回复…')
+  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'诺诺 正在回复…','the default persona reads 诺诺 in Chinese')
   await act(async()=>h.ref.current.identity({profile:{assistantName:'小星'},defaultAvatar:'data:image/png;base64,'}));assert.equal(document.querySelector('.message-status')?.textContent,'小星 正在回复…')
   const node=h.byLabel('消息草稿') as HTMLTextAreaElement;Object.defineProperty(node,'scrollHeight',{value:200,configurable:true})
   await act(async()=>{window.dispatchEvent(new Event('resize'))});assert.equal(node.style.height,'200px')
@@ -506,7 +506,7 @@ test('the pending reply names the assistant and the draft refits when the window
 test('hiding the pet pauses its idle clip without rebuilding the player',async()=>{
  const h=await mount();try{
   await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova'},defaultAvatar:'data:image/png;base64,'}))
-  const video=document.querySelector('.chat-companion video') as HTMLVideoElement,listen=video.addEventListener.bind(video),events:string[]=[]
+  const video=document.querySelector('.chat-companion img.idle-avatar-loop') as HTMLImageElement&{play:()=>Promise<void>,pause:()=>void},listen=video.addEventListener.bind(video),events:string[]=[]
   video.addEventListener=((type:string,...rest:[any])=>{events.push(type);listen(type,...rest)}) as any
   video.pause=()=>{events.push('pause')};video.play=()=>{events.push('play');return Promise.resolve()}
   await act(async()=>h.ref.current.setOpen(false));await act(async()=>h.ref.current.setOpen(true))

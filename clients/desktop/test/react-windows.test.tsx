@@ -73,14 +73,14 @@ function welcomeHarness(profile:any={assistantName:'Nova',permissionsSeen:true})
   async watch(run:()=>unknown){const phases:string[]=[],observer=new dom.window.MutationObserver(records=>{for(const record of records)phases.push(String(record.oldValue))});observer.observe(this.root(),{attributes:true,attributeOldValue:true,attributeFilter:['data-phase']});await act(async()=>{await run()});observer.disconnect();phases.push(String(this.root().dataset.phase));return phases}}
 }
 
-test('the default Star Beast loops while starting, lights its star and fades into the workbench',async context=>{
+test('the default Nova loops while starting and keeps looping as it fades into the workbench',async context=>{
  const h=welcomeHarness()
- await waitFor(()=>assert.match(h.avatar().src,/assets\/pets\/connecting\.webp$/));assert.equal(h.clip(),true)
+ await waitFor(()=>assert.match(h.avatar().src,/assets\/personas\/nova\.webp$/));assert.equal(h.clip(),true)
  assert.equal(h.portrait().dataset.stage,'backend','the startup paint check finds the clip while the spinner is hidden')
  fireEvent.load(h.avatar())
  context.mock.timers.enable({apis:['setTimeout']})
  h.stage('ready')
- assert.equal(h.root().dataset.phase,'arriving');assert.equal(h.root().dataset.next,'chat');assert.match(h.avatar().src,/assets\/pets\/connected\.webp$/);assert.ok(h.v.getByText('准备好了'));assert.equal(h.root().hidden,false)
+ assert.equal(h.root().dataset.phase,'arriving');assert.equal(h.root().dataset.next,'chat');assert.match(h.avatar().src,/assets\/personas\/nova\.webp$/);assert.ok(h.v.getByText('准备好了'));assert.equal(h.root().hidden,false)
  await act(async()=>context.mock.timers.tick(1799));assert.equal(h.root().dataset.phase,'arriving');assert.equal(h.root().hidden,false)
  await act(async()=>context.mock.timers.tick(1));assert.equal(h.root().hidden,true);assert.equal(h.visibility.at(-1),false)
 })

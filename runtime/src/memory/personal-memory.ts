@@ -109,7 +109,7 @@ export interface PersonalMemoryRecallPort {
 /** Identity and personal namespace are fixed by the host at construction, never by the model. */
 /** The names only shape how the diary addresses people; they are never facts. */
 /** `personaStyle` is the Host persona's style; once present it replaces the role stored in memory everywhere. */
-export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string}
+export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string;personaStrength?:'off'|'light'|'standard'}
 /** What came out of this memory must be marked non-product: a backend other than the Nova ledger supplied it. */
 export const nonProductMemory=(memory:PersonalMemoryResource|undefined):boolean=>memory!==undefined&&memory.productSurfaces!==true&&memory.spaceOnly!==true
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
