@@ -58,6 +58,10 @@ class Telemetry extends ChangeNotifier {
   /// Completes once [open] has run (whether or not the file could be read).
   Future<void> get ready => _ready.future;
   final _ready = Completer<void>();
+
+  /// The pending file has been read: until then nothing is written over it,
+  /// so a count made meanwhile is merged with it once, never instead of it.
+  bool _loaded = false;
   bool get dailyActive => _prefs?.getBool(_activeKey) ?? true;
   bool get usage => _prefs?.getBool(_usageKey) ?? false;
 
@@ -106,6 +110,7 @@ class Telemetry extends ChangeNotifier {
       }
     } catch (_) {}
     if (!usage) _days.clear();
+    _loaded = true;
     if (!_ready.isCompleted) _ready.complete();
     notifyListeners();
   }
@@ -322,7 +327,7 @@ class Telemetry extends ChangeNotifier {
   void _saveNow() {
     _saveTimer?.cancel();
     final file = _file;
-    if (file == null) return;
+    if (file == null || !_loaded) return;
     try {
       if (_days.isEmpty) {
         if (file.existsSync()) file.deleteSync();
