@@ -387,7 +387,8 @@ const progressRefresh = Duration(seconds: 15);
 
 /// The executor's latest steps, asked of it now (board A ②③). An executor
 /// that cannot be reached says so without an error or a retry button; the
-/// next ask fills it in once it is back (board B ④⑤).
+/// next ask fills it in once it is back (board B ④⑤). One too old to answer
+/// says that instead, with any steps the log still holds from it.
 class TaskProgressPanel extends StatefulWidget {
   const TaskProgressPanel({
     super.key,
@@ -397,7 +398,7 @@ class TaskProgressPanel extends StatefulWidget {
     this.language = 'zh',
     this.refresh = progressRefresh,
   });
-  final Future<List<TaskStep>?> Function() load;
+  final Future<TaskProgress?> Function() load;
   final String where;
   final bool unknown;
   final String language;
@@ -408,7 +409,7 @@ class TaskProgressPanel extends StatefulWidget {
 }
 
 class _TaskProgressPanelState extends State<TaskProgressPanel> {
-  List<TaskStep>? steps;
+  TaskProgress? steps;
   bool loading = true;
   Timer? timer;
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
@@ -427,7 +428,7 @@ class _TaskProgressPanelState extends State<TaskProgressPanel> {
   }
 
   Future<void> _ask() async {
-    List<TaskStep>? got;
+    TaskProgress? got;
     try {
       got = await widget.load();
     } catch (_) {
@@ -456,10 +457,7 @@ class _TaskProgressPanelState extends State<TaskProgressPanel> {
               width: 6,
               height: 6,
               margin: const EdgeInsets.only(right: 6),
-              decoration: BoxDecoration(
-                color: Nova.ok,
-                shape: BoxShape.circle,
-              ),
+              decoration: BoxDecoration(color: Nova.ok, shape: BoxShape.circle),
             ),
           Text(text, style: TextStyle(color: Nova.tertiary, fontSize: 12.5)),
         ],
@@ -501,9 +499,8 @@ class _TaskProgressPanelState extends State<TaskProgressPanel> {
           meta(t('$where 上线后自动刷新', 'Refreshes when $where is back online')),
       ];
     } else {
-      body = [
-        if (got.isEmpty) note(t('还没有可以看的步骤', 'No steps to show yet')),
-        for (final (i, step) in got.indexed)
+      final list = [
+        for (final (i, step) in got.steps.indexed)
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
             child: Row(
@@ -525,7 +522,9 @@ class _TaskProgressPanelState extends State<TaskProgressPanel> {
                   child: Text(
                     step.text,
                     style: TextStyle(
-                      color: i == got.length - 1 ? Nova.text : Nova.secondary,
+                      color: i == got.steps.length - 1
+                          ? Nova.text
+                          : Nova.secondary,
                       fontSize: 13,
                       height: 1.4,
                     ),
@@ -534,8 +533,31 @@ class _TaskProgressPanelState extends State<TaskProgressPanel> {
               ],
             ),
           ),
-        meta(t('来自 $where · 刚刚', 'From $where · just now'), live: true),
       ];
+      body = got.unsupported
+          ? [
+              note(
+                widget.unknown
+                    ? t(
+                        '$where 的版本较旧，看不到它做到了哪一步。',
+                        '$where runs an older version, so it can’t show how far it got.',
+                      )
+                    : t(
+                        '$where 的版本较旧，看不到实时进展。任务还在它那里继续做，做完结果会发回这里。',
+                        '$where runs an older version, so live progress isn’t available. The task keeps running there and the result will come back here.',
+                      ),
+              ),
+              if (list.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                ...list,
+                meta(t('$where 早先报告的步骤', 'Steps $where reported earlier')),
+              ],
+            ]
+          : [
+              if (list.isEmpty) note(t('还没有可以看的步骤', 'No steps to show yet')),
+              ...list,
+              meta(t('来自 $where · 刚刚', 'From $where · just now'), live: true),
+            ];
     }
     return Container(
       margin: const EdgeInsets.only(top: 8),

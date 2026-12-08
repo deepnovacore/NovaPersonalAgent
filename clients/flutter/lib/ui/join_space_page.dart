@@ -37,6 +37,7 @@ Future<SpaceSync?> openJoinSpace(
   required Directory directory,
   bool hasContent = false,
   Future<Map<String, dynamic>?> Function()? localState,
+  Future<void> Function()? beforeBind,
 }) => Navigator.of(context).push<SpaceSync>(
   novaRoute(
     (_) => _JoinSpacePage(
@@ -45,6 +46,7 @@ Future<SpaceSync?> openJoinSpace(
       directory: directory,
       hasContent: hasContent,
       localState: localState,
+      beforeBind: beforeBind,
     ),
   ),
 );
@@ -60,11 +62,16 @@ class _JoinSpacePage extends StatefulWidget {
     required this.directory,
     required this.hasContent,
     this.localState,
+    this.beforeBind,
   });
   final String language, localSpace;
   final Directory directory;
   final bool hasContent;
   final Future<Map<String, dynamic>?> Function()? localState;
+
+  /// Runs once the other device admitted this one, before the binding is
+  /// saved (see [PendingJoin.poll]).
+  final Future<void> Function()? beforeBind;
   @override
   State<_JoinSpacePage> createState() => _JoinSpacePageState();
 }
@@ -147,9 +154,11 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         localSpace: localSpace,
         store: const KeychainBindingStore(),
         directory: directory,
+        beforeBind: widget.beforeBind,
       );
     } catch (_) {
-      // Offline for a moment: the next tick asks again.
+      // Offline for a moment (or the room for the binding could not be made
+      // yet): the next tick asks again.
       _checking = false;
       return;
     }

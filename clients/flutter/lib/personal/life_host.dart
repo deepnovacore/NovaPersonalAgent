@@ -129,7 +129,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
       await _leaveRemoved(link);
       return ledger;
     }
-    if (link != null && ledger.available && !backgroundReader) {
+    if (link != null &&
+        ledger.available &&
+        !backgroundReader &&
+        !identical(link, _erasing)) {
       // A binding saved by the join flow before this Space's ledger was
       // open: the join finishes here (11 §10.1).
       if (ledger.syncLedger == null) {
@@ -501,8 +504,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Board official-hub-1205: deletes this Space's data from the server and
   /// turns sync off here; the content stays on this device. Only when this
-  /// device is the Space's last member. Erased again after the link stops,
-  /// in case a round in flight wrote once more.
+  /// device is the Space's last member. Sync stops (and a round in flight
+  /// ends) before the one erase, so nothing uploads after it; the binding
+  /// goes only once the server said yes. A failed erase leaves sync as it
+  /// was, so the page can offer it again.
   Future<void> eraseSyncedSpace() async {
     final link = sync;
     if (link == null) return;
@@ -511,22 +516,36 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     if (ledger == null || !ledger.available) {
       throw StateError('ledger_unavailable');
     }
-    await link.eraseHub();
-    final directory = link.directory;
-    link.detach();
-    // A round in flight (the ledger and every other log) ends first, or it
-    // could upload again after the last erase.
-    await link.settle();
-    await link.eraseHub().catchError((Object _) {});
-    await ledger.leaveSync();
-    await SpaceSync.unbind(link.localSpace, link.store, directory: directory);
-    link.removeListener(_syncChanged);
-    if (identical(sync, link)) sync = null;
-    link.dispose();
-    pendingRecovery = null;
-    await _syncPrefs.write(_recoveryKey, null).catchError((_) {});
-    _notify();
+    // openLedger() from anywhere else (the agent, the diary) must not
+    // re-attach this link while it is being erased.
+    _erasing = link;
+    try {
+      link.detach();
+      await link.settle();
+      try {
+        await link.eraseHub();
+      } catch (_) {
+        if (identical(sync, link) && !link.removed && !_disposed) {
+          link.attach(ledger);
+        }
+        rethrow;
+      }
+      final directory = link.directory;
+      await ledger.leaveSync();
+      await SpaceSync.unbind(link.localSpace, link.store, directory: directory);
+      link.removeListener(_syncChanged);
+      if (identical(sync, link)) sync = null;
+      link.dispose();
+      pendingRecovery = null;
+      await _syncPrefs.write(_recoveryKey, null).catchError((_) {});
+      _notify();
+    } finally {
+      if (identical(_erasing, link)) _erasing = null;
+    }
   }
+
+  /// The link [eraseSyncedSpace] is deleting; never re-attached meanwhile.
+  SpaceSync? _erasing;
 
   /// This device was removed: its content stays and becomes local again,
   /// the binding goes, and the user is told once. A leave that fails (the

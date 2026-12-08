@@ -712,26 +712,19 @@ export class RealtimeAssembly {
     const base = {task: card.task, title: card.title, device: name, state: card.state, ...(card.since ? {since: card.since} : {})}
     if (card.state !== 'running' && card.state !== 'unknown') return base
     const progress = await this.#taskProgress(card.task)
+    // An older executor is there but cannot report live steps: the assistant says so instead of "unreachable".
+    if (progress.error === 'unsupported') return {...base, reachable: true, live: false, ...(Array.isArray(progress.steps) && progress.steps.length ? {steps: progress.steps} : {})}
     return Array.isArray(progress.steps) ? {...base, reachable: true, steps: progress.steps} : {...base, reachable: false}
   }
 
   /**
    * "查看进展": the executor's latest steps, asked of it now. Nothing of it is on the log; an executor that cannot be
-   * reached answers `unreachable` and the card says so (board B ④⑤).
+   * reached answers `unreachable`, one too old to answer `unsupported`, and the card says which (board B ④⑤).
    */
   async #taskProgress(task: string): Promise<Record<string, unknown>> {
-    const tasks = this.#spaceTasks, card = tasks?.cards().find(c => c.task === task)
-    if (tasks === undefined || card === undefined) return {error: 'not_found'}
-    if (card.executor === this.#spaceLogs?.device) {
-      const local = tasks.progressOf(task)
-      return local ? {ok: true, steps: local.steps} : {error: 'not_found'}
-    }
-    const answer = await this.space({action: 'call', to: card.executor, method: 'task.progress', params: {task}, timeoutMs: 5_000})
-      .catch(() => ({error: 'unreachable'})) as {value?: {steps?: unknown}, error?: unknown}
-    if (answer.value === undefined) return {error: answer.error === 'unknown_task' ? 'not_found' : 'unreachable'}
-    const steps = Array.isArray(answer.value?.steps) ? answer.value.steps.flatMap(e => e !== null && typeof e === 'object' && typeof (e as {text?: unknown}).text === 'string' && typeof (e as {at?: unknown}).at === 'string'
-      ? [{text: String((e as {text: string}).text).slice(0, 200), at: String((e as {at: string}).at).slice(0, 40)}] : []).slice(-5) : []
-    return {ok: true, steps}
+    const tasks = this.#spaceTasks
+    if (tasks === undefined) return {error: 'not_found'}
+    return await tasks.progress(task, (executor, id) => this.space({action: 'call', to: executor, method: 'task.progress', params: {task: id}, timeoutMs: 5_000}))
   }
 
   #closeSpaceApprovals(): void {

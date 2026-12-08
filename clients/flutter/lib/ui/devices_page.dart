@@ -174,14 +174,14 @@ class _DevicesPageState extends State<DevicesPage> {
       error = null;
     });
     try {
-      // Alone in a Space of its own: nothing else would lose it, so it goes
-      // first and this phone joins as a local one would. The join flow keeps
-      // its binding where this one is, so the two can't stand side by side;
-      // cancelling leaves this phone local, its content intact.
-      if (host.sync case final solo? when !solo.removed && _alone(solo)) {
-        await host.eraseSyncedSpace();
-        if (!mounted) return;
-      }
+      // Alone in a Space of its own: the join keeps its binding where this
+      // one is, so the solo Space goes to make room, but only once the other
+      // device has admitted this one. Backing out, a stale code or a refusal
+      // leaves it as it was.
+      final solo = switch (host.sync) {
+        final link? when !link.removed && _alone(link) => link,
+        _ => null,
+      };
       final directory = await host.syncDirectory();
       // Opened now, before the join saves a binding: opening it afterwards
       // would find a binding without a decided plan and drop it.
@@ -198,6 +198,11 @@ class _DevicesPageState extends State<DevicesPage> {
           if (ledger == null || !ledger.available) return null;
           return jsonDecode(jsonEncode(ledger.state)) as Map<String, dynamic>;
         },
+        beforeBind: solo == null
+            ? null
+            : () async {
+                if (identical(host.sync, solo)) await host.eraseSyncedSpace();
+              },
       );
       if (link == null || !mounted) return;
       await host.joinSyncedSpace(link);

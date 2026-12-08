@@ -552,14 +552,15 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// Set by the Space's logs: lets go of what only works while a member
   /// (the credentials log and its single-refresher gate).
   void Function()? onRemoved;
-  bool _retired = false;
+  Future<void>? _retiring;
 
   /// This device was removed: its local data stays, but nothing that only a
   /// member can use (the notification key and gateway handle, the synced
   /// credentials file, the refresh gate waiting on other devices) is kept.
-  Future<void> _retire() async {
-    if (_retired) return;
-    _retired = true;
+  /// Every caller waits for the same pass: one started by [refreshChain]
+  /// without waiting must not let a round report "removed" while the
+  /// credentials are still there. A pass that failed is tried again.
+  Future<void> _retire() => _retiring ??= () async {
     _push?.stop();
     _push = null;
     onRemoved?.call();
@@ -568,9 +569,9 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       await SpacePush.forget(localSpace, store);
       await store.write(credentialsStorageKey(hubSpace), null);
     } catch (_) {
-      _retired = false;
+      _retiring = null;
     }
-  }
+  }();
 
   // ---- background work (S7) ----
 
@@ -1192,15 +1193,19 @@ class PendingJoin {
   String get code =>
       joinCode(invitation.secret, keys.signingPublic, keys.encryptionPublic);
 
-  /// The binding once admitted; null while still waiting.
+  /// The binding once admitted; null while still waiting. [beforeBind] runs
+  /// once admitted, before the binding is saved: what must go to make room
+  /// for it goes only when the join has really happened.
   Future<SpaceSync?> poll({
     required String localSpace,
     required BindingStore store,
     required Directory directory,
     HttpClient? http,
+    Future<void> Function()? beforeBind,
   }) async {
     final chain = await SpaceSync._readChain(client, invitation.space);
     if (!chain.members.containsKey(device)) return null;
+    await beforeBind?.call();
     final sync = SpaceSync._(
       localSpace: localSpace,
       store: store,

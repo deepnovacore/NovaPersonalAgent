@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../avatar_availability.dart' show rtcFailureReason;
 import '../avatar_contract.dart';
 import 'rtc_call_api.dart';
 import 'rtc_engine.dart';
@@ -236,7 +237,10 @@ class RtcAvatarCall
         if (status.terminal) return _fail(status.state);
       } on RtcCallFailure catch (e) {
         if (_ended) return;
-        if (e.callGone || e.unauthorized) return _fail(e.code);
+        // Told as a dial refusal would be: a 403 here is not an expired code.
+        if (e.callGone || e.unauthorized) {
+          return _fail(rtcFailureReason(e.code, e.status));
+        }
         // 503 and the like: keep the room; the next beat tries again.
       } catch (_) {
         // A lost beat is not a lost call; the idle timeout is 90 s.

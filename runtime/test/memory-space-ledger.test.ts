@@ -285,6 +285,21 @@ test('the last member deletes the Space from the server; the recovery code then 
   assert.deepEqual(textsOf(c.db()), [])
 })
 
+test('an erase the server never confirmed leaves sync on, so it can be tried again', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
+  const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
+  t.after(() => child.kill('SIGTERM'))
+  const hubUrl = await new Promise<string>(done => createInterface({input: child.stdout}).once('line', done))
+  const a = fixture(t, 'a')
+  configure(a.store)
+  await a.store.space({action: 'create', hubUrl})
+  child.kill('SIGTERM')
+  await new Promise(done => child.once('exit', done))
+  const failed = await a.store.space({action: 'erase'}).then(result => result, (error: unknown) => ({thrown: error}))
+  assert.notEqual((failed as {mode?: string}).mode, 'local', JSON.stringify(failed))
+  // The binding is still here: the devices page shows the Space and its erase again.
+  assert.equal((await a.store.space({action: 'status'})).mode, 'synced')
+})
+
 test('11 §10.1: a desktop with data of its own cannot join a Space whose content was deleted from the server', {skip: hubServer ? false : 'set NOVA_TEST_RELAY_SERVER', timeout: 120_000}, async t => {
   const child = spawn(process.execPath, [resolve(import.meta.dirname, '../../../relay/scripts/serve-dev.mjs'), hubServer!, '0'], {stdio: ['ignore', 'pipe', 'inherit']})
   t.after(() => child.kill('SIGTERM'))
