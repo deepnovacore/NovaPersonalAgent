@@ -77,6 +77,8 @@ export class DesktopSpace {
    * the binding of whatever came after it alone.
    */
   private claiming = false
+  /** The link the `erase` action is deleting: no round runs for it meanwhile, so none uploads after the erase. */
+  private erasing: SpaceSync | null = null
   /** The `join_poll` in flight and the join it asks for: a second poll for that join shares it instead of racing it. */
   private polling: {pending: PendingJoin, answer: Promise<JsonRecord>} | null = null
   /**
@@ -240,7 +242,7 @@ export class DesktopSpace {
 
   private async runRound(): Promise<{health: string, syncError: string | null}> {
     const sync = this.sync
-    if (sync === null) return {health: 'local', syncError: null}
+    if (sync === null || sync === this.erasing) return {health: 'local', syncError: null}
     // The Space's `background.owner` setting arrives through the settings log (personal-agent/space-logs.ts).
     sync.ownerPreferences = readOwnerPreferences(this.directory)
     sync.extractionOff = this.extractionOff()
@@ -454,11 +456,16 @@ export class DesktopSpace {
       case 'erase': {
         const sync = this.requireSync()
         if (!this.ledger.available) return {error: 'ledger_unavailable'}
-        await sync.eraseHub()
-        this.leave()
-        // Erased again once nothing here syncs: a round in flight may have written once more, so it ends first.
-        while (this.rounds.size > 0) await Promise.allSettled([...this.rounds])
-        await sync.eraseHub().catch(() => {/* Gone already, or offline: the first pass did the work. */})
+        // Rounds stop and the one in flight ends before the single erase, so nothing uploads after it. The binding goes
+        // only once the server said yes: a failed erase leaves sync as it was, and the page can offer it again.
+        this.erasing = sync
+        try {
+          while (this.rounds.size > 0) await Promise.allSettled([...this.rounds])
+          await sync.eraseHub()
+          this.leave()
+        } finally {
+          this.erasing = null
+        }
         return this.status()
       }
       case 'leave':
