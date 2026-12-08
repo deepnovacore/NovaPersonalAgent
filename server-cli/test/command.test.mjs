@@ -67,8 +67,18 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   // An unclosed entry keeps the exact value parseEnv read, trailing blank included.
   const open = "NOTE='abc \nB=1\n"
   assert.equal({...parseEnv(updateEnvText(open, {B: '2'}))}.NOTE, {...parseEnv(open)}.NOTE)
+  // Whatever the line editor gets wrong is caught by reading the result back (cases from review).
+  for (const [text, changes] of [["NEARSIDE_SENTINEL='abc\nB=2\n", {B: undefined}], ["A='abc  \n\n", {B: '2'}],
+    ['export\tA=keep\nA=real\n', {A: 'new'}], ["OTHER.NAME='start\nA=keep\nend'\nA=real\n", {A: 'new'}],
+    ["A=\r'start\nB=1\nend'\nB=2\n", {B: 'new'}], ["NOTE='unfinished\nSERVER_PORT=1\n", {NAME: 'two words'}]]) {
+    const expected = {...parseEnv(text)}
+    for (const [key, value] of Object.entries(changes)) { if (value === undefined) delete expected[key]; else expected[key] = value }
+    let result
+    try { result = updateEnvText(text, changes) } catch (error) { assert.equal(error.name, 'ServerConfigurationError', JSON.stringify(text)); continue }
+    assert.deepEqual({...parseEnv(result)}, expected, JSON.stringify(text))
+  }
   // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
-  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /第 1 行/u})
+  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /手工修正/u})
 })
 
 test('an empty NEARSIDE_HOME counts as unset', () => {
@@ -108,7 +118,7 @@ test('config set/get/list/unset with secrets masked and a private file', async (
   writeFileSync(join(home, 'server.env'), "NOTE='a`\\n\nSERVER_PORT=1\n", {mode: 0o600})
   const refused = collect()
   assert.equal(await main(['--home', home, 'config', 'set', 'NAME', 'two words'], {...options, ...refused}), 2)
-  assert.match(refused.text(), /引号没有闭合/u)
+  assert.match(refused.text(), /手工修正/u)
   assert.equal(readFileSync(join(home, 'server.env'), 'utf8'), "NOTE='a`\\n\nSERVER_PORT=1\n")
 })
 
