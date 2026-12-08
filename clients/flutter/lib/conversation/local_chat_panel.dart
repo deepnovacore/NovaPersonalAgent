@@ -3606,6 +3606,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
     // covered by a block of colour (no blur: iOS keeps stale samples
     // behind a BackdropFilter). At rest the list starts below the full
     // header, so nothing is faded.
+    // Read where it is laid out: the shell's padding (header and top cards)
+    // as this subtree sees it, not as the panel's own context last did.
+    return LayoutBuilder(
+      builder: (context, _) => _floatingStack(context, over),
+    );
+  }
+
+  Widget _floatingStack(BuildContext context, Widget over) {
     final start =
         MediaQuery.viewPaddingOf(context).top + novaHomeHeaderCollapsedHeight;
     return Stack(
@@ -3702,6 +3710,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       ?widget.phoneRun,
       ?widget.calls,
       ?widget.clears,
+      // Cards coming or going move the strip under the floating header,
+      // an empty chat included.
+      ?widget.topCards,
       if (widget.onUserName != null) UserNameStore.shared.receipt,
     ]),
     builder: (context, _) {

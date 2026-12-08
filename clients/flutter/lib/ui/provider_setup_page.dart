@@ -1824,7 +1824,8 @@ class _ProviderChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          height: 32,
+          // At least, not exactly: large text grows the chip, never clips it.
+          constraints: const BoxConstraints(minHeight: 32),
           padding: EdgeInsetsDirectional.only(
             start: logo == null ? 12 : 6,
             end: 10,
