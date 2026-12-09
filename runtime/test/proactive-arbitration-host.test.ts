@@ -20,7 +20,7 @@ const start=Date.parse('2026-12-06T10:00:00Z')
 const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false}
 type Timing='now'|'digest'|'feed'
 
-async function fixture(options:{adapters?:NotificationChannelAdapter[];seed?:(state:PersonalState)=>void;news?:unknown;prepareBrief?:()=>Promise<PreparedMaterial>;settings?:Partial<PersonalState['settings']>;memory?:(gone:Set<string>)=>unknown}={}){
+async function fixture(options:{adapters?:NotificationChannelAdapter[];seed?:(state:PersonalState)=>void;news?:unknown;prepareBrief?:()=>Promise<PreparedMaterial>;settings?:Partial<PersonalState['settings']>;memory?:(gone:Set<string>)=>unknown;owner?:{all:boolean};discover?:()=>Promise<unknown[]>}={}){
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-arbitration-host-')),path=join(dir,'personal.json')
  const state=initialState();state.settings={...state.settings,timezone:'UTC',quiet_start:'00:00',quiet_end:'00:00',...options.settings};options.seed?.(state);await new PersonalStore(path).write(state)
  if(options.news)await writeFile(path+'.news.json',JSON.stringify(options.news),{mode:0o600})
@@ -28,7 +28,7 @@ async function fixture(options:{adapters?:NotificationChannelAdapter[];seed?:(st
  // Evidence in `gone` no longer resolves: the next revalidation withdraws the items citing it.
  const gone=new Set<string>()
  const memory=options.memory?.(gone)
- const make=()=>new PersonalAgentHost({path,userScope:'u',pool:new SuggestionPool(),memory:()=>memory as never,evidence:ref=>gone.has(ref)?null:ref.startsWith('file:')?{subject_key:'project:1',source:{type:'file',ref}}:{subject_key:ref,source:{type:'conversation',ref}},evidenceRefs:()=>['file:1'],now:()=>new Date(clock),...(options.adapters?{notificationAdapters:options.adapters}:{}),...(options.prepareBrief?{prepareBrief:options.prepareBrief}:{})})
+ const make=()=>new PersonalAgentHost({path,userScope:'u',pool:new SuggestionPool(),memory:()=>memory as never,evidence:ref=>gone.has(ref)?null:ref.startsWith('file:')?{subject_key:'project:1',source:{type:'file',ref}}:{subject_key:ref,source:{type:'conversation',ref}},evidenceRefs:()=>['file:1'],now:()=>new Date(clock),...(options.adapters?{notificationAdapters:options.adapters}:{}),...(options.prepareBrief?{prepareBrief:options.prepareBrief}:{}),...(options.discover?{discover:options.discover as never}:{}),...(options.owner?{backgroundAllowed:(work:string)=>work!=='all'||options.owner!.all}:{})})
  const pushes:Notice[]=[],tags:string[]=[]
  const listen=(h:PersonalAgentHost)=>{h.proactivePush=(notice,tag)=>{pushes.push(notice);tags.push(tag);return Promise.resolve()}}
  const host=make()
@@ -376,6 +376,53 @@ test('within a group, a dismissal, withdrawal, snooze or purge affects only its 
   assert.deepEqual(titles(f),['Kept'],'only the untouched item arrives');assert.equal(f.pushes.length,1)
   await f.tick(T('18:00'));assert.ok(f.delivered('Snoozed'),'the snoozed item comes back on its own when its snooze ends')
   await f.tick(T('18:30'));assert.equal(f.proactive().length,2,'nothing else is said')
+ }finally{await f.close()}
+})
+
+test('another member of a synced Space owns background work: no slot or brief here; once this desktop owns it, the slot goes once',async()=>{
+ const material:PreparedMaterial={prepared:{trust:'untrusted_external',text:'Prepared brief',evidence_refs:['file:1']},memory_refs:[],action_label:'继续讨论'}
+ const owner={all:false}
+ const f=await fixture({owner,settings:{briefing_outlook_enabled:true},prepareBrief:()=>Promise.resolve(material)})
+ try{
+  f.at(T('07:00'));await f.suggest('Alpha',['conversation:a'],'digest')
+  await f.tick(T('08:30'));await f.tick(T('08:36'))
+  assert.deepEqual(grouped(f),[],'not the owner: the slot sends nothing');assert.equal(f.pushes.length,0)
+  assert.ok(!f.host.snapshot().feed.some(i=>i.subject_key.startsWith('brief:')),'not the owner: no brief is written')
+  owner.all=true
+  await f.tick(T('08:40'));await f.tick(T('08:46'))
+  assert.deepEqual(titles(f),['今日前瞻','Alpha'],'owner within the slot\'s window: the brief leads its group');assert.equal(f.pushes.length,1)
+  await f.tick(T('09:00'));assert.equal(grouped(f).length,2,'a slot is released once')
+ }finally{await f.close()}
+})
+
+test('discovery asks the model only on the owner, whether a tick or an event starts it',async()=>{
+ let asked=0
+ const owner={all:false}
+ const f=await fixture({owner,settings:{discovery_enabled:true},discover:()=>{asked++;return Promise.resolve([])}})
+ try{
+  await f.host.discover();await f.host.discoverLatest();assert.equal(asked,0,'not the owner: an event does not discover')
+  owner.all=true
+  await f.host.discover();assert.equal(asked,1,'the owner discovers')
+ }finally{await f.close()}
+})
+
+test('taking background work over within a slot\'s window: what the previous owner already released there is not said again',async()=>{
+ const material:PreparedMaterial={prepared:{trust:'untrusted_external',text:'Prepared brief',evidence_refs:['file:1']},memory_refs:[],action_label:'继续讨论'}
+ const owner={all:false}
+ const f=await fixture({owner,settings:{briefing_outlook_enabled:true},prepareBrief:()=>Promise.resolve(material)})
+ try{
+  f.at(T('07:00'));await f.suggest('Alpha',['conversation:a'],'digest')
+  await f.tick(T('08:30'))
+  const envelope=(kind:string)=>({v:1,kind,source:{type:'memory',id:'remote-'+kind},admission:'gated',urgency:'normal',group:slotKey('morning')})
+  await new ConversationSyncModel(f.host.syncConversations(),null).apply([
+   {op:{type:'message.append',session:'chat:main',message:{id:'feed:remote-brief',role:'assistant',text:'今日前瞻\nremote',at:new Date(T('08:31')).toISOString(),proactive:envelope('brief')}},from:'other-desktop',own:false},
+   {op:{type:'message.append',session:'chat:main',message:{id:'feed:remote-matter',role:'assistant',text:'Remote matter\nwhy',at:new Date(T('08:31')).toISOString(),proactive:envelope('suggestion')}},from:'other-desktop',own:false},
+  ])
+  owner.all=true
+  await f.tick(T('08:40'));await f.tick(T('08:46'))
+  assert.deepEqual(grouped(f).map(m=>m.id),['feed:remote-brief','feed:remote-matter'],'no second brief and no second release of the morning slot');assert.equal(f.pushes.length,0)
+  assert.ok(!f.host.snapshot().feed.some(i=>i.subject_key.startsWith('brief:')),'the brief is not prepared again')
+  await f.tick(T('13:30'));assert.deepEqual(titles(f).slice(2),['Alpha'],'what waited here goes with the next slot')
  }finally{await f.close()}
 })
 
