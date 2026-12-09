@@ -822,3 +822,44 @@ for(const restored of [false,true])test(`explicit references clear an old Todo s
    assert.equal(selected.length,restored?0:1,'explicit references must replace the earlier single-Todo task context')
   }finally{await native?.close();await host.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('a scheduled task acts only on its own occurrence, recorded once in its conversation as the cause',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'task-scheduled-cause-'))
+ const tasks=new TaskService(join(dir,'tasks.json'));await tasks.open()
+ const dispatched:string[]=[]
+ const runtime=new CausalRuntime({triggers:true,clock:new RealClock(),ids:new MonotonicIdFactory(),models:{},executors:[{manifest:fixtureSlowSimManifest,dispatch:async(_op:string,_request:unknown,context:ExecutorDispatchContext)=>{dispatched.push(context.delegate.origin_ref);return {outcome:'ok',trust:'trusted_system',content:{}}}}]})
+ const stop=new AbortController(),serving=runtime.serve(stop.signal)
+ try{
+  const hash='a'.repeat(64),trigger=(run:string)=>({kind:'schedule' as const,schedule_id:'s1',run_id:run,definition_revision:1,definition_hash:hash})
+  const scheduled=await tasks.delegate('scheduled',{execution_route:'nova',conversation_id:'schedule:s1',conversation_generation:0,goal:'Report quotes',acceptance:['prices'],origin_ref:'schedule-run:r1',trigger:trigger('r1')})
+  const fence={task_id:scheduled.id,control_revision:0,goal_revision:0}
+  const reason={kind:'realtime_tool',priority:100,routing_class:'user_awaited' as const,origin:null,selected_suggestion:null}
+  const request=(origin:string,level=1)=>({executor:'slow_sim',op:'set_light',request:{level},origin_ref:origin})
+  // The task's own origin is authority, not a Memory item: alone it can never cause an action.
+  assert.equal((await runtime.dispatchTaskExternal(request('schedule-run:r1'),reason,tasks.continuationContext(fence))).problem,'invalid_origin_ref')
+  const cause=await runtime.recordTrigger({schedule_id:'s1',run_id:'r1',scheduled_at:null})
+  assert.match(cause,/^trigger:\d+$/u)
+  assert.equal(await runtime.recordTrigger({schedule_id:'s1',run_id:'r1',scheduled_at:null}),cause)
+  const other=await runtime.recordTrigger({schedule_id:'s1',run_id:'r2',scheduled_at:null})
+  assert.notEqual(other,cause)
+  assert.equal(runtime.memory.channels.get('trigger')?.items.length,2)
+  // Only a conversation that hosts scheduled runs records occurrences.
+  const plain=new CausalRuntime({clock:new RealClock(),ids:new MonotonicIdFactory(),models:{}})
+  assert.equal(plain.memory.channels.has('trigger'),false)
+  await assert.rejects(plain.recordTrigger({schedule_id:'s1',run_id:'r1',scheduled_at:null}),/trigger_channel_closed/)
+  // Another run's occurrence, or a conversation item, is not this run's cause.
+  assert.equal((await runtime.dispatchTaskExternal(request(other),reason,tasks.scheduledContext(fence,other))).problem,'scheduled_cause_required')
+  const said=runtime.memory.append('conversation',{ts:0,trust:'trusted_user',priority:100,content:{text:'unrelated'}}),saidRef=said.channel+':'+said.seq
+  assert.equal((await runtime.dispatchTaskExternal(request(saidRef),reason,tasks.scheduledContext(fence,saidRef))).problem,'scheduled_cause_required')
+  await assert.rejects(runtime.dispatchTaskExternal(request(saidRef),reason,tasks.scheduledContext(fence,cause)),/invalid_origin_ref/)
+  const admitted=await runtime.dispatchTaskExternal(request(cause),reason,tasks.scheduledContext(fence,cause))
+  assert.equal(admitted.accepted,true);assert.equal(tasks.get(scheduled.id).work_ids.length,1)
+  // An ordinary task neither gets nor accepts a separate cause.
+  const ordinary=await tasks.delegate('ordinary',{conversation_id:'chat:main',conversation_generation:0,goal:'Dim',acceptance:[],origin_ref:saidRef})
+  const ordinaryFence={task_id:ordinary.id,control_revision:0,goal_revision:0}
+  assert.throws(()=>tasks.scheduledContext(ordinaryFence,cause),/not_scheduled_task/)
+  assert.equal((await runtime.dispatchTaskExternal(request(saidRef,2),reason,tasks.continuationContext(ordinaryFence))).accepted,true)
+  const until=Date.now()+5000;while(dispatched.length<2&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,10))
+  assert.deepEqual(dispatched,[cause,saidRef])
+ }finally{stop.abort();await serving.catch(()=>{});await tasks.close();await rm(dir,{recursive:true,force:true})}
+})

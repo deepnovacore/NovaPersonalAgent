@@ -165,13 +165,20 @@ export class TaskService {
   #grants = new WeakSet<object>()
   #incompleteReplay = new Set<string>()
   continuationContext(fence: TaskFence): TaskDispatchContext { return this.instructionContext(fence, { kind: 'nova' }); }
-  instructionContext(fence: TaskFence, actor: TaskActor): TaskDispatchContext {
+  instructionContext(fence: TaskFence, actor: TaskActor): TaskDispatchContext { return this.#context(fence, actor); }
+  /** A scheduled run's grant: actions cite the run's trigger record in its conversation; the core checks the record. */
+  scheduledContext(fence: TaskFence, causeRef: string): TaskDispatchContext {
+    if (!this.get(taskFenceSchema.parse(fence).task_id).trigger)
+      throw Error('not_scheduled_task')
+    return this.#context(fence, { kind: 'nova' }, z.string().min(1).parse(causeRef))
+  }
+  #context(fence: TaskFence, actor: TaskActor, cause_ref?: string): TaskDispatchContext {
     fence = Object.freeze(taskFenceSchema.parse(fence))
     actor = Object.freeze(actorSchema.parse(actor))
     this.assertExecutionAllowed(fence.task_id, actor)
     this.assertWritable(fence, actor)
     const context = Object.freeze({
-      fence, origin_ref: this.get(fence.task_id).origin_ref, stillWanted: () => {
+      fence, origin_ref: this.get(fence.task_id).origin_ref, ...(cause_ref === undefined ? {} : { cause_ref }), stillWanted: () => {
         try {
           this.assertExecutionAllowed(fence.task_id, actor)
           this.assertWritable(fence, actor)

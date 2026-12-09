@@ -22,8 +22,8 @@ test('event registry covers the Python spine table in the same order', () => {
     'assistant_spoken',
   ]
   assert.deepEqual(EVENT_KINDS.slice(0, pythonSpine.length), pythonSpine)
-  // Discovery scheduling is a Node host capability, outside the Python causal spine.
-  assert.deepEqual(EVENT_KINDS.slice(pythonSpine.length), ['discovery_tick'])
+  // Discovery scheduling and scheduled-occurrence triggers are Node host capabilities, outside the Python causal spine.
+  assert.deepEqual(EVENT_KINDS.slice(pythonSpine.length), ['discovery_tick', 'trigger'])
 })
 
 test('queue stamps timestamps and globally monotone sequences', () => {

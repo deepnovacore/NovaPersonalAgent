@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto'
 import type { Clock } from './clock.js'
 import type { EventInput, EventRecord, JsonValue } from './events.js'
 import type { IdFactory } from './ids.js'
-import { CONVERSATION_CHANNEL, type Memory, type MemoryItem } from './memory.js'
+import { CONVERSATION_CHANNEL, TRIGGER_CHANNEL, type Memory, type MemoryItem } from './memory.js'
 import {BlackboardSession, type BlackboardSessionOptions} from '../memory/blackboard-session.js'
 import {bindHostExecutorCapability} from '../executors/host-executor-capability.js'
 import type {
@@ -119,6 +119,8 @@ export interface CausalRuntimeOptions {
   readonly suggestionCooldown?: number
   readonly freshWindow?: number
   readonly shutdownGrace?: number
+  /** This conversation hosts scheduled runs and records their occurrences as causes. */
+  readonly triggers?: boolean
 }
 
 interface OwnedTask {
@@ -127,7 +129,7 @@ interface OwnedTask {
   promise: Promise<void>
 }
 
-interface PendingUserInput {
+interface PendingIngress {
   readonly resolve: (reference: string) => void
   readonly reject: (reason: Error) => void
 }
@@ -151,7 +153,7 @@ export class CausalRuntime {
   readonly #executors = new Map<string, ExecutorAdapter>()
   readonly #tasks = new Set<OwnedTask>()
   readonly #observers = new Set<RuntimeObserver>()
-  readonly #pendingUserInputs = new Map<number, PendingUserInput>()
+  readonly #pendingIngress = new Map<number, PendingIngress>()
   readonly #hostExecutorCapabilities = new Map<string, object>()
   readonly #userTurns = new Map<string, UserTurnAuthority>()
   readonly #instructionReceipts=new Map<string,(status:'accepted'|'failed'|'unknown')=>void>()
@@ -204,6 +206,7 @@ export class CausalRuntime {
         ? {}
         : {suggestionCooldown: options.suggestionCooldown}),
       ...(options.freshWindow === undefined ? {} : {freshWindow: options.freshWindow}),
+      ...(options.triggers === true ? {triggers: true} : {}),
       onModelCall: call => this.#startModelCall(call),
       onExecutorDispatch: (dispatchIndex, delegate) => {
         this.#startExecutorDispatch(dispatchIndex, delegate)
@@ -253,8 +256,8 @@ export class CausalRuntime {
     })
     this.core.resetConversationState()
     for (const task of this.#tasks) if (task.kind === 'model') task.controller.abort()
-    for (const pending of this.#pendingUserInputs.values()) pending.reject(new Error('conversation cleared before input was acknowledged'))
-    this.#pendingUserInputs.clear()
+    for (const pending of this.#pendingIngress.values()) pending.reject(new Error('conversation cleared before input was acknowledged'))
+    this.#pendingIngress.clear()
     // Existing executor work keeps its lifecycle; unused one-shot authority does not survive clear.
     this.#hostExecutorCapabilities.clear()
     this.#userTurns.clear()
@@ -283,8 +286,25 @@ export class CausalRuntime {
         : {text: input.text, media_refs: [...input.media_refs]},
     }, this.#clock.now())
     const applied = new Promise<string>((resolve, reject) => {
-      this.#pendingUserInputs.set(event.seq, {resolve, reject})
+      this.#pendingIngress.set(event.seq, {resolve, reject})
     })
+    this.#notifyWork()
+    return applied
+  }
+
+  /**
+   * Record one scheduled occurrence as a cause in this conversation and return its Memory ref. Idempotent per run, so a
+   * recovered run cites the record it already has.
+   */
+  recordTrigger(input: {readonly schedule_id: string; readonly run_id: string; readonly scheduled_at: string | null}): Promise<string> {
+    const existing = this.core.triggerRef(input.run_id)
+    if (existing !== null) return Promise.resolve(existing)
+    if (!this.memory.policies.has(TRIGGER_CHANNEL)) return Promise.reject(new Error('trigger_channel_closed'))
+    if (this.#state === 'closed' || this.#memoryClosed) return Promise.reject(new Error('causal runtime is closed'))
+    if (this.#failure !== undefined) return Promise.reject(this.#failure)
+    if (this.#clearing !== undefined) return Promise.reject(new Error('conversation is clearing'))
+    const event = this.core.post({kind: 'trigger', payload: {source: 'schedule', ...input}}, this.#clock.now())
+    const applied = new Promise<string>((resolve, reject) => { this.#pendingIngress.set(event.seq, {resolve, reject}) })
     this.#notifyWork()
     return applied
   }
@@ -505,8 +525,8 @@ export class CausalRuntime {
       this.#instructionReceipts.clear();this.#taskBindings.clear();this.#taskGrants.clear()
       this.#acceptCompletions = false
       const stopped = new Error('causal runtime stopped before input was applied')
-      for (const pending of this.#pendingUserInputs.values()) pending.reject(this.#failure ?? stopped)
-      this.#pendingUserInputs.clear()
+      for (const pending of this.#pendingIngress.values()) pending.reject(this.#failure ?? stopped)
+      this.#pendingIngress.clear()
       await this.#shutdownTasks()
       this.#hostExecutorCapabilities.clear()
       this.#userTurns.clear()
@@ -539,10 +559,16 @@ export class CausalRuntime {
   }
 
   #finishIngress(event: EventRecord, item: MemoryItem | undefined): void {
-    if (event.kind !== 'user_input') return
-    const pending = this.#pendingUserInputs.get(event.seq)
+    if (event.kind !== 'user_input' && event.kind !== 'trigger') return
+    const pending = this.#pendingIngress.get(event.seq)
     if (pending === undefined) return
-    this.#pendingUserInputs.delete(event.seq)
+    this.#pendingIngress.delete(event.seq)
+    if (event.kind === 'trigger') {
+      const reference = this.core.triggerRef(event.payload.run_id)
+      if (reference === null) pending.reject(new Error('applied trigger did not create Memory'))
+      else pending.resolve(reference)
+      return
+    }
     if (item === undefined || this.memory.channels.get(CONVERSATION_CHANNEL)?.getBySeq(item.seq) === undefined) {
       pending.reject(new Error('applied user input did not create Memory'))
       return

@@ -14,6 +14,7 @@ export const EVENT_KINDS = [
   'speak_end',
   'assistant_spoken',
   'discovery_tick',
+  'trigger',
 ] as const
 
 export const trustSchema = z.enum([
@@ -119,6 +120,8 @@ const payloadSchemas = {
   }).strict(),
   speak_end: z.object({utterance_id: z.string()}).strict(),
   discovery_tick: z.object({local_date:z.string(),weekday:z.string(),timezone:z.string()}).strict(),
+  // A cause that did not come from the conversation: one occurrence of a scheduled task.
+  trigger: z.object({source:z.literal('schedule'),schedule_id:z.string().min(1),run_id:z.string().min(1),scheduled_at:z.string().nullable()}).strict(),
   assistant_spoken: z.object({
     text: z.string(),
     utterance_id: z.string(),
@@ -140,6 +143,7 @@ export const eventRecordSchema = z.discriminatedUnion('kind', [
   eventRecord(z.literal('speak_end'), payloadSchemas.speak_end),
   eventRecord(z.literal('assistant_spoken'), payloadSchemas.assistant_spoken),
   eventRecord(z.literal('discovery_tick'), payloadSchemas.discovery_tick),
+  eventRecord(z.literal('trigger'), payloadSchemas.trigger),
 ])
 
 export const eventInputSchema = z.discriminatedUnion('kind', [
@@ -155,6 +159,7 @@ export const eventInputSchema = z.discriminatedUnion('kind', [
   eventInput(z.literal('speak_end'), payloadSchemas.speak_end),
   eventInput(z.literal('assistant_spoken'), payloadSchemas.assistant_spoken),
   eventInput(z.literal('discovery_tick'), payloadSchemas.discovery_tick),
+  eventInput(z.literal('trigger'), payloadSchemas.trigger),
 ])
 
 export type EventRecord = z.infer<typeof eventRecordSchema>
