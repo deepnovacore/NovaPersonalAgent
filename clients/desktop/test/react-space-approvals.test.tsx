@@ -35,6 +35,11 @@ test('an ordinary card: who asks, what, and allow / deny / allow for this task',
   await h.update([card({state:'answered',decision:'approve',answeredBy:'phone',answered_by_name:'iPhone',standing:'lost'})])
   assert.equal(document.querySelector('.space-approval-card'),null)
   assert.match(document.querySelector('.space-approval-folded')!.textContent!,/已在 iPhone 上允许 · 运行命令/)
+  // Consecutive answers from the same device with the same outcome fold into one receipt.
+  await h.update([card({state:'answered',decision:'approve',answeredBy:'phone',answered_by_name:'iPhone'}),card({approval:'a2',ask:{summary:'执行操作'}}),card({approval:'a3'})])
+  await h.update([card({state:'answered',decision:'approve',answeredBy:'phone',answered_by_name:'iPhone'}),card({approval:'a2',state:'answered',decision:'approve',answeredBy:'phone',answered_by_name:'iPhone',ask:{summary:'执行操作'}}),card({approval:'a3',state:'answered',decision:'approve',answeredBy:'phone',answered_by_name:'iPhone'})])
+  assert.equal(document.querySelectorAll('.space-approval-folded').length,1)
+  assert.match(document.querySelector('.space-approval-folded')!.textContent!,/已在 iPhone 上允许 3 项 · 运行命令、执行操作/)
   await h.press('×')
   assert.equal(document.querySelector('.space-approvals'),null)
  }finally{await h.close()}

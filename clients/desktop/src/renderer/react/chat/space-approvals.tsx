@@ -1,4 +1,5 @@
 import React,{useRef,useState} from 'react'
+import {Check,X} from 'lucide-react'
 import {t} from '../../locale.mjs'
 import {Action,type Context} from './controls'
 
@@ -22,12 +23,21 @@ export function SpaceApprovalCards({c,run,api}:Context){
   lock.current.add(id);setBusy(new Set(lock.current));setErrors(({[id]:_,...rest})=>rest)
   void run(async()=>{try{const result=await api?.space?.answerApproval?.({approval:id,decision,...(forTask?{forTask:true}:{})});if(result?.error)setErrors(e=>({...e,[id]:refusal(result.error)}))}finally{lock.current.delete(id);setBusy(new Set(lock.current))}})
  }
- return <section className="space-approvals" aria-label={t('需要你确认')}>{shown.map(card=>{
-  const from=card.from_name??card.from,summary=card.ask?.summary??'',title=card.ask?.title,detail=card.ask?.detail,waiting=busy.has(card.approval)||card.standing==='pending'
-  if(card.state==='answered'){
-   const where=card.answered_here?t('这台电脑'):card.answered_by_name??card.answeredBy
-   return <p key={card.approval} className="space-approval-folded" role="status" data-approval-id={card.approval}><span>{card.decision==='approve'?t('已在 {0} 上允许 · {1}',where,summary):t('已在 {0} 上拒绝 · {1}',where,summary)}</span><Action className="ghost" aria-label={t('收起')} onClick={()=>setClosed(s=>new Set(s).add(card.approval))}>×</Action></p>
+ // Answers from the same device with the same outcome that follow one another fold into one receipt.
+ const items:any[]=[]
+ for(const card of shown){
+  if(card.state!=='answered'){items.push(card);continue}
+  const where=card.answered_here?t('这台电脑'):card.answered_by_name??card.answeredBy,last=items.at(-1)
+  if(last?.receipt&&last.where===where&&last.decision===card.decision)last.cards.push(card)
+  else items.push({receipt:true,where,decision:card.decision,cards:[card]})
+ }
+ return <section className="space-approvals" aria-label={t('需要你确认')}>{items.map(card=>{
+  if(card.receipt){
+   const summaries=[...new Set(card.cards.map((answered:any)=>answered.ask?.summary??'').filter(Boolean))].join(t('、')),count=card.cards.length,allow=card.decision==='approve'
+   const text=count===1?(allow?t('已在 {0} 上允许 · {1}',card.where,summaries):t('已在 {0} 上拒绝 · {1}',card.where,summaries)):(allow?t('已在 {0} 上允许 {1} 项 · {2}',card.where,count,summaries):t('已在 {0} 上拒绝 {1} 项 · {2}',card.where,count,summaries))
+   return <p key={card.cards[0].approval} className="space-approval-folded" role="status" data-decision={allow?'approve':'deny'} data-approval-id={card.cards.map((answered:any)=>answered.approval).join(' ')} title={text}>{allow?<Check size={13} aria-hidden="true"/>:<X size={13} aria-hidden="true"/>}<span>{text}</span><Action className="ghost" aria-label={t('收起')} onClick={()=>setClosed(s=>{const next=new Set(s);for(const answered of card.cards)next.add(answered.approval);return next})}>×</Action></p>
   }
+  const from=card.from_name??card.from,summary=card.ask?.summary??'',title=card.ask?.title,detail=card.ask?.detail,waiting=busy.has(card.approval)||card.standing==='pending'
   const released=card.state==='released',critical=card.critical===true
   // Q16: the device that asked never approves its own critical operation.
   const elsewhere=critical&&!card.answerable
