@@ -21,6 +21,7 @@ import {join} from 'node:path'
 import {FeishuConnector,type FeishuOptions} from '../connectors/feishu/index.js'
 import {SubstrateMemoryResource} from '../memory-substrate/resource.js'
 import {z} from 'zod'
+import {stripLikePython} from '../text/python-text.js'
 import {LocalDirectorySources} from '../personal-agent/sources.js'
 import {blackboardOptionsFromSettings} from '../memory/blackboard-session.js'
 import type {UsageReporter} from '../realtime/usage.js'
@@ -99,6 +100,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const unconfiguredGui = unconfiguredGuiExecutors(codingSettings, environment)
   for (const variable of unconfiguredGui.missing) onDiagnostic(`[runtime-diagnostic] credential_missing variable=${variable}`)
   for (const name of unconfiguredGui.executors) onDiagnostic(`[runtime-diagnostic] executor_unavailable name=${name} code=credential_missing`)
+  await validateUnconfiguredGuiExecutors(unconfiguredGui, environment)
   let settings: Settings = unconfiguredGui.executors.length === 0 ? codingSettings : {
     ...codingSettings, executors: codingSettings.executors.filter(name => !unconfiguredGui.executors.includes(name)),
   }
@@ -154,9 +156,11 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     : await (async () => {
       const {createCodexAssemblyResource, createProductionCodexHost, resolveCodingHostConfig, prepareManagedCodexMcp,
         createAcpBackendRouting, loadWindowsGuardianFactoryFromResources, CodexHostConfigurationError} = await import('../executors/codex/host.js')
-      // No usable Codex CLI makes coding unavailable, not startup; workspace, path and native-host errors stay fatal.
+      // Only an absent Codex CLI (no CODEX_BIN path given) makes coding unavailable, not startup. An explicit CODEX_BIN
+      // that cannot be used, a missing sandbox probe beside a present CLI, and workspace or native-host errors stay fatal.
       const cliMissing = (error: unknown): boolean => {
         if (!(error instanceof CodexHostConfigurationError) || error.code !== 'codex_host_unavailable') return false
+        if (stripLikePython(settings.codex_bin) !== 'codex') return false
         onDiagnostic('[runtime-diagnostic] coding_unavailable code=codex_host_unavailable')
         return true
       }
@@ -429,6 +433,25 @@ export function missingStartupCredentials(settings: Settings, remote: boolean): 
 
 /** GUI executors read one shared model connection; left unset, it is unconfigured rather than malformed. */
 const GUI_MODEL_VARIABLES = ['EXECUTOR_BASE_URL', 'EXECUTOR_MODEL', 'EXECUTOR_MODEL_FAMILY', 'EXECUTOR_API_KEY'] as const
+
+/** Stand-ins for the unset model-connection variables, so a left-out GUI executor's other settings are still validated. */
+const GUI_MODEL_PLACEHOLDERS: Readonly<Record<typeof GUI_MODEL_VARIABLES[number], string>> = {
+  EXECUTOR_BASE_URL: 'https://unconfigured.invalid/v1', EXECUTOR_MODEL: 'unconfigured', EXECUTOR_MODEL_FAMILY: 'qwen3-vl', EXECUTOR_API_KEY: 'unconfigured',
+}
+
+/** A GUI executor left out for a missing model connection still fails startup on any malformed value it was given. */
+async function validateUnconfiguredGuiExecutors(unconfigured: ReturnType<typeof unconfiguredGuiExecutors>, environment: NodeJS.ProcessEnv): Promise<void> {
+  if (unconfigured.executors.length === 0) return
+  // Only values the user set are checked: a target that is not configured yet (no URL, no device) is as unconfigured as the key.
+  const filled = {...environment, ...Object.fromEntries(unconfigured.missing.map(name => [name, GUI_MODEL_PLACEHOLDERS[name as typeof GUI_MODEL_VARIABLES[number]]])),
+    ...(environment.BROWSER_URL?.trim() ? {} : {BROWSER_URL: 'https://example.com'}),
+    ...(environment.MOBILE_DEVICE_ID?.trim() ? {} : {MOBILE_DEVICE_ID: 'unconfigured'})}
+  for (const name of unconfigured.executors) {
+    if (name === 'mobile') (await import('../executors/mobile.js')).loadMobileConfig(filled)
+    else if (name === 'computer') (await import('../executors/computer.js')).loadComputerConfig(filled)
+    else if (name === 'browser') (await import('../executors/browser.js')).loadBrowserConfig(filled)
+  }
+}
 
 /** Selected GUI executors to leave out because their model connection is not configured, and the variables missing. */
 export function unconfiguredGuiExecutors(settings: Settings, environment: NodeJS.ProcessEnv): {readonly executors: readonly string[]; readonly missing: readonly string[]} {

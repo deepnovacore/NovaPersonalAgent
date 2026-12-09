@@ -221,17 +221,20 @@ class _PersonaPageState extends State<PersonaPage> {
     final store = widget.persona;
     if (store == null) return false;
     final avatar = widget.avatar;
-    final portrait = image != null
-        ? await avatar.installImage(image)
-        : defaultPortrait
-        ? await avatar.installDefault()
-        : null;
-    if ((image != null || defaultPortrait) && portrait == null) {
+    void unusable() {
       if (mounted) {
         _say(
           t('这张形象用不了，人设没有换。', 'That portrait can’t be used; nothing changed.'),
         );
       }
+    }
+
+    // A picked image goes in first (it covers the old preset at once); going
+    // back to a preset's own portrait waits for the persona, so the old
+    // preset never flashes in between.
+    var portrait = image != null ? await avatar.installImage(image) : null;
+    if (image != null && portrait == null) {
+      unusable();
       return false;
     }
     try {
@@ -243,8 +246,24 @@ class _PersonaPageState extends State<PersonaPage> {
         expectedVersion: store.persona.version,
       );
       final version = store.persona.version;
+      if (defaultPortrait) {
+        portrait = await avatar.installDefault();
+        if (portrait == null) {
+          // Whole or not at all: the persona goes back.
+          await store.apply(
+            name: previous.name,
+            style: previous.style,
+            summary: previous.summary,
+            preset: previous.preset,
+            expectedVersion: version,
+          );
+          unusable();
+          return false;
+        }
+      }
+      final kept = portrait;
       if (!mounted) {
-        if (portrait != null) await avatar.discard(portrait);
+        if (kept != null) await avatar.discard(kept);
         return true;
       }
       var undoing = false;
@@ -263,7 +282,7 @@ class _PersonaPageState extends State<PersonaPage> {
               preset: previous.preset,
               expectedVersion: version,
             );
-            if (portrait != null && !await avatar.restore(portrait)) {
+            if (kept != null && !await avatar.restore(kept)) {
               await store.apply(
                 name: next.name,
                 style: next.style,
@@ -274,14 +293,14 @@ class _PersonaPageState extends State<PersonaPage> {
               throw StateError('stale');
             }
           } finally {
-            if (portrait != null) await avatar.discard(portrait);
+            if (kept != null) await avatar.discard(kept);
           }
         },
         // Tapping 撤销 also closes the bar; only an untouched bar discards.
-        closed: portrait == null
+        closed: kept == null
             ? null
             : () {
-                if (!undoing) unawaited(avatar.discard(portrait));
+                if (!undoing) unawaited(avatar.discard(kept));
               },
       );
       return true;

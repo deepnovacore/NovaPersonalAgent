@@ -75,6 +75,8 @@ export class RealtimeProviderSession {
   #identity: SessionIdentity | null = null
   #lastEpoch = 0
   #connectionAbort: AbortController | null = null
+  /** Ends drafts transcribed with no connection when the session closes. */
+  readonly #standaloneDrafts = new AbortController()
   #reading: AbortController | null = null
   #closing: Promise<void> | null = null
   readonly #responseAdaptation: RealtimeProviderSessionOptions['responseAdaptation']
@@ -227,6 +229,14 @@ export class RealtimeProviderSession {
 
   async transcribeDraft(pcm: Uint8Array, signal?: AbortSignal): Promise<string> {
     if (!this.#provider.transcribeDraft) throw new RealtimeProtocolError('dictation unavailable')
+    if (this.#isClosed()) throw new Error('realtime provider session is closed')
+    // A draft needs no conversation: with no connection (e.g. the text key is missing) the provider transcribes it alone,
+    // or rejects if its dictation does depend on a connected session.
+    if (this.#state !== 'connected') {
+      const text = await this.#provider.transcribeDraft(pcm, signal ? combinedSignal(this.#standaloneDrafts.signal, signal) : this.#standaloneDrafts.signal)
+      if (this.#isClosed()) throw new Error('realtime provider session is closed')
+      return text
+    }
     const owner = this.#requiredConnectionOwner()
     const text = await this.#provider.transcribeDraft(pcm, combinedSignal(owner.controller.signal, signal))
     this.#assertCurrentConnection(owner)
@@ -465,6 +475,7 @@ export class RealtimeProviderSession {
     if (this.#closing !== null) return this.#closing
     this.#state = 'closed'
     this.#identity = null
+    this.#standaloneDrafts.abort()
     this.#connectionAbort?.abort()
     this.#connectionAbort = null
     this.#closing = this.#provider.close().catch(error => {
