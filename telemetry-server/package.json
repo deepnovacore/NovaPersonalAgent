@@ -1,0 +1,21 @@
+{
+  "name": "@nova-personal-agent/telemetry-server",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Ingest for NearSide's opt-in anonymous statistics: strict schema, daily aggregates, no IP addresses",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/test.mjs"
+  },
+  "license": "GPL-3.0-or-later",
+  "files": [
+    "dist/src"
+  ],
+  "bin": {
+    "nova-telemetry-server": "dist/src/cli.js"
+  }
+}
