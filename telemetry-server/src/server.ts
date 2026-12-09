@@ -4,7 +4,11 @@ import {InvalidBody, parseActive, parseEvents} from './validate.js';
 import type {Envelope} from './validate.js';
 import type {TelemetryStore} from './store.js';
 
-export const MAX_BODY_BYTES = 64 * 1024;
+/**
+ * A day holds at most 500 events, and the longest (a crash with 8 frames) is about 1.2 KB, so a valid body stays
+ * under 640 KB: 1 MB never refuses one. Clients drop a day the server refuses rather than retrying it.
+ */
+export const MAX_BODY_BYTES = 1024 * 1024;
 /** Days a client may still deliver late: well beyond the clients' own 3-day buffer. */
 export const MAX_LATE_DAYS = 31;
 
