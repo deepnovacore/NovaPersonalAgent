@@ -203,6 +203,7 @@ import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
 import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
+import '../dev/dev_proactive.dart' show DevProactiveOwner;
 import '../sync/device_mention.dart' show mentionReply;
 import '../sync/device_targets.dart';
 import '../sync/owner_prefs.dart';

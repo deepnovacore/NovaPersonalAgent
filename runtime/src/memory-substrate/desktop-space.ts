@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubClient, HubFailure} from '../ledger-v2/hub-client.js'
+import {devProactiveServed} from '../personal-agent/dev-proactive.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ServedCallForwarder} from '../ledger-v2/served-calls.js'
@@ -189,11 +190,11 @@ export class DesktopSpace {
 
   /**
    * What other devices may call here: reachability, and whatever the main thread serves (a delegated task's progress,
-   * asked when its card is open). The desktop publishes no tools (15 §P3); work for it comes as a delegated task (15 §P4).
+   * asked when its card is open; in a development run also `dev.proactive`). The desktop publishes no tools (15 §P3); work for it comes as a delegated task (15 §P4).
    */
   private async served(from: string, method: string, params: JsonValue): Promise<JsonValue> {
     if (method === 'ping') return {}
-    if (method !== 'task.progress') throw new DeviceCallError('unknown_method')
+    if (method !== 'task.progress' && !(method === 'dev.proactive' && devProactiveServed())) throw new DeviceCallError('unknown_method')
     return (this.forwarder ??= new ServedCallForwarder(this.directory)).forward(from, method, params)
   }
 

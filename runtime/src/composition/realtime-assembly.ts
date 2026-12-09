@@ -7,6 +7,7 @@ import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import {serveForwardedCalls} from '../ledger-v2/served-calls.js'
+import {devProactiveCall, devProactiveServed} from '../personal-agent/dev-proactive.js'
 import {DeviceCallError} from '../ledger-v2/device-calls.js'
 import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
@@ -884,6 +885,7 @@ export class RealtimeAssembly {
           // 12 §7.1: "查看进展" from another device reaches the memory worker, which hands it here.
           // eslint-disable-next-line @typescript-eslint/require-await -- async so a throw answers as a rejection
           this.#spaceServedOff = serveForwardedCalls(this.#spaceDirectory, async (_from, method, params) => {
+            if (method === 'dev.proactive' && devProactiveServed()) return devProactiveCall(host, params)
             const task = params !== null && typeof params === 'object' && !Array.isArray(params) ? (params as {task?: unknown}).task : undefined
             if (method !== 'task.progress' || typeof task !== 'string') throw new DeviceCallError('unknown_method')
             const progress = this.#spaceTasks?.progressOf(task)
