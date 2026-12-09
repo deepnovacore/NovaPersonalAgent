@@ -237,7 +237,7 @@ class _SpaceRootState extends State<SpaceRoot> {
     );
     await catalog.add(space);
     await markGetStartedDone();
-    await applyPresetToNewSpace(preset, name, language, space: space);
+    await applyPresetToNewSpace(preset, name, language);
   }
 
   /// Scan to join another device's Space (board A ①/④): a fresh standalone
@@ -270,7 +270,6 @@ class _SpaceRootState extends State<SpaceRoot> {
       preset,
       presetName(preset, language),
       language,
-      space: space,
       persona: false,
     );
   }
@@ -466,7 +465,6 @@ Future<bool> scanToJoinSpace(
     preset,
     presetName(preset, language),
     language,
-    space: space,
     persona: first,
   );
   return true;
@@ -793,7 +791,6 @@ class _CreateSpaceState extends State<_CreateSpace> {
       preset,
       assistant,
       widget.language,
-      space: space,
       persona: !unchanged,
     );
     if (mounted) Navigator.of(context).pop();

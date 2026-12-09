@@ -524,8 +524,8 @@ void main() {
     expect(names['nova'], ('诺诺', 'Nova'));
   });
 
-  testWidgets('choosing Nova brings back the default portrait, and undo '
-      'brings the template back', (tester) async {
+  testWidgets('a preset installs no portrait copy, and undo brings the '
+      'template back', (tester) async {
     tester.view.physicalSize = const Size(800, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -544,7 +544,8 @@ void main() {
 
     await choose('芽芽', () => persona.persona.preset == 'sprig');
     expect(persona.persona.name, '芽芽');
-    expect(avatar.hasCustom, isTrue);
+    // The preset's built-in portrait shows; no copy of it is installed.
+    expect(avatar.hasCustom, isFalse);
     NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
 
@@ -555,18 +556,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('撤销'));
-      for (
-        var i = 0;
-        i < 100 && (persona.persona.preset != 'sprig' || !avatar.hasCustom);
-        i++
-      ) {
+      for (var i = 0; i < 100 && persona.persona.preset != 'sprig'; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         await tester.pump();
       }
     });
     await tester.pump();
     expect(persona.persona.preset, 'sprig');
-    expect(avatar.hasCustom, isTrue);
+    expect(avatar.hasCustom, isFalse);
     NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
   });

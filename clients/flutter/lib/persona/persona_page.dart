@@ -415,6 +415,8 @@ class _PersonaPageState extends State<PersonaPage> {
         name: current.name,
         style: clipUtf16(style, personaStyleMax),
         summary: summary,
+        // A new personality keeps the character it is on, like a new name.
+        preset: current.preset,
       ),
       done: t('已换成新性格', 'New personality in place'),
     );
@@ -688,25 +690,9 @@ class _PersonaPageState extends State<PersonaPage> {
     final name = presetName(preset, widget.language);
     // Nova stays stored as the default, so it reads 诺诺 or Nova by language.
     final stored = preset.id == 'nova' ? defaultAssistantName : name;
-    // Nova's portrait is the built-in default, not a copy of it, so it keeps
-    // following the app's own artwork.
-    Uint8List? image;
-    if (preset.id != 'nova') {
-      try {
-        final data = await DefaultAssetBundle.of(context).load(preset.avatar);
-        image = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      } catch (_) {
-        if (mounted) {
-          _say(
-            t(
-              '这张形象用不了，人设没有换。',
-              'That portrait can’t be used; nothing changed.',
-            ),
-          );
-        }
-        return;
-      }
-    }
+    // A preset's portrait is the built-in one, never a copy: clearing the
+    // Space's own portrait shows it, and it follows a later change of
+    // assistant made in another Space.
     if (!mounted) return;
     await _apply(
       Persona(
@@ -715,8 +701,7 @@ class _PersonaPageState extends State<PersonaPage> {
         preset: preset.id,
       ),
       done: t('已换成$name', 'Switched to $name'),
-      image: image,
-      defaultPortrait: image == null,
+      defaultPortrait: true,
     );
   }
 

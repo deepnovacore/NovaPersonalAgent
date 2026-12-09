@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/services.dart';
 import '../ui/pet_avatar.dart';
 
@@ -56,6 +59,19 @@ class TaskOverlayGone {
   final String reason;
 }
 
+Future<bool> _decodes(String path) async {
+  ui.Codec? codec;
+  try {
+    codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+    (await codec.getNextFrame()).image.dispose();
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    codec?.dispose();
+  }
+}
+
 /// Integration owns this binding; call the returned function before disposing
 /// the store. The default is the already-approved Flutter asset, not the orb.
 Future<void Function()> bindTaskAvatar(
@@ -69,10 +85,17 @@ Future<void Function()> bindTaskAvatar(
   Future<void> apply() async {
     final current = ++revision;
     final path = store.customPath;
-    if (path != null) {
+    // A missing or unreadable portrait shows the default, as in the App.
+    if (path != null && await _decodes(path)) {
+      if (disposed || current != revision) return;
       await companion.setAvatar(filePath: path);
     } else {
-      final data = await (bundle ?? rootBundle).load(petAvatarAsset);
+      // Nova's still frame, or the chosen preset's portrait (whose first
+      // WebP frame the native side reads).
+      final asset = store.defaultAsset == petAvatarAnimatedAsset
+          ? petAvatarAsset
+          : store.defaultAsset;
+      final data = await (bundle ?? rootBundle).load(asset);
       if (disposed || current != revision) return;
       await companion.setAvatar(
         pngBytes: data.buffer.asUint8List(

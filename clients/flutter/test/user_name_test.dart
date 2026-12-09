@@ -135,6 +135,37 @@ void main() {
     },
   );
 
+  test(
+    'an experience Space opened first leaves them for a personal one',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        userNamePreferenceKey: '小雨',
+        petAvatarPreferenceKey: '{"mode":"default"}',
+      });
+      debugResetIdentityMigration();
+      const experience = SpaceRecord(
+        id: 'trial',
+        name: 'Trial',
+        mode: SpaceMode.standalone,
+        personaId: 'demo',
+      );
+      await UserNameStore().load(space: experience);
+      final preferences = await SharedPreferences.getInstance();
+      expect(
+        preferences.getString('$petAvatarPreferenceKey.space.trial'),
+        isNull,
+      );
+      expect(preferences.getString(petAvatarPreferenceKey), isNotNull);
+      final store = UserNameStore();
+      await store.load(space: space('mine'));
+      expect(store.name, '小雨');
+      expect(
+        preferences.getString('$petAvatarPreferenceKey.space.mine'),
+        '{"mode":"default"}',
+      );
+    },
+  );
+
   test('the chat saves a name without asking', () async {
     final registry = ToolRegistry(
       snapshot: () => {},

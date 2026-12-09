@@ -141,6 +141,9 @@ class HomeWidgets {
   String? _sent;
   Map<String, dynamic> Function()? _build;
   Object? _avatarKey;
+
+  /// Bumped by each [setAvatar]; only the latest one reaches the widgets.
+  int _avatarRequest = 0;
   bool _unsupported = false;
 
   /// Sends what [build] returns at most once per [delay]. It is built when
@@ -184,44 +187,59 @@ class HomeWidgets {
   }) async {
     if (_unsupported || key == _avatarKey) return;
     _avatarKey = key;
+    final request = ++_avatarRequest;
     try {
-      Uint8List? bytes;
+      Uint8List? png;
       if (file != null) {
         try {
-          bytes = await File(file).readAsBytes();
-        } on FileSystemException {
-          bytes = null;
+          png = await _firstFramePng(await File(file).readAsBytes(), 192);
+        } catch (_) {
+          // A missing or unreadable file shows the default, as in the App.
+          png = null;
         }
       }
-      bytes ??= (await (loadAsset ?? rootBundle.load)(
-        asset,
-      )).buffer.asUint8List();
-      final png = await _firstFramePng(bytes, 192);
+      if (png == null) {
+        final data = await (loadAsset ?? rootBundle.load)(asset);
+        png = await _firstFramePng(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          192,
+        );
+      }
+      // A later call took over while this one decoded: its portrait goes.
+      if (request != _avatarRequest) return;
       await _channel.invokeMethod<void>('avatar', png);
     } on MissingPluginException {
       _unsupported = true;
     } catch (_) {
-      _avatarKey = null;
+      // Only the latest request's key is forgotten, so it is tried again.
+      if (request == _avatarRequest) _avatarKey = null;
     }
   }
 
   static Future<Uint8List?> _firstFramePng(Uint8List bytes, int size) async {
     // The shorter side becomes [size] and the aspect is kept; the widgets
     // crop it to a circle themselves.
+    // Every native handle is released, also when a damaged file fails to decode.
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final wide = descriptor.width >= descriptor.height;
-    final codec = await descriptor.instantiateCodec(
-      targetWidth: wide ? null : size,
-      targetHeight: wide ? size : null,
-    );
-    descriptor.dispose();
-    buffer.dispose();
-    final frame = await codec.getNextFrame();
-    final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-    frame.image.dispose();
-    codec.dispose();
-    return data?.buffer.asUint8List();
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final wide = descriptor.width >= descriptor.height;
+      codec = await descriptor.instantiateCodec(
+        targetWidth: wide ? null : size,
+        targetHeight: wide ? size : null,
+      );
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
   }
 
   /// Empties the widgets: no Space is open, so nothing of one may stay on
