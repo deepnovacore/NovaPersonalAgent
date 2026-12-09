@@ -320,12 +320,12 @@ export class PersonalAgentHost {
         }finally{this.#voiceTransition=false}
     }
     /** 15 §P4: Builds running a task another device delegated here, and how each asks for approval (through SpaceApprovals). */
-    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}>();
+    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}>();
     /**
      * Starts a Build for a delegated task. It is not selected and takes no voice: the person asked for it on another
      * device. `workspace` is a managed workspace's name; without one the default workspace.
      */
-    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}):Promise<void>{
+    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}):Promise<void>{
         if(!['darwin','win32'].includes(process.platform))throw Error('local_build_unavailable')
         if(this.activeLocalBuild())throw Error('build_stop_required')
         const workspaces=this.#codingTargets?.workspaces
@@ -333,7 +333,7 @@ export class PersonalAgentHost {
         if(input.workspace&&!workspace_id)throw Error('workspace_not_found')
         const project=await this.#buildProject({workspace_id}),item=createConversation('build',input.title.slice(0,120)||'任务',null,input.id)
         item.build={project,source_conversation_id:'chat:main',status:'idle',reason:null,approval:null,log_revision:0}
-        this.#spaceBuilds.set(input.id,{approve:input.approve,progress:input.progress})
+        this.#spaceBuilds.set(input.id,{approve:input.approve,progress:input.progress,readOnly:input.readOnly})
         try{await this.#beginBuild(item,input.text,false)}catch(error){this.#spaceBuilds.delete(input.id);throw error}
         // The turn's end clears admission without a state change of its own: tell the executor.
         void this.#conversationRuns.get(input.id)?.finally(()=>queueMicrotask(()=>this.#notify())).catch(()=>{/* recorded by the host */})
@@ -348,6 +348,8 @@ export class PersonalAgentHost {
     spaceBuildApproval(id:string){return this.#spaceBuilds.get(id)?.approve}
     /** Where a delegated task's Build reports each step (15 §P4: the creator watches it live). */
     spaceBuildProgress(id:string){return this.#spaceBuilds.get(id)?.progress}
+    /** Whether a delegated task's Space is in read-only task mode now; false for the person's own Builds. */
+    spaceBuildReadOnly(id:string):boolean{return this.#spaceBuilds.get(id)?.readOnly?.()===true}
     endSpaceBuild(id:string):void{this.#spaceBuilds.delete(id)}
     /** A delegated task's result, as an assistant message in the conversation it came from (15 §P4); once per id. */
     deliverSpaceResult(input:{id:string;conversation:string;text:string;task:string}):Promise<boolean>{return this.#serial(async()=>{

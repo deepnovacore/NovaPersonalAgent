@@ -13,4 +13,7 @@ test('only deleting, escalating and rewriting git history are critical', () => {
     assert.equal(spaceCritical('shell_execute', command), false, command)
   assert.equal(spaceCritical('shell_execute'), true)
   assert.equal(spaceCritical('github_delete_branch'), true)
+  // Connecting Computer Use to an application asks every time; the clicks and typing after it do not.
+  assert.equal(spaceCritical('computer_connect'), true)
+  for (const name of ['computer_click', 'computer_type', 'computer_screenshot']) assert.equal(spaceCritical(name), false, name)
 })
