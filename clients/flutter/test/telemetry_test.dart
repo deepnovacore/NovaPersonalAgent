@@ -15,6 +15,7 @@ void main() {
   late List<(Uri, Map<String, dynamic>)> posts;
   late DateTime now;
   var accept = true;
+  var refuse = false;
   Future<void> Function()? onPost;
 
   Future<Telemetry> open({
@@ -28,6 +29,7 @@ void main() {
       post: (uri, body) async {
         posts.add((uri, jsonDecode(body) as Map<String, dynamic>));
         await onPost?.call();
+        if (refuse) throw const TelemetryRefused(413);
         return accept;
       },
     );
@@ -44,6 +46,7 @@ void main() {
     posts = [];
     now = DateTime(2026, 12, 7, 10);
     accept = true;
+    refuse = false;
     onPost = null;
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -190,6 +193,29 @@ void main() {
     expect(posts, hasLength(1));
   });
 
+  test(
+    'a day the server refuses for good is dropped, and the next day still goes',
+    () async {
+      final t = await open(prefs: {'telemetry.daily_active': false});
+      await t.setUsage(true);
+      t.count('sync_error', {'kind': 'offline'});
+      refuse = true;
+      now = now.add(const Duration(days: 1));
+      await t.foreground();
+      expect(posts, hasLength(1));
+      t.count('sync_error', {'kind': 'hub'});
+      refuse = false;
+      now = now.add(const Duration(days: 1));
+      await t.foreground();
+      // Only the second day: the refused one is not sent again.
+      expect(posts.skip(1).map((p) => p.$2['events']).toList(), [
+        [
+          {'e': 'sync_error', 'kind': 'hub', 'count': 1},
+        ],
+      ]);
+    },
+  );
+
   test('a crash is on disk before the call returns', () async {
     final t = await open(prefs: {'telemetry.usage': true});
     t.count('crash', {'type': 'StateError', 'frames': 'ui/app.dart:1'});
@@ -197,32 +223,35 @@ void main() {
     expect(saved.readAsStringSync(), contains('crash|'));
   });
 
-  test('a damaged pending file keeps only what count could have made', () async {
-    File('${dir.path}/telemetry/pending.json')
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync(
-        jsonEncode({
-          'days': {
-            '2026-12-06': {
-              'usage|{"group":"tab","key":"chat"}': 3,
-              'usage|{"group":"tab","key":"Hello world"}': 1,
-              'nonsense': 1,
-              'sync_error|{"kind":"hub"}': 0,
+  test(
+    'a damaged pending file keeps only what count could have made',
+    () async {
+      File('${dir.path}/telemetry/pending.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'days': {
+              '2026-12-06': {
+                'usage|{"group":"tab","key":"chat"}': 3,
+                'usage|{"group":"tab","key":"Hello world"}': 1,
+                'nonsense': 1,
+                'sync_error|{"kind":"hub"}': 0,
+              },
+              'not a day': {'usage|{"group":"tab","key":"chat"}': 1},
             },
-            'not a day': {'usage|{"group":"tab","key":"chat"}': 1},
-          },
-        }),
+          }),
+        );
+      final t = await open(
+        prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
       );
-    final t = await open(
-      prefs: {'telemetry.usage': true, 'telemetry.daily_active': false},
-    );
-    await t.foreground();
-    final (_, body) = posts.single;
-    expect(body['day'], '2026-12-06');
-    expect(body['events'], [
-      {'e': 'usage', 'group': 'tab', 'key': 'chat', 'count': 3},
-    ]);
-  });
+      await t.foreground();
+      final (_, body) = posts.single;
+      expect(body['day'], '2026-12-06');
+      expect(body['events'], [
+        {'e': 'usage', 'group': 'tab', 'key': 'chat', 'count': 3},
+      ]);
+    },
+  );
 
   test('a pending day holds no more events than counting allows', () async {
     File('${dir.path}/telemetry/pending.json')

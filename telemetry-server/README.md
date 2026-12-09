@@ -10,7 +10,7 @@ Receives NearSide's anonymous statistics ([docs/telemetry.md](../docs/telemetry.
 | `POST /v1/events` | the envelope plus `events` (1–500 entries) | `204` |
 | `GET /healthz` | — | `200 {"status":"ok"}` |
 
-A body must be `application/json`, at most 64 KB, and match the schema exactly: a missing, extra or out-of-range field gets `400 {"error":"<code>"}`. `day` must be a real date from 31 days ago up to one day ahead of the server's UTC date. Each client address may send 60 requests a minute (`429` beyond); the address is a key in memory until its minute ends (swept every 15 s) and is never written anywhere.
+A body must be `application/json`, at most 1 MB (a valid day stays under 640 KB), and match the schema exactly: a missing, extra or out-of-range field gets `400 {"error":"<code>"}`. `day` must be a real date from 31 days ago up to one day ahead of the server's UTC date. Each client address may send 60 requests a minute (`429` beyond); the address is a key in memory until its minute ends (swept every 15 s) and is never written anywhere.
 
 ## Storage
 
