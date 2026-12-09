@@ -279,23 +279,27 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
             }
             return switch (snapshot.data!) {
               _CodeStatus.active => _message(
-                t('已开通，这台设备都能用。', 'Active on this device.'),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(t('完成', 'Done')),
+                icon: LucideIcons.check,
+                tone: Nova.ok,
+                wash: Nova.ok.withValues(alpha: 0.12),
+                title: t('体验码已开通', 'Experience code active'),
+                detail: t(
+                  '这台设备可以免费试用部分云端模型了。',
+                  'This device can now try some cloud models for free.',
                 ),
+                action: t('完成', 'Done'),
+                onPressed: () => Navigator.pop(context),
               ),
               _CodeStatus.unavailable => _message(
-                t(
-                  '暂时无法检查体验资格，请检查网络后重试。',
-                  'Could not check access. Check your connection and try again.',
-                ),
-                FilledButton(
-                  onPressed: () => setState(() {
-                    _status = _check();
-                  }),
-                  child: Text(t('重试', 'Retry')),
-                ),
+                icon: LucideIcons.wifiOff,
+                tone: Nova.tertiary,
+                wash: Nova.cell,
+                title: t('暂时无法检查', 'Could not check access'),
+                detail: t('请检查网络后重试。', 'Check your connection and try again.'),
+                action: t('重试', 'Retry'),
+                onPressed: () => setState(() {
+                  _status = _check();
+                }),
               ),
               _CodeStatus.needsCode => _entry(),
             };
@@ -305,17 +309,43 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     ),
   );
 
-  Widget _message(String text, Widget action) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+  /// A settled state: icon, title and one line of detail grouped a little
+  /// above centre, the one action full width at the bottom within thumb reach.
+  Widget _message({
+    required IconData icon,
+    required Color tone,
+    required Color wash,
+    required String title,
+    required String detail,
+    required String action,
+    required VoidCallback onPressed,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          text,
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Nova.text, fontSize: 17),
+        const Spacer(flex: 2),
+        Center(
+          child: Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(color: wash, shape: BoxShape.circle),
+            child: Icon(icon, size: 34, color: tone),
+          ),
         ),
-        const SizedBox(height: 24),
-        action,
+        const SizedBox(height: 20),
+        Text(title, textAlign: TextAlign.center, style: NovaText.title),
+        const SizedBox(height: 8),
+        Text(
+          detail,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Nova.secondary, fontSize: 15, height: 1.4),
+        ),
+        const Spacer(flex: 3),
+        SizedBox(
+          height: 48,
+          child: FilledButton(onPressed: onPressed, child: Text(action)),
+        ),
       ],
     ),
   );

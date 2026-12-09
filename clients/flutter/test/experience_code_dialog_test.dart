@@ -121,7 +121,7 @@ void main() {
       final restarted = ExperienceSession(request: request);
       addTearDown(restarted.dispose);
       await open(other, restarted);
-      expect(find.text('Active on this device.'), findsOneWidget);
+      expect(find.text('Experience code active'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(find.text('Enable'), findsNothing);
       expect((await restarted.model()).key, 'a' * 43);
@@ -134,12 +134,7 @@ void main() {
       addTearDown(recovery.dispose);
       tokenFailure = 'unavailable';
       await open(other, recovery);
-      expect(
-        find.text(
-          'Could not check access. Check your connection and try again.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Could not check access'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       tokenFailure = 'enrollment_inactive';
       await tester.tap(find.text('Retry'));
