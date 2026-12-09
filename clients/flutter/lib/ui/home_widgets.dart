@@ -198,11 +198,13 @@ class HomeWidgets {
           png = null;
         }
       }
-      final data = await (loadAsset ?? rootBundle.load)(asset);
-      png ??= await _firstFramePng(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        192,
-      );
+      if (png == null) {
+        final data = await (loadAsset ?? rootBundle.load)(asset);
+        png = await _firstFramePng(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          192,
+        );
+      }
       // A later call took over while this one decoded: its portrait goes.
       if (request != _avatarRequest) return;
       await _channel.invokeMethod<void>('avatar', png);

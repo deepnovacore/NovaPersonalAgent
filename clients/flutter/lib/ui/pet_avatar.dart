@@ -308,7 +308,7 @@ class PetAvatarStore extends ChangeNotifier {
     if (_loaded || _disposed) return;
     final revision = _revision;
     String? path;
-    var cleaned = false;
+    String? removed;
     try {
       await migrateIdentityToSpace(_space);
       final preferences = await SharedPreferences.getInstance();
@@ -321,16 +321,17 @@ class PetAvatarStore extends ChangeNotifier {
       // preset's shows instead of a stale one.
       if (path != null && await isPetAvatarPresetCopy(path)) {
         // A portrait the user picked while the copy was being checked is
-        // theirs: nothing is removed out from under it.
-        if (_disposed ||
-            revision != _revision ||
-            preferences.getString(_key) != raw) {
-          return;
+        // theirs: nothing is removed out from under it. A newer pick arrives through _share (the revision moves); another
+        // store cleaning the same copy just leaves nothing to show here.
+        if (_disposed || revision != _revision) return;
+        if (preferences.getString(_key) != raw) {
+          path = null;
+        } else {
+          await preferences.remove(_key);
+          await _deleteAvatarFile(path);
+          removed = path;
+          path = null;
         }
-        await preferences.remove(_key);
-        await _deleteAvatarFile(path);
-        path = null;
-        cleaned = true;
       }
     } catch (_) {
       path = null;
@@ -339,8 +340,20 @@ class PetAvatarStore extends ChangeNotifier {
     _customPath = path;
     _loaded = true;
     _notify();
-    // The other open stores of this Space still point at the removed copy.
-    if (cleaned) _share();
+    // Other open stores of this Space that still show the removed copy drop it;
+    // one that has picked a new portrait meanwhile keeps it.
+    if (removed != null) {
+      for (final other in _open.toList()) {
+        if (identical(other, this) ||
+            other._space?.id != _space?.id ||
+            other._customPath != removed) {
+          continue;
+        }
+        other._revision++;
+        other._customPath = null;
+        other._notify();
+      }
+    }
     unawaited(_pruneUndo());
   }
 
@@ -387,7 +400,8 @@ class PetAvatarStore extends ChangeNotifier {
     }
     final file = File(path);
     if (!await file.exists() || await file.length() == 0) {
-      await preferences.remove(_key);
+      // Only the value that was read: one saved during the check stays.
+      if (preferences.getString(_key) == raw) await preferences.remove(_key);
       return null;
     }
     return path;
