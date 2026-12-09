@@ -463,4 +463,7 @@ test('a structured tool result reaches the model once, without its spec-mandated
   assert.deepEqual(modelResult({content: [{type: 'text', text: JSON.stringify(structured)}], structuredContent: structured, isError: false}), {structuredContent: structured, isError: false})
   assert.deepEqual(modelResult({content: [{type: 'text', text: 't'}, {type: 'image', data: 'x', mimeType: 'image/png'}], structuredContent: structured}), {structuredContent: structured, content: [{type: 'image', data: 'x', mimeType: 'image/png'}]})
   assert.deepEqual(modelResult({content: [{type: 'text', text: 'plain'}]}), {content: [{type: 'text', text: 'plain'}]})
+  // An error keeps its explanation, which servers put in text.
+  const failed = {content: [{type: 'text', text: 'quote provider unavailable: http_503'}], structuredContent: {quotes: []}, isError: true}
+  assert.deepEqual(modelResult(failed), failed)
 })
