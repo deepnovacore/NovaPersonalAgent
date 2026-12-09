@@ -1,26 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:nova_mobile/sync/local_auth.dart';
 import 'package:nova_mobile/sync/space_approvals.dart';
 import 'package:nova_mobile/sync/work_log.dart';
+import 'package:nova_mobile/ui/app_layer.dart';
 import 'package:nova_mobile/ui/space_approval_cards.dart';
 
 // 15 §P5, board A ②: the phone's cross-device approval cards.
-
-class _Auth extends LocalAuth {
-  _Auth(this._kind, {this.pass = true});
-  final String _kind;
-  final bool pass;
-  final reasons = <String>[];
-  @override
-  Future<String> kind() async => _kind;
-  @override
-  Future<bool> authenticate(String reason) async {
-    reasons.add(reason);
-    return pass;
-  }
-}
 
 Future<(WorkModel, SpaceApprovals)> _phone(
   List<Map<String, Object?>> requests,
@@ -68,18 +53,13 @@ Future<(WorkModel, SpaceApprovals)> _phone(
   return (model, approvals);
 }
 
-Future<void> _pump(
-  WidgetTester tester,
-  SpaceApprovals approvals,
-  LocalAuth auth,
-) async {
+Future<void> _pump(WidgetTester tester, SpaceApprovals approvals) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
         body: SpaceApprovalCards(
           approvals: approvals,
           names: () => {'mac': 'MacBook Pro', 'pad': 'iPad'},
-          auth: auth,
         ),
       ),
     ),
@@ -94,7 +74,7 @@ void main() {
     final (model, approvals) = await _phone([
       {'approval': 'a1'},
     ]);
-    await _pump(tester, approvals, _Auth('face'));
+    await _pump(tester, approvals);
     expect(find.text('MacBook Pro 想运行命令'), findsOneWidget);
     expect(find.text('升级 nova-site 依赖'), findsOneWidget);
     expect(find.text('npm install -D vitest@3'), findsOneWidget);
@@ -111,7 +91,7 @@ void main() {
     });
     expect(find.text('正在送达…'), findsOneWidget);
 
-    // Answered elsewhere first: one line, dismissable.
+    // Answered elsewhere first: the card leaves, a toast says so and goes.
     await model.apply([
       (
         op: {
@@ -127,66 +107,35 @@ void main() {
     ]);
     await tester.pump();
     expect(find.text('MacBook Pro 想运行命令'), findsNothing);
+    expect(find.byKey(const ValueKey('approval.scrim')), findsNothing);
     expect(find.text('已在iPad上允许 · 运行命令'), findsOneWidget);
-    await tester.tap(find.byIcon(LucideIcons.x));
-    await tester.pump();
-    expect(find.textContaining('已在'), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(const ValueKey('approval.toast')), findsNothing);
   });
 
   testWidgets(
-    'a critical card asks for Face ID and sends only after it passes',
+    'a critical card asks every time, in red, with one tap and no Face ID',
     (tester) async {
       final (model, approvals) = await _phone([
         {
           'approval': 'c1',
           'critical': true,
-          'ask': {'summary': '删除 12 个文件'},
+          'ask': {'summary': '运行命令', 'detail': 'rm -rf build'},
         },
       ]);
-      final auth = _Auth('face');
-      await _pump(tester, approvals, auth);
+      await _pump(tester, approvals);
       expect(find.text('这个任务里都允许'), findsNothing);
-      await tester.tap(find.text('用面容 ID 允许'));
+      expect(find.text('会删除文件或改动系统，每次都会问你'), findsOneWidget);
+      await tester.tap(find.text('允许'));
       await tester.pump();
-      expect(auth.reasons, ['允许：删除 12 个文件']);
-      expect((await model.changes()).single['decision'], 'approve');
+      final [answer] = await model.changes();
+      expect(answer['decision'], 'approve');
+      expect(answer.containsKey('forTask'), isFalse);
       approvals.dispose();
     },
   );
 
-  testWidgets(
-    'failed verification sends nothing; no local auth points elsewhere',
-    (tester) async {
-      final (model, approvals) = await _phone([
-        {
-          'approval': 'c1',
-          'critical': true,
-          'ask': {'summary': '删除 12 个文件'},
-        },
-      ]);
-      await _pump(tester, approvals, _Auth('face', pass: false));
-      await tester.tap(find.text('用面容 ID 允许'));
-      await tester.pump();
-      expect(await model.changes(), isEmpty);
-      expect(find.text('没有通过验证，未允许'), findsOneWidget);
-
-      final (_, other) = await _phone([
-        {
-          'approval': 'c2',
-          'critical': true,
-          'ask': {'summary': '强制推送'},
-        },
-      ]);
-      await _pump(tester, other, _Auth('none'));
-      expect(find.text('请在另一台设备上确认'), findsOneWidget);
-      expect(find.text('不允许'), findsOneWidget);
-      expect(find.textContaining('允许并'), findsNothing);
-      approvals.dispose();
-      other.dispose();
-    },
-  );
-
-  testWidgets('this phone\'s own critical request has no buttons', (
+  testWidgets('this phone\'s own critical request blocks nothing', (
     tester,
   ) async {
     final (_, approvals) = await _phone([
@@ -197,11 +146,52 @@ void main() {
         'ask': {'summary': '读取照片'},
       },
     ]);
-    await _pump(tester, approvals, _Auth('face'));
-    expect(find.text('这台手机 想读取照片'), findsOneWidget);
-    expect(find.text('请在另一台设备上确认'), findsOneWidget);
+    await _pump(tester, approvals);
+    // No scrim and no buttons: a quiet line while another device answers.
+    expect(find.byKey(const ValueKey('approval.scrim')), findsNothing);
+    expect(find.text('等另一台设备确认 · 读取照片'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
-    expect(find.byType(TextButton), findsNothing);
     approvals.dispose();
   });
+
+  testWidgets(
+    'in the app layer: over a scrim, one at a time, above routes pushed later',
+    (tester) async {
+      final (_, approvals) = await _phone([
+        {'approval': 'a1'},
+        {'approval': 'a2'},
+      ]);
+      final layer = NovaAppLayer.instance;
+      Widget build(BuildContext context) => SpaceApprovalCards(
+        approvals: approvals,
+        names: () => {'mac': 'MacBook Pro'},
+      );
+      layer.show(build);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          builder: (context, child) => NovaAppLayerHost(child: child),
+          home: const Scaffold(body: Text('home')),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('approval.scrim')), findsOneWidget);
+      expect(find.text('MacBook Pro 想运行命令'), findsOneWidget);
+      expect(find.text('还有 1 条'), findsOneWidget);
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('pushed')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('pushed'), findsOneWidget);
+      // The card is still drawn above the pushed page and still answers.
+      await tester.tap(find.text('允许'));
+      await tester.pump();
+      expect(find.text('正在送达…'), findsOneWidget);
+      layer.hide(build);
+      approvals.dispose();
+    },
+  );
 }

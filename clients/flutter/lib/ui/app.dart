@@ -113,6 +113,7 @@ import '../photos/photo_summary.dart';
 import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
 import 'device_menu.dart';
 import 'task_device_filter.dart';
+import 'task_mode_key.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
@@ -196,8 +197,11 @@ import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
 import '../sync/space_sync.dart' show SpaceSync;
+import '../sync/hub_client.dart' show HubFailure;
+import '../ledger/ledger.dart' show LedgerFailure;
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
+import 'app_layer.dart';
 import 'space_task_cards.dart';
 import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
@@ -206,6 +210,7 @@ import '../sync/background_owner.dart';
 import '../sync/device_mention.dart' show mentionReply;
 import '../sync/device_targets.dart';
 import '../sync/owner_prefs.dart';
+import '../sync/task_mode.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -329,7 +334,7 @@ class NovaApp extends StatelessWidget {
       builder: (context, locale, _) => Localizations.override(
         context: context,
         locale: locale,
-        child: _appearance(child),
+        child: _appearance(NovaAppLayerHost(child: child)),
       ),
     ),
     home:
@@ -463,7 +468,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final Future<bool> Function() requestMicrophone;
   final emptyStore = PersonalStore(send: (_) => false);
   String language = 'en';
-  bool showProcess = false;
+
+  /// Thinking and steps, per kind of chat: see [Preferences.showProcess].
+  bool showProcessMain = false, showProcessTask = true;
   String? startupError;
   Preferences? preferences;
   late final LifeHost lifeHost;
@@ -1027,6 +1034,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    NovaAppLayer.instance.show(_approvalLayer);
     _redeemed;
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
@@ -1048,13 +1056,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           .resolve(McpHub.bailianEndpoint)
           .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
     );
-    _credentialChanges = ProviderCredentials.changes.listen(
-      (_) {
-        unawaited(_mcpKeyChanged().catchError((Object _) {}));
-        // A removed key can take the read-aloud voice with it.
-        _readSpeechUsable();
-      },
-    );
+    _credentialChanges = ProviderCredentials.changes.listen((_) {
+      unawaited(_mcpKeyChanged().catchError((Object _) {}));
+      // A removed key can take the read-aloud voice with it.
+      _readSpeechUsable();
+    });
     // So does an offline voice pack being installed or removed.
     unawaited(
       LocalRuntime.instance.manager().then((manager) {
@@ -1300,7 +1306,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       setState(() {
         preferences = saved;
         language = saved.language(language);
-        showProcess = saved.showProcess;
+        showProcessMain = saved.showProcess(mainChat: true);
+        showProcessTask = saved.showProcess(mainChat: false);
         _avatarHint = AvatarHint(
           seen: saved.avatarHintSeen,
           save: saved.saveAvatarHintSeen,
@@ -1316,7 +1323,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// Standalone Space chat owns local execution.
-  Future<void> _openAgentCore() async {
+  Future<void> _openAgentCore({bool again = false}) async {
     if (_agentCoreOpening || agentCore != null) return;
     _agentCoreOpening = true;
     LocalMemoryStore? localMemory;
@@ -1683,15 +1690,34 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
       _agentCoreOpening = false;
     }
-    if (startupFailure != null && mounted) {
-      setState(
-        () => startupError = _t(
-          '对话没打开，再试一次？',
-          'The chat didn’t open. Try again?',
-        ),
-      );
+    if (startupFailure == null || !mounted) return;
+    final reason = _startupReason(startupFailure);
+    debugPrint('chat_start_failed reason=$reason again=$again');
+    // Right after a join the first start can trip over the Space still being
+    // set up, and a manual Retry then works: try once more on our own before
+    // asking the person.
+    if (!again) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (mounted) return _openAgentCore(again: true);
+      return;
     }
+    setState(
+      () => startupError = _t(
+        '对话没打开（$reason），再试一次？',
+        'The chat didn’t open ($reason). Try again?',
+      ),
+    );
   }
+
+  /// A short code for a start that failed, shown beside Retry so a report
+  /// says which step it was.
+  static String _startupReason(Object error) => switch (error) {
+    LedgerFailure(:final code) => code,
+    HubFailure(:final code) => code,
+    StateError(:final message) when RegExp(r'^[a-z_]+$').hasMatch(message) =>
+      message,
+    _ => error.runtimeType.toString(),
+  };
 
   /// A failed start stays retryable instead of caching its error forever.
   Future<void> _openProfileGeneration() async {
@@ -2055,6 +2081,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     members: () => _spaceLogs?.sync.chain.members.keys.toSet(),
   );
 
+  /// Board 12-09: the approval cards live in the app's own layer, above
+  /// every page and every route pushed later.
+  String? _layerLanguage;
+  Widget _approvalLayer(BuildContext context) => SpaceApprovalCards(
+    approvals: _approvals,
+    names: () => _spaceLogs?.sync.deviceNames ?? {},
+    language: language,
+  );
+
   /// 15 §P4: tasks handed between the Space's devices. A task handed to the
   /// phone runs in the foreground with the chat's agent; results of the
   /// phone's own tasks go back into their conversation.
@@ -2079,6 +2114,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     delivered: _taskDelivered,
     parked: _taskParked,
     name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
+    mode: () => switch (_spaceLogs?.sync.directory) {
+      final directory? => TaskModeStore.of(directory).value,
+      null => TaskMode.auto,
+    },
   );
   late final _delegateTool = SpaceDelegateSource(
     tasks: _tasks,
@@ -2511,12 +2550,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         PersonaStore.shared,
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
+        TaskModeStore.of(sync.directory),
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
+        TaskModeStore.of(sync.directory),
       ]),
       self: SpaceLogs.thisDevice(),
       owners: OwnerPrefsStore.of(sync.directory),
@@ -2534,12 +2575,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // a card is open; this phone answers for the tasks it runs.
     sync.progressHandler = _tasks.progressOf;
     _tasks.askProgress = (executor, task) async => readTaskSteps(
-      await sync.callDevice(
-        executor,
-        'task.progress',
-        {'task': task},
-        timeout: const Duration(seconds: 5),
-      ),
+      await sync.callDevice(executor, 'task.progress', {
+        'task': task,
+      }, timeout: const Duration(seconds: 5)),
     );
     _approvals.bind(_spaceLogs?.work);
     // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
@@ -4357,6 +4395,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    NovaAppLayer.instance.hide(_approvalLayer);
     _conversationClears.dispose();
     _tasks.interrupt();
     _tasks.dispose();
@@ -4694,7 +4733,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return switch (_tab) {
       HomeTab.me => _homeBar(settings: true, speaker: speaker),
       HomeTab.tasks when host != null => _homeBar(
-        speaker: speaker,
+        // Board task-permission-1209: the task-mode shield where the speaker
+        // is on other tabs; this tab reads nothing aloud. Only in a Space,
+        // whose setting it is.
+        speaker: ListenableBuilder(
+          listenable: _scheduleSpaceChanges,
+          builder: (context, _) => switch (_spaceLogs?.sync.directory) {
+            final directory? => TaskModeKey(
+              store: TaskModeStore.of(directory),
+              language: language,
+            ),
+            null => const SizedBox.shrink(),
+          },
+        ),
         // Follows the Space: a device that joins, leaves or is renamed shows
         // here without leaving the tab.
         leading: ListenableBuilder(
@@ -5021,6 +5072,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   Widget build(BuildContext context) {
     _publishHomeWidgets();
+    // The approval layer builds outside this tree: tell it when the app
+    // language it shows changed.
+    if (_layerLanguage != language) {
+      _layerLanguage = language;
+      NovaAppLayer.instance.refresh();
+    }
     final host = agentCore;
     final selectedChat = chatId;
     final selectedHost = host == null || selectedChat == null
@@ -5353,7 +5410,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         host: selectedHost!,
                                         conversationId: chatId!,
                                         language: language,
-                                        showProcess: showProcess,
+                                        showProcess:
+                                            chatId == ConversationStore.mainId
+                                            ? showProcessMain
+                                            : showProcessTask,
                                         modelRevision: _modelRevision,
                                         onModelSettings: _canUseExperience
                                             ? _chooseConversationModel
@@ -5446,12 +5506,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   ),
                                 if (compactCall && !callInHeader)
                                   _compactCallPanel(),
-                                SpaceApprovalCards(
-                                  approvals: _approvals,
-                                  names: () =>
-                                      _spaceLogs?.sync.deviceNames ?? {},
-                                  language: language,
-                                ),
                                 SpaceTaskCards(
                                   tasks: _tasks,
                                   names: () =>

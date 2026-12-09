@@ -7,6 +7,7 @@ import '../space/notice_prefs.dart';
 import 'background_owner.dart';
 import 'op_log.dart';
 import 'owner_prefs.dart';
+import 'task_mode.dart';
 
 // 14-conversation-sync-spec.md §3: the `settings` log. One op, `setting.set`;
 // per key the later one in hub order wins.
@@ -25,6 +26,7 @@ const syncedSettings = {
   'news_rank_fallback',
   backgroundOwnerKey,
   extractionOwnerKey,
+  taskModeKey,
 };
 
 /// S7 owner chooser: `auto` or a member device id. This one covers the
@@ -47,6 +49,7 @@ class DeviceInfo {
     required this.model,
     this.joinedAt,
     this.extraction = true,
+    this.extractionReason,
   });
   final String name, model;
   final String? joinedAt;
@@ -55,11 +58,18 @@ class DeviceInfo {
   /// as a desktop without memory models: it never owns extraction (S7).
   final bool extraction;
 
+  /// Why [extraction] is false, as the device said it: `no_memory_key`,
+  /// `memory_off`, `memory_remote`, `memory_config` or `memory_unavailable`
+  /// (runtime settings-sync.ts). Null when it did not say.
+  final String? extractionReason;
+
   Json toJson() => {
     'name': name,
     'model': model,
     if (joinedAt != null) 'joinedAt': joinedAt,
     if (!extraction) 'extraction': false,
+    if (!extraction && extractionReason != null)
+      'extractionReason': extractionReason,
   };
 
   static DeviceInfo? fromJson(Object? v) =>
@@ -67,12 +77,14 @@ class DeviceInfo {
           v['name'] is String &&
           v['model'] is String &&
           (v['joinedAt'] == null || v['joinedAt'] is String) &&
-          (v['extraction'] == null || v['extraction'] == false)
+          (v['extraction'] == null || v['extraction'] == false) &&
+          (v['extractionReason'] == null || v['extractionReason'] is String)
       ? DeviceInfo(
           name: v['name'] as String,
           model: v['model'] as String,
           joinedAt: v['joinedAt'] as String?,
           extraction: v['extraction'] != false,
+          extractionReason: v['extractionReason'] as String?,
         )
       : null;
 }
@@ -242,7 +254,10 @@ bool validSettingOp(Json op) {
           (entry.tools
               ? DeviceTools.fromJson(op['value']) != null
               : DeviceInfo.fromJson(op['value']) != null)) &&
-      (!_ownerKey(op['key']) || op['value'] == null || op['value'] is String);
+      (!_ownerKey(op['key']) || op['value'] == null || op['value'] is String) &&
+      (op['key'] != taskModeKey ||
+          op['value'] == null ||
+          TaskMode.parse(op['value']) != null);
 }
 
 /// Key order does not matter: both ends compare sorted JSON.
@@ -280,6 +295,14 @@ class SettingsSyncModel implements LogModel {
   Set<String> get extractionOff => {
     for (final e in deviceNames.entries)
       if (!e.value.extraction) e.key,
+  };
+
+  /// Why each member in [extractionOff] learns no memories, for those that
+  /// said.
+  Map<String, String> get extractionReasons => {
+    for (final e in deviceNames.entries)
+      if (!e.value.extraction && e.value.extractionReason != null)
+        e.key: e.value.extractionReason!,
   };
 
   /// What each member lets the others call, by device id (15 §P3).
@@ -345,8 +368,10 @@ class SettingsSyncModel implements LogModel {
   static bool pushes(Object? push, String key) =>
       pushedKey(key) && (push == true || (push is List && push.contains(key)));
 
+  // The Space's own choices (owners, task mode) are not one device's
+  // settings: joining never pushes them.
   static bool pushedKey(String key) =>
-      !_ownerKey(key) && !key.startsWith(deviceKeyPrefix);
+      !_ownerKey(key) && key != taskModeKey && !key.startsWith(deviceKeyPrefix);
 
   /// Runs [change]; if it fails the state is as before, so the engine can
   /// apply the same ops again.
@@ -452,7 +477,13 @@ class SettingsSyncModel implements LogModel {
 /// the value leaves out. Quiet hours (`{start, end}` or null) decide how
 /// notices arrive here.
 class PhoneSettingsBinding implements SettingsBinding {
-  PhoneSettingsBinding(this.userName, this.persona, [this.notice, this.owners]);
+  PhoneSettingsBinding(
+    this.userName,
+    this.persona, [
+    this.notice,
+    this.owners,
+    this.taskMode,
+  ]);
   final UserNameStore userName;
   final PersonaStore persona;
   final NoticePrefsStore? notice;
@@ -460,10 +491,16 @@ class PhoneSettingsBinding implements SettingsBinding {
   /// The Space's owner choices as this phone keeps them (S7).
   final OwnerPrefsStore? owners;
 
+  /// The Space's task mode as this phone keeps it.
+  final TaskModeStore? taskMode;
+
   @override
   Map<String, Object?> read() {
     final p = persona.persona;
     return {
+      // Auto reads as null, so an untouched phone sends nothing.
+      if (taskMode case final m?)
+        taskModeKey: m.value == TaskMode.auto ? null : m.value.wire,
       if (owners case final o?) ...{
         backgroundOwnerKey: o.of(BackgroundWork.all),
         extractionOwnerKey: o.of(BackgroundWork.extraction),
@@ -502,6 +539,9 @@ class PhoneSettingsBinding implements SettingsBinding {
 
   @override
   Future<void> write(Map<String, Object?> values) async {
+    if (taskMode case final m? when values.containsKey(taskModeKey)) {
+      await m.set(TaskMode.parse(values[taskModeKey]) ?? TaskMode.auto);
+    }
     if (owners case final o?) {
       for (final (key, work) in [
         (backgroundOwnerKey, BackgroundWork.all),

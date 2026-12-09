@@ -44,13 +44,17 @@ const _goalEmojis = [
 
 /// A goal, as the Goals tab lists it: white on the page's grey, a bold title
 /// with its emoji, and one line saying what matters now. [onCheck] ticks off
-/// the next step shown in that line; without it there is no circle.
+/// the next step shown in that line; without it there is no circle. The
+/// Tasks tab's schedules use the same card with an [icon] in place of the
+/// emoji, so both tabs speak one card language.
 class GoalCard extends StatelessWidget {
   const GoalCard({
     super.key,
-    required this.emoji,
+    this.emoji = '',
+    this.icon,
     required this.title,
     required this.line,
+    this.below,
     this.onTap,
     this.onCheck,
     this.trailing,
@@ -59,6 +63,12 @@ class GoalCard extends StatelessWidget {
     this.checkBusy = false,
   });
   final String emoji, title;
+
+  /// Drawn in place of [emoji] when set.
+  final IconData? icon;
+
+  /// Under the line, e.g. a red note that the last run failed.
+  final Widget? below;
 
   /// The one thing to know now: the next step, when, or that it is paused.
   final String? line;
@@ -136,14 +146,20 @@ class GoalCard extends StatelessWidget {
                               width: 30,
                               child: Opacity(
                                 opacity: quiet ? .5 : 1,
-                                child: Text(
-                                  emoji,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 24,
-                                    height: 1.1,
-                                  ),
-                                ),
+                                child: icon != null
+                                    ? Icon(
+                                        icon,
+                                        size: 22,
+                                        color: Nova.secondary,
+                                      )
+                                    : Text(
+                                        emoji,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 24,
+                                          height: 1.1,
+                                        ),
+                                      ),
                               ),
                             ),
                           ),
@@ -181,6 +197,13 @@ class GoalCard extends StatelessWidget {
                               height: 1.4,
                             ),
                           ),
+                        ),
+                      ],
+                      if (below != null) ...[
+                        const SizedBox(height: 4),
+                        DefaultTextStyle.merge(
+                          style: const TextStyle(fontSize: 14, height: 1.4),
+                          child: below!,
                         ),
                       ],
                     ],

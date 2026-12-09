@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart' show DiaryModel;
 import '../ui/components.dart';
+import '../ui/motion.dart' show NovaPressable;
 import '../ui/pet_avatar.dart';
 import '../ui/nova_notice.dart';
 import '../ui/theme.dart';
@@ -677,27 +678,69 @@ class _PersonaPageState extends State<PersonaPage> {
     ],
   );
 
+  // Board 12-09: a blue ✎ on the portrait's lower trailing edge, as on the
+  // assistant's home; the portrait itself opens the same sheet. 16 more than
+  // the portrait leaves room for the badge's 44 pt tap area.
   Widget _portrait() {
     final error = widget.avatar.error;
+    final change = widget.avatar.busy ? null : _changePortrait;
+    final label = t('换形象', 'Change portrait');
     return Column(
       children: [
-        PetAvatar(
-          store: widget.avatar,
-          size: 96,
-          borderRadius: BorderRadius.circular(48),
-        ),
-        CupertinoButton(
-          key: const ValueKey('persona.portrait'),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          minimumSize: const Size(44, 44),
-          onPressed: widget.avatar.busy ? null : _changePortrait,
-          child: Text(
-            t('换形象', 'Change portrait'),
-            style: TextStyle(
-              color: Nova.accent,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
+        SizedBox.square(
+          dimension: 112,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              GestureDetector(
+                onTap: change,
+                child: PetAvatar(
+                  store: widget.avatar,
+                  size: 96,
+                  borderRadius: BorderRadius.circular(48),
+                ),
+              ),
+              PositionedDirectional(
+                end: 0,
+                bottom: 0,
+                child: NovaPressable(
+                  key: const ValueKey('persona.portrait'),
+                  onTap: change,
+                  enabled: change != null,
+                  semanticLabel: label,
+                  child: SizedBox.square(
+                    dimension: 44,
+                    child: Center(
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Nova.accent,
+                          shape: BoxShape.circle,
+                          // A ring of the page lifts it off the portrait.
+                          border: Border.all(color: Nova.page, width: 3),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Nova.accent.withValues(
+                                alpha: Nova.dark ? .35 : .28,
+                              ),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          LucideIcons.pencil,
+                          size: 14,
+                          color: Nova.onAccent,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         if (error != null) NovaNotice(_avatarError(error)),

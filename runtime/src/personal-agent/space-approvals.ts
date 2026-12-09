@@ -41,12 +41,8 @@ export interface ApprovalCard {
   answerable: boolean
 }
 
-export type AnswerRefusal = 'unavailable' | 'not_found' | 'answered' | 'own_critical' | 'local_auth_required' | 'invalid'
-/**
- * With `local_auth_required`: `summary`, the operation as the log holds it, for the authentication prompt, and
- * `binding`, which the verified retry passes back so consent given for one Space's request never lands on another's.
- */
-export type AnswerResult = {ok: true} | {error: AnswerRefusal, summary?: string, binding?: number}
+export type AnswerRefusal = 'unavailable' | 'not_found' | 'answered' | 'own_critical' | 'invalid'
+export type AnswerResult = {ok: true} | {error: AnswerRefusal}
 
 interface Waiter {resolve: (outcome: ApprovalOutcome) => void, timer: ReturnType<typeof setTimeout>}
 
@@ -80,8 +76,6 @@ export class SpaceApprovals {
   /** This device's requests seen unanswered, so a later answer with no waiter is reported once as late. */
   readonly #open = new Set<string>()
   #model: WorkModel | null = null
-  /** Bumped whenever the bound model changes. */
-  #binding = 0
   /** Fires when another device's card passes its hold, so it shows as released without a log change. */
   #releaseTimer: ReturnType<typeof setTimeout> | null = null
   #unsubscribe: (() => void) | null = null
@@ -148,10 +142,9 @@ export class SpaceApprovals {
   }
 
   /**
-   * Answers a card from this device. `verified`: the person passed local authentication here (Q15); a critical
-   * approval needs it. The answer counts only once read back: watch the card's `standing`.
+   * Answers a card from this device. The answer counts only once read back: watch the card's `standing`.
    */
-  answer(approval: string, decision: 'approve' | 'deny', options: {forTask?: boolean, verified?: boolean, binding?: number} = {}): AnswerResult {
+  answer(approval: string, decision: 'approve' | 'deny', options: {forTask?: boolean} = {}): AnswerResult {
     const model = this.#model
     if (model === null) return {error: 'unavailable'}
     if (decision !== 'approve' && decision !== 'deny') return {error: 'invalid'}
@@ -160,10 +153,6 @@ export class SpaceApprovals {
     if (item.state !== 'pending') return {error: 'answered'}
     if (this.#closed(model, item)) return {error: 'not_found'}
     if (item.critical && item.by === model.device) return {error: 'own_critical'}
-    // Denying needs no proof of presence; approving a critical operation does.
-    if (item.critical && decision === 'approve' && (options.verified !== true || options.binding !== this.#binding)) {
-      return {error: 'local_auth_required', summary: readAsk(item.ask).summary, binding: this.#binding}
-    }
     // A released request starts the work over: one step at a time again.
     const forTask = options.forTask === true && !item.critical && decision === 'approve' &&
       !this.#released(model, approval, item, (this.#options.now ?? Date.now)(), this.#options.holdMs ?? APPROVAL_HOLD_MS)
@@ -244,7 +233,6 @@ export class SpaceApprovals {
     for (const approval of [...this.#waiters.keys()]) this.#settle(approval, {decision: 'released'})
     this.#open.clear()
     this.#model = model
-    this.#binding += 1
     if (model !== null) {
       this.#unsubscribe = model.subscribe(() => this.#changed())
       this.#changed()

@@ -6,7 +6,8 @@ import type {AppendResult, Hub, HubEntry, HubPage, HubSnapshot, HubStatus} from 
 // hub address; HubSession logs one device of one Space in; LogHub is the sync engine's Hub for one of the Space's logs.
 
 export class HubFailure extends Error {
-  constructor(readonly code: string, readonly status = 0) {
+  /** `retryAfter`: seconds the hub asked a `rate_limited` caller to wait (its Retry-After header). */
+  constructor(readonly code: string, readonly status = 0, readonly retryAfter?: number) {
     super(code)
   }
 
@@ -17,6 +18,15 @@ export class HubFailure extends Error {
 }
 
 export type Fetch = typeof fetch
+
+/** Retry-After as delta seconds or an HTTP date (RFC 9110 §10.2.3); undefined when absent or unreadable. */
+export function retryAfterSeconds(header: string | null, now = Date.now()): number | undefined {
+  if (header === null) return undefined
+  const value = header.trim()
+  if (/^\d+$/u.test(value)) return Number(value)
+  const at = Date.parse(value)
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now) / 1000))
+}
 
 /** [path] under a hub or gateway address that may carry a path prefix: the base counts as a directory, and a
  * leading `/` on the path does not escape it (`https://example.org/space/hub` serves `…/space/hub/v1/chain`). */
@@ -48,15 +58,18 @@ export class HubClient {
     } catch {
       throw new HubFailure('unreachable')
     }
+    // A limit set in front of the hub (a reverse proxy) answers 429 without the hub's JSON.
+    const wait = response.status === 429 ? retryAfterSeconds(response.headers.get('retry-after')) : undefined
     let value: unknown
     try {
       value = JSON.parse(text)
     } catch {
+      if (response.status === 429) throw new HubFailure('rate_limited', 429, wait)
       throw new HubFailure('invalid_response', response.status)
     }
     if (response.status !== 200) {
       const code = value !== null && typeof value === 'object' && typeof (value as {error?: unknown}).error === 'string' ? (value as {error: string}).error : 'hub_error'
-      throw new HubFailure(code, response.status)
+      throw new HubFailure(code, response.status, wait)
     }
     return value
   }
@@ -103,12 +116,19 @@ export class HubClient {
 export class HubSession {
   /** Kept until the hub refuses it: the expiry it states is on the hub's clock, which this device's may not match. */
   private token: string | null = null
+  /** A login under way: calls that need one at the same time share it, so they cost the hub one login, not many. */
+  private loggingIn: Promise<string> | null = null
 
   /** `kind`: 'phone' or 'desktop', told to the hub for background ownership (S7). */
   constructor(readonly client: HubClient, readonly space: string, readonly device: string, readonly keys: KeyPairs, readonly kind: string | null = null) {}
 
-  private async login(): Promise<string> {
-    if (this.token !== null) return this.token
+  private login(): Promise<string> {
+    if (this.token !== null) return Promise.resolve(this.token)
+    this.loggingIn ??= this.freshLogin().finally(() => { this.loggingIn = null })
+    return this.loggingIn
+  }
+
+  private async freshLogin(): Promise<string> {
     const challenge = await this.client.request('POST', '/v1/auth/challenge', {body: {space: this.space, device: this.device}}) as Record<string, unknown>
     if (challenge.space !== this.space || challenge.device !== this.device) throw new HubFailure('challenge_binding')
     const proof = signCompact(JSON.stringify({

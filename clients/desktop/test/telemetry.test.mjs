@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 
-import {createTelemetry, telemetryBodyValid, telemetryCrash, telemetryDay, telemetryDimsValid, telemetryOsMajor, telemetryPlatform, TELEMETRY_SCHEMA} from '../src/main/telemetry.mjs'
+import {createTelemetry, TelemetryRefused, telemetryPost, telemetryBodyValid, telemetryCrash, telemetryDay, telemetryDimsValid, telemetryOsMajor, telemetryPlatform, TELEMETRY_SCHEMA} from '../src/main/telemetry.mjs'
 
 const packageRoot = resolve(import.meta.dirname, '..')
 
@@ -13,7 +13,7 @@ function harness({url = 'https://example.org/t/'} = {}) {
   const h = {directory, posts: [], accept: true, now: new Date(2026, 11, 7, 10)}
   h.open = () => createTelemetry({url, directory, now: () => new Date(h.now),
     envelope: () => ({platform: 'macos', app_version: '1.2.0', os_major: 15, lang: 'zh'}),
-    post: async (target, body) => { h.posts.push([target, JSON.parse(body)]); return h.accept }})
+    post: async (target, body) => { h.posts.push([target, JSON.parse(body)]); if (h.accept === 'refuse') throw new TelemetryRefused(413); return h.accept }})
   h.later = days => { h.now = new Date(h.now); h.now.setDate(h.now.getDate() + days) }
   test.after(() => rmSync(directory, {recursive: true, force: true}))
   return h
@@ -118,6 +118,29 @@ test('a failed send is kept for three days, then dropped', async () => {
   h.accept = true
   await t.foreground()
   assert.equal(h.posts.length, 1)
+})
+
+test('a day the server refuses for good is dropped, and the next day still goes', async () => {
+  const h = harness(), t = h.open()
+  t.setDailyActive(false); t.setUsage(true)
+  t.count('sync_error', {kind: 'offline'})
+  h.accept = 'refuse'
+  h.later(1)
+  await t.foreground()
+  assert.equal(h.posts.length, 1)
+  t.count('sync_error', {kind: 'hub'})
+  h.accept = true
+  h.later(1)
+  await t.foreground()
+  // Only the second day: the refused one is not sent again.
+  assert.deepEqual(h.posts.slice(1).map(([, body]) => body.events), [[{e: 'sync_error', kind: 'hub', count: 1}]])
+})
+
+test('only 413 is refused for good; everything else, a 400 included, is retried', async () => {
+  const reply = status => async () => ({status, body: null})
+  for (const status of [413]) await assert.rejects(telemetryPost('https://x/v1/events', '{}', reply(status)), TelemetryRefused)
+  for (const status of [400, 408, 429, 500, 503]) assert.equal(await telemetryPost('https://x/v1/events', '{}', reply(status)), false)
+  assert.equal(await telemetryPost('https://x/v1/events', '{}', reply(204)), true)
 })
 
 test('counts are capped per day', () => {

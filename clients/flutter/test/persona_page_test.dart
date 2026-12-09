@@ -127,7 +127,7 @@ void main() {
       },
     );
     expect(find.text('编辑人设'), findsOneWidget);
-    expect(find.text('换形象'), findsOneWidget);
+    expect(find.bySemanticsLabel('换形象'), findsOneWidget);
     expect(find.text('温和、直接，偶尔开个玩笑'), findsOneWidget);
     // Every reviewed public preset is offered.
     expect(find.byType(ChoiceChip), findsNWidgets(publicPersonaPresets.length));
@@ -488,7 +488,7 @@ void main() {
   ) async {
     await stores();
     await pump(tester);
-    expect(find.text('换形象'), findsOneWidget);
+    expect(find.bySemanticsLabel('换形象'), findsOneWidget);
     expect(find.byKey(const ValueKey('persona.idea')), findsNothing);
     expect(find.text('导入人设文件'), findsNothing);
     expect(find.text('换个示例人物看看'), findsNothing);

@@ -25,6 +25,13 @@ const _keepDays = 3;
 
 typedef TelemetryPost = Future<bool> Function(Uri url, String body);
 
+/// The server will never take this body (413): sending it again is
+/// useless, so the day is dropped instead of holding up the days after it.
+class TelemetryRefused implements Exception {
+  const TelemetryRefused(this.status);
+  final int status;
+}
+
 /// The daily active signal (on by default) and usage statistics (off until
 /// the person says yes). Both are counted here, on the device, and sent at
 /// most once a day. Every count is checked against [telemetryEvents] when it
@@ -285,10 +292,10 @@ class Telemetry extends ChangeNotifier {
     final today = day(_now());
     if (dailyActive && prefs.getString(_lastActiveKey) != today) {
       final body = activeBody(today);
-      if (await _deliver('active', body)) {
-        await prefs.setString(_lastActiveKey, today);
-        await prefs.setString(_lastSentKey, _pretty(body));
-      }
+      final sent = await _deliver('active', body);
+      // Refused (null) is done for today too: it would be refused again.
+      if (sent != false) await prefs.setString(_lastActiveKey, today);
+      if (sent == true) await prefs.setString(_lastSentKey, _pretty(body));
     }
     if (!usage) {
       notifyListeners();
@@ -306,7 +313,13 @@ class Telemetry extends ChangeNotifier {
         continue;
       }
       final body = eventsBody(past);
-      if (!await _deliver('events', body)) break;
+      final sent = await _deliver('events', body);
+      if (sent == null) {
+        // Refused for good: drop this day, send the next ones.
+        _days.remove(past);
+        continue;
+      }
+      if (!sent) break;
       // Sent is sent, even if switched off while it was on its way.
       await prefs.setString(_lastSentKey, _pretty(body));
       if (!usage) break;
@@ -316,10 +329,14 @@ class Telemetry extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> _deliver(String route, Map<String, Object> body) async {
+  /// True when sent, false to try again later, null when the server refused
+  /// it for good.
+  Future<bool?> _deliver(String route, Map<String, Object> body) async {
     if (!telemetryBodyValid(body)) return false;
     try {
       return await _post(Uri.parse('$_url/v1/$route'), jsonEncode(body));
+    } on TelemetryRefused {
+      return null;
     } catch (_) {
       return false;
     }
@@ -355,7 +372,11 @@ Future<bool> _httpPost(Uri url, String body) async {
       request.write(body);
       final response = await request.close();
       await response.drain<void>();
-      return response.statusCode >= 200 && response.statusCode < 300;
+      final status = response.statusCode;
+      // Too large never succeeds. A 400 may come from a proxy fault, so it is
+      // tried again like any other failure.
+      if (status == 413) throw TelemetryRefused(status);
+      return status >= 200 && status < 300;
     })().timeout(timeout);
   } finally {
     client.close(force: true);

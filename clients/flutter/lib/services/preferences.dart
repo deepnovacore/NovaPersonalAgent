@@ -33,10 +33,13 @@ final class Preferences {
     await storage.setString('call_answering', json);
   }
 
-  bool get showProcess => storage.getBool('show_process') ?? false;
-  Future<void> saveShowProcess(bool value) async {
+  /// Whether a chat shows thinking and steps, set apart for the main chat
+  /// (replies only by default) and task chats (with steps by default).
+  bool showProcess({required bool mainChat}) =>
+      storage.getBool(_showProcessKey(mainChat)) ?? !mainChat;
+  Future<void> saveShowProcess(bool value, {required bool mainChat}) async {
     try {
-      if (!await storage.setBool('show_process', value)) {
+      if (!await storage.setBool(_showProcessKey(mainChat), value)) {
         throw StateError('preference_save_failed');
       }
     } catch (_) {
@@ -45,6 +48,9 @@ final class Preferences {
       rethrow;
     }
   }
+
+  static String _showProcessKey(bool mainChat) =>
+      mainChat ? 'show_process_main' : 'show_process_task';
 
   /// On by default, like the desktop: the diary is written by the chat model
   /// the user already talks to.
