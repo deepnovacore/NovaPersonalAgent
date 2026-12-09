@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'hub_failure_text.dart';
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
@@ -27,6 +28,7 @@ import 'theme.dart';
 /// an unreachable hub reads as offline.
 String syncFailureText(Object failure, String language) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
+  if (hubWaitText(failure, language) case final wait?) return wait;
   return switch (failure) {
     HubFailure(unreachable: true) => t(
       '连不上同步服务器，联网后再试',

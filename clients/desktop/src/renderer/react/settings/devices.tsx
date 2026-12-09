@@ -67,7 +67,15 @@ const groups=(code:string)=>code.replace(/[\s-]/gu,'').match(/.{1,4}/gu)?.join('
 const UNAVAILABLE={error:'space_unavailable'}
 /** Set while mounted: an answer that lands after the view is gone changes nothing. */
 function useAlive(){const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);return alive}
-const failure=(code:string):Note=>code==='unreachable'?message('连不上同步服务器，联网后再试'):message('没能完成（{0}）',code)
+/** A refusal in words. `rate_limited` says how long the hub asked to wait (its Retry-After), else a minute. */
+export const failure=({error:code,retryAfter}:{error:string,retryAfter?:unknown}):Note=>{
+ if(code==='unreachable')return message('连不上同步服务器，联网后再试')
+ if(code==='rate_limited'){
+  const wait=typeof retryAfter==='number'&&Number.isFinite(retryAfter)&&retryAfter>0?Math.ceil(retryAfter):60
+  return wait<60?message('操作太频繁，请 {0} 秒后再试',String(wait)):message('操作太频繁，请 {0} 分钟后再试',String(Math.ceil(wait/60)))
+ }
+ return message('没能完成（{0}）',code)
+}
 
 /** Copies `text` and says so on the button for a moment. */
 function CopyButton({text,id,children}:{text:string,id?:string,children:React.ReactNode}){
@@ -87,7 +95,7 @@ function DevicesBody({space,experienceActive=false}:{space?:Space,experienceActi
  const alive=useAlive(),own=experienceActive===false
  const refresh=useCallback(async()=>{if(!space||!own)return;const next=await space.action({action:'status'}).catch(()=>UNAVAILABLE);if(alive.current)setStatus(next)},[space,own,alive])
  useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),DEVICE_TIMING.refresh);return()=>clearInterval(timer)},[refresh])
- const act=async(input:Record<string,unknown>)=>{setBusy(true);setError(null);try{const next=await space!.action(input).catch(()=>UNAVAILABLE);if(!alive.current)return null;if(typeof next?.error==='string'){setError(failure(next.error));return null}if(next.mode)setStatus(next);return next}finally{if(alive.current)setBusy(false)}}
+ const act=async(input:Record<string,unknown>)=>{setBusy(true);setError(null);try{const next=await space!.action(input).catch(()=>UNAVAILABLE);if(!alive.current)return null;if(typeof next?.error==='string'){setError(failure(next));return null}if(next.mode)setStatus(next);return next}finally{if(alive.current)setBusy(false)}}
  const closed=()=>{setDialog(null);void refresh()}
  const section=(...children:React.ReactNode[])=><section className="setting-section devices-section" id="devices-section">{children}</section>
  const notice=(text:string)=>section(<h2 key="h">{t('设备')}</h2>,<p key="p" className="hint" role="status">{text}</p>)
@@ -258,14 +266,14 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
  const [first]=useState(opening)
  const [state,setState]=useState<AddStep>(first?{step:'creating'}:{step:'invite'}),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
  const seen=useRef(new Set<string>()),asking=useRef(false),alive=useAlive()
- const invite=useCallback(async()=>{setError(null);setState({step:'invite'});const r=await space.action({action:'invite'}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){setError(failure(r.error));setState({step:'invite',expired:true});return}setState({step:'invite',invitation:r.invitation,qr:r.qr})},[space,alive])
+ const invite=useCallback(async()=>{setError(null);setState({step:'invite'});const r=await space.action({action:'invite'}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){setError(failure(r));setState({step:'invite',expired:true});return}setState({step:'invite',invitation:r.invitation,qr:r.qr})},[space,alive])
  const created=useRef(false)
  const create=useCallback(async()=>{
   setBusy(true);setError(null)
   try{
    const r=await space.action({action:'create',hubUrl:chosenHub()}).catch(()=>UNAVAILABLE)
    if(!alive.current)return
-   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   if(typeof r?.error==='string'){setError(failure(r));return}
    // The page behind turns synced now, so closing the dialog lands on the same page it will show.
    onCreated()
    void invite()
@@ -379,7 +387,7 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    if(!alive.current)return
    // Too much of this computer's side: keeping the Space's copy for some lets the merge fit, so the choices stay open.
    if(r?.error==='payload_too_large'){setError(message('要带的内容太多，放不进一次合并。把一些改成保留 Space 的再试，或取消加入'));return}
-   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   if(typeof r?.error==='string'){setError(failure(r));return}
    setError(null)
    // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
    if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:true});return}

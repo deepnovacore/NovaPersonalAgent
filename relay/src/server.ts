@@ -44,6 +44,13 @@ export interface RelayServerOptions {
   push?: PushWakeOptions;
 }
 interface RateBucket {start: number; count: number}
+/**
+ * Unauthenticated writes (login, pairing, chain appends) per source address per minute. A home network shares one
+ * address: a desktop, a headless server and two phones joining at once, each logging in once per process and
+ * retrying a failed step, stay well under it. None of these routes can be guessed through: login needs a device's
+ * signing key and pairing a 256-bit invitation secret, so the limit only caps database writes from one source.
+ */
+const BOOTSTRAP_PER_MINUTE = 120;
 const loopback = (host: string): boolean => ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
 
 /** The blind hub (12-hub-spec): member chain, encrypted logs, login. No model or plaintext API. */
@@ -69,7 +76,7 @@ export class RelayServer {
   private readonly maintenance: ReturnType<typeof setInterval>;
   constructor(options: RelayServerOptions) {
     this.options = {bind:'127.0.0.1',port:0,maxBodyBytes:768*1024,maxResponseBytes:1536*1024,maxConnections:1024,
-      maxConnectionsPerIp:32,requestsPerMinute:600,bootstrapPerMinute:20,maxRateSources:10000,globalRequestsPerMinute:30000,globalBootstrapPerMinute:200,...options};
+      maxConnectionsPerIp:32,requestsPerMinute:600,bootstrapPerMinute:BOOTSTRAP_PER_MINUTE,maxRateSources:10000,globalRequestsPerMinute:30000,globalBootstrapPerMinute:1200,...options};
     for (const key of ['maxBodyBytes','maxResponseBytes','maxConnections','maxConnectionsPerIp','requestsPerMinute','bootstrapPerMinute','maxRateSources','globalRequestsPerMinute','globalBootstrapPerMinute'] as const) {
       if (!Number.isSafeInteger(this.options[key]) || this.options[key] < 1) throw new RelayError('invalid_options');
     }
@@ -118,7 +125,8 @@ export class RelayServer {
       } catch (error) {
         const code = this.errorCode(error);
         socket.once('finish',() => socket.destroy());
-        socket.end(`HTTP/1.1 ${this.errorStatus(code)} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+        const wait = this.retryAfter(error);
+        socket.end(`HTTP/1.1 ${this.errorStatus(code)} Rejected\r\nConnection: close\r\n${wait ? `Retry-After: ${wait}\r\n` : ''}Content-Length: 0\r\n\r\n`);
       }
     });
     this.liveSweep = setInterval(() => this.sweepLive(),5000);
@@ -154,7 +162,7 @@ export class RelayServer {
   private reserveForwardedConnection(req:IncomingMessage):()=>void {
     if(!this.trustedProxies.has(canonicalAddress(req.socket.remoteAddress??'0.0.0.0')))return ()=>{};
     const ip=this.source(req),count=this.forwardedConnections.get(ip)??0;
-    if(count>=this.options.maxConnectionsPerIp)throw new RelayError('rate_limited');
+    if(count>=this.options.maxConnectionsPerIp)throw new RelayError('rate_limited',5);
     this.forwardedConnections.set(ip,count+1);let released=false;
     return ()=>{if(released)return;released=true;const remaining=(this.forwardedConnections.get(ip)??1)-1;if(remaining>0)this.forwardedConnections.set(ip,remaining);else this.forwardedConnections.delete(ip);};
   }
@@ -165,10 +173,11 @@ export class RelayServer {
       [`${prefix}:global`,bootstrap?this.options.globalBootstrapPerMinute:this.options.globalRequestsPerMinute]] as const) {
       let bucket = this.rates.get(key);
       if (!bucket || now-bucket.start >= 60000) {
-        if (!bucket && this.rates.size >= this.options.maxRateSources) throw new RelayError('rate_limited');
+        if (!bucket && this.rates.size >= this.options.maxRateSources) throw new RelayError('rate_limited',60);
         bucket = {start:now,count:0};this.rates.set(key,bucket);
       }
-      if (++bucket.count > limit) throw new RelayError('rate_limited');
+      // The window is fixed: the caller may come back once it ends.
+      if (++bucket.count > limit) throw new RelayError('rate_limited',Math.max(1,Math.ceil((bucket.start+60000-now)/1000)));
     }
   }
   private async body(req: IncomingMessage, max = this.options.maxBodyBytes): Promise<Record<string,unknown>> {
@@ -257,14 +266,18 @@ export class RelayServer {
       }
       this.json(res,200,result);
     } catch (error) {
-      const code = this.errorCode(error);this.json(res,this.errorStatus(code),{error:code});
+      const code = this.errorCode(error);this.json(res,this.errorStatus(code),{error:code},this.retryAfter(error));
     }
   }
-  private json(res: ServerResponse,status: number,value: unknown): void {
+  private json(res: ServerResponse,status: number,value: unknown,retryAfter?: number): void {
     if (res.destroyed || res.headersSent) return;
     const body = JSON.stringify(value);
     res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store',
-      'x-content-type-options':'nosniff','content-length':Buffer.byteLength(body)});res.end(body);
+      'x-content-type-options':'nosniff','content-length':Buffer.byteLength(body),...(retryAfter ? {'retry-after':String(retryAfter)} : {})});res.end(body);
+  }
+  /** Seconds a rate-limited caller should wait (RFC 9110 Retry-After); none for other refusals. */
+  private retryAfter(error: unknown): number | undefined {
+    return error instanceof RelayError && error.code === 'rate_limited' ? error.retryAfterSeconds ?? 60 : undefined;
   }
   private errorCode(error: unknown): string {return error instanceof RelayError ? error.code : 'invalid_request';}
   private errorStatus(code: string): number {

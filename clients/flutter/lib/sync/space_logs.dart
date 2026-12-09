@@ -11,6 +11,7 @@ import '../agent_core/chatgpt_accounts.dart';
 import 'background_owner.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
+import 'device_label.dart';
 import 'op_log.dart';
 import 'owner_prefs.dart';
 import 'push_notice.dart';
@@ -217,13 +218,21 @@ class SpaceLogs {
 
   /// What this device says about itself on the devices page.
   static DeviceInfo thisDevice() => DeviceInfo(
-    name: Platform.localHostname,
+    name: DeviceLabel.current ?? _fallbackName(),
     model: Platform.isIOS
         ? 'iPhone'
         : Platform.isAndroid
         ? 'Android'
         : Platform.operatingSystem,
   );
+
+  /// Before [DeviceLabel.load] answered: the model word on a phone, the host
+  /// name elsewhere (it is `localhost` on iOS and Android).
+  static String _fallbackName() => Platform.isIOS
+      ? 'iPhone'
+      : Platform.isAndroid
+      ? 'Android'
+      : Platform.localHostname;
 
   void detach() {
     _detachCredentials?.call();

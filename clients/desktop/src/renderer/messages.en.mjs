@@ -2704,6 +2704,8 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "设备 {0}": "Device {0}",
   "连不上同步服务器，联网后再试": "Can’t reach the sync server. Try again when online.",
   "没能完成（{0}）": "Couldn’t finish ({0})",
+  "操作太频繁，请 {0} 秒后再试": "Too many tries. Try again in {0} seconds.",
+  "操作太频繁，请 {0} 分钟后再试": "Too many tries. Try again in {0} min.",
   "体验空间只在这台电脑上，不能连接其他设备。回到「我的空间」后再来这里添加设备。": "Experience Spaces stay on this computer and can’t connect other devices. Switch back to My Space to add devices here.",
   "{0}启动后才能管理设备。": "Devices can be managed once {0} has started.",
   "这台电脑的本地数据没能打开（{0}），暂时不能同步和管理设备。": "This computer's local data could not be opened ({0}), so it cannot sync or manage devices for now.",
