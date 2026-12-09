@@ -41,21 +41,82 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
 
   List<McpToolSource> get sources => List.unmodifiable(_sources);
 
-  static List<McpServer> builtin(String key) => [
-    for (final (id, name, path) in const [
-      ('search', 'web search', 'WebSearch'),
-      ('amap', 'Amap maps', 'amap-maps'),
-    ])
-      McpServer(
-        id: id,
-        name: name,
-        endpoint: Uri.parse(
-          'https://dashscope.aliyuncs.com/api/v1/mcps/$path/mcp',
-        ),
-        headers: {'Authorization': 'Bearer $key'},
-        builtin: true,
-      ),
+  /// The user's own Amap Web Service key, kept on this phone only.
+  static const amapKeyStorage = 'nova.amap.key.v1';
+
+  /// Whether Amap runs on the user's own key rather than Bailian's.
+  bool hasOwnAmapKey = false;
+
+  /// Bailian's search and Amap, with [amapKey] Amap goes to Amap's own hosted
+  /// server instead; it keeps the id `amap`, so the Map skill, its links and
+  /// its quota state stay as they are. Either key alone is enough for Amap.
+  static List<McpServer> builtin(String? key, {String? amapKey}) => [
+    if (key != null && key.isNotEmpty)
+      for (final (id, name, path) in const [
+        ('search', 'web search', 'WebSearch'),
+        ('amap', 'Amap maps', 'amap-maps'),
+      ])
+        if (id != 'amap' || amapKey == null || amapKey.isEmpty)
+          McpServer(
+            id: id,
+            name: name,
+            endpoint: Uri.parse(
+              'https://dashscope.aliyuncs.com/api/v1/mcps/$path/mcp',
+            ),
+            headers: {'Authorization': 'Bearer $key'},
+            builtin: true,
+          ),
+    if (amapKey != null && amapKey.isNotEmpty) ownAmap(amapKey),
   ];
+
+  static McpServer ownAmap(String key) => McpServer(
+    id: 'amap',
+    name: 'Amap maps',
+    endpoint: Uri.https('mcp.amap.com', '/mcp', {'key': key}),
+    builtin: true,
+  );
+
+  /// Saves the user's own Amap key after one successful read of its tools.
+  /// Throws [McpFailure] when it is malformed or refused.
+  Future<void> setAmapKey(String key) async {
+    final trimmed = key.trim();
+    if (!RegExp(r'^[A-Za-z0-9]{16,64}$').hasMatch(trimmed)) {
+      throw const McpFailure('mcp_invalid_endpoint');
+    }
+    final probe = (connect ?? _defaultConnect)(ownAmap(trimmed));
+    try {
+      await probe.listTools();
+      // Listing works for any key; one small lookup is what checks it.
+      final check = await probe.callTool('maps_ip_location', {
+        'ip': '114.114.114.114',
+      });
+      // An unrecognised failure is still no proof the key works.
+      final failure = check.failed
+          ? amapKeyFailure(check.text) ?? 'mcp_error'
+          : null;
+      if (failure != null) throw McpFailure(failure);
+    } finally {
+      probe.close();
+    }
+    if (_disposed) return;
+    await storage.write(key: amapKeyStorage, value: trimmed);
+    await _switchAmap();
+  }
+
+  /// Back to Bailian: the user's own key is deleted.
+  Future<void> clearAmapKey() async {
+    await storage.delete(key: amapKeyStorage);
+    await _switchAmap();
+  }
+
+  /// The two sources offer different tool lists; the user chose the switch,
+  /// so the old cached list goes instead of asking to review the new one.
+  Future<void> _switchAmap() async {
+    try {
+      await File('${(await directory()).path}/amap.json').delete();
+    } catch (_) {}
+    await reload();
+  }
 
   /// The saved servers; storage that can't be read or parsed reads as none.
   Future<List<McpServer>> customServers() async {
@@ -169,14 +230,17 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   Future<void> reload() async {
     if (_disposed) return;
     final generation = ++_generation;
-    String? key;
+    String? key, amapKey;
     var sources = <McpToolSource>[];
     try {
       try {
         key = await bailianKey();
       } catch (_) {}
+      try {
+        amapKey = await storage.read(key: amapKeyStorage);
+      } catch (_) {}
       final servers = [
-        if (key != null && key.isNotEmpty) ...builtin(key),
+        ...builtin(key, amapKey: amapKey),
         ...await customServers(),
       ];
       final root = servers.isEmpty ? null : await directory();
@@ -205,6 +269,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       old.close();
     }
     hasBailianKey = key != null && key.isNotEmpty;
+    hasOwnAmapKey = amapKey != null && amapKey.isNotEmpty;
     _sources = sources;
     notifyListeners();
     unawaited(

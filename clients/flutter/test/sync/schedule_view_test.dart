@@ -86,6 +86,8 @@ void main() {
       ('mac', 'completed'),
       ('phone', 'missed'),
     ]);
+    // The computer's result reads from the log; the phone's own has none there.
+    expect(recent.map((e) => e.text), ['ok', null]);
   });
 
   test('a slot this phone ran for the computer is "补做"; one it skipped is '
