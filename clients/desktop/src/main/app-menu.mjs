@@ -19,7 +19,7 @@ export function presentationItems(current, choose, {accelerators = false} = {}) 
  *   about:()=>void, settings:()=>void, newTask:()=>void, presentation:(mode:string)=>void,
  *   visor:()=>void, memoryBoard:()=>void, microphone:()=>void, sleep:()=>void}}} options
  */
-export function appMenuTemplate({productName, ready, presentation = 'workbench', actions}) {
+export function appMenuTemplate({productName, ready, presentation = 'workbench', background = false, actions}) {
   return [
     {label: productName, submenu: [
       {label: t('关于 {0}', productName), click: actions.about},
@@ -32,7 +32,9 @@ export function appMenuTemplate({productName, ready, presentation = 'workbench',
       {role: 'hideOthers'},
       {role: 'unhide'},
       {type: 'separator'},
-      {role: 'quit', label: t('退出 {0}', productName)},
+      // With the background on, quitting leaves it working; the second row stops it too (as in the tray and orb menus).
+      {role: 'quit', label: t('退出 {0}', productName), ...(background ? {sublabel: t('后台会接着做')} : {})},
+      ...(background && actions.quitStoppingBackground ? [{label: t('退出并停止后台'), click: actions.quitStoppingBackground}] : []),
     ]},
     {label: t('文件'), submenu: [
       {label: t('新建任务'), accelerator: 'Command+N', enabled: ready, click: actions.newTask},

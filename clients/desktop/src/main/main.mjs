@@ -928,7 +928,10 @@ function backgroundService() {
     backgroundServiceHandle = createBackgroundService({userData: app.getPath('userData'), home: homedir(), serviceHome: serviceHome(),
       executable: process.execPath, desktopEntry: nodeRuntimeEntry({isPackaged: app.isPackaged, appPath: app.getAppPath(), packageRoot}),
       resourcesPath: app.isPackaged ? process.resourcesPath : realpathSync(resolve(packageRoot, 'build')), path: process.env.PATH})
-  } catch { backgroundServiceHandle = null }
+  } catch {
+    // Not cached: a source build whose build/ appears later (or any passing failure) is tried again next time.
+    return null
+  }
   return backgroundServiceHandle
 }
 // Serialized: an older refresh must never land after a newer one (or after the user turned the handoff off).
@@ -997,7 +1000,7 @@ async function importHandoffCredentialWrites() {
   if (writes === null) { console.error('[desktop-diagnostic] handoff_credentials_unreadable'); return false }
   if (writes.length === 0) return true
   try {
-    for (const values of writes) await applySpaceCredentialWrite(values)
+    for (const values of writes) await applySpaceCredentialWrite(values, {beforeLaunch: true})
     removeHandoff(pending)
     return true
   } catch {
@@ -1472,7 +1475,7 @@ function refreshAppMenu() {
   if (process.platform !== 'darwin') return
   const launched = () => activeLaunchId !== null
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({
-    productName: DESKTOP_PRODUCT_NAME, ready: launched(), presentation: presentationMode,
+    productName: DESKTOP_PRODUCT_NAME, ready: launched(), presentation: presentationMode, background: currentSettings?.backgroundHandoff === true,
     actions: {
       about: () => app.showAboutPanel(),
       settings: () => { if (launched()) openSettingsWindow(activeLaunchId) },
@@ -1483,6 +1486,7 @@ function refreshAppMenu() {
       memoryBoard: () => { if (launched()) openMemoryBoard(activeLaunchId) },
       microphone: () => sendToOrb('nova:microphone:toggle'),
       sleep: sleepOrb,
+      quitStoppingBackground: () => { void quitStoppingBackground() },
     },
   })))
 }
@@ -1587,13 +1591,20 @@ async function pushSpaceCredentials(answer = {}) {
   // A rotated token or a sign-out must reach the service's snapshot too, or a takeover would publish the old one.
   if (currentSettings?.backgroundHandoff) void refreshHandoff()
 }
-async function applySpaceCredentialWrite(values) {
+/**
+ * `beforeLaunch`: the backend is not running yet (the handoff import), so the keys are written straight to the settings
+ * file: this launch reads them, nothing waits for a restart, and no settings transaction (which a restart may be
+ * holding) is entered.
+ */
+async function applySpaceCredentialWrite(values, {beforeLaunch = false} = {}) {
   // Synced keys are only ever stored sealed: with the keychain gone, no answer, and the write is tried again.
   if (!secretCodec.available()) throw Error('secure_storage_unavailable')
   const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
   const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
   const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
-  if (Object.keys(plan.secrets).length > 0) {
+  if (Object.keys(plan.secrets).length > 0 && beforeLaunch) {
+    await accessCredentials(() => settingsWriter({secrets: plan.secrets}), {startupAttempt: true})
+  } else if (Object.keys(plan.secrets).length > 0) {
     const result = await applyDesktopSettings({settingsPatch: {secrets: plan.secrets}})
     if (result?.saved === false) throw Error('space_credentials_save_failed')
   }
@@ -2286,6 +2297,7 @@ async function startSelectedCamera(camera, smokeChannel) {
         failure = 'register_failed'
       }
       tray?.setContextMenu(trayMenu())
+      refreshAppMenu()
       return {...await backgroundStatus(), ...(failure ? {failure} : {})}
     })
     backgroundToggles = run

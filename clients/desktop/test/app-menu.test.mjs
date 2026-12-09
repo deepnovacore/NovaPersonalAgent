@@ -34,3 +34,13 @@ test('the menu names the window shortcuts without taking them over, and waits fo
   // ⌘M stays the system's minimize (Window menu role); nothing here claims it.
   assert.ok(!rows(template).some(row => row.accelerator === 'Command+M'))
 })
+
+test('with the background on, quit says it keeps working and a second row stops it too', () => {
+  let stopped = 0
+  const actions = new Proxy({quitStoppingBackground: () => { stopped++ }}, {get: (target, key) => target[key] ?? (() => {})})
+  const rows = appMenuTemplate({productName: 'NearSide', ready: true, background: true, actions}).flatMap(menu => menu.submenu ?? [])
+  assert.equal(rows.find(row => row.role === 'quit').sublabel, '后台会接着做')
+  rows.find(row => row.label === '退出并停止后台').click()
+  assert.equal(stopped, 1)
+  assert.equal(appMenuTemplate({productName: 'NearSide', ready: true, actions}).flatMap(menu => menu.submenu ?? []).some(row => row.label === '退出并停止后台'), false)
+})

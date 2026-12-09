@@ -137,6 +137,8 @@ export function createBackgroundService({platform = process.platform, userData, 
     installed: () => current() !== null,
     async sync(enabled) {
       if (!enabled) {
+        // Never installed (the default): nothing to ask launchctl about on every start.
+        if (current() === null) return true
         // Still loaded: keep the plist so the job is not orphaned, and report it; without a handoff it stays on standby.
         if (await loaded() && !await bootout()) return false
         fs.rmSync(file, {force: true})
