@@ -264,6 +264,11 @@ final class McpToolSource implements ExternalToolSource {
       final result = await (_client ??= _connect(
         server,
       )).callTool(tool, arguments);
+      // Amap's own server answers a bad key or spent quota as a failed call.
+      final keyFailure = server.id == 'amap' && result.failed
+          ? amapKeyFailure(result.text)
+          : null;
+      if (keyFailure != null) throw McpFailure(keyFailure);
       if (status == McpStatus.rateLimited) status = McpStatus.ready;
       return result;
     } on McpFailure catch (failure) {

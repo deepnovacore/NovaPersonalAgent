@@ -2,6 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+/// Amap's hosted server lists its tools for any key and only reports a bad
+/// key or spent quota inside a failed call's text (its infocode). These map
+/// to the failures the rest of the hub already shows; null otherwise.
+String? amapKeyFailure(String text) {
+  if (RegExp(
+    r'INVALID_USER_KEY|USERKEY_PLAT_NOMATCH|INVALID_USER_SCODE|USER_KEY_RECYCLED|INVALID_USER_IP|INVALID_USER_DOMAIN|INVALID_USER_SIGNATURE|SERVICE_NOT_AVAILABLE',
+  ).hasMatch(text)) {
+    return 'mcp_unauthorized';
+  }
+  if (RegExp(
+    r'DAILY_QUERY_OVER_LIMIT|ACCESS_TOO_FREQUENT|CUQPS_HAS_EXCEEDED_THE_LIMIT|CKQPS_HAS_EXCEEDED_THE_LIMIT|CQPS_HAS_EXCEEDED_THE_LIMIT|QUOTA_PLAN_RUN_OUT|ABROAD_DAILY_QUERY_OVER_LIMIT',
+  ).hasMatch(text)) {
+    return 'mcp_rate_limited';
+  }
+  return null;
+}
+
 final class McpFailure implements Exception {
   const McpFailure(this.code);
 

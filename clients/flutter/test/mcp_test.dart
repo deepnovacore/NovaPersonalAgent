@@ -32,6 +32,7 @@ class FakeMcp {
   int? refuse;
   String session = 's1';
   String callText = 'sunny';
+  bool callFails = false;
 
   Uri get endpoint => Uri.parse('http://127.0.0.1:${server.port}/mcp');
 
@@ -69,7 +70,7 @@ class FakeMcp {
           'content': [
             {'type': 'text', 'text': callText},
           ],
-          'isError': (body['params'] as Map)['name'] == 'broken',
+          'isError': callFails || (body['params'] as Map)['name'] == 'broken',
         },
         _ => null,
       };
@@ -472,6 +473,101 @@ void main() {
       await hub.removeServer(hub.sources.single.server.id);
       expect(hub.sources, isEmpty);
       expect(await hub.customServers(), isEmpty);
+    },
+  );
+
+  test(
+    'an own Amap key replaces Bailian\'s Amap under the same id, only once it answers',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      expect(
+        [
+          for (final s in McpHub.builtin('sk-1', amapKey: 'abc'))
+            '${s.id} ${s.endpoint} ${s.headers}',
+        ],
+        [
+          'search https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp {Authorization: Bearer sk-1}',
+          'amap https://mcp.amap.com/mcp?key=abc {}',
+        ],
+      );
+      expect(McpHub.builtin(null, amapKey: 'abc').single.id, 'amap');
+      expect(McpHub.builtin(null), isEmpty);
+
+      final probed = <Uri>[];
+      final hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => 'sk-1',
+        connect: (server) {
+          probed.add(server.endpoint);
+          return McpClient(fake.endpoint, headers: server.headers);
+        },
+      );
+      addTearDown(hub.dispose);
+      await hub.reload();
+      expect(hub.hasOwnAmapKey, isFalse);
+      // Bailian's Amap pins its list; Amap's own server offers another.
+      for (final source in hub.sources) {
+        await source.refresh();
+      }
+      fake.tools = [
+        {
+          'name': 'maps_schema_navi',
+          'description': 'Navigate.',
+          'inputSchema': {'type': 'object', 'properties': {}},
+        },
+      ];
+
+      await expectLater(
+        hub.setAmapKey('not a key'),
+        throwsA(isA<McpFailure>()),
+      );
+      expect(hub.hasOwnAmapKey, isFalse);
+      const key = '0123456789abcdef0123456789abcdef';
+      // Amap lists its tools for any key; the check call is what refuses it.
+      fake.callFails = true;
+      fake.callText = 'API 调用失败：INVALID_USER_KEY';
+      await expectLater(
+        hub.setAmapKey(key),
+        throwsA(
+          isA<McpFailure>().having((f) => f.code, 'code', 'mcp_unauthorized'),
+        ),
+      );
+      expect(hub.hasOwnAmapKey, isFalse);
+      fake.callFails = false;
+      fake.callText = '{"province":"江苏省"}';
+      await hub.setAmapKey(' $key ');
+      expect(probed.last, Uri.parse('https://mcp.amap.com/mcp?key=$key'));
+      expect(hub.hasOwnAmapKey, isTrue);
+      expect(
+        hub.sources.map((s) => '${s.server.id} ${s.server.endpoint.host}'),
+        ['search dashscope.aliyuncs.com', 'amap mcp.amap.com'],
+      );
+      // The old list goes: the new one is adopted, not offered for review.
+      final amap = hub.sources.firstWhere((s) => s.server.id == 'amap');
+      await amap.refresh();
+      expect(amap.hasUpdate, isFalse);
+      expect(amap.definitions.map((d) => d.name), [
+        'mcp.amap.maps_schema_navi',
+      ]);
+
+      // A key revoked later turns the row amber instead of failing silently.
+      fake.callFails = true;
+      fake.callText = 'API 调用失败：INVALID_USER_KEY';
+      final refused = await hub.execute('mcp.amap.maps_schema_navi', {});
+      expect(refused['reason'], 'mcp_unauthorized');
+      expect(amap.status, McpStatus.unauthorized);
+      fake.callFails = false;
+
+      await hub.clearAmapKey();
+      expect(hub.hasOwnAmapKey, isFalse);
+      expect(
+        hub.sources
+            .firstWhere((s) => s.server.id == 'amap')
+            .server
+            .endpoint
+            .host,
+        'dashscope.aliyuncs.com',
+      );
     },
   );
 

@@ -630,7 +630,12 @@ void main() {
     await tester.pumpAndSettle();
     // Search needs no key; Amap connects by adding one.
     expect(_state(tester, 'search'), '已连接');
+    // Connect chooses the account first: Bailian, or the user's own key.
     await tester.tap(_end('connect', 'amap'));
+    await tester.pumpAndSettle();
+    expect(find.text('用我自己的高德 Key'), findsOneWidget);
+    await tester.tap(find.text('用百炼 Key'));
+    await tester.pumpAndSettle();
     expect(keys, 1);
 
     await tester.tap(find.text('添加 MCP 服务'));
