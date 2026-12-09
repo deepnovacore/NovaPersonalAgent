@@ -382,13 +382,15 @@ class PhoneTaskExecutor implements TaskExecutor {
       tool.contains('pay') ||
       tool.contains('purchase') ||
       const {'phone.call', 'device.run_task'}.contains(tool) ||
+      // Resuming a rule wakes whatever permission it was saved with.
+      tool == 'schedule.set_enabled' && args['enabled'] != false ||
       tool == 'shell.execute' &&
           (args['command'] is! String ||
               _destructive.hasMatch(args['command'] as String) ||
               gitRewritesHistory(args['command'] as String));
 
   /// Better to ask once too often (decided 12-09): a command that mentions
-  /// git anywhere, together with `clean`, `reset … --hard` or `push` with a
+  /// git anywhere, together with `clean`, `reset … --hard`, `commit --amend`, a rebase or `push` with a
   /// force flag or `+ref`, is critical, however it is quoted, nested or
   /// continued. Mirrors the runtime's `gitRewritesHistory`.
   @visibleForTesting
@@ -398,6 +400,9 @@ class PhoneTaskExecutor implements TaskExecutor {
     if (!has(r'\bgit(\.exe)?\b')) return false;
     return has(r'\bclean\b') ||
         has(r'\breset\b') && has(r'--hard\b') ||
+        has(
+          r'\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b',
+        ) ||
         has(r'\bpush\b') &&
             has(r'''(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])''');
   }

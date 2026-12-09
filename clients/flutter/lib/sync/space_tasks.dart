@@ -838,7 +838,10 @@ class SpaceTasks extends ChangeNotifier {
     _running[task] = running;
     if (item['cancelRequested'] == true) running.cancel.complete();
     Future<bool> approve(ApprovalAsk ask, bool critical) async {
-      if (!critical && running.allowAll) return true;
+      // Decided 12-09: only a critical step asks (deleting, sudo, rewriting
+      // git history, a write that always confirms); everything else in a
+      // delegated task just runs, never interrupting the person.
+      if (!critical) return true;
       final approvals = this.approvals;
       if (approvals == null) throw const ApprovalReleased('');
       final request = approvals.request(

@@ -28,6 +28,8 @@ void main() {
       'ls; git clean -fd',
       'bash -c "git clean -fd"',
       'git.exe clean -n',
+      'git commit --amend --no-edit',
+      'git rebase main',
     ]) {
       expect(
         PhoneTaskExecutor.critical('shell.execute', {'command': command}),
@@ -56,5 +58,14 @@ void main() {
       );
     }
     expect(PhoneTaskExecutor.critical('memory.recall', const {}), isFalse);
+    // Resuming a rule wakes its saved permission; pausing only narrows.
+    expect(
+      PhoneTaskExecutor.critical('schedule.set_enabled', {'enabled': true}),
+      isTrue,
+    );
+    expect(
+      PhoneTaskExecutor.critical('schedule.set_enabled', {'enabled': false}),
+      isFalse,
+    );
   });
 }

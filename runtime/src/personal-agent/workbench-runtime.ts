@@ -64,12 +64,13 @@ const SPACE_CRITICAL_COMMAND=new RegExp([
  String.raw`\bfind\s.*\s-delete\b`,
 ].join('|'),'iu')
 /**
- * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`
+ * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`, `commit --amend`, a rebase
  * or `push` with a force flag or `+ref`, is critical, however it is quoted, nested or continued.
  */
 export function gitRewritesHistory(command:string):boolean{
  if(!/\bgit(\.exe)?\b/iu.test(command))return false
  return /\bclean\b/iu.test(command)||/\breset\b/iu.test(command)&&/--hard\b/iu.test(command)||
+  /\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b/iu.test(command)||
   /\bpush\b/iu.test(command)&&/(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])/iu.test(command)
 }
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
@@ -165,7 +166,8 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
    try{
     if(signal.aborted)return false
     // A file outside the project is critical too: an approval for the task covers the project only.
-    const outside=build&&typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)
+    const outside=build&&(typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)||
+     shown.name==='shell_execute'&&typeof args.cwd==='string'&&await localPathEscapesProject(conversation.build!.project,args.cwd).catch(()=>true))
     const answer=remote({summary:spaceAskSummary(shown.name),detail},outside||spaceCritical(shown.name,command,args))
     return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
    }finally{delete call.approval_id}

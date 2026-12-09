@@ -206,25 +206,20 @@ test('"换一台": a waiting task moves; a running one is cancelled and handed o
   assert.deepEqual(mac.executor!.runs.map(r => r.input.task), [moved])
 })
 
-test('approvals inside a task go to every device; "这个任务里都允许" covers the rest; a released one parks and reruns', async () => {
+test('a task never asks for an ordinary step; a critical one goes to every device; a released one parks and reruns', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, holdMs: 50})
-  const task = phone.tasks.create({...spec, executor: 'mac'})
+  phone.tasks.create({...spec, executor: 'mac'})
   await phone.round()
   await mac.round()
   await mac.round()
   const run = mac.executor!.runs[0]!
-  const first = run.input.approve({summary: '运行命令', detail: 'npm install -D vitest@3'}, false)
+  // Decided 12-09: ordinary steps (python -c included) just run, no card anywhere.
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'python3 -c "import json"'}, false), true)
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true)
   await mac.round()
   await phone.round()
-  const [card] = phone.approvals.cards()
-  assert.equal(card?.task, task)
-  assert.deepEqual(phone.approvals.answer(card!.approval, 'approve', {forTask: true}), {ok: true})
-  await phone.round()
-  await mac.round()
-  assert.equal(await first, true)
-  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true, 'no second card')
-  assert.equal(phone.approvals.cards().length, 1)
+  assert.equal(phone.approvals.cards().length, 0, 'no card for an ordinary step')
 
   // A critical one still asks, and nobody answers within the hold: the run lets go.
   const critical = run.input.approve({summary: '删除 12 个文件'}, true)
@@ -547,7 +542,7 @@ test('an answer given while the executor was away still reruns a parked task aft
     await phone.round()
     await mac.round()
     await mac.round()
-    void mac.executor!.runs[0]!.input.approve({summary: '写入文件'}, false).catch(() => {})
+    void mac.executor!.runs[0]!.input.approve({summary: '删除 12 个文件'}, true).catch(() => {})
     await mac.round()
     // Past the hold, restarted: parked.
     clock.now += 16 * 60_000

@@ -147,11 +147,11 @@ test('local path escape check follows links and treats the project root and its 
  const root=await fixture(),outside=await fixture()
  try{
   await mkdir(join(root,'src'));await writeFile(join(root,'src','a.txt'),'a');await writeFile(join(outside,'secret.txt'),'s')
-  for(const inside of ['.','src','src/a.txt','src/missing.txt','./src/../src/a.txt'])assert.equal(await localPathEscapesProject(root,inside),false,inside)
+  for(const inside of ['.','src','src/a.txt','src/missing.txt','src/new/deep/b.txt','./src/../src/a.txt'])assert.equal(await localPathEscapesProject(root,inside),false,inside)
   for(const escaping of ['..','../x',join(outside,'secret.txt'),join(root,'..')])assert.equal(await localPathEscapesProject(root,escaping),true,escaping)
   if(process.platform!=='win32'){
    await symlink(outside,join(root,'link'));await symlink(join(outside,'secret.txt'),join(root,'file-link'))
-   for(const linked of ['link','link/secret.txt','link/new.txt','file-link'])assert.equal(await localPathEscapesProject(root,linked),true,linked)
+   for(const linked of ['link','link/secret.txt','link/new.txt','link/new/deep/c.txt','file-link'])assert.equal(await localPathEscapesProject(root,linked),true,linked)
   }
  }finally{await rm(root,{recursive:true,force:true});await rm(outside,{recursive:true,force:true})}
 })

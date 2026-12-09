@@ -544,7 +544,9 @@ export class SpaceTasks {
     this.#running.set(task, running)
     if (item.cancelRequested) controller.abort()
     const approve = async (ask: ApprovalAsk, critical: boolean): Promise<boolean> => {
-      if (!critical && running.allowAll) return true
+      // Decided 12-09: only a critical step asks (deleting, sudo, rewriting git history, a write that always confirms);
+      // everything else in a delegated task just runs, never interrupting the person.
+      if (!critical) return true
       const approvals = this.#options.approvals()
       if (approvals === undefined) throw new ApprovalReleased('')
       const {approval, outcome} = approvals.request({task, critical, ask})
