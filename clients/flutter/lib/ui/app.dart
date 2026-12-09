@@ -468,7 +468,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final Future<bool> Function() requestMicrophone;
   final emptyStore = PersonalStore(send: (_) => false);
   String language = 'en';
-  bool showProcess = false;
+
+  /// Thinking and steps, per kind of chat: see [Preferences.showProcess].
+  bool showProcessMain = false, showProcessTask = true;
   String? startupError;
   Preferences? preferences;
   late final LifeHost lifeHost;
@@ -1304,7 +1306,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       setState(() {
         preferences = saved;
         language = saved.language(language);
-        showProcess = saved.showProcess;
+        showProcessMain = saved.showProcess(mainChat: true);
+        showProcessTask = saved.showProcess(mainChat: false);
         _avatarHint = AvatarHint(
           seen: saved.avatarHintSeen,
           save: saved.saveAvatarHintSeen,
@@ -5407,7 +5410,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         host: selectedHost!,
                                         conversationId: chatId!,
                                         language: language,
-                                        showProcess: showProcess,
+                                        showProcess:
+                                            chatId == ConversationStore.mainId
+                                            ? showProcessMain
+                                            : showProcessTask,
                                         modelRevision: _modelRevision,
                                         onModelSettings: _canUseExperience
                                             ? _chooseConversationModel
