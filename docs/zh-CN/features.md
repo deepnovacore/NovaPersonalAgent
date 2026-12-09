@@ -35,7 +35,7 @@ Loop Camera（独立摄像头监控）在桌面应用中暂不提供；运行时
 - **手机上的 NearSide（iOS 与 Android）** 在手机上直接运行 Nova，界面支持中英文：对话、听写、实时语音、离线端侧模型、内置 Linux 与浏览器、任务、记忆与定时任务。见[手机使用指南](iphone.md)。
 - **朝暮与小组件。** 朝暮页按天汇总时间线、待办和提醒；iOS 与 Android 都有桌面小组件。见[朝暮与小组件](days-and-widgets.md)。
 - **体验码。** 没有自己的模型或语音服务时，用体验码也能聊天、打电话、听写，并可进行数字人视频通话。见[体验码](experience-code.md)。
-- **无头服务**支持 Ubuntu 22.04+ x64 与 macOS（Apple 芯片），npm 包 `nova-personal-agent-server`，命令 `nearside-server`。见[远程服务](deployment/remote-server.md)。
+- **无头服务**支持 Ubuntu 22.04+ x64 与 macOS（Apple 芯片），npm 包 `nova-personal-agent-server`，命令 `nearside-server`。见 [NearSide 服务端](../../server-cli/README.md)。
 
 ## 使用限制
 

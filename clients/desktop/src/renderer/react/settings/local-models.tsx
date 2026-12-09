@@ -128,7 +128,7 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
             <p className="hint">{t('手机操作和语音管线的本地模型将在后续版本开放；目前它们继续使用云端配置。')}</p>
         </details>
         {note && <p role="status" className="warning">{shown(note)}</p>}
-        <p className="hint">{t('保存后点击重启生效。')}</p>
+        <p className="hint">{t('修改在后台重启后生效。')}</p>
         {pending.notice}
     </div>;
 }

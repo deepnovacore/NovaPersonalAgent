@@ -108,6 +108,8 @@ nearside doctor
 
 如需运行桌面端编码任务，请提前安装并登录所选编码 Agent（默认 Codex；仅在使用 Codex 后端时需要安装）。
 
+**升级与数据目录：** 退出 NearSide 后重新执行安装命令即可升级，设置和数据都会保留。新安装的数据存放在 `~/.nova-personal-agent`；已有的 `~/.nova-audio-agent` 会继续使用，可选用 `nearside migrate-data [--dry-run]` 迁移（[详情](docs/zh-CN/configuration.md#本地数据位置)）。要固定某个版本，安装 `nova-personal-agent@1.2.0`。状态文件带版本号，降级前请先备份并运行 `nearside reset-state`。从 1.2.0 起不再提供 `npa`、`novapersonal` 和 `novaaudio` 命令，请改用 `nearside`。
+
 **多设备空间：** 手机与电脑默认各自独立运行。想让几台设备共用一个空间，在「设置 › 设备」点「添加设备」，另一台设备扫码或粘贴邀请链接加入。默认使用官方加密同步服务器（只存密文），也可以在设备页的「同步服务器」一行换成自建服务器（先换服务器，再添加设备）。详见[多设备](docs/zh-CN/multi-device.md)与[自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md)。
 
 ### 3.2 从源码开发

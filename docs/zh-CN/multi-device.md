@@ -91,7 +91,7 @@
 - `nearside-server space invite` 显示二维码，并询问手机上的六位数字是否一致。
 - `nearside-server space status`、`nearside-server space remove DEVICE`。
 
-无界面主机只负责新建空间和让设备加入，不加入其他设备的空间。配置放在 `~/.nearside-server`，见 [远程服务](deployment/remote-server.md)。
+无界面主机只负责新建空间和让设备加入，不加入其他设备的空间。配置放在 `~/.nearside-server`，见 [NearSide 服务端](../../server-cli/README.md)。
 
 ## 隔离数据空间（可选）
 

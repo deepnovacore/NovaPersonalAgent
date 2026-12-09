@@ -36,7 +36,7 @@ finally {
         throw Object.assign(Error(result.error), { orphanedId: result.orphanedId, retainedId: result.retainedId });
     if (alive.current)
         {
-            const done = message('声纹已注册。勾选验证并保存后生效；需要继续对话时，请重新开启麦克风。');
+            const done = message('声纹已注册。勾选验证即生效；需要继续对话时，请重新开启麦克风。');
             setNote(result.previousDeleteFailed ? message('{0} {1}', done, message('旧声纹未能从火山删除，请稍后手动删除：{0}', result.previousDeleteFailed)) : done);
         }
 }

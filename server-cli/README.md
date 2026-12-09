@@ -26,7 +26,7 @@ nearside-server gateway run               # foreground instead of the service
 
 On Linux the log goes to the user journal, which rotates it. On macOS launchd appends to `~/.nearside-server/logs/gateway.log` without rotating it; when it grows too large run `nearside-server gateway stop`, delete the file and `nearside-server gateway start`.
 
-Use `--home DIR` or `NEARSIDE_SERVER_HOME` for another home; each home installs its own service (`nearside-server.gateway` / `nearside-server-gateway.service` for `~/.nearside-server`, a name with a short hash of the path otherwise), so give each instance its own `SERVER_PORT`. The gateway listens on loopback (port 19876 unless `SERVER_PORT` is set); the service does not read desktop settings. See the [remote service guide](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/deployment/remote-server.md) for configuration and private WSS access.
+Use `--home DIR` or `NEARSIDE_SERVER_HOME` for another home; each home installs its own service (`nearside-server.gateway` / `nearside-server-gateway.service` for `~/.nearside-server`, a name with a short hash of the path otherwise), so give each instance its own `SERVER_PORT`. The gateway listens on loopback (port 19876 unless `SERVER_PORT` is set); the service does not read desktop settings. Configuration is the home's `server.env`: re-run `onboard` or use `nearside-server config set`, then `nearside-server gateway restart`.
 
 The npm package is still called `nova-personal-agent-server`; the command it installs is `nearside-server`.
 
@@ -37,7 +37,7 @@ nearside-server space create https://your-hub.example
 nearside-server space invite
 ```
 
-`space create` turns on sync on that hub and shows the recovery code once. The server has no built-in hub address: pass one, or keep it in `NOVA_HUB_URL` (`nearside-server config set NOVA_HUB_URL https://…`), which `onboard` also asks for. `space invite` shows a QR valid for 10 minutes: on the phone tap **Scan to join**, or **Settings › Devices › Join a Space from another device**, then type `y` when both show the same six digits. `space status` lists the devices and `space remove DEVICE` removes one. SSH needs a TTY (`ssh -t`); Ctrl+C cancels without stopping the service. See [Multiple devices](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/multi-device.md).
+`space create` turns on sync on that hub and shows the recovery code once. The server has no built-in hub address: pass one, or keep it in `NOVA_HUB_URL` (`nearside-server config set NOVA_HUB_URL https://…`), which `onboard` also asks for. `space invite` shows a QR valid for 10 minutes: on the phone tap **Scan to join**, or **Settings › Devices › Scan to connect a computer**, then type `y` when both show the same six digits. `space status` lists the devices and `space remove DEVICE` removes one. SSH needs a TTY (`ssh -t`); Ctrl+C cancels without stopping the service. See [Multiple devices](https://github.com/deepnovacore/NovaPersonalAgent/blob/main/docs/en/multi-device.md).
 
 ## Upgrading
 

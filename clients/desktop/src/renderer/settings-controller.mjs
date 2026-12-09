@@ -363,6 +363,7 @@ export function createSettingsController({ api, render, status, notice = () => {
         : []
       return {
         saved: persisted && rejectedPublicFields.length === 0,
+        ...(persisted ? {} : {operationStatus: remoteView?.operationStatus}),
         view: effectiveView(),
         rejectedPublicFields,
         rejectedSecrets,
