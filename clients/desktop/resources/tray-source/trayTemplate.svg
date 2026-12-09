@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- macOS menu-bar template: the Eclipse ring reduced to one colour; macOS tints it for light and dark bars. -->
+  <defs>
+    <mask id="crescent" maskUnits="userSpaceOnUse"><rect width="18" height="18" fill="#fff"/><circle cx="7.7" cy="7.7" r="6.1" fill="#000"/></mask>
+  </defs>
+  <circle cx="9" cy="9" r="6.7" fill="none" stroke="#000" stroke-width="1.2"/>
+  <circle cx="9" cy="9" r="7.3" fill="#000" mask="url(#crescent)"/>
+</svg>

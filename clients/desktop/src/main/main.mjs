@@ -17,7 +17,8 @@ import {deleteVoiceprint, registerVoiceprint, voiceprintHealth} from './voicepri
 import {probeAcceptanceGate,acceptanceRuntimeHash,appendAcceptanceCounts, allowAcceptanceLoopback, installAcceptanceGate, assertOriginalProfilePaths, assertAcceptanceUrl} from '@nova-personal-agent/runtime/desktop'
 import {captureNativeWorkbench,waitForNativeWorkbench,installAcceptanceWindowGate,installAcceptanceSessionGate,acceptanceWakeSettings,acceptanceBackendSettings,waitForAcceptanceRuntimeGate} from './workbench-native-acceptance.mjs'
 import {writeFileSync as writeAcceptanceFile} from 'node:fs'
-import {updateTrayUnread, resetTrayUnreadForBackend, trayClickAction} from './tray-unread.mjs'
+import {updateTrayUnread, resetTrayUnreadForBackend, trayClickAction, trayIconFile as trayIconFileFor, normalizeTrayPreviews} from './tray-unread.mjs'
+import {createTrayPreview} from './tray-preview.mjs'
 import {createSystemNotifier} from './system-notifier.mjs'
 import {createFeishuSetupOwner} from './feishu-setup.mjs'
 import {setLanguage, currentLanguage, preferredLanguage, t} from '../renderer/locale.mjs'
@@ -322,6 +323,26 @@ function enterBackground(){
   void nativeAudio?.deactivate().catch(()=>{})
 }
 let trayUnread = 0
+// The latest unread conversations the workbench reported, for the macOS hover card; whether the icon shows them waiting.
+let trayPreviews = []
+let trayPreview = null
+let trayIconUnread = false
+function setTrayIconUnread(unread) {
+  if (!tray || process.platform !== 'darwin' || trayIconUnread === unread) return
+  trayIconUnread = unread
+  tray.setImage(trayImage(unread))
+}
+function clearTrayPreviews() {
+  trayPreviews = []
+  trayPreview?.update([], 0)
+  setTrayIconUnread(false)
+}
+function refreshTray() {
+  const count = backendStatus.state === 'connected' ? trayUnread : 0, previews = count ? trayPreviews : []
+  updateTrayUnread(tray, count, process.platform, previews)
+  setTrayIconUnread(count > 0)
+  trayPreview?.update(previews, count)
+}
 const requestPresentation = (mode, options = {}) => {
   if(mode==='background'){enterBackground();presentationChanged()}
   sendToOrb('nova:personal:presentation-request',mode,options.attention===true,options.conversationId==='chat:main'?'chat:main':undefined)
@@ -1434,23 +1455,16 @@ function showOrbMenu(launchId) {
   ]).popup({ window: mainWindow })
 }
 
-// One rendering per status-area convention: macOS asks for 16pt, the GTK and
-// Ayatana status areas for 22, and the Windows notification area for 32. Feeding
-// a 16px image to Windows is how a tray icon ends up a blurry smudge.
-const TRAY_ICON_FILES = Object.freeze({
-  darwin: 'tray-16.png',
-  linux: 'tray-22.png',
-  win32: 'tray-32.png',
-})
-
+// One rendering per status-area convention: macOS gets a template image (18pt, @1x/@2x) that the menu bar tints
+// for light and dark, with a variant while something is unread; the GTK and Ayatana status areas get 22, and the
+// Windows notification area 32. Feeding a 16px image to Windows is how a tray icon ends up a blurry smudge.
 // Same two-sided resolution as `nativeBinary`: packaged, the tray PNGs ride in
 // as extraResources next to the native helper rather than inside the asar;
 // unpacked, they are read straight out of the repo's resources/ tree.
-function trayIconFile() {
+function trayIconFile(unread = false) {
   // Anything that is neither macOS nor Windows (a BSD Electron build) gets the
-  // linux rendering: those desktops run the same GTK/Ayatana status area, so 22
-  // is the right guess where win32's 32 would simply be wrong.
-  const file = TRAY_ICON_FILES[process.platform] || TRAY_ICON_FILES.linux
+  // linux rendering: those desktops run the same GTK/Ayatana status area.
+  const file = trayIconFileFor(process.platform, unread)
   return app.isPackaged
     ? resolve(process.resourcesPath, 'tray', file)
     : resolve(packageRoot, 'resources/tray', file)
@@ -1461,11 +1475,14 @@ function trayIconFile() {
 // existsSync check alone would hand Electron a blank Tray and no explanation.
 // The 1x1 transparent pixel is what keeps the menu reachable in that case: an
 // invisible tray entry is still better than a crash on startup.
-function trayImage() {
-  const file = trayIconFile()
+function trayImage(unread = false) {
+  const file = trayIconFile(unread)
   if (existsSync(file)) {
     const image = nativeImage.createFromPath(file)
-    if (!image.isEmpty()) return image
+    if (!image.isEmpty()) {
+      if (process.platform === 'darwin') image.setTemplateImage(true)
+      return image
+    }
   }
   console.warn(`[nova-personal-agent-desktop] tray icon unreadable, falling back to a blank pixel: ${file}`)
   return nativeImage.createFromDataURL(
@@ -2367,7 +2384,12 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:unread', (event, value) => {
     if (event.sender !== mainWindow.webContents || !Number.isSafeInteger(value) || value < 0 || value > 1000000) throw new Error('unread request rejected')
     trayUnread = value
-    updateTrayUnread(tray, backendStatus.state === 'connected' ? value : 0)
+    refreshTray()
+  })
+  ipcMain.handle('nova:personal:unread-preview', (event, value) => {
+    if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('unread preview rejected')
+    trayPreviews = normalizeTrayPreviews(value)
+    refreshTray()
   })
   // The live switch lives in the runtime; this only reads and persists the value the next backend starts with.
   ipcMain.handle('nova:personal:local-tool-approval', async (event, mode) => {
@@ -3237,6 +3259,8 @@ async function startSelectedCamera(camera, smokeChannel) {
     app.quit()
   })
   tray = createTray()
+  // macOS: hovering the icon shows the latest unread conversations in a small card under it.
+  if (process.platform === 'darwin') trayPreview = createTrayPreview({BrowserWindow, screen, tray, language: () => currentLanguage() === 'en' ? 'en' : 'zh'})
   const shortcutRegistered = globalShortcut.register('CommandOrControl+Shift+Space', () => {
     mainWindow?.isVisible() ? hideOrb() : requestPresentation('workbench')
   })
@@ -3255,6 +3279,7 @@ async function startSelectedCamera(camera, smokeChannel) {
     onStatus: status => {
       const previousConnection = backendStatus.connection
       resetTrayUnreadForBackend(tray, backendStatus, status)
+      if (status.state !== 'connected' || status.connection !== previousConnection) clearTrayPreviews()
       backendStatus = status
       // A new connection starts without a task count: nothing is applied on its behalf until the workbench reports one.
       if (status.state !== 'connected' || status.connection !== previousConnection) activeTaskCount = null
