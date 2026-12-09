@@ -73,6 +73,15 @@ test('a forced message without discovery fails plainly',async()=>{
  })
 })
 
+test('a device that does not own background work refuses plainly instead of running nothing',async()=>{
+ let calls=0
+ await withHost({discovery_enabled:true,briefing_outlook_enabled:true},{backgroundAllowed:()=>false,prepareBrief:()=>{calls++;return Promise.resolve(material)},discover:()=>{calls++;return Promise.resolve([])}},async host=>{
+  for(const action of ['message','digest:morning','brief:outlook'] as const)assert.throws(()=>host.devProactive(action),/not_background_owner/u)
+  assert.throws(()=>devProactiveCall(host,{action:'brief:outlook'}),(e:unknown)=>e instanceof DeviceCallError&&e.code==='not_background_owner')
+  assert.equal(calls,0);assert.equal(host.conversationSnapshot().messages.length,0)
+ })
+})
+
 test('the device call starts runs, reports them and refuses anything else',()=>{
  const runs:string[]=[]
  const host={devProactive:(action:DevProactiveAction)=>{runs.push(action);return {run:'r1'}},devProactiveStatus:(run:string)=>run==='r1'?{action:'message' as const,state:'done' as const,started_at:'',sent:1,items:1}:null}
@@ -80,4 +89,5 @@ test('the device call starts runs, reports them and refuses anything else',()=>{
  assert.equal((devProactiveCall(host,{run:'r1'}) as {sent:number}).sent,1)
  assert.throws(()=>devProactiveCall(host,{run:'r2'}),(e:unknown)=>e instanceof DeviceCallError&&e.code==='unknown_run')
  assert.throws(()=>devProactiveCall(host,{action:'digest:noon'}),(e:unknown)=>e instanceof DeviceCallError&&e.code==='invalid_params')
+ assert.throws(()=>devProactiveCall({...host,devProactive:()=>{throw Error('unavailable')}},{action:'message'}),(e:unknown)=>e instanceof DeviceCallError&&e.code==='unavailable')
 })

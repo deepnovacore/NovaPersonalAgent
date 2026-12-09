@@ -30,7 +30,7 @@ export function devProactiveCall(host: DevProactiveHost, params: JsonValue): Jso
   if (typeof action !== 'string' || !(devProactiveActions as readonly string[]).includes(action)) throw new DeviceCallError('invalid_params')
   try {
     return host.devProactive(action as DevProactiveAction)
-  } catch {
-    throw new DeviceCallError('unavailable')
+  } catch (error) {
+    throw new DeviceCallError(error instanceof Error && error.message === 'not_background_owner' ? 'not_background_owner' : 'unavailable')
   }
 }

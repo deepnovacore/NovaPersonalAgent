@@ -137,6 +137,27 @@ void main() {
     expect(find.byKey(const ValueKey('dev-proactive-message')), findsNothing);
   });
 
+  testWidgets('a device that is no longer the owner says so', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevTestCasesPage(
+          onRun: (_) {},
+          proactive: owner([
+            () => throw const DeviceCallError('not_background_owner'),
+          ], []),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('dev-proactive-digest:evening')),
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect(
+      find.text('MacBook 现在不负责后台工作，没有生成（主动消息只由 owner 设备生成；可在设置里把后台工作交给它）'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('an owner not in development mode is named as such', (
     tester,
   ) async {

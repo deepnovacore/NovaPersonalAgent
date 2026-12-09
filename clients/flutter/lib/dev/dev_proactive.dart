@@ -126,6 +126,10 @@ String _callFailure(
     '$owner 没开开发开关（需以 NEARSIDE_DEV_PROACTIVE=1 启动；App 关掉后由后台接管时不带这个开关）',
     '$owner is not in development mode (start it with NEARSIDE_DEV_PROACTIVE=1; the background service that takes over when the app is closed does not carry it)',
   ),
+  'not_background_owner' => t(
+    '$owner 现在不负责后台工作，没有生成（主动消息只由 owner 设备生成；可在设置里把后台工作交给它）',
+    '$owner does not own background work now, so nothing ran (only the owner writes proactive messages; hand background work to it in Settings)',
+  ),
   'offline' => t('$owner 不在线', '$owner is offline'),
   'unavailable' => t('$owner 暂时无法执行', '$owner can’t run it right now'),
   _ => t('请求 $owner 失败（$code）', 'Asking $owner failed ($code)'),

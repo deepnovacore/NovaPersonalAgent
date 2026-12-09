@@ -2393,10 +2393,12 @@ export class PersonalAgentHost {
      * Development only: what a time would bring, now, through the real paths. `message` runs discovery and sends its newest unsaid item (or the newest one waiting
      * for a slot) as a one-message group; `digest:<slot>` runs that slot's sources, brief (as switched on) and digest; `brief:<kind>` writes that brief and sends it alone.
      * Time windows, quiet hours, weekdays and the daily allowance are skipped; everything else (validity, grouping, the one exit, one push per group) is as always.
-     * Returns at once with a run id for `devProactiveStatus`: the model calls take longer than a device call waits.
+     * Returns at once with a run id for `devProactiveStatus`: the model calls take longer than a device call waits. Throws `not_background_owner` on a device that does not own background work.
      */
     devProactive(action:DevProactiveAction):{run:string}{
         if(!this.#opened)throw Error('unavailable');
+        // Only the background owner writes these (`#ownsBackground`); another device says so rather than running nothing.
+        if(!this.#ownsBackground())throw Error('not_background_owner');
         const run=randomUUID(),status:DevProactiveStatus={action,state:'running',started_at:this.#now().toISOString(),sent:0,items:0};
         this.#devRuns.set(run,status);for(const old of this.#devRuns.keys()){if(this.#devRuns.size<=20)break;this.#devRuns.delete(old)}
         void this.#devRun(action,status).catch((error:unknown)=>{status.state='failed';status.note=error instanceof Error?error.message.slice(0,200):'failed'});
