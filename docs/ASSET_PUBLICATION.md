@@ -291,6 +291,19 @@ On 2026-11-23 the project owner reviewed and approved the desktop tray icons int
 | `clients/desktop/resources/tray/tray-32.png` | `7f7191f25c333ba99960947febf23e472ebdffed2abc7fab55033a730675fc6d` |
 | `clients/desktop/resources/tray/tray-32@2x.png` | `9a5da61f89f89a68a39ba7196d0a68438ea3c832ac5ee12532303a95492fcd6e` |
 
+## macOS menu-bar template icons (2026-12-09)
+
+On 2026-12-09 the project owner reviewed a local design board and approved option A ("Eclipse") as the macOS menu-bar icon for the public repository. It reduces the approved Eclipse ring to a single-colour outline with a heavier lower-right crescent, contains no character artwork, and is drawn black with alpha so `setTemplateImage(true)` lets macOS tint it for light and dark menu bars. The unread variant opens the ring at the top right around a dot. The PNGs are rasterised from the committed SVGs with `rsvg-convert` at 18 px and 36 px. Windows and Linux keep the colour tray icons above. The approval covers these exact files; new sizes or edits need separate review.
+
+| File | SHA-256 |
+| --- | --- |
+| `clients/desktop/resources/tray-source/trayTemplate.svg` | `7119d286249cfd9fcf8bd774d8cab926ddba1773d0fec8ee5991aa868abb2a78` |
+| `clients/desktop/resources/tray-source/trayUnreadTemplate.svg` | `4fd9da8563b7ddbfc4c48c7db97a98ec6f74db2f5515ebc12ef71783cc514d3b` |
+| `clients/desktop/resources/tray/trayTemplate.png` | `c4225bac39eb5c4d140a4a8895f382817d54e831364f8721f85b806133b381a5` |
+| `clients/desktop/resources/tray/trayTemplate@2x.png` | `1ddc7acbe85cfd6e62ce50fcd4a438f61553bd022380da6989091d41b050dd2c` |
+| `clients/desktop/resources/tray/trayUnreadTemplate.png` | `ee50cdaee56d5511ec61729bec44f8fc8ed5cb557a07b2c799f446c84a8182e6` |
+| `clients/desktop/resources/tray/trayUnreadTemplate@2x.png` | `00575ca848b7d4b9ad0a07c57cc750800009ae5b6c031799fe8620e2383d288e` |
+
 ## Mobile call Star Beast clips (2026-11-23)
 
 On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). The app never adds motion to a user's own avatar; a portrait the user supplies that is already an animated WebP or GIF (picked from their library or imported in a persona file) plays as it is, only on that device, and is never bundled, uploaded or synced. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.

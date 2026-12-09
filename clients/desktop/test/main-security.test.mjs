@@ -130,6 +130,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:personal:reminder-failed',
     'nova:personal:shared-ideas',
     'nova:personal:unread',
+    'nova:personal:unread-preview',
     'nova:personal:wake',
     'nova:projects:repair',
     'nova:release-camera:result',
