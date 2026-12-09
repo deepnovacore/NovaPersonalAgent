@@ -19,6 +19,8 @@ export function credentialMissingProvider(options: {
     injectHostItem: unavailable,
     createResponse: unavailable,
     cancelResponse: unavailable,
+    // Present so a Codex project graph can start; like every other call it is refused until a key is configured.
+    injectWorkspaceContext: unavailable,
     ...(options.textInput === true ? {submitText: unavailable} : {}),
     ...(options.transcribeDraft === undefined ? {} : {transcribeDraft: options.transcribeDraft}),
     async *events(signal: AbortSignal) {

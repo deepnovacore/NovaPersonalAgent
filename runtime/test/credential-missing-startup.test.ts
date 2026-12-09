@@ -102,3 +102,11 @@ test('malformed configuration still fails startup', async t => {
     BROWSER_URL: 'not a url', EXECUTOR_BASE_URL: 'https://model.example/v1', EXECUTOR_MODEL: 'gui-model',
     EXECUTOR_MODEL_FAMILY: 'qwen3-vl', EXECUTOR_API_KEY: 'synthetic'}), /invalid_browser_configuration/u)
 })
+
+test('the stand-in provider can sit under a Codex project graph: it offers workspace context, and refuses it like any call', async () => {
+  const {credentialMissingProvider, REALTIME_CREDENTIAL_MISSING} = await import('../src/realtime/credential-missing-provider.js')
+  const provider = credentialMissingProvider()
+  // RealtimeAssembly refuses to start a project graph on a provider without this method.
+  assert.equal(typeof provider.injectWorkspaceContext, 'function')
+  await assert.rejects(Promise.resolve().then(() => (provider.injectWorkspaceContext as (...args: unknown[]) => Promise<unknown>)()), new RegExp(REALTIME_CREDENTIAL_MISSING, 'u'))
+})
