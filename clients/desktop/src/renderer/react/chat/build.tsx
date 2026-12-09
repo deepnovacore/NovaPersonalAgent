@@ -70,12 +70,12 @@ export function useBuildSteps(c:any,renderNarration:(text:string,first:boolean)=
 }
 /** Where the other side took over a Build (a desktop <-> background handoff): a divider between the steps before and after, never a message in the user's name. */
 const stepTime=(step:any)=>Date.parse(step.started_at??step.created_at??'')
-function withHandoff(all:any[],steps:any[],handoff:any,id:string,group:(steps:any[],key:string)=>React.ReactNode){
+export function withHandoff(all:any[],steps:any[],handoff:any,id:string,group:(steps:any[],key:string)=>React.ReactNode){
  const at=handoff?Date.parse(handoff.at):NaN
  if(!Number.isFinite(at))return group(steps,id)
  // Once per Build: only on the message whose steps the takeover continued.
  const first=all.filter(step=>stepTime(step)>at).sort((a,b)=>stepTime(a)-stepTime(b))[0]
- if(first?.message_id!==id)return group(steps,id)
+ if(!first||(first.message_id??'unlinked')!==id)return group(steps,id)
  const before=steps.filter(step=>!(stepTime(step)>at)),after=steps.filter(step=>stepTime(step)>at)
  if(!after.length)return group(steps,id)
  return <>{group(before,id)}<p className="handoff-divider" role="note">{t(handoff.side==='background'?'由后台接着做':'从后台接着做')}</p>{group(after,id+':handoff')}</>

@@ -82,7 +82,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     // Only a save refused as busy is tried again (the attempt waits until the lifecycle is free); any other refusal
     // waits for the user's next edit, so a lasting conflict never loops.
     const saveAllNow = useRef<any>(null), [busyRetry, setBusyRetry] = useState({ fields: 0, routes: 0 });
-    const noteRefusal = (kind: 'fields' | 'routes', result: any) => { if (result === 'busy' || result?.operationStatus === 'busy') setBusyRetry(n => ({ ...n, [kind]: n[kind] + 1 })); };
+    const noteRefusal = (kind: 'fields' | 'routes', result: any) => { if (result === 'busy' || result?.operationStatus === 'busy' || result?.status === 'busy') setBusyRetry(n => ({ ...n, [kind]: n[kind] + 1 })); };
     const fieldTimer = useRef<any>(null), routeTimer = useRef<any>(null), waitingFor = useRef<Promise<any> | null>(null);
     const typing = () => { const node = document.activeElement as HTMLElement | null; return Boolean(node?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea')); };
     const schedule = (timer: React.MutableRefObject<any>, due: () => boolean, write: () => Promise<any>) => {

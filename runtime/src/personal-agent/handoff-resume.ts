@@ -90,6 +90,12 @@ export function recordInterrupted(record: HandoffRecord, builds: readonly Handof
   return {pending, history, ...(record.markers ? {markers: record.markers} : {})}
 }
 
+/** Builds taken for resuming but never started go back as they were: not one more interruption. */
+export function requeueUnstarted(record: HandoffRecord, builds: readonly HandoffBuild[]): HandoffRecord {
+  const pending = [...record.pending.filter(item => !builds.some(build => build.id === item.id)), ...builds]
+  return {...record, pending}
+}
+
 /** The side taking over: which pending Builds to resume, and which stay paused because they keep being interrupted. */
 export function takeResumable(record: HandoffRecord, now: number): {resume: HandoffBuild[]; held: HandoffBuild[]; next: HandoffRecord} {
   const history = prune(record.history, now)

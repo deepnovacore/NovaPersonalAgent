@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -449,6 +450,58 @@ void main() {
       expect(await store.restore(undo), isFalse);
     },
   );
+
+  test(
+    'a pick saved while load checks an old preset copy is not undone',
+    () async {
+      // An old preset copy stored, so load reads the bundle to recognise it.
+      final copy = File('${support.path}/${petAvatarFilePrefix}copy.webp')
+        ..writeAsBytesSync(File('assets/pets/nova.webp').readAsBytesSync());
+      final raw = jsonEncode({'mode': 'custom', 'path': copy.path});
+      SharedPreferences.setMockInitialValues({petAvatarPreferenceKey: raw});
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final checking = Completer<void>(), gate = Completer<void>();
+      messenger.setMockMessageHandler('flutter/assets', (message) async {
+        if (!checking.isCompleted) checking.complete();
+        await gate.future;
+        final key = utf8.decode(message!.buffer.asUint8List());
+        final bytes = File(Uri.decodeFull(key)).readAsBytesSync();
+        return ByteData.sublistView(bytes);
+      });
+      addTearDown(
+        () => messenger.setMockMessageHandler('flutter/assets', null),
+      );
+      final store = storeWith(pickImage: () async => _png(64, 64));
+      final loading = store.load();
+      await checking.future;
+      // A pick asked for while load is still checking waits for it, so load's
+      // cleanup can never undo the new portrait.
+      final picking = store.pickCustomImage();
+      gate.complete();
+      await loading;
+      expect(await picking, isTrue);
+      expect(store.customPath, isNotNull);
+      expect(store.customPath, isNot(copy.path));
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString(petAvatarPreferenceKey), contains(store.customPath!));
+      expect(store.loaded, isTrue);
+    },
+  );
+
+  test('going back to the default before load finishes sets aside the '
+      'stored portrait', () async {
+    final file = File('${support.path}/${petAvatarFilePrefix}seed.png')
+      ..writeAsBytesSync(await _png(64, 64));
+    SharedPreferences.setMockInitialValues({
+      petAvatarPreferenceKey: jsonEncode({'mode': 'custom', 'path': file.path}),
+    });
+    final store = storeWith();
+    final undo = (await store.installDefault())!;
+    expect(store.hasCustom, isFalse);
+    expect(undo.kept, isNotNull);
+    expect((await _persisted())['mode'], 'default');
+  });
 
   test(
     'two undos at once: the second is refused before it touches anything',

@@ -479,8 +479,39 @@ void showOnDeviceNote(BuildContext context, String language) {
 /// dot and the word 本地, so it is noticed. A tap switches the model when the
 /// shell has said how ([openModels]); otherwise it explains.
 class OnDeviceDot extends StatelessWidget {
-  const OnDeviceDot({super.key, required this.language});
+  const OnDeviceDot({super.key, required this.language, this.compact = false});
   final String language;
+
+  /// Inside a pill already the height of a key: no extra vertical target,
+  /// which would not fit and squash the dot.
+  final bool compact;
+
+  static String _label(String language) =>
+      language == 'zh' ? '本地' : 'On-device';
+
+  static const _labelStyle = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+    leadingDistribution: TextLeadingDistribution.even,
+  );
+
+  /// The width the dot takes in [language], target padding included.
+  static double widthIn(BuildContext context, String language) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: _label(language),
+        style: DefaultTextStyle.of(context).style.merge(_labelStyle),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    // Horizontal target 8+8, pill padding 6+7, the dot 6 and its gap 4.
+    return width.ceilToDouble() + 39;
+  }
 
   /// Opens the chat model settings; set once by the app shell.
   static VoidCallback? openModels;
@@ -498,7 +529,10 @@ class OnDeviceDot extends StatelessWidget {
       },
       // A larger target than the pill itself.
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        padding: EdgeInsets.symmetric(
+          vertical: compact ? 0 : 12,
+          horizontal: 8,
+        ),
         // A fixed-height pill with the label's leading split evenly, so the
         // CJK fallback font's taller metrics can't push 本地 below the dot
         // or past the pill's edge.
@@ -524,7 +558,7 @@ class OnDeviceDot extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                language == 'zh' ? '本地' : 'On-device',
+                _label(language),
                 // The pill is a fixed height, so the label stays at its
                 // design size rather than growing out of it.
                 textScaler: TextScaler.noScaling,
@@ -579,10 +613,13 @@ class _Pill extends StatelessWidget {
   /// Width of the keys on the wider side of the header.
   final double side;
 
-  /// Below this width the pill keeps the pet and name and leaves the
-  /// on-device label to its spoken label and long press, rather than
-  /// overflowing (a 320 pt phone with two keys on the right).
-  static const _dotRoom = 160.0;
+  /// Without room for the pet, a little of the name and the on-device dot
+  /// (as wide as its label in this language), the pill keeps the pet and
+  /// name and leaves the label to its spoken label and long press, rather
+  /// than overflowing (a 320 pt phone with two keys on the right).
+  /// Padding 4+14, the pet 36 and its gap 8, the dot's gap 6, 32 of name.
+  static double _dotRoom(BuildContext context, String language) =>
+      100 + OnDeviceDot.widthIn(context, language);
 
   @override
   Widget build(BuildContext context) {
@@ -632,9 +669,9 @@ class _Pill extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (onDevice && room >= _dotRoom) ...[
+                      if (onDevice && room >= _dotRoom(context, language)) ...[
                         const SizedBox(width: 6),
-                        OnDeviceDot(language: language),
+                        OnDeviceDot(language: language, compact: true),
                       ],
                     ],
                   ),
