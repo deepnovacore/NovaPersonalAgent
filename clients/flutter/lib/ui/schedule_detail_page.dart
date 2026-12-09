@@ -124,24 +124,26 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   bool busy = false;
   String? error;
 
-  /// Results of this phone's own runs, read once each; and the runs whose
-  /// result is shown in full.
+  /// Results of this phone's own runs, read once per run and status (a run
+  /// still going is read again once it settles); and the runs whose result
+  /// is shown in full.
   final _texts = <String, String?>{};
   final _open = <String>{};
 
   String? _localText(Map<String, dynamic>? run) {
     if (run == null) return null;
     final id = run['run_id'] as String;
-    if (!_texts.containsKey(id)) {
-      _texts[id] = null;
+    final key = '$id|${run['status']}';
+    if (!_texts.containsKey(key)) {
+      _texts[key] = null;
       widget.runner
           .storedResult(id)
           .then((text) {
-            if (mounted && text != null) setState(() => _texts[id] = text);
+            if (mounted && text != null) setState(() => _texts[key] = text);
           })
           .catchError((_) {});
     }
-    return _texts[id];
+    return _texts[key];
   }
 
   /// The setup chat's row: its first words and when it began.
@@ -151,6 +153,16 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     final row = id is String ? widget.conversationOf?.call(id) : null;
     if (row == null || open == null) return null;
     final messages = (row['messages'] as List? ?? const []).whereType<Map>();
+    // What the user sees in the chat: their words and the answers, not tool
+    // calls or tool results.
+    final shown = messages
+        .where(
+          (m) =>
+              (m['role'] == 'user' || m['role'] == 'assistant') &&
+              m['content'] is String &&
+              (m['content'] as String).trim().isNotEmpty,
+        )
+        .length;
     final first = messages
         .where((m) => m['role'] == 'user' && m['content'] is String)
         .map((m) => (m['content'] as String).trim())
@@ -174,7 +186,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
             [
               if (started != null)
                 scheduleWhen(started, widget.now(), widget.language),
-              t('${messages.length} 条消息', '${messages.length} messages'),
+              t('$shown 条消息', '$shown messages'),
             ].join(' · '),
           ),
           trailing: Icon(Icons.chevron_right, size: 18, color: Nova.tertiary),
@@ -194,7 +206,9 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     ScheduleSpaceView space,
     DateTime now,
   ) {
-    final text = entry.text ?? _localText(entry.run);
+    // This phone's own run has the whole answer; the log keeps 2000
+    // characters for a run elsewhere.
+    final text = _localText(entry.run) ?? entry.text;
     final key = entry.at.toIso8601String();
     final full = _open.contains(key);
     final status = [
@@ -221,10 +235,12 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 height: 1.45,
               ),
             ),
-      onTap: text == null
-          ? (entry.run == null
-                ? null
-                : () => _run(() => widget.onResult(entry.run!)))
+      // A run of this phone's opens its full result; one elsewhere unfolds
+      // the log's text in place.
+      onTap: entry.run != null
+          ? () => _run(() => widget.onResult(entry.run!))
+          : text == null
+          ? null
           : () => setState(() => full ? _open.remove(key) : _open.add(key)),
       trailing: _cancel(entry.run),
     );

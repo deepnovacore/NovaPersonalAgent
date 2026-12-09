@@ -2319,6 +2319,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // A schedule is set up here, as in the main chat, and runs on the
       // device the schedule itself picks.
       if (await _asksForSchedule(text)) return false;
+      // Gone while it was asked: nothing is handed over or answered here.
+      if (!mounted) return true;
       await _handToDevice(text.trim(), target, conversation: conversation);
     } finally {
       _handingOff.remove(conversation);
