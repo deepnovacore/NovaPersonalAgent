@@ -331,9 +331,9 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
     <Dialog.Title>{t('有设备想加入')}</Dialog.Title>
     <p className="devices-lead">{t('那台设备上显示的数字一样吗？')}</p>
     <div className="devices-digits" id="devices-digits" aria-label={state.code.split('').join(' ')}>{digits(state.code)}</div>
-    <div className="devices-stack">
-     <Button id="devices-admit" size="3" variant="soft" className="soft" disabled={busy} onClick={()=>void admit(state.device)}>{t('一样，加入')}</Button>
-     <Button id="devices-reject" size="3" variant="ghost" color="gray" className="ghost" disabled={busy} onClick={()=>{setState({step:'invite',expired:true});setError(message('可能扫到了别人的码，请重新添加'))}}>{t('不一样')}</Button>
+    <div className="devices-dialog-actions">
+     <Button id="devices-reject" variant="soft" color="gray" disabled={busy} onClick={()=>{setState({step:'invite',expired:true});setError(message('可能扫到了别人的码，请重新添加'))}}>{t('不一样')}</Button>
+     <Button id="devices-admit" variant="soft" className="soft" disabled={busy} onClick={()=>void admit(state.device)}>{t('一样，加入')}</Button>
     </div>
    </div>}
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
@@ -429,7 +429,7 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
     <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
     <Dialog.Title>{t('没能读到那边的内容')}</Dialog.Title>
     <p className="devices-lead">{t('已经加入，但还没合并。联网后再试，这台电脑上的东西都还在。')}</p>
-    <div className="devices-dialog-actions devices-even devices-stack"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
    </div>:code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
     <Dialog.Title>{t('加入已有的 Space')}</Dialog.Title>
     <p className="devices-lead">{t('在已有{0}的设备上打开 设置 › 设备 › 添加设备，复制邀请链接粘贴到这里。',name)}</p>
