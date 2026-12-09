@@ -9,6 +9,8 @@ import {once} from 'node:events'
 import {setTimeout as delay, setImmediate as yieldImmediate} from 'node:timers/promises'
 import {type BlackboardSessionOptions} from '../src/memory/blackboard-session.js'
 import {tmpdir} from 'node:os'
+import {createServer} from 'node:http'
+import {RemotePersonalMemoryResource} from '../src/memory/remote-personal-memory.js'
 import {dirname, join, resolve} from 'node:path'
 import {test} from 'node:test'
 import {Worker} from 'node:worker_threads'
@@ -3602,7 +3604,7 @@ test('corrupt blackboard fails startup before provider and camera acquire resour
   } finally { await realtime.stop().catch(() => undefined); await rm(directory, {recursive: true, force: true}) }
 })
 
-test('failed provider connect keeps recovered blackboard owned until retry or final stop', async () => {
+test('failed provider connect leaves the runtime serving and voice retryable', async () => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-board-retry-'))
   const blackboard = {path: join(directory, 'board.sqlite'), ownerId: 'local'}
   const frame = new RecordingFrameSource()
@@ -3611,18 +3613,71 @@ test('failed provider connect keeps recovered blackboard owned until retry or fi
   provider.connectSteps.push(() => Promise.reject(new Error('first connect fails')))
   const realtime = buildRealtimeAssembly({core, provider, onDiagnostic: () => undefined})
   try {
-    await assert.rejects(realtime.start(), /provider connect failed/u)
-    assert.equal(frame.starts, 1)
-    assert.equal(frame.stops, 0, 'the assembly owns this core across a retryable connect failure')
+    // A provider that cannot connect makes voice unavailable; it does not fail the app.
     await realtime.start()
-    assert.equal(provider.connectCalls, 2)
+    assert.notEqual(realtime.service.voiceUnavailable, null)
     assert.equal(frame.starts, 1)
-    assert.equal(await core.runtime.ingestUserInput({text: 'after connect retry'}), 'conversation:1')
+    assert.equal(frame.stops, 0, 'the assembly keeps its core while voice is unavailable')
+    assert.equal(await core.runtime.ingestUserInput({text: 'before voice'}), 'conversation:1', 'the runtime serves without a provider')
+    await realtime.service.retryVoiceNow()
+    assert.equal(provider.connectCalls, 2)
+    assert.equal(realtime.service.voiceUnavailable, null)
+    assert.equal(frame.starts, 1)
     await realtime.stop()
     assert.equal(frame.stops, 1)
     await assert.rejects(core.start(), /persistent assembly cannot restart/u)
     await assert.rejects(core.runtime.openMemory(), /memory is closed/u)
   } finally { await realtime.stop(); await rm(directory, {recursive: true, force: true}) }
+})
+
+test('an unreachable remote memory service does not stop startup', async () => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-remote-memory-'))
+  const server = createServer((request, response) => { request.resume(); response.writeHead(401).end() })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const diagnostics: string[] = []
+  const realtime = buildRealtimeAssembly({
+    core: realCore(new RecordingFrameSource(), {path: join(directory, 'board.sqlite'), ownerId: 'local'}),
+    provider: new AbortAwareProvider(),
+    createPersonalMemory: () => new RemotePersonalMemoryResource({url: `http://127.0.0.1:${address.port}`, token: 'test-owner', timeoutMs: 500}),
+    onDiagnostic: line => { diagnostics.push(line) },
+  })
+  try {
+    await realtime.start()
+    assert.ok(diagnostics.some(line => line.includes('personal_memory_unavailable')), diagnostics.join('\n'))
+  } finally {
+    await realtime.stop()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('a remote memory service that hangs past the open deadline does not stop startup either', async () => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-remote-memory-hang-'))
+  // Accepts the request and never answers.
+  const server = createServer(request => { request.resume() })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const diagnostics: string[] = []
+  const realtime = buildRealtimeAssembly({
+    core: realCore(new RecordingFrameSource(), {path: join(directory, 'board.sqlite'), ownerId: 'local'}),
+    provider: new AbortAwareProvider(),
+    createPersonalMemory: () => new RemotePersonalMemoryResource({url: `http://127.0.0.1:${address.port}`, token: 'test-owner', timeoutMs: 5000}),
+    onDiagnostic: line => { diagnostics.push(line) },
+    personalMemoryOpenTimeoutMs: 300,
+  })
+  try {
+    await realtime.start()
+    assert.ok(diagnostics.some(line => line.includes('personal_memory_unavailable')), diagnostics.join('\n'))
+  } finally {
+    await realtime.stop()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(directory, {recursive: true, force: true})
+  }
 })
 
 test('a sanitized realtime connect code survives the provider session wrapper', async () => {
@@ -3631,9 +3686,12 @@ test('a sanitized realtime connect code survives the provider session wrapper', 
   const core = realCore(frame, {path: join(directory, 'board.sqlite'), ownerId: 'local'})
   const provider = new AbortAwareProvider()
   provider.connectSteps.push(() => Promise.reject(new Error('realtime_auth_rejected')))
-  const realtime = buildRealtimeAssembly({core, provider, onDiagnostic: () => undefined})
+  const diagnostics: string[] = []
+  const realtime = buildRealtimeAssembly({core, provider, onDiagnostic: line => { diagnostics.push(line) }})
   try {
-    await assert.rejects(realtime.start(), (error: unknown) => error instanceof Error && error.message === 'realtime_auth_rejected')
+    await realtime.start()
+    assert.equal(realtime.service.voiceUnavailable, 'realtime_auth_rejected')
+    assert.ok(diagnostics.includes('[realtime-diagnostic] voice_unavailable code=realtime_auth_rejected'))
   } finally { await realtime.stop(); await rm(directory, {recursive: true, force: true}) }
 })
 
@@ -4451,14 +4509,14 @@ test('Qwen websocket and support gateway share DASHSCOPE_API_KEY and never borro
   } finally {
     restoreFetch()
   }
-  assert.throws(() => buildQwenRealtimeAssembly(qwenOptions(
-    settings({DEEPSEEK_API_KEY: 'foreign-key'}),
-    recordingConnector().connector,
-  )), /DASHSCOPE_API_KEY/u)
-  assert.throws(() => buildQwenRealtimeAssembly(qwenOptions(
-    settings({DASHSCOPE_API_KEY: '\u001c\u0085'}),
-    recordingConnector().connector,
-  )), /DASHSCOPE_API_KEY/u)
+  // Without its own key the graph still builds: voice and support fail per call and never borrow another key.
+  for (const environment of [{DEEPSEEK_API_KEY: 'foreign-key'}, {DASHSCOPE_API_KEY: '\u001c\u0085'}]) {
+    const unconfigured = recordingConnector()
+    const missing = buildQwenRealtimeAssembly(qwenOptions(settings(environment), unconfigured.connector))
+    await assert.rejects(missing.provider.connect({tools: [], signal: new AbortController().signal}), /^Error: realtime_credential_missing$/u)
+    await assert.rejects(exerciseGateway(missing.core.gateway), /support_model_unconfigured/u)
+    assert.equal(unconfigured.calls.length, 0)
+  }
 })
 
 test('integrated Qwen support requests use only DashScope URL and credential',
@@ -4561,7 +4619,7 @@ test('Qwen factory validates synchronously without connecting or leaking secrets
   assert.equal(connector.calls.length, 0)
 })
 
-test('Qwen connector failure rolls core back safely and permits one later retry', async () => {
+test('Qwen connector failure leaves voice unavailable without leaking the endpoint, and a retry recovers', async () => {
   const sentinel = 'connector-sentinel-secret'
   const connector = recordingConnector({failFirstWith: new Error(
     `failed endpoint wss://example.invalid/?credential=${sentinel}`,
@@ -4573,19 +4631,18 @@ test('Qwen connector failure rolls core back safely and permits one later retry'
     {frameSource: frame},
   ))
 
-  await assert.rejects(
-    settleNamed('first failing Qwen start', realtime.start()),
-    error => error instanceof Error && !error.message.includes(sentinel),
-  )
+  await settleNamed('first failing Qwen start', realtime.start())
+  const reason = realtime.service.voiceUnavailable
+  assert.ok(reason !== null && !reason.includes(sentinel))
   assert.equal(frame.starts, 0)
-  assert.equal(frame.stops, 1)
+  assert.equal(frame.stops, 0)
   assert.equal(connector.calls.length, 1)
 
-  await settleNamed('retried Qwen start', realtime.start())
-  assert.equal(frame.starts, 0)
+  await settleNamed('retried Qwen voice', realtime.service.retryVoiceNow())
+  assert.equal(realtime.service.voiceUnavailable, null)
   assert.equal(connector.calls.length, 2)
-  await settleNamed('retried Qwen stop', realtime.stop())
-  assert.equal(frame.stops, 2)
+  await settleNamed('Qwen stop', realtime.stop())
+  assert.equal(frame.stops, 1)
 })
 
 test('qwen rejects the final tool budget after evaluating the provider view once', () => {

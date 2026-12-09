@@ -386,10 +386,12 @@ test('configured Codex rejects an unavailable or malformed host transport before
   const projectHost = {nativeLocks: new DescriptorLockAuthority(), rootFiles: new DescriptorRootFileAuthority([stateRoot, managedRoot])}
   assert.ok(config !== null)
   let unavailableCreates = 0
-  for (const transportFactory of [
-    {available: false, create: () => { unavailableCreates += 1; return new RecordingTransport() }},
-    {available: true, create: () => ({}) as CodexAppServerTransport},
-  ]) {
+  // An unavailable host (no CLI) is codex_host_unavailable, which the host degrades; a malformed transport is a
+  // resource failure that must never be mistaken for a missing CLI.
+  for (const [transportFactory, code] of [
+    [{available: false, create: () => { unavailableCreates += 1; return new RecordingTransport() }}, 'codex_host_unavailable'],
+    [{available: true, create: () => ({}) as CodexAppServerTransport}, 'codex_resource_failed'],
+  ] as const) {
     await assert.rejects(createCodexAssemblyResource({
       config,
       composition: 'realtime',
@@ -398,7 +400,7 @@ test('configured Codex rejects an unavailable or malformed host transport before
       clock: new VirtualClock(),
       idFactory: () => 'unavailable-id',
     }), error => error instanceof CodexHostConfigurationError
-      && error.code === 'codex_host_unavailable')
+      && error.code === code)
   }
   assert.equal(unavailableCreates, 0)
 })

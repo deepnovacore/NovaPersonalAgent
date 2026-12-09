@@ -246,14 +246,16 @@ test('a fast route never retargets the unrouted support lane', async () => {
   } finally {
     globalThis.fetch = previous
   }
-  assert.throws(() => buildAssembly({settings: loadSettings({
+  // Without the support lane's own key the lane is unconfigured (startup goes on): it never borrows the fast route's key.
+  const missing = buildAssembly({settings: loadSettings({
     PIPELINE_MODE: 'cascaded',
     CASCADE_LLM_PROVIDER: 'deepseek',
     MODEL_ROUTES: JSON.stringify({fast: {provider: 'qwen', model: 'qwen-flash'}}),
     DASHSCOPE_API_KEY: 'dash-only',
     TAVILY_API_KEY: 'search-key',
     MEMORY_CONNECTION: 'disabled',
-  }), clock, metrics}), /DEEPSEEK_API_KEY/u)
+  }), clock, metrics})
+  await assert.rejects(missing.supportGateway.complete({model: missing.settings.support_model, system: 's', prompt: 'p'}), /support_model_unconfigured/u)
 })
 
 test('the shared text graph, used by clients without a conversation id, keeps a local model to the local tool set', async () => {

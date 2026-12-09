@@ -18,9 +18,11 @@ Future<void>? _migration;
 
 /// Moves the name and portrait that were once shared by every Space into
 /// [space], the first one opened after the update, once. Other Spaces start
-/// without them. Never throws; a move that fails is tried again next time.
+/// without them. An experience Space is never the one: the old name and
+/// portrait stay for the first personal Space. Never throws; a move that
+/// fails is tried again next time.
 Future<void> migrateIdentityToSpace(SpaceRecord? space) {
-  if (space == null) return Future.value();
+  if (space == null || space.personaId != null) return Future.value();
   return _migration ??= _migrate(space).then((done) {
     if (!done) _migration = null;
   });

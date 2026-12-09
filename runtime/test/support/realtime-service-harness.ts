@@ -805,6 +805,9 @@ interface PipelineOptions {
   readonly withExecutorApproval?: boolean
   readonly ensureResponseFailure?: boolean
   readonly failReconnect?: boolean
+  /** Reject this many connects (counted from the first) before accepting. */
+  readonly failConnects?: number
+  readonly providerRecovery?: 'retry' | 'stop'
   readonly agentExecutor?: Pick<AgentExecutor, 'cancel'>
   readonly agentControllers?: readonly AgentController[]
   readonly beforeAgentRuntimeDispatch?: () => void
@@ -996,6 +999,9 @@ export function realtimeServiceHarness(profile: 'queue' | 'pipeline' | 'projecti
           if (options.failReconnect === true && epoch > 1) {
             return Promise.reject(new Error('secret reconnect provider error'))
           }
+          if (options.failConnects !== undefined && epoch <= options.failConnects) {
+            return Promise.reject(new Error('realtime_session_rejected'))
+          }
           return Promise.resolve({epoch})
         },
         injectHostItem: async (item) => {
@@ -1135,6 +1141,7 @@ export function realtimeServiceHarness(profile: 'queue' | 'pipeline' | 'projecti
         // one explicitly set to undefined, and the service's contract is the former.
         ...(options.onCaption === undefined ? {} : {onCaption: options.onCaption}),
         ...(options.onProviderEvent ? {onProviderEvent: options.onProviderEvent} : {}),
+        ...(options.providerRecovery === undefined ? {} : {providerRecovery: options.providerRecovery}),
         ...(options.onUserTranscriptAccepted === undefined ? {} : {onUserTranscriptAccepted: options.onUserTranscriptAccepted}),
         onDiagnostic: line => diagnostics.push(line),
         telemetry: {

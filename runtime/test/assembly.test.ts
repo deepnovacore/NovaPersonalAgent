@@ -151,26 +151,16 @@ test('a configured executor with no adapter fails at startup, not at first dispa
   )
 })
 
-test('a missing model credential is refused without echoing configuration', () => {
-  assert.throws(
-    () => buildAssembly({settings: settings({fast_model: 'qwen-flash', dashscope_api_key: null})}),
-    (error: unknown) => {
-      assert.ok(error instanceof AssemblyError)
-      assert.match(error.message, /DASHSCOPE_API_KEY/u)
-      // The name is enough to act on; no value may appear.
-      assert.doesNotMatch(error.message, /dashscope\.aliyuncs/u)
-      return true
-    },
-  )
+test('a missing model credential leaves the support lane unconfigured instead of failing assembly', async () => {
+  const assembly = buildAssembly({settings: settings({fast_model: 'qwen-flash', dashscope_api_key: null, tavily_api_key: null})})
+  await assert.rejects(assembly.gateway.complete({model: 'qwen-flash', messages: []} as never), /support_model_unconfigured/u)
 })
 
-test('model credential validation wins when both production credentials are absent', () => {
+test('a missing model endpoint stays fatal without echoing configuration', () => {
   assert.throws(
-    () => buildAssembly({
-      settings: settings({fast_model: 'qwen-flash', dashscope_api_key: null, tavily_api_key: null}),
-    }),
-    (error: unknown) => error instanceof AssemblyError
-      && error.message === '缺少 DASHSCOPE_API_KEY',
+    () => buildAssembly({settings: settings({fast_model: 'qwen-flash', pipeline_mode: 'cascaded', cascade_llm_provider: 'openai-compatible', cascade_llm_model: 'local-model', openai_compatible_base_url: '', openai_compatible_api_key: 'secret-never-echo'})}),
+    (error: unknown) => error instanceof AssemblyError && error.message.includes('OPENAI_COMPATIBLE_BASE_URL')
+      && !error.message.includes('secret-never-echo'),
   )
 })
 

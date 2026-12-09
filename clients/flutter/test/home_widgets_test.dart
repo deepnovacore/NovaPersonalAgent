@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -251,6 +252,46 @@ void main() {
       jsonEncode({'v': 1}),
     ]);
     expect(await widgets.takeRoute(), HomeWidgetRoute.chat);
+    widgets.dispose();
+  });
+
+  test('a slower, older portrait never lands over a newer one', () async {
+    const channel = MethodChannel('test/widget-avatar');
+    final sent = <int>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'avatar') {
+            sent.add((call.arguments as Uint8List).length);
+          }
+          return null;
+        });
+    final widgets = HomeWidgets(channel: channel, delay: Duration.zero);
+    final sprig = File('assets/personas/sprig.webp').readAsBytesSync();
+    final mallow = File('assets/personas/mallow.webp').readAsBytesSync();
+    final older = Completer<ByteData>();
+    Future<ByteData> load(String asset) => asset.contains('sprig')
+        ? older.future
+        : Future.value(ByteData.sublistView(mallow));
+    {
+      final first = widgets.setAvatar(
+        key: 'sprig',
+        asset: 'sprig',
+        loadAsset: load,
+      );
+      await widgets.setAvatar(key: 'mallow', asset: 'mallow', loadAsset: load);
+      expect(sent, hasLength(1));
+      older.complete(ByteData.sublistView(sprig));
+      await first;
+      expect(sent, hasLength(1));
+      // A file that can't be read shows the default instead.
+      await widgets.setAvatar(
+        key: 'gone',
+        file: '/nonexistent/portrait.png',
+        asset: 'mallow',
+        loadAsset: load,
+      );
+      expect(sent, hasLength(2));
+    }
     widgets.dispose();
   });
 }

@@ -355,11 +355,43 @@ export class ConfigurationError extends Error {
   }
 }
 
+/**
+ * A credential that is simply not configured. Unlike malformed configuration this never fails startup: the feature
+ * that needs it reports itself unavailable and names the variable (never its value).
+ */
+export class MissingCredentialError extends ConfigurationError {
+  constructor(readonly variables: readonly string[]) {
+    super(`缺少 ${variables.join(', ')}`)
+    this.name = 'MissingCredentialError'
+  }
+}
+
 /** Names the credentials the selected voice pipeline cannot start without, so the host can ask for exactly those. */
-export class BlockingConfigurationError extends ConfigurationError {
+export class BlockingConfigurationError extends MissingCredentialError {
   constructor(readonly pipeline: PipelineMode, readonly missing: readonly string[]) {
-    super(`缺少 ${missing.join(', ')}`)
+    super(missing)
     this.name = 'BlockingConfigurationError'
+  }
+}
+
+/** Collects missing credential names while `resolveToleratingMissingCredentials` runs; undefined otherwise. */
+let missingCredentialCollector: Set<string> | undefined
+
+/**
+ * Run a synchronous resolver with every missing credential read as '' and named in `missing` instead of thrown.
+ * Every other check (URLs, schemes, enums, numbers, required models) still throws, so malformed configuration stays
+ * fatal while an unconfigured key only makes its feature unavailable.
+ */
+export function resolveToleratingMissingCredentials<T>(resolve: () => T): {readonly value: T; readonly missing: readonly string[]} {
+  const previous = missingCredentialCollector
+  const collector = new Set<string>()
+  missingCredentialCollector = collector
+  try {
+    const value = resolve()
+    return {value, missing: [...collector]}
+  } finally {
+    missingCredentialCollector = previous
+    for (const name of collector) previous?.add(name)
   }
 }
 
@@ -1020,10 +1052,7 @@ export function requireQwenRealtime(settings: Settings): QwenRealtimeConfig {
   if (voice === '') {
     throw new ConfigurationError('QWEN_REALTIME_VOICE 不能为空')
   }
-  const apiKey = stripLikePython(settings.dashscope_api_key ?? '')
-  if (apiKey === '') {
-    throw new ConfigurationError('缺少 DASHSCOPE_API_KEY')
-  }
+  const apiKey = requiredCredential(settings.dashscope_api_key, 'DASHSCOPE_API_KEY')
   return {url, model, voice, apiKey}
 }
 
@@ -1045,9 +1074,8 @@ export function requireIntegratedRealtime(settings: Settings): QwenRealtimeConfi
     const url = secureEndpoint(settings.stepfun_realtime_url, 'wss', 'STEPFUN_REALTIME_URL')
     const model = stripLikePython(settings.stepfun_realtime_model)
     const voice = stripLikePython(settings.stepfun_realtime_voice)
-    const apiKey = stripLikePython(settings.stepfun_api_key ?? '')
     if (model === '') throw new ConfigurationError('STEPFUN_REALTIME_MODEL 不能为空')
-    if (apiKey === '') throw new ConfigurationError('缺少 STEPFUN_API_KEY')
+    const apiKey = requiredCredential(settings.stepfun_api_key, 'STEPFUN_API_KEY')
     return Object.freeze({url, model, voice, apiKey})
   }
   const url = secureEndpoint(
@@ -1063,10 +1091,7 @@ export function requireIntegratedRealtime(settings: Settings): QwenRealtimeConfi
   if (voice === '') {
     throw new ConfigurationError('QWEN_REALTIME_VOICE 不能为空')
   }
-  const apiKey = stripLikePython(settings.dashscope_api_key ?? '')
-  if (apiKey === '') {
-    throw new ConfigurationError('缺少 DASHSCOPE_API_KEY')
-  }
+  const apiKey = requiredCredential(settings.dashscope_api_key, 'DASHSCOPE_API_KEY')
   return Object.freeze({url, model, voice, apiKey})
 }
 
@@ -1083,7 +1108,8 @@ export function resolveEmbeddingConnection(settings: Settings): {readonly baseUr
 export function resolveWatchModelConnection(settings: Settings): {readonly baseUrl: string; readonly apiKey: string} | null {
   const watchRoute = resolveModelRoute(settings, 'watch')
   if (watchRoute !== null) {
-    if (watchRoute.missing !== null) throw new ConfigurationError(`缺少 ${watchRoute.missing}`)
+    // Same path as the presets below, so resolveToleratingMissingCredentials can tolerate it.
+    if (watchRoute.missing !== null) return {baseUrl: watchRoute.baseUrl, apiKey: requiredCredential('', watchRoute.missing)}
     return {baseUrl: watchRoute.baseUrl, apiKey: watchRoute.apiKey}
   }
   const model = stripLikePython(settings.watch_model ?? '')
@@ -1111,10 +1137,12 @@ export function missingWatchModelCredential(settings: Settings): string | null {
   const watchRoute = resolveModelRoute(settings, 'watch')
   if (watchRoute !== null) return watchRoute.missing
   const model = stripLikePython(settings.watch_model ?? '')
+  // The same providers, in the same order, as resolveWatchModelConnection.
+  if (supportsVision('deepseek', model)) return stripLikePython(settings.deepseek_api_key ?? '') === '' ? 'DEEPSEEK_API_KEY' : null
+  if (supportsVision('stepfun', model)) return stripLikePython(settings.stepfun_api_key ?? '') === '' ? 'STEPFUN_API_KEY' : null
   if (supportsVision('qwen', model)) {
     return stripLikePython(settings.dashscope_api_key ?? '') === '' ? 'DASHSCOPE_API_KEY' : null
   }
-  if (supportsVision('deepseek', model)) return stripLikePython(settings.deepseek_api_key ?? '') === '' ? 'DEEPSEEK_API_KEY' : null
   if (supportsVision('ark', model)) return stripLikePython(settings.ark_api_key ?? '') === '' ? 'ARK_API_KEY' : null
   return null
 }
@@ -1211,11 +1239,9 @@ export function requireCascadedCredentials(
 }
 
 export function requireVolcengineRealtime(settings: Settings): VolcengineRealtimeConfig {
-  const arkApiKey = stripLikePython(settings.ark_api_key ?? '')
-  const ttsApiKey = stripLikePython(settings.doubao_bigmodel_api_key ?? '')
+  const arkApiKey = requiredCredential(settings.ark_api_key, 'ARK_API_KEY')
+  const ttsApiKey = requiredCredential(settings.doubao_bigmodel_api_key, 'DOUBAO_BIGMODEL_API_KEY')
   const asrApiKey = ttsApiKey
-  if (arkApiKey === '') throw new ConfigurationError('缺少 ARK_API_KEY')
-  if (ttsApiKey === '') throw new ConfigurationError('缺少 DOUBAO_BIGMODEL_API_KEY')
   if (settings.doubao_asr_chunk_ms <= 0) {
     throw new ConfigurationError('DOUBAO_ASR_CHUNK_MS 必须为正整数')
   }
@@ -1488,10 +1514,13 @@ export function requiredSetting(value: string, name: string): string {
   return normalized
 }
 
-function requiredCredential(value: string | null, name: string): string {
+/** A configured credential, or MissingCredentialError naming it (read as '' under resolveToleratingMissingCredentials). */
+export function requiredCredential(value: string | null | undefined, name: string): string {
   const normalized = stripLikePython(value ?? '')
-  if (normalized === '') throw new ConfigurationError(`缺少 ${name}`)
-  return normalized
+  if (normalized !== '') return normalized
+  if (missingCredentialCollector === undefined) throw new MissingCredentialError([name])
+  missingCredentialCollector.add(name)
+  return ''
 }
 
 function secureEndpoint(value: string, scheme: 'https' | 'wss', name: string): string {

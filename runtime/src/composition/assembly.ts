@@ -38,7 +38,7 @@ import {
   type ModelPort,
 } from '../core/causal-runtime.js'
 import { RealClock, type Clock } from '../core/clock.js'
-import { capabilitiesFromSettings, resolveSelectedModelConnection, resolveModelRoute, resolveProactivity, resolveWatchModelConnection, type ProviderModelConnection, type ResolvedModelRoute, type Settings } from '../config/config.js'
+import { capabilitiesFromSettings, resolveSelectedModelConnection, resolveModelRoute, resolveProactivity, resolveToleratingMissingCredentials, resolveWatchModelConnection, type ProviderModelConnection, type ResolvedModelRoute, type Settings } from '../config/config.js'
 import { MonotonicIdFactory, type IdFactory } from '../core/ids.js'
 import { GatewayCompressor } from '../model/model-adapters.js'
 import { unconfiguredModelGateway, OpenAIModelGateway, type MetricsSink, type ModelGateway } from '../model/model-gateway.js'
@@ -182,12 +182,15 @@ function resolveExecutors(
   return resolved
 }
 
-function requireApiKey(connection: ProviderModelConnection): string {
-  if (connection.baseUrl === '' || (connection.missing !== null && connection.apiKey === '')) {
-    // Never echo configuration values; the name is enough to act on.
-    throw new AssemblyError(`缺少 ${connection.missing ?? 'API_KEY'}`)
-  }
-  return connection.apiKey
+/** A missing endpoint is configuration and stays fatal; a missing key only leaves the lane unconfigured. */
+function requireEndpoint(connection: ProviderModelConnection): ProviderModelConnection {
+  // Never echo configuration values; the name is enough to act on.
+  if (connection.baseUrl === '') throw new AssemblyError(`缺少 ${connection.missing ?? 'API_KEY'}`)
+  return connection
+}
+
+function credentialMissing(connection: ProviderModelConnection): boolean {
+  return connection.missing !== null && connection.apiKey === ''
 }
 
 function requireTavilyApiKey(settings: Settings, capabilities: CapabilityRegistry): string {
@@ -310,10 +313,11 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
   const nativeWithoutSupport = settings.pipeline_mode === 'integrated' && settings.integrated_provider === 'personaplex'
   const selectedConnection = resolveSelectedModelConnection(settings)
   let baseGateway: ModelGateway | undefined = options.gateway
-  const legacyBaseGateway = (): ModelGateway => baseGateway ??= (nativeWithoutSupport || selectedConnection === null ? unconfiguredModelGateway : new OpenAIModelGateway({
+  const legacyBaseGateway = (): ModelGateway => baseGateway ??= (nativeWithoutSupport || selectedConnection === null
+    || credentialMissing(requireEndpoint(selectedConnection)) ? unconfiguredModelGateway : new OpenAIModelGateway({
     ...(options.onUsage?{onUsage:options.onUsage}:{}),
     baseUrl: selectedConnection.baseUrl,
-    apiKey: requireApiKey(selectedConnection),
+    apiKey: selectedConnection.apiKey,
     allowAnonymous: selectedConnection.provider === 'self-hosted',
     clock,
     ...(options.metrics === undefined ? {} : {metrics: options.metrics}),
@@ -340,10 +344,13 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
     throw new AssemblyError(`built-in executor cannot be overridden: ${suppliedReserved?.manifest.name ?? configuredReserved}`)
   }
   const watchModel = stripLikePython(routedSettings.watch_model ?? '') || routedSettings.fast_model
-  const watchConnection = watchRoute === null
+  // A vision watch model without its key fails per call, like an unconfigured routed lane.
+  const watchResolution = watchRoute === null
     && (cameraModuleEnabled || routedSettings.executors.some(name => ['browser', 'computer', 'mobile'].includes(name)))
-    ? resolveWatchModelConnection(routedSettings) : null
+    ? resolveToleratingMissingCredentials(() => resolveWatchModelConnection(routedSettings)) : null
+  const watchConnection = watchResolution?.value ?? null
   const watchGateway = watchRoute !== null ? routeGateway(watchRoute)
+    : watchResolution !== null && watchResolution.missing.length > 0 ? unconfiguredModelGateway
     : watchConnection === null ? baseGateway ?? supportGateway : new OpenAIModelGateway({
       ...(options.onUsage?{onUsage:options.onUsage}:{}),
       ...watchConnection, clock, ...(options.metrics === undefined ? {} : {metrics: options.metrics}),

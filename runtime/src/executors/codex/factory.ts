@@ -378,7 +378,7 @@ async function createProjectResource(
         approvalController: warmHome === null ? null : scopedApproval({work_id: randomUUID(), project: '', title: 'Codex startup'}),
       }))
       if (!isCodexTransport(startupTransport)) {
-        throw new CodexHostConfigurationError('codex_host_unavailable')
+        throw new CodexHostConfigurationError('codex_resource_failed')
       }
     }
     store = await ProjectStore.open({
@@ -488,7 +488,8 @@ async function createProjectResource(
       if (['state_busy', 'state_lock_failed', 'state_permissions', 'workspace_not_found', 'workspace_invalid'].includes(error.code)) throw error
       throw new CodexHostConfigurationError('codex_project_state_invalid')
     }
-    throw new CodexHostConfigurationError('codex_host_unavailable')
+    // Not "Codex is absent": a failure building the resource must not be mistaken for a missing CLI and degraded.
+    throw new CodexHostConfigurationError('codex_resource_failed')
   }
 }
 

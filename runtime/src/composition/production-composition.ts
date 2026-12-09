@@ -31,7 +31,7 @@ import {loadCapabilityRegistry} from '../config/capability-registry.js'
 import type {CodingBackendId} from '../config/coding-backends.js'
 import {prepareExternalMcp} from '../executors/mcp.js'
 import {overlaySpaceModelRoutes} from '../data-space/model-settings.js'
-import {loadSettings, memoryStatus, requireBlockingCredentials, requireIntegratedRealtime, withoutUncredentialedModules} from '../config/config.js'
+import {describeMissingBlockingCredentials, loadSettings, memoryStatus, requireIntegratedRealtime, resolveToleratingMissingCredentials, withoutUncredentialedModules, type Settings} from '../config/config.js'
 import {requireSelectedCascadedLlmConfig, requireSelectedCascadedRealtimeConfig} from '../config/cascaded-realtime-config.js'
 import {remoteClientMedia} from '../server/server-config.js'
 import type {ClientMedia} from '../server/client-protocol.js'
@@ -81,10 +81,8 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const spaceConfig=spaceConfigPath?readHostSpaceConfig(spaceConfigPath):undefined
   const loadedSettings = spaceConfig?scopeHostSpaceSettings(baseSettings,spaceConfig):baseSettings
   const media = remote ? remoteClientMedia(loadedSettings) : undefined
-  if (!remote) requireSelectedCascadedLlmConfig(loadedSettings)
-  else if (loadedSettings.pipeline_mode === 'integrated') requireIntegratedRealtime(loadedSettings)
-  else requireSelectedCascadedRealtimeConfig(loadedSettings)
-  if (remote) requireBlockingCredentials(loadedSettings)
+  // Malformed provider configuration fails startup here; an unconfigured key only makes voice/text unavailable.
+  for (const variable of missingStartupCredentials(loadedSettings, remote)) onDiagnostic(`[runtime-diagnostic] credential_missing variable=${variable}`)
   const usage=new UsageLedger(resolve(loadedSettings.blackboard_path.replace(/^~(?=\/)/u,homedir())+'.usage.sqlite'))
   ownership.own(()=>usage.close())
   const onUsage:UsageReporter=report=>{usage.add(report);reportUsage(publishUsage,report)}
@@ -94,8 +92,15 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const releaseExternal = ownership.own(() => externalMcp.close())
   const capabilities = externalMcp.capabilities
   // This entry owns the concrete Codex package; core gates injected adapters by their declared role.
-  const settings = capabilities.modules.coding.enabled ? loadedSettings : {
+  const codingSettings = capabilities.modules.coding.enabled ? loadedSettings : {
     ...loadedSettings, executors: loadedSettings.executors.filter(name => name !== 'codex'),
+  }
+  // A GUI executor whose model connection is not configured is left out; set-but-invalid values still fail below.
+  const unconfiguredGui = unconfiguredGuiExecutors(codingSettings, environment)
+  for (const variable of unconfiguredGui.missing) onDiagnostic(`[runtime-diagnostic] credential_missing variable=${variable}`)
+  for (const name of unconfiguredGui.executors) onDiagnostic(`[runtime-diagnostic] executor_unavailable name=${name} code=credential_missing`)
+  let settings: Settings = unconfiguredGui.executors.length === 0 ? codingSettings : {
+    ...codingSettings, executors: codingSettings.executors.filter(name => !unconfiguredGui.executors.includes(name)),
   }
   for (const override of capabilities.overrides) onDiagnostic(`[capability-override] ${override}`)
   const knowledge = await prepareKnowledge(settings, capabilities, stop.signal,onUsage)
@@ -110,7 +115,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     pipeline: settings.pipeline_mode,
     provider: settings.pipeline_mode === 'cascaded' ? settings.cascade_llm_provider : settings.integrated_provider,
     model: settings.pipeline_mode === 'cascaded'
-      ? requireSelectedCascadedLlmConfig(settings).config.model
+      ? resolveToleratingMissingCredentials(() => requireSelectedCascadedLlmConfig(settings)).value.config.model
       : settings.integrated_provider === 'stepfun' ? settings.stepfun_realtime_model
       : settings.integrated_provider === 'openai' ? settings.openai_realtime_model
       : settings.integrated_provider === 'gemini' ? settings.gemini_realtime_model : settings.qwen_realtime_model,
@@ -144,44 +149,57 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   if (browser !== undefined) ownership.own(() => browser.close())
   const guiExecutors = [...(mobile === undefined ? [] : [mobile]),
     ...(computer === undefined ? [] : [computer]), ...(browser === undefined ? [] : [browser])]
-  const codexResource = !capabilities.modules.coding.enabled || !settings.executors.includes('codex')
+  const codexOutcome = !capabilities.modules.coding.enabled || !settings.executors.includes('codex')
     ? null
     : await (async () => {
       const {createCodexAssemblyResource, createProductionCodexHost, resolveCodingHostConfig, prepareManagedCodexMcp,
-        createAcpBackendRouting, loadWindowsGuardianFactoryFromResources} = await import('../executors/codex/host.js')
-      const sourceResourcesPath = environment.CODEX_RESOURCES_PATH
-      const codexHost = createProductionCodexHost(settings, {
-        ...(sourceResourcesPath === undefined ? {} : {resourcesPath: sourceResourcesPath}),
-        onDiagnostic: code => onDiagnostic(`[runtime-diagnostic] ${code}`),
-      })
-      // Readiness follows the selected default backend: Codex is required only when it is the default.
-      const codexConfig = resolveCodingHostConfig(settings, codexHost.catalog)
-      if (codexConfig === null) return null
-      const resourcesPath = sourceResourcesPath ?? (process as NodeJS.Process & {resourcesPath?: string}).resourcesPath
-      const acpProcessFactory = process.platform === 'win32' && resourcesPath !== undefined
-        ? loadWindowsGuardianFactoryFromResources({resourcesPath, platform: process.platform, arch: process.arch}) ?? undefined : undefined
-      return await createCodexAssemblyResource({
-        backends: createAcpBackendRouting({initialBackend: settings.coding_backend, environment, capabilities,
-          ...(knowledge === undefined ? {} : {knowledgeEntries: knowledge.codexEntries}),
-          approvalMode: settings.codex_approval_mode, workingInterval: codexConfig.workingInterval,
-          ...(acpProcessFactory === undefined ? {} : {processFactory: acpProcessFactory})}),
-        managedMcp: prepareManagedCodexMcp(capabilities, knowledge?.codexEntries),
-        config: codexConfig,
-        composition: 'realtime',
-        ...(sharedApproval === undefined ? {} : {sharedApprovalController: sharedApproval}),
-        transportFactory: codexHost.transportFactory,
-        clock,
-        idFactory: () => randomUUID().replaceAll('-', ''),
-        onDiagnostic: code => {
-          telemetry.record('executor.diagnostic', {code})
-          onDiagnostic(code)
-        },
-        codexApprovalBroker: {
-          publish: view => { publishExecutorApproval(view) },
-        },
-        ...(codexHost.projectHost === null ? {} : {projectHost: codexHost.projectHost}),
-      })
+        createAcpBackendRouting, loadWindowsGuardianFactoryFromResources, CodexHostConfigurationError} = await import('../executors/codex/host.js')
+      // No usable Codex CLI makes coding unavailable, not startup; workspace, path and native-host errors stay fatal.
+      const cliMissing = (error: unknown): boolean => {
+        if (!(error instanceof CodexHostConfigurationError) || error.code !== 'codex_host_unavailable') return false
+        onDiagnostic('[runtime-diagnostic] coding_unavailable code=codex_host_unavailable')
+        return true
+      }
+      try {
+        const sourceResourcesPath = environment.CODEX_RESOURCES_PATH
+        const codexHost = createProductionCodexHost(settings, {
+          ...(sourceResourcesPath === undefined ? {} : {resourcesPath: sourceResourcesPath}),
+          onDiagnostic: code => onDiagnostic(`[runtime-diagnostic] ${code}`),
+        })
+        // Readiness follows the selected default backend: Codex is required only when it is the default.
+        const codexConfig = resolveCodingHostConfig(settings, codexHost.catalog)
+        if (codexConfig === null) return null
+        const resourcesPath = sourceResourcesPath ?? (process as NodeJS.Process & {resourcesPath?: string}).resourcesPath
+        const acpProcessFactory = process.platform === 'win32' && resourcesPath !== undefined
+          ? loadWindowsGuardianFactoryFromResources({resourcesPath, platform: process.platform, arch: process.arch}) ?? undefined : undefined
+        return await createCodexAssemblyResource({
+          backends: createAcpBackendRouting({initialBackend: settings.coding_backend, environment, capabilities,
+            ...(knowledge === undefined ? {} : {knowledgeEntries: knowledge.codexEntries}),
+            approvalMode: settings.codex_approval_mode, workingInterval: codexConfig.workingInterval,
+            ...(acpProcessFactory === undefined ? {} : {processFactory: acpProcessFactory})}),
+          managedMcp: prepareManagedCodexMcp(capabilities, knowledge?.codexEntries),
+          config: codexConfig,
+          composition: 'realtime',
+          ...(sharedApproval === undefined ? {} : {sharedApprovalController: sharedApproval}),
+          transportFactory: codexHost.transportFactory,
+          clock,
+          idFactory: () => randomUUID().replaceAll('-', ''),
+          onDiagnostic: code => {
+            telemetry.record('executor.diagnostic', {code})
+            onDiagnostic(code)
+          },
+          codexApprovalBroker: {
+            publish: view => { publishExecutorApproval(view) },
+          },
+          ...(codexHost.projectHost === null ? {} : {projectHost: codexHost.projectHost}),
+        })
+      } catch (error) {
+        if (cliMissing(error)) return 'unavailable' as const
+        throw error
+      }
     })()
+  if (codexOutcome === 'unavailable') settings = {...settings, executors: settings.executors.filter(name => name !== 'codex')}
+  const codexResource = codexOutcome === 'unavailable' ? null : codexOutcome
   const releaseCodex = codexResource === null ? undefined : ownership.own(() => codexResource.close())
   if (codexResource !== null) onCoding?.(codexResource)
   const conversationOwner:{host?:PersonalAgentHost}={}
@@ -392,4 +410,29 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
       try { await phoneQueue; await closePhone(); await Promise.all(guiExecutors.map(phone => phone.close())) } finally { closeSharedApproval(); telemetry.close(); await usage.close() }
     },
   }
+}
+
+/**
+ * The credentials the selected text (desktop) or voice (remote) provider is missing. The same resolvers the assembly
+ * uses run here first, so malformed configuration still fails startup; a missing key is only reported, and the
+ * assembly answers with `voice_unavailable code=realtime_credential_missing` until it is configured.
+ */
+export function missingStartupCredentials(settings: Settings, remote: boolean): readonly string[] {
+  const {missing} = resolveToleratingMissingCredentials(() => {
+    if (!remote) requireSelectedCascadedLlmConfig(settings)
+    else if (settings.pipeline_mode === 'integrated') requireIntegratedRealtime(settings)
+    else requireSelectedCascadedRealtimeConfig(settings)
+  })
+  const blocking = remote ? describeMissingBlockingCredentials(settings).missing : []
+  return [...new Set([...missing, ...blocking])]
+}
+
+/** GUI executors read one shared model connection; left unset, it is unconfigured rather than malformed. */
+const GUI_MODEL_VARIABLES = ['EXECUTOR_BASE_URL', 'EXECUTOR_MODEL', 'EXECUTOR_MODEL_FAMILY', 'EXECUTOR_API_KEY'] as const
+
+/** Selected GUI executors to leave out because their model connection is not configured, and the variables missing. */
+export function unconfiguredGuiExecutors(settings: Settings, environment: NodeJS.ProcessEnv): {readonly executors: readonly string[]; readonly missing: readonly string[]} {
+  const selected = settings.executors.filter(name => name === 'mobile' || name === 'computer' || name === 'browser')
+  const missing = GUI_MODEL_VARIABLES.filter(name => !environment[name]?.trim())
+  return selected.length === 0 || missing.length === 0 ? {executors: [], missing: []} : {executors: selected, missing}
 }

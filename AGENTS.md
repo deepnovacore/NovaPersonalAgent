@@ -13,3 +13,13 @@
 - Place build outputs and compiler caches on local internal storage, namespaced per worktree.
 - Namespace output directories by canonical worktree path and chat ID. Concurrent chats in the same checkout must not share mutable build outputs.
 - Clean only the current chat's output directory. Avoid build commands that clean shared `runtime/dist` or desktop build directories while other chats are using them.
+
+# Provider failures never block startup
+
+- No external provider failure may fail app or server startup, or stop a running process. That includes arrears, rate limits, rejected or revoked keys, network outages and unreachable services. Only the affected feature degrades: it reports "unavailable" with a reason code and retries.
+- Startup may fail only for genuine local problems: malformed configuration, filesystem permissions, or a store that is locked or corrupt.
+- Connectivity belongs to the feature, not to process liveness. Example: the desktop voice service (`RealtimeService`, `providerRecovery: 'retry'`) keeps the runtime serving and records `voice_unavailable code=…` when its provider fails. Per-conversation voice graphs use `'stop'`, because their owner notifies the user.
+
+# Tests
+
+- Full runtime runs can ignore the mem0/native-sqlite tests when the shared `node_modules` lacks a `better-sqlite3` binding for the current Node. These are `mem0-store`, `memory-engine-composition`, `memory-engine-style-consumption` and `memory-recall-projection`. They fail with `STORE_READ_FAILED` / `personal_memory_error`. That is an environment problem, not a regression; `npm rebuild better-sqlite3` restores them. Do not delete or skip them in code.
