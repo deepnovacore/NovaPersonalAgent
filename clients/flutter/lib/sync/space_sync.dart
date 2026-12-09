@@ -18,6 +18,7 @@ import 'member_chain.dart';
 import 'owner_prefs.dart';
 import 'op_log.dart';
 import 'sync_crypto.dart';
+import 'task_mode.dart';
 import '../telemetry/telemetry.dart';
 
 // One Space's link to its hub (11, 12): the device's keys, the member chain,
@@ -273,6 +274,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     await SpacePush.forget(localSpace, store);
     if (directory == null) return;
     await OwnerPrefsStore.forget(directory);
+    await TaskModeStore.forget(directory);
     for (final name in [
       'sync-owner.json',
       'conversation-sync.json',

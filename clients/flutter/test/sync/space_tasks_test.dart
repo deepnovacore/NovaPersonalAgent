@@ -6,6 +6,7 @@ import 'package:nova_mobile/sync/device_calls.dart' show DeviceCallError;
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/space_approvals.dart';
 import 'package:nova_mobile/sync/space_tasks.dart';
+import 'package:nova_mobile/sync/task_mode.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 
 import '../support/sync_fake_hub.dart';
@@ -77,6 +78,7 @@ class _Device {
     Duration hold = approvalHold,
     int failDeliver = 0,
     ParkedTasks? parked,
+    TaskMode Function()? mode,
   }) : _failures = failDeliver,
        model = WorkModel(
          name,
@@ -101,6 +103,7 @@ class _Device {
       parked: parked,
       name: (d) => _names[d] ?? d,
       now: now,
+      mode: mode,
     )..bind(model);
     log = OpLog.open(
       name: 'work',
@@ -301,6 +304,60 @@ void main() {
     expect(states[moving], TaskCardState.cancelled);
     expect(phone.messages, isEmpty);
   });
+
+  test(
+    'task mode: auto asks for nothing ordinary; confirm asks and "这个任务里都允许" covers the rest; read_only refuses without a card',
+    () async {
+      final hub = FakeHub('space-1'), keys = Keyring();
+      var mode = TaskMode.auto;
+      final phone = _Device(hub, keys, 'phone');
+      final mac = _Device(hub, keys, 'mac', executor: true, mode: () => mode);
+      _create(phone);
+      await phone.round();
+      await mac.round();
+      await mac.round();
+      final run = mac.executor!.runs.single;
+      ApprovalAsk step(String detail) =>
+          (summary: '运行命令', title: null, detail: detail);
+      expect(await run.approve(step('npm test'), false), isTrue);
+      await mac.round();
+      await phone.round();
+      expect(phone.approvals.cards(), isEmpty, reason: 'auto: no card');
+
+      // Changed mid-run: the next step reads it.
+      mode = TaskMode.confirm;
+      final first = run.approve(step('npm install -D vitest@3'), false);
+      await mac.round();
+      await phone.round();
+      final card = phone.approvals.cards().single;
+      expect(card.critical, isFalse);
+      expect(
+        phone.approvals.answer(card.approval, 'approve', forTask: true),
+        isNull,
+      );
+      await phone.round();
+      await mac.round();
+      expect(await first, isTrue);
+      expect(await run.approve(step('npm test'), false), isTrue);
+      await mac.round();
+      await phone.round();
+      expect(phone.approvals.cards(), hasLength(1), reason: 'covered');
+
+      mode = TaskMode.readOnly;
+      expect(await run.approve(step('npm test'), false), isFalse);
+      expect(
+        await run.approve((
+          summary: '删除 12 个文件',
+          title: null,
+          detail: null,
+        ), true),
+        isFalse,
+      );
+      await mac.round();
+      await phone.round();
+      expect(phone.approvals.cards(), hasLength(1), reason: 'no new card');
+    },
+  );
 
   test(
     'a task never asks for an ordinary step; a critical one asks; a released one parks and reruns',

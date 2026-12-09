@@ -1,5 +1,5 @@
 import {OwnerGateCache} from '../personal-agent/owner-gate.js'
-import {SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
+import {readTaskMode, SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
 import {distinctNames} from '../personal-agent/device-mention.js'
 import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
 import {desktopCredentials} from '../desktop/space-credentials.js'
@@ -873,12 +873,13 @@ export class RealtimeAssembly {
         }
         if (this.#spaceTasks === undefined) {
           // 15 §P4: tasks the other devices hand to this desktop run as Builds; results of its own come back here.
-          const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host)
+          const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host), directory = this.#spaceDirectory
           const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
             executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
             parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
             stepsFile: join(this.#spaceDirectory, 'space-tasks-steps.json'),
+            mode: () => readTaskMode(directory),
             name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
           // 12 §7.1: "查看进展" from another device reaches the memory worker, which hands it here.
