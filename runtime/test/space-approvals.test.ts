@@ -58,20 +58,15 @@ test('every device sees the card; the first answer in hub order wins and the req
   assert.deepEqual(mac.model.snapshot(), phone.model.snapshot())
 })
 
-test('a critical approval: never answered by its requester; approving needs local authentication; no blanket allow', async () => {
+test('a critical approval: never answered by its requester; one tap to approve; no blanket allow', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const mac = device(hub, keys, 'mac'), phone = device(hub, keys, 'phone')
   const {approval, outcome} = mac.approvals.request({task: null, critical: true, ask: {summary: '删除 12 个文件'}})
   await mac.round()
   await phone.round()
   assert.equal(mac.approvals.cards()[0]?.answerable, false)
-  assert.deepEqual(mac.approvals.answer(approval, 'approve', {verified: true}), {error: 'own_critical'})
-  const refused = phone.approvals.answer(approval, 'approve')
-  assert.deepEqual(refused, {error: 'local_auth_required', summary: '删除 12 个文件', binding: 1})
-  // A verified retry must carry the binding it was prompted for.
-  assert.equal((phone.approvals.answer(approval, 'approve', {verified: true}) as {error?: string}).error, 'local_auth_required')
-  assert.equal((phone.approvals.answer(approval, 'approve', {verified: true, binding: 2}) as {error?: string}).error, 'local_auth_required')
-  assert.deepEqual(phone.approvals.answer(approval, 'approve', {verified: true, forTask: true, binding: 1}), {ok: true})
+  assert.deepEqual(mac.approvals.answer(approval, 'approve'), {error: 'own_critical'})
+  assert.deepEqual(phone.approvals.answer(approval, 'approve', {forTask: true}), {ok: true})
   await phone.round()
   await mac.round()
   assert.deepEqual(await outcome, {decision: 'approve', forTask: false})

@@ -54,17 +54,24 @@ const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
 }
 /**
  * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
- * deleting, force-pushing, privileged commands, moving or re-permissioning files, code fetched or given inline, and (decided in `ask`)
- * file access outside the project.
+ * deleting, privileged commands, rewriting git history and (decided in `ask`) file access outside the project. Inline code, pipes
+ * and other commands are covered once the user allows the whole task.
  */
-export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command))
+export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command)||gitRewritesHistory(command))
+// A quote before a name still counts (`bash -c "rm -rf x"`, `'rm' x`), so a quoted word in plain text can ask once too.
 const SPACE_CRITICAL_COMMAND=new RegExp([
- String.raw`(^|[\s;&|(/\\\x60])(rm|unlink|rmdir|rd|del|erase|sudo|su|doas|shred|mkfs|dd|format|remove-item|ri|clear-content|mv|move|move-item|ren|rename|chmod|chown|chflags|icacls|takeown|ln|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|invoke-expression|iex|start-process|eval|exec|source|xargs|osascript)(\s|$)`,
- String.raw`(^|[\s;&|(/\\\x60])(python[0-9.]*|py|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh|pwsh|powershell|cmd)(\.exe)?\s+(-[A-Za-z]*[ce]\b|\/c\b|-command\b|-encodedcommand\b|-\s*$|-\s*[;&|])`,
- String.raw`\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh|pwsh|powershell)\b`,
- String.raw`(^|[;&|(]\s*)\.\s|\$\(|\x60`,
- String.raw`\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b`,
+ String.raw`(^|[\s;&|(/\\\x60"'])(rm|unlink|rmdir|rd|del|erase|shred|mkfs|dd|format|remove-item|ri|clear-content|sudo|su|doas)(\.exe)?["']?(\s|$)`,
+ String.raw`\bfind\s.*\s-delete\b`,
 ].join('|'),'iu')
+/**
+ * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`
+ * or `push` with a force flag or `+ref`, is critical, however it is quoted, nested or continued.
+ */
+export function gitRewritesHistory(command:string):boolean{
+ if(!/\bgit(\.exe)?\b/iu.test(command))return false
+ return /\bclean\b/iu.test(command)||/\breset\b/iu.test(command)&&/--hard\b/iu.test(command)||
+  /\bpush\b/iu.test(command)&&/(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])/iu.test(command)
+}
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench

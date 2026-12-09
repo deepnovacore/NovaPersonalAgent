@@ -200,6 +200,7 @@ import '../sync/hub_client.dart' show HubFailure;
 import '../ledger/ledger.dart' show LedgerFailure;
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
+import 'app_layer.dart';
 import 'space_task_cards.dart';
 import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
@@ -331,7 +332,7 @@ class NovaApp extends StatelessWidget {
       builder: (context, locale, _) => Localizations.override(
         context: context,
         locale: locale,
-        child: _appearance(child),
+        child: _appearance(NovaAppLayerHost(child: child)),
       ),
     ),
     home:
@@ -1029,6 +1030,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   void initState() {
     super.initState();
+    NovaAppLayer.instance.show(_approvalLayer);
     _redeemed;
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
@@ -2072,6 +2074,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 15 §P5: approval cards from the Space's work log, on every device.
   late final _approvals = SpaceApprovals(
     members: () => _spaceLogs?.sync.chain.members.keys.toSet(),
+  );
+
+  /// Board 12-09: the approval cards live in the app's own layer, above
+  /// every page and every route pushed later.
+  String? _layerLanguage;
+  Widget _approvalLayer(BuildContext context) => SpaceApprovalCards(
+    approvals: _approvals,
+    names: () => _spaceLogs?.sync.deviceNames ?? {},
+    language: language,
   );
 
   /// 15 §P4: tasks handed between the Space's devices. A task handed to the
@@ -4373,6 +4384,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    NovaAppLayer.instance.hide(_approvalLayer);
     _conversationClears.dispose();
     _tasks.interrupt();
     _tasks.dispose();
@@ -5037,6 +5049,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   @override
   Widget build(BuildContext context) {
     _publishHomeWidgets();
+    // The approval layer builds outside this tree: tell it when the app
+    // language it shows changed.
+    if (_layerLanguage != language) {
+      _layerLanguage = language;
+      NovaAppLayer.instance.refresh();
+    }
     final host = agentCore;
     final selectedChat = chatId;
     final selectedHost = host == null || selectedChat == null
@@ -5462,12 +5480,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                   ),
                                 if (compactCall && !callInHeader)
                                   _compactCallPanel(),
-                                SpaceApprovalCards(
-                                  approvals: _approvals,
-                                  names: () =>
-                                      _spaceLogs?.sync.deviceNames ?? {},
-                                  language: language,
-                                ),
                                 SpaceTaskCards(
                                   tasks: _tasks,
                                   names: () =>

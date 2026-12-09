@@ -359,7 +359,7 @@ void main() {
       expect(phone.tasks.cards().single.state, TaskCardState.running);
       final released = phone.approvals.cards().firstWhere((c) => c.critical);
       expect(
-        phone.approvals.answer(released.approval, 'approve', verified: true),
+        phone.approvals.answer(released.approval, 'approve'),
         isNull,
       );
       await phone.round();
@@ -400,7 +400,7 @@ void main() {
     // Answered while the executor is not running.
     await phone.round();
     final card = phone.approvals.cards().firstWhere((c) => c.critical);
-    phone.approvals.answer(card.approval, 'approve', verified: true);
+    phone.approvals.answer(card.approval, 'approve');
     await phone.round();
     final again = _Device(
       hub,
@@ -470,7 +470,7 @@ void main() {
       await _tick();
       await phone.round();
       final card = phone.approvals.cards().firstWhere((c) => c.critical);
-      phone.approvals.answer(card.approval, 'approve', verified: true);
+      phone.approvals.answer(card.approval, 'approve');
       await phone.round();
       await mac.round();
       await mac.round();

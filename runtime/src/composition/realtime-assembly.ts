@@ -761,13 +761,13 @@ export class RealtimeAssembly {
     return this.#spaceApprovals
   }
 
-  /** Answers a card from this desktop; `verified` only after the person passed Touch ID in the main process (Q15). */
+  /** Answers a card from this desktop. */
   answerSpaceApproval(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
     const approvals = this.#spaceApprovals
     if (approvals === undefined) return {error: 'unavailable'}
-    const {approval, decision, for_task: forTask, verified, binding} = input
+    const {approval, decision, for_task: forTask} = input
     if (typeof approval !== 'string' || (decision !== 'approve' && decision !== 'deny')) return {error: 'invalid'}
-    return approvals.answer(approval, decision, {forTask: forTask === true, verified: verified === true, ...(typeof binding === 'number' ? {binding} : {})})
+    return approvals.answer(approval, decision, {forTask: forTask === true})
   }
 
   /** Replace the audible conversation and its durable blackboard while preserving external work. */

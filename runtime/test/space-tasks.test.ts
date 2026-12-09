@@ -236,7 +236,7 @@ test('approvals inside a task go to every device; "这个任务里都允许" cov
   await phone.round()
   assert.equal(phone.tasks.cards()[0]?.state, 'running', 'still claimed while it waits for the answer')
   const released = phone.approvals.cards().find(c => c.critical)!
-  assert.equal(phone.approvals.answer(released.approval, 'approve', {verified: true, binding: 1}).hasOwnProperty('ok'), true)
+  assert.equal(phone.approvals.answer(released.approval, 'approve').hasOwnProperty('ok'), true)
   await phone.round()
   await mac.round()
   assert.equal(mac.executor!.runs.length, 2, 'approved later: the task runs again from the start')
@@ -352,7 +352,7 @@ test('a run that ends with a result after its approval was released is not start
   await tick()
   await phone.round()
   const card = phone.approvals.cards().find(c => c.critical)!
-  phone.approvals.answer(card.approval, 'approve', {verified: true, binding: 1})
+  phone.approvals.answer(card.approval, 'approve')
   await phone.round()
   await mac.round()
   await mac.round()
