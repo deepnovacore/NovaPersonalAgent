@@ -14,10 +14,11 @@
 # Environment variables win over the file.
 #
 # Usage: release_endpoints.sh [--require]
-#   --require  fail unless the hub is set (release builds); without a push
-#              gateway the build simply never registers for wakeups,
-#              without a statistics endpoint it sends no statistics, and
-#              without an RTC origin the build offers no avatar call
+#   --require  fail unless the hub and the statistics endpoint are set
+#              (release builds: a release without the statistics address
+#              would silently send nothing); without a push gateway the
+#              build simply never registers for wakeups, and without an RTC
+#              origin the build offers no avatar call
 set -euo pipefail
 require=0
 case "${1:-}" in
@@ -41,7 +42,7 @@ for pair in "NOVA_HUB_URL=$hub" "NOVA_PUSH_GATEWAY_URL=$push" "NOVA_TELEMETRY_UR
   # One spelling of each address: clients compare it with what a Space stored (no trailing slash).
   while [[ "$value" == */ ]]; do value="${value%/}"; done
   if [[ -z "$value" ]]; then
-    if (( require )) && [[ "$name" == NOVA_HUB_URL ]]; then
+    if (( require )) && [[ "$name" == NOVA_HUB_URL || "$name" == NOVA_TELEMETRY_URL ]]; then
       echo "$name is not set (environment or $file)" >&2
       exit 65
     fi
