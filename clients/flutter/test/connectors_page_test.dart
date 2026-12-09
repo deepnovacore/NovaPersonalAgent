@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoTextField;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -630,7 +631,12 @@ void main() {
     await tester.pumpAndSettle();
     // Search needs no key; Amap connects by adding one.
     expect(_state(tester, 'search'), '已连接');
+    // Connect chooses the account first: Bailian, or the user's own key.
     await tester.tap(_end('connect', 'amap'));
+    await tester.pumpAndSettle();
+    expect(find.text('用我自己的高德 Key'), findsOneWidget);
+    await tester.tap(find.text('用百炼 Key'));
+    await tester.pumpAndSettle();
     expect(keys, 1);
 
     await tester.tap(find.text('添加 MCP 服务'));
@@ -645,6 +651,34 @@ void main() {
     expect(find.text('添加 MCP 服务'), findsNothing);
     expect(find.text('联网搜索'), findsNothing);
     expect(find.text('高德地图'), findsNothing);
+  });
+
+  testWidgets('Amap out of quota offers the own key; a refused key keeps the '
+      'field as typed', (tester) async {
+    final hub = await _bailianHub(tester, failure: 'mcp_rate_limited');
+    await tester.pumpWidget(_app(hub: hub));
+    await tester.pump();
+    expect(_state(tester, 'amap'), '额度用完了');
+    await tester.tap(find.text('高德地图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('用我自己的高德 Key'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('amap-key')), 'not-a-key');
+    await tester.tap(find.byKey(const ValueKey('amap-key-save')));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+    // Still up, with the reason and what was typed.
+    expect(find.textContaining('这个 Key 不能用'), findsOneWidget);
+    expect(
+      tester
+          .widget<CupertinoTextField>(find.byKey(const ValueKey('amap-key')))
+          .controller!
+          .text,
+      'not-a-key',
+    );
+    expect(hub.hasOwnAmapKey, isFalse);
   });
 
   testWidgets('an unreachable Amap retries, not the key', (tester) async {
