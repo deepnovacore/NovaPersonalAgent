@@ -93,14 +93,19 @@ class McpServerRows {
     );
   }
 
-  /// Amap comes with a Bailian key: Connect adds one, and a key that stopped
-  /// working is the one amber fix.
+  /// Amap runs on a Bailian key or on the user's own Amap key (board
+  /// amap-own-key-1209). Connect, and a tap on a working row, choose which; a
+  /// key that stopped working is the one amber fix, for whichever is in use.
   Widget amapRow(BuildContext context, {Future<void> Function()? onAddKey}) {
     final source = _builtin('amap');
+    final own = hub.hasOwnAmapKey;
     void retry() => unawaited(hub.reload());
+    Future<void> choose() => chooseAmap(context, onAddKey: onAddKey);
+    Future<void> fix() async =>
+        own ? await enterAmapKey(context) : await onAddKey?.call();
     final unreachable = ConnectorState(t('连不上', 'Can’t connect'));
-    final (end, onTap) = !hub.hasBailianKey
-        ? (ConnectorConnect(onAddKey), onAddKey)
+    final (end, onTap) = !hub.hasBailianKey && !own
+        ? (ConnectorConnect(choose), choose)
         : source == null
         // A key is saved but nothing loaded at all (storage, say).
         ? (unreachable, retry)
@@ -109,22 +114,25 @@ class McpServerRows {
               ConnectorState(t('工具有变化', 'Tools changed')),
               () => unawaited(review(context, source)),
             ),
-            McpStatus.ready => (ConnectorState(t('已连接', 'Connected')), null),
+            McpStatus.ready => (ConnectorState(t('已连接', 'Connected')), choose),
             McpStatus.unauthorized => (
-              ConnectorFix(t('重新连接', 'Reconnect'), onAddKey),
-              onAddKey,
+              ConnectorFix(t('重新连接', 'Reconnect'), fix),
+              fix,
             ),
-            McpStatus.notEnabled => (
+            McpStatus.notEnabled when !own => (
               ConnectorFix(
                 t('去开启', 'Turn on'),
                 () => unawaited(openBailianConsole()),
               ),
               () => unawaited(openBailianConsole()),
             ),
+            McpStatus.notEnabled ||
             McpStatus.unreachable => (unreachable, retry),
+            // Out of quota is where the user's own key helps most: choose.
+            // Unreachable stays a retry; another key would not reach it.
             McpStatus.rateLimited => (
               ConnectorState(t('额度用完了', 'Out of quota')),
-              retry,
+              choose,
             ),
             McpStatus.unknown => (
               ConnectorState(t('正在连接…', 'Connecting…')),
@@ -135,10 +143,82 @@ class McpServerRows {
       id: 'amap',
       icon: AppIconTile.amap(),
       title: t('高德地图', 'Amap'),
+      subtitle: own
+          ? t('自有 Key', 'Your own key')
+          : hub.hasBailianKey
+          ? t('百炼', 'Bailian')
+          : null,
       language: language,
       end: end,
       onTap: onTap == null ? null : () => onTap(),
     );
+  }
+
+  /// Bailian or the user's own Amap key. Choosing Bailian deletes the own key.
+  Future<void> chooseAmap(
+    BuildContext context, {
+    Future<void> Function()? onAddKey,
+  }) async {
+    final own = hub.hasOwnAmapKey;
+    final current = t(' · 当前', ' · current');
+    final choice = await showNovaActions(
+      context,
+      language: language,
+      title: t(
+        '高德地图用哪个账号？自有 Key 走高德官方服务，额度归你，还多了行程地图、导航和打车唤端。',
+        'Which account should Amap use? Your own key goes to Amap’s own service, with your own quota, plus trip maps, navigation and ride links.',
+      ),
+      actions: [
+        (
+          value: 'bailian',
+          label:
+              '${t('用百炼 Key', 'Use the Bailian key')}${own || !hub.hasBailianKey ? '' : current}',
+          destructive: false,
+        ),
+        (
+          value: 'own',
+          label:
+              '${t('用我自己的高德 Key', 'Use my own Amap key')}${own ? current : ''}',
+          destructive: false,
+        ),
+      ],
+    );
+    if (!context.mounted || _disposed) return;
+    if (choice == 'own') await enterAmapKey(context);
+    if (choice == 'bailian') {
+      if (!hub.hasBailianKey) await onAddKey?.call();
+      if (own && hub.hasBailianKey) await hub.clearAmapKey();
+    }
+  }
+
+  /// The own-key form: saved only once Amap answers with it. The dialog
+  /// stays up while the key is tried, keeps what was typed and says why
+  /// when it is refused.
+  Future<void> enterAmapKey(BuildContext context) async {
+    if (!context.mounted || _disposed) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (_) => _AmapKeyDialog(language: language, submit: _saveAmapKey),
+    );
+  }
+
+  /// Null once saved; otherwise what to tell the user.
+  Future<String?> _saveAmapKey(String key) async {
+    try {
+      await hub.setAmapKey(key);
+      return null;
+    } on McpFailure catch (failure) {
+      return switch (failure.code) {
+        'mcp_invalid_endpoint' || 'mcp_unauthorized' => t(
+          '这个 Key 不能用。要在高德开放平台创建「Web 服务」类型的 Key。',
+          'That key doesn’t work. Create a “Web Service” key on the Amap open platform.',
+        ),
+        'mcp_rate_limited' => t('这个 Key 的额度用完了。', 'That key is out of quota.'),
+        _ => t('连不上高德，请稍后再试。', 'Couldn’t reach Amap. Try again later.'),
+      };
+    } catch (_) {
+      return t('没能保存，请重试。', 'Couldn’t save. Try again.');
+    }
   }
 
   String _state(McpToolSource source) => switch (source.status) {
@@ -383,6 +463,95 @@ class _AddServerDialogState extends State<_AddServerDialog> {
             header: _header.text,
           )),
           child: Text(t('添加', 'Add')),
+        ),
+      ],
+    );
+  }
+}
+
+/// One field: the user's own Amap Web Service key. It tries the key itself,
+/// so a refusal keeps the field as typed.
+class _AmapKeyDialog extends StatefulWidget {
+  const _AmapKeyDialog({required this.language, required this.submit});
+  final String language;
+  final Future<String?> Function(String key) submit;
+
+  @override
+  State<_AmapKeyDialog> createState() => _AmapKeyDialogState();
+}
+
+class _AmapKeyDialogState extends State<_AmapKeyDialog> {
+  final _key = TextEditingController();
+  String? _problem;
+  bool _busy = false;
+
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void dispose() {
+    _key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
+    final problem = await widget.submit(_key.text);
+    if (!mounted) return;
+    if (problem == null) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _problem = problem;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _problem;
+    return CupertinoAlertDialog(
+      title: Text(t('高德 Web 服务 Key', 'Amap Web Service key')),
+      content: Column(
+        children: [
+          if (shown != null) ...[
+            const SizedBox(height: 8),
+            Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            t(
+              '只存在这台手机的安全存储里，不同步。保存前先连一次确认可用。',
+              'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
+            ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          CupertinoTextField(
+            key: const ValueKey('amap-key'),
+            controller: _key,
+            enabled: !_busy,
+            placeholder: t('粘贴 Key', 'Paste the key'),
+            autocorrect: false,
+            obscureText: true,
+          ),
+        ],
+      ),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: Text(t('取消', 'Cancel')),
+        ),
+        CupertinoDialogAction(
+          key: const ValueKey('amap-key-save'),
+          isDefaultAction: true,
+          onPressed: _busy ? null : () => unawaited(_save()),
+          child: _busy
+              ? const CupertinoActivityIndicator()
+              : Text(t('保存并连接', 'Save and connect')),
         ),
       ],
     );

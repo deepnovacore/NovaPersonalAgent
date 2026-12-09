@@ -215,38 +215,47 @@ class ScheduleRepository extends ChangeNotifier {
     return item as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> create(Map<String, dynamic> input) async {
-    final item = await _create(input);
+  /// Saves a new schedule. [setupConversation] is the chat it was set up
+  /// in, kept on this phone only: the schedule's page links back to it, and
+  /// the task list leaves that chat to the schedule.
+  Future<Map<String, dynamic>> create(
+    Map<String, dynamic> input, {
+    String? setupConversation,
+  }) async {
+    final item = await _create(input, setupConversation);
     onCreated?.call();
     return item;
   }
 
-  Future<Map<String, dynamic>> _create(Map<String, dynamic> input) =>
-      _write((data) async {
-        _validate(input);
-        final rule = Map<String, dynamic>.from(input['rule'] as Map),
-            instant = now().toUtc();
-        final next = await clock.next(rule, instant);
-        if (next == null) throw StateError('schedule_in_past');
-        if ((data['items'] as List).length >= 64) {
-          throw StateError('schedule_capacity');
-        }
-        final item = {
-          // Absent means the narrowest mode, never an implicit grant.
-          'permission': 'read_only',
-          ...copyJson(input),
-          'id': requestId(),
-          'owner_device_id': deviceId,
-          'revision': 1,
-          'enabled': true,
-          'cursor': instant.toIso8601String(),
-          'next_slot': next,
-          'missed_count': 0,
-          'dst_gap_count': 0,
-        };
-        (data['items'] as List).add(item);
-        return copyJson(item);
-      });
+  Future<Map<String, dynamic>> _create(
+    Map<String, dynamic> input,
+    String? setupConversation,
+  ) => _write((data) async {
+    _validate(input);
+    final rule = Map<String, dynamic>.from(input['rule'] as Map),
+        instant = now().toUtc();
+    final next = await clock.next(rule, instant);
+    if (next == null) throw StateError('schedule_in_past');
+    if ((data['items'] as List).length >= 64) {
+      throw StateError('schedule_capacity');
+    }
+    final item = {
+      // Absent means the narrowest mode, never an implicit grant.
+      'permission': 'read_only',
+      ...copyJson(input),
+      'id': requestId(),
+      'owner_device_id': deviceId,
+      'revision': 1,
+      'enabled': true,
+      'cursor': instant.toIso8601String(),
+      'next_slot': next,
+      'missed_count': 0,
+      'dst_gap_count': 0,
+      'setup_conversation': ?setupConversation,
+    };
+    (data['items'] as List).add(item);
+    return copyJson(item);
+  });
 
   /// Replaces the user-authored fields. Runs already claimed keep the
   /// definition they were authorized with.

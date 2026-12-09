@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../agent_core/tool_registry.dart';
 import 'mcp_client.dart';
 
@@ -70,12 +72,32 @@ final class McpToolSource implements ExternalToolSource {
       t['name'] as String,
   ];
 
+  /// What the cache records about the address: never the query, where a
+  /// key may sit (Amap's own server), only a hash of it, so a changed key
+  /// still invalidates the cache.
+  String get cacheIdentity {
+    final endpoint = server.endpoint;
+    final bare = endpoint
+        .replace(query: '')
+        .toString()
+        .replaceFirst(RegExp(r'\?$'), '');
+    return endpoint.hasQuery
+        ? '$bare#${sha256.convert(utf8.encode(endpoint.query)).toString().substring(0, 16)}'
+        : bare;
+  }
+
   Future<void> open() async {
     // A predecessor may still be writing this file.
     await (_writes[cache.path] ?? Future<void>.value());
     try {
       final saved = jsonDecode(await cache.readAsString());
-      if (saved is! Map || saved['endpoint'] != '${server.endpoint}') return;
+      if (saved is! Map || saved['endpoint'] != cacheIdentity) {
+        // An older cache wrote the whole address, a key in its query too.
+        if (saved is Map && '${saved['endpoint']}'.contains('?')) {
+          await cache.delete();
+        }
+        return;
+      }
       _pinned = _clean(saved['pinned']);
       final offered = saved['offered'];
       _offered = offered == null ? null : _clean(offered);
@@ -157,7 +179,7 @@ final class McpToolSource implements ExternalToolSource {
         await cache.parent.create(recursive: true);
         await staged.writeAsString(
           jsonEncode({
-            'endpoint': '${server.endpoint}',
+            'endpoint': cacheIdentity,
             'pinned': _pinned,
             'offered': ?_offered,
           }),
@@ -264,6 +286,11 @@ final class McpToolSource implements ExternalToolSource {
       final result = await (_client ??= _connect(
         server,
       )).callTool(tool, arguments);
+      // Amap's own server answers a bad key or spent quota as a failed call.
+      final keyFailure = server.id == 'amap' && result.failed
+          ? amapKeyFailure(result.text)
+          : null;
+      if (keyFailure != null) throw McpFailure(keyFailure);
       if (status == McpStatus.rateLimited) status = McpStatus.ready;
       return result;
     } on McpFailure catch (failure) {

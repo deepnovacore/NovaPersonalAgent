@@ -255,4 +255,22 @@ void main() {
       'reason': 'schedules_unavailable',
     });
   });
+
+  testWidgets('a schedule made in a task chat keeps that chat', (tester) async {
+    final runner = await open(tester);
+    final inTask = await runScheduleTool(
+      runner,
+      'schedule.create',
+      Map.of(_morning),
+      conversation: 'chat:task',
+    );
+    final inMain = await runScheduleTool(runner, 'schedule.create', {
+      ..._morning,
+      'title': '晚间',
+    });
+    Map item(Object? id) =>
+        runner.repository.items.singleWhere((e) => e['id'] == id);
+    expect(item(inTask['id'])['setup_conversation'], 'chat:task');
+    expect(item(inMain['id']).containsKey('setup_conversation'), isFalse);
+  });
 }

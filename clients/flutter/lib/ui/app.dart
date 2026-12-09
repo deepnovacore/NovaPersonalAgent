@@ -47,6 +47,7 @@ import 'feishu_direct_page.dart';
 import 'local_profile_results.dart';
 import 'nova_progress_line.dart';
 import '../agent_core/schedule_tools.dart' show runScheduleTool;
+import '../sync/schedule_intent.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../agent_core/schedule_wake.dart';
 import '../call/call_answering.dart';
@@ -1510,8 +1511,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     appleAlarms: _appleTool(AppleConnectorKind.alarms),
                     connectors: _connectorStates,
                     // Opened after the chat; until then the tools say so.
-                    schedules: (tool, args) =>
-                        runScheduleTool(localSchedules, tool, args),
+                    schedules: (tool, args) => runScheduleTool(
+                      localSchedules,
+                      tool,
+                      args,
+                      conversation: switch (agentCore?.activeConversationId) {
+                        final String id when id != ConversationStore.mainId =>
+                          id,
+                        _ => null,
+                      },
+                    ),
                     // An experience Space is a demo: it never learns or
                     // changes the owner's name.
                     setUserName: _experience ? null : _saveUserName,
@@ -2307,11 +2316,44 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (target == null) return false;
     _handingOff.add(conversation);
     try {
+      // A schedule is set up here, as in the main chat, and runs on the
+      // device the schedule itself picks.
+      if (await _asksForSchedule(text)) return false;
+      // Gone while it was asked: nothing is handed over or answered here.
+      if (!mounted) return true;
       await _handToDevice(text.trim(), target, conversation: conversation);
     } finally {
       _handingOff.remove(conversation);
     }
     return true;
+  }
+
+  /// Whether [text] asks for a schedule, by one short call to the support
+  /// model; no cloud model, a failure or 5 seconds without an answer is no.
+  Future<bool> _asksForSchedule(String text) async {
+    final settings = agentCore?.settings;
+    if (settings == null || localSchedules == null) return false;
+    return isScheduleRequest(text, (messages) async {
+      final model = await settings.readForPurpose(ModelPurpose.support);
+      if (model == null || model.isLocal) throw StateError('no_model');
+      final client = ModelClient(
+        disableThinking: true,
+        jsonObject: model.supportsJsonObject,
+        maxOutputTokens: 200,
+      );
+      final timer = Timer(const Duration(seconds: 5), client.cancel);
+      try {
+        var reply = '';
+        await for (final delta in client.stream(model, messages)) {
+          if (delta['_nova_replace'] == true) reply = '';
+          reply += delta['content'] as String? ?? '';
+        }
+        return reply;
+      } finally {
+        timer.cancel();
+        client.cancel();
+      }
+    });
   }
 
   /// Picks where the new task [conversation] runs, from the task bar.
@@ -5208,8 +5250,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                         workspace:
                                             host.tools?.registry.workspace,
                                         onNew: () => unawaited(_newTask()),
-                                        onCreateArtifact: (draft) =>
-                                            unawaited(_newChat(draft: draft)),
                                         segment: _taskSegment,
                                         deviceOf: _conversationDevice,
                                         deviceName: (d) =>
