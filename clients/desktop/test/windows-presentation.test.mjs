@@ -227,7 +227,7 @@ for (const platform of ['darwin', 'linux']) test(`${platform} keeps the native s
       show: () => { events.push('show'); onShow() }, focus: () => events.push('focus'),
     },
     ipcMain: {handle: (_name, value) => { handler = value }},
-    setPersonalCollapsed: () => events.push('change-bounds'),
+    setPersonalCollapsed: () => events.push('change-bounds'), presentationChanged: () => {}, resumeHiddenStartup: () => {},
   }))
   await handler({sender}, 'orb')
   assert.deepEqual(events, ['listen-show', 'change-bounds', 'show', 'focus'])

@@ -8,6 +8,7 @@ import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {createGitHubAuth} from './github-cli.mjs'
 import {isClearableSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
+import {createWelcomeStore} from './welcome-store.mjs'
 import {createVisor} from './visor.mjs'
 import {artifactThumbnail} from './artifact-thumbnail.mjs'
 import {createComputerOverlay} from './computer-overlay.mjs'
@@ -73,7 +74,7 @@ import {
 import { randomBytes } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile, open } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir, release as osRelease } from 'node:os'
 import path, { dirname, resolve } from 'node:path'
 import * as nodePath from 'node:path'
@@ -105,7 +106,8 @@ import { startWithSelectedCamera } from './camera-source.mjs'
 import { createDragController } from './drag-controller.mjs'
 import { configureWorkbenchNativeDrag } from './workbench-drag.mjs'
 import { createWorkbenchFrame } from './workbench-frame.mjs'
-import { appMenuTemplate } from './app-menu.mjs'
+import { appMenuTemplate, presentationItems } from './app-menu.mjs'
+import { assistantNameIn } from '../renderer/persona-file.mjs'
 import { createWindowsPresentationWindows } from './windows-presentation.mjs'
 import { executorResultDialogOptions, executorResultMenuTemplate } from './executor-result.mjs'
 import { shouldOpenSettings } from './launch-command.mjs'
@@ -252,6 +254,39 @@ let backendControl = null
 let spaceCredentialsEnabled = false
 let settingsApplyStatus = 'idle'
 let settingsRestartPending = false
+// Tasks the workbench reports as running; null until this connection's first full snapshot has been reported.
+let activeTaskCount = null
+// Each change that waits for a fresh backend (a save, another device's model choice) is one epoch; the system applies
+// each epoch by itself at most once, so an apply that keeps failing never loops.
+let settingsPendingEpoch = 0, settingsAutoAppliedEpoch = 0, settingsAutoApplyTimer = null
+function settingsChangeWaiting() {
+  settingsPendingEpoch += 1
+  applyPendingSettingsWhenIdle()
+}
+/**
+ * A saved setting that needs a fresh backend is the system's to apply: at once when nothing is running, otherwise as
+ * soon as the last task ends. Another operation holding the lifecycle (the save itself, a maintenance run) is waited out.
+ */
+function applyPendingSettingsWhenIdle() {
+  clearTimeout(settingsAutoApplyTimer)
+  settingsAutoApplyTimer = null
+  const wanted = () => settingsRestartPending && settingsAutoAppliedEpoch !== settingsPendingEpoch && !app.isQuitting
+  const idle = () => activeTaskCount === 0 && backendStatus.state === 'connected'
+  // A restart reads credentials, which needs a visible notice: with only the orb (or nothing) on screen it waits
+  // for the workbench or settings to come back rather than spending its one try.
+  const presentable = () => [settingsWindow, presentationMode === 'workbench' ? mainWindow : null]
+    .some(window => window && !window.isDestroyed() && window.isVisible() && !window.isMinimized())
+  if (!wanted() || !idle() || !presentable()) return
+  settingsAutoApplyTimer = setTimeout(() => {
+    settingsAutoApplyTimer = null
+    if (!wanted() || !idle() || !presentable()) return
+    if (lifecycleCoordinator.busy) { applyPendingSettingsWhenIdle(); return }
+    settingsAutoAppliedEpoch = settingsPendingEpoch
+    void applyDesktopSettings({settingsPatch: {}}, true)
+      .catch(() => undefined)
+      .then(() => sendToSettings('nova:settings:changed', settingsView()))
+  }, 1500)
+}
 let spaceModelsCache = null
 let spaceModelsAppliedVersion = null
 let settingsRecoveryAvailable = false
@@ -275,6 +310,8 @@ const ENGINE_STOP_DEADLINE_MS = 6000
 let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
+// The assistant's name as last read from the local profile; the wake phrases follow it.
+let wakeName = 'Nova'
 let tray = null
 let presentationMode = 'workbench'
 function enterBackground(){
@@ -285,7 +322,7 @@ function enterBackground(){
 }
 let trayUnread = 0
 const requestPresentation = (mode, options = {}) => {
-  if(mode==='background')enterBackground()
+  if(mode==='background'){enterBackground();presentationChanged()}
   sendToOrb('nova:personal:presentation-request',mode,options.attention===true,options.conversationId==='chat:main'?'chat:main':undefined)
 }
 let bootstrap = null
@@ -602,6 +639,8 @@ function settingsView() {
     startup,
     settingsApplyStatus,
     settingsRestartPending,
+    activeTasks: activeTaskCount ?? 0,
+    settingsAutoApply: settingsAutoAppliedEpoch === settingsPendingEpoch ? 'tried' : 'waiting',
     settingsRecoveryAvailable,
     managedWorkspaces: managedWorkspacesView(),
     microphoneStatus,
@@ -631,6 +670,47 @@ function publishStartup(stage, code = null, startupConfiguration = null) {
   }
   sendToOrb('nova:backend-status', {...backendStatus, startup})
   sendToSettings('nova:settings:changed', settingsView())
+}
+
+/**
+ * A start that needed the credential notice while only the orb (or nothing) was showing stops with
+ * startup_presentation_required. It is the system's job to finish it: as soon as the workbench or settings
+ * window is in front again (or the welcome screen moves on to a step that can show it), try once more instead of
+ * leaving a retry button for the user.
+ */
+/** The one retry path, for the settings button and for the system's own resume: configuration first, then the backend. */
+function retryBackendStartup() {
+  return coordinateBackendRetry({
+    coordinator: lifecycleCoordinator,
+    retry: async () => {
+      await credentialQueue
+      credentialFailure = null
+      try {
+        if (!configurationReady) {
+          await paintStartup('configuration')
+          await refreshDesktopConfiguration()
+        }
+        return await managedWorkspaceBackendRecovery.retry()
+      } catch (error) {
+        publishStartup('failed', reportStartupFailure(error))
+        return {status: 'failed'}
+      }
+    },
+  })
+}
+
+let hiddenStartupRetry = null
+function resumeHiddenStartup() {
+  applyPendingSettingsWhenIdle()
+  // The first start reports through `startup` (the supervisor never ran); a later one through the supervisor's status.
+  const blocked = () => (startup.stage === 'failed' && startup.code === 'startup_presentation_required')
+    || (backendStatus.state === 'unavailable' && backendStatus.diagnostic === 'startup_presentation_required')
+  if (hiddenStartupRetry || !blocked()) return
+  hiddenStartupRetry = setTimeout(() => {
+    hiddenStartupRetry = null
+    // Another operation holding the lifecycle answers busy: try again once it has had a moment to finish.
+    if (blocked()) void retryBackendStartup().then(result => { if (result?.status === 'busy') setTimeout(resumeHiddenStartup, 1000) }, error => publishStartup('failed', startupFailureCode(error)))
+  }, 300)
 }
 
 async function paintStartup(stage) {
@@ -1023,6 +1103,8 @@ function revealSettingsWindow() {
   if (settingsWindow.isMinimized()) settingsWindow.restore()
   settingsWindow.show()
   settingsWindow.focus()
+  // Only now can it show the credential notice a blocked start or a pending setting waits for.
+  resumeHiddenStartup()
 }
 
 // Unattended runs close windows themselves and must never wait for an answer.
@@ -1031,7 +1113,7 @@ const settingsGuard = createCloseGuard({
   ask: async () => {
     revealSettingsWindow()
     const choice = await dialog.showMessageBox(settingsWindow, {
-      type: 'question', message: t("设置还没有保存"),
+      type: 'question', message: t("有改动没能保存"),
       buttons: [t("保存并关闭"), t("继续编辑"), t("放弃更改")], defaultId: 0, cancelId: 1, noLink: true,
     })
     return ['save', 'cancel', 'discard'][choice.response] ?? 'cancel'
@@ -1056,7 +1138,11 @@ function openSettingsWindow(launchId, { category } = {}) {
   window.webContents.on('will-navigate', (event, url) => {
     if (!allowRendererNavigation(url)) event.preventDefault()
   })
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => { window.show(); resumeHiddenStartup() })
+  // However it comes back (Dock, Mission Control, a click), a settings window in front can show the notice a
+  // blocked start or a pending setting waits for.
+  window.on('focus', resumeHiddenStartup)
+  window.on('restore', resumeHiddenStartup)
   window.on('close', event => {
     if (!settingsGuard.blocks()) return
     event.preventDefault()
@@ -1220,6 +1306,9 @@ async function applyDesktopSettings(payload, restart = false) {
       publishSettingsApplyStatus('pending_restart')
     }
   }
+  // Any save that leaves a restart waiting (here, a key synced from the Space, the handoff import) is one epoch the
+  // system applies by itself. Counted before the view is built, so the reply already says it will apply.
+  if (!restart && applied.operationStatus === 'pending_restart') settingsChangeWaiting()
   return {...settingsView(), ...applied}
 }
 
@@ -1301,9 +1390,7 @@ function showOrbMenu(launchId) {
   Menu.buildFromTemplate([
     { label: t('Nova Visor · 展开 / 收起'), click: toggleVisor },
     { label: t("显示模式"), submenu: [
-      { label: t("工作台"), type: 'radio', checked: presentationMode === 'workbench', click: () => requestPresentation('workbench') },
-      { label: t("悬浮球"), type: 'radio', checked: presentationMode === 'orb', click: () => requestPresentation('orb') },
-      { label: t("隐藏"), type: 'radio', checked: presentationMode === 'background', click: () => requestPresentation('background') },
+      ...presentationItems(presentationMode, mode => requestPresentation(mode)),
     ] },
     { label: t("记忆面板"), click: () => openMemoryBoard(launchId) },
     { label: t("设置…"), click: () => openSettingsWindow(launchId) },
@@ -1385,12 +1472,13 @@ function refreshAppMenu() {
   if (process.platform !== 'darwin') return
   const launched = () => activeLaunchId !== null
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({
-    productName: DESKTOP_PRODUCT_NAME, ready: launched(),
+    productName: DESKTOP_PRODUCT_NAME, ready: launched(), presentation: presentationMode,
     actions: {
       about: () => app.showAboutPanel(),
       settings: () => { if (launched()) openSettingsWindow(activeLaunchId) },
-      newTask: () => sendToOrb('nova:menu:command', 'new-task'),
-      presentation: mode => requestPresentation(mode),
+      // Cmd+N from any window (settings in front) brings the workbench forward; the orb switches to it otherwise.
+      newTask: () => { if (presentationMode === 'workbench') { mainWindow?.show(); mainWindow?.focus() } sendToOrb('nova:menu:command', 'new-task') },
+      presentation: choosePresentation,
       visor: toggleVisor,
       memoryBoard: () => { if (launched()) openMemoryBoard(activeLaunchId) },
       microphone: () => sendToOrb('nova:microphone:toggle'),
@@ -1399,9 +1487,40 @@ function refreshAppMenu() {
   })))
 }
 
+/** The mode just changed (from any of its doors): keep every menu's check mark true, and the first time the window goes away, say how to call it back. */
+function presentationChanged() {
+  tray?.setContextMenu(trayMenu())
+  refreshAppMenu()
+  if (presentationMode === 'background') showBackgroundHint()
+}
+
+/** A native radio checks itself on click; if the switch is then refused, the menus are put back to the real mode. */
+function choosePresentation(mode) {
+  requestPresentation(mode)
+  setTimeout(() => { tray?.setContextMenu(trayMenu()); refreshAppMenu() }, 2000)
+}
+
+let backgroundHintShown = false
+
+function showBackgroundHint() {
+  if (backgroundHintShown || app.isQuitting || !Notification.isSupported()) return
+  const marker = resolve(app.getPath('userData'), 'background-hint-shown')
+  if (existsSync(marker)) return
+  backgroundHintShown = true
+  const notification = new Notification({
+    title: t('{0}还在后台', assistantNameIn(wakeName, currentLanguage())),
+    body: t(process.platform === 'darwin' ? '点菜单栏的图标，或按 ⌘⇧Space 叫回来。' : '点托盘图标，或按 Ctrl+Shift+Space 叫回来。'),
+    silent: true,
+  })
+  notification.on('click', () => requestPresentation('workbench'))
+  // Remembered only once it was really on screen; a failed show tries again next time.
+  notification.on('show', () => { try { writeFileSync(marker, '', {mode: 0o600, flag: 'wx'}) } catch { /* already there, or shown again next launch */ } })
+  try { notification.show() } catch { backgroundHintShown = false }
+}
+
 function trayMenu() {
   return Menu.buildFromTemplate([
-    ...[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([mode,label]) => ({label:t(label),click:()=>requestPresentation(mode)})),
+    ...presentationItems(presentationMode, choosePresentation),
     { type: 'separator' },
     { label: t("退出"), ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? {sublabel: t("后台会接着做")} : {}), click: () => app.quit() },
     ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? [{ label: t("退出并停止后台"), click: () => { void quitStoppingBackground() } }] : []),
@@ -1889,7 +2008,7 @@ async function launchBackend(smokeChannel, onExit) {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       settingsRestartPending = true
       publishSettingsApplyStatus('pending_restart')
-      void refreshSpaceModels().then(() => sendToSettings('nova:settings:changed', settingsView()))
+      void refreshSpaceModels().then(() => { sendToSettings('nova:settings:changed', settingsView()); settingsChangeWaiting() })
     }, onUsage: () => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       refreshRuntimeUsage()
@@ -2028,6 +2147,12 @@ async function startSelectedCamera(camera, smokeChannel) {
       sendToSettings('nova:settings:changed', settingsView())
     },
   })
+  // The saved name is read before the detector first starts, so a renamed assistant never starts as Nova and restarts.
+  const savedProfile = await createWelcomeStore(app.getPath('userData') + '/welcome-profile.json').get().catch(() => null)
+  if (savedProfile?.assistantName) wakeName = savedProfile.assistantName
+  wakeWord.setName(wakeName)
+  // The welcome steps and a window brought back can show the credential notice again; a start that stopped for want of it resumes.
+  mainWindow.on('focus', resumeHiddenStartup)
   wakeWord.configure(acceptanceWakeSettings(currentSettings,!!acceptance))
 
   let personalCollapsed = false
@@ -2108,12 +2233,13 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:personal:presentation', async (event, mode, activate=true) => {
     if(event.sender !== mainWindow.webContents || !['background','workbench','orb'].includes(mode) || typeof activate!=='boolean') throw new Error('presentation request rejected')
-    if(mode === 'background'){enterBackground();return}
+    if(mode === 'background'){enterBackground();presentationChanged();return}
     const waitForShow=()=>activate&&!mainWindow.isVisible()?new Promise(resolve=>mainWindow.once('show',()=>resolve())):undefined
     // Other platforms keep the existing show fence before changing bounds.
     let shown=process.platform==='win32'?undefined:waitForShow()
     const wasBackground=presentationMode==='background'
     presentationMode=mode
+    presentationChanged()
     setPersonalCollapsed(mode === 'orb')
     // Select the destination shell first. configure() can show it too, so fence
     // before wake configuration can trigger the native show/dormancy reset.
@@ -2126,6 +2252,7 @@ async function startSelectedCamera(camera, smokeChannel) {
     if(wasBackground)wakeWord?.configure(acceptanceWakeSettings(currentSettings,!!acceptance))
     // Sleep is an orb state: a workbench reached from a sleeping orb must hear its voice session, not the wake detector.
     if(mode==='workbench'&&['sleeping','blocked'].includes(wakeWord?.state))wakeWord.wake({show:false})
+    if(mode==='workbench')resumeHiddenStartup()
     if(activate){mainWindow.show();mainWindow.focus();return shown}
   })
   ipcMain.handle('nova:personal:notify', (event, payload) => {
@@ -2195,6 +2322,14 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:notifications-settings', event => {
     if ((event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) || event.senderFrame !== event.sender.mainFrame) throw new Error('notifications settings rejected')
     return systemNotifier.openSystemSettings()
+  })
+  ipcMain.handle('nova:personal:active-tasks', (event, value) => {
+    // null: the workbench cannot see this computer's tasks right now (an experience Space is in front); nothing counts as idle.
+    if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame || (value !== null && (!Number.isSafeInteger(value) || value < 0 || value > 100000))) throw new Error('active task report rejected')
+    if (value === activeTaskCount) return
+    activeTaskCount = value
+    sendToSettings('nova:settings:changed', settingsView())
+    applyPendingSettingsWhenIdle()
   })
   ipcMain.handle('nova:personal:unread', (event, value) => {
     if (event.sender !== mainWindow.webContents || !Number.isSafeInteger(value) || value < 0 || value > 1000000) throw new Error('unread request rejected')
@@ -2643,23 +2778,7 @@ async function startSelectedCamera(camera, smokeChannel) {
       })
       return {...settingsView(), ...applied}
     }
-    const recovery = await coordinateBackendRetry({
-      coordinator: lifecycleCoordinator,
-      retry: async () => {
-        await credentialQueue
-        credentialFailure = null
-        try {
-          if (!configurationReady) {
-      await paintStartup('configuration')
-            await refreshDesktopConfiguration()
-          }
-          return await managedWorkspaceBackendRecovery.retry()
-        } catch (error) {
-          publishStartup('failed', reportStartupFailure(error))
-          return {status: 'failed'}
-        }
-      },
-    })
+    const recovery = await retryBackendStartup()
     return recovery.status === 'busy'
       ? {...settingsView(), operationStatus: 'busy'}
       : {...settingsView(), operationStatus: recovery.status}
@@ -2904,7 +3023,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
   ipcMain.handle('nova:language:get', () => currentLanguage())
-  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected'})
+  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected',onProfile:profile=>{wakeName=profile?.assistantName||'Nova';wakeWord?.setName(wakeName);resumeHiddenStartup()}})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadDataSpaceRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
     return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
@@ -3109,13 +3228,15 @@ async function startSelectedCamera(camera, smokeChannel) {
       const previousConnection = backendStatus.connection
       resetTrayUnreadForBackend(tray, backendStatus, status)
       backendStatus = status
+      // A new connection starts without a task count: nothing is applied on its behalf until the workbench reports one.
+      if (status.state !== 'connected' || status.connection !== previousConnection) activeTaskCount = null
       if (status.state === 'connected' && status.connection !== previousConnection) {
         backendGeneration += 1
         if (runtimeCapabilities) runtimeCapabilities = {...runtimeCapabilities, state: 'running'}
       }
       if (runtimeCapabilities?.state === 'running' && status.state !== 'connected') runtimeCapabilities = {...runtimeCapabilities, state: 'stopped'}
       sendToSettings('nova:settings:changed', settingsView())
-      if (status.state === 'connected') { backendEverConnected = true; publishStartup('ready'); void telemetry.foreground(); void askTelemetry() }
+      if (status.state === 'connected') { backendEverConnected = true; publishStartup('ready'); void telemetry.foreground(); void askTelemetry(); applyPendingSettingsWhenIdle() }
       else if (status.state === 'reconnecting') publishStartup(backendEverConnected ? 'reconnecting' : 'backend', status.diagnostic)
       else if (!['starting', 'stopped'].includes(status.state)) publishStartup('failed', status.diagnostic, status.startupConfiguration)
       sendToOrb('nova:backend-status', {...status, startup})

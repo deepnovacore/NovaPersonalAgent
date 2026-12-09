@@ -35,6 +35,8 @@ export const conversationsStateSchema=z.object({selected_id:z.string(),voice_id:
 export type ConversationsState=z.infer<typeof conversationsStateSchema>
 export function createConversation(kind:Conversation['kind'],title:string,subject_key:string|null=null,id:string=randomUUID()):Conversation {const at=new Date().toISOString();return {id,kind,title,subject_key,coding_target:null,created_at:at,updated_at:at,generation:0,messages:[],feed_ids:[],read_through_id:null,prepared:null}}
 export function nextConversationTitle(items:readonly Pick<Conversation,'title'>[]):string{const titles=new Set(items.map(item=>item.title));let number=1;while(titles.has(`新对话 ${number}`))number++;return `新对话 ${number}`}
+/** The always-present main chat; every other conversation belongs to a task or topic. */
+export const MAIN_CONVERSATION_ID='chat:main'
 export function initialConversations():ConversationsState{return {selected_id:'chat:main',voice_id:null,items:[createConversation('chat',nextConversationTitle([]),null,'chat:main')],work_owners:{},approval_owners:{}}}
 export interface ConversationTurnResult {assistant:string;context_dependencies?:ContextDependencies;full_text_ref?:boolean;turn_id?:string;task_ids?:string[];memory_origin?:'non_product';tool_trace?:readonly {name:string;state:'running'|'ok'|'error';summary:string}[]}
 export interface ConversationRuntime {

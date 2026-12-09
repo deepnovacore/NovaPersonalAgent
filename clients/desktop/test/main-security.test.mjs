@@ -109,6 +109,7 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:orb-menu:show',
     'nova:orb:dormant',
     'nova:orch:workspace-directory',
+    'nova:personal:active-tasks',
     'nova:personal:article',
     'nova:personal:build-directory',
     'nova:personal:collapsed',
@@ -427,8 +428,12 @@ test('rollback recovery gates startup, save restart, rescan, and explicit backen
   const retryHandler = retry.slice(0, retry.indexOf('\n  })'))
   assert.match(retryHandler, /async \(event, \.\.\.args\) =>/)
   assert.match(retryHandler, /event\.sender !== settingsWindow\.webContents \|\| args\.length !== 0/)
-  assert.match(retryHandler, /coordinateBackendRetry/)
-  assert.match(retryHandler, /lifecycleCoordinator/)
+  assert.match(retryHandler, /retryBackendStartup\(\)/)
+  // The settings button and the system's own resume share one path, behind the lifecycle lock.
+  const shared = source.slice(source.indexOf('function retryBackendStartup()'), source.indexOf('let hiddenStartupRetry'))
+  assert.match(shared, /coordinateBackendRetry/)
+  assert.match(shared, /lifecycleCoordinator/)
+  assert.match(source.slice(source.indexOf('function resumeHiddenStartup()'), source.indexOf('async function paintStartup')), /retryBackendStartup\(\)/)
   assert.match(retryHandler, /operationStatus: 'busy'/)
   const refresh = source.slice(source.indexOf('async function refreshManagedWorkspaceCapabilities()'))
   const refreshBody = refresh.slice(0, refresh.indexOf('\n}'))
@@ -874,7 +879,7 @@ test('the unsaved-settings question brings a minimized settings window back firs
     const steps = []
     let guard
     const context = vm.createContext({
-      createCloseGuard: deps => (guard = deps), app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
+      createCloseGuard: deps => (guard = deps), resumeHiddenStartup() {}, app: {}, sourceStartupSmoke: false, acceptance: null, releaseSmokeChannel: null, t: text => text, sendToSettings() {},
       settingsWindow: {isMinimized: () => minimized, restore: () => steps.push('restore'), show: () => steps.push('show'), focus: () => steps.push('focus')},
       dialog: {showMessageBox: async () => { steps.push('ask'); return {response: 1} }},
     })
@@ -1178,7 +1183,7 @@ for (const acceptance of [null, {}]) test(`presentation IPC validates sender and
  const sender={},calls=[],wakeSettings=[],saved=[];let handler
  const currentSettings={wakeWordEnabled:true}
  const background=source.slice(source.indexOf('function enterBackground(){'),source.indexOf('const requestPresentation ='))
- const install=new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord','nativeAudio','currentSettings','acceptance','acceptanceWakeSettings','settingsWriter',`const settingsReady=true;let presentationMode='workbench';${background};${body};return ()=>presentationMode`)
+ const install=new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord','nativeAudio','currentSettings','acceptance','acceptanceWakeSettings','settingsWriter',`const settingsReady=true,resumeHiddenStartup=()=>{},presentationChanged=()=>{};let presentationMode='workbench';${background};${body};return ()=>presentationMode`)
  const mode=install({handle:(_name,callback)=>{handler=callback}},{webContents:sender,isVisible:()=>true,hide:()=>calls.push('hide'),show:()=>calls.push('show'),focus:()=>calls.push('focus')},value=>calls.push(value),{stop(){},reset(){},configure:settings=>wakeSettings.push(settings)},null,currentSettings,acceptance,acceptanceWakeSettings,async patch=>{saved.push(patch.lastPresentation)})
  await assert.rejects(()=>handler({sender:{}},'background'),/rejected/);await assert.rejects(()=>handler({sender},'invalid'),/rejected/)
  await handler({sender},'background');assert.equal(mode(),'background');assert.deepEqual(calls,['hide'])
@@ -1201,7 +1206,7 @@ for(const configureShows of [false,true])test(`presentation acknowledgement wait
  const start=source.indexOf("ipcMain.handle('nova:personal:presentation',"),body=source.slice(start,source.indexOf('\n  })',start)+5)
  let handler,onShow,visible=false,acknowledged=false
  const sender={},mainWindow={webContents:sender,isVisible:()=>visible,once:(name,callback)=>{assert.equal(name,'show');onShow=callback},show(){visible=true},focus(){}}
- new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord',`let presentationMode='background';const settingsReady=true,settingsWriter=async()=>{},currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)({handle:(_name,callback)=>{handler=callback}},mainWindow,()=>{},configureShows?{configure:()=>mainWindow.show()}:null)
+ new Function('ipcMain','mainWindow','setPersonalCollapsed','wakeWord',`let presentationMode='background';const presentationChanged=()=>{},resumeHiddenStartup=()=>{},settingsReady=true,settingsWriter=async()=>{},currentSettings={},acceptance=null,acceptanceWakeSettings=()=>({});${body}`)({handle:(_name,callback)=>{handler=callback}},mainWindow,()=>{},configureShows?{configure:()=>mainWindow.show()}:null)
  const pending=Promise.resolve(handler({sender},'orb')).then(()=>{acknowledged=true})
  await Promise.resolve();assert.equal(acknowledged,false,'renderer must not reconcile ahead of the native show reset')
  visible=true;onShow();await pending;assert.equal(acknowledged,true)
@@ -1407,4 +1412,38 @@ test('drag and orb menu paths stay sender validated and bounded', async () => {
 test('main sleeps only the orb, never the workbench', async () => {
   const main = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   assert.match(main, /function sleepOrb\(\) \{\n  if \(presentationMode === 'orb'\) wakeWord\?\.sleep\('bubble'\)/)
+})
+
+test('a saved setting that needs a fresh backend is applied by itself once nothing is running, and only once', async () => {
+  const source = await readFile(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
+  const body = source.slice(source.indexOf('let activeTaskCount = null'), source.indexOf('let settingsRecoveryAvailable'))
+  const timers = [], applied = [], coordinator = {busy: false}
+  const context = createContext({
+    setTimeout: fn => { timers.push(fn); return timers.length }, clearTimeout: () => {},
+    backendStatus: {state: 'connected'}, lifecycleCoordinator: coordinator, app: {isQuitting: false},
+    settingsWindow: {isDestroyed: () => false, isVisible: () => true, isMinimized: () => false}, mainWindow: null, presentationMode: 'orb',
+    settingsRestartPending: true, applyDesktopSettings: async (payload, restart) => { applied.push([payload, restart]) },
+    sendToSettings: () => {}, settingsView: () => ({}),
+  })
+  runInContext(`${body}
+    globalThis.report = value => { activeTaskCount = value; applyPendingSettingsWhenIdle() }
+    globalThis.changed = () => settingsChangeWaiting()`, context)
+  context.changed()
+  assert.equal(timers.length, 0, 'no task count reported yet on this connection: nothing is applied')
+  context.report(2)
+  assert.equal(timers.length, 0, 'a running task holds the restart')
+  context.report(0)
+  assert.equal(timers.length, 1)
+  coordinator.busy = true
+  timers.shift()()
+  assert.equal(applied.length, 0, 'another operation holding the lifecycle is waited out')
+  assert.equal(timers.length, 1)
+  coordinator.busy = false
+  timers.shift()()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(JSON.stringify(applied), JSON.stringify([[{settingsPatch: {}}, true]]))
+  context.report(1); context.report(0)
+  assert.equal(timers.length, 0, 'the same change is not retried by itself after a failed apply')
+  context.changed()
+  assert.equal(timers.length, 1, 'a newer change is applied again')
 })

@@ -20,61 +20,66 @@ test('a clean window closes without a question', async () => {
   assert.equal(asked(), 0)
 })
 
-test('continue editing keeps the window and the unsaved state', async () => {
-  const {g} = guard('cancel')
-  g.markDirty(true)
-  assert.equal(await g.confirm(), false)
-  assert.equal(g.blocks(), true)
-})
-
-test('discard closes without asking the renderer to save', async () => {
-  const {g, requested} = guard('discard')
+test('a pending edit saves itself on close without a question', async () => {
+  const {g, asked, requested} = guard('cancel', {onSave: (g, id) => g.saved(id, true)})
   g.markDirty(true)
   assert.equal(await g.confirm(), true)
-  assert.equal(requested(), 0)
+  assert.equal(asked(), 0)
+  assert.equal(requested(), 1)
   assert.equal(g.blocks(), false)
 })
 
-test('save closes only when the renderer confirms it', async () => {
+test('only a save that fails asks; continue editing keeps the window and the unsaved state', async () => {
+  const {g, asked} = guard('cancel', {onSave: (g, id) => g.saved(id, false)})
+  g.markDirty(true)
+  assert.equal(await g.confirm(), false)
+  assert.equal(asked(), 1)
+  assert.equal(g.blocks(), true)
+})
+
+test('after a failed save, discard closes without saving again', async () => {
+  const {g, requested} = guard('discard', {onSave: (g, id) => g.saved(id, false)})
+  g.markDirty(true)
+  assert.equal(await g.confirm(), true)
+  assert.equal(requested(), 1)
+  assert.equal(g.blocks(), false)
+})
+
+test('after a failed save, choosing save tries once more and closes only when it lands', async () => {
   for (const ok of [true, false]) {
-    const {g} = guard('save', {onSave: (g, id) => g.saved(id, ok)})
+    let tries = 0
+    const {g} = guard('save', {onSave: (g, id) => g.saved(id, ++tries > 1 && ok)})
     g.markDirty(true)
     assert.equal(await g.confirm(), ok)
+    assert.equal(tries, 2)
     assert.equal(g.blocks(), !ok)
   }
 })
 
-test('a save that never answers leaves the window open, and a late answer changes nothing', async () => {
-  const {g, expire} = guard('save')
+test('a quiet save that never answers asks, and a late answer changes nothing', async () => {
+  const {g, expire, asked} = guard('cancel')
   g.markDirty(true)
   const closing = g.confirm()
   await new Promise(resolve => setImmediate(resolve))
   expire()
   assert.equal(await closing, false)
+  assert.equal(asked(), 1)
   g.saved(1, true)
   assert.equal(g.blocks(), true)
-  // Nor does it answer the next save.
-  const again = g.confirm()
-  await new Promise(resolve => setImmediate(resolve))
-  g.saved(1, true)
-  let settled = false
-  void again.then(() => { settled = true })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(settled, false)
-  g.saved(2, true)
-  assert.equal(await again, true)
 })
 
-test('closing and quitting together share one question', async () => {
+test('closing and quitting together share one save and one question', async () => {
   let answer
-  const {g, asked} = guard(() => new Promise(resolve => { answer = resolve }))
+  const {g, asked, requested} = guard(() => new Promise(resolve => { answer = resolve }), {onSave: (g, id) => g.saved(id, false)})
   g.markDirty(true)
   const first = g.confirm(), second = g.confirm()
   assert.equal(g.asking, true)
   await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
   answer('cancel')
   assert.deepEqual(await Promise.all([first, second]), [false, false])
   assert.equal(asked(), 1)
+  assert.equal(requested(), 1)
   assert.equal(g.asking, false)
 })
 
@@ -89,7 +94,7 @@ test('a crashed renderer has nothing left to save', async () => {
 })
 
 test('a failing dialog never discards edits, and unattended runs never wait', async () => {
-  const failing = guard(() => { throw Error('dialog') })
+  const failing = guard(() => { throw Error('dialog') }, {onSave: (g, id) => g.saved(id, false)})
   failing.g.markDirty(true)
   assert.equal(await failing.g.confirm(), false)
   const smoke = guard('cancel', {enabled: () => false})

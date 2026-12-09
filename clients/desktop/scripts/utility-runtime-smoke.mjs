@@ -277,7 +277,7 @@ async function runCapabilityStatus() {
         // This standalone capability fixture has no Host Space model configuration.
         refreshSpaceModels: async () => {},
         // No statistics in the fixture: the connected callback only nudges them.
-        telemetry: {foreground: async () => {}}, askTelemetry: async () => {},
+        telemetry: {foreground: async () => {}}, askTelemetry: async () => {}, applyPendingSettingsWhenIdle: () => {}, activeTaskCount: null,
         chatGptFile: () => resolve(root, 'chatgpt-accounts.json'), refreshRuntimeUsage: () => {},
         acceptance: null, acceptanceBackendSettings, allowAcceptanceLoopback, preferredLanguage, configWarnings, startupErrors, searchProxyUrlFromRules,
         accessCredentials: action => action(), refreshCapabilityEditor: () => {}, feishuSetupOwner: {release: async () => {}},

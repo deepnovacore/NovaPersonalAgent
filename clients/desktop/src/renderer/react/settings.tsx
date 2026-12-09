@@ -2,9 +2,10 @@ import {ExperienceSpacesPanel,useExperienceState} from './settings/experience-sp
 import {DevicesPanel} from './settings/devices';
 import React, { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@radix-ui/themes';
-import { Settings, Save, RefreshCw, Code2 } from 'lucide-react';
+import { Settings, RefreshCw, Code2 } from 'lucide-react';
 import { t, currentLanguage, message, shown } from '../locale.mjs';
 import { createSettingsController, settingsButtonState } from '../settings-controller.mjs';
+import { useAssistantName } from './use-assistant-name';
 import { SETTINGS_CATEGORIES, categoryTabForKey, categoryTitle, groupedCategories, isValidCategory, readLastCategory, resolveCategory, writeLastCategory } from '../settings-categories.mjs';
 import { COMPATIBLE_STAGES, COMPATIBLE_FIELDS, COMPATIBLE_PRESETS, isEndpointSecret } from '../compatible-providers.mjs';
 import { SELF_HOSTED_STAGES, endpointOrigin, TTS_DRAFT_FIELDS, ttsSecretName } from '../voice-preset.mjs';
@@ -30,14 +31,11 @@ const ALIASES: any = { 'startup-view': 'startupView', 'wake-word-enabled': 'wake
 const WORKSPACE_TEXT: any = { opened: '已打开当前工作区', open_failed: '系统未能打开当前工作区', cleared: '已清空工作区', cancelled: '已取消', not_managed: '当前工作区不在 Nova 工作区根目录中', empty: '没有可清空的工作区', busy: '另一项保存或维护操作正在进行', stop_failed: '后台未能安全停止，未清空工作区', clear_failed: '工作区清空未完整完成，可重试清理', restart_failed: '工作区已处理，但后台恢复失败，请重试连接', clear_and_restart_failed: '工作区清理未完整完成，后台恢复也失败；请重启后重试清理', rollback_pending: '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚', cleanup_pending: '工作区清理仍在进行，请稍后重试', unavailable: '工作区维护状态暂时不可用', recovered: '工作区恢复完成，后台已开始重新连接', recovery_failed: '工作区恢复尚未完成，后台保持停止；请重试恢复' };
 const NOTICE: any = { restarting: '已保存，后台正在重启并重新连接', failed: '未生效：请恢复上次可用设置，再检查未保存的草稿', restart_failed: '后端未启动：上次设置已保留，请恢复后端', recovery_pending: '上次设置已还原，请点击恢复以确认后端可用', recovery_failed: '设置恢复未完成，恢复记录已保留；若重试仍失败，请修复配置目录中的 settings.json.recovery 或配置冲突后再恢复', complete: '设置已生效' };
 const GUIDANCE: any = { opencode: ['OpenCode', '配置文件', '安装 opencode-ai，并用 OpenCode 自己的登录或配置文件设置模型与凭据。'], codebuddy: ['CodeBuddy', '', '安装 @tencent-ai/codebuddy-code，并在 CodeBuddy 命令行中完成登录或密钥配置。'], pi: ['Pi', '配置目录', '安装 Pi 与 pi-acp，并在 Pi 自己的配置中设置模型与登录。Pi 不支持逐项审批，询问模式下任务会被拒绝。'], deepseek: ['DeepSeek Harness', '配置目录', '安装 @deepseek-ai/dsh，并在其配置中设置凭据；也可以使用服务配置里的 DeepSeek API Key。'] };
-/** Model choices Nova filled in itself: discarding them loses nothing the user did. */
-function onlyAutoPicked(drafts: any, autoLanes: string[]) {
-    const lanes = Object.keys(drafts?.modelRoutes ?? {});
-    return lanes.length > 0 && lanes.every(lane => autoLanes.includes(lane)) && Object.keys(drafts).every(field => field === 'modelRoutes' || lanes.includes('conversationText') && ['cascadedLlmProvider', 'cascadedLlmModels'].includes(field));
-}
 const toOptions = (values: any[]) => values.map(v => typeof v === 'string' ? { value: v, label: v } : v);
 export default function SettingsApp({ bridge = (window as any).novaPersonalAgentDesktop, api = bridge?.settings }: any) {
     const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState(() => readLastCategory() ?? 'general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null), [secretClears, setSecretClears] = useState<Record<string, 'user' | 'endpoint'>>({}), [secretEditing, setSecretEditing] = useState<Set<string>>(new Set()), [routeDraft, setRouteDraft] = useState<any>({ hostDirty: false, autoLanes: [] });
+    const assistantName = useAssistantName(bridge?.welcome);
+    const [deletePending, setDeletePending] = useState(false), flushDeletes = useRef<any>(null);
     const experience = useExperienceState(bridge?.experience), [experienceState] = experience, navCategories = SETTINGS_CATEGORIES.filter((c: any) => c.id !== 'experience' || experienceState?.available === true), navIds = navCategories.map((c: any) => c.id), navFocus = navIds.includes(category) ? category : navIds[0];
     // A remembered 体验码 page falls back to 通用 once the build turns out not to ship it; an explicit
     // request for that page (focusCategory) still lands there and explains why it is unavailable.
@@ -47,6 +45,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     // Electron mirrors document.title onto the window. DesktopTheme writes the page's own title in an
     // effect that runs after this one (parents commit last), so the category title is set one task later.
     useEffect(() => { const timer = setTimeout(() => { document.title = categoryTitle(category); }); return () => clearTimeout(timer); }, [category, currentLanguage()]);
+    const endpointBase = useRef<Record<string, { field: string, value: any, origin: boolean }>>({});
     const mounted = useRef(true), secretInputs = useRef<Record<string, HTMLInputElement | null>>({}), secretRevisions = useRef<Record<string, number>>({}), secretWrites = useRef<any>(null), writeOutcome = useRef<any>(null), categoryButtons = useRef<Record<string, HTMLButtonElement | null>>({}), maintenanceLock = useRef(false), saveRoutes = useRef<any>(null), saveEverything = useRef<any>(null), currentView = useRef<any>({});
     currentView.current = snapshot.view;
     const controller = useMemo(() => createSettingsController({ api: { set: async (patch: any) => { const { capabilitiesDocument, capabilitiesBaseRevision, ...settingsPatch } = patch; if (secretWrites.current && Object.keys(secretWrites.current).length)
@@ -54,7 +53,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             setSnapshot({ view, drafts, ...state }); }, status: (s: string) => { if (mounted.current)
             setStatus(s); }, notice: (s?: string) => { if (mounted.current)
             setNotice(s ?? ''); } } as any), [api]);
-    const applyFocus = (focus: any) => { if (!isValidCategory(focus)) return; if (focus === 'codex') setExecutorPane('coding'); if (isValidCategory(focus))
+    const applyFocus = (focus: any) => { if (!isValidCategory(focus)) return; if (focus === 'codex') setExecutorPane('coding'); if (focus === 'local-models') setModelPane('local'); if (isValidCategory(focus))
         setCategory(resolveCategory(focus)); };
     useEffect(() => { mounted.current = true; const off = api?.onChanged?.((view: any) => { applyFocus(view?.focusCategory); controller.syncView(view); }); void api?.get?.().then((view: any) => { if (!mounted.current)
         return; applyFocus(view?.focusCategory); controller.setView(view); }).catch(() => { if (mounted.current)
@@ -67,9 +66,38 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     const ttsPreview = useVoicePreview(api, ttsPreviewDraft);
     useEffect(() => ttsPreview.clear(), TTS_DRAFT_FIELDS.map((field: string) => view[field]));
     const unsavedFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
-    const unsaved = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
+    const unsaved = deletePending || snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
     const unsavedNow = useRef(unsaved); unsavedNow.current = unsaved;
     useEffect(() => { api?.setDirty?.(unsaved); }, [api, unsaved]);
+    // Settings save themselves: a change is written as soon as the user is not in the middle of typing it (a focused
+    // text field waits for blur). It is keyed by what was edited, so a refused save is not sent again until the user
+    // changes something, or until the lifecycle another save or restart held is free again. A model the system picked
+    // for an unusable one saves like any other change. Briefing and news keep their own buttons.
+    const ownFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
+    // Fields and Space model routes save apart: one landing never re-sends the other. Each attempt runs the latest
+    // render's save, so it never writes a stale view.
+    const fieldKey = JSON.stringify([snapshot.drafts, [...secretDirty].map(key => [key, secretRevisions.current[key]]), secretClears, idleText]);
+    const routeKey = routeDraft.hostDirty ? routeDraft.draftKey : '';
+    const latest = useRef({ ownFields, hostDirty: routeDraft.hostDirty }); latest.current = { ownFields, hostDirty: routeDraft.hostDirty };
+    // Only a save refused as busy is tried again (the attempt waits until the lifecycle is free); any other refusal
+    // waits for the user's next edit, so a lasting conflict never loops.
+    const saveAllNow = useRef<any>(null), [busyRetry, setBusyRetry] = useState({ fields: 0, routes: 0 });
+    const noteRefusal = (kind: 'fields' | 'routes', result: any) => { if (result === 'busy' || result?.operationStatus === 'busy') setBusyRetry(n => ({ ...n, [kind]: n[kind] + 1 })); };
+    const fieldTimer = useRef<any>(null), routeTimer = useRef<any>(null), waitingFor = useRef<Promise<any> | null>(null);
+    const typing = () => { const node = document.activeElement as HTMLElement | null; return Boolean(node?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea')); };
+    const schedule = (timer: React.MutableRefObject<any>, due: () => boolean, write: () => Promise<any>) => {
+        clearTimeout(timer.current);
+        const attempt = () => {
+            if (!due()) return;
+            if (typing() || controller.busy || currentView.current?.managedWorkspaces?.lifecycleBusy === true || secretWrites.current || maintenanceLock.current || waitingFor.current) { timer.current = setTimeout(attempt, 400); return; }
+            waitingFor.current = write().catch(() => undefined).finally(() => { waitingFor.current = null; });
+        };
+        timer.current = setTimeout(attempt, 400);
+        return () => clearTimeout(timer.current);
+    };
+    // A save refused as busy keeps its draft; the lifecycle coming free tries it again.
+    useEffect(() => schedule(fieldTimer, () => latest.current.ownFields, async () => noteRefusal('fields', await saveAllNow.current())), [fieldKey, busyRetry.fields]);
+    useEffect(() => schedule(routeTimer, () => latest.current.hostDirty, async () => noteRefusal('routes', await saveRoutes.current?.())), [routeKey, busyRetry.routes]);
     // Main reports whether saved settings still wait for a backend restart; changes it applied live never ask for one.
     const restartPending = (view.settingsRestartPending === true || view.settingsApplyStatus === 'pending_restart') && !['saving', 'refreshing', 'restarting'].includes(view.settingsApplyStatus), restartBlocked = snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy;
     const buttons = settingsButtonState({ dirty: unsavedFields, controllerBusy: snapshot.busy, lifecycleBusy: view.managedWorkspaces?.lifecycleBusy === true, workspaceBusy: maintenance, managedHealth: view.managedWorkspaces?.health, managedRecoveryStatus: view.managedWorkspaces?.recoveryStatus, currentManagedAvailable: view.managedWorkspaces?.current?.available === true, allManagedAvailable: view.managedWorkspaces?.all?.available === true });
@@ -91,6 +119,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     function clearSecret(key: string, reason: 'user' | 'endpoint') { resetSecretInput(key); setSecretClears(c => ({ ...c, [key]: reason })); }
     function keepSecret(key: string) { touchSecret(key); setSecretClears(c => withoutKey(c, key)); }
     function editSecret(key: string) { setSecretEditing(s => new Set(s).add(key)); setTimeout(() => secretInputs.current[key]?.focus(), 0); }
+    saveAllNow.current = saveAll;
     async function saveAll() { if (controller.busy || secretWrites.current)
         return { saved: false, status: 'busy' };
         const idle = document.getElementById('auto-hide-seconds') as HTMLInputElement | null;
@@ -99,6 +128,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             if (!input.checkValidity()) { setStatus(input.validationMessage); setCategory('models'); setModelPane('routes'); input.reportValidity(); return { saved: false, status: 'invalid' }; }
         }
         const writes: any = {}, revisions: any = {}; for (const key of new Set([...secretDirty, ...Object.keys(secretClears)])) {
+        const base = endpointBase.current[key];
+        if (secretClears[key] === 'endpoint' && base && (base.origin ? endpointOrigin(view[base.field]) === endpointOrigin(base.value) : view[base.field] === base.value)) {
+            delete endpointBase.current[key]; setSecretClears(c => withoutKey(c, key)); if (!secretDirty.has(key)) continue;
+        }
         const value = secretInputs.current[key]?.value ?? '';
         if (!value.trim() && !secretClears[key]) continue;
         writes[key] = value.trim() ? value : '';
@@ -114,6 +147,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 setSecretDirty(s => without(s, key));
                 setSecretClears(c => withoutKey(c, key));
                 setSecretEditing(s => without(s, key));
+                delete endpointBase.current[key];
             }
         }
         if (writeOutcome.current?.rejected?.length)
@@ -149,15 +183,17 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (mounted.current)
             setMaintenance(false);
     } }
+    // The endpoint a key was cleared for is remembered, so changing it back before the save keeps the stored key.
     function endpointPatch(patch: any) { for (const { endpoint, secret } of COMPATIBLE_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) clearSecret(secret, 'endpoint');
+        if (Object.hasOwn(patch, endpoint) && view[endpoint] !== patch[endpoint]) { endpointBase.current[secret] ??= { field: endpoint, value: view[endpoint], origin: false }; clearSecret(secret, 'endpoint'); }
     } for (const { endpoint, secret } of SELF_HOSTED_STAGES) {
-        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) clearSecret(secret, 'endpoint');
+        if (Object.hasOwn(patch, endpoint) && endpointOrigin(view[endpoint]) !== endpointOrigin(patch[endpoint])) { endpointBase.current[secret] ??= { field: endpoint, value: view[endpoint], origin: true }; clearSecret(secret, 'endpoint'); }
     } stage(patch); }
     // 保存并关闭: every page's unsaved edits, stopping at the first that cannot be saved so the window stays on it.
     saveEverything.current = async () => {
         const personal = async (method: string, params: any = {}) => { const result = await api.personalCommand(method, params); if (result?.error) throw Error(result.error); return result; };
-        if (unsavedFields) { const result: any = await saveAll(); if (result.saved !== true || result.rejectedSecrets?.length) return false; }
+        const flushed = await flushDeletes.current?.() === true;
+        if (unsavedFields || flushed) { const result: any = await saveAll(); if (result.saved !== true || result.rejectedSecrets?.length) return false; }
         if (routeDraft.hostDirty && await saveRoutes.current?.() !== true) { setCategory('models'); setModelPane('routes'); return false; }
         const edit = newsLocal.interestEdit;
         if (briefingDraft !== null || edit) try {
@@ -176,6 +212,10 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     useEffect(() => api?.onSaveRequest?.((id: number) => { void (async () => {
         // What was just saved stops counting only once it has rendered.
         const settled = async () => { for (let i = 0; i < 20; i++) { await new Promise(done => setTimeout(done, i ? 25 : 0)); if (!unsavedNow.current) return; } };
+        // A save already on its way is waited for, not reported as a failure.
+        await waitingFor.current?.catch(() => undefined);
+        for (let i = 0; i < 200 && (controller.busy || secretWrites.current); i++) await new Promise(done => setTimeout(done, 25));
+        if (!unsavedNow.current) return true;
         const saved = await saveEverything.current() === true;
         if (!saved) return false;
         await settled();
@@ -282,8 +322,8 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id === 'mcp-section')
             return <section className="setting-section mcp-page" id={id} key={key} hidden={category !== 'mcp'}>
                 <h2>{t('MCP')}</h2>
-                <p className="hint">{t('连接外部 MCP 服务，并逐个工具授权；每个工具的调用范围与超时都在这里配置。保存并重启后生效。')}</p>
-                <CapabilitiesPanel key="capabilities-panel" view={view} stage={stage} api={api}/>
+                <p className="hint">{t('连接外部 MCP 服务，并逐个工具授权；每个工具的调用范围与超时都在这里配置。修改在后台重启后生效。')}</p>
+                <CapabilitiesPanel key="capabilities-panel" view={view} stage={stage} api={api} onPendingChange={setDeletePending} flushRef={flushDeletes}/>
             </section>;
         if (id === 'capabilities-editor')
             return null;
@@ -337,7 +377,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id === 'models-hint') p.hidden = categoryHidden || modelPane === 'local';
         if(id==='secrets-advanced')p.open=true; if (id === 'secrets' || id === 'codex-projects')
             p.open = true;
-        const hidden: any = { 'language-restart-hint': (view.language ?? 'zh-CN') === currentLanguage(), 'codex-manual-settings': view.codexBinaryMode !== 'manual', 'codex-rescan': view.codexBinaryMode === 'manual', 'codex-yolo-warning': view.codexApprovalMode !== 'yolo', 'integrated-pipeline': view.pipelineMode !== 'integrated', 'cascaded-pipeline': view.pipelineMode !== 'cascaded', 'gemini-live-limit': view.integratedProvider !== 'gemini', 'gemini-asr-settings': view.cascadedAsrProvider !== 'gemini', 'gemini-tts-settings': view.cascadedTtsProvider !== 'gemini', 'cascaded-tts-voice-settings': ['self-hosted', 'openai-compatible'].includes(view.cascadedTtsProvider), 'compatible-tts-voice-field': view.cascadedTtsProvider !== 'openai-compatible', 'keyring-warning': view.keyringAvailable !== false, 'wake-word-retry': view.wakeWord?.status !== 'error', 'wake-word-status': !['error', 'loading'].includes(view.wakeWord?.status), 'workspace-retry-recovery': (view.managedWorkspaces?.recoveryStatus ?? 'idle') === 'idle', 'codex-discovery': !!GUIDANCE[view.codingBackend], 'codex-status': !!GUIDANCE[view.codingBackend], 'coding-acp-settings': !GUIDANCE[view.codingBackend], 'coding-config-field': !GUIDANCE[view.codingBackend]?.[1] };
+        const hidden: any = { 'language-restart-hint': (view.language ?? 'zh-CN') === currentLanguage(), 'codex-manual-settings': view.codexBinaryMode !== 'manual', 'codex-rescan': view.codexBinaryMode === 'manual', 'codex-yolo-warning': view.codexApprovalMode !== 'yolo', 'integrated-pipeline': view.pipelineMode !== 'integrated', 'cascaded-pipeline': view.pipelineMode !== 'cascaded', 'gemini-live-limit': view.integratedProvider !== 'gemini', 'gemini-asr-settings': view.cascadedAsrProvider !== 'gemini', 'gemini-tts-settings': view.cascadedTtsProvider !== 'gemini', 'cascaded-tts-voice-settings': ['self-hosted', 'openai-compatible'].includes(view.cascadedTtsProvider), 'compatible-tts-voice-field': view.cascadedTtsProvider !== 'openai-compatible', 'keyring-warning': view.keyringAvailable !== false, 'wake-word-retry': view.wakeWord?.status !== 'error', 'wake-word-status': !['error', 'loading'].includes(view.wakeWord?.status) && !view.wakeWord?.phrases?.length, 'workspace-retry-recovery': (view.managedWorkspaces?.recoveryStatus ?? 'idle') === 'idle', 'codex-discovery': !!GUIDANCE[view.codingBackend], 'codex-status': !!GUIDANCE[view.codingBackend], 'coding-acp-settings': !GUIDANCE[view.codingBackend], 'coding-config-field': !GUIDANCE[view.codingBackend]?.[1] };
         for (const { stage: s, provider } of COMPATIBLE_STAGES)
             hidden[`compatible-${s}-settings`] = view[provider] !== 'openai-compatible';
         for (const { stage: s, provider } of SELF_HOSTED_STAGES)
@@ -346,7 +386,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             hidden['native-' + native] = view.integratedProvider !== native;
         if (Object.hasOwn(hidden, id))
             p.hidden = hidden[id];
-        const text: any = { 'heartbeat-value': t('{0} 秒', view.codexHeartbeatSeconds ?? 30), 'effective-workspace': view.effectivePaths?.workspace ?? '', 'effective-managed-root': view.effectivePaths?.managedRoot ?? '', 'data-root-notice': view.dataRootNotice ? (view.dataRootNotice.kind === 'link' ? t('数据已迁移，但兼容链接 {0} 缺失或指向别处。请先退出 NearSide，再运行 {1} 修复。', view.dataRootNotice.path, view.dataRootNotice.command) : t('本地数据仍在 {0}。如需迁移到新目录，请先退出 NearSide，再运行 {1}（可选）。', view.dataRootNotice.path, view.dataRootNotice.command)) : '', 'codex-status': view.codexStatus?.status === 'ready' ? t('已连接 {0}', view.codexStatus.version) : t('未找到可用的 Codex CLI；可刷新或指定完整路径，Windows 支持 npm 安装的 codex.cmd。'), 'workspace-action-status': workspaceNote || t((view.managedWorkspaces?.recoveryStatus ?? 'idle') !== 'idle' ? '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚' : ''), 'wake-word-status': t(view.wakeWord?.status === 'loading' ? '正在准备唤醒模型…' : view.wakeWord?.status === 'error' ? '唤醒模型不可用，请重试；可用托盘显示窗口。' : ''), 'capabilities-problems': (view.capabilities?.problems ?? []).join(' · '), 'coding-backend-title': GUIDANCE[view.codingBackend] ? t('{0} 配置', GUIDANCE[view.codingBackend][0]) : '', 'coding-backend-guidance': GUIDANCE[view.codingBackend] ? t(GUIDANCE[view.codingBackend][2]) : '', 'coding-config-label': GUIDANCE[view.codingBackend]?.[1] ?? '', 'coding-permission-note': view.codingBackend === 'pi' ? t('Pi 不支持逐项审批：询问模式下任务会被拒绝，不会自动改为 YOLO。') : GUIDANCE[view.codingBackend] ? t('审批由所选执行器在任务开始时协商；不支持当前审批模式时任务会被拒绝。') : '', 'coding-backend-status': view.codingBackends?.[view.codingBackend]?.binary === 'available' ? t('已找到可执行文件；登录状态尚未验证，会在任务开始时检查。') : t('未找到可执行文件，请安装或指定路径'), ...notes };
+        const text: any = { 'heartbeat-value': t('{0} 秒', view.codexHeartbeatSeconds ?? 30), 'effective-workspace': view.effectivePaths?.workspace ?? '', 'effective-managed-root': view.effectivePaths?.managedRoot ?? '', 'data-root-notice': view.dataRootNotice ? (view.dataRootNotice.kind === 'link' ? t('数据已迁移，但兼容链接 {0} 缺失或指向别处。请先退出 NearSide，再运行 {1} 修复。', view.dataRootNotice.path, view.dataRootNotice.command) : t('本地数据仍在 {0}。如需迁移到新目录，请先退出 NearSide，再运行 {1}（可选）。', view.dataRootNotice.path, view.dataRootNotice.command)) : '', 'codex-status': view.codexStatus?.status === 'ready' ? t('已连接 {0}', view.codexStatus.version) : t('未找到可用的 Codex CLI；可刷新或指定完整路径，Windows 支持 npm 安装的 codex.cmd。'), 'workspace-action-status': workspaceNote || t((view.managedWorkspaces?.recoveryStatus ?? 'idle') !== 'idle' ? '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚' : ''), 'wake-word-status': view.wakeWord?.status === 'loading' ? t('正在准备唤醒模型…') : view.wakeWord?.status === 'error' ? t('唤醒模型不可用，请重试；可用托盘显示窗口。') : view.wakeWord?.phrases?.length ? (view.wakeWord.fallback && view.wakeWord.name ? t('「{0}」暂时还念不出来，先说“{1}”唤醒', view.wakeWord.name, view.wakeWord.phrases.join(' / ')) : t('说“{0}”唤醒', view.wakeWord.phrases.join(' / '))) : '', 'capabilities-problems': (view.capabilities?.problems ?? []).join(' · '), 'coding-backend-title': GUIDANCE[view.codingBackend] ? t('{0} 配置', GUIDANCE[view.codingBackend][0]) : '', 'coding-backend-guidance': GUIDANCE[view.codingBackend] ? t(GUIDANCE[view.codingBackend][2]) : '', 'coding-config-label': GUIDANCE[view.codingBackend]?.[1] ?? '', 'coding-permission-note': view.codingBackend === 'pi' ? t('Pi 不支持逐项审批：询问模式下任务会被拒绝，不会自动改为 YOLO。') : GUIDANCE[view.codingBackend] ? t('审批由所选执行器在任务开始时协商；不支持当前审批模式时任务会被拒绝。') : '', 'coding-backend-status': view.codingBackends?.[view.codingBackend]?.binary === 'available' ? t('已找到可执行文件；登录状态尚未验证，会在任务开始时检查。') : t('未找到可执行文件，请安装或指定路径'), ...notes };
         if (id === 'codex-status')
             p['data-ready'] = view.codexStatus?.status === 'ready' ? '1' : '0';
         if (id.startsWith('badge-')) {
@@ -481,12 +521,12 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
             return createElement(tag, p, experienceSection, ...children.map(renderNode));
         }
         if (tag === 'main' && category === 'devices')
-            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
+            return createElement(tag, p, <DevicesPanel key="devices-section" space={bridge?.space} assistantName={assistantName} experienceActive={experienceState === null ? null : Boolean(experienceState.active)}/>, ...children.map(renderNode));
         return createElement(tag, p, ...children.map(renderNode));
     }
     return <><header><div className="title-lockup"><span className="eyebrow">NOVA</span><h1><Settings size={23}/> {t('设置')}</h1></div><div><p id="startup-status" role="status" data-stage={view.startup?.stage ?? ''}>{startupMessage(view.startup)}</p>{view.startup?.stage === 'failed' && <Action disabled={snapshot.busy || maintenance} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('重试')}</Action>}</div><span id="status" aria-live="polite">{shown(status)}</span></header><nav className="settings-nav" id="settings-nav" aria-label={t('设置分类')}>{groupedCategories(navCategories).map(({ group, categories }: any) => <div key={group.id} className="nav-group" role="group" aria-labelledby={'settings-group-' + group.id}><p className="nav-group-label" id={'settings-group-' + group.id}>{group.label}</p>{categories.map((c: any) => <button key={c.id} ref={el => { categoryButtons.current[c.id] = el; }} type="button" className="nav-item" id={'category-' + c.id} aria-current={category === c.id ? 'true' : 'false'} tabIndex={navFocus === c.id ? 0 : -1} onClick={() => setCategory(c.id)} onKeyDown={e => { const next = categoryTabForKey(navFocus, e.key, navIds); if (next) {
         e.preventDefault();
         setCategory(next);
         categoryButtons.current[next]?.focus();
-    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</div>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'experience' || category === 'devices'}><div className="footer-copy">{restartPending && <p id="restart-pending" className="restart-pending" role="status"><span>{t('部分改动需重启后台后生效')}</span><button type="button" id="settings-restart-now" className="link-button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}>{t('立即重启')}</button></p>}{((notice && !(notice === 'complete' && restartPending)) || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}<Button id="settings-save" type="button" disabled={buttons.saveDisabled} onClick={() => void saveAll()}><Save size={15}/>{t('保存')}</Button><Button id="settings-restart" type="button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}><RefreshCw size={15}/>{t('重启')}</Button></footer></>;
+    } }}><SettingsCategoryIcon id={c.id}/><span>{c.label}</span></button>)}</div>)}</nav>{settingsLayout.map(renderNode)}<footer hidden={category === 'experience' || category === 'devices'}><div className="footer-copy">{restartPending && <p id="restart-pending" className="restart-pending" role="status"><span>{t((view.activeTasks ?? 0) > 0 ? '有 {0} 个任务在跑，跑完自动生效' : view.settingsAutoApply === 'tried' ? '还没生效' : '马上自动生效', view.activeTasks ?? 0)}</span><button type="button" id="settings-restart-now" className="link-button" disabled={restartBlocked} onClick={() => void maintain(() => api.restart())}>{t('现在就换')}</button></p>}{((notice && !(notice === 'complete' && restartPending)) || ['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus)) && <p id="restart-notice" className="warning" role="status">{t(NOTICE[['recovery_pending', 'recovery_failed'].includes(view.settingsApplyStatus) ? view.settingsApplyStatus : notice] ?? '设置已生效')}</p>}</div>{view.settingsRecoveryAvailable && <Action id="settings-restore" disabled={snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy} action={() => maintain(() => api.retryBackend(), 'restore')}>{t('恢复上次可用设置')}</Action>}</footer></>;
 }

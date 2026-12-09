@@ -63,7 +63,7 @@ function UsageRowCard({ row, dimension }: any) {
     const cost = row.pricedReports ? moneyText(row) : '';
     const entries = [...COUNTERS.filter(([key]) => row[key] !== undefined), ...METERS.filter(([key]) => row[key] !== undefined)];
     return <article className="usage-card">
-        <div className="usage-card-header"><div className="usage-service"><strong>{title}</strong></div><div className="usage-amount">{cost ? <UsageMoneyLines view={row}/> : <strong>{t('暂无数据')}</strong>}</div></div>
+        <div className="usage-card-header"><div className="usage-service"><strong>{title}</strong></div><div className="usage-amount">{cost ? <UsageMoneyLines view={row}/> : <strong>{t(entries.length ? '暂不可估算' : '暂无数据')}</strong>}</div></div>
         <p className="usage-model">{row.model ?? row.runId ?? row.taskId ?? t('按功能汇总所有模型')}</p>
         {dimension === 'runs' && (row.runId || row.taskId) && <p className="usage-model">{t('任务 {0}', row.taskId ?? row.runId)}</p>}
         {entries.length ? <div className="usage-grid">{entries.map(([key, label]) => metric(key, label, COUNTER_KEYS.has(key) ? formatUsageCount(row[key] ?? 0) : meterText(key, Number(row[key]), Number(row.requests ?? 0))))}</div>

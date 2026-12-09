@@ -44,7 +44,7 @@ catch { /* Canvas may not be available in a renderer test. */ } return () => { a
     const text = await file.text();
     if (alive.current) {
         stage(importSkin(view, text));
-        setStatus(message('已导入并选中，保存后生效。'));
+        setStatus(message('已导入并选中。'));
     }
 }
 catch (e: any) {
@@ -55,7 +55,7 @@ finally {
     input.value = '';
     if (alive.current)
         setReading(false);
-} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(message('已移除，保存后生效。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入皮肤后点击保存即可应用。')}</p><p role="status">{shown(status)}</p></section>; }
+} }}/></label><Action disabled={busy || reading || selectedSkin(view).id === 'nova'} action={() => { stage(removeSkin(view, selectedSkin(view).id)); setStatus(message('已移除。')); }}>{t('移除所选皮肤')}</Action><Action disabled={busy || reading} action={() => { discard(['skinId', 'importedSkins']); setStatus(''); }}>{t('放弃皮肤修改')}</Action></div></div><p className="hint">{t('选择或导入的皮肤会自动应用。')}</p><p role="status">{shown(status)}</p></section>; }
 export function PermissionsPanel({ api }: any) { const [p, setP] = useState<any>({}); useEffect(() => { if (!api)
     return; let alive = true; const update = (v: any) => { if (alive)
     setP(v.permissions ?? {}); }; const refresh = () => void api.get().then(update).catch(() => { }); const off = api.onChanged?.(update); refresh(); window.addEventListener('focus', refresh); return () => { alive = false; off?.(); window.removeEventListener('focus', refresh); }; }, [api]); return api?<PermissionCards api={api} value={p} onChange={(value:any)=>setP(value.permissions??{})}/>:<p>{t('暂时无法读取系统权限。')}</p>; }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'motion.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -47,6 +49,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.onCall,
     this.leading,
     this.trailing,
+    this.speaker,
     this.bottom,
     this.name = 'Nova',
     this.persona,
@@ -74,6 +77,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
   /// Top right, the page's own action (ignored while [onCall] shows).
   final Widget? trailing;
+
+  /// The read-aloud key, to the right of the call key; the main chat only.
+  final Widget? speaker;
 
   /// A row under the pet, centred, e.g. the Tasks tab's sections.
   final Widget? bottom;
@@ -133,6 +139,17 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   }
 
   Widget? _right() {
+    final key = _callOrTrailing();
+    final speaker = this.speaker;
+    if (speaker == null) return key;
+    if (key == null) return speaker;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [key, const SizedBox(width: 4), speaker],
+    );
+  }
+
+  Widget? _callOrTrailing() {
     if (onCall != null && (callVisible || calling)) {
       return HeaderKey(
         key: const ValueKey('home.call'),
@@ -229,6 +246,9 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                                     calling: calling,
                                     language: language,
                                     onDevice: onDevice?.value == true,
+                                    // Two keys on the right: the pill stays
+                                    // clear of both on a narrow phone.
+                                    side: speaker == null ? 44 : 92,
                                   )
                                 : _Presence(
                                     avatar: avatar,
@@ -547,6 +567,7 @@ class _Pill extends StatelessWidget {
     required this.language,
     this.onTap,
     this.onDevice = false,
+    this.side = 44,
   });
   final PetAvatarStore avatar;
   final String name;
@@ -555,64 +576,76 @@ class _Pill extends StatelessWidget {
   final String language;
   final bool onDevice;
 
+  /// Width of the keys on the wider side of the header.
+  final double side;
+
+  /// Below this width the pill keeps the pet and name and leaves the
+  /// on-device label to its spoken label and long press, rather than
+  /// overflowing (a 320 pt phone with two keys on the right).
+  static const _dotRoom = 160.0;
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: _presenceLabel(name, language, onDevice),
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
-      ),
-      child: _material(
-        InkWell(
-          onTap: onTap,
-          splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
-          highlightColor: novaGlassAvailable ? Colors.transparent : null,
-          onLongPress: onDevice
-              ? () => showOnDeviceNote(context, language)
-              : null,
-          child: ExcludeSemantics(
-            child: SizedBox(
-              height: 44,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 14, 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // No Hero: the pill and the pet can both be on screen
-                    // while one fades into the other.
-                    PetAvatar(
-                      key: const ValueKey('home-pet'),
-                      store: avatar,
-                      size: 36,
-                      borderRadius: BorderRadius.circular(36),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final room = math.max(
+      0.0,
+      MediaQuery.sizeOf(context).width - 2 * (16 + side + 10),
+    );
+    return Semantics(
+      button: true,
+      label: _presenceLabel(name, language, onDevice),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: room),
+        child: _material(
+          InkWell(
+            onTap: onTap,
+            splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
+            highlightColor: novaGlassAvailable ? Colors.transparent : null,
+            onLongPress: onDevice
+                ? () => showOnDeviceNote(context, language)
+                : null,
+            child: ExcludeSemantics(
+              child: SizedBox(
+                height: 44,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 14, 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // No Hero: the pill and the pet can both be on screen
+                      // while one fades into the other.
+                      PetAvatar(
+                        key: const ValueKey('home-pet'),
+                        store: avatar,
+                        size: 36,
+                        borderRadius: BorderRadius.circular(36),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Nova.text,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    if (onDevice) ...[
-                      const SizedBox(width: 6),
-                      OnDeviceDot(language: language),
+                      if (onDevice && room >= _dotRoom) ...[
+                        const SizedBox(width: 6),
+                        OnDeviceDot(language: language),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   /// iOS 26: a capsule of glass that swells under the finger, ringed in
   /// the voice colour during a call; elsewhere the opaque pill.
@@ -706,7 +739,10 @@ class _PresenceState extends State<_Presence> {
         child: ConstrainedBox(
           // Clear of the two 44 pt keys either side.
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
+            maxWidth: math.max(
+              0,
+              MediaQuery.sizeOf(context).width - 2 * (16 + 44 + 10),
+            ),
           ),
           // Shrinks rather than overflows the header at the largest text.
           child: FittedBox(

@@ -99,7 +99,7 @@ test('closing settings releases recording and clears UI ownership after phone mi
 test('settings public projection never opens the keychain or capability files', () => {
   const body = source.slice(source.indexOf('function settingsView()'), source.indexOf('async function loadMemoryBoardExport()'))
   const touched = () => {throw Error('keychain/file access')}
-  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, capabilityEditorCache:null, skillsCache:[], runtimeCapabilities:null, settingsWindow:{}, settingsGeneration:1, currentSettings:{},
+  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, activeTaskCount: 0, settingsAutoAppliedEpoch: 0, settingsPendingEpoch: 0, capabilityEditorCache:null, skillsCache:[], runtimeCapabilities:null, settingsWindow:{}, settingsGeneration:1, currentSettings:{},
     secretCodec:{available:touched}, capabilityDocumentRevision:touched, decryptSecretsForSpawn:touched,
     readCapabilityDocument:touched, resolveSecretConfiguration:()=>({secretsPresent:{},secretSources:{}}),foreignTtsKeys:()=>[],process:{env:{}},developmentEnv:{},
     secretsPresent:()=>({}), publicSettings:()=>({}), codexStatus:{},frontendUsage:{snapshot:()=>({})},VISION_MODELS:[],MODEL_CATALOG:{},backendStatus:{state:'stopped'},
@@ -167,7 +167,7 @@ test('retry validates settings sender, serializes refresh, and never reconstruct
   const {createLifecycleCoordinator}=await import('../src/main/desktop-startup.mjs')
   const {coordinateBackendRetry}=await import('../src/main/workspace-actions.mjs')
   const start=source.indexOf("  ipcMain.handle('nova:backend:retry'")
-  const body=source.slice(start,source.indexOf('\n  })',start)+5)
+  const body=source.slice(start,source.indexOf('\n  })',start)+5)+'\n'+source.slice(source.indexOf('function retryBackendStartup()'),source.indexOf('let hiddenStartupRetry'))
   let handler, release;const events=[],sender={}
   const context=vm.createContext({ipcMain:{handle:(_name,fn)=>handler=fn},settingsWindow:{webContents:sender},settingsRecoveryAvailable:false,
     paintStartup:async()=>{},settingsView:()=>({}),coordinateBackendRetry,lifecycleCoordinator:createLifecycleCoordinator(),credentialQueue:Promise.resolve(),credentialFailure:null,configurationReady:false,
@@ -298,7 +298,7 @@ test('supervisor reconnecting status is nonterminal and does not offer competing
   const handler=source.slice(start+'    onStatus: '.length,source.indexOf('\n    },\n  })',start)+6)
   const context=vm.createContext({computerOverlay:null,resetTrayUnreadForBackend:()=>{},tray:null,backendStatus:{state:'connected'},backendGeneration:0,runtimeCapabilities:null,
     sendToSettings:()=>{},settingsView:()=>({}),sendToOrb:()=>{},smokeChannel:null,backendEverConnected:false,
-    publishStartup:(stage,code)=>{context.startup={stage,code}},startup:{stage:'ready'},telemetry:{foreground:async()=>{}},askTelemetry:async()=>{}})
+    publishStartup:(stage,code)=>{context.startup={stage,code}},startup:{stage:'ready'},telemetry:{foreground:async()=>{}},askTelemetry:async()=>{},applyPendingSettingsWhenIdle:()=>{}})
   const receive=vm.runInContext(`(${handler})`,context)
   receive({state:'reconnecting',diagnostic:'assembly_failed'})
   assert.equal(context.startup.stage,'backend','a launch that never connected is still starting, not reconnecting')

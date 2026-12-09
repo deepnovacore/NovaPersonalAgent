@@ -454,7 +454,7 @@ The portrait is an edit of the 2026-12-03 C1 portrait (1254 px) made with Codex'
 | `clients/flutter/assets/personas/calls/nova-speaking.webp` | Nova speaking (paws stay on the jar; no hand gesture) | `53e4b9427a6b70d6fbc538ca667f5ac6fd0d7f8a6317505c673684b865f63328` |
 | `clients/flutter/assets/personas/cutout/nova-listening.webp` | Nova listening, matted | `7b9badea63ebbd84939fb435ef854f97ba3327b7c94efd7bf639622a10077779` |
 
-The star versions stay in Git history only and are not referenced by any current source. The desktop client is unchanged and keeps its approved media. Re-encoded, retimed or new derivatives need separate review.
+The star versions stay in Git history only and are not referenced by any current source. The desktop client was unchanged on that date; since 2026-12-08 it ships byte-identical copies of these Nova files (see the desktop persona templates entry above). Re-encoded, retimed or new derivatives need separate review.
 
 ## Third-party service marks
 
