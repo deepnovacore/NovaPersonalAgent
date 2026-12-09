@@ -822,12 +822,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       pets.addListener(_publishHomeWidgets);
       // A new brief or opening line rebuilds only the timeline, not this.
       _profileChanges.addListener(_publishHomeWidgets);
+      // The persona finishing its load decides the default portrait.
+      PersonaStore.shared.addListener(_publishHomeWidgets);
     }
-    if (pets.loaded && !pets.busy) {
+    // Waits for the persona too: its preset decides the default portrait, so a
+    // cold start never pushes Nova first.
+    if (pets.loaded && !pets.busy && (_ownPersona?.loaded ?? true)) {
       final file = pets.customFileExists ? pets.customPath : null;
       unawaited(
         _homeWidgets.setAvatar(
-          key: file ?? pets.defaultAsset,
+          // Both parts: a broken custom file falls back to the preset, and a
+          // preset change then still reaches the widget.
+          key: '${file ?? ''}|${pets.defaultAsset}',
           file: file,
           asset: pets.defaultAsset,
         ),
@@ -4354,6 +4360,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (_homeWidgetAvatarWatched) {
       _petAvatarStore?.removeListener(_publishHomeWidgets);
       _profileChanges.removeListener(_publishHomeWidgets);
+      PersonaStore.shared.removeListener(_publishHomeWidgets);
     }
     WidgetsBinding.instance.removeObserver(_resumed);
     _chatHeaderCollapsed.dispose();

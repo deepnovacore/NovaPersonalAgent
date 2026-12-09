@@ -415,6 +415,8 @@ class _PersonaPageState extends State<PersonaPage> {
         name: current.name,
         style: clipUtf16(style, personaStyleMax),
         summary: summary,
+        // A new personality keeps the character it is on, like a new name.
+        preset: current.preset,
       ),
       done: t('已换成新性格', 'New personality in place'),
     );

@@ -198,8 +198,9 @@ class HomeWidgets {
           png = null;
         }
       }
+      final data = await (loadAsset ?? rootBundle.load)(asset);
       png ??= await _firstFramePng(
-        (await (loadAsset ?? rootBundle.load)(asset)).buffer.asUint8List(),
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         192,
       );
       // A later call took over while this one decoded: its portrait goes.
@@ -216,20 +217,27 @@ class HomeWidgets {
   static Future<Uint8List?> _firstFramePng(Uint8List bytes, int size) async {
     // The shorter side becomes [size] and the aspect is kept; the widgets
     // crop it to a circle themselves.
+    // Every native handle is released, also when a damaged file fails to decode.
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final wide = descriptor.width >= descriptor.height;
-    final codec = await descriptor.instantiateCodec(
-      targetWidth: wide ? null : size,
-      targetHeight: wide ? size : null,
-    );
-    descriptor.dispose();
-    buffer.dispose();
-    final frame = await codec.getNextFrame();
-    final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-    frame.image.dispose();
-    codec.dispose();
-    return data?.buffer.asUint8List();
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final wide = descriptor.width >= descriptor.height;
+      codec = await descriptor.instantiateCodec(
+        targetWidth: wide ? null : size,
+        targetHeight: wide ? size : null,
+      );
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
   }
 
   /// Empties the widgets: no Space is open, so nothing of one may stay on

@@ -308,6 +308,7 @@ class PetAvatarStore extends ChangeNotifier {
     if (_loaded || _disposed) return;
     final revision = _revision;
     String? path;
+    var cleaned = false;
     try {
       await migrateIdentityToSpace(_space);
       final preferences = await SharedPreferences.getInstance();
@@ -319,9 +320,17 @@ class PetAvatarStore extends ChangeNotifier {
       // such a copy is no portrait of the user's own, so the current
       // preset's shows instead of a stale one.
       if (path != null && await isPetAvatarPresetCopy(path)) {
+        // A portrait the user picked while the copy was being checked is
+        // theirs: nothing is removed out from under it.
+        if (_disposed ||
+            revision != _revision ||
+            preferences.getString(_key) != raw) {
+          return;
+        }
         await preferences.remove(_key);
         await _deleteAvatarFile(path);
         path = null;
+        cleaned = true;
       }
     } catch (_) {
       path = null;
@@ -330,6 +339,8 @@ class PetAvatarStore extends ChangeNotifier {
     _customPath = path;
     _loaded = true;
     _notify();
+    // The other open stores of this Space still point at the removed copy.
+    if (cleaned) _share();
     unawaited(_pruneUndo());
   }
 
