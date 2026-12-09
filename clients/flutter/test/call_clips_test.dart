@@ -57,29 +57,35 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final support = Directory.systemTemp.createTempSync('nova-call-clips-');
     addTearDown(() => support.deleteSync(recursive: true));
-    final avatar = PetAvatarStore(supportDirectory: () async => support);
-    addTearDown(avatar.dispose);
     final sprig = publicPersonaPresets.singleWhere((p) => p.id == 'sprig');
+    final nova = publicPersonaPresets.first.callClips;
     await tester.runAsync(() async {
+      final persona = PersonaStore();
+      await persona.load();
+      await persona.apply(name: '芽芽', style: '', preset: 'sprig');
+      final avatar = PetAvatarStore(
+        persona: persona,
+        supportDirectory: () async => support,
+      );
+      addTearDown(avatar.dispose);
       await avatar.load();
-      // No portrait installed yet: the default shows, not 芽芽's.
-      expect(await callClipsFor(presetId: 'sprig', avatar: avatar), isNull);
-      await avatar.installImage(File(sprig.avatar).readAsBytesSync());
+      // No portrait of the user's own: 芽芽's built-in one shows.
       expect(
         await callClipsFor(presetId: 'sprig', avatar: avatar),
         sprig.callClips,
       );
-      expect(await callClipsFor(presetId: null, avatar: avatar), isNull);
+      // Nova's loops never play over 芽芽's portrait.
+      expect(await callClipsFor(presetId: 'nova', avatar: avatar), isNull);
       // A portrait of the user's own replaces it: no clips.
       await avatar.installImage(
         File('assets/personas/pip.webp').readAsBytesSync(),
       );
       expect(await callClipsFor(presetId: 'sprig', avatar: avatar), isNull);
-      // Nova's clips go with the built-in portrait only.
-      final nova = publicPersonaPresets.first.callClips;
-      expect(await callClipsFor(presetId: 'nova', avatar: avatar), isNull);
       await avatar.resetToDefault();
+      await persona.apply(name: 'Nova', style: '', preset: 'nova');
       expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
+      // A persona written by hand counts as Nova's.
+      await persona.apply(name: 'Hand', style: 'x');
       expect(await callClipsFor(presetId: null, avatar: avatar), nova);
     });
   });
