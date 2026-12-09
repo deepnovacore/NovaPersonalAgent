@@ -26,6 +26,20 @@ import 'theme.dart';
 
 /// What went wrong turning sync on, joining or removing, by its cause: only
 /// an unreachable hub reads as offline.
+/// Why a device cannot sort memories, from the reason its `device.<id>`
+/// entry carries (runtime settings-sync.ts); an unknown or missing one gets
+/// the general words.
+String extractionOffText(String? reason, String language) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return switch (reason) {
+    'no_memory_key' => t('还没配记忆用的模型 key', 'No memory model key yet'),
+    'memory_off' => t('这台设备关掉了记忆', 'Memory is off there'),
+    'memory_remote' => t('记忆在远程服务上整理', 'Memory runs on a remote service'),
+    'memory_config' => t('记忆设置有误', 'Memory settings need fixing'),
+    _ => t('这台设备整理不了记忆', "Can't sort memories there"),
+  };
+}
+
 String syncFailureText(Object failure, String language) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   if (hubWaitText(failure, language) case final wait?) return wait;
@@ -585,7 +599,10 @@ class _DevicesPageState extends State<DevicesPage> {
             disabled:
                 work == BackgroundWork.extraction &&
                     link.extractionOff.contains(d.device)
-                ? t('没装本地记忆模型，做不了', 'No memory models here')
+                ? extractionOffText(
+                    link.extractionReasons[d.device],
+                    widget.language,
+                  )
                 : null,
           ),
       ],

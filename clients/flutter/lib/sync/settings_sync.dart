@@ -47,6 +47,7 @@ class DeviceInfo {
     required this.model,
     this.joinedAt,
     this.extraction = true,
+    this.extractionReason,
   });
   final String name, model;
   final String? joinedAt;
@@ -55,11 +56,18 @@ class DeviceInfo {
   /// as a desktop without memory models: it never owns extraction (S7).
   final bool extraction;
 
+  /// Why [extraction] is false, as the device said it: `no_memory_key`,
+  /// `memory_off`, `memory_remote`, `memory_config` or `memory_unavailable`
+  /// (runtime settings-sync.ts). Null when it did not say.
+  final String? extractionReason;
+
   Json toJson() => {
     'name': name,
     'model': model,
     if (joinedAt != null) 'joinedAt': joinedAt,
     if (!extraction) 'extraction': false,
+    if (!extraction && extractionReason != null)
+      'extractionReason': extractionReason,
   };
 
   static DeviceInfo? fromJson(Object? v) =>
@@ -67,12 +75,14 @@ class DeviceInfo {
           v['name'] is String &&
           v['model'] is String &&
           (v['joinedAt'] == null || v['joinedAt'] is String) &&
-          (v['extraction'] == null || v['extraction'] == false)
+          (v['extraction'] == null || v['extraction'] == false) &&
+          (v['extractionReason'] == null || v['extractionReason'] is String)
       ? DeviceInfo(
           name: v['name'] as String,
           model: v['model'] as String,
           joinedAt: v['joinedAt'] as String?,
           extraction: v['extraction'] != false,
+          extractionReason: v['extractionReason'] as String?,
         )
       : null;
 }
@@ -280,6 +290,14 @@ class SettingsSyncModel implements LogModel {
   Set<String> get extractionOff => {
     for (final e in deviceNames.entries)
       if (!e.value.extraction) e.key,
+  };
+
+  /// Why each member in [extractionOff] learns no memories, for those that
+  /// said.
+  Map<String, String> get extractionReasons => {
+    for (final e in deviceNames.entries)
+      if (!e.value.extraction && e.value.extractionReason != null)
+        e.key: e.value.extractionReason!,
   };
 
   /// What each member lets the others call, by device id (15 §P3).

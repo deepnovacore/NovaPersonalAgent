@@ -5,6 +5,7 @@ import 'package:nova_mobile/sync/device_calls.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/peer_tools.dart';
 import 'package:nova_mobile/sync/settings_sync.dart';
+import 'package:nova_mobile/ui/devices_page.dart' show extractionOffText;
 
 import '../agent_core_test.dart' show MemoryPersistence;
 import '../support/sync_fake_hub.dart';
@@ -87,19 +88,36 @@ void main() {
       name: 'd device',
       model: 'x',
       extraction: false,
+      extractionReason: 'no_memory_key',
     );
     final phone = _member(hub, keys, 'p', null);
     await desktop.round();
     await phone.round();
     expect(phone.model.extractionOff, {'d'});
+    // The reason travels with the entry, so the phone can say it plainly.
+    expect(phone.model.extractionReasons, {'d': 'no_memory_key'});
+    expect(extractionOffText('no_memory_key', 'zh'), '还没配记忆用的模型 key');
+    expect(
+      extractionOffText('something_new', 'en'),
+      "Can't sort memories there",
+    );
+    expect(
+      DeviceInfo.fromJson({
+        'name': 'x',
+        'model': 'y',
+        'extraction': false,
+        'extractionReason': 3,
+      }),
+      isNull,
+    );
     expect(
       DeviceInfo.fromJson({'name': 'x', 'model': 'y', 'extraction': true}),
       isNull,
     );
-    expect(
-      DeviceInfo.fromJson({'name': 'x', 'model': 'y'})!.toJson(),
-      {'name': 'x', 'model': 'y'},
-    );
+    expect(DeviceInfo.fromJson({'name': 'x', 'model': 'y'})!.toJson(), {
+      'name': 'x',
+      'model': 'y',
+    });
   });
 
   test(

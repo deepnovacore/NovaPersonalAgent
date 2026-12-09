@@ -15,11 +15,19 @@ export const EXTRACTION_OWNER_KEY = 'background.owner.extraction'
 const ownerKey = (key: unknown): boolean => key === BACKGROUND_OWNER_KEY || key === EXTRACTION_OWNER_KEY
 /** Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only by that device (14 §3.1). */
 export const DEVICE_KEY_PREFIX = 'device.'
+/**
+ * Why a device learns no memories, carried beside `extraction: false` so other devices can say it in plain words:
+ * `no_memory_key` (no embedding or extraction model key), `memory_off` (memory turned off), `memory_remote` (memory runs
+ * on another service), `memory_config` (memory settings do not resolve), `memory_unavailable` (anything else).
+ * Readers treat an unknown code as `memory_unavailable`.
+ */
+export type ExtractionOffReason = 'no_memory_key' | 'memory_off' | 'memory_remote' | 'memory_config' | 'memory_unavailable'
 /** `extraction: false`: this device learns no memories (no memory models), so it never owns extraction (S7). */
-export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false}
+export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false, extractionReason?: string}
 const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
-  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false) ? o as unknown as DeviceInfo : null
+  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false)
+    && (o.extractionReason === undefined || typeof o.extractionReason === 'string') ? o as unknown as DeviceInfo : null
 }
 /** The members that said they learn no memories, from a settings log model's saved state (`settings-sync.json`). */
 export function extractionOff(state: unknown): Set<string> {
@@ -29,6 +37,17 @@ export function extractionOff(state: unknown): Set<string> {
   for (const [key, value] of Object.entries(settings)) {
     const entry = deviceKey(key)
     if (entry !== null && !entry.tools && deviceInfo(value)?.extraction === false) out.add(entry.device)
+  }
+  return out
+}
+/** Why each member in `extractionOff` learns no memories, by device id; an entry without a reason is left out. */
+export function extractionOffReasons(state: unknown): Record<string, string> {
+  const settings = (state as {settings?: unknown} | null | undefined)?.settings
+  const out: Record<string, string> = {}
+  if (settings === null || typeof settings !== 'object') return out
+  for (const [key, value] of Object.entries(settings)) {
+    const entry = deviceKey(key), info = entry !== null && !entry.tools ? deviceInfo(value) : null
+    if (info?.extraction === false && info.extractionReason !== undefined) out[entry!.device] = info.extractionReason
   }
   return out
 }
@@ -204,7 +223,11 @@ export class SettingsSyncModel implements LogModel {
       if (owner !== null && owner !== this.device) continue
       // An unset value is not pushed: it would clear what the Space has.
       const now = canon(value), forced = pushes(push, key) && value != null
-      if (this.#state.base[key] === now && !forced) continue
+      // This device's own entries say what it is now. If the Space holds something else for them (an op another
+      // process sent under this device id, or a snapshot from before the last change), they go out again even though
+      // `base` already matches: nobody else may correct them.
+      const stale = owner !== null && value != null && now !== canon(this.#state.settings[key])
+      if (this.#state.base[key] === now && !forced && !stale) continue
       this.#state.base[key] = now
       if (now === canon(this.#state.settings[key]) && !forced) continue
       ops.push({type: 'setting.set', key, value: value ?? null})

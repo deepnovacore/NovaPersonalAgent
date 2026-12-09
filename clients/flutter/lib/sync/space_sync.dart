@@ -584,6 +584,10 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// extraction owner.
   Set<String> extractionOff = const {};
 
+  /// Why each of [extractionOff] learns no memories, by device id (the
+  /// devices page words it).
+  Map<String, String> extractionReasons = const {};
+
   /// Members' own names for themselves, from the settings log (14 §3.1).
   Map<String, String> deviceNames = const {};
 
