@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/schedule_repository.dart';
@@ -11,6 +10,7 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/schedule_view.dart';
 import 'package:nova_mobile/sync/work_log.dart';
+import 'package:nova_mobile/ui/goal_card.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_tasks_test.dart' show chineseOnScreen;
@@ -45,14 +45,14 @@ void main() {
     WidgetTester tester, {
     Map<String, dynamic>? seed,
     ModelSettings? settings,
-    ValueChanged<String>? onAsk,
     String language = 'zh',
+    String zone = 'Asia/Kathmandu',
     ScheduleSpaceView Function()? space,
     DateTime Function()? now,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
-      (call) async => call.method == 'localTimezone' ? 'Asia/Kathmandu' : null,
+      (call) async => call.method == 'localTimezone' ? zone : null,
     );
     addTearDown(
       () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -84,7 +84,6 @@ void main() {
       MaterialApp(
         home: LocalSchedulesPage(
           runner: runner,
-          onAsk: onAsk,
           language: language,
           space: space,
         ),
@@ -92,6 +91,18 @@ void main() {
     );
     await tester.pump();
     return runner;
+  }
+
+  // The example cards are tall: scroll the quiet "add manually" link into
+  // the lazily built list before using it.
+  Future<Finder> manual(WidgetTester tester) async {
+    final link = find.byKey(const ValueKey('schedule.manual'));
+    await tester.scrollUntilVisible(
+      link,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    return link;
   }
 
   Future<void> settle(WidgetTester tester) async {
@@ -102,11 +113,11 @@ void main() {
   }
 
   testWidgets('the English page and form show no Chinese', (tester) async {
-    await open(tester, onAsk: (_) {}, language: 'en');
+    await open(tester, language: 'en');
     await settle(tester);
     expect(find.byKey(const ValueKey('schedule.examples')), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
-    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+    await tester.tap(await manual(tester));
     await settle(tester);
     expect(find.text('New schedule'), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
@@ -116,27 +127,75 @@ void main() {
     expect(chineseOnScreen(tester), isEmpty);
   });
 
-  testWidgets('examples start a chat draft; nothing is saved', (tester) async {
-    final asked = <String>[];
-    final runner = await open(tester, onAsk: asked.add);
+  testWidgets('a preset is confirmed in a sheet, created, then opened; it '
+      'is not offered again', (tester) async {
+    // Fixture hosts can only compute UTC calendars.
+    final runner = await open(tester, zone: 'UTC');
+    final english = schedulePresets('zh')[1];
+    expect(english.name, '英语陪练');
+    final card = find.byKey(ValueKey('schedule.example:${english.name}'));
+    await tester.scrollUntilVisible(
+      card,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(card);
+    await settle(tester);
+    // Nothing is saved until 开始.
+    expect(runner.repository.items, isEmpty);
+    expect(find.text('每天 07:30'), findsOneWidget);
+    expect(find.text('只看不改'), findsOneWidget);
+    // Alone: no device to choose.
+    expect(find.text('在哪台做'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('schedule.preset.start')));
+    await settle(tester);
+    await settle(tester);
+    final item = runner.repository.items.single;
+    expect(item['title'], '英语陪练');
+    expect(item['goal'], english.goal);
+    expect(item['permission'], 'read_only');
+    expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '07:30'});
+    expect(item['provider'], 'https://model.invalid|fixture');
+    // Straight into its page, results first said to be coming.
+    expect(find.byKey(const ValueKey('schedule.results')), findsOneWidget);
+    expect(find.text('到点后结果会出现在这里，也会提醒你。'), findsOneWidget);
+    await tester.pageBack();
+    await settle(tester);
+    expect(
+      find.byKey(ValueKey('schedule.example:${english.name}')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(ValueKey('schedule.example:${schedulePresets('zh')[0].name}')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a preset cannot start on the on-device model', (tester) async {
+    final runner = await open(tester, settings: _Settings(local: true));
     await tester.tap(
-      find.byKey(
-        ValueKey('schedule.example:${scheduleExamples('zh').first.$2}'),
-      ),
+      find.byKey(ValueKey('schedule.example:${schedulePresets('zh')[0].name}')),
     );
     await settle(tester);
-    expect(asked, [scheduleExamples('zh').first.$2]);
+    expect(find.textContaining('定时任务要用云端模型'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey('schedule.preset.start')),
+          )
+          .onPressed,
+      isNull,
+    );
     expect(runner.repository.items, isEmpty);
-    // There is no "+": the manual form sits behind a quiet link.
-    expect(find.byIcon(LucideIcons.plus), findsNothing);
-    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+    // The manual form sits behind a quiet link.
+    expect(find.byType(GoalCardPlus), findsWidgets);
   });
 
   testWidgets('creating states the chosen permission and the device zone', (
     tester,
   ) async {
     final runner = await open(tester);
-    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+    await tester.tap(await manual(tester));
     await settle(tester);
     expect(find.text('新的定时任务'), findsOneWidget);
     // Saving waits for what to do.
@@ -189,6 +248,11 @@ void main() {
     expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'});
     // The list says only when; the rest is in the detail (board B ④).
     expect(find.textContaining('直接执行'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Nightly'),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Nightly'));
     await settle(tester);
     expect(find.text('直接执行'), findsOneWidget);
@@ -204,7 +268,7 @@ void main() {
       // A fresh tree each time, so no page or route carries over.
       await tester.pumpWidget(const SizedBox());
       final runner = await open(tester, settings: settings);
-      await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+      await tester.tap(await manual(tester));
       await settle(tester);
       // Known before anything is typed: the form does not open at all.
       expect(find.byKey(const ValueKey('schedule.save')), findsNothing);
@@ -260,7 +324,7 @@ void main() {
     await settle(tester);
     expect(runner.repository.items, isEmpty);
     // Back on the list.
-    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+    expect(await manual(tester), findsOneWidget);
   });
 
   testWidgets('with a computer: who ran it only in the detail, a missed run '
@@ -323,7 +387,12 @@ void main() {
     await tester.tap(find.text('Morning'));
     await settle(tester);
     expect(find.text('自动（现在是 MacBook Pro）'), findsOneWidget);
-    expect(find.text('MacBook Pro · 完成'), findsOneWidget);
+    // Who ran each one and how, beside its time; the log's text below.
+    expect(
+      find.textContaining('MacBook Pro · 完成', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.text('ok'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('schedule.executor')));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('schedule.executor:phone')));

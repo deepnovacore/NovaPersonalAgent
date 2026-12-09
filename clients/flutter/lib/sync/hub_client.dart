@@ -11,14 +11,34 @@ import 'sync_crypto.dart';
 // engine's Hub for one of the Space's logs.
 
 class HubFailure implements Exception {
-  const HubFailure(this.code, [this.status = 0]);
+  const HubFailure(this.code, [this.status = 0, this.retryAfter]);
   final String code;
   final int status;
+
+  /// Seconds the hub asked a `rate_limited` caller to wait (Retry-After).
+  final int? retryAfter;
 
   /// The hub could not be reached at all (as opposed to a refusal).
   bool get unreachable => status == 0;
   @override
   String toString() => 'HubFailure($code)';
+}
+
+/// Retry-After as delta seconds or an HTTP date (RFC 9110 §10.2.3); null when
+/// absent or unreadable.
+int? retryAfterSeconds(String? header, {DateTime? now}) {
+  if (header == null) return null;
+  final value = header.trim();
+  if (RegExp(r'^\d+$').hasMatch(value)) return int.parse(value);
+  try {
+    final at = HttpDate.parse(value);
+    final left = at.difference(now ?? DateTime.now()).inMilliseconds;
+    return left <= 0 ? 0 : (left / 1000).ceil();
+  } on FormatException {
+    return null;
+  } on HttpException {
+    return null;
+  }
 }
 
 class HubClient {
@@ -55,16 +75,25 @@ class HubClient {
     } on IOException {
       throw const HubFailure('unreachable');
     }
+    // A limit in front of the hub (a reverse proxy) answers 429 without the
+    // hub's JSON.
+    final wait = response.statusCode == 429
+        ? retryAfterSeconds(response.headers.value('retry-after'))
+        : null;
     final Object? value;
     try {
       value = jsonDecode(utf8.decode(bytes));
     } catch (_) {
+      if (response.statusCode == 429) {
+        throw HubFailure('rate_limited', 429, wait);
+      }
       throw HubFailure('invalid_response', response.statusCode);
     }
     if (response.statusCode != 200) {
       throw HubFailure(
         value is Map ? (value['error'] as String? ?? 'hub_error') : 'hub_error',
         response.statusCode,
+        wait,
       );
     }
     return value;
@@ -157,8 +186,16 @@ class HubSession {
   /// clock, which this device's may not match.
   String? _token;
 
-  Future<String> _login() async {
-    if (_token != null) return _token!;
+  /// A login under way: calls that need one at the same time share it, so
+  /// they cost the hub one login, not many.
+  Future<String>? _loggingIn;
+
+  Future<String> _login() {
+    if (_token case final token?) return Future.value(token);
+    return _loggingIn ??= _freshLogin().whenComplete(() => _loggingIn = null);
+  }
+
+  Future<String> _freshLogin() async {
     final challenge =
         await client.request(
               'POST',

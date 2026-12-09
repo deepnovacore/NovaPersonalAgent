@@ -73,3 +73,35 @@ test('scheduled runs call read-only tools of MCP servers opened to scheduled tas
   assert.deepEqual(dispatched,['mcp__quotes.get'])
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('one scheduled run uses its own folder tools and a read-only MCP tool together',{skip:process.platform!=='darwin'&&process.platform!=='win32'},async()=>{
+ const {scheduledLocalToolSchemas}=await import('../src/personal-agent/scheduled-local-tools.js')
+ const {shellSandboxAvailable}=await import('../src/personal-agent/space-sandbox.js')
+ const {restrictedToolView}=await import('../src/personal-agent/run-policy.js')
+ const {readFile}=await import('node:fs/promises')
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-both-')),host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ try{await host.open();const input=schedulePresets('Asia/Shanghai')[0]!.input,s=await host.schedules.create('s',input,{user_scope:'test',source:'ui',origin_ref:'ui:s',source_refs:[],allowed_context:input.context}),run=await host.schedules.runNow('r',s.id,1),task=await host.tasks.delegate('t',run.input)
+  await host.schedules.bindTask(run.run_id,task.id)
+  const grant=host.scheduledRunGrant(run.run_id,new AbortController().signal),scope=new ScheduledResponseScope(host.scheduledAuthority,grant)
+  scope.bind(1,'response',['root'],[],new Set(['root']))
+  const base=compileToolSchema([],{includeAppContext:true,scheduledLocalTools:scheduledLocalToolSchemas()}),params={type:'object',properties:{symbols:{type:'array',items:{type:'string'}}},required:['symbols'],additionalProperties:false}
+  const compiled={...base,schemas:[...base.schemas,{type:'function',function:{name:'mcp__quotes__get_quotes',parameters:params}}],bindings:new Map([...base.bindings,['mcp__quotes__get_quotes',{kind:'delegate',logical_name:'mcp__quotes__get_quotes',executor:'mcp__quotes',op:'get_quotes',sync_result:true}] as const])} as unknown as typeof base
+  const readonlyOperation=(executor:string,op:string)=>executor==='mcp__quotes'&&op==='get_quotes',scheduledMcp=new Set(['mcp__quotes'])
+  const shown=restrictedToolView('scheduled',compiled,run.definition.context,readonlyOperation,scheduledMcp).schemas.map(schema=>(schema.function as {name:string}).name).sort()
+  assert.deepEqual(shown,['app__context','file_edit','file_read','file_write','mcp__quotes__get_quotes',...(shellSandboxAvailable()?['shell_execute']:[])].sort())
+  const dispatched:string[]=[]
+  const tools=new ScheduledToolRuntime({host,grant,scope,tools:compiled,retrieval:new UnifiedRetrieval({memory:()=>undefined}),session:()=>({sessionEpoch:1,activeProviderResponseId:'response',providerTurnPhase:()=>'active',providerTurnWasFenced:()=>false}),readonlyOperation,scheduledMcp,dispatch:binding=>{dispatched.push(binding.executor+'.'+binding.op);return Promise.resolve({accepted:true,delegate_id:'d'+dispatched.length})}})
+  let seq=0
+  const call=(name:string,args:Record<string,unknown>)=>tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c'+(++seq),item_id:'i'+seq,response_id:'response',name,arguments:args as Record<string,JsonValue>})
+  const quote=await call('mcp__quotes__get_quotes',{symbols:['600519','AAPL']})
+  assert.equal(quote.accepted,true);assert.equal(quote.executor,'mcp__quotes');assert.deepEqual(dispatched,['mcp__quotes.get_quotes'])
+  const written=await call('file_write',{path:'watchlist.md',content:'600519 AAPL\n'})
+  assert.equal(written.accepted,true,written.code)
+  const folder=join(dir,'schedules',s.id)
+  assert.equal(await readFile(join(folder,'watchlist.md'),'utf8'),'600519 AAPL\n')
+  assert.match((await call('file_read',{path:'watchlist.md'})).host_item.content,/600519 AAPL/u)
+  if(shellSandboxAvailable()){const shell=await call('shell_execute',{command:'wc -l watchlist.md'});assert.equal(shell.accepted,true,shell.code);assert.match(shell.host_item.content,/1 watchlist\.md/u)}
+  // Neither kind widens the other: a write outside its folder is still refused.
+  assert.equal((await call('file_write',{path:'../x',content:'x'})).accepted,false)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})

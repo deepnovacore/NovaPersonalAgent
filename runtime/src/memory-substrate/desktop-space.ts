@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {HubClient, HubFailure} from '../ledger-v2/hub-client.js'
+import {devProactiveServed} from '../personal-agent/dev-proactive.js'
 import {DeviceCallError, DeviceCalls} from '../ledger-v2/device-calls.js'
 import {LiveChannel, logHintChannel} from '../ledger-v2/live-channel.js'
 import {ServedCallForwarder} from '../ledger-v2/served-calls.js'
@@ -16,7 +17,7 @@ import type {SyncFile} from '../ledger-v2/sync.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
-import {extractionOff} from '../personal-agent/settings-sync.js'
+import {extractionOff, extractionOffReasons} from '../personal-agent/settings-sync.js'
 
 // 13-desktop-spec §6: the desktop's Space, owned by the memory worker next to the database (the single writer of the
 // ledger file). Network calls run here too; while a sync round is out, local revisions wait in the mirror (13 §3.1).
@@ -189,11 +190,11 @@ export class DesktopSpace {
 
   /**
    * What other devices may call here: reachability, and whatever the main thread serves (a delegated task's progress,
-   * asked when its card is open). The desktop publishes no tools (15 §P3); work for it comes as a delegated task (15 §P4).
+   * asked when its card is open; in a development run also `dev.proactive`). The desktop publishes no tools (15 §P3); work for it comes as a delegated task (15 §P4).
    */
   private async served(from: string, method: string, params: JsonValue): Promise<JsonValue> {
     if (method === 'ping') return {}
-    if (method !== 'task.progress') throw new DeviceCallError('unknown_method')
+    if (method !== 'task.progress' && !(method === 'dev.proactive' && devProactiveServed())) throw new DeviceCallError('unknown_method')
     return (this.forwarder ??= new ServedCallForwarder(this.directory)).forward(from, method, params)
   }
 
@@ -292,6 +293,8 @@ export class DesktopSpace {
       owner: {preference: sync.ownerPreferences.all, extractionPreference: sync.ownerPreferences.extraction, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
       // Members that learn no memories: never chosen for memory extraction.
       extractionOff: [...sync.extractionOff],
+      // Why, by device id, for the ones that said (the page words each reason).
+      extractionReasons: this.extractionReasons(),
       runHere: runsHere(this.directory),
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
       ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
@@ -305,7 +308,8 @@ export class DesktopSpace {
     try {
       return await this.run(parsed.data)
     } catch (error) {
-      if (error instanceof HubFailure || error instanceof ChainFailure) return {error: error.code}
+      if (error instanceof HubFailure) return {error: error.code, ...(error.retryAfter === undefined ? {} : {retryAfter: error.retryAfter})}
+      if (error instanceof ChainFailure) return {error: error.code}
       return {error: error instanceof Error && /^[a-z_]+$/u.test(error.message) ? error.message : 'space_action_failed'}
     }
   }
@@ -510,6 +514,14 @@ export class DesktopSpace {
   }
 
   /** `join`: start from the hub and merge this device's own data once read (11 §10). */
+
+  private extractionReasons(): Record<string, string> {
+    try {
+      return extractionOffReasons((JSON.parse(readFileSync(join(this.directory, 'settings-sync.json'), 'utf8')) as {model?: unknown}).model)
+    } catch {
+      return {}
+    }
+  }
 
   /** Who learns no memories, from the settings log the desktop's SpaceLogs keeps here (personal-agent/space-logs.ts). */
   private extractionOff(): Set<string> {

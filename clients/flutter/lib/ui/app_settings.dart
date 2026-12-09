@@ -2,6 +2,22 @@ part of 'app.dart';
 
 /// Settings sections of the standalone shell and where each row leads.
 extension _SettingsRoutes on _WorkbenchShellState {
+  /// The other device that owns the Space's background work, for the
+  /// developer page's proactive section; null when this phone is unsynced or
+  /// owns it.
+  DevProactiveOwner? _devProactiveOwner() {
+    final sync = lifeHost.sync;
+    final owner = sync?.ownerOf(BackgroundWork.all);
+    if (sync == null || owner == null || owner == sync.device) return null;
+    return DevProactiveOwner(
+      name:
+          sync.deviceNames[owner] ??
+          owner.substring(0, owner.length < 8 ? owner.length : 8),
+      call: (method, params, {required timeout}) =>
+          sync.callDevice(owner, method, params, timeout: timeout),
+    );
+  }
+
   Future<void> _settings() async {
     if (!mounted) return;
     // Read before the push, so the model line is there on the first frame.
@@ -126,24 +142,29 @@ extension _SettingsRoutes on _WorkbenchShellState {
         attention: {'devices'},
         hue: NovaHue.devices,
       ),
-      SettingsSection(_t('通用', 'General'), [
-        if (mobile)
-          ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
-        (
-          'message_display',
-          _t('消息显示', 'Message display'),
-          LucideIcons.messageSquareText,
-        ),
-        if (_diary != null)
-          ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
-        appearanceSettingsRow(language),
-        ('language', _t('语言', 'Language'), LucideIcons.globe),
-        (
-          'privacy_data',
-          _t('隐私与数据', 'Privacy and data'),
-          LucideIcons.shieldCheck,
-        ),
-      ], hue: NovaHue.conversation),
+      SettingsSection(
+        _t('通用', 'General'),
+        [
+          if (mobile)
+            ('notifications', _t('通知', 'Notifications'), LucideIcons.bell),
+          (
+            'message_display',
+            _t('消息显示', 'Message display'),
+            LucideIcons.messageSquareText,
+          ),
+          if (_diary != null)
+            ('diary', _t('每日日记', 'Daily diary'), LucideIcons.notebookPen),
+          appearanceSettingsRow(language),
+          ('language', _t('语言', 'Language'), LucideIcons.globe),
+          (
+            'privacy_data',
+            _t('隐私与数据', 'Privacy and data'),
+            LucideIcons.shieldCheck,
+          ),
+        ],
+        subtitles: {'message_display': _messageDisplaySummary()},
+        hue: NovaHue.conversation,
+      ),
       if (_canUseExperience && !trialOpen)
         SettingsSection(
           null,
@@ -240,6 +261,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             builder: (_) => DevTestCasesPage(
               language: language,
               seeds: DemoSeedScope.read(context),
+              proactive: _devProactiveOwner(),
               onRun: (prompt) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
                 unawaited(_newChat(send: prompt));
@@ -344,44 +366,79 @@ extension _SettingsRoutes on _WorkbenchShellState {
     ),
   );
 
-  Future<void> _messageDisplaySettings() async {
-    final selected = await showNovaSheet<bool>(
-      context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (context) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 16),
-            _settingGroup(
-              context,
-              _t('消息显示', 'Message display'),
-              [
-                (
-                  'full',
-                  _t('连同思考和步骤', 'With thinking and steps'),
-                  LucideIcons.listChecks,
-                ),
-                (
-                  'concise',
-                  _t('只看回复', 'Replies only'),
-                  LucideIcons.messageSquareText,
-                ),
-              ],
-              selected: showProcess ? 'full' : 'concise',
-              onSelected: (choice) => Navigator.pop(context, choice == 'full'),
+  /// The settings row's second line: one choice when both chats share it,
+  /// otherwise each chat's.
+  String _messageDisplaySummary() {
+    if (showProcessMain == showProcessTask) {
+      return showProcessMain
+          ? _t('连同思考和步骤', 'With thinking and steps')
+          : _t('只看回复', 'Replies only');
+    }
+    return showProcessMain
+        ? _t('主对话看步骤 · 任务只看回复', 'Main chat: steps · Tasks: replies')
+        : _t('主对话只看回复 · 任务看步骤', 'Main chat: replies · Tasks: steps');
+  }
+
+  /// The main chat and task chats each keep their own choice; a tap saves it
+  /// and leaves the sheet open, so both can be set in one visit.
+  Future<void> _messageDisplaySettings() => showNovaSheet<void>(
+    context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setSheet) {
+        Widget group(String title, bool mainChat) => _settingGroup(
+          context,
+          title,
+          [
+            (
+              'full',
+              _t('连同思考和步骤', 'With thinking and steps'),
+              LucideIcons.listChecks,
+            ),
+            (
+              'concise',
+              _t('只看回复', 'Replies only'),
+              LucideIcons.messageSquareText,
             ),
           ],
-        ),
-      ),
-    );
-    if (selected == null || selected == showProcess) return;
+          selected: (mainChat ? showProcessMain : showProcessTask)
+              ? 'full'
+              : 'concise',
+          onSelected: (choice) async {
+            await _saveShowProcess(choice == 'full', mainChat: mainChat);
+            if (context.mounted) setSheet(() {});
+          },
+        );
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 16),
+              group(_t('主对话', 'Main chat'), true),
+              group(_t('任务对话', 'Task chats'), false),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+
+  Future<void> _saveShowProcess(bool value, {required bool mainChat}) async {
+    if (value == (mainChat ? showProcessMain : showProcessTask)) return;
     try {
       final saved =
           preferences ?? Preferences(await SharedPreferences.getInstance());
-      await saved.saveShowProcess(selected);
-      if (mounted) _update(() => showProcess = selected);
+      await saved.saveShowProcess(value, mainChat: mainChat);
+      if (mounted) {
+        _update(() {
+          if (mainChat) {
+            showProcessMain = value;
+          } else {
+            showProcessTask = value;
+          }
+        });
+      }
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(

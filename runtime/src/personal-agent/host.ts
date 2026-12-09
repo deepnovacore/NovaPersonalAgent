@@ -75,7 +75,7 @@ function conversationFailureReason(error:unknown,workbench:boolean):{reason?:str
     return {}
 }
 import type {WakeReason} from '../core/slots.js';
-import {briefForSlot,briefKeyOf,briefQuietConflicts,dailyBriefSettings,isQuietTime,type DailyBriefSlot} from './daily-brief.js';
+import {briefForSlot,briefKeyOf,briefQuietConflicts,dailyBriefSettings,formatter,isQuietTime,localParts,type DailyBriefSlot} from './daily-brief.js';
 import {DiscoveryWindow} from './discovery-window.js';
 import {markConversationRead,conversationUnreadCount,createConversation, ConversationRuntimePool,nextConversationTitle,sourceTodoSchema, type ConversationRuntimeFactory,type ConversationRuntime,type ConversationTurnContext} from './conversations.js';
 import type {UnifiedRetrieval,UnifiedRetrievalResult} from '../memory/retrieval.js';
@@ -102,7 +102,8 @@ import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './schedu
 import {noticeTag,type SpaceSchedules} from './space-schedules.js';
 import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
 import type {ProactiveEnvelope} from './proactive-envelope.js';
-import {DIGEST_MAX_ITEMS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,FEEDBACK_WINDOW_MS,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
+import {DIGEST_MAX_ITEMS,DIGEST_WINDOW_MS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,FEEDBACK_WINDOW_MS,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
+import type {DevProactiveAction,DevProactiveStatus} from './dev-proactive.js';
 import {deadlineCandidates,deadlineFeedItem,deadlineTodosCurrent,discussedTodoIds,newlySaid,recentlySaidTodoIds,saidOrWaiting,recentUserTexts,DEADLINE_STALE_DAYS,type DeadlineCandidate,type DeadlineMemoryRef} from './deadline-triage.js';
 import {timelineCardCurrent,timelineFresh,timelineHighlights,timelineMessageOnly,timelineMessageRefs,timelineSaidKey,timelineSpokenRefs,TIMELINE_MAX_EVIDENCE,type TimelineCardView} from './timeline-digest.js';
 import {linkedNewsReason,newsLifeLink} from '../news/news-link.js';
@@ -320,12 +321,12 @@ export class PersonalAgentHost {
         }finally{this.#voiceTransition=false}
     }
     /** 15 §P4: Builds running a task another device delegated here, and how each asks for approval (through SpaceApprovals). */
-    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}>();
+    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}>();
     /**
      * Starts a Build for a delegated task. It is not selected and takes no voice: the person asked for it on another
      * device. `workspace` is a managed workspace's name; without one the default workspace.
      */
-    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined}):Promise<void>{
+    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}):Promise<void>{
         if(!['darwin','win32'].includes(process.platform))throw Error('local_build_unavailable')
         if(this.activeLocalBuild())throw Error('build_stop_required')
         const workspaces=this.#codingTargets?.workspaces
@@ -333,7 +334,7 @@ export class PersonalAgentHost {
         if(input.workspace&&!workspace_id)throw Error('workspace_not_found')
         const project=await this.#buildProject({workspace_id}),item=createConversation('build',input.title.slice(0,120)||'任务',null,input.id)
         item.build={project,source_conversation_id:'chat:main',status:'idle',reason:null,approval:null,log_revision:0}
-        this.#spaceBuilds.set(input.id,{approve:input.approve,progress:input.progress})
+        this.#spaceBuilds.set(input.id,{approve:input.approve,progress:input.progress,readOnly:input.readOnly})
         try{await this.#beginBuild(item,input.text,false)}catch(error){this.#spaceBuilds.delete(input.id);throw error}
         // The turn's end clears admission without a state change of its own: tell the executor.
         void this.#conversationRuns.get(input.id)?.finally(()=>queueMicrotask(()=>this.#notify())).catch(()=>{/* recorded by the host */})
@@ -348,6 +349,8 @@ export class PersonalAgentHost {
     spaceBuildApproval(id:string){return this.#spaceBuilds.get(id)?.approve}
     /** Where a delegated task's Build reports each step (15 §P4: the creator watches it live). */
     spaceBuildProgress(id:string){return this.#spaceBuilds.get(id)?.progress}
+    /** Whether a delegated task's Space is in read-only task mode now; false for the person's own Builds. */
+    spaceBuildReadOnly(id:string):boolean{return this.#spaceBuilds.get(id)?.readOnly?.()===true}
     endSpaceBuild(id:string):void{this.#spaceBuilds.delete(id)}
     /** A delegated task's result, as an assistant message in the conversation it came from (15 §P4); once per id. */
     deliverSpaceResult(input:{id:string;conversation:string;text:string;task:string}):Promise<boolean>{return this.#serial(async()=>{
@@ -840,6 +843,8 @@ export class PersonalAgentHost {
         // Any goal in the summary that is gone, not active or muted voids the whole summary; the next tick rewrites it for the rest.
         if(message.source.type===goalCheckinSource){if(!this.#checkinEligible(guard?.goal_ids??[]))return 'invalid';if(!this.#online())return 'defer';}
         if(message.priority>=100)return 'valid';
+        // Development only (`devProactive`): a forced slot's group skips quiet hours, the daily allowance and the conversation wait.
+        if(message.group!==undefined&&this.#devGroups.has(message.group))return 'valid';
         if(['brief','suggestion','news'].includes(message.kind)&&this.#avoidConversation(message,feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId)))return 'defer';
         // News is capped on its own, every article counting (one released with a digest slot's group too): it must never use up the allowance that briefs and suggestions share.
         if(message.kind==='news'){
@@ -2008,6 +2013,10 @@ export class PersonalAgentHost {
     }
     async scheduledTick():Promise<void>{
         if(!this.#opened)return;
+        // Proactive work belongs to the Space's background owner: settings and the main conversation are synced, so another member's host would
+        // say the same slots, briefs and discoveries again. Deliveries already queued here still settle; a local-only Space or a sole member owns it all.
+        if(!this.#ownsBackground()){await this.#settleDeliveries();return}
+        await this.#adoptSyncedSlots();
         if(this.#now().getTime()>=this.#nextDiscovery){this.#nextDiscovery=this.#now().getTime()+this.#state.settings.discovery_interval_minutes*60000;void this.discover().catch(()=>{/* optional discovery */})}
         void this.runGoalProposer().catch(()=>{/* the next local date retries */});
         void this.runGoalCheckins().catch(()=>{/* the next tick retries */});
@@ -2031,9 +2040,24 @@ export class PersonalAgentHost {
         }else if(own)await sources;
         await this.#briefsFor(dueDigestSlots(this.#state.settings,this.#now(),[]).filter(slot=>this.#state.dedupe.includes(slot.dedupe_key)));
     }
+    /** Whether this host does the Space's proactive work now; asked again before each step, since a tick can outlast a change of owner. */
+    #ownsBackground():boolean{return this.options.backgroundAllowed?.('all')!==false}
+    /**
+     * Slots still due that another member already released (their messages synced into the main conversation) count as claimed here, and a brief
+     * among them as written, so a desktop that takes background work over within a slot's window does not say the slot again.
+     */
+    async #adoptSyncedSlots():Promise<void>{
+        const messages=this.#state.conversations.items.find(c=>c.id==='chat:main')?.messages??[],add:string[]=[]
+        for(const slot of dueDigestSlots(this.#state.settings,this.#now(),[])){
+            const released=messages.filter(m=>m.proactive?.group===slot.dedupe_key),brief=briefKeyOf(slot)
+            if(released.length&&!this.#state.dedupe.includes(slot.dedupe_key))add.push(slot.dedupe_key)
+            if(brief&&released.some(m=>m.proactive?.kind==='brief')&&!this.#state.dedupe.includes(brief))add.push(brief)
+        }
+        if(add.length)await this.#serial(async()=>{const next=structuredClone(this.#state);next.dedupe.push(...add.filter(key=>!next.dedupe.includes(key)));await this.#commit(next)})
+    }
     /** One brief run at a time: a caller waits for the one running (at most its 30-second model call), then runs its own; `brief_runs` keeps a second attempt from starting within five minutes. */
     async #briefsFor(slots:readonly DigestSlot[]):Promise<void>{
-        if(!slots.length)return;
+        if(!slots.length||!this.#ownsBackground())return;
         while(this.#briefing)await this.#briefing.catch(()=>{/* its own slots record the failure */});
         const run=this.#runBriefs(slots);this.#briefing=run;
         try{await run}catch{/* a failed brief is recorded in brief_runs and retried */}finally{if(this.#briefing===run)this.#briefing=undefined}
@@ -2276,7 +2300,7 @@ export class PersonalAgentHost {
     /** An item a digest may say: unexpired and still valid (a triage only while discovery is on, see `#valid`), and news only while discovery is on and the article passes push eligibility now (a `pending` re-rank waits). */
     async #digestItemValid(item:FeedItem,cardPending=false):Promise<boolean>{return (item.expires_at===null||Date.parse(item.expires_at)>this.#now().getTime())&&await this.#valid(item,false,cardPending)&&(item.source.type!=='news'||this.#state.settings.discovery_enabled&&this.news.pushEligibility(item.source.ref)==='eligible')}
     /** Items a digest slot released whose message will no longer be said wait again (see `releaseCovered`); it may still be said while its intent or a delivery of it is live or being sent. A model brief is over once its slot is no longer due. Mutates `next`. */
-    #releaseCovered(next:PersonalState):void{const now=this.#now().getTime(),sent=next.feed.filter(item=>item.arbitration?.reason==='brief'&&item.arbitration.group!==undefined);this.#markReached(next);releaseCovered(next.feed,item=>this.notifications.reached('feed:'+item.id)?.status==='sending'||item.lifecycle==='active'&&item.user_state!=='dismissed'&&item.snooze_until===null&&(item.expires_at===null||Date.parse(item.expires_at)>now)&&(Object.values(next.notification_intents).some(m=>feedSourceId(m)===item.id)||this.notifications.live('feed:'+item.id)));for(const item of sent)if(item.arbitration!.group===undefined)this.#endBrief(item);let due:Set<string|null>|undefined;for(const item of next.feed)if(this.#briefWaiting(item)&&!(due??=new Set(dueDigestSlots(next.settings,this.#now(),[]).map(briefKeyOf))).has(item.subject_key))this.#endBrief(item)}
+    #releaseCovered(next:PersonalState):void{const now=this.#now().getTime(),sent=next.feed.filter(item=>item.arbitration?.reason==='brief'&&item.arbitration.group!==undefined);this.#markReached(next);releaseCovered(next.feed,item=>this.notifications.reached('feed:'+item.id)?.status==='sending'||item.lifecycle==='active'&&item.user_state!=='dismissed'&&item.snooze_until===null&&(item.expires_at===null||Date.parse(item.expires_at)>now)&&(Object.values(next.notification_intents).some(m=>feedSourceId(m)===item.id)||this.notifications.live('feed:'+item.id)));for(const item of sent)if(item.arbitration!.group===undefined)this.#endBrief(item);let due:Set<string|null>|undefined;for(const item of next.feed)if(this.#briefWaiting(item)&&!(due??=new Set(this.#dueSlots(next.settings,this.#now(),[]).map(slot=>this.#briefKey(slot)))).has(item.subject_key))this.#endBrief(item)}
     /** A model brief written but not yet released with its slot. */
     #briefWaiting(item:FeedItem):boolean{return item.arbitration?.reason==='brief'&&item.arbitration.group===undefined&&!item.arbitration.said_at&&(item.expires_at===null||Date.parse(item.expires_at)>this.#now().getTime())}
     /** A model brief that missed its slot is over rather than waiting for a later one; dismissed and snoozed ones keep their own course. Mutates the item. */
@@ -2313,14 +2337,14 @@ export class PersonalAgentHost {
     async #runSlotSources(slots:readonly DigestSlot[]):Promise<Set<string>>{
         const held=new Set<string>(),wanted=new Set(slots.map(slot=>slot.dedupe_key));
         if(acceptanceEnabled()||!this.#opened||!this.#state.settings.discovery_enabled)return held;
-        for(const slot of dueDigestSlots(this.#state.settings,this.#now(),[])){
+        for(const slot of this.#dueSlots(this.#state.settings,this.#now(),[])){
             const triageKey='sources:deadline:'+slot.dedupe_key,triageDue=()=>this.#state.proactive_said[triageKey]===undefined&&!this.#briefLeads(this.#state.settings,slot);
             if(!triageDue())continue;
             const triage=await this.#triageInputs(slot).catch(()=>null);
             const settled=await this.#serial(async()=>{
                 const now=this.#now(),at=now.toISOString();
                 // Settings as they are in the queue: a slot no longer due under them (discovery off, another time zone) is left alone; one a brief now leads needs no triage.
-                if(!this.#opened||!this.#state.settings.discovery_enabled||!dueDigestSlots(this.#state.settings,now,[]).some(s=>s.dedupe_key===slot.dedupe_key))return false;
+                if(!this.#opened||!this.#state.settings.discovery_enabled||!this.#dueSlots(this.#state.settings,now,[]).some(s=>s.dedupe_key===slot.dedupe_key))return false;
                 if(!triageDue())return true;
                 // A feed item that arrived after the reads may name a todo they did not resolve: the triage waits for the next tick.
                 if(!triage||!this.#todoCitingFeed(this.#state.feed,now).every(f=>triage.seen.has(f.id)))return false;
@@ -2334,7 +2358,83 @@ export class PersonalAgentHost {
         return held;
     }
     /** Whether a model brief leads this slot's group: a writer is configured and the slot's brief is on for its date (`briefForSlot`). */
-    #briefLeads(settings:PersonalState['settings'],slot:DigestSlot):boolean{return !!this.options.prepareBrief&&briefForSlot(settings,slot)!==null}
+    // ---- Development only: `dev.proactive` from a phone's developer page (the assembly serves it only with NEARSIDE_DEV_PROACTIVE=1). ----
+    /** Forced slots by claim key: due from the moment they are made, for `DIGEST_WINDOW_MS`; `brief` 'always' writes the slot's model brief whatever the settings say. */
+    readonly #devSlots=new Map<string,{slot:DigestSlot;brief:'always'|'setting'}>();
+    /** Groups of forced slots, newest last: their messages skip quiet hours, the daily allowance and the conversation wait (`notificationValidity`). */
+    readonly #devGroups=new Set<string>();
+    readonly #devRuns=new Map<string,DevProactiveStatus>();
+    /** Due digest slots (`dueDigestSlots`) and the forced ones still in their window. */
+    #dueSlots(settings:PersonalState['settings'],now:Date,claimed:Iterable<string>):DigestSlot[]{
+        const seen=new Set(claimed),due=dueDigestSlots(settings,now,seen);
+        for(const [key,dev] of this.#devSlots){if(now.getTime()-Date.parse(dev.slot.scheduled_at)>DIGEST_WINDOW_MS)this.#devSlots.delete(key);else if(!seen.has(key))due.push(dev.slot)}
+        return due;
+    }
+    /** `briefForSlot`, for a forced slot without the weekday gate (and, for a forced brief, without the switch) and under a key of its own. */
+    #briefFor(settings:PersonalState['settings'],slot:DigestSlot):DailyBriefSlot|null{
+        const dev=this.#devSlots.get(slot.dedupe_key);if(!dev)return briefForSlot(settings,slot);
+        const kind=slot.slot==='morning'?'outlook':slot.slot==='evening'?'review':null,key=this.#briefKey(slot);
+        if(!kind||!key||dev.brief==='setting'&&!dailyBriefSettings(settings)[`briefing_${kind}_enabled`])return null;
+        return {kind,local_date:slot.local_date,timezone:slot.timezone,scheduled_at:slot.scheduled_at,dedupe_key:key};
+    }
+    /** `briefKeyOf`; a forced slot's brief key carries the slot's own forced marker. */
+    #briefKey(slot:DigestSlot):string|null{
+        if(!this.#devSlots.has(slot.dedupe_key))return briefKeyOf(slot);
+        const kind=slot.slot==='morning'?'outlook':slot.slot==='evening'?'review':null;
+        return kind&&'brief:'+slot.dedupe_key.slice('digest:'.length).replace(/:[a-z]+$/u,':'+kind);
+    }
+    /** A slot due now under a claim key of its own (`digest:dev-<ms>-<random>:<zone>:<date>:<slot>`, pruned like the real ones). */
+    #devSlot(name:DigestSlot['slot'],brief:'always'|'setting'):DigestSlot{
+        const now=this.#now(),timezone=dailyBriefSettings(this.#state.settings).timezone,local_date=localParts(formatter(timezone),now).date;
+        const slot:DigestSlot={slot:name,local_date,timezone,scheduled_at:now.toISOString(),dedupe_key:`digest:dev-${now.getTime()}-${randomUUID().slice(0,8)}:${timezone}:${local_date}:${name}`};
+        this.#devSlots.set(slot.dedupe_key,{slot,brief});this.#devGroups.add(slot.dedupe_key);
+        for(const old of this.#devGroups){if(this.#devGroups.size<=50)break;this.#devGroups.delete(old)}
+        return slot;
+    }
+    /**
+     * Development only: what a time would bring, now, through the real paths. `message` runs discovery and sends its newest unsaid item (or the newest one waiting
+     * for a slot) as a one-message group; `digest:<slot>` runs that slot's sources, brief (as switched on) and digest; `brief:<kind>` writes that brief and sends it alone.
+     * Time windows, quiet hours, weekdays and the daily allowance are skipped; everything else (validity, grouping, the one exit, one push per group) is as always.
+     * Returns at once with a run id for `devProactiveStatus`: the model calls take longer than a device call waits. Throws `not_background_owner` on a device that does not own background work.
+     */
+    devProactive(action:DevProactiveAction):{run:string}{
+        if(!this.#opened)throw Error('unavailable');
+        // Only the background owner writes these (`#ownsBackground`); another device says so rather than running nothing.
+        if(!this.#ownsBackground())throw Error('not_background_owner');
+        const run=randomUUID(),status:DevProactiveStatus={action,state:'running',started_at:this.#now().toISOString(),sent:0,items:0};
+        this.#devRuns.set(run,status);for(const old of this.#devRuns.keys()){if(this.#devRuns.size<=20)break;this.#devRuns.delete(old)}
+        void this.#devRun(action,status).catch((error:unknown)=>{status.state='failed';status.note=error instanceof Error?error.message.slice(0,200):'failed'});
+        return {run};
+    }
+    devProactiveStatus(run:string):DevProactiveStatus|null{const status=this.#devRuns.get(run);return status?{...status}:null}
+    async #devRun(action:DevProactiveAction,status:DevProactiveStatus):Promise<void>{
+        let slot:DigestSlot;
+        if(action==='message'){
+            if(!this.#state.settings.discovery_enabled)throw Error('discovery_disabled');
+            const before=new Set(this.#state.feed.map(f=>f.id));
+            await this.discoverLatest();
+            const now=this.#now().getTime(),open=(f:FeedItem)=>f.lifecycle==='active'&&f.user_state!=='dismissed'&&(f.expires_at===null||Date.parse(f.expires_at)>now)&&!!f.arbitration&&!f.subject_key.startsWith('brief:');
+            const fresh=this.#state.feed.filter(f=>!before.has(f.id)&&open(f)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+            status.generated=fresh.length;
+            if(fresh.some(f=>f.arbitration!.said_at)){status.state='done';status.sent=1;status.items=1;status.note='said_directly';return}
+            const lead=fresh.find(f=>f.arbitration!.group===undefined)??digestWaiting(this.#state.feed,now).filter(open).sort((a,b)=>b.created_at.localeCompare(a.created_at))[0];
+            if(!lead){status.state='done';status.note=fresh.length?'nothing_unsaid':'nothing_found';return}
+            slot=this.#devSlot('afternoon','setting');
+            await this.runDigests([slot],{[slot.dedupe_key]:lead.id},1);
+        }else{
+            const [kind,name]=action.split(':') as ['digest'|'brief',string];
+            const slotName=kind==='brief'?(name==='outlook'?'morning':'evening'):name as DigestSlot['slot'];
+            slot=this.#devSlot(slotName,kind==='brief'?'always':'setting');
+            if(kind==='digest')await this.#runSlotSources([slot]);
+            await this.#briefsFor([slot]);
+            await this.runDigests([slot],{},kind==='brief'?1:DIGEST_MAX_ITEMS);
+            const briefKey=this.#briefKey(slot);if(briefKey)status.brief=this.#state.brief_runs[briefKey]?.status??(this.options.prepareBrief?'skipped':'unavailable');
+        }
+        const group=this.#state.feed.filter(f=>f.arbitration?.group===slot.dedupe_key);
+        status.group=slot.dedupe_key;status.sent=group.filter(f=>f.arbitration!.covered_by===undefined).length;status.items=group.length;status.state='done';
+        if(!status.sent)status.note??='nothing_waiting';
+    }
+    #briefLeads(settings:PersonalState['settings'],slot:DigestSlot):boolean{return !!this.options.prepareBrief&&this.#briefFor(settings,slot)!==null}
     /** Todos due at a slot (`deadlineCandidates`), each with a memory mirror read by `#triageInputs` that shows the todo as it is now. */
     #dueTodos(state:PersonalState,slot:DigestSlot,triage:{mirrors:Map<string,MemoryEntry>;lifeOf:Map<string,string>},now:Date):DeadlineCandidate[]{
         const life=this.life.snapshot(),refs=new Map<string,DeadlineMemoryRef>();
@@ -2349,18 +2449,18 @@ export class PersonalAgentHost {
      * messages per slot, news among them only within what is left of `NEWS_DAILY_CAP` today; the rest wait for a later slot. Intents are written in delivery order:
      * the lead (taking one of the places: `leads[slot key]`, else the slot's model brief if written and waiting) and then the groups. Claims older than 30 days are dropped then.
      */
-    async runDigests(slots:readonly DigestSlot[],leads:Readonly<Record<string,string>>={}):Promise<void>{
+    async runDigests(slots:readonly DigestSlot[],leads:Readonly<Record<string,string>>={},max=DIGEST_MAX_ITEMS):Promise<void>{
         let sent=false;
         for(const read of slots)await this.#serial(async()=>{
             // A slot no longer due under the settings in the queue (a brief time changed since the tick read them) is left alone.
-            const slot=this.#opened&&!this.#state.dedupe.includes(read.dedupe_key)?dueDigestSlots(this.#state.settings,this.#now(),[]).find(s=>s.dedupe_key===read.dedupe_key):undefined;if(!slot)return;
+            const slot=this.#opened&&this.#ownsBackground()&&!this.#state.dedupe.includes(read.dedupe_key)?this.#dueSlots(this.#state.settings,this.#now(),[]).find(s=>s.dedupe_key===read.dedupe_key):undefined;if(!slot)return;
             const now=this.#now(),next=structuredClone(this.#state),group=slot.dedupe_key;next.dedupe=pruneDigestClaims(next.dedupe,now);next.dedupe.push(group);
             // What another channel delivered counts as said; members covered by an item said, or never to be said, are settled before choosing.
             this.#releaseCovered(next);
-            const briefKey=briefKeyOf(slot),leadId=leads[group]??next.feed.find(f=>briefKey!==null&&f.subject_key===briefKey)?.id,lead=next.feed.find(f=>f.id===leadId&&f.lifecycle==='active'&&f.user_state!=='dismissed'&&(f.expires_at===null||Date.parse(f.expires_at)>now.getTime())&&!f.arbitration?.said_at);
+            const briefKey=this.#briefKey(slot),leadId=leads[group]??next.feed.find(f=>briefKey!==null&&f.subject_key===briefKey)?.id,lead=next.feed.find(f=>f.id===leadId&&f.lifecycle==='active'&&f.user_state!=='dismissed'&&(f.expires_at===null||Date.parse(f.expires_at)>now.getTime())&&!f.arbitration?.said_at);
             // A brief still to come (not yet written, retries left) keeps its place.
             const run=briefKey===null?undefined:next.brief_runs[briefKey],coming=!lead&&this.#briefLeads(next.settings,slot)&&run?.status!=='empty'&&run?.status!=='success'&&(run?.attempts??0)<3;
-            const groups=await this.#slotGroups(next.feed,slot,lead?.id,DIGEST_MAX_ITEMS-(lead||coming?1:0));
+            const groups=await this.#slotGroups(next.feed,slot,lead?.id,Math.max(0,max-(lead||coming?1:0)));
             const write=(item:FeedItem)=>{this.#groupIntent(next,item,group,slot.scheduled_at);sent=true};
             if(lead){if(lead.arbitration)lead.arbitration.group=group;write(lead)}
             for(const [representative,...covered] of groups){representative!.arbitration!.group=group;write(representative!);for(const item of covered){item.arbitration!.group=group;item.arbitration!.covered_by=representative!.id}}
@@ -2385,13 +2485,13 @@ export class PersonalAgentHost {
     async #runBriefs(slots:readonly DigestSlot[]):Promise<void>{
         if(!this.options.prepareBrief)return;
         for(const digest of slots){
-            const slot=briefForSlot(this.#state.settings,digest);
+            const slot=this.#briefFor(this.#state.settings,digest);
             if(!slot||!await this.#beginBrief(slot.dedupe_key))continue;
             try{
                 const controller=this.#abort,snapshot=await this.#boundedRead(this.dailyBriefSnapshot(digest)),sources=this.#briefSources.get(snapshot);
                 const prepared=await this.#boundedRead(this.#prepare(signal=>this.options.prepareBrief!(snapshot,slot,signal),snapshot,true));
                 if(!prepared){await this.#finishBrief(slot.dedupe_key,'empty');continue}
-                if(controller.signal.aborted||briefForSlot(this.#state.settings,digest)?.dedupe_key!==slot.dedupe_key||!dueDigestSlots(this.#state.settings,this.#now(),[]).some(s=>s.dedupe_key===digest.dedupe_key))throw Error('brief_slot_expired');
+                if(controller.signal.aborted||this.#briefFor(this.#state.settings,digest)?.dedupe_key!==slot.dedupe_key||!this.#dueSlots(this.#state.settings,this.#now(),[]).some(s=>s.dedupe_key===digest.dedupe_key))throw Error('brief_slot_expired');
                 const timeline_cards=[...new Set(prepared.covered?.timeline_cards??[])].flatMap(id=>{const card=sources?.cards.get(id);return card?[card.ref]:[]});
                 const deadline_todos=[...new Set(prepared.covered?.due_todos??[])].flatMap(id=>{const todo=sources?.todos.get(id);return todo?[todo]:[]});
                 const result=await this.#admit({kind:'notify',summary:slot.kind==='outlook'?'今日前瞻':'今日回顾',why_now:slot.kind==='outlook'?'根据当前可用信息准备的今日前瞻':'根据当前可用信息准备的今日回顾',evidence_refs:[...new Set([...timeline_cards.flatMap(ref=>sources!.cards.get(ref.id)!.refs),...prepared.prepared.evidence_refs])].slice(0,16),memory_refs:[...new Map([...deadline_todos.map(todo=>sources!.mirrors.get(todo.todo_id)!),...prepared.memory_refs].map(ref=>[ref.entry_id,ref])).values()].slice(0,16)},snapshot,prepared,{key:slot.dedupe_key,group:digest.dedupe_key,scheduled_at:digest.scheduled_at,timeline_cards,deadline_todos});
@@ -2900,7 +3000,7 @@ export class PersonalAgentHost {
         await this.discover()
     }
     discover(): Promise<void> { if (this.#discovery)
-        return this.#discovery; if (acceptanceEnabled() || !this.#opened || !this.#state.settings.discovery_enabled || !this.options.discover)
+        return this.#discovery; if (acceptanceEnabled() || !this.#opened || !this.#state.settings.discovery_enabled || !this.options.discover || !this.#ownsBackground())
         return Promise.resolve(); const controller=this.#abort; const run = (async () => { await this.revalidate(); const snapshot = await this.discoverySnapshot(); if(snapshot.memory.length===0&&snapshot.evidence_refs.length===0)return; const found = await this.options.discover!(snapshot, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])); const proposals: Proposal[] = found === null ? [] : Array.isArray(found) ? (found as readonly Proposal[]).slice(0, MAX_PROPOSALS_PER_DISCOVERY) : [found as Proposal]; const matters = new Set<string>(); for (const proposal of proposals) { if (controller.signal.aborted || !this.#opened || !this.#state.settings.discovery_enabled) break;
         // Concrete evidence identifies the matter; a shared background memory must not merge separate tasks.
         const resolved=(await Promise.all(proposal.evidence_refs.map(ref=>this.#evidence(ref,true)))).filter((e):e is Evidence=>e!==null),entities=resolved.filter(e=>e.task_ref!==undefined||e.source.type!=='conversation');

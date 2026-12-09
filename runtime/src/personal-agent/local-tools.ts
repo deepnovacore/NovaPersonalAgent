@@ -14,14 +14,14 @@ export const localToolArguments = {
  file_read: z.object({path:pathArgument,offset:z.number().int().min(1).default(1),byte_offset:z.number().int().nonnegative().safe().optional(),limit:z.number().int().min(1).max(2000).default(2000)}).strict(),
  file_write: z.object({path:pathArgument,content:z.string().refine(text=>Buffer.byteLength(text)<=LOCAL_FILE_BYTES,'file_too_large')}).strict(),
  file_edit: z.object({path:pathArgument,old_string:z.string().min(1),new_string:z.string(),replace_all:z.boolean().default(false)}).strict(),
- shell_execute: z.object({command:z.string().min(1).max(LOCAL_FILE_BYTES).refine(text=>!text.includes('\0')),cwd:pathArgument.optional(),timeout:z.number().int().min(1).max(3600).default(60)}).strict(),
+ shell_execute: z.object({command:z.string().min(1).max(LOCAL_FILE_BYTES).refine(text=>!text.includes('\0')),cwd:pathArgument.optional(),timeout:z.number().int().min(1).max(3600).default(60),escalate:z.string().trim().min(1).max(500).optional().describe('Only when this command must change something outside the sandboxed project: why. It then runs unsandboxed after the user approves; an unattended run refuses it.')}).strict(),
 } as const
 export type LocalToolName = keyof typeof localToolArguments
 const descriptions:Record<LocalToolName,string> = {
  file_read:'Read a UTF-8 file or list a directory. Paths are relative to the selected project or absolute. offset is 1-based; limit is at most 2000. Text is limited to 64 KiB; binary files return metadata. For truncated files pass next_byte_offset as byte_offset (a zero-based UTF-8 byte cursor that overrides offset); next_offset alone may reread a partial line. Directory pagination uses next_offset only. Follow truncation and pagination before claiming complete coverage.',
  file_write:'Atomically create or replace a UTF-8 file, creating parent directories. Maximum content is 1 MiB. Read existing files first. The host may request user approval before writing.',
  file_edit:'Exactly replace old_string with new_string in a UTF-8 file (at most 1 MiB). Require one match unless replace_all=true. Preserve exact line endings. Read first; no match or ambiguous matches make no changes. The host may request approval.',
- shell_execute:'Execute a native shell command in the selected project or cwd. macOS uses zsh; Windows uses Windows PowerShell. timeout is 1–3600 seconds (default 60). Read stdout, stderr, exit_code and status; nonzero exit is failure. Output is limited to 64 KiB. A stopped or unknown operation must be checked before retrying.',
+ shell_execute:'Execute a native shell command in the selected project or cwd. macOS uses zsh; Windows uses Windows PowerShell. timeout is 1–3600 seconds (default 60). Read stdout, stderr, exit_code and status; nonzero exit is failure. Output is limited to 64 KiB. A stopped or unknown operation must be checked before retrying. In a task sent from another device or a scheduled run the command runs in a sandbox that can write only the project (or the schedule\'s own folder) and temporary files; a write elsewhere fails. Retry with escalate only when the task truly needs it.',
 }
 export const LOCAL_TOOLS:readonly CascadedLlmTool[] = Object.entries(localToolArguments).map(([name,schema])=>({name,description:descriptions[name as LocalToolName],parameters:JSON.parse(JSON.stringify(z.toJSONSchema(schema))) as CascadedLlmTool['parameters']}))
 export function isLocalTool(name:string):name is LocalToolName{return Object.hasOwn(localToolArguments,name)}
@@ -38,8 +38,17 @@ export function localPath(project:string,path:string,platform:NodeJS.Platform=pr
 export async function localPathEscapesProject(project:string,path:string,platform:NodeJS.Platform=process.platform):Promise<boolean>{
  const target=localPath(project,path,platform),flavor=platform==='win32'?win32:posix
  const real=await realpath(target).catch(async()=>{
-  // A missing leaf cannot be a link; judge its nearest existing parent so `link/new.txt` is still seen through `link`.
-  const parent=flavor.dirname(target);return parent===target?target:flavor.join(await realpath(parent).catch(()=>parent),flavor.basename(target))
+  // Missing parts cannot be links: resolve the nearest existing ancestor, so `link/new/dir/file.txt` is still seen
+  // through `link`.
+  const rest:string[]=[];let at=target
+  for(;;){
+   const parent=flavor.dirname(at)
+   rest.unshift(flavor.basename(at))
+   if(parent===at)return target
+   const resolved=await realpath(parent).catch(()=>null)
+   if(resolved!==null)return flavor.join(resolved,...rest)
+   at=parent
+  }
  })
  const relative=flavor.relative(project,real)
  return relative===''?false:relative==='..'||relative.startsWith('..'+flavor.sep)||flavor.isAbsolute(relative)

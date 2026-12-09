@@ -10,7 +10,7 @@ import {JoinConflicts,type JoinConflict,type JoinSide} from './join-conflicts'
 type Space={action(input:Record<string,unknown>):Promise<any>}
 /** The assistant's own name in every line that mentions it (诺诺 by default). */
 const NameContext=createContext('诺诺')
-type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},extractionOff?:string[],seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
+type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},extractionOff?:string[],extractionReasons?:Record<string,string>,memoryReason?:string|null,seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
 
@@ -49,6 +49,10 @@ function shortIds(devices:string[]):Map<string,string>{
  return new Map(devices.map(d=>[d,d]))
 }
 /** A member's name; members with one name ("Mac"), this computer among them, each get a short id after it, as "@" and the task cards show them. */
+/** Why a device cannot sort memories, from its `device.<id>` entry's reason code (runtime settings-sync.ts). */
+const extractionOffLabel=(name:string,reason:string|null|undefined)=>reason==='no_memory_key'?t('{0}（还没配记忆用的模型 key）',name)
+  :reason==='memory_off'?t('{0}（记忆已关闭）',name):reason==='memory_remote'?t('{0}（记忆在远程服务上）',name)
+  :reason==='memory_config'?t('{0}（记忆设置有误）',name):t('{0}（整理不了记忆）',name)
 const nameOf=(status:Status,device:string)=>{
  const name=givenName(status,device),members=status.members??[]
  if(!members.includes(device))return name
@@ -67,7 +71,15 @@ const groups=(code:string)=>code.replace(/[\s-]/gu,'').match(/.{1,4}/gu)?.join('
 const UNAVAILABLE={error:'space_unavailable'}
 /** Set while mounted: an answer that lands after the view is gone changes nothing. */
 function useAlive(){const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);return alive}
-const failure=(code:string):Note=>code==='unreachable'?message('连不上同步服务器，联网后再试'):message('没能完成（{0}）',code)
+/** A refusal in words. `rate_limited` says how long the hub asked to wait (its Retry-After), else a minute. */
+export const failure=({error:code,retryAfter}:{error:string,retryAfter?:unknown}):Note=>{
+ if(code==='unreachable')return message('连不上同步服务器，联网后再试')
+ if(code==='rate_limited'){
+  const wait=typeof retryAfter==='number'&&Number.isFinite(retryAfter)&&retryAfter>0?Math.ceil(retryAfter):60
+  return wait<60?message('操作太频繁，请 {0} 秒后再试',String(wait)):message('操作太频繁，请 {0} 分钟后再试',String(Math.ceil(wait/60)))
+ }
+ return message('没能完成（{0}）',code)
+}
 
 /** Copies `text` and says so on the button for a moment. */
 function CopyButton({text,id,children}:{text:string,id?:string,children:React.ReactNode}){
@@ -87,7 +99,7 @@ function DevicesBody({space,experienceActive=false}:{space?:Space,experienceActi
  const alive=useAlive(),own=experienceActive===false
  const refresh=useCallback(async()=>{if(!space||!own)return;const next=await space.action({action:'status'}).catch(()=>UNAVAILABLE);if(alive.current)setStatus(next)},[space,own,alive])
  useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),DEVICE_TIMING.refresh);return()=>clearInterval(timer)},[refresh])
- const act=async(input:Record<string,unknown>)=>{setBusy(true);setError(null);try{const next=await space!.action(input).catch(()=>UNAVAILABLE);if(!alive.current)return null;if(typeof next?.error==='string'){setError(failure(next.error));return null}if(next.mode)setStatus(next);return next}finally{if(alive.current)setBusy(false)}}
+ const act=async(input:Record<string,unknown>)=>{setBusy(true);setError(null);try{const next=await space!.action(input).catch(()=>UNAVAILABLE);if(!alive.current)return null;if(typeof next?.error==='string'){setError(failure(next));return null}if(next.mode)setStatus(next);return next}finally{if(alive.current)setBusy(false)}}
  const closed=()=>{setDialog(null);void refresh()}
  const section=(...children:React.ReactNode[])=><section className="setting-section devices-section" id="devices-section">{children}</section>
  const notice=(text:string)=>section(<h2 key="h">{t('设备')}</h2>,<p key="p" className="hint" role="status">{text}</p>)
@@ -129,7 +141,7 @@ function DevicesBody({space,experienceActive=false}:{space?:Space,experienceActi
   return <section className="setting-section devices-section" id="devices-section">
    <div className="devices-head"><h2>{t('设备')}</h2><Button id="devices-add" size="2" variant="soft" className="soft" onClick={()=>setDialog('add')}>{t('添加设备')}</Button></div>
    {status.recoveryCode&&<div className="devices-card devices-rows devices-recovery-card"><div className="devices-row"><span className="device-copy"><strong>{t('保存恢复码')}</strong><small>{t('所有设备都丢了时，用它找回这个 Space。')}</small></span><Button id="devices-recovery-open" size="2" variant="soft" className="soft" onClick={()=>setDialog('recovery')}>{t('查看并保存')}</Button></div></div>}
-   {status.memoryLearning===false&&<p className="hint" role="status">{t('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')}</p>}
+   {status.memoryLearning===false&&<p className="hint" role="status">{status.memoryReason==='no_memory_key'?t('这台电脑还没配记忆用的模型 key：记忆照常同步，但新记忆不在这里整理。'):t('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')}</p>}
    {status.available===false&&<p className="devices-warning" role="status">{t('这台电脑的本地数据没能打开（{0}），暂时不能同步。',status.unavailable??'ledger_unavailable')}</p>}
    {offlineHours>=1&&<p className="devices-warning" role="status">{t('连不上同步服务器（已 {0} 小时）。这台电脑照常可用，联网后自动补上。',offlineHours)}</p>}
    <ul className="devices-card devices-list" aria-label={t('这个 Space 的设备')}>
@@ -145,7 +157,7 @@ function DevicesBody({space,experienceActive=false}:{space?:Space,experienceActi
      <span className="device-copy"><span>{label}</span><small>{hint}</small></span>
      <select id={`devices-owner-${work}`} value={preference} disabled={busy} onChange={event=>void act({action:'owner',work,preference:event.target.value})}>
       <option value="auto">{preference==='auto'&&now?t('自动 · {0}',nameOf(status,now)):t('自动')}</option>
-      {[self,...others].map(device=>{const off=work==='extraction'&&((status.extractionOff??[]).includes(device)||device===self&&status.memoryLearning===false);return <option key={device} value={device} disabled={off}>{off?t('{0}（没装本地记忆模型）',nameOf(status,device)):nameOf(status,device)}</option>})}
+      {[self,...others].map(device=>{const off=work==='extraction'&&((status.extractionOff??[]).includes(device)||device===self&&status.memoryLearning===false);return <option key={device} value={device} disabled={off}>{off?extractionOffLabel(nameOf(status,device),device===self&&status.memoryLearning===false?status.memoryReason:status.extractionReasons?.[device]):nameOf(status,device)}</option>})}
       {/* A choice of a device removed since: shown as such, so picking 自动 or another device is a change. */}
       {preference!=='auto'&&!members.includes(preference)&&<option value={preference} disabled>{t('{0}（已移除）',nameOf(status,preference))}</option>}
      </select>
@@ -258,14 +270,14 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
  const [first]=useState(opening)
  const [state,setState]=useState<AddStep>(first?{step:'creating'}:{step:'invite'}),[error,setError]=useState<Note|null>(null),[busy,setBusy]=useState(false)
  const seen=useRef(new Set<string>()),asking=useRef(false),alive=useAlive()
- const invite=useCallback(async()=>{setError(null);setState({step:'invite'});const r=await space.action({action:'invite'}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){setError(failure(r.error));setState({step:'invite',expired:true});return}setState({step:'invite',invitation:r.invitation,qr:r.qr})},[space,alive])
+ const invite=useCallback(async()=>{setError(null);setState({step:'invite'});const r=await space.action({action:'invite'}).catch(()=>UNAVAILABLE);if(!alive.current)return;if(typeof r?.error==='string'){setError(failure(r));setState({step:'invite',expired:true});return}setState({step:'invite',invitation:r.invitation,qr:r.qr})},[space,alive])
  const created=useRef(false)
  const create=useCallback(async()=>{
   setBusy(true);setError(null)
   try{
    const r=await space.action({action:'create',hubUrl:chosenHub()}).catch(()=>UNAVAILABLE)
    if(!alive.current)return
-   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   if(typeof r?.error==='string'){setError(failure(r));return}
    // The page behind turns synced now, so closing the dialog lands on the same page it will show.
    onCreated()
    void invite()
@@ -323,9 +335,9 @@ function AddDevice({space,first:opening,onCreated,onClose}:{space:Space,first:bo
     <Dialog.Title>{t('有设备想加入')}</Dialog.Title>
     <p className="devices-lead">{t('那台设备上显示的数字一样吗？')}</p>
     <div className="devices-digits" id="devices-digits" aria-label={state.code.split('').join(' ')}>{digits(state.code)}</div>
-    <div className="devices-stack">
-     <Button id="devices-admit" size="3" variant="soft" className="soft" disabled={busy} onClick={()=>void admit(state.device)}>{t('一样，加入')}</Button>
-     <Button id="devices-reject" size="3" variant="ghost" color="gray" className="ghost" disabled={busy} onClick={()=>{setState({step:'invite',expired:true});setError(message('可能扫到了别人的码，请重新添加'))}}>{t('不一样')}</Button>
+    <div className="devices-dialog-actions">
+     <Button id="devices-reject" variant="soft" color="gray" disabled={busy} onClick={()=>{setState({step:'invite',expired:true});setError(message('可能扫到了别人的码，请重新添加'))}}>{t('不一样')}</Button>
+     <Button id="devices-admit" variant="soft" className="soft" disabled={busy} onClick={()=>void admit(state.device)}>{t('一样，加入')}</Button>
     </div>
    </div>}
    {error&&<p className="devices-error" role="alert">{shown(error)}</p>}
@@ -379,7 +391,7 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
    if(!alive.current)return
    // Too much of this computer's side: keeping the Space's copy for some lets the merge fit, so the choices stay open.
    if(r?.error==='payload_too_large'){setError(message('要带的内容太多，放不进一次合并。把一些改成保留 Space 的再试，或取消加入'));return}
-   if(typeof r?.error==='string'){setError(failure(r.error));return}
+   if(typeof r?.error==='string'){setError(failure(r));return}
    setError(null)
    // This computer changed since the Space was read: the new list is asked, the choices still valid are kept.
    if(Array.isArray(r?.conflicts)){setStage({kind:'conflicts',conflicts:r.conflicts,changed:true});return}
@@ -421,7 +433,7 @@ function JoinSpace({space,onClose}:{space:Space,onClose:()=>void}){
     <div className="devices-orb"><Cloud size={26} aria-hidden="true"/></div>
     <Dialog.Title>{t('没能读到那边的内容')}</Dialog.Title>
     <p className="devices-lead">{t('已经加入，但还没合并。联网后再试，这台电脑上的东西都还在。')}</p>
-    <div className="devices-dialog-actions devices-even devices-stack"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
+    <div className="devices-dialog-actions"><Dialog.Close><Button id="devices-join-cancel" variant="soft" color="gray">{t('取消加入')}</Button></Dialog.Close><Button id="devices-join-retry" variant="soft" className="soft" onClick={()=>void peek()}>{t('重试')}</Button></div>
    </div>:code===null?<form onSubmit={event=>{event.preventDefault();void join()}}>
     <Dialog.Title>{t('加入已有的 Space')}</Dialog.Title>
     <p className="devices-lead">{t('在已有{0}的设备上打开 设置 › 设备 › 添加设备，复制邀请链接粘贴到这里。',name)}</p>

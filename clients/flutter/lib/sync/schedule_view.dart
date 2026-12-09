@@ -44,10 +44,13 @@ class ScheduleSpaceView {
         : 'Device ${short.toUpperCase()}';
   }
 
-  /// Finished runs of [schedule] in the work log: slot → (device, status),
-  /// the status in the runner's words. The result's own `outcome` says more
-  /// than the log's three (a cancelled run is `failed` there).
-  Map<String, ({String device, String status})> results(String schedule) {
+  /// Finished runs of [schedule] in the work log: slot → (device, status,
+  /// text), the status in the runner's words and the result's text as the
+  /// log keeps it (2000 characters at most). The result's own `outcome` says
+  /// more than the log's three (a cancelled run is `failed` there).
+  Map<String, ({String device, String status, String? text})> results(
+    String schedule,
+  ) {
     final prefix = 'schedule:$schedule|';
     return {
       for (final e in (work?.items ?? const <String, Map>{}).entries)
@@ -64,6 +67,10 @@ class ScheduleSpaceView {
                 'failed' => 'failed',
                 _ => 'outcome_unknown',
               },
+            },
+            text: switch ((e.value['result'] as Map?)?['text']) {
+              final String text when text.trim().isNotEmpty => text.trim(),
+              _ => null,
             },
           ),
     };
@@ -126,15 +133,17 @@ String scheduleNext(Map<String, dynamic> item, DateTime now, String language) {
   return scheduleWhen(at, now, language);
 }
 
-/// One line of "最近": when, on which device, how it went. [run] is the
-/// local run behind it, when there is one (its result can be opened);
-/// [executor] who was to run it then, when this phone knows.
+/// One run in "每次结果": when, on which device, how it went. [run] is the
+/// local run behind it, when there is one (its full result can be read);
+/// [executor] who was to run it then, when this phone knows; [text] the
+/// result as the Space's log has it, for a run on another device.
 typedef ScheduleEntry = ({
   DateTime at,
   String? device,
   String status,
   Map<String, dynamic>? run,
   String? executor,
+  String? text,
 });
 
 /// Local runs and the Space's results for [item], newest first. A slot in
@@ -163,6 +172,7 @@ List<ScheduleEntry> scheduleRecent(
           ((run['definition'] as Map?)?['space'] as Map?)?['executor']
               as String? ??
           'auto',
+      text: null,
     );
   }
   // A slot passed over as too late leaves no run, only this.
@@ -180,6 +190,7 @@ List<ScheduleEntry> scheduleRecent(
         status: 'missed',
         run: null,
         executor: item['missed_executor'] as String? ?? 'auto',
+        text: null,
       );
     }
   }
@@ -195,6 +206,7 @@ List<ScheduleEntry> scheduleRecent(
         status: mine?['status'] == 'cancelled' ? 'cancelled' : r.status,
         run: mine,
         executor: bySlot[slot]?.executor,
+        text: r.text,
       );
     }
   }

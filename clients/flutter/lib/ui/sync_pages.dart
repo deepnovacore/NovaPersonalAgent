@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'hub_failure_text.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -271,10 +272,11 @@ class _AddDevicePageState extends State<AddDevicePage> {
                 '连不上同步服务器，联网后再试',
                 'Can’t reach the sync server. Try again when online.',
               )
-            : t(
-                '现在不能添加设备（$failure）',
-                'Can’t add a device right now ($failure)',
-              ),
+            : hubWaitText(failure, widget.language) ??
+                  t(
+                    '现在不能添加设备（$failure）',
+                    'Can’t add a device right now ($failure)',
+                  ),
       );
     }
   }

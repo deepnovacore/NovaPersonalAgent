@@ -7,19 +7,34 @@ import {personaScopesSchema, personaStrengthSchema} from '../persona/persona.js'
 
 /** 14 §3.1. Everything else stays on the device (§3.2). */
 export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona', 'quiet_hours', 'briefing', 'proactive_daily_cap',
-  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction'])
+  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction', 'task.mode'])
 /** S7 owner chooser: `auto` or a member device id. This one covers the diary, schedules, news and profile. */
 export const BACKGROUND_OWNER_KEY = 'background.owner'
 /** The same for memory extraction alone. */
 export const EXTRACTION_OWNER_KEY = 'background.owner.extraction'
 const ownerKey = (key: unknown): boolean => key === BACKGROUND_OWNER_KEY || key === EXTRACTION_OWNER_KEY
+/**
+ * Board task-permission-1209: how the Space's delegated tasks treat a step, on every device. `auto` (null too): only a
+ * critical step asks; `confirm`: every step asks; `read_only`: every step is refused without asking.
+ */
+export const TASK_MODE_KEY = 'task.mode'
+export type TaskMode = 'auto' | 'confirm' | 'read_only'
+export const taskMode = (v: unknown): TaskMode | null => v === 'auto' || v === 'confirm' || v === 'read_only' ? v : null
 /** Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only by that device (14 §3.1). */
 export const DEVICE_KEY_PREFIX = 'device.'
+/**
+ * Why a device learns no memories, carried beside `extraction: false` so other devices can say it in plain words:
+ * `no_memory_key` (no embedding or extraction model key), `memory_off` (memory turned off), `memory_remote` (memory runs
+ * on another service), `memory_config` (memory settings do not resolve), `memory_unavailable` (anything else).
+ * Readers treat an unknown code as `memory_unavailable`.
+ */
+export type ExtractionOffReason = 'no_memory_key' | 'memory_off' | 'memory_remote' | 'memory_config' | 'memory_unavailable'
 /** `extraction: false`: this device learns no memories (no memory models), so it never owns extraction (S7). */
-export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false}
+export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false, extractionReason?: string}
 const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
-  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false) ? o as unknown as DeviceInfo : null
+  return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false)
+    && (o.extractionReason === undefined || typeof o.extractionReason === 'string') ? o as unknown as DeviceInfo : null
 }
 /** The members that said they learn no memories, from a settings log model's saved state (`settings-sync.json`). */
 export function extractionOff(state: unknown): Set<string> {
@@ -29,6 +44,17 @@ export function extractionOff(state: unknown): Set<string> {
   for (const [key, value] of Object.entries(settings)) {
     const entry = deviceKey(key)
     if (entry !== null && !entry.tools && deviceInfo(value)?.extraction === false) out.add(entry.device)
+  }
+  return out
+}
+/** Why each member in `extractionOff` learns no memories, by device id; an entry without a reason is left out. */
+export function extractionOffReasons(state: unknown): Record<string, string> {
+  const settings = (state as {settings?: unknown} | null | undefined)?.settings
+  const out: Record<string, string> = {}
+  if (settings === null || typeof settings !== 'object') return out
+  for (const [key, value] of Object.entries(settings)) {
+    const entry = deviceKey(key), info = entry !== null && !entry.tools ? deviceInfo(value) : null
+    if (info?.extraction === false && info.extractionReason !== undefined) out[entry!.device] = info.extractionReason
   }
   return out
 }
@@ -70,7 +96,8 @@ export const devicePushKey = (key: string): string | null => {
 }
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
-const pushedKey = (key: string): boolean => !ownerKey(key) && !key.startsWith(DEVICE_KEY_PREFIX)
+// The Space's own choices (owners, task mode) are not one device's settings: joining never pushes them.
+const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
 const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
 
 /** 14 §3.3: the persona's portable part, which both kinds of device keep. */
@@ -154,7 +181,8 @@ export class SettingsSyncModel implements LogModel {
     if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
-      (!ownerKey(op.key) || op.value === null || typeof op.value === 'string')
+      (!ownerKey(op.key) || op.value === null || typeof op.value === 'string') &&
+      (op.key !== TASK_MODE_KEY || op.value === null || taskMode(op.value) !== null)
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {
@@ -204,7 +232,11 @@ export class SettingsSyncModel implements LogModel {
       if (owner !== null && owner !== this.device) continue
       // An unset value is not pushed: it would clear what the Space has.
       const now = canon(value), forced = pushes(push, key) && value != null
-      if (this.#state.base[key] === now && !forced) continue
+      // This device's own entries say what it is now. If the Space holds something else for them (an op another
+      // process sent under this device id, or a snapshot from before the last change), they go out again even though
+      // `base` already matches: nobody else may correct them.
+      const stale = owner !== null && value != null && now !== canon(this.#state.settings[key])
+      if (this.#state.base[key] === now && !forced && !stale) continue
       this.#state.base[key] = now
       if (now === canon(this.#state.settings[key]) && !forced) continue
       ops.push({type: 'setting.set', key, value: value ?? null})

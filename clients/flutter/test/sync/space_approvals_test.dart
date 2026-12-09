@@ -107,7 +107,7 @@ void main() {
   );
 
   test(
-    'a critical approval: never answered by its requester; approving needs local authentication; no blanket allow',
+    'a critical approval: never answered by its requester; one tap to approve; no blanket allow',
     () async {
       final hub = FakeHub('space-1'), keys = Keyring();
       final mac = _Device(hub, keys, 'mac'),
@@ -121,20 +121,11 @@ void main() {
       await phone.round();
       expect(mac.approvals.cards().single.answerable, isFalse);
       expect(
-        mac.approvals.answer(r.approval, 'approve', verified: true),
+        mac.approvals.answer(r.approval, 'approve'),
         'own_critical',
       );
       expect(
-        phone.approvals.answer(r.approval, 'approve'),
-        'local_auth_required',
-      );
-      expect(
-        phone.approvals.answer(
-          r.approval,
-          'approve',
-          verified: true,
-          forTask: true,
-        ),
+        phone.approvals.answer(r.approval, 'approve', forTask: true),
         isNull,
       );
       await phone.round();

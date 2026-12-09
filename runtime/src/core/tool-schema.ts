@@ -65,6 +65,8 @@ export function compileToolSchema(
   readonly includeExplicitMemory?:boolean;
   readonly includeSchedules?:boolean
   readonly includeAppContext?:boolean; readonly includeTasks?: boolean;
+  /** A scheduled run's own-folder file tools and sandboxed shell (personal-agent/scheduled-local-tools.ts). */
+  readonly scheduledLocalTools?: readonly Readonly<Record<string, JsonValue>>[];
   /** @deprecated Use memory capabilities. */
   readonly includeMemoryRecall?: boolean; readonly agentDescriptors?: readonly AgentDescriptor[]} = {},
 ): CompiledTools {
@@ -140,6 +142,7 @@ export function compileToolSchema(
   }
 
   if(options.includeAppContext){schemas.push(compileHostTool(APP_CONTEXT_TOOL_SPEC));bindings.set('app__context',toolBindingSchema.parse({kind:'query',logical_name:'app.context'}))}
+  for(const schema of options.scheduledLocalTools??[]){const name=(schema.function as {name:string}).name;schemas.push(schema);bindings.set(name,toolBindingSchema.parse({kind:'query',logical_name:'schedule.local.'+name}))}
   const seen = new Set<string>()
   const hidden = new Set<string>()
   const descriptors = options.agentDescriptors ?? []

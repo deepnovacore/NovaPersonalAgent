@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {dirname} from 'node:path'
 import {sourceFilterSchema} from '../memory/source-retrieval.js'
 import {z} from 'zod'
 import {appContextArguments} from '../core/schedule-tools.js'
@@ -12,6 +13,7 @@ import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduledResponseScope} from './scheduled-response-scope.js'
 import type {MessageDigester} from './message-digest.js'
 import {scheduledDelegateAdmitted} from './run-policy.js'
+import {ensureScheduleWorkspace,isScheduledLocalTool,runScheduledLocalTool} from './scheduled-local-tools.js'
 const recallSchema=z.object({query:z.string().trim().min(1).max(512),scope:z.enum(['recent','any']),source:z.literal('personal').optional(),source_filter:sourceFilterSchema.optional()}).strict()
 const evidenceSchema=z.object({evidence_id:z.string().min(1).max(512)}).strict()
 export function scheduledToolResult(call:ToolCallReady,data:unknown,code='ok',accepted=true,maxBytes=32768):ToolAcceptance{
@@ -20,6 +22,8 @@ export function scheduledToolResult(call:ToolCallReady,data:unknown,code='ok',ac
  const item={kind:'tool_output' as const,context_read:true as const,host_item_id:randomUUID(),event_id:randomUUID(),call_id:call.call_id,content}
  return {accepted,code,host_item:item,response_intent:{kind:'tool_result',item,task_summary:null,origin_spoken:false},delegate_id:null,sync_result:false,executor:null,op:null,inline_fulfilled:accepted,telemetry:null}
 }
+/** A file read or shell output (64 KiB) plus its JSON escaping. */
+const LOCAL_RESULT_BYTES=192*1024
 export class ScheduledToolRuntime{
  constructor(readonly options:{host:PersonalAgentHost;grant:ScheduledRunGrant;scope:ScheduledResponseScope;tools:CompiledTools;retrieval:UnifiedRetrieval;session:()=>Pick<RealtimeSession,'sessionEpoch'|'activeProviderResponseId'|'providerTurnPhase'|'providerTurnWasFenced'>;readonlyOperation:(executor:string,op:string)=>boolean;scheduledMcp?:ReadonlySet<string>;dispatch:(binding:ToolBinding,args:Readonly<Record<string,JsonValue>>)=>Promise<{accepted:boolean;delegate_id:string|null}>;digester?:MessageDigester}){}
  async validateContext():Promise<boolean>{
@@ -58,6 +62,13 @@ export class ScheduledToolRuntime{
     await host.tasks.recordContextEvidence(grant.fence,call.call_id,JSON.stringify({consumer:grant.consumer,projection:result}),refs)
     if(!await this.validateContext())throw Error('context_authorization_changed')
     return scheduledToolResult(call,result)
+   }
+   if(isScheduledLocalTool(call.name)&&binding?.logical_name===`schedule.local.${call.name}`){
+    // Its own folder, its own sandbox; whatever would need an approval is refused (nobody is there to give it).
+    const workspace=await ensureScheduleWorkspace(host.options.path,run.schedule_id)
+    const result=await runScheduledLocalTool(call.name,call.arguments,workspace,host.scheduledAuthority.signal(grant),dirname(host.options.path))
+    host.scheduledAuthority.assert(grant,grant.fence)
+    return scheduledToolResult(call,result,'ok',true,LOCAL_RESULT_BYTES)
    }
    if(binding&&scheduledDelegateAdmitted(binding,context,this.options.readonlyOperation,this.options.scheduledMcp??new Set())){
     const raw={...call.arguments};delete raw.origin_ref

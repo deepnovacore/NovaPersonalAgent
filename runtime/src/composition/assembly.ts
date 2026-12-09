@@ -15,6 +15,7 @@ import {createJevJudge} from '../understanding/jev.js'
 import {createJevNewsRanker} from '../news/jev-ranking.js'
 import {createNewsRanker} from '../news/ranking.js'
 import type {HostOptions} from '../personal-agent/host.js'
+import {scheduledLocalToolSchemas} from '../personal-agent/scheduled-local-tools.js'
 import {CodingProgressNarrationState} from '../realtime/coding-progress-narration.js'
 import type {BlackboardSessionOptions} from '../memory/blackboard-session.js'
 import {capabilityStatus, type CapabilityRegistry, type CapabilityStatus} from '../config/capability-registry.js'
@@ -411,7 +412,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       || !descriptor.ownedChannels.some(channel => (options.executors ?? []).some(adapter => adapter.manifest.name === channel && adapter.manifest.roles.includes('coding')))),
     ...(cameraModuleEnabled ? [VISION_AGENT_DESCRIPTOR] : []),
   ]
-  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true})
+  const tools = compileToolSchema(manifests.filter(manifest => manifest.name !== 'mcp__nova_knowledge'), {memory: memoryToolsFor(options.memoryTools ?? FULL_MEMORY_TOOLS, {scheduled: options.scheduledContext === true}), agentDescriptors, includeTasks: options.taskHost === true, includeSchedules:options.includeSchedules===true, includeAppContext:options.scheduledContext===true,...(options.scheduledContext===true?{scheduledLocalTools:scheduledLocalToolSchemas()}:{})})
 
   const proactive = new GatewayProactivity({
     gateway: supportGateway,

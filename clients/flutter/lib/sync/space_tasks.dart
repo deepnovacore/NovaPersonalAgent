@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../ledger/replay.dart' show Json;
 import 'device_calls.dart' show DeviceCallError;
 import 'space_approvals.dart';
+import 'task_mode.dart';
 import 'work_log.dart';
 
 // 15 §P4: tasks delegated between the Space's devices on the `work` log (16).
@@ -276,6 +277,7 @@ class SpaceTasks extends ChangeNotifier {
     this.name,
     DateTime Function()? now,
     this.askProgress,
+    this.mode,
   }) : _now = now ?? DateTime.now,
        _keptParked = parked != null,
        _parked = parked ?? _MemoryParked();
@@ -298,6 +300,10 @@ class SpaceTasks extends ChangeNotifier {
   final DeliveredTasks? delivered;
   final String Function(String device)? name;
   final DateTime Function() _now;
+
+  /// The Space's task mode (`task.mode`), read at every step; auto without
+  /// one.
+  final TaskMode Function()? mode;
 
   WorkModel? _model;
   void Function()? _unsubscribe;
@@ -838,7 +844,16 @@ class SpaceTasks extends ChangeNotifier {
     _running[task] = running;
     if (item['cancelRequested'] == true) running.cancel.complete();
     Future<bool> approve(ApprovalAsk ask, bool critical) async {
-      if (!critical && running.allowAll) return true;
+      // Board task-permission-1209, read per step so a change reaches a
+      // running task. Auto: only a critical step asks (deleting, sudo,
+      // rewriting git history, a write that always confirms). Confirm: every
+      // step asks, and "这个任务里都允许" covers the later ordinary ones.
+      // Read-only: nothing changes, so nothing is asked.
+      final mode = this.mode?.call() ?? TaskMode.auto;
+      if (mode == TaskMode.readOnly) return false;
+      if (!critical && (mode == TaskMode.auto || running.allowAll)) {
+        return true;
+      }
       final approvals = this.approvals;
       if (approvals == null) throw const ApprovalReleased('');
       final request = approvals.request(
@@ -855,6 +870,9 @@ class SpaceTasks extends ChangeNotifier {
       if (answer.decision == 'approve' && answer.forTask) {
         running.allowAll = true;
       }
+      // Switched to read-only while the card waited: the old card no longer
+      // lets anything change.
+      if (this.mode?.call() == TaskMode.readOnly) return false;
       return answer.decision == 'approve';
     }
 

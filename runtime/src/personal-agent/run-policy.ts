@@ -1,5 +1,6 @@
 import type {CompiledTools} from '../core/tool-schema.js'
 import type {ScheduleContext} from './scheduled-tasks.js'
+import {isLocalTool} from './local-tools.js'
 
 /**
  * What a conversation runtime is running, decided once when the runtime is built. Everything that differs between an
@@ -35,12 +36,16 @@ export function scheduledDelegateAdmitted(binding:{kind?:string;executor?:string
 }
 /**
  * The tools a scheduled run or a workbench voice session may be shown. A scheduled run sees App context, memory and
- * read-only search only as its rule allows, plus the read-only tools of MCP servers opened to scheduled tasks; workbench voice sees none.
+ * read-only search only as its rule allows, file tools and a sandboxed shell in its own folder, and the read-only tools
+ * of MCP servers opened to scheduled tasks; workbench voice sees none.
  */
 export function restrictedToolView(kind:'scheduled'|'workbench_voice',tools:CompiledTools,context:ScheduleContext|undefined,readonlyOperation:(executor:string,op:string)=>boolean,scheduledMcp:ReadonlySet<string>=new Set()):CompiledTools{
  if(kind==='workbench_voice')return {...tools,schemas:[]}
  return {...tools,schemas:tools.schemas.filter(schema=>{
   const name=toolName(schema);if(!name||!context)return false
-  return name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(name)||scheduledDelegateAdmitted(tools.bindings.get(name),context,readonlyOperation,scheduledMcp)
+  const binding=tools.bindings.get(name)
+  // Its own folder's file tools and sandboxed shell (space-task-sandbox.md), compiled only for a scheduled run.
+  if(isLocalTool(name))return binding?.logical_name===`schedule.local.${name}`
+  return name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(name)||scheduledDelegateAdmitted(binding,context,readonlyOperation,scheduledMcp)
  })}
 }

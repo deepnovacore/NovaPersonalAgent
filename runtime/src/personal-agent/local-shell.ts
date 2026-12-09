@@ -4,9 +4,10 @@ import {dirname,join} from 'node:path'
 import type {CodexProcessOwnerFactory,OwnedCodexProcess} from '../executors/native-process.js'
 import type {JsonValue} from '../core/events.js'
 import type {Readable} from 'node:stream'
+import {SANDBOX_EXEC,seatbeltProfile,shellSandboxAvailable,type ShellSandbox} from './space-sandbox.js'
 
 export interface LocalShellProcess {platform:'darwin'|'win32';pid:number}
-export interface LocalShellOptions {readonly factory?:CodexProcessOwnerFactory;readonly resourcesPath?:string;readonly environment?:NodeJS.ProcessEnv;readonly platform?:NodeJS.Platform;readonly temporaryRoot?:string;readonly processState?:(owner:LocalShellProcess)=>'gone'|'alive'|'unknown';readonly onStarted?:(process:LocalShellProcess)=>Promise<void>}
+export interface LocalShellOptions {/** Confines a delegated task's command (space-sandbox.ts). macOS only; elsewhere the result says unavailable. */readonly sandbox?:ShellSandbox;readonly factory?:CodexProcessOwnerFactory;readonly resourcesPath?:string;readonly environment?:NodeJS.ProcessEnv;readonly platform?:NodeJS.Platform;readonly temporaryRoot?:string;readonly processState?:(owner:LocalShellProcess)=>'gone'|'alive'|'unknown';readonly onStarted?:(process:LocalShellProcess)=>Promise<void>}
 /** Inspection only. A reused PID stays conservatively occupied; recovery never signals an unrelated process. */
 /** Tree evidence only: 'gone' needs proof the whole tree ended. Windows has no tree probe, so a vanished leader is 'unknown'. */
 export function localShellTreeState(owner:LocalShellProcess,platform:NodeJS.Platform=process.platform):'gone'|'alive'|'unknown'{
@@ -53,6 +54,7 @@ export async function executeLocalShell(input:{command:string;cwd:string;timeout
  let temporary:string|undefined,child:OwnedCodexProcess|undefined
  let stdout=Buffer.alloc(0),stderr=Buffer.alloc(0),retained=0,truncated=false,status='completed',exitCode:number|null=null,cleanupConfirmed=true,started=false,outputIncomplete=false
  const environment=localShellEnvironment(options.environment),controller=new AbortController()
+ const confined=options.sandbox!==undefined&&platform==='darwin'&&shellSandboxAvailable(platform)
  let timer:ReturnType<typeof setTimeout>|undefined,stopPromise:Promise<void>|undefined
  const stopTree=()=>{
   const owner=child;if(!owner)return Promise.resolve()
@@ -87,6 +89,9 @@ export async function executeLocalShell(input:{command:string;cwd:string;timeout
    // Resolve built-in cmdlets without inherited module paths or profile-directory discovery.
    environment.PSModulePath=join(dirname(binary),'Modules')
    argv=['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script]
+  }else if(confined){
+   // sandbox-exec applies the profile and execs zsh in place: same pid, same process group, same tree ownership.
+   argv=['-p',seatbeltProfile(options.sandbox),binary,...argv];binary=SANDBOX_EXEC
   }
   signal.throwIfAborted()
   child=await factory.spawn({binary,argv,cwd:input.cwd,environment,detached:true,shell:false,stdio:['pipe','pipe','pipe'],windowsHide:true,terminateDescendantsOnExit:true},{signal:controller.signal,expiresAtMs:Date.now()+10000})
@@ -116,5 +121,6 @@ export async function executeLocalShell(input:{command:string;cwd:string;timeout
   if(temporary)await rm(temporary,{recursive:true,force:true}).catch(()=>{ /* retain a script if the OS still owns it */ })
  }
  if(!cleanupConfirmed&&exitCode===null)status='outcome_unknown'
- return {stdout:stdout.toString('utf8'),stderr:stderr.toString('utf8'),exit_code:exitCode,status,truncated,output_incomplete:outputIncomplete,cleanup_confirmed:cleanupConfirmed}
+ const sandbox=options.sandbox===undefined?{}:{sandbox:confined?(options.sandbox.readOnly?'read_only':'project_write'):'unavailable'}
+ return {stdout:stdout.toString('utf8'),stderr:stderr.toString('utf8'),exit_code:exitCode,status,truncated,output_incomplete:outputIncomplete,cleanup_confirmed:cleanupConfirmed,...sandbox}
 }

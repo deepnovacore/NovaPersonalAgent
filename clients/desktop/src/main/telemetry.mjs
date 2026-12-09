@@ -88,11 +88,21 @@ export function telemetryCrash(error, root) {
   return {type, frames: frames.join(';')}
 }
 
-/** POST a JSON body; any non-2xx, redirect, timeout or network error is a failure. */
+/** The server will never take this body (413): the day is dropped instead of holding up the days after it. */
+export class TelemetryRefused extends Error {
+  constructor(status) { super(`telemetry_refused_${status}`); this.status = status }
+}
+
+/**
+ * POST a JSON body; any other non-2xx, redirect, timeout or network error is a failure to retry. 413 (too large never
+ * succeeds) throws TelemetryRefused; a 400 may come from a proxy fault, so it is retried.
+ */
 export async function telemetryPost(url, body, fetcher = fetch) {
   const response = await fetcher(url, {method: 'POST', headers: {'content-type': 'application/json'}, body, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS)})
   try { await response.body?.cancel?.() } catch {}
-  return response.status >= 200 && response.status < 300
+  const status = response.status
+  if (status === 413) throw new TelemetryRefused(status)
+  return status >= 200 && status < 300
 }
 
 function readJson(file, limit) {
@@ -166,16 +176,21 @@ export function createTelemetry({url = '', directory, envelope, post = telemetry
     const split = key.indexOf('|')
     return {e: key.slice(0, split), ...JSON.parse(key.slice(split + 1)), count}
   })})
+  /** True when sent, false to try again later, null when the server refused it for good. */
   async function deliver(route, body) {
     if (!telemetryBodyValid(body)) return false
-    try { return await post(`${base}/v1/${route}`, JSON.stringify(body)) === true } catch { return false }
+    try { return await post(`${base}/v1/${route}`, JSON.stringify(body)) === true }
+    catch (error) { return error instanceof TelemetryRefused ? null : false }
   }
   async function send() {
     if (!configured) return
     const today = telemetryDay(now())
     if (state.dailyActive && state.lastActiveDay !== today) {
       const body = activeBody(today)
-      if (await deliver('active', body)) saveState({lastActiveDay: today, lastSent: pretty(body)})
+      const sent = await deliver('active', body)
+      // Refused (null) is done for today too: it would be refused again.
+      if (sent === true) saveState({lastActiveDay: today, lastSent: pretty(body)})
+      else if (sent === null) saveState({lastActiveDay: today})
     }
     if (!state.usage) return
     const cutoff = new Date(now()); cutoff.setDate(cutoff.getDate() - KEEP_DAYS)
@@ -185,7 +200,10 @@ export function createTelemetry({url = '', directory, envelope, post = telemetry
       if (!state.usage || !days.has(day)) break
       if (!days.get(day).size) { days.delete(day); continue }
       const body = eventsBody(day)
-      if (!await deliver('events', body)) break
+      const sent = await deliver('events', body)
+      // Refused for good: drop this day, send the next ones.
+      if (sent === null) { days.delete(day); continue }
+      if (!sent) break
       // Sent is sent, even if switched off while it was on its way.
       saveState({lastSent: pretty(body)})
       if (!state.usage) break

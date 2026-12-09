@@ -5,6 +5,7 @@ import {abortable} from '../core/camera-session.js'
 import type {RealtimeTelemetry} from '../realtime/telemetry.js'
 import {computerApplicationSchema} from './computer-use/contract.js'
 import {randomUUID} from 'node:crypto'
+import {dirname} from 'node:path'
 import {z} from 'zod'
 import type {Conversation,ConversationRuntime,ConversationTurnContext} from './conversations.js'
 import type {PersonalAgentHost} from './host.js'
@@ -13,6 +14,7 @@ import {mergeTurnText,type CascadedLlmFactory,type CascadedLlmSession,type Casca
 import {LOCAL_TOOLS,executeLocalTool,isLocalTool,localPathEscapesProject,localToolArguments,projectResourceKey} from './local-tools.js'
 import {acquireTaskResources,taskResourcesBusy,taskResourcesUncertain,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellOptions} from './local-shell.js'
+import {shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
 import {approvalClasses,classDenied,commandLine,stepPhrase,workbenchCopy,DENIED_MESSAGE,DENIED_BEFORE_MESSAGE,SKIPPED_MESSAGE,DENIED_RESUME_INSTRUCTION} from './workbench-copy.js'
 import type {JsonValue} from '../core/events.js'
 import type {WorkbenchCall} from './workbench-store.js'
@@ -54,17 +56,26 @@ const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
 }
 /**
  * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
- * deleting, force-pushing, privileged commands, moving or re-permissioning files, code fetched or given inline, and (decided in `ask`)
- * file access outside the project.
+ * deleting, privileged commands, rewriting git history, connecting Computer Use to an application (decided 12-09: the seatbelt
+ * sandbox does not reach it; the steps after it stay ordinary) and (decided in `ask`) file access outside the project. Inline code, pipes
+ * and other commands are covered once the user allows the whole task.
  */
-export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command))
+export const spaceCritical=(name:string,command?:string,args?:Record<string,unknown>)=>name==='computer_connect'||!isLocalTool(name)&&!isComputerTool(name)&&/(^|_)(forget|delete|remove|purge|erase|destroy|pay)(_|$)/iu.test(`${name}_${typeof args?.action==='string'?args.action:''}`)||name==='shell_execute'&&(!command||SPACE_CRITICAL_COMMAND.test(command)||gitRewritesHistory(command))
+// A quote before a name still counts (`bash -c "rm -rf x"`, `'rm' x`), so a quoted word in plain text can ask once too.
 const SPACE_CRITICAL_COMMAND=new RegExp([
- String.raw`(^|[\s;&|(/\\\x60])(rm|unlink|rmdir|rd|del|erase|sudo|su|doas|shred|mkfs|dd|format|remove-item|ri|clear-content|mv|move|move-item|ren|rename|chmod|chown|chflags|icacls|takeown|ln|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|invoke-expression|iex|start-process|eval|exec|source|xargs|osascript)(\s|$)`,
- String.raw`(^|[\s;&|(/\\\x60])(python[0-9.]*|py|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh|pwsh|powershell|cmd)(\.exe)?\s+(-[A-Za-z]*[ce]\b|\/c\b|-command\b|-encodedcommand\b|-\s*$|-\s*[;&|])`,
- String.raw`\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh|pwsh|powershell)\b`,
- String.raw`(^|[;&|(]\s*)\.\s|\$\(|\x60`,
- String.raw`\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b`,
+ String.raw`(^|[\s;&|(/\\\x60"'])(rm|unlink|rmdir|rd|del|erase|shred|mkfs|dd|format|remove-item|ri|clear-content|sudo|su|doas)(\.exe)?["']?(\s|$)`,
+ String.raw`\bfind\s.*\s-delete\b`,
 ].join('|'),'iu')
+/**
+ * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`, `commit --amend`, a rebase
+ * or `push` with a force flag or `+ref`, is critical, however it is quoted, nested or continued.
+ */
+export function gitRewritesHistory(command:string):boolean{
+ if(!/\bgit(\.exe)?\b/iu.test(command))return false
+ return /\bclean\b/iu.test(command)||/\breset\b/iu.test(command)&&/--hard\b/iu.test(command)||
+  /\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b/iu.test(command)||
+  /\bpush\b/iu.test(command)&&/(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])/iu.test(command)
+}
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
  const {conversation,host}=options,build=conversation.kind==='build',store=host.workbench
@@ -153,13 +164,16 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
   if(remote){
    const shown=preview?{...call,...preview}:call,args=shown.arguments as Record<string,unknown>
    const command=typeof args.command==='string'?args.command:undefined
+   const escalate=shown.name==='shell_execute'&&typeof args.escalate==='string'?args.escalate:undefined
    const detail=(command??(typeof args.path==='string'?args.path:JSON.stringify(args))).slice(0,2000)
    call.approval_id=randomUUID();call.state='awaiting_approval';state.status='awaiting_approval';await save()
    try{
     if(signal.aborted)return false
     // A file outside the project is critical too: an approval for the task covers the project only.
-    const outside=build&&typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)
-    const answer=remote({summary:spaceAskSummary(shown.name),detail},outside||spaceCritical(shown.name,command,args))
+    const outside=build&&(typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)||
+     // A sandboxed command may start outside the project: it still writes only inside it.
+     shown.name==='shell_execute'&&typeof args.cwd==='string'&&(escalate!==undefined||!shellSandboxAvailable())&&await localPathEscapesProject(conversation.build!.project,args.cwd).catch(()=>true))
+    const answer=remote({summary:escalate?'在沙盒外运行命令':spaceAskSummary(shown.name),detail:escalate?`${detail}\n\n理由：${escalate.slice(0,500)}`:detail},outside||escalate!==undefined||spaceCritical(shown.name,command,args))
     return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
    }finally{delete call.approval_id}
   }
@@ -299,9 +313,10 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
           computer=create({
            signal,approve:async(action,params)=>{
             // 自动批准 (never) covers the connection consent too; ask mode keeps per-application consent.
-            if(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
+            // A Build delegated from another device decides every step in its Space task (mode, critical, read-only).
+            if(!spaceApproval()&&(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized)))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
             const app=action==='Connect'?computerApplicationSchema.safeParse((params as {application?:unknown})?.application):undefined
-            if(app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
+            if(!spaceApproval()&&app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
             const current=currentComputerCall!
             const preview={name:action==='Connect'?'computer_connect':current.name,arguments:{action,params:JSON.parse(JSON.stringify(params)) as JsonValue}},klass=app?.success?'computer:'+app.data.bundleId:'computer-input:'+(connectedApp??'')
              if(classDenied([klass],deniedClasses)&&!signal.aborted){deniedByUser.set(current,recordDenial(current,[klass],true,preview));return false}
@@ -374,7 +389,17 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          if(!host.localBuildAuthorized(conversation.id))throw Error('local_build_not_authorized')
          if(build){settleLeftovers();const stuck=blockingLeftover();if(stuck){leftoverCall=stuck;state.reason='cleanup_unconfirmed';toolRounds--;return}await holdProject()}
           // Reads inside the project stay free; a read that leaves it needs the same consent as a write.
-         const needsApproval=approvalMode()==='ask'&&(call.name!=='file_read'||await localPathEscapesProject(conversation.build!.project,(validation.data as {path:string}).path).catch(()=>true))
+         // A delegated task's shell runs inside the OS sandbox (space-sandbox.ts). In read-only task mode the sandbox
+         // itself keeps it from changing anything, so it runs without a card; where there is no sandbox it is refused.
+         // `escalate` leaves the sandbox: it always asks, as a critical step, and read-only mode refuses it.
+         const delegated=spaceApproval()!==undefined,delegatedShell=delegated&&call.name==='shell_execute',escalated=delegatedShell&&typeof (validation.data as {escalate?:string}).escalate==='string'
+         const confinable=delegatedShell&&!escalated&&shellSandboxAvailable()
+         // Only an ordinary command skips the card: a critical one (sudo, a forced push…) still goes to `ask`, which read-only
+         // mode refuses. The read-only sandbox keeps the network and temporary files, so it cannot stand in for that refusal.
+         const command=(validation.data as {command?:string}).command
+         const sandboxReadOnly=confinable&&host.spaceBuildReadOnly(conversation.id)&&!spaceCritical('shell_execute',command,validation.data)
+         const sandbox=delegatedShell&&!escalated?spaceShellSandbox({project:conversation.build!.project,readOnly:host.spaceBuildReadOnly(conversation.id),dataRoot:dirname(host.options.path)}):undefined
+         const needsApproval=!sandboxReadOnly&&approvalMode()==='ask'&&(call.name!=='file_read'||await localPathEscapesProject(conversation.build!.project,(validation.data as {path:string}).path).catch(()=>true))
          const klasses=needsApproval?approvalClasses(call,conversation.build!.project):[]
           if(needsApproval&&classDenied(klasses,deniedClasses)){call.result=recordDenial(call,klasses,true);call.state='completed';await save();return}
           if(needsApproval&&!await ask(call,signal)){
@@ -387,7 +412,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
           call.result={status:'cancelled_before_execution'};call.state='completed';call.finished_at=new Date().toISOString();
           signal.throwIfAborted();throw Error('local_build_not_authorized')
          }
-         try{call.result=await executeLocalTool(call.name,call.arguments,conversation.build!.project,signal,{...options.shell,onStarted:async owner=>{call.process=owner;await save();await options.shell?.onStarted?.(owner)}})}
+         try{call.result=await executeLocalTool(call.name,call.arguments,conversation.build!.project,signal,{...options.shell,...(sandbox?{sandbox}:{}),onStarted:async owner=>{call.process=owner;await save();await options.shell?.onStarted?.(owner)}})}
          catch(error){call.result={status:signal.aborted?'outcome_unknown':'failed',code:error instanceof Error?error.message:'tool_failed'}}
          call.state='completed';call.finished_at=new Date().toISOString();await save()
         }

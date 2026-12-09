@@ -54,20 +54,20 @@ test('① synced: members with this computer first, last-online times, backgroun
 })
 
 test('a device without memory models is listed for memories but cannot be chosen',async()=>{
- const v=mount(space({status:synced({extractionOff:['phone1']})}).api)
+ const v=mount(space({status:synced({extractionOff:['phone1'],extractionReasons:{phone1:'no_memory_key'}})}).api)
  await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
  const phone=v.container.querySelector('#devices-owner-extraction option[value="phone1"]') as HTMLOptionElement
  assert.equal(phone.disabled,true)
- assert.match(phone.textContent!,/没装本地记忆模型/)
+ assert.match(phone.textContent!,/还没配记忆用的模型 key/,'the entry\'s reason, in plain words')
  assert.equal((v.container.querySelector('#devices-owner-all option[value="phone1"]') as HTMLOptionElement).disabled,false,'the rest of the work can still go there')
 })
 
 test('this computer without memory learning cannot be chosen for memories',async()=>{
- const v=mount(space({status:synced({memoryLearning:false})}).api)
+ const v=mount(space({status:synced({memoryLearning:false,memoryReason:'memory_off'})}).api)
  await waitFor(()=>ok(v.container.querySelector('#devices-owner-extraction')))
  const mac=v.container.querySelector('#devices-owner-extraction option[value="mac1"]') as HTMLOptionElement
  assert.equal(mac.disabled,true)
- assert.match(mac.textContent!,/没装本地记忆模型/)
+ assert.match(mac.textContent!,/记忆已关闭/)
  assert.equal((v.container.querySelector('#devices-owner-all option[value="mac1"]') as HTMLOptionElement).disabled,false)
 })
 
@@ -223,6 +223,18 @@ test('a synced Add device skips the server and the recovery code; Not the same s
  await waitFor(()=>ok(screen.getByText('可能扫到了别人的码，请重新添加')))
  ok(document.querySelector('#devices-reinvite'))
  assert.equal(s.calls.some(c=>c.action==='admit'),false)
+})
+
+test('a rate-limited invitation says how long to wait, not the code',async()=>{
+ for(const [answer,text] of [[{error:'rate_limited',retryAfter:150},'操作太频繁，请 3 分钟后再试'],[{error:'rate_limited',retryAfter:20},'操作太频繁，请 20 秒后再试'],[{error:'rate_limited'},'操作太频繁，请 1 分钟后再试']] as const){
+  const s=space({status:synced(),invite:answer})
+  const v=mount(s.api)
+  await waitFor(()=>ok(v.container.querySelector('.device-row')))
+  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
+  await waitFor(()=>ok(screen.queryByText(text),text))
+  assert.equal(screen.queryByText(/rate_limited/),null)
+  cleanup()
+ }
 })
 
 test('a check still out when the default is picked again keeps the default',async()=>{
@@ -602,6 +614,9 @@ test('a synced computer whose ledger did not open warns, and keeps the page for 
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
  const v=mount(space({status:synced({memoryLearning:false})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))
+ cleanup()
+ const keyless=mount(space({status:synced({memoryLearning:false,memoryReason:'no_memory_key'})}).api)
+ await waitFor(()=>ok(keyless.getByText('这台电脑还没配记忆用的模型 key：记忆照常同步，但新记忆不在这里整理。')))
  cleanup()
  const learning=mount(space({status:synced()}).api)
  await waitFor(()=>ok(learning.container.querySelector('#devices-owner-all')))

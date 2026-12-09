@@ -833,8 +833,8 @@ body.nova-window-settings footer {
 .workbench .empty-state{border:0;border-radius:14px;padding:32px 20px;background:transparent;color:var(--ink-faint);font-size:13px}
 
 .task-detail .task-status{padding:1px 10px;background:var(--nova-accent-wash);color:var(--nova-accent-ink);font-weight:600}
-.task-detail .task-section{border:0;border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
-.task-detail .task-goal-details{border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.task-detail .task-section{border:1px solid var(--nova-line);border-radius:12px;background:var(--nova-surface);box-shadow:none}
+.task-detail .task-goal-details{border:1px solid var(--nova-line);border-radius:12px;background:var(--nova-surface);box-shadow:none}
 .conversation-task-cards .task-card{border:0;border-radius:10px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
 .conversation-task-cards .task-card:hover{background:var(--nova-surface);color:var(--ink)}
 @media(forced-colors:active){.workbench .workspace-tab[aria-selected="true"]{outline:1px solid Highlight}.task-detail .task-section{border:1px solid CanvasText}}
@@ -876,10 +876,22 @@ html:has(body.nova-window-settings),body.nova-window-settings{background:var(--n
 .nova-window-settings .executor-pane .executor-card,.nova-window-settings .mcp-page .mcp-module,.nova-window-settings .mcp-page details[data-server]{border:0;border-radius:14px;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
 .nova-window-settings :is(#im-section,#connections-section) .im-card::before{content:none}
 
-/* Groups inside a card: wells. */
-.nova-window-settings :is(.secret,.usage-metric,.im-delivery-row,.model-route-row+.model-route-row,#capabilities-editor fieldset,#capabilities-editor details,.computer-configuration,.brief-slot,.brief-advanced),
-.nova-window-settings .usage-purpose-body .usage-metric,.nova-window-settings #desktop-permissions-section .computer-configuration{border:0;border-radius:12px;background:var(--nova-inset);box-shadow:var(--nova-well)}
-.nova-window-settings :is(#integrated-pipeline,#cascaded-pipeline){border:0;border-radius:14px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+/* Rows inside a card: flat, split by hairlines. A grey well inside a white
+   card doubles the layering and reads as dirt, so rows stay on the card. */
+.nova-window-settings :is(.secret,.toggle-row,.toggle-row:has(input:disabled),#capabilities-editor .checkbox-field,.executor-card .checkbox-field,.model-route-row,.brief-slot,.brief-advanced){border-radius:0;background:transparent;box-shadow:none}
+.nova-window-settings .secret{border:0;border-bottom:1px solid var(--nova-line)}
+.nova-window-settings .secret:last-child{border-bottom:0}
+.nova-window-settings .toggle-row{padding:12px 0;border-bottom:1px solid var(--nova-line)}
+.nova-window-settings .toggle-row:last-child{border-bottom:0}
+.nova-window-settings :is(#capabilities-editor,.executor-card) .checkbox-field{padding:12px 0}
+/* Grouped blocks inside a card: a hairline frame instead of a well. */
+.nova-window-settings :is(.usage-metric,.im-delivery-row,#capabilities-editor fieldset,#capabilities-editor details,.computer-configuration,.usage-scope,#integrated-pipeline,#cascaded-pipeline),
+.nova-window-settings .usage-purpose-body .usage-metric,.nova-window-settings #desktop-permissions-section .computer-configuration{border:1px solid var(--nova-line);border-radius:12px;background:var(--nova-surface);box-shadow:none}
+.nova-window-settings .usage-scope:hover:not(:disabled){border-color:var(--nova-line-strong)}
+.nova-window-settings .usage-scope[aria-pressed="true"]{border-color:var(--nova-accent);background:var(--nova-accent-wash)}
+.nova-window-settings #frontend-usage-details{background:transparent}
+.nova-window-settings #connectors-home .connector-card{border:1px solid var(--nova-line);background:var(--nova-surface);box-shadow:none}
+.nova-window-settings #connectors-home .connector-card:hover{border-color:color-mix(in srgb,var(--nova-accent) 45%,var(--nova-line));background:var(--nova-surface);box-shadow:var(--nova-level-resting)}
 
 /* Category rail: the current category is a resting chip, not a bar. */
 .nova-window-settings .settings-nav .nav-item{color:var(--ink-dim)}
@@ -894,14 +906,15 @@ html:has(body.nova-window-settings),body.nova-window-settings{background:var(--n
 .nova-window-settings .segmented label.choice:has(:checked),.nova-window-settings :is(#intent-section,#notifications-section,#proactivity-section) .choice:has(:checked),
 .nova-window-settings :is(.executor-tab[aria-selected="true"],.usage-dimension-tabs [role=tab][aria-selected=true],.model-subnav button[aria-selected="true"],.connections-tabs [aria-selected="true"]){border:0;background:var(--nova-surface);color:var(--ink);font-weight:600;box-shadow:var(--nova-highlight),0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
 
-/* Fields: wells that rise to the page on focus. */
-.nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select){border:1px solid transparent;border-radius:10px;background:var(--nova-inset);box-shadow:var(--nova-well);color:var(--ink)}
-.nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select):hover{border-color:transparent;background:color-mix(in srgb,var(--nova-inset) 70%,var(--nova-line))}
+/* Fields: white with a hairline edge; focus brings the accent ring. */
+.nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select){border:1px solid var(--nova-line);border-radius:10px;background:var(--nova-surface);box-shadow:none;color:var(--ink)}
+.nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select):hover{border-color:var(--nova-line-strong);background:var(--nova-surface)}
+.nova-window-settings :is(input,textarea,select):disabled{background:var(--nova-surface);color:var(--ink-faint)}
 .nova-window-settings :is(input:is([type="text"],[type="url"],[type="password"],[type="number"],[type="date"],[type="time"]),textarea,select):focus{outline:0;border-color:color-mix(in srgb,var(--nova-accent) 40%,transparent);background:var(--nova-surface);box-shadow:var(--nova-highlight),0 6px 18px -8px rgba(20,30,50,.18)}
 
 /* Buttons: soft keys; the save key is the one fill on screen. */
-.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(#settings-save){border-color:transparent;background:var(--nova-process);box-shadow:none}
-.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(#settings-save):hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--nova-ink) 9%,transparent)}
+.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(.usage-scope):not(.connector-card):not(.devices-row):not(#settings-save){border-color:transparent;background:var(--nova-process);box-shadow:none}
+.nova-window-settings button:not(.nav-item):not(.executor-tab):not([role=tab]):not(.nv-segment):not(.nv-icon-button):not(.nv-menu-item):not(.destructive):not(.usage-scope):not(.connector-card):not(.devices-row):not(#settings-save):hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--nova-ink) 9%,transparent)}
 .nova-window-settings #settings-save{border:0;background:linear-gradient(180deg,color-mix(in srgb,var(--nova-accent) 88%,#fff),var(--nova-accent));color:var(--nova-on-accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 2px 6px -2px color-mix(in srgb,var(--nova-accent) 55%,transparent)}
 .nova-window-settings #settings-save:disabled{opacity:.45;box-shadow:none}
 
@@ -939,7 +952,8 @@ body.nova-window-setup::before{content:none}
 .nova-window-setup .path:has(input:checked){border:0;background:var(--nova-surface);box-shadow:var(--nova-highlight),0 0 0 1px color-mix(in srgb,var(--nova-accent) 55%,transparent),var(--nova-level-lifted)}
 .nova-window-setup .path-icon,.nova-window-setup .path:nth-child(2) .path-icon{border:0;border-radius:10px;background:var(--nova-inset);box-shadow:var(--nova-well);color:var(--nova-ink-dim)}
 .nova-window-setup .path:has(input:checked) .path-icon{border:0;background:var(--nova-accent-wash);box-shadow:none;color:var(--nova-accent-ink)}
-.nova-window-setup .key-input input,.nova-window-setup .setup-provider select{border:1px solid transparent;border-radius:10px;background:var(--nova-inset);box-shadow:var(--nova-well)}
+.nova-window-setup .key-input input,.nova-window-setup .setup-provider select{border:1px solid var(--nova-line);border-radius:10px;background:var(--nova-surface);box-shadow:none}
+.nova-window-setup .key-input input:hover,.nova-window-setup .setup-provider select:hover{border-color:var(--nova-line-strong)}
 .nova-window-setup .key-input input:focus{border-color:color-mix(in srgb,var(--nova-accent) 40%,transparent);background:var(--nova-surface);box-shadow:var(--nova-highlight),0 6px 18px -8px rgba(20,30,50,.18)}
 .nova-window-setup .key-reveal.rt-IconButton,.nova-window-setup .key-input .key-test.rt-Button{border:0;background:var(--nova-process);color:var(--nova-ink-dim)}
 .nova-window-setup .key-reveal.rt-IconButton:hover:not(:disabled),.nova-window-setup .key-input .key-test.rt-Button:hover:not(:disabled){border:0;background:color-mix(in srgb,var(--nova-ink) 9%,transparent);color:var(--nova-ink)}

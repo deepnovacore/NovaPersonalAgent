@@ -47,7 +47,6 @@ Widget _home(
   ValueChanged<String>? onOpen,
   VoidCallback? onNew,
   AgentWorkspace? workspace,
-  ValueChanged<String>? onCreateArtifact,
 }) => MaterialApp(
   home: Scaffold(
     body: ConversationHome(
@@ -58,7 +57,6 @@ Widget _home(
       onOpen: onOpen ?? (_) {},
       onNew: onNew ?? () {},
       workspace: workspace,
-      onCreateArtifact: onCreateArtifact,
     ),
   ),
 );
@@ -362,7 +360,63 @@ void main() {
     expect(find.text('定时任务尚未就绪'), findsNothing);
     // The list and the manual entry survive the embedded layout.
     expect(find.textContaining('到点由这台手机去做'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('schedule.manual')),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a schedule\'s setup chat leaves the task list while the '
+      'schedule lasts', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      ScheduleClock.channel,
+      (call) async => call.method == 'localTimezone' ? 'UTC' : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        ScheduleClock.channel,
+        null,
+      ),
+    );
+    final now = DateTime.now();
+    final store = await _openStore([
+      _conversation('chat:setup', 'AI news', [
+        _message('user', '每天晚上 9 点挑三条 AI 新闻', now),
+      ]),
+      _conversation('chat:other', 'Garden list', [
+        _message('user', 'Garden list', now),
+      ]),
+    ]);
+    final host = AgentCoreHost(store: store, settings: ModelSettings());
+    addTearDown(host.dispose);
+    final runner = await _runner();
+    final created = await runner.repository.create({
+      'title': 'AI 新闻',
+      'goal': '挑三条值得读的 AI 新闻',
+      'acceptance': 'Summary',
+      'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '21:00'},
+      'provider': 'https://model.invalid|fixture',
+      'context': {'life': false, 'web': true},
+    }, setupConversation: 'chat:setup');
+    expect(created['setup_conversation'], 'chat:setup');
+    await tester.pumpWidget(_home(host, schedules: runner));
+    await tester.pumpAndSettle();
+    expect(find.text('AI news'), findsNothing);
+    expect(find.text('Garden list'), findsWidgets);
+    // Still in view while it is the chat open now.
+    await tester.pumpWidget(
+      _home(host, schedules: runner, activeConversationId: 'chat:setup'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('AI news'), findsWidgets);
+    // Deleted: the chat is an ordinary task again.
+    await tester.pumpWidget(_home(host, schedules: runner));
+    await runner.deleteSchedule(created['id'], created['revision']);
+    await tester.pumpAndSettle();
+    expect(find.text('AI news'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -376,6 +430,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.text('定时任务'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('schedule.manual')),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

@@ -7,6 +7,7 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/conversation_sync.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/settings_sync.dart';
+import 'package:nova_mobile/sync/task_mode.dart';
 import 'package:nova_mobile/persona/persona.dart';
 import 'package:nova_mobile/persona/user_name.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -518,6 +519,37 @@ void main() {
       (a.settingsLog.model as SettingsSyncModel).deviceNames['b']!.name,
       'b phone',
     );
+  });
+
+  test('the task mode travels in settings; a value outside the three does '
+      'not', () async {
+    final (_, a, b) = await _pair();
+    a.settings.values[taskModeKey] = 'confirm';
+    await a.round();
+    await b.round();
+    expect(b.settings.values[taskModeKey], 'confirm');
+    a.settings.values[taskModeKey] = null;
+    await a.round();
+    await b.round();
+    expect(b.settings.values[taskModeKey], isNull);
+    Map<String, Object?> op(Object? value) => {
+      'type': 'setting.set',
+      'key': taskModeKey,
+      'value': value,
+    };
+    for (final v in ['auto', 'confirm', 'read_only', null]) {
+      expect(validSettingOp(op(v)), isTrue, reason: '$v');
+    }
+    for (final v in [
+      'ask',
+      'READ_ONLY',
+      1,
+      true,
+      {'mode': 'auto'},
+    ]) {
+      expect(validSettingOp(op(v)), isFalse, reason: '$v');
+    }
+    expect(SettingsSyncModel.pushedKey(taskModeKey), isFalse);
   });
 
   test('a failed apply is read again on the next round', () async {
