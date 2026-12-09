@@ -240,7 +240,7 @@ export function GitHubPanel({ api, view, stage }: any) {
                 : '在设置 → API 密钥填写 GitHub 令牌。推荐细粒度令牌，只勾选 Issues 与 Pull requests 的只读权限。')}</p>
             {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 NearSide 后重试。')}</p>}
             {snapshot?.memory_available === false ? <p className="personal-hint">{t('请先在本机配置中启用本地记忆，再连接应用。')}</p> : snapshot && <>
-                {!snapshot.github_available && <p className="personal-hint">{t('还没有读到 GitHub 凭据。完成上面的设置后保存并重启，再回到这里连接。')}</p>}
+                {!snapshot.github_available && <p className="personal-hint">{t('还没有读到 GitHub 凭据。完成上面的设置、等后台重启后，再回到这里连接。')}</p>}
                 {snapshot.github_available && <Action disabled={busy} action={() => call('github_connect')}>{t('连接 GitHub')}</Action>}
                 <Action disabled={busy} action={() => call('status')}>{t('刷新连接')}</Action>
             </>}

@@ -1093,6 +1093,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
     // reply being read aloud finish: the speaker key or the switch stops it.
     if (!widget.active && oldWidget.active) unawaited(dictation?.cancel());
     if (widget.active && !oldWidget.active) _checkDictation();
+    // A call takes the audio: a reply being read aloud stops for good.
+    if (widget.voiceBusy && !oldWidget.voiceBusy) _stopAutoRead();
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
       _loadIdeas();

@@ -173,6 +173,18 @@ test('settings: the later write in hub order wins, mapped onto personal settings
   assert.equal(b.settings.values.user_name, 'Yu')
 })
 
+test('settings: persona strength and scopes travel both ways, and a value without them keeps this device\'s', () => {
+  const base = initialState().settings
+  const view = personalSettingsView({...base, persona: {style: '温柔', preset: 'sprig', strength: 'light', scopes: ['chat', 'tasks'], version: 3}})
+  assert.deepEqual(view.persona, {style: '温柔', preset: 'sprig', strength: 'light', scopes: ['chat', 'tasks']})
+  const fromPhone = applyPersonalSettings(base, {persona: {style: '活泼', preset: 'mallow', summary: 'x', strength: 'off', scopes: ['diary']}})
+  assert.equal(fromPhone.persona?.strength, 'off')
+  assert.deepEqual(fromPhone.persona?.scopes, ['diary'])
+  const kept = applyPersonalSettings({...base, persona: {style: 'a', strength: 'light', scopes: ['chat'], version: 1}}, {persona: {style: 'b', strength: 'loud', scopes: 'chat'}})
+  assert.equal(kept.persona?.strength, 'light')
+  assert.deepEqual(kept.persona?.scopes, ['chat'])
+})
+
 test('the personal store keeps one file per conversation without the old caps', async () => {
   const path = join(await realpath(await mkdtemp(join(tmpdir(), 'nova-store-'))), 'personal.json')
   const store = new PersonalStore(path)
@@ -368,11 +380,11 @@ test('"use this device\'s settings" from a desktop without a briefing keeps the 
     {outlook_enabled: null, review_enabled: null, outlook_time: null, review_time: '21:00', weekdays: null})
 })
 
-test('the desktop persona travels as style and template, keeping its avatar and version', () => {
+test('the desktop persona travels as style, template, strength and scopes, keeping its avatar and version', () => {
   const settings = {...initialState().settings, persona: {style: 'warm', preset: 'calm', avatar: {sha256: 'a'.repeat(64), mime: 'image/png' as const}, version: 4}}
   assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
   const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
-  assert.deepEqual(next.persona, {avatar: settings.persona.avatar, style: 'plain', version: 5})
+  assert.deepEqual(next.persona, {avatar: settings.persona.avatar, strength: 'standard', scopes: ['chat'], style: 'plain', version: 5})
   assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
 })
 

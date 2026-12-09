@@ -30,7 +30,7 @@ export function createSkinPanel({document, stage, discard, createVisual = create
   }
   const removeSelected = () => {
     if (busy || reading) return
-    status.textContent = t('已移除，保存后生效。')
+    status.textContent = t('已移除。')
     stage(removeSkin(view, select.value))
   }
   const read = async () => {
@@ -42,7 +42,7 @@ export function createSkinPanel({document, stage, discard, createVisual = create
       const text = await selected.text()
       if (disposed) return
       const patch = importSkin(view, text)
-      status.textContent = t('已导入并选中，保存后生效。')
+      status.textContent = t('已导入并选中。')
       stage(patch)
     } catch (error) {
       if (!disposed) status.textContent = errorMessage(error.message)

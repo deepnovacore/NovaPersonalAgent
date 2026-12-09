@@ -32,7 +32,9 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
     const routes = {...view.modelRoutes, ...draft?.routes};
     async function saveHost() {
         if (!draft) return true;
-        if (readonly || busy) return false;
+        if (readonly) return false;
+        // A reload in progress: tried again once it is over, not dropped.
+        if (busy) return 'busy';
         for (const input of document.querySelectorAll<HTMLInputElement>('#model-routes [data-lane-custom-model]')) {
             if (!input.checkValidity()) { input.reportValidity(); return false; }
         }
@@ -40,14 +42,15 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         try {
             const result = await api.set({settingsPatch: {modelRoutes: draft.routes, hostModelRoutesVersion: draft.version}});
             onSaved?.(result);
-            if (result?.saved === true) { setDraft(null); setAutoPicked({}); onDraftState?.({ hostDirty: false, autoLanes: [] }); setNote(message('已保存，待重启')); return true; }
+            if (result?.saved === true) { setDraft(null); onDraftState?.({ hostDirty: false, autoLanes: [], draftKey: 'null' }); setNote(''); return true; }
+            else if (result?.operationStatus === 'busy') return 'busy';
             else setNote(result?.problems?.[0] ?? message('模型选择未保存，请检查配置后重试。'));
         } catch { setNote(message('模型选择未保存，请检查配置后重试。')); }
         finally { setBusy(false); }
         return false;
     }
-    // Choices made for the user are offered again next time, so only their own edits count as unsaved.
-    const autoLanes = Object.keys(autoPicked).sort().join(','), hostDirty = Object.keys(draft?.routes ?? {}).some(lane => !(lane in autoPicked));
+    // A choice the system made for an unusable model saves like the user's own, and its note stays while this page is open.
+    const autoLanes = Object.keys(autoPicked).sort().join(','), hostDirty = Object.keys(draft?.routes ?? {}).length > 0;
     const draftKey = JSON.stringify(draft ?? null);
     useEffect(() => { onDraftState?.({ hostDirty, autoLanes: autoLanes ? autoLanes.split(',') : [], draftKey }); }, [hostDirty, autoLanes, draftKey]);
     if (saveRef) saveRef.current = saveHost;
@@ -56,7 +59,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         setBusy(true);
         // Re-reading refreshes what the Space has; the user's own unsaved choices stay and now apply on top of the latest version
         // (only the lanes they edited change; a lane the system picked is dropped, so everything another device saved stays).
-        try { const result = await api.get(); onSaved?.(result); if (!hostDirty) { setDraft(null); setCustom({}); setAutoPicked({}); } else { const latest = result?.hostModelRoutes?.version; if (Number.isSafeInteger(latest)) { const own = (routes: any) => Object.fromEntries(Object.entries(routes ?? {}).filter(([lane]) => !(lane in autoPicked))); setDraft((previous: any) => previous ? { version: latest, routes: own(previous.routes) } : previous); setAutoPicked({}); } } setNote(''); }
+        try { const result = await api.get(); onSaved?.(result); if (!hostDirty) { setDraft(null); setCustom({}); setAutoPicked({}); } else { const latest = result?.hostModelRoutes?.version; if (Number.isSafeInteger(latest)) { const own = (routes: any) => Object.fromEntries(Object.entries(routes ?? {}).filter(([lane]) => !(lane in autoPicked))); setDraft((previous: any) => { if (!previous) return previous; const routes = own(previous.routes); return Object.keys(routes).length ? { version: latest, routes } : null; }); setAutoPicked({}); } } setNote(''); }
         catch { setNote(message('模型选择暂时无法读取，请稍后重试。')); }
         finally { setBusy(false); }
     }
@@ -97,9 +100,8 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
         }
         if (Object.keys(picked).length) setAutoPicked(previous => ({ ...previous, ...picked }));
     }, [signature, readonly, busy, hidden, active]);
-    // A note lasts as long as its staged route: until that route is saved or discarded, whatever else is
-    // still pending. A Space stages routes in its own draft and clears its notes with it.
-    const noted = (laneId: string) => autoPicked[laneId] && (space || drafts?.modelRoutes?.[laneId]);
+    // A note says which provider the system chose until the user picks that lane themselves.
+    const noted = (laneId: string) => Boolean(autoPicked[laneId]);
     if (!catalog?.providers?.length) return <div id="model-routes" hidden={hidden}><p className="hint">{t('模型目录暂时不可用，请重启后台后重试。')}</p></div>;
     return <div id="model-routes" hidden={hidden}>{space && <p className="hint">{t(host.source === 'environment' ? '模型选择由启动配置管理，当前只读。' : host.source === 'unavailable' ? '模型选择暂时无法读取，请稍后重试。' : '电脑与手机共用这些模型选择。')}</p>}{lanes.map(({ lane, provider, model, providers, choices }) => {
         const models = choices(provider), isCustom = custom[lane.id] === true || !models.some((m: any) => m.id === model);
@@ -114,7 +116,7 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
                 {models.map((m: any) => <option key={m.id} value={m.id}>{m.label}</option>)}<option value="__custom__">{t('自定义模型 ID…')}</option>
             </select>
             <input type="text" maxLength={256} data-lane-custom-model={lane.id} aria-label={t('{0}自定义模型 ID', t(lane.label))} placeholder={t('输入模型 ID')} hidden={!provider || !isCustom} disabled={readonly || busy || !provider || !isCustom} required value={model} onChange={e => { const value = e.target.value; e.target.setCustomValidity(value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) ? '' : t('输入模型 ID')); save(provider, value.trim()); }}/>
-            {noted(lane.id) && <small className="model-route-autopick" role="status">{t('已按已配置的密钥选择 {0}，保存后生效', autoPicked[lane.id])}</small>}
+            {noted(lane.id) && <small className="model-route-autopick" role="status">{t('已按已配置的密钥选择 {0}', autoPicked[lane.id])}</small>}
         </div></div>;
     })}{space && <><button type="button" disabled={busy} onClick={reloadHost}>{t('重新读取模型选择')}</button><p role="status">{shown(note) || (host.version !== host.applied_version ? t('已保存，待重启') : '')}</p></>}<p className="hint">{t('编程执行器与 ChatGPT 账号分别在「编程」「API 密钥」中配置。')}</p></div>;
 }

@@ -8,6 +8,7 @@ import {createChatGptBroker,applyChatGptEnvironment} from './chatgpt-broker.mjs'
 import {createGitHubAuth} from './github-cli.mjs'
 import {isClearableSecret} from '../renderer/compatible-providers.mjs'
 import {installWelcomeIpc} from './welcome-ipc.mjs'
+import {createWelcomeStore} from './welcome-store.mjs'
 import {createVisor} from './visor.mjs'
 import {artifactThumbnail} from './artifact-thumbnail.mjs'
 import {createComputerOverlay} from './computer-overlay.mjs'
@@ -1153,6 +1154,9 @@ async function applyDesktopSettings(payload, restart = false) {
       publishSettingsApplyStatus('pending_restart')
     }
   }
+  // Any save that leaves a restart waiting (here, a key synced from the Space, the handoff import) is one epoch the
+  // system applies by itself. Counted before the view is built, so the reply already says it will apply.
+  if (!restart && applied.operationStatus === 'pending_restart') settingsChangeWaiting()
   return {...settingsView(), ...applied}
 }
 
@@ -1319,7 +1323,8 @@ function refreshAppMenu() {
     actions: {
       about: () => app.showAboutPanel(),
       settings: () => { if (launched()) openSettingsWindow(activeLaunchId) },
-      newTask: () => sendToOrb('nova:menu:command', 'new-task'),
+      // Cmd+N from any window (settings in front) brings the workbench forward; the orb switches to it otherwise.
+      newTask: () => { if (presentationMode === 'workbench') { mainWindow?.show(); mainWindow?.focus() } sendToOrb('nova:menu:command', 'new-task') },
       presentation: choosePresentation,
       visor: toggleVisor,
       memoryBoard: () => { if (launched()) openMemoryBoard(activeLaunchId) },
@@ -1959,6 +1964,9 @@ async function startSelectedCamera(camera, smokeChannel) {
       sendToSettings('nova:settings:changed', settingsView())
     },
   })
+  // The saved name is read before the detector first starts, so a renamed assistant never starts as Nova and restarts.
+  const savedProfile = await createWelcomeStore(app.getPath('userData') + '/welcome-profile.json').get().catch(() => null)
+  if (savedProfile?.assistantName) wakeName = savedProfile.assistantName
   wakeWord.setName(wakeName)
   // The welcome steps and a window brought back can show the credential notice again; a start that stopped for want of it resumes.
   mainWindow.on('focus', resumeHiddenStartup)
@@ -2798,8 +2806,6 @@ async function startSelectedCamera(camera, smokeChannel) {
       throw new Error('settings update rejected')
     }
     const result = await applyDesktopSettings(payload, restart)
-    // Scheduled once the save has let go of the lifecycle, so the restart it needs is not skipped as busy.
-    if (!restart && result?.operationStatus === 'pending_restart') settingsChangeWaiting()
     // A key saved here goes to the Space's credentials log (17 §3.1).
     if (result?.saved !== false && (payload?.settingsPatch?.secrets || payload?.settingsPatch?.githubAuth !== undefined)) void pushSpaceCredentials()
     return result

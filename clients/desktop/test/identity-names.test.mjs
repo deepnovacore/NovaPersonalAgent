@@ -30,7 +30,7 @@ test('a desktop-only rename reaches a default runtime once; a runtime name alway
   const c=controller(runtime),saved=[],mirror=createNameMirror({controller:c,save:async value=>saved.push(value)})
   await mirror.sync(profile({assistantName:local}))
   assert.deepEqual(c.commands,sent?[['identity.configure',{assistant_name:local,if_default:true}]]:[])
-  assert.deepEqual(saved,[{assistantName:kept,userName:'小林',namesMigrated:true}])
+  assert.deepEqual(saved,[{assistantName:kept,userName:'小林',preset:'',namesMigrated:true}])
  }
  const c=controller('Nova'),saved=[]
  await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'小星',namesMigrated:true}))
@@ -50,7 +50,7 @@ test('leaving the ordinary Space or losing the snapshot during a command writes 
  for(const change of [c=>{c.ordinarySpace=false;c.snapshot={soul:{assistant_name:'体验'},settings:{user_name:'访客'}}},c=>{c.snapshot=null},c=>{c.snapshot={settings:{}}}]){
   const saved=[],c=controller('Nova',{async command(){change(this);return {assistant_name:'小星',user_name:'小林'}}})
   await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'小星'}))
-  assert.deepEqual(saved,[{assistantName:'小星',userName:'小林',namesMigrated:true}])
+  assert.deepEqual(saved,[{assistantName:'小星',userName:'小林',preset:'',namesMigrated:true}])
  }
 })
 
@@ -87,11 +87,17 @@ test('a character picked on the first screen becomes the persona once, only over
  await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'芽芽',preset:'sprig'}))
  assert.equal(c.commands.length,1);const [method,payload]=c.commands[0]
  assert.equal(method,'persona.apply');assert.equal(payload.preset,'sprig');assert.equal(payload.assistant_name,'芽芽');assert.equal(payload.expected_version,3);assert.ok(payload.style.length>0)
- assert.deepEqual(saved,[{assistantName:'芽芽',userName:'小林',namesMigrated:true}])
+ assert.deepEqual(saved,[{assistantName:'芽芽',userName:'小林',preset:'sprig',namesMigrated:true}])
  // A persona already chosen elsewhere (here: a style) is left alone; only the name is offered, as before.
  const styled=controller('Nova');styled.snapshot.soul.role='已有设定'
  await createNameMirror({controller:styled,save:async()=>{}}).sync(profile({assistantName:'芽芽',preset:'sprig'}))
  assert.deepEqual(styled.commands.map(([m])=>m),['identity.configure'])
+})
+
+test('a character chosen since (here or on another device) reaches the profile, so the next start shows its portrait',async()=>{
+ const c=controller('芽芽'),saved=[];c.snapshot.soul.preset='mallow'
+ await createNameMirror({controller:c,save:async value=>saved.push(value)}).sync(profile({assistantName:'芽芽',preset:'sprig',namesMigrated:true}))
+ assert.deepEqual(c.commands,[]);assert.equal(saved.length,1);assert.equal(saved[0].preset,'mallow')
 })
 
 test('a fresh profile still meeting the assistant is left alone until that screen saves the pick',async()=>{

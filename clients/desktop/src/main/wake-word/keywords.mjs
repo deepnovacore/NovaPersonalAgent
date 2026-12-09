@@ -14,9 +14,11 @@ let pinyinOf = null
 /** Any Chinese name (up to 8 characters) as the model's units: 小星 → x iǎo x īng. null when it cannot be spelled. */
 export function pinyinTokens(name) {
   if (!/^\p{Script=Han}{1,8}$/u.test(name)) return null
-  pinyinOf ??= require('pinyin-pro').pinyin
+  let syllables
+  // A name pinyin-pro cannot spell (or a missing module) only loses the Chinese phrase; saving the name still succeeds.
+  try { pinyinOf ??= require('pinyin-pro').pinyin; syllables = pinyinOf(name, {type: 'array', toneType: 'symbol'}) } catch { return null }
   const tokens = []
-  for (const syllable of pinyinOf(name, {type: 'array', toneType: 'symbol'})) {
+  for (const syllable of syllables) {
     const initial = INITIALS.find(value => syllable.startsWith(value) && syllable.length > value.length) ?? ''
     for (const unit of [initial, syllable.slice(initial.length)].filter(Boolean)) {
       if (!ZH_TOKENS.has(unit)) return null

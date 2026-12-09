@@ -30,15 +30,11 @@ const ALIASES: any = { 'startup-view': 'startupView', 'wake-word-enabled': 'wake
 const WORKSPACE_TEXT: any = { opened: '已打开当前工作区', open_failed: '系统未能打开当前工作区', cleared: '已清空工作区', cancelled: '已取消', not_managed: '当前工作区不在 Nova 工作区根目录中', empty: '没有可清空的工作区', busy: '另一项保存或维护操作正在进行', stop_failed: '后台未能安全停止，未清空工作区', clear_failed: '工作区清空未完整完成，可重试清理', restart_failed: '工作区已处理，但后台恢复失败，请重试连接', clear_and_restart_failed: '工作区清理未完整完成，后台恢复也失败；请重启后重试清理', rollback_pending: '工作区原内容尚未安全恢复，后台保持停止；请先处理回滚', cleanup_pending: '工作区清理仍在进行，请稍后重试', unavailable: '工作区维护状态暂时不可用', recovered: '工作区恢复完成，后台已开始重新连接', recovery_failed: '工作区恢复尚未完成，后台保持停止；请重试恢复' };
 const NOTICE: any = { restarting: '已保存，后台正在重启并重新连接', failed: '未生效：请恢复上次可用设置，再检查未保存的草稿', restart_failed: '后端未启动：上次设置已保留，请恢复后端', recovery_pending: '上次设置已还原，请点击恢复以确认后端可用', recovery_failed: '设置恢复未完成，恢复记录已保留；若重试仍失败，请修复配置目录中的 settings.json.recovery 或配置冲突后再恢复', complete: '设置已生效' };
 const GUIDANCE: any = { opencode: ['OpenCode', '配置文件', '安装 opencode-ai，并用 OpenCode 自己的登录或配置文件设置模型与凭据。'], codebuddy: ['CodeBuddy', '', '安装 @tencent-ai/codebuddy-code，并在 CodeBuddy 命令行中完成登录或密钥配置。'], pi: ['Pi', '配置目录', '安装 Pi 与 pi-acp，并在 Pi 自己的配置中设置模型与登录。Pi 不支持逐项审批，询问模式下任务会被拒绝。'], deepseek: ['DeepSeek Harness', '配置目录', '安装 @deepseek-ai/dsh，并在其配置中设置凭据；也可以使用服务配置里的 DeepSeek API Key。'] };
-/** Model choices Nova filled in itself: discarding them loses nothing the user did. */
-function onlyAutoPicked(drafts: any, autoLanes: string[]) {
-    const lanes = Object.keys(drafts?.modelRoutes ?? {});
-    return lanes.length > 0 && lanes.every(lane => autoLanes.includes(lane)) && Object.keys(drafts).every(field => field === 'modelRoutes' || lanes.includes('conversationText') && ['cascadedLlmProvider', 'cascadedLlmModels'].includes(field));
-}
 const toOptions = (values: any[]) => values.map(v => typeof v === 'string' ? { value: v, label: v } : v);
 export default function SettingsApp({ bridge = (window as any).novaPersonalAgentDesktop, api = bridge?.settings }: any) {
     const [snapshot, setSnapshot] = useState<any>({ view: {}, drafts: {}, dirty: false, busy: false }), [category, setCategory] = useState(() => readLastCategory() ?? 'general'), [status, setStatus] = useState(''), [notice, setNotice] = useState(''), [workspaceNote, setWorkspaceNote] = useState(''), [maintenance, setMaintenance] = useState(false), [secretDirty, setSecretDirty] = useState<Set<string>>(new Set()), [notes, setNotes] = useState<any>({}), [custom, setCustom] = useState<any>({}), [nativeVoices, setNativeVoices] = useState<any>({}), [idleText, setIdleText] = useState<string | null>(null), [modelPane, setModelPane] = useState('routes'), [executorPane, setExecutorPane] = useState('coding'), [newsLocal,setNewsLocal] = useState<any>({}), [briefingDraft,setBriefingDraft] = useState<any>(null), [secretClears, setSecretClears] = useState<Record<string, 'user' | 'endpoint'>>({}), [secretEditing, setSecretEditing] = useState<Set<string>>(new Set()), [routeDraft, setRouteDraft] = useState<any>({ hostDirty: false, autoLanes: [] });
     const assistantName = useAssistantName(bridge?.welcome);
+    const [deletePending, setDeletePending] = useState(false), flushDeletes = useRef<any>(null);
     const experience = useExperienceState(bridge?.experience), [experienceState] = experience, navCategories = SETTINGS_CATEGORIES.filter((c: any) => c.id !== 'experience' || experienceState?.available === true), navIds = navCategories.map((c: any) => c.id), navFocus = navIds.includes(category) ? category : navIds[0];
     // A remembered 体验码 page falls back to 通用 once the build turns out not to ship it; an explicit
     // request for that page (focusCategory) still lands there and explains why it is unavailable.
@@ -69,33 +65,38 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     const ttsPreview = useVoicePreview(api, ttsPreviewDraft);
     useEffect(() => ttsPreview.clear(), TTS_DRAFT_FIELDS.map((field: string) => view[field]));
     const unsavedFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
-    const unsaved = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
+    const unsaved = deletePending || snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;
     const unsavedNow = useRef(unsaved); unsavedNow.current = unsaved;
     useEffect(() => { api?.setDirty?.(unsaved); }, [api, unsaved]);
     // Settings save themselves: a change is written as soon as the user is not in the middle of typing it (a focused
     // text field waits for blur). It is keyed by what was edited, so a refused save is not sent again until the user
-    // changes something; a model the system picked for an unusable one waits for the user's own edit, as before.
-    // Briefing and news keep their own buttons.
-    const ownFields = (snapshot.dirty && !onlyAutoPicked(snapshot.drafts, routeDraft.autoLanes)) || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
-    // Fields and Space model routes save apart: one landing never re-sends the other. Each attempt reads the latest
-    // state, so a lane the system picked (reported a moment later) never writes by itself.
+    // changes something, or until the lifecycle another save or restart held is free again. A model the system picked
+    // for an unusable one saves like any other change. Briefing and news keep their own buttons.
+    const ownFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
+    // Fields and Space model routes save apart: one landing never re-sends the other. Each attempt runs the latest
+    // render's save, so it never writes a stale view.
     const fieldKey = JSON.stringify([snapshot.drafts, [...secretDirty].map(key => [key, secretRevisions.current[key]]), secretClears, idleText]);
     const routeKey = routeDraft.hostDirty ? routeDraft.draftKey : '';
     const latest = useRef({ ownFields, hostDirty: routeDraft.hostDirty }); latest.current = { ownFields, hostDirty: routeDraft.hostDirty };
+    // Only a save refused as busy is tried again (the attempt waits until the lifecycle is free); any other refusal
+    // waits for the user's next edit, so a lasting conflict never loops.
+    const saveAllNow = useRef<any>(null), [busyRetry, setBusyRetry] = useState({ fields: 0, routes: 0 });
+    const noteRefusal = (kind: 'fields' | 'routes', result: any) => { if (result === 'busy' || result?.operationStatus === 'busy') setBusyRetry(n => ({ ...n, [kind]: n[kind] + 1 })); };
     const fieldTimer = useRef<any>(null), routeTimer = useRef<any>(null), waitingFor = useRef<Promise<any> | null>(null);
     const typing = () => { const node = document.activeElement as HTMLElement | null; return Boolean(node?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea')); };
     const schedule = (timer: React.MutableRefObject<any>, due: () => boolean, write: () => Promise<any>) => {
         clearTimeout(timer.current);
         const attempt = () => {
             if (!due()) return;
-            if (typing() || controller.busy || secretWrites.current || maintenanceLock.current || waitingFor.current) { timer.current = setTimeout(attempt, 400); return; }
+            if (typing() || controller.busy || currentView.current?.managedWorkspaces?.lifecycleBusy === true || secretWrites.current || maintenanceLock.current || waitingFor.current) { timer.current = setTimeout(attempt, 400); return; }
             waitingFor.current = write().catch(() => undefined).finally(() => { waitingFor.current = null; });
         };
         timer.current = setTimeout(attempt, 400);
         return () => clearTimeout(timer.current);
     };
-    useEffect(() => schedule(fieldTimer, () => latest.current.ownFields, () => saveAll()), [fieldKey]);
-    useEffect(() => schedule(routeTimer, () => latest.current.hostDirty, async () => saveRoutes.current?.()), [routeKey]);
+    // A save refused as busy keeps its draft; the lifecycle coming free tries it again.
+    useEffect(() => schedule(fieldTimer, () => latest.current.ownFields, async () => noteRefusal('fields', await saveAllNow.current())), [fieldKey, busyRetry.fields]);
+    useEffect(() => schedule(routeTimer, () => latest.current.hostDirty, async () => noteRefusal('routes', await saveRoutes.current?.())), [routeKey, busyRetry.routes]);
     // Main reports whether saved settings still wait for a backend restart; changes it applied live never ask for one.
     const restartPending = (view.settingsRestartPending === true || view.settingsApplyStatus === 'pending_restart') && !['saving', 'refreshing', 'restarting'].includes(view.settingsApplyStatus), restartBlocked = snapshot.busy || maintenance || view.managedWorkspaces?.lifecycleBusy;
     const buttons = settingsButtonState({ dirty: unsavedFields, controllerBusy: snapshot.busy, lifecycleBusy: view.managedWorkspaces?.lifecycleBusy === true, workspaceBusy: maintenance, managedHealth: view.managedWorkspaces?.health, managedRecoveryStatus: view.managedWorkspaces?.recoveryStatus, currentManagedAvailable: view.managedWorkspaces?.current?.available === true, allManagedAvailable: view.managedWorkspaces?.all?.available === true });
@@ -117,6 +118,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     function clearSecret(key: string, reason: 'user' | 'endpoint') { resetSecretInput(key); setSecretClears(c => ({ ...c, [key]: reason })); }
     function keepSecret(key: string) { touchSecret(key); setSecretClears(c => withoutKey(c, key)); }
     function editSecret(key: string) { setSecretEditing(s => new Set(s).add(key)); setTimeout(() => secretInputs.current[key]?.focus(), 0); }
+    saveAllNow.current = saveAll;
     async function saveAll() { if (controller.busy || secretWrites.current)
         return { saved: false, status: 'busy' };
         const idle = document.getElementById('auto-hide-seconds') as HTMLInputElement | null;
@@ -189,7 +191,8 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     // 保存并关闭: every page's unsaved edits, stopping at the first that cannot be saved so the window stays on it.
     saveEverything.current = async () => {
         const personal = async (method: string, params: any = {}) => { const result = await api.personalCommand(method, params); if (result?.error) throw Error(result.error); return result; };
-        if (unsavedFields) { const result: any = await saveAll(); if (result.saved !== true || result.rejectedSecrets?.length) return false; }
+        const flushed = await flushDeletes.current?.() === true;
+        if (unsavedFields || flushed) { const result: any = await saveAll(); if (result.saved !== true || result.rejectedSecrets?.length) return false; }
         if (routeDraft.hostDirty && await saveRoutes.current?.() !== true) { setCategory('models'); setModelPane('routes'); return false; }
         const edit = newsLocal.interestEdit;
         if (briefingDraft !== null || edit) try {
@@ -316,8 +319,8 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         if (id === 'mcp-section')
             return <section className="setting-section mcp-page" id={id} key={key} hidden={category !== 'mcp'}>
                 <h2>{t('MCP')}</h2>
-                <p className="hint">{t('连接外部 MCP 服务，并逐个工具授权；每个工具的调用范围与超时都在这里配置。保存并重启后生效。')}</p>
-                <CapabilitiesPanel key="capabilities-panel" view={view} stage={stage} api={api}/>
+                <p className="hint">{t('连接外部 MCP 服务，并逐个工具授权；每个工具的调用范围与超时都在这里配置。修改在后台重启后生效。')}</p>
+                <CapabilitiesPanel key="capabilities-panel" view={view} stage={stage} api={api} onPendingChange={setDeletePending} flushRef={flushDeletes}/>
             </section>;
         if (id === 'capabilities-editor')
             return null;
