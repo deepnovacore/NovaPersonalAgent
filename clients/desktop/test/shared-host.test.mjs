@@ -27,10 +27,10 @@ test('an unrelated secret only inherited from the shell never reaches the handof
 })
 
 test('lowercase proxies and a search key named by apiKeyEnv go; a desktop-private name never does, even when referenced', () => {
-  const inherited = {https_proxy: 'http://p', no_proxy: 'localhost', MY_TAVILY: 'tv', NOVA_HUB_TOKEN: 'private'}
+  const inherited = {https_proxy: 'http://p', no_proxy: 'localhost', My_Tavily: 'tv', NOVA_HUB_TOKEN: 'private', lower_secret: 'x'}
   const allow = inheritableNames([{name: 'NOVA_HUB_TOKEN', owner: 'host_private'}],
-    {modules: {search: {tavily: {apiKeyEnv: 'MY_TAVILY'}}}, mcpServers: {off: {enabled: false, headers: {A: '${NOVA_HUB_TOKEN}'}}}})
-  assert.deepEqual(handoffEnvironment(inherited, {}, {inherited, allow}), {https_proxy: 'http://p', no_proxy: 'localhost', MY_TAVILY: 'tv'})
+    {modules: {search: {tavily: {apiKeyEnv: 'My_Tavily'}}}, mcpServers: {off: {enabled: false, headers: {A: '${NOVA_HUB_TOKEN}'}}}})
+  assert.deepEqual(handoffEnvironment(inherited, {}, {inherited, allow}), {https_proxy: 'http://p', no_proxy: 'localhost', My_Tavily: 'tv'})
 })
 
 test('handoff text round-trips through parseEnv; unrepresentable values are skipped', () => {

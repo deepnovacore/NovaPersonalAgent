@@ -97,7 +97,7 @@ export function inheritableNames(contract = [], capabilitiesDocument = null) {
 export function handoffEnvironment(base, extra = {}, {inherited = {}, allow = new Set()} = {}) {
   const out = {}
   for (const [key, value] of Object.entries(base)) {
-    if (typeof value !== 'string' || EXCLUDED.has(key) || EXCLUDED_PREFIX.test(key) || !(/^[A-Z_][A-Z0-9_]*$/u.test(key) || PROXY_NAMES.includes(key))) continue
+    if (typeof value !== 'string' || EXCLUDED.has(key) || EXCLUDED_PREFIX.test(key) || !(/^[A-Z_][A-Z0-9_]*$/u.test(key) || allow.has(key))) continue
     if (inherited[key] === value && !allow.has(key)) continue
     out[key] = value
   }
