@@ -7,10 +7,12 @@ export interface DailyBriefSlot {
  readonly scheduled_at:string
  readonly dedupe_key:string
 }
+/** The timezone this device lives in: the configured one, else the process (system) timezone. */
+export function effectiveTimezone(settings:{readonly timezone?:string|undefined}):string {return settings.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone}
 export function dailyBriefSettings(input:PersonalSettings) {
  const settings=personalSettingsSchema.parse(input)
  return {
-  timezone:settings.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone,
+  timezone:effectiveTimezone(settings),
   briefing_outlook_enabled:settings.briefing_outlook_enabled??true,
   briefing_review_enabled:settings.briefing_review_enabled??false,
   briefing_outlook_time:settings.briefing_outlook_time??'08:30',

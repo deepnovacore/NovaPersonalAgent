@@ -8,6 +8,12 @@ import { SystemNotificationsCard } from './system-notifications';
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const BRIEF_SLOTS: any[] = [['briefing_outlook', '早间简报', '早间时间', '08:30'], ['briefing_review', '晚间简报', '晚间时间', '18:30']];
 const VOICE_FREQUENCIES = [{ value: 'never', label: '从不' }, { value: 'sometimes', label: '偶尔（约 20%）' }, { value: 'often', label: '经常（约 50%）' }, { value: 'always', label: '总是' }];
+/** Common choices; any other valid zone already stored is listed too. */
+const TIMEZONES = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Singapore', 'Asia/Tokyo', 'Asia/Seoul', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
+export function timezoneOptions(current: string | undefined, system: string) {
+    const zones = current && !TIMEZONES.includes(current) ? [current, ...TIMEZONES] : TIMEZONES;
+    return [{ value: '', label: t('跟随系统（{0}）', system) }, ...zones.map(zone => ({ value: zone, label: zone }))];
+}
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Submits every scheduling field together, so one edited slot never clears the others. */
 export async function submitBriefing(configure: (params: any) => Promise<any>, settings: any, edited: any) {
@@ -95,6 +101,9 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
         </> : <>
             <Card title="主动发现" description="有依据才提出建议；也包括提议目标和按节奏问候目标进展。关闭后这些都会停止，仍可主动交办任务。">
                 <Field label="主动发现间隔" value={s.discovery_enabled ? String(s.discovery_interval_minutes) : '0'} options={['0', '15', '30', '60', '120'].map((v, i) => ({ value: v, label: ['关闭', '每 15 分钟', '每 30 分钟', '每小时', '每两小时'][i] }))} disabled={busy || !state?.capabilities?.discovery} onChange={(v: string) => void configure({ enabled: v !== '0', ...(v !== '0' ? { interval_minutes: Number(v) } : {}) }).catch(() => { })}/>
+            </Card>
+            <Card title="时区" description="定时任务、简报和主动消息按这个时区计时。按原时区设的任务保持原来的钟点；手机端仍用各自的设备时区。">
+                <Field label="时区" value={s.timezone_follows_system === false ? s.timezone : ''} options={timezoneOptions(s.timezone_follows_system === false ? s.timezone : undefined, Intl.DateTimeFormat().resolvedOptions().timeZone)} disabled={busy || !state} onChange={(zone: string) => void configure({ timezone: zone || null }).catch(() => { })}/>
             </Card>
             <Card title="每日主动消息上限" description="agent 主动找你的消息每天最多几条（资讯推送另计）；你自己发起的任务结果不计入。">
                 <div className="cap-stepper">

@@ -2055,6 +2055,8 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "记忆嵌入可用": "Memory embedding is available",
   "记忆嵌入不可用": "Memory embedding is unavailable",
   "每日主动消息上限": "Daily proactive message cap",
+  "跟随系统（{0}）": "Follow system ({0})",
+  "定时任务、简报和主动消息按这个时区计时。按原时区设的任务保持原来的钟点；手机端仍用各自的设备时区。": "Scheduled tasks, briefs and proactive messages use this time zone. Tasks set in the previous zone keep their clock time; phones keep their own device time zone.",
   "资讯相关度": "News relevance",
   "未配置资讯评分密钥时，会用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。": "Without a ranking key, the chat model judges relevance: your interests, article titles and summaries are sent to it.",
   "日记与简报": "Briefings",
