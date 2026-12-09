@@ -1128,7 +1128,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // between the main chat and a task should not cut it off.
       _enterFrom = null;
       _arrived.clear();
-      _unfolded.clear();
       _syncRunning();
       unawaited(dictation?.cancel());
       _mode.reset();
@@ -3352,7 +3351,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       quote: parts.quote,
       steps: steps,
       after: after,
-      fold: envelope != null,
+      // Long replies fold once finished: a streaming draft (no time yet)
+      // and process steps stay whole.
+      fold: !user && !process && message['time'] is String,
     );
     final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
@@ -3503,9 +3504,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return group is String && group == (below['proactive'] as Map)['group'];
   }
 
-  /// Proactive messages of this conversation opened past their fold, by id.
-  final _unfolded = <String>{};
-
   /// [LocalChatPanel.scheduleIds] for the build under way.
   Set<String>? _scheduleIds;
 
@@ -3651,7 +3649,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
           );
     // One card per reply: how it got there sits just above it as pills.
     final inCard = words != null && opening == null;
-    final foldKey = message['id'];
     final header = !inCard || (steps == null && thinking == null)
         ? null
         : Column(
@@ -3659,9 +3656,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
             mainAxisSize: MainAxisSize.min,
             children: [?steps, ?thinking],
           );
-    Widget card(Widget words) => ReplyBubble(
+    // The fold's key sits in the card: it measures as a last line, so a
+    // card hugging short lines still holds it.
+    Widget card(Widget words, [String? more]) => ReplyBubble(
       header: header,
-      measure: text,
+      measure: more == null ? text : '$text\n\n$more',
       style: _chatWords,
       child: words,
     );
@@ -3681,12 +3680,15 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (words != null)
             opening != null
                 ? words
-                : fold && foldKey is String
+                : fold
                 ? ProactiveFold(
-                    open: _unfolded.contains(foldKey),
-                    onToggle: () => setState(() {
-                      if (!_unfolded.remove(foldKey)) _unfolded.add(foldKey);
-                    }),
+                    onOpen: () => unawaited(
+                      showMessageReader(
+                        context,
+                        language: widget.language,
+                        child: words,
+                      ),
+                    ),
                     style: _chatWords,
                     language: widget.language,
                     card: card,
