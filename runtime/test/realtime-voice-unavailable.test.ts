@@ -107,3 +107,27 @@ test("under 'stop' a provider that rejects at startup still fails the start", as
   t.after(async () => { await service.close().catch(() => undefined) })
   await assert.rejects(service.start())
 })
+
+test('a retry that fails again still leaves the next timed retry scheduled, and that retry recovers', {timeout: 15000}, async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const events = scriptedEvents()
+  const {service, actions} = realtimeServiceHarness('pipeline', {
+    userResponseMode: 'requested', failConnects: 2,
+    providerEvents: signal => events.stream(signal),
+  })
+  t.after(async () => { events.end(); await service.close().catch(() => undefined) })
+  const turns = async (): Promise<void> => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+  const connects = (): number => actions.filter(action => action === 'connect').length
+
+  await service.start()
+  assert.equal(connects(), 1)
+  // The first timed retry (5 s) fails too: before the fix it could not schedule the next one from inside itself.
+  t.mock.timers.tick(5_000)
+  await turns()
+  assert.equal(connects(), 2)
+  assert.notEqual(service.voiceUnavailable, null)
+  t.mock.timers.tick(15_000)
+  await turns()
+  assert.equal(connects(), 3, 'the 15 s retry runs on its own')
+  assert.equal(service.voiceUnavailable, null)
+})

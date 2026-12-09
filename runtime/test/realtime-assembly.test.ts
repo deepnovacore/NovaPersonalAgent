@@ -3654,6 +3654,32 @@ test('an unreachable remote memory service does not stop startup', async () => {
   }
 })
 
+test('a remote memory service that hangs past the open deadline does not stop startup either', async () => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-remote-memory-hang-'))
+  // Accepts the request and never answers.
+  const server = createServer(request => { request.resume() })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const diagnostics: string[] = []
+  const realtime = buildRealtimeAssembly({
+    core: realCore(new RecordingFrameSource(), {path: join(directory, 'board.sqlite'), ownerId: 'local'}),
+    provider: new AbortAwareProvider(),
+    createPersonalMemory: () => new RemotePersonalMemoryResource({url: `http://127.0.0.1:${address.port}`, token: 'test-owner', timeoutMs: 5000}),
+    onDiagnostic: line => { diagnostics.push(line) },
+    personalMemoryOpenTimeoutMs: 300,
+  })
+  try {
+    await realtime.start()
+    assert.ok(diagnostics.some(line => line.includes('personal_memory_unavailable')), diagnostics.join('\n'))
+  } finally {
+    await realtime.stop()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(directory, {recursive: true, force: true})
+  }
+})
+
 test('a sanitized realtime connect code survives the provider session wrapper', async () => {
   const directory = await mkdtemp(join(await realpath(tmpdir()), 'nova-board-code-'))
   const frame = new RecordingFrameSource()

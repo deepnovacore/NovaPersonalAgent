@@ -1132,12 +1132,18 @@ export class RealtimeAssembly {
 
   #retryRemoteMemory(memory: RemotePersonalMemoryResource): void {
     if (this.#remoteMemoryRetry !== undefined) return
+    // One reopen at a time: a hanging service must not pile up a new attempt every tick.
+    let opening = false
     this.#remoteMemoryRetry = setInterval(() => {
       if (this.#personalMemory !== memory) { clearInterval(this.#remoteMemoryRetry); this.#remoteMemoryRetry = undefined; return }
+      if (opening) return
+      opening = true
       void memory.open().then(() => {
+        // Closed or replaced while it was opening: nothing recovered for this assembly.
+        if (this.#personalMemory !== memory) return
         clearInterval(this.#remoteMemoryRetry); this.#remoteMemoryRetry = undefined
         this.#diagnose('personal_memory_recovered')
-      }, () => { /* still unreachable; the next tick tries again */ })
+      }, () => { /* still unreachable; the next tick tries again */ }).finally(() => { opening = false })
     }, REMOTE_MEMORY_RETRY_MS)
     this.#remoteMemoryRetry.unref?.()
   }
@@ -1173,13 +1179,13 @@ export class RealtimeAssembly {
         this.#personalMemoryOpenTimeoutMs,
       )
       const remote = this.#personalMemory instanceof RemotePersonalMemoryResource ? this.#personalMemory : undefined
-      if (opened.kind === 'rejected' && remote !== undefined) {
-        // An unreachable or refusing memory service is a provider problem: memory answers "unavailable" until a
+      if (opened.kind !== 'resolved' && remote !== undefined) {
+        // An unreachable, refusing or hanging memory service is a provider problem: memory answers "unavailable" until a
         // background reopen succeeds, and the app starts regardless. Local store failures stay fatal below.
         this.#diagnose('personal_memory_unavailable')
         this.#retryRemoteMemory(remote)
       } else if (opened.kind === 'rejected') throw opened.error
-      if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
+      else if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
       this.#onPersonalMemoryOpened(this.#personalMemory)
       if(this.core.knowledge){
         const memory=this.#personalMemory

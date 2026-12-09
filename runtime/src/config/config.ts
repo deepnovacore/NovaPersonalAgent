@@ -1108,7 +1108,8 @@ export function resolveEmbeddingConnection(settings: Settings): {readonly baseUr
 export function resolveWatchModelConnection(settings: Settings): {readonly baseUrl: string; readonly apiKey: string} | null {
   const watchRoute = resolveModelRoute(settings, 'watch')
   if (watchRoute !== null) {
-    if (watchRoute.missing !== null) throw new MissingCredentialError([watchRoute.missing])
+    // Same path as the presets below, so resolveToleratingMissingCredentials can tolerate it.
+    if (watchRoute.missing !== null) return {baseUrl: watchRoute.baseUrl, apiKey: requiredCredential('', watchRoute.missing)}
     return {baseUrl: watchRoute.baseUrl, apiKey: watchRoute.apiKey}
   }
   const model = stripLikePython(settings.watch_model ?? '')
@@ -1136,10 +1137,12 @@ export function missingWatchModelCredential(settings: Settings): string | null {
   const watchRoute = resolveModelRoute(settings, 'watch')
   if (watchRoute !== null) return watchRoute.missing
   const model = stripLikePython(settings.watch_model ?? '')
+  // The same providers, in the same order, as resolveWatchModelConnection.
+  if (supportsVision('deepseek', model)) return stripLikePython(settings.deepseek_api_key ?? '') === '' ? 'DEEPSEEK_API_KEY' : null
+  if (supportsVision('stepfun', model)) return stripLikePython(settings.stepfun_api_key ?? '') === '' ? 'STEPFUN_API_KEY' : null
   if (supportsVision('qwen', model)) {
     return stripLikePython(settings.dashscope_api_key ?? '') === '' ? 'DASHSCOPE_API_KEY' : null
   }
-  if (supportsVision('deepseek', model)) return stripLikePython(settings.deepseek_api_key ?? '') === '' ? 'DEEPSEEK_API_KEY' : null
   if (supportsVision('ark', model)) return stripLikePython(settings.ark_api_key ?? '') === '' ? 'ARK_API_KEY' : null
   return null
 }

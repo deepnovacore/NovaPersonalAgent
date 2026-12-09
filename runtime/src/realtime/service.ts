@@ -47,6 +47,7 @@ import type { Suggestion } from '../core/suggestions.js'
 import type { CompiledTools } from '../core/tool-schema.js'
 import type { RealtimeRuntimeBridge,ToolCallReady } from './bridge.js'
 import { type CodingChannel } from './evidence.js'
+import { REALTIME_CREDENTIAL_MISSING } from './credential-missing-provider.js'
 import { packRecoveryTurns,projectRecoveryTurns,type RecoveryTurn } from './history.js'
 import type {
 HostContextItem,
@@ -708,6 +709,9 @@ export class RealtimeService {
 
   #scheduleVoiceRecovery(): void {
     if (this.#voiceRetryTimer !== null || this.#voiceRecovery !== null || this.#lifetime.signal.aborted) return
+    // A key that is not configured cannot appear on a timer: a settings change restarts the service, and a user's
+    // retry or voice request still tries at once.
+    if (this.#voiceUnavailable === REALTIME_CREDENTIAL_MISSING) return
     const delay = VOICE_RETRY_MS[Math.min(this.#voiceRetryAttempt, VOICE_RETRY_MS.length - 1)] ?? 300_000
     this.#voiceRetryAttempt += 1
     this.#voiceRetryTimer = setTimeout(() => {
@@ -737,7 +741,10 @@ export class RealtimeService {
   #recoverVoice(): Promise<void> {
     if (this.#voiceRecovery !== null) return this.#voiceRecovery
     const operation = this.#attemptVoiceRecovery().finally(() => {
-      if (this.#voiceRecovery === operation) this.#voiceRecovery = null
+      if (this.#voiceRecovery !== operation) return
+      this.#voiceRecovery = null
+      // Scheduled only once this attempt is over: from inside it the in-flight guard would drop the next try.
+      if (this.#voiceUnavailable !== null) this.#scheduleVoiceRecovery()
     })
     this.#voiceRecovery = operation
     return operation
@@ -766,7 +773,6 @@ export class RealtimeService {
       const code = voiceFailureCode(cause)
       if (this.#voiceUnavailable !== code) this.#onDiagnostic(`[realtime-diagnostic] voice_unavailable code=${code}`)
       this.#voiceUnavailable = code
-      this.#scheduleVoiceRecovery()
       return
     }
     if (this.#lifetime.signal.aborted) return
