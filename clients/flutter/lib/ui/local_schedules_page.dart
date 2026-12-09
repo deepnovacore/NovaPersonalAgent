@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/schedule_tools.dart' show scheduleDefaultAcceptance;
+import '../agent_core/schedule_tools.dart' as tools show scheduleWhen;
 import '../agent_core/scheduled_agent_runner.dart';
 import '../permissions/system_permissions.dart';
 import '../sync/schedule_view.dart';
@@ -22,65 +23,251 @@ import 'goal_card.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
-/// Things to say in chat to set a schedule up, offered as a tap each: the
-/// icon, the sentence sent to chat, and a short name for the card title.
-List<(IconData, String, String)> scheduleExamples(String language) =>
-    language == 'zh'
+/// A ready-made schedule offered under 「试试这些」: the card's [name] and
+/// [line], and what one tap on its plus creates once confirmed.
+typedef SchedulePreset = ({
+  IconData icon,
+  String name,
+  String line,
+  String goal,
+  String kind,
+  String time,
+  List<int> weekdays,
+  bool life,
+  bool web,
+});
+
+List<SchedulePreset> schedulePresets(String language) => language == 'zh'
     ? const [
-        (LucideIcons.sun, '每天早上 8 点，跟我说今天的日程、天气和要带的东西', '晨间简报'),
-        (LucideIcons.languages, '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句', '英语陪练'),
-        (LucideIcons.brain, '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定', '逆向复盘'),
-        (LucideIcons.notebookPen, '每周五 18:00，总结我的飞书周报', '飞书周报'),
-        (LucideIcons.trendingUp, '每天 10:30 帮我监控港股互联网股票的价格，分析值得买入的时机', '港股盯盘'),
-        (LucideIcons.newspaper, '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么', 'AI 新闻'),
+        (
+          icon: LucideIcons.sun,
+          name: '晨间简报',
+          line: '每天早上 8 点，跟我说今天的日程、天气和要带的东西',
+          goal: '跟我说今天的日程、天气和要带的东西',
+          kind: 'daily',
+          time: '08:00',
+          weekdays: <int>[],
+          life: true,
+          web: true,
+        ),
+        (
+          icon: LucideIcons.languages,
+          name: '英语陪练',
+          line: '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句',
+          goal: '当我的英语老师：教 3 个地道表达，再考我一句',
+          kind: 'daily',
+          time: '07:30',
+          weekdays: <int>[],
+          life: false,
+          web: false,
+        ),
+        (
+          icon: LucideIcons.brain,
+          name: '逆向复盘',
+          line: '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定',
+          goal: '用芒格的逆向思考帮我复盘今天的一个决定',
+          kind: 'daily',
+          time: '22:00',
+          weekdays: <int>[],
+          life: true,
+          web: false,
+        ),
+        (
+          icon: LucideIcons.notebookPen,
+          name: '飞书周报',
+          line: '每周五 18:00，总结我的飞书周报',
+          goal: '总结我的飞书周报',
+          kind: 'weekly',
+          time: '18:00',
+          weekdays: <int>[5],
+          life: true,
+          web: false,
+        ),
+        (
+          icon: LucideIcons.trendingUp,
+          name: '港股盯盘',
+          line: '每天 10:30 帮我监控港股互联网股票的价格，分析值得买入的时机',
+          goal: '查看港股互联网股票的最新价格，分析值得买入的时机',
+          kind: 'daily',
+          time: '10:30',
+          weekdays: <int>[],
+          life: false,
+          web: true,
+        ),
+        (
+          icon: LucideIcons.newspaper,
+          name: 'AI 新闻',
+          line: '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么',
+          goal: '挑三条值得读的 AI 新闻并说说为什么',
+          kind: 'daily',
+          time: '21:00',
+          weekdays: <int>[],
+          life: false,
+          web: true,
+        ),
       ]
     : const [
         (
-          LucideIcons.sun,
-          'Every morning at 8, tell me today’s plans, the weather and what to bring',
-          'Morning brief',
+          icon: LucideIcons.sun,
+          name: 'Morning brief',
+          line:
+              'Every morning at 8, tell me today’s plans, the weather and what to bring',
+          goal: 'Tell me today’s plans, the weather and what to bring',
+          kind: 'daily',
+          time: '08:00',
+          weekdays: <int>[],
+          life: true,
+          web: true,
         ),
         (
-          LucideIcons.languages,
-          'Every day at 7:30, be my English teacher: teach me 3 natural phrases, then quiz me',
-          'English practice',
+          icon: LucideIcons.languages,
+          name: 'English practice',
+          line:
+              'Every day at 7:30, be my English teacher: teach me 3 natural phrases, then quiz me',
+          goal:
+              'Be my English teacher: teach me 3 natural phrases, then quiz me',
+          kind: 'daily',
+          time: '07:30',
+          weekdays: <int>[],
+          life: false,
+          web: false,
         ),
         (
-          LucideIcons.brain,
-          'Every night at 10, use Munger’s inversion to review one decision I made today',
-          'Inversion review',
+          icon: LucideIcons.brain,
+          name: 'Inversion review',
+          line:
+              'Every night at 10, use Munger’s inversion to review one decision I made today',
+          goal: 'Use Munger’s inversion to review one decision I made today',
+          kind: 'daily',
+          time: '22:00',
+          weekdays: <int>[],
+          life: true,
+          web: false,
         ),
         (
-          LucideIcons.notebookPen,
-          'Every Friday at 18:00, summarize my Feishu weekly report',
-          'Feishu weekly report',
+          icon: LucideIcons.notebookPen,
+          name: 'Feishu weekly report',
+          line: 'Every Friday at 18:00, summarize my Feishu weekly report',
+          goal: 'Summarize my Feishu weekly report',
+          kind: 'weekly',
+          time: '18:00',
+          weekdays: <int>[5],
+          life: true,
+          web: false,
         ),
         (
-          LucideIcons.trendingUp,
-          'Every day at 10:30, watch Hong Kong internet stock prices and point out good times to buy',
-          'HK stock watch',
+          icon: LucideIcons.trendingUp,
+          name: 'HK stock watch',
+          line:
+              'Every day at 10:30, watch Hong Kong internet stock prices and point out good times to buy',
+          goal:
+              'Check the latest Hong Kong internet stock prices and point out good times to buy',
+          kind: 'daily',
+          time: '10:30',
+          weekdays: <int>[],
+          life: false,
+          web: true,
         ),
         (
-          LucideIcons.newspaper,
-          'Every evening at 9, pick three AI stories worth reading and say why',
-          'AI news',
+          icon: LucideIcons.newspaper,
+          name: 'AI news',
+          line:
+              'Every evening at 9, pick three AI stories worth reading and say why',
+          goal: 'Pick three AI stories worth reading and say why',
+          kind: 'daily',
+          time: '21:00',
+          weekdays: <int>[],
+          life: false,
+          web: true,
         ),
       ];
+
+/// The repository input for [preset] at [time] in [timezone]; [provider]
+/// is the cloud model it is authorized with.
+Map<String, dynamic> schedulePresetInput(
+  SchedulePreset preset, {
+  required String time,
+  required String timezone,
+  required String provider,
+}) => {
+  'title': preset.name,
+  'goal': preset.goal,
+  'acceptance': scheduleDefaultAcceptance,
+  'context': {'life': preset.life, 'web': preset.web, 'workspace': false},
+  'permission': 'read_only',
+  'provider': provider,
+  'rule': {
+    'kind': preset.kind,
+    'timezone': timezone,
+    'time': time,
+    if (preset.kind == 'weekly') 'weekdays': preset.weekdays,
+  },
+};
+
+/// An iOS wheel in a bottom sheet; the value changes only on 完成.
+Future<DateTime?> showScheduleWheel(
+  BuildContext context,
+  CupertinoDatePickerMode mode,
+  DateTime initial,
+  String language,
+) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  var picked = initial;
+  return showCupertinoModalPopup<DateTime>(
+    context: context,
+    builder: (context) => Container(
+      height: 300,
+      color: Nova.sheet,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                CupertinoButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(t('取消', 'Cancel')),
+                ),
+                CupertinoButton(
+                  key: const ValueKey('schedule.wheel.done'),
+                  onPressed: () => Navigator.pop(context, picked),
+                  child: Text(t('完成', 'Done')),
+                ),
+              ],
+            ),
+            Expanded(
+              child: CupertinoDatePicker(
+                mode: mode,
+                use24hFormat: true,
+                initialDateTime: initial,
+                minimumDate: mode == CupertinoDatePickerMode.date
+                    ? DateUtils.dateOnly(DateTime.now())
+                    : null,
+                onDateTimeChanged: (value) => picked = value,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
 
 /// Standalone phone-schedule screen. Set [embedded] when the Tasks tab renders
 /// it in place: the host supplies the title and page chrome, so this page keeps
 /// only its list.
 ///
-/// Schedules are made by saying so in chat: [onAsk] starts a chat with one of
-/// [scheduleExamples] written in the composer, not sent. The form behind
-/// "手动添加" stays for setting one up by hand.
+/// A schedule is made from one of [schedulePresets] (a sheet to confirm),
+/// by saying so in chat, or by hand behind "手动添加".
 class LocalSchedulesPage extends StatefulWidget {
   const LocalSchedulesPage({
     super.key,
     required this.runner,
     this.embedded = false,
-    this.onAsk,
     this.language = 'zh',
+    this.conversationOf,
+    this.onOpenConversation,
     this.space,
     this.spaceChanges,
     this.permissions,
@@ -94,8 +281,12 @@ class LocalSchedulesPage extends StatefulWidget {
   /// For the "turn on notifications" banner.
   final PermissionCoordinator? permissions;
   final bool embedded;
-  final ValueChanged<String>? onAsk;
   final String language;
+
+  /// The stored conversation a schedule was set up in, by id; null when it
+  /// is gone. With [onOpenConversation], the detail page links back to it.
+  final Map<String, dynamic>? Function(String id)? conversationOf;
+  final ValueChanged<String>? onOpenConversation;
   @override
   State<LocalSchedulesPage> createState() => _LocalSchedulesPageState();
 }
@@ -242,6 +433,40 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     );
   }
 
+  /// Confirms [preset] in a sheet; once created, opens it.
+  Future<void> _addPreset(SchedulePreset preset) async {
+    final model = await widget.runner.models.read();
+    if (!mounted) return;
+    final created = await showNovaSheet<Map<String, dynamic>>(
+      context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Nova.sheet,
+      builder: (_) => _PresetSheet(
+        preset: preset,
+        language: widget.language,
+        shared: _space.shared,
+        cloud: model != null && !model.isLocal,
+        save: (time) async {
+          final model = await widget.runner.models.read();
+          if (model == null || model.isLocal) {
+            throw StateError('model_required');
+          }
+          final repository = widget.runner.repository;
+          return repository.create(
+            schedulePresetInput(
+              preset,
+              time: time,
+              timezone: await repository.clock.localTimezone(),
+              provider: '${model.endpoint}|${model.model}',
+            ),
+          );
+        },
+      ),
+    );
+    if (created != null && mounted) await _open(created);
+  }
+
   Future<void> _open(Map<String, dynamic> item) =>
       Navigator.of(context).push<void>(
         CupertinoPageRoute(
@@ -254,6 +479,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                 _permission(_permissionLabels, key, widget.language),
             onEdit: _edit,
             onResult: _result,
+            conversationOf: widget.conversationOf,
+            onOpenConversation: widget.onOpenConversation,
             language: widget.language,
           ),
         ),
@@ -278,10 +505,13 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       final runs = widget.runner.repository.runs;
       final space = _space, now = DateTime.now();
       final approval = widget.runner.pendingApproval;
-      final ask = widget.onAsk;
-      // The Goals tab's starter cards: a short name over the sentence that
-      // is sent to chat, a plus to start.
-      final examples = ask == null
+      // Starter cards, a plus each; one already set up is not offered again.
+      final titles = {for (final item in items) item['title']};
+      final presets = [
+        for (final preset in schedulePresets(widget.language))
+          if (!titles.contains(preset.name)) preset,
+      ];
+      final examples = presets.isEmpty
           ? null
           : Column(
               key: const ValueKey('schedule.examples'),
@@ -299,16 +529,14 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                       ),
                     ),
                   ),
-                for (final (icon, text, name) in scheduleExamples(
-                  widget.language,
-                ))
+                for (final preset in presets)
                   GoalCard(
-                    key: ValueKey('schedule.example:$text'),
-                    icon: icon,
-                    title: name,
-                    line: text,
+                    key: ValueKey('schedule.example:${preset.name}'),
+                    icon: preset.icon,
+                    title: preset.name,
+                    line: preset.line,
                     trailing: const GoalCardPlus(),
-                    onTap: () => ask(text),
+                    onTap: busy ? null : () => _addPreset(preset),
                   ),
               ],
             );
@@ -564,49 +792,8 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     },
   };
 
-  /// An iOS wheel in a bottom sheet; the value changes only on 完成.
-  Future<DateTime?> _wheel(CupertinoDatePickerMode mode, DateTime initial) {
-    var picked = initial;
-    return showCupertinoModalPopup<DateTime>(
-      context: context,
-      builder: (context) => Container(
-        height: 300,
-        color: Nova.sheet,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  CupertinoButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(t('取消', 'Cancel')),
-                  ),
-                  CupertinoButton(
-                    key: const ValueKey('schedule.wheel.done'),
-                    onPressed: () => Navigator.pop(context, picked),
-                    child: Text(t('完成', 'Done')),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: CupertinoDatePicker(
-                  mode: mode,
-                  use24hFormat: true,
-                  initialDateTime: initial,
-                  minimumDate: mode == CupertinoDatePickerMode.date
-                      ? DateUtils.dateOnly(DateTime.now())
-                      : null,
-                  onDateTimeChanged: (value) => picked = value,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Future<DateTime?> _wheel(CupertinoDatePickerMode mode, DateTime initial) =>
+      showScheduleWheel(context, mode, initial, widget.language);
 
   Future<void> _pickTime() async {
     final [hour, minute] = time.split(':').map(int.parse).toList();
@@ -865,4 +1052,182 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       ],
     ),
   );
+}
+
+/// Confirms a preset: its time (changeable here), what it does, and the
+/// narrowest permission. [save] creates it at the time shown and returns it.
+class _PresetSheet extends StatefulWidget {
+  const _PresetSheet({
+    required this.preset,
+    required this.language,
+    required this.shared,
+    required this.cloud,
+    required this.save,
+  });
+  final SchedulePreset preset;
+  final String language;
+
+  /// More than one device in the Space: who runs it is shown.
+  final bool shared;
+
+  /// A cloud model is in use; a schedule cannot run on the on-device one.
+  final bool cloud;
+  final Future<Map<String, dynamic>> Function(String time) save;
+  @override
+  State<_PresetSheet> createState() => _PresetSheetState();
+}
+
+class _PresetSheetState extends State<_PresetSheet> {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  late String time = widget.preset.time;
+  bool saving = false;
+  String? error;
+
+  Future<void> _pickTime() async {
+    final [hour, minute] = time.split(':').map(int.parse).toList();
+    final picked = await showScheduleWheel(
+      context,
+      CupertinoDatePickerMode.time,
+      DateTime(2000, 1, 1, hour, minute),
+      widget.language,
+    );
+    if (picked != null && mounted) {
+      setState(() => time = '${_two(picked.hour)}:${_two(picked.minute)}');
+    }
+  }
+
+  Future<void> _start() async {
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final created = await widget.save(time);
+      if (mounted) Navigator.pop(context, created);
+    } catch (e) {
+      if (!mounted) return;
+      final later = t('请稍后再试', 'Please try again later');
+      final reason = e is StateError
+          ? humanReason(e.message, language: widget.language, fallback: later)
+          : later;
+      setState(() => error = t('没有建成：$reason', 'Not created: $reason'));
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Widget _value(String text) => Text(
+    text,
+    style: TextStyle(color: Nova.secondary, fontSize: 15),
+    textAlign: TextAlign.end,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = widget.preset;
+    final rule = {
+      'kind': preset.kind,
+      'time': time,
+      if (preset.kind == 'weekly') 'weekdays': preset.weekdays,
+    };
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(0, 20, 0, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            preset.name,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
+            child: Text(
+              t(
+                '到点自动做，每次的结果都放在这个定时任务里',
+                'Runs on time; every result stays with this schedule',
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Nova.tertiary, fontSize: 14),
+            ),
+          ),
+          NovaSection(
+            surface: Nova.sheetCell,
+            children: [
+              NovaTile(
+                key: const ValueKey('schedule.preset.time'),
+                surface: Nova.sheetCell,
+                title: t('时间', 'Time'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _value(tools.scheduleWhen(rule, widget.language)),
+                    const SizedBox(width: 4),
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: Nova.tertiary,
+                    ),
+                  ],
+                ),
+                onTap: saving ? null : _pickTime,
+              ),
+              NovaTile(
+                surface: Nova.sheetCell,
+                title: t('每次要做', 'Each time'),
+                titleLines: 1,
+                subtitle: Text(preset.goal),
+              ),
+              NovaTile(
+                surface: Nova.sheetCell,
+                title: t('权限', 'Permission'),
+                trailing: _value(
+                  _permission(_permissionLabels, 'read_only', widget.language),
+                ),
+              ),
+              if (widget.shared)
+                NovaTile(
+                  surface: Nova.sheetCell,
+                  title: t('在哪台做', 'Runs on'),
+                  trailing: _value(t('自动', 'Automatic')),
+                ),
+            ],
+          ),
+          if (!widget.cloud)
+            NovaNotice(
+              t(
+                '定时任务要用云端模型。先在 设置 › 模型服务 里选一个。',
+                'Schedules need a cloud model. Choose one in Settings › Model service first.',
+              ),
+              tone: NovaTone.warning,
+            ),
+          if (error != null) NovaNotice(error!),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: FilledButton(
+              key: const ValueKey('schedule.preset.start'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: widget.cloud && !saving ? _start : null,
+              child: Text(
+                t('开始', 'Start'),
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
