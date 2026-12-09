@@ -43,6 +43,7 @@
     "check:relay": "npm run typecheck --workspace @nova-personal-agent/relay",
     "test:push-gateway": "node push-gateway/scripts/test.mjs",
     "check:push-gateway": "npm run typecheck --workspace @nova-personal-agent/push-gateway",
+    "test:telemetry-server": "node telemetry-server/scripts/test.mjs",
     "build:space": "node scripts/build-space-stack.mjs",
     "test:space": "node scripts/test-space-stack.mjs"
   },

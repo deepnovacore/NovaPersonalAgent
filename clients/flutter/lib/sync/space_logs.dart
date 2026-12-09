@@ -133,6 +133,7 @@ class SpaceLogs {
             BackgroundWork.extraction: model.extractionOwner,
           };
       sync.extractionOff = model.extractionOff;
+      sync.extractionReasons = model.extractionReasons;
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,
       };

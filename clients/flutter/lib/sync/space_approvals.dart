@@ -202,15 +202,9 @@ class SpaceApprovals extends ChangeNotifier {
   }
 
   /// Answers a card from this device; null when written, else the refusal
-  /// code. `verified`: the person passed local authentication here (Q15); a
-  /// critical approval needs it. The answer counts only once read back: watch
-  /// the card's `standing`.
-  String? answer(
-    String approval,
-    String decision, {
-    bool forTask = false,
-    bool verified = false,
-  }) {
+  /// code. The answer counts only once read back: watch the card's
+  /// `standing`.
+  String? answer(String approval, String decision, {bool forTask = false}) {
     final model = _model;
     if (model == null) return 'unavailable';
     if (decision != 'approve' && decision != 'deny') return 'invalid';
@@ -220,10 +214,6 @@ class SpaceApprovals extends ChangeNotifier {
     if (_closed(model, item)) return 'not_found';
     final critical = item['critical'] == true;
     if (critical && item['by'] == model.device) return 'own_critical';
-    // Denying needs no proof of presence; approving a critical one does.
-    if (critical && decision == 'approve' && !verified) {
-      return 'local_auth_required';
-    }
     // A released request starts the work over: one step at a time again.
     final all =
         forTask &&

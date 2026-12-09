@@ -10,4 +10,3 @@
 "NSLocationWhenInUseUsageDescription" = "Weather uses your approximate location while NearSide is open. It goes to Apple Weather, rounded to about a kilometer.";
 "NSAppleMusicUsageDescription" = "When you ask in a conversation, NearSide searches your music library and Apple Music and plays what you choose. It asks you before playing.";
 "NSAlarmKitUsageDescription" = "When you ask NearSide to set an alarm, it asks you first, then schedules a one-time alarm that rings even when the phone is silent.";
-"NSFaceIDUsageDescription" = "Face ID confirms it is you before another of your devices does something important, such as deleting files.";

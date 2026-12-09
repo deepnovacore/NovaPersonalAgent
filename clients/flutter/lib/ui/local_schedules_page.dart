@@ -18,40 +18,52 @@ import 'components.dart';
 import 'approval_card.dart';
 import 'connector_approval.dart';
 import 'schedule_detail_page.dart';
+import 'goal_card.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
-/// Things to say in chat to set a schedule up, offered as a tap each.
-List<(IconData, String)> scheduleExamples(String language) => language == 'zh'
+/// Things to say in chat to set a schedule up, offered as a tap each: the
+/// icon, the sentence sent to chat, and a short name for the card title.
+List<(IconData, String, String)> scheduleExamples(String language) =>
+    language == 'zh'
     ? const [
-        (LucideIcons.sun, '每天早上 8 点，跟我说今天的日程、天气和要带的东西'),
-        (LucideIcons.languages, '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句'),
-        (LucideIcons.brain, '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定'),
-        (LucideIcons.notebookPen, '每周五 17:00，帮我把这周做的事整理成周报'),
-        (LucideIcons.bell, '明天上午 10 点提醒我交报销'),
-        (LucideIcons.newspaper, '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么'),
+        (LucideIcons.sun, '每天早上 8 点，跟我说今天的日程、天气和要带的东西', '晨间简报'),
+        (LucideIcons.languages, '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句', '英语陪练'),
+        (LucideIcons.brain, '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定', '逆向复盘'),
+        (LucideIcons.notebookPen, '每周五 18:00，总结我的飞书周报', '飞书周报'),
+        (LucideIcons.trendingUp, '每天 10:30 帮我监控港股互联网股票的价格，分析值得买入的时机', '港股盯盘'),
+        (LucideIcons.newspaper, '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么', 'AI 新闻'),
       ]
     : const [
         (
           LucideIcons.sun,
           'Every morning at 8, tell me today’s plans, the weather and what to bring',
+          'Morning brief',
         ),
         (
           LucideIcons.languages,
           'Every day at 7:30, be my English teacher: teach me 3 natural phrases, then quiz me',
+          'English practice',
         ),
         (
           LucideIcons.brain,
           'Every night at 10, use Munger’s inversion to review one decision I made today',
+          'Inversion review',
         ),
         (
           LucideIcons.notebookPen,
-          'Every Friday at 17:00, turn what I did this week into a weekly report',
+          'Every Friday at 18:00, summarize my Feishu weekly report',
+          'Feishu weekly report',
         ),
-        (LucideIcons.bell, 'Tomorrow at 10 am, remind me to file my expenses'),
+        (
+          LucideIcons.trendingUp,
+          'Every day at 10:30, watch Hong Kong internet stock prices and point out good times to buy',
+          'HK stock watch',
+        ),
         (
           LucideIcons.newspaper,
           'Every evening at 9, pick three AI stories worth reading and say why',
+          'AI news',
         ),
       ];
 
@@ -214,26 +226,19 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     }
   }
 
-  /// The next time, and a line only when the latest run went wrong.
-  Widget _itemSubtitle(
+  /// A red line only when the latest run went wrong.
+  Widget? _itemProblem(
     Map<String, dynamic> item,
     List<Map<String, dynamic>> runs,
     ScheduleSpaceView space,
     DateTime now,
   ) {
     final problem = scheduleProblem(item, runs, space);
-    final next = Text(scheduleNext(item, now, widget.language));
-    if (problem == null) return next;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        next,
-        Text(
-          scheduleProblemText(item, problem, space, now, widget.language),
-          key: ValueKey('schedule.problem:${item['id']}'),
-          style: TextStyle(color: Nova.red),
-        ),
-      ],
+    if (problem == null) return null;
+    return Text(
+      scheduleProblemText(item, problem, space, now, widget.language),
+      key: ValueKey('schedule.problem:${item['id']}'),
+      style: TextStyle(color: Nova.red),
     );
   }
 
@@ -274,23 +279,35 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       final space = _space, now = DateTime.now();
       final approval = widget.runner.pendingApproval;
       final ask = widget.onAsk;
+      // The Goals tab's starter cards: a short name over the sentence that
+      // is sent to chat, a plus to start.
       final examples = ask == null
           ? null
-          : NovaSection(
+          : Column(
               key: const ValueKey('schedule.examples'),
-              surface: Nova.sheetCell,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (icon, text) in scheduleExamples(widget.language))
-                  NovaTile(
-                    key: ValueKey('schedule.example:$text'),
-                    surface: Nova.sheetCell,
-                    leading: Icon(icon, size: 20, color: Nova.secondary),
-                    title: text,
-                    trailing: Icon(
-                      LucideIcons.messageCirclePlus,
-                      size: 18,
-                      color: Nova.accent,
+                if (items.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                    child: Text(
+                      t('试试这些', 'Try these'),
+                      style: TextStyle(
+                        color: Nova.tertiary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
+                  ),
+                for (final (icon, text, name) in scheduleExamples(
+                  widget.language,
+                ))
+                  GoalCard(
+                    key: ValueKey('schedule.example:$text'),
+                    icon: icon,
+                    title: name,
+                    line: text,
+                    trailing: const GoalCardPlus(),
                     onTap: () => ask(text),
                   ),
               ],
@@ -348,30 +365,34 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   ),
                 ],
               ),
-            NovaSection(
-              surface: Nova.sheetCell,
-              footer: space.shared
-                  ? null
-                  : t(
-                      '到点准时提醒你，点开就开始做。',
-                      'Reminds you on time; open it to start.',
-                    ),
-              children: [
-                for (final item in items)
-                  NovaTile(
-                    key: ValueKey('schedule.item:${item['id']}'),
-                    surface: Nova.sheetCell,
-                    title: '${item['title']}',
-                    subtitle: _itemSubtitle(item, runs, space, now),
-                    trailing: Icon(
-                      LucideIcons.chevronRight,
-                      size: 18,
-                      color: Nova.tertiary,
-                    ),
-                    onTap: () => _open(item),
+            for (final item in items)
+              GoalCard(
+                key: ValueKey('schedule.item:${item['id']}'),
+                icon: LucideIcons.clock,
+                title: '${item['title']}',
+                line: scheduleNext(item, now, widget.language),
+                below: _itemProblem(item, runs, space, now),
+                trailing: SizedBox.square(
+                  dimension: 44,
+                  child: Icon(
+                    LucideIcons.chevronRight,
+                    size: 20,
+                    color: Nova.tertiary,
                   ),
-              ],
-            ),
+                ),
+                onTap: () => _open(item),
+              ),
+            if (!space.shared)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text(
+                  t(
+                    '到点准时提醒你，点开就开始做。',
+                    'Reminds you on time; open it to start.',
+                  ),
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
+                ),
+              ),
           ],
           if (items.isNotEmpty) ?examples,
           Center(

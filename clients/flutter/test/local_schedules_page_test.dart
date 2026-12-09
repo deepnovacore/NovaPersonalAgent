@@ -11,6 +11,7 @@ import 'package:nova_mobile/personal/life_host.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/schedule_view.dart';
 import 'package:nova_mobile/sync/work_log.dart';
+import 'package:nova_mobile/ui/goal_card.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_tasks_test.dart' show chineseOnScreen;
@@ -94,6 +95,18 @@ void main() {
     return runner;
   }
 
+  // The example cards are tall: scroll the quiet "add manually" link into
+  // the lazily built list before using it.
+  Future<Finder> manual(WidgetTester tester) async {
+    final link = find.byKey(const ValueKey('schedule.manual'));
+    await tester.scrollUntilVisible(
+      link,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    return link;
+  }
+
   Future<void> settle(WidgetTester tester) async {
     // A busy page animates its progress bar, so it never fully settles.
     for (var i = 0; i < 4; i++) {
@@ -106,7 +119,7 @@ void main() {
     await settle(tester);
     expect(find.byKey(const ValueKey('schedule.examples')), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
-    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+    await tester.tap(await manual(tester));
     await settle(tester);
     expect(find.text('New schedule'), findsOneWidget);
     expect(chineseOnScreen(tester), isEmpty);
@@ -127,16 +140,17 @@ void main() {
     await settle(tester);
     expect(asked, [scheduleExamples('zh').first.$2]);
     expect(runner.repository.items, isEmpty);
-    // There is no "+": the manual form sits behind a quiet link.
-    expect(find.byIcon(LucideIcons.plus), findsNothing);
-    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+    // Each example carries the Goals tab's plus; the manual form sits
+    // behind a quiet link.
+    expect(find.byType(GoalCardPlus), findsWidgets);
+    expect(await manual(tester), findsOneWidget);
   });
 
   testWidgets('creating states the chosen permission and the device zone', (
     tester,
   ) async {
     final runner = await open(tester);
-    await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+    await tester.tap(await manual(tester));
     await settle(tester);
     expect(find.text('新的定时任务'), findsOneWidget);
     // Saving waits for what to do.
@@ -204,7 +218,7 @@ void main() {
       // A fresh tree each time, so no page or route carries over.
       await tester.pumpWidget(const SizedBox());
       final runner = await open(tester, settings: settings);
-      await tester.tap(find.byKey(const ValueKey('schedule.manual')));
+      await tester.tap(await manual(tester));
       await settle(tester);
       // Known before anything is typed: the form does not open at all.
       expect(find.byKey(const ValueKey('schedule.save')), findsNothing);
@@ -260,7 +274,7 @@ void main() {
     await settle(tester);
     expect(runner.repository.items, isEmpty);
     // Back on the list.
-    expect(find.byKey(const ValueKey('schedule.manual')), findsOneWidget);
+    expect(await manual(tester), findsOneWidget);
   });
 
   testWidgets('with a computer: who ran it only in the detail, a missed run '

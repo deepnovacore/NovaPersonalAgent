@@ -35,7 +35,7 @@ import {createFrontendUsage} from './frontend-usage.mjs'
 import {createTelemetry, telemetryCrash, telemetryOsMajor, telemetryPlatform, telemetryPost, TELEMETRY_DOCS_URL} from './telemetry.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
 import {createSpaceActions} from './space-actions.mjs'
-import {createSpaceApproval, touchIdAvailable} from './space-approval.mjs'
+import {createSpaceApproval} from './space-approval.mjs'
 import {createLocalModelService} from './local-models/service.mjs'
 import {configureLocalEnvironment} from './local-models/settings.mjs'
 import {activeMcpMenuRows} from './orb-menu.mjs'
@@ -2942,10 +2942,6 @@ async function startSelectedCamera(camera, smokeChannel) {
     return settingsView()
   })
   // 15 §P5: cross-device approval cards are answered from the chat window.
-  ipcMain.handle('nova:space:local-auth', event => {
-    if (event.sender !== mainWindow?.webContents) throw new Error('space approval rejected')
-    return touchIdAvailable(systemPreferences)
-  })
   // 15 §P4: a delegated task card's buttons (cancel, "换一台", redo, start after a long wait).
   ipcMain.handle('nova:space:task', async (event, payload) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('space task rejected')
@@ -2963,7 +2959,6 @@ async function startSelectedCamera(camera, smokeChannel) {
         if (!owner || owner !== backendControl) throw new Error('space unavailable')
         return owner.request('space.approval.answer', params, {timeoutMs: 15000})
       },
-      touchId: {available: () => touchIdAvailable(systemPreferences), prompt: reason => systemPreferences.promptTouchID(reason)},
     })
     try { return await approval.answer(payload) }
     catch { return {error: 'unavailable'} }

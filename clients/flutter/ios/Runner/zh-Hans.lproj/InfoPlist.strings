@@ -10,4 +10,3 @@
 "NSLocationWhenInUseUsageDescription" = "天气用你在使用 NearSide 时的大致位置，取整到约一公里后发给 Apple 天气。";
 "NSAppleMusicUsageDescription" = "当你在对话中提出，NearSide 会搜索你的音乐资料库和 Apple Music，并播放你选的内容；播放前会先询问你。";
 "NSAlarmKitUsageDescription" = "当你让 NearSide 设闹钟时，它会先询问你，再创建一个一次性闹钟，静音时也会响铃。";
-"NSFaceIDUsageDescription" = "你的其他设备要做删除文件这类重要操作时，用面容 ID 确认是你本人。";
