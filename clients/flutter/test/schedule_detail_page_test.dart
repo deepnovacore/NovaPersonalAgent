@@ -189,4 +189,36 @@ void main() {
     expect(find.text('Every morning, read'), findsOneWidget);
     expect(find.text('2 条消息'), findsOneWidget);
   });
+
+  testWidgets('the setup chat leaves out messages deleted from it', (
+    tester,
+  ) async {
+    final (runner, id, _) = await open(tester);
+    await tester.pumpWidget(
+      page(
+        runner,
+        id,
+        conversationOf: (conversation) => conversation == 'chat:setup'
+            ? {
+                'id': 'chat:setup',
+                'messages': [
+                  {'id': 'u1', 'role': 'user', 'content': 'Old ask'},
+                  {
+                    'id': 'u2',
+                    'role': 'user',
+                    'content': 'Every morning, read',
+                  },
+                  {'id': 'r1', 'role': 'assistant', 'content': 'Set.'},
+                  {'id': 'r2', 'role': 'assistant', 'content': 'Gone.'},
+                ],
+                'hidden_message_ids': ['u1', 'r2'],
+              }
+            : null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Every morning, read'), findsOneWidget);
+    expect(find.text('Old ask'), findsNothing);
+    expect(find.text('2 条消息'), findsOneWidget);
+  });
 }

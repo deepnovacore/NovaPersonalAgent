@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../agent_core/scheduled_agent_runner.dart';
+import '../conversation/local_conversation_store.dart' show shownMessages;
 import '../sync/schedule_view.dart';
 import 'components.dart';
 import 'pending_delete.dart';
@@ -154,8 +155,9 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     if (row == null || open == null) return null;
     final messages = (row['messages'] as List? ?? const []).whereType<Map>();
     // What the user sees in the chat: their words and the answers, not tool
-    // calls or tool results.
-    final shown = messages
+    // calls, tool results or messages deleted from the chat.
+    final visible = shownMessages(row).whereType<Map>();
+    final shown = visible
         .where(
           (m) =>
               (m['role'] == 'user' || m['role'] == 'assistant') &&
@@ -163,7 +165,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
               (m['content'] as String).trim().isNotEmpty,
         )
         .length;
-    final first = messages
+    final first = visible
         .where((m) => m['role'] == 'user' && m['content'] is String)
         .map((m) => (m['content'] as String).trim())
         .firstOrNull;
