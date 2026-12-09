@@ -11,7 +11,7 @@ import {apiKeyId} from '../src/ledger-v2/credentials-log.js'
 import {DesktopCredentialBridge} from '../src/desktop/space-credentials.js'
 import {randomBytes} from 'node:crypto'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
-import type {SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
+import {extractionOff, type DeviceInfo, type SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
@@ -317,6 +317,60 @@ test('after a recover gives this desktop a new device id, its device entry is wr
     assert.deepEqual(Object.keys((logs.settings as SettingsSyncModel).deviceNames).sort(), ['new', 'old'])
     await host.close()
   } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('a desktop that starts without memory and then opens it clears extraction: false from its entry', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const desktop = async (name: string, self: DeviceInfo) => {
+    const host = new PersonalAgentHost({path: join(root, name, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: name, identity: new FakeIdentity(name, keys), isOwner: name === 'a', log: log => hubs[log as keyof typeof hubs].as(name)}
+    return {host, logs: new SpaceLogs({directory: join(root, name), host, link: () => link, self})}
+  }
+  const a = await desktop('a', {name: 'a mac', model: 'Mac', extraction: false, extractionReason: 'no_memory_key'})
+  const b = await desktop('b', {name: 'b mac', model: 'Mac'})
+  try {
+    await a.logs.round()
+    await b.logs.round()
+    assert.deepEqual(b.logs.settings?.deviceNames.a, {name: 'a mac', model: 'Mac', extraction: false, extractionReason: 'no_memory_key'})
+    assert.deepEqual(extractionOff((JSON.parse(await readFile(join(root, 'b', 'settings-sync.json'), 'utf8')) as {model?: unknown}).model), new Set(['a']))
+    // Its memory opened with models: the entry follows.
+    a.logs.setSelf({name: 'a mac', model: 'Mac'})
+    await a.logs.round()
+    await b.logs.round()
+    assert.deepEqual(b.logs.settings?.deviceNames.a, {name: 'a mac', model: 'Mac'})
+    assert.deepEqual(extractionOff((JSON.parse(await readFile(join(root, 'b', 'settings-sync.json'), 'utf8')) as {model?: unknown}).model), new Set())
+  } finally {
+    await a.host.close(); await b.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('an entry another process sent under this device id is put right even though this device sent its own before', async () => {
+  // The desktop and its background turn share one device id: an entry the turn sent must not stick because the
+  // desktop's own last send already matches what it says now.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const keys = new Keyring()
+  const open = async (directory: string, self: DeviceInfo) => {
+    const host = new PersonalAgentHost({path: join(root, directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    const link: SpaceLogsLink = {hubSpace: 'space-1', device: 'mac', identity: new FakeIdentity('mac', keys), isOwner: true, log: log => hubs[log as keyof typeof hubs].as('mac')}
+    return {host, logs: new SpaceLogs({directory: join(root, directory), host, link: () => link, self})}
+  }
+  const desktop = await open('desktop', {name: 'mac', model: 'Mac'})
+  const turn = await open('turn', {name: 'mac', model: 'Mac', extraction: false, extractionReason: 'no_memory_key'})
+  try {
+    await desktop.logs.round()
+    await turn.logs.round()
+    await desktop.logs.round()
+    assert.deepEqual(desktop.logs.settings?.deviceNames.mac, {name: 'mac', model: 'Mac'}, 'the desktop said again what it is now')
+  } finally {
+    await desktop.host.close(); await turn.host.close()
     await rm(root, {recursive: true, force: true})
   }
 })

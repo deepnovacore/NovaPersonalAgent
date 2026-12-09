@@ -16,7 +16,7 @@ import type {SyncFile} from '../ledger-v2/sync.js'
 import {decodeInvitation, encodeInvitation, FileBindingStore, joinCode, SpaceSync, type PendingJoin, type SpaceSyncContext} from '../ledger-v2/space-sync.js'
 import type {Jwk, JsonRecord, JsonValue} from '../ledger-v2/sync-crypto.js'
 import {attachSpaceLedger} from './space-mirror.js'
-import {extractionOff} from '../personal-agent/settings-sync.js'
+import {extractionOff, extractionOffReasons} from '../personal-agent/settings-sync.js'
 
 // 13-desktop-spec §6: the desktop's Space, owned by the memory worker next to the database (the single writer of the
 // ledger file). Network calls run here too; while a sync round is out, local revisions wait in the mirror (13 §3.1).
@@ -292,6 +292,8 @@ export class DesktopSpace {
       owner: {preference: sync.ownerPreferences.all, extractionPreference: sync.ownerPreferences.extraction, extraction: sync.ownerOf('extraction'), all: sync.ownerOf('all')},
       // Members that learn no memories: never chosen for memory extraction.
       extractionOff: [...sync.extractionOff],
+      // Why, by device id, for the ones that said (the page words each reason).
+      extractionReasons: this.extractionReasons(),
       runHere: runsHere(this.directory),
       seen: Object.fromEntries([...sync.lastSeen].map(([d, v]) => [d, {at: new Date(v.at).toISOString(), kind: v.kind}])),
       ...(this.recoveryCode === null ? {} : {recoveryCode: this.recoveryCode}),
@@ -511,6 +513,14 @@ export class DesktopSpace {
   }
 
   /** `join`: start from the hub and merge this device's own data once read (11 §10). */
+
+  private extractionReasons(): Record<string, string> {
+    try {
+      return extractionOffReasons((JSON.parse(readFileSync(join(this.directory, 'settings-sync.json'), 'utf8')) as {model?: unknown}).model)
+    } catch {
+      return {}
+    }
+  }
 
   /** Who learns no memories, from the settings log the desktop's SpaceLogs keeps here (personal-agent/space-logs.ts). */
   private extractionOff(): Set<string> {

@@ -11,7 +11,7 @@ import {DeviceCallError} from '../ledger-v2/device-calls.js'
 import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import {SpaceSchedules} from '../personal-agent/space-schedules.js'
-import type {DeviceInfo} from '../personal-agent/settings-sync.js'
+import type {DeviceInfo, ExtractionOffReason} from '../personal-agent/settings-sync.js'
 import {backgroundAllows, timelineProfileAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
@@ -25,7 +25,7 @@ import type {UsageContext} from '../usage/context.js'
 import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
-import {resolveMemoryExtractionConnection, resolveEmbeddingConnection} from '../config/config.js'
+import {memoryStatus, resolveMemoryExtractionConnection, resolveEmbeddingConnection, type Settings} from '../config/config.js'
 import type {ToolAcceptance,ToolCallReady} from '../realtime/bridge.js'
 import type {ScheduleAgentController} from '../personal-agent/schedule-agent.js'
 import {admitIntakeTask} from '../personal-agent/intake-task.js'
@@ -649,7 +649,7 @@ export class RealtimeAssembly {
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
     // Every action that answers with a status says it, or the page's notice would vanish after the next change.
-    if (typeof result.mode === 'string' && result.error === undefined && !learnsMemory(memory)) return {...result, memoryLearning: false}
+    if (typeof result.mode === 'string' && result.error === undefined && !learnsMemory(memory)) return {...result, memoryLearning: false, memoryReason: extractionOffReason(memory, this.core.settings)}
     return result
   }
 
@@ -848,8 +848,8 @@ export class RealtimeAssembly {
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
         const credentials = desktopCredentials()
         // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
-        const learns = learnsMemory(this.#personalMemory)
-        this.#spaceLogs ??= new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: {...thisDesktop(), ...(learns ? {} : {extraction: false as const})}, ...(credentials ? {credentials} : {})})
+        if (this.#spaceLogs) this.#spaceLogs.setSelf(this.#thisDevice())
+        else this.#spaceLogs = new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: this.#thisDevice(), ...(credentials ? {credentials} : {})})
         this.#spaceLogs.start()
         // Proactive messages reach the phones once the message is in the hub. round() joins a round already running, which may
         // have read the conversations before this commit; the second round starts after the first ends, so it carries the message.
@@ -1164,6 +1164,12 @@ export class RealtimeAssembly {
     )
   }
 
+  /** This desktop's `device.<id>` entry for the memory open now: `extraction: false` with the reason when it learns none. */
+  #thisDevice(): DeviceInfo {
+    const reason = extractionOffReason(this.#personalMemory, this.core.settings)
+    return {...thisDesktop(), ...(reason === null ? {} : {extraction: false as const, extractionReason: reason})}
+  }
+
   async #openPersonalMemory(): Promise<void> {
     if (this.#sharedPersonal) {this.#onPersonalMemoryOpened(this.#personalMemory);return}
     try {
@@ -1171,7 +1177,7 @@ export class RealtimeAssembly {
         this.#personalMemory = this.#createPersonalMemory()
         if (!this.#sharedPersonal && this.#personalMemory instanceof SubstrateMemoryResource) {this.#personalMemory.setOnChange(() => { void this.personalAgent.sourceChanged().catch(() => { /* projection failure is retried on refresh */ }) });this.#personalMemory.setOnSourceChange(change=>this.personalAgent.sourceChanged(change))}
       }
-      if (this.#personalMemory === undefined) {this.#onPersonalMemoryOpened(undefined);return}
+      if (this.#personalMemory === undefined) {this.#onPersonalMemoryOpened(undefined);this.#spaceLogs?.setSelf(this.#thisDevice());return}
       // Cold SDK/Worker initialization needs the full memory RPC deadline, not shutdown grace.
       const opened = await this.#settleWithinGrace(
         this.#personalMemory.open({deferBackground:true}),
@@ -1187,6 +1193,8 @@ export class RealtimeAssembly {
       } else if (opened.kind === 'rejected') throw opened.error
       else if (opened.kind === 'abandoned') throw new AssemblyError('personal memory open was abandoned')
       this.#onPersonalMemoryOpened(this.#personalMemory)
+      // The device entry follows the memory that is open now, not the one there was when the logs were made.
+      this.#spaceLogs?.setSelf(this.#thisDevice())
       if(this.core.knowledge){
         const memory=this.#personalMemory
         if(memory?.recordEvidence&&memory.readEvidence&&memory.forgetSource){
@@ -1875,6 +1883,14 @@ export const createLocalMemoryGateway=(options:OpenAIGatewayOptions)=>new OpenAI
  * same. An isolated Space without memory models runs the full resource with extraction off. */
 export const learnsMemory = (memory: PersonalMemoryResource | undefined): boolean =>
   memory instanceof SubstrateMemoryResource && memory.options.personalMemoryEnabled !== false
+
+/** Why this computer learns no memories, for its Space device entry; null when it does. */
+export function extractionOffReason(memory: PersonalMemoryResource | undefined, settings: Settings): ExtractionOffReason | null {
+  if (learnsMemory(memory)) return null
+  const status = memoryStatus(settings)
+  if (!status.enabled) return status.reason === 'disabled' ? 'memory_off' : status.reason?.startsWith('missing_environment:') ? 'no_memory_key' : 'memory_config'
+  return memory instanceof RemotePersonalMemoryResource ? 'memory_remote' : 'memory_unavailable'
+}
 
 /** Resolve the same Space override before tool compilation and resource composition. */
 export function plannedMemoryTools(options: Pick<AssemblyOptions, 'settings' | 'knowledge'> & Pick<RealtimeAssemblyOptions, 'createPersonalMemory' | 'spaceHostConfigPath' | 'memoryComposition' | 'spaceLedger'>) {

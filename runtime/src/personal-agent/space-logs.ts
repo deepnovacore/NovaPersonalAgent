@@ -224,6 +224,18 @@ export class SpaceLogs {
     return (this.#logs?.settings.model as SettingsSyncModel | undefined) ?? null
   }
 
+  /**
+   * What this desktop now says about itself (`device.<id>`), e.g. once its memory opened or changed: whether it learns
+   * memories. A changed entry goes out with a round right away while the logs run, else with the next one.
+   */
+  setSelf(self: DeviceInfo): void {
+    const before = JSON.stringify(this.options.self ?? null)
+    this.options.self = self
+    const model = this.settings
+    if (model !== null) model.self = self
+    if (before !== JSON.stringify(self) && this.running) void this.round()
+  }
+
   start(): void {
     this.stop()
     this.#timer = setInterval(() => void this.round(), this.options.intervalMs ?? 60_000)
