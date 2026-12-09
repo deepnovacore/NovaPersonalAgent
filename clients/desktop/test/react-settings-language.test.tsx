@@ -22,9 +22,9 @@ test('the real settings window switches language in place: its save status, titl
   await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'))
   // The save reply lands first, while the window is still in Chinese.
   fireEvent.change(v.container.querySelector('#language')!,{target:{value:'en'}})
-  fireEvent.click(v.container.querySelector('#settings-save')!)
-  await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'已保存，待重启'))
-  // An edit made after saving is still unsaved when the language switches.
+  // The language select saves itself; the reply lands while the window is still in Chinese.
+  await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'已保存，待重启'),{timeout:2000})
+  // An edit made after saving is still unsaved (its autosave has not fired yet) when the language switches.
   fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}})
   await act(async()=>setLanguage('en'))
   assert.equal(v.container.querySelector('#status')?.textContent,'Saved, restart pending')
@@ -48,9 +48,8 @@ test('a partial-save warning composed before the language push is shown in the n
  try {
   await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'))
   fireEvent.change(v.container.querySelector('#language')!,{target:{value:'en'}})
-  fireEvent.click(v.container.querySelector('#settings-save')!)
-  // The reply lands before the language push.
-  await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'部分密钥未保存(含非法字符): DashScope、火山语音'))
+  // The language select saves itself; the reply lands before the language push.
+  await waitFor(()=>assert.equal(v.container.querySelector('#status')?.textContent,'部分密钥未保存(含非法字符): DashScope、火山语音'),{timeout:2000})
   await act(async()=>setLanguage('en'))
   assert.equal(v.container.querySelector('#status')?.textContent,'Some keys not saved (invalid characters): DashScope, Volcengine Speech')
   // The knowledge panel's note, set when it mounted, follows as well.

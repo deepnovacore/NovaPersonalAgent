@@ -1,4 +1,5 @@
-// Asks before a settings window with unsaved edits closes, whether by its own close button or by quitting the app.
+// Settings save themselves as they change; a window closing (or the app quitting) with an edit still pending first
+// saves it quietly, and asks only when that save fails, so nothing typed is lost without a word.
 export const SAVE_TIMEOUT_MS = 10_000
 
 /**
@@ -36,12 +37,15 @@ export function createCloseGuard({ask, requestSave, enabled = () => true, timeou
     reset,
     get asking() { return asking !== null },
     blocks() { return enabled() && dirty },
-    /** Resolves true when the window may close. Concurrent callers share one question. */
+    /** Resolves true when the window may close. Concurrent callers share one save and one question. */
     confirm() {
       if (!enabled() || !dirty) return Promise.resolve(true)
       if (asking) return asking
       const owner = generation
       asking = (async () => {
+        const quiet = await save()
+        if (owner !== generation) return true
+        if (quiet) { dirty = false; return true }
         let answer
         try { answer = await ask() } catch { answer = 'cancel' }
         // The window went away while the question was open.

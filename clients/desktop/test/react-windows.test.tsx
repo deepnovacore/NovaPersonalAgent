@@ -142,8 +142,8 @@ test('a custom avatar stays still with the progress ring, and an already started
 test('welcome saves consent once, keeps failed state retryable and releases listener',async()=>{
  const save=deferred(),view={profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'denied',screen:'granted',accessibility:'not_required'}},apiHost=hostApi(view),profiles:any[]=[],visibility:any[]=[];let saves=0
  const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:(value:any)=>{assert.deepEqual(value,{permissionsSeen:true});saves++;return save.promise}},orbMenu:{openSettings(){}},windowControls:{}}
- const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={(p:any)=>profiles.push(p)} onVisible={(value:any)=>visibility.push(value)}/>);await waitFor(()=>assert.equal(v.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false));fireEvent.click(v.getByText('继续，认识 Nova'));fireEvent.click(v.getByText('继续，认识 Nova'));assert.equal(saves,1)
- await act(async()=>save.reject(Error('settings unavailable')));assert.ok(v.getByRole('alert').textContent?.includes('暂时无法读取'));assert.equal((v.getByText('继续，认识 Nova') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(apiHost.stopped,1);assert.equal(profiles.length,1);assert.equal(visibility.at(-1),true)
+ const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={(p:any)=>profiles.push(p)} onVisible={(value:any)=>visibility.push(value)}/>);await waitFor(()=>assert.equal(v.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false));fireEvent.click(v.getByText('继续'));fireEvent.click(v.getByText('继续'));assert.equal(saves,1)
+ await act(async()=>save.reject(Error('settings unavailable')));assert.ok(v.getByRole('alert').textContent?.includes('暂时无法读取'));assert.equal((v.getByText('继续') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(apiHost.stopped,1);assert.equal(profiles.length,1);assert.equal(visibility.at(-1),true)
 })
 
 
@@ -156,6 +156,8 @@ test('a fresh profile meets the assistant first: four characters, rename in plac
  assert.ok(v.getByText('你好，我是诺诺'))
  fireEvent.click(v.getByText('芽芽'));assert.ok(v.getByText('你好，我是芽芽'))
  fireEvent.click(v.getByText('你好，我是芽芽'));fireEvent.change(v.getByLabelText('编辑名字'),{target:{value:'小芽'}});fireEvent.blur(v.getByLabelText('编辑名字'))
+ // Escape puts back the name from before this edit.
+ fireEvent.click(v.getByText('你好，我是小芽'));fireEvent.change(v.getByLabelText('编辑名字'),{target:{value:'不要这个'}});fireEvent.keyDown(v.getByLabelText('编辑名字'),{key:'Escape'});assert.ok(v.getByText('你好，我是小芽'))
  await act(async()=>{fireEvent.click(v.getByText('开始'))})
  assert.deepEqual(saved,[{assistantName:'小芽',preset:'sprig',meetSeen:true}])
  // Someone who went through the earlier welcome is not asked again.
@@ -167,16 +169,20 @@ test('a fresh profile meets the assistant first: four characters, rename in plac
 
 test('with no model the welcome offers the experience code first, the own-key window, local models and later',async()=>{
  const view:any={profile:{assistantName:'Nova',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),opened:any[]=[]
- const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true})},setup:{open:()=>opened.push('setup')},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
+ const api={welcome:{localModels:true,get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true})},setup:{open:()=>opened.push('setup')},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.ok(v.container.querySelector('[data-choice="code"]')))
  assert.deepEqual([...v.container.querySelectorAll('.welcome-model-choice')].map(n=>n.getAttribute('data-choice')),['code','key','local'])
  assert.ok(v.container.querySelector('[data-choice="code"]')!.hasAttribute('data-recommended'))
  for(const id of ['code','key','local'])fireEvent.click(v.container.querySelector(`[data-choice="${id}"]`)!)
- assert.deepEqual(opened,['experience','setup','models'])
+ assert.deepEqual(opened,['experience','setup','local-models'],'the local choice lands on the local models page')
  fireEvent.click(v.getByText('先跳过'))
  await waitFor(()=>assert.equal(v.container.querySelector('#welcome-screen')?.hasAttribute('hidden'),true))
  v.unmount()
+ const w=render(<WelcomeScreen api={{...api,welcome:{...api.welcome,localModels:false}}} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.ok(w.container.querySelector('[data-choice="code"]')))
+ assert.deepEqual([...w.container.querySelectorAll('.welcome-model-choice')].map(n=>n.getAttribute('data-choice')),['code','key'],'no local choice where local models cannot run')
+ w.unmount()
 })
 
 test('inside an experience Space the startup screen shows no private name or portrait, and activating one leaves the model step',async()=>{
@@ -249,4 +255,15 @@ test('a task error already on the orb card switches language with the interface'
   await act(async()=>setLanguage('en'))
   assert.equal(error(),'The action timed out. Check the task status and try again.')
  }finally{setLanguage('zh-CN');v.unmount()}
+})
+
+test('a computer with nothing to grant skips the permissions step',async()=>{
+ const view:any={profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true,namesMigrated:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'granted',screen:'not_required',accessibility:'not_required'}},apiHost=hostApi(view)
+ const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}}
+ const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.equal(v.container.querySelector('#welcome-screen')?.hasAttribute('hidden'),true))
+ v.unmount()
+ const asks=render(<WelcomeScreen api={{...api,welcome:{...api.welcome,get:async()=>({...view,permissions:{...view.permissions,screen:'denied'}})}}} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.equal(asks.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false))
+ asks.unmount()
 })

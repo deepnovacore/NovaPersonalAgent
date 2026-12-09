@@ -68,7 +68,7 @@ test('actual main gates Coding on the Codex CLI only when Codex is the selected 
 // Whether Coding runs is fixed in the launch environment, so a backend change that flips it needs a restart.
 async function saveCodingBackend({from, to, codexStatus, desktopConfig = {}}) {
   const live = []
-  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, currentSettings: {codingBackend: from},
+  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, activeTaskCount: 0, settingsAutoAppliedEpoch: 0, settingsPendingEpoch: 0, currentSettings: {codingBackend: from},
     settingsRecoveryAvailable: false, backendSettings: ({codingBackend: _coding, ...rest}) => rest, backendControl: {}, backendStatus: {state: 'connected'},
     lifecycleCoordinator: {}, desktopConfig, codexStatus, codingBlockedByCodex, applyLiveCodingBackend: async backend => { live.push(backend) }, applyLiveCredentials: async () => {},
     refreshSettingsCapabilities: async () => {}, settingsView: () => ({}), publishSettingsApplyStatus() {}, publishCommittedSettings() {},
@@ -95,7 +95,7 @@ test('actual main restarts instead of reporting applied when a coding backend ch
 })
 test('actual settings view never decrypts while projecting startup and panel state', () => {
   let decrypts = 0
-  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, codingBackendStatus, createManagedPhoneService: () => ({}), VISION_MODELS: {}, MODEL_CATALOG: {}, resolveSecretConfiguration, foreignTtsKeys, developmentEnv: {}, frontendUsage: {snapshot: () => ({})}, wakeWord: null, settingsWindow: null, skillsCache:[], capabilityEditorCache: null, settingsGeneration: 0, currentSettings: {}, process: {env: {}},
+  const context = vm.createContext({configuredSpaceModelsPath: () => null, settingsRestartPending: false, activeTaskCount: 0, settingsAutoAppliedEpoch: 0, settingsPendingEpoch: 0, codingBackendStatus, createManagedPhoneService: () => ({}), VISION_MODELS: {}, MODEL_CATALOG: {}, resolveSecretConfiguration, foreignTtsKeys, developmentEnv: {}, frontendUsage: {snapshot: () => ({})}, wakeWord: null, settingsWindow: null, skillsCache:[], capabilityEditorCache: null, settingsGeneration: 0, currentSettings: {}, process: {env: {}},
     readCapabilityDocument: () => ({version: 1}), decryptSecretsForSpawn: () => {decrypts++; return {}},
     readCapabilityEditor: () => ({document: {version: 1}, revision: 'test-revision', problems: []}), capabilityEnvironment: () => ({}), capabilityPath, statSync, capabilityDocumentRevision: () => 'fixed',
     runtimeCapabilities: null, publicSettings: () => ({}), codexStatus: {}, backendStatus: {}, settingsApplyStatus: 'idle', settingsRecoveryAvailable: false, managedWorkspacesView: () => ({}),

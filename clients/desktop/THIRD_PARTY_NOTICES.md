@@ -16,8 +16,8 @@ clear timeouts, capture epoch fencing, and delivery acknowledgement semantics. I
 The local wake-word model manager and sherpa-onnx detector under
 `src/main/wake-word/` are adapted from
 [`qwen-audio-agent` at commit `5883cb2`](https://github.com/QwenAudio/qwen-audio-agent/tree/5883cb2584a80b7550ae5050a24e9d4a8a79b4ba/desktop/src/wake-word)
-(Apache-2.0, copyright 2026 qwen-audio-agent contributors). Nova changes the keyword to
-“你好星核”, validates its tokens and isolates the worker with bounded, epoch-tagged PCM.
+(Apache-2.0, copyright 2026 qwen-audio-agent contributors). Nova derives the keywords from
+the assistant's name, validates their tokens and isolates the worker with bounded, epoch-tagged PCM.
 
 `sherpa-onnx` 1.13.4 is copyright Xiaomi Corporation / the Next-gen Kaldi contributors,
 licensed under Apache-2.0 (`LICENSES/Apache-2.0.txt`). Its WebAssembly engine is included
@@ -27,6 +27,9 @@ Model: https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html
 
 The model archive readers `tar-stream` 3.1.7 and `unbzip2-stream` 1.4.3 are MIT-licensed.
 Their license texts accompany their packages in the production dependency closure.
+
+Chinese names are spelled into wake-word pinyin with `pinyin-pro` 3.29.5 (MIT, copyright zh-lx).
+Its license accompanies the package in the production dependency closure.
 
 The runtime's device-pairing script renders QR codes with `qrcode` 1.5.4 (MIT). Its
 license accompanies the package in the production dependency closure.

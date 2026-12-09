@@ -156,9 +156,9 @@ test('the sync server page names the encrypted server and leaves the Space after
 })
 
 test('② first Add device: no server, no recovery code; the QR, the digits, then the recovery card on the page',async()=>{
- let requests:any[]=[],created=false,held=true
+ let requests:any[]=[],created=false,held=true,refusedOnce=false
  const after=()=>synced({members:['mac1','phone1'],seen:{},...(held?{recoveryCode:'K7QMX2WD9HTRPV4NB8ZCJEYA'}:{})})
- const s=space({status:()=>created?after():SOLO,create:()=>{created=true;return synced({members:['mac1'],seen:{}})},invite:{invitation:'nova-invite-1',qr:{size:2,cells:'1001'}},requests:()=>({requests}),admit:()=>after(),recovery_saved:()=>{held=false;return after()}})
+ const s=space({status:()=>created?after():SOLO,create:()=>{created=true;return synced({members:['mac1'],seen:{}})},invite:{invitation:'nova-invite-1',qr:{size:2,cells:'1001'}},requests:()=>({requests}),admit:()=>after(),recovery_saved:()=>{if(!refusedOnce){refusedOnce=true;return {error:'write_failed'}}held=false;return after()}})
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
@@ -183,6 +183,9 @@ test('② first Add device: no server, no recovery code; the QR, the digits, the
  await waitFor(()=>assert.deepEqual([...document.querySelectorAll('#devices-recovery > span')].map(line=>line.textContent),['K7QM-X2WD-9HTR','PV4N-B8ZC-JEYA']))
  fireEvent.click(screen.getByRole('button',{name:'复制'}))
  await waitFor(()=>ok(copied.includes('K7QM-X2WD-9HTR-PV4N-B8ZC-JEYA')))
+ fireEvent.click(document.querySelector('#devices-recovery-saved')!)
+ await waitFor(()=>ok(screen.getByText('这台电脑上的副本还没清除，请再点一次'),'a failed clear keeps the dialog and says so'))
+ ok(document.querySelector('#devices-recovery'),'the code is still on screen')
  fireEvent.click(document.querySelector('#devices-recovery-saved')!)
  await waitFor(()=>ok(v.queryByText('保存恢复码')===null,'the card goes once saved'))
  ok(s.calls.some(c=>c.action==='recovery_saved'))

@@ -812,6 +812,12 @@ class AgentCoreHost extends ChangeNotifier {
                 : systemPrompt,
           },
           {'role': 'system', 'content': responseLanguageInstruction(language)},
+          {
+            'role': 'system',
+            'content': replyStyleInstruction(
+              mainChat: conversationId == ConversationStore.mainId,
+            ),
+          },
           if (readiness != null && readiness.isNotEmpty)
             {'role': 'system', 'content': readiness},
           // Android writes the system Calendar through calendar_save, which
