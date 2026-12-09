@@ -37,7 +37,7 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {ListToolsRequestSchema, CallToolRequestSchema, type Tool, type CallToolResult} from '@modelcontextprotocol/sdk/types.js'
 import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js'
-import {McpExecutorAdapter, mcpToolAlias, prepareExternalMcp} from '../src/executors/mcp.js'
+import {McpExecutorAdapter, mcpToolAlias, modelResult, prepareExternalMcp} from '../src/executors/mcp.js'
 import {McpConnection, probeMcpServer} from '../src/executors/mcp-client.js'
 import {VirtualClock} from '../src/core/clock.js'
 import type {ExecutorDispatchContext} from '../src/core/causal-runtime.js'
@@ -456,4 +456,14 @@ test('discovery preserves redacted authentication failure instead of relabeling 
     assert.deepEqual(prepared.adapters, [])
     await prepared.close()
   } finally {server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))}
+})
+
+test('a structured tool result reaches the model once, without its spec-mandated text copy', () => {
+  const structured = {quotes: [{symbol: 'sh600519', price: 1519.68}]}
+  assert.deepEqual(modelResult({content: [{type: 'text', text: JSON.stringify(structured)}], structuredContent: structured, isError: false}), {structuredContent: structured, isError: false})
+  assert.deepEqual(modelResult({content: [{type: 'text', text: 't'}, {type: 'image', data: 'x', mimeType: 'image/png'}], structuredContent: structured}), {structuredContent: structured, content: [{type: 'image', data: 'x', mimeType: 'image/png'}]})
+  assert.deepEqual(modelResult({content: [{type: 'text', text: 'plain'}]}), {content: [{type: 'text', text: 'plain'}]})
+  // An error keeps its explanation, which servers put in text.
+  const failed = {content: [{type: 'text', text: 'quote provider unavailable: http_503'}], structuredContent: {quotes: []}, isError: true}
+  assert.deepEqual(modelResult(failed), failed)
 })

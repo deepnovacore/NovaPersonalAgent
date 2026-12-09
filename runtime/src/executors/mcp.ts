@@ -50,6 +50,18 @@ function compatibleSchema(value: unknown, depth = 0): Record<string, JsonValue> 
   return schema
 }
 
+/**
+ * A tool result that carries structuredContent also serializes it into text blocks (MCP spec, for older clients); the
+ * model reads it once, so those text copies are dropped and only non-text blocks stay beside it. An error result keeps
+ * its text: servers explain the failure there.
+ */
+export function modelResult(result: Readonly<Record<string, unknown>>): JsonValue {
+  if (result.structuredContent === undefined || result.structuredContent === null || result.isError === true) return jsonValueSchema.parse(result)
+  const {content, ...rest} = result
+  const other = Array.isArray(content) ? content.filter(block => (block as {type?: unknown} | null)?.type !== 'text') : []
+  return jsonValueSchema.parse(other.length > 0 ? {...rest, content: other} : rest)
+}
+
 export class McpExecutorAdapter implements ExecutorAdapter {
   readonly manifest: ExecutorManifest
   readonly #validators = new Map<string, (input: unknown) => {valid: boolean}>()
@@ -120,7 +132,7 @@ export class McpExecutorAdapter implements ExecutorAdapter {
       called=true
       const result = await this.connection.call(original, request, {signal: context.signal, timeoutMs, maxBytes: policy.maxResultBytes,
         ...(operation.readonly ? {} : {stillWanted: wanted})})
-      return {outcome: 'ok', trust: 'untrusted_external', content: {result: jsonValueSchema.parse(result), verified: false}}
+      return {outcome: 'ok', trust: 'untrusted_external', content: {result: modelResult(result), verified: false}}
     } catch (error) {
       const code = error instanceof McpFailure ? error.code : 'call_failed'
       uncertain=called&&!operation.readonly&&code!=='stale_user_origin'

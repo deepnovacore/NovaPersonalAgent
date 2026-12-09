@@ -1544,6 +1544,64 @@
                   "payload"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ts": {
+                    "type": "number"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "trigger"
+                  },
+                  "payload": {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "const": "schedule"
+                      },
+                      "schedule_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "run_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "scheduled_at": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "schedule_id",
+                      "run_id",
+                      "scheduled_at"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "seq",
+                  "ts",
+                  "kind",
+                  "payload"
+                ],
+                "additionalProperties": false
               }
             ]
           }

@@ -27,6 +27,8 @@ import {
 } from '../projects/confirmed-project-capability.js'
 import {
   CONVERSATION_CHANNEL,
+  TRIGGER_CHANNEL,
+  TRIGGER_CHANNEL_POLICY,
   USER_PRIORITY,
   Memory,
   parseMemoryRef,
@@ -204,6 +206,8 @@ export class CoreRuntime {
     readonly freshWindow?: number
     readonly recovery?: readonly MemoryChannelSnapshot[]
     readonly conversationId?: string
+    /** This conversation hosts scheduled runs and records their occurrences as causes. */
+    readonly triggers?: boolean
   }) {
     this.codingProgressNarration = options.codingProgressNarration ?? new CodingProgressNarrationState()
     this.codingProgressNarration.observe(() => {
@@ -214,7 +218,7 @@ export class CoreRuntime {
       }
     })
     for (const manifest of options.manifests) this.#manifests.set(manifest.name, manifest)
-    this.memory = new Memory({policies: options.manifests.map(manifest => manifest.policy),
+    this.memory = new Memory({policies: [...(options.triggers === true ? [TRIGGER_CHANNEL_POLICY] : []), ...options.manifests.map(manifest => manifest.policy)],
       scope: {conversation_id: options.conversationId ?? randomUUID()},
       ...(options.recovery === undefined ? {} : {recovery: options.recovery})})
     this.#ids = options.ids
@@ -592,6 +596,13 @@ export class CoreRuntime {
           target = {slot:'surrogate.watch',reason:wakeReasonSchema.parse({kind:event.kind,priority:40})}
         }
         break
+      case 'trigger':
+        // One record per occurrence: a recovered run reuses the record it already has.
+        if (!this.memory.policies.has(TRIGGER_CHANNEL)) this.diagnostics.push({code: 'trigger_channel_closed'})
+        else if (this.triggerRef(event.payload.run_id) === null) {
+          this.#appendMemory(TRIGGER_CHANNEL, {ts: event.ts, trust: 'trusted_system', priority: USER_PRIORITY, content: event.payload})
+        }
+        break
       case 'assistant_spoken':
         this.#appendMemory(CONVERSATION_CHANNEL, {
           ts: event.ts,
@@ -664,8 +675,9 @@ export class CoreRuntime {
    */
   dispatchTaskExternal(request:DelegateRequest,reason:WakeReason,grant:TaskDispatchContext):RuntimeDispatchResult {
     taskGrantService(grant)
-    if(request.origin_ref!==grant.origin_ref)throw Error('invalid_origin_ref')
-    const admission=this.#dispatch(request,reason,new Set([grant.origin_ref]),grant)
+    const cause=grant.cause_ref??grant.origin_ref
+    if(request.origin_ref!==cause)throw Error('invalid_origin_ref')
+    const admission=this.#dispatch(request,reason,new Set([cause]),grant)
     return {accepted:admission.accepted,delegate_id:admission.delegate_id,problem:admission.problem}
   }
   dispatchExternal(request: DelegateRequest, reason: WakeReason): RuntimeDispatchResult {
@@ -1633,6 +1645,12 @@ export class CoreRuntime {
     }
   }
 
+  /** The trigger record of one scheduled occurrence in this conversation, or null. */
+  triggerRef(runId: string): string | null {
+    const item = this.memory.channels.get(TRIGGER_CHANNEL)?.items.find(item => item.content.run_id === runId)
+    return item === undefined ? null : memoryItemRef(item)
+  }
+
   #originProblem(reference: string, visibleRefs?: ReadonlySet<string>,grant?:TaskDispatchContext): string | null {
     try {
       parseMemoryRef(reference)
@@ -1641,9 +1659,12 @@ export class CoreRuntime {
     }
     if (!this.#memoryItemExists(reference)) return 'origin_not_found'
     const [channel, seq] = parseMemoryRef(reference)
+    const task=grant?taskGrantService(grant).get(grant.fence.task_id):undefined
+    // A scheduled task acts only on its own occurrence; any other task's cause is its origin.
+    if(task?.trigger){if(grant?.cause_ref!==reference||this.triggerRef(task.trigger.run_id)!==reference)return 'scheduled_cause_required'}
+    else if(grant?.cause_ref!==undefined)return 'unexpected_cause'
     if (this.memory.isHistorical({channel, seq})){
-      const task=grant?taskGrantService(grant).get(grant.fence.task_id):undefined
-      if(!task||grant?.origin_ref!==reference||task.conversation_generation===undefined||this.memory.scope.conversation_id!==task.conversation_id+':'+task.conversation_generation)return 'historical_origin'
+      if(!task||(grant?.cause_ref??grant?.origin_ref)!==reference||task.conversation_generation===undefined||this.memory.scope.conversation_id!==task.conversation_id+':'+task.conversation_generation)return 'historical_origin'
     }
     if (visibleRefs !== undefined && !visibleRefs.has(reference)) return 'origin_not_visible'
     return null

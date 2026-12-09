@@ -471,6 +471,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
     executors,
     suggestionCooldown: proactivity.cooldown,
     freshWindow: proactivity.fresh_window,
+    ...(options.scheduledContext === true ? {triggers: true} : {}),
   })
   const visionController = visionLifecycle === undefined ? undefined : (() => {
     const vision = new VisionAgentControllerCore({

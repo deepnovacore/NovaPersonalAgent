@@ -22,13 +22,17 @@ test('each run kind carries its own tools, instructions and usage feature',()=>{
 })
 
 test('restricted tool views show only what the run kind may call',()=>{
- const names=['app__context','memory__recall','memory__evidence','search__search','search__write','source__process','dispatch']
- const tools={schemas:names.map(name=>({type:'function',function:{name}})),bindings:new Map([['search__search',{kind:'delegate',logical_name:'s',executor:'search',op:'search',sync_result:false}],['search__write',{kind:'delegate',logical_name:'s',executor:'search',op:'write',sync_result:false}]]),hidden:new Set<string>()} as unknown as CompiledTools
- const view=(kind:Parameters<typeof restrictedToolView>[0],context?:Parameters<typeof restrictedToolView>[2])=>restrictedToolView(kind,tools,context,op=>op==='search').schemas.map(schema=>(schema.function as {name:string}).name)
+ const names=['app__context','memory__recall','memory__evidence','search__search','search__write','source__process','dispatch','mcp__quotes__get','mcp__quotes__set','mcp__other__get']
+ const tools={schemas:names.map(name=>({type:'function',function:{name}})),bindings:new Map([['search__search',{kind:'delegate',logical_name:'s',executor:'search',op:'search',sync_result:false}],['search__write',{kind:'delegate',logical_name:'s',executor:'search',op:'write',sync_result:false}],['mcp__quotes__get',{kind:'delegate',logical_name:'q',executor:'mcp__quotes',op:'get',sync_result:true}],['mcp__quotes__set',{kind:'delegate',logical_name:'q',executor:'mcp__quotes',op:'set',sync_result:true}],['mcp__other__get',{kind:'delegate',logical_name:'o',executor:'mcp__other',op:'get',sync_result:true}]]),hidden:new Set<string>()} as unknown as CompiledTools
+ const view=(kind:Parameters<typeof restrictedToolView>[0],context?:Parameters<typeof restrictedToolView>[2],mcp:ReadonlySet<string>=new Set())=>restrictedToolView(kind,tools,context,(_executor,op)=>op==='search'||op==='get',mcp).schemas.map(schema=>(schema.function as {name:string}).name)
  const none={todos:true,goals:true,tasks:true,memory:false,knowledge:false,search:false}
  assert.deepEqual(view('scheduled',none),['app__context'])
  assert.deepEqual(view('scheduled',{...none,knowledge:true}),['app__context','memory__recall','memory__evidence'])
  assert.deepEqual(view('scheduled',{...none,search:true}),['app__context','search__search'])
  assert.deepEqual(view('scheduled',undefined),[])
+ // Only read-only tools of MCP servers opened to scheduled tasks, whatever the context flags.
+ assert.deepEqual(view('scheduled',none,new Set(['mcp__quotes'])),['app__context','mcp__quotes__get'])
+ assert.deepEqual(view('scheduled',{...none,search:true},new Set(['mcp__search'])),['app__context','search__search'])
+ assert.deepEqual(view('workbench_voice',none,new Set(['mcp__quotes'])),[])
  assert.deepEqual(view('workbench_voice'),[])
 })

@@ -12,6 +12,7 @@ import type {PersonalAgentHost} from './host.js'
 import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduledResponseScope} from './scheduled-response-scope.js'
 import type {MessageDigester} from './message-digest.js'
+import {scheduledDelegateAdmitted} from './run-policy.js'
 import {ensureScheduleWorkspace,isScheduledLocalTool,runScheduledLocalTool} from './scheduled-local-tools.js'
 const recallSchema=z.object({query:z.string().trim().min(1).max(512),scope:z.enum(['recent','any']),source:z.literal('personal').optional(),source_filter:sourceFilterSchema.optional()}).strict()
 const evidenceSchema=z.object({evidence_id:z.string().min(1).max(512)}).strict()
@@ -24,7 +25,7 @@ export function scheduledToolResult(call:ToolCallReady,data:unknown,code='ok',ac
 /** A file read or shell output (64 KiB) plus its JSON escaping. */
 const LOCAL_RESULT_BYTES=192*1024
 export class ScheduledToolRuntime{
- constructor(readonly options:{host:PersonalAgentHost;grant:ScheduledRunGrant;scope:ScheduledResponseScope;tools:CompiledTools;retrieval:UnifiedRetrieval;session:()=>Pick<RealtimeSession,'sessionEpoch'|'activeProviderResponseId'|'providerTurnPhase'|'providerTurnWasFenced'>;readonlyOperation:(executor:string,op:string)=>boolean;dispatch:(binding:ToolBinding,args:Readonly<Record<string,JsonValue>>)=>Promise<{accepted:boolean;delegate_id:string|null}>;digester?:MessageDigester}){}
+ constructor(readonly options:{host:PersonalAgentHost;grant:ScheduledRunGrant;scope:ScheduledResponseScope;tools:CompiledTools;retrieval:UnifiedRetrieval;session:()=>Pick<RealtimeSession,'sessionEpoch'|'activeProviderResponseId'|'providerTurnPhase'|'providerTurnWasFenced'>;readonlyOperation:(executor:string,op:string)=>boolean;scheduledMcp?:ReadonlySet<string>;dispatch:(binding:ToolBinding,args:Readonly<Record<string,JsonValue>>)=>Promise<{accepted:boolean;delegate_id:string|null}>;digester?:MessageDigester}){}
  async validateContext():Promise<boolean>{
   const {host,grant}=this.options
   try{host.scheduledAuthority.assert(grant,grant.fence);if(await host.appContext.validateTask(grant.task_id,grant.consumer))return true}catch{/* stale authority is never usable */}
@@ -69,7 +70,7 @@ export class ScheduledToolRuntime{
     host.scheduledAuthority.assert(grant,grant.fence)
     return scheduledToolResult(call,result,'ok',true,LOCAL_RESULT_BYTES)
    }
-   if(binding?.kind==='delegate'&&binding.executor==='search'&&binding.op&&context.search&&this.options.readonlyOperation(binding.executor,binding.op)){
+   if(binding&&scheduledDelegateAdmitted(binding,context,this.options.readonlyOperation,this.options.scheduledMcp??new Set())){
     const raw={...call.arguments};delete raw.origin_ref
     const schema=tools.schemas.find(schema=>(schema.function as Record<string,JsonValue>|undefined)?.name===call.name)?.function as {parameters?:Readonly<Record<string,JsonValue>>}|undefined
     const parameters:Record<string,JsonValue>=structuredClone(schema?.parameters??{}),properties=parameters.properties as Record<string,JsonValue>|undefined

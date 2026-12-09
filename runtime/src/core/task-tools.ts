@@ -16,7 +16,13 @@ export const taskToolArguments = z.discriminatedUnion('operation', [
 ])
 export interface TaskDispatchContext {
   readonly fence: TaskFence
+  /** What authorized the task: the user's request in memory, or `schedule-run:<id>` for a scheduled occurrence. */
   readonly origin_ref: string
+  /**
+   * The Memory item in the executing conversation that causes this dispatch, when it is not the origin itself: a
+   * scheduled run cites its own trigger record. Absent means the origin is the cause.
+   */
+  readonly cause_ref?: string
   readonly stillWanted: () => boolean
 }
 export interface TaskToolHost {

@@ -1003,6 +1003,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "{0} 参数（每行一项）": "{0} arguments (one per line)",
   "{0} 地址": "{0} URL",
   "前台": "Foreground",
+  "定时任务（仅只读工具，需同时对前台开放）": "scheduled tasks (read-only tools; also needs Foreground)",
   "检测连接与工具（仅 tools/list）": "Test connection and tools (tools/list only)",
   "上次检测 {0}{1} · 修改连接后请重新检测": "Last tested {0}{1} · Re-test after changing the connection",
   "尚未检测连接": "Connection not yet tested",

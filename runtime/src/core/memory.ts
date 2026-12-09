@@ -8,6 +8,11 @@ import {
 } from './events.js'
 
 export const CONVERSATION_CHANNEL = 'conversation'
+/**
+ * Causes that did not come from the conversation (a scheduled occurrence); actions they start cite these items as origin.
+ * Only a conversation that hosts scheduled runs opens this channel.
+ */
+export const TRIGGER_CHANNEL = 'trigger'
 export const USER_PRIORITY = 100
 
 export const memoryRefSchema = z.string().regex(/^.+:[0-9]+$/u, 'invalid MemoryRef')
@@ -121,6 +126,14 @@ export function monitorHitProgressLevel(
 
 export const CONVERSATION_CHANNEL_POLICY: HandoffPolicy = handoffPolicySchema.parse({
   channel: CONVERSATION_CHANNEL,
+  priority: USER_PRIORITY,
+  wake: 'none',
+  typical_latency: 0,
+  compress_watermark: 40,
+})
+
+export const TRIGGER_CHANNEL_POLICY: HandoffPolicy = handoffPolicySchema.parse({
+  channel: TRIGGER_CHANNEL,
   priority: USER_PRIORITY,
   wake: 'none',
   typical_latency: 0,
