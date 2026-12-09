@@ -98,11 +98,18 @@ test('scheduling instructions follow the mode: Chat gets the tool rule, Plan and
 
 test('text replies are concise in the main chat and detailed in a task conversation; voice keeps the spoken style', () => {
   assert.ok(frontendInstructions({}).startsWith(NOVA_VOICE_IDENTITY))
+  assert.match(frontendInstructions({}), /直接朗读/u)
+  assert.match(frontendInstructions({}), /语音协作/u)
   assert.ok(frontendInstructions({replyStyle: 'concise'}).startsWith(NOVA_TEXT_CONCISE_IDENTITY))
   assert.ok(frontendInstructions({replyStyle: 'detailed'}).startsWith(NOVA_TEXT_DETAILED_IDENTITY))
   assert.doesNotMatch(frontendInstructions({replyStyle: 'detailed'}), /口播/u)
   for (const style of ['concise', 'detailed'] as const) {
     const zh = frontendInstructions({replyStyle: style})
+    assert.doesNotMatch(zh, /直接朗读/u)
+    assert.doesNotMatch(zh, /不使用 Markdown/u)
+    assert.doesNotMatch(zh, /语音协作/u)
+    assert.match(zh, /文字协作/u)
+    assert.doesNotMatch(frontendInstructions({replyStyle: style}, false, 'en'), /body text is read aloud/u)
     for (const line of zh.split('\n')) assert.equal(typeof ENGLISH_SYSTEM_PROMPTS[line], 'string', line)
     for (const allowTools of [true, false]) {
       assert.doesNotMatch(cascadedResponseGuidance(allowTools, 'zh-CN', style), /口播/u)

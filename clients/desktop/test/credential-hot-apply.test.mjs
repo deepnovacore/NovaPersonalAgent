@@ -16,7 +16,7 @@ async function applyKeyChange({before, after, failDelivery = false, backendConne
   const requests = []
   let restarted = 0
   const context = vm.createContext({
-    configuredSpaceModelsPath: () => null, codingBlockedByCodex, desktopConfig: null, codexStatus: {status: 'ready'}, currentSettings: normalizeSettings({}), settingsRestartPending: false, settingsRecoveryAvailable: false,
+    configuredSpaceModelsPath: () => null, settingsChangeWaiting() { context.waits = (context.waits ?? 0) + 1 }, codingBlockedByCodex, desktopConfig: null, codexStatus: {status: 'ready'}, currentSettings: normalizeSettings({}), settingsRestartPending: false, settingsRecoveryAvailable: false,
     runtimeCapabilities: {modules: {coding: {enabled: true}}},
     backendSettings, publicSettings, applySettingsTransaction, lifecycleCoordinator: createLifecycleCoordinator(),
     planSecretChange, rotationPayload, backendStatus: {state: backendConnected ? 'connected' : 'stopped'},
@@ -42,7 +42,7 @@ async function applyKeyChange({before, after, failDelivery = false, backendConne
   const apply = source.slice(source.indexOf('async function applyDesktopSettings('), source.indexOf('function showOrbMenu('))
   vm.runInContext(`${live}\n${apply}\nglobalThis.applyDesktopSettings = applyDesktopSettings`, context)
   const result = await context.applyDesktopSettings({settingsPatch: patch})
-  return {result, requests, restarted, pending: context.settingsRestartPending}
+  return {result, requests, restarted, pending: context.settingsRestartPending, waits: context.waits ?? 0}
 }
 
 test('replacing a key in use is applied to the running backend without a restart', async () => {
@@ -53,8 +53,9 @@ test('replacing a key in use is applied to the running backend without a restart
 })
 
 test('a failed hand-over keeps the saved key and asks for a restart instead of losing the save', async () => {
-  const {result, pending, restarted} = await applyKeyChange({before: {dashscopeApiKey: 'old-key'}, after: {dashscopeApiKey: 'new-key'}, failDelivery: true})
+  const {result, pending, restarted, waits} = await applyKeyChange({before: {dashscopeApiKey: 'old-key'}, after: {dashscopeApiKey: 'new-key'}, failDelivery: true})
   assert.equal(result.saved, true); assert.equal(result.operationStatus, 'pending_restart'); assert.equal(pending, true); assert.equal(restarted, 0)
+  assert.equal(waits, 1, 'the waiting restart is counted before the reply, so it is applied by itself')
 })
 
 test('a first key, a module that copies keys, or a stopped backend still go through the restart path', async () => {

@@ -17,7 +17,7 @@ test('actual main applies a default-only change live without restarting, and rol
   for (const runtimeEnabled of [true, false]) for (const pendingRestart of [false, true]) for (const failDelivery of [false, true]) {
     let saved, runtimeBackend = 'codex', requestCount = 0, failComplete = false, savedCodingEnabled = runtimeEnabled
     const calls = []
-    const context = vm.createContext({
+    const context = vm.createContext({settingsChangeWaiting() {},
       configuredSpaceModelsPath: () => null, codingBlockedByCodex, desktopConfig: null, codexStatus: {status: 'ready'}, currentSettings: normalizeSettings({}), settingsRestartPending: false, settingsRecoveryAvailable: false,
       runtimeCapabilities: {modules: {coding: {enabled: runtimeEnabled}}},
       backendSettings, publicSettings, applySettingsTransaction, lifecycleCoordinator: createLifecycleCoordinator(),

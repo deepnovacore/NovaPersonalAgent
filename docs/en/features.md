@@ -35,7 +35,7 @@ Loop Camera (independent camera monitoring) is not offered in the desktop app; s
 - **NearSide on iOS and Android** runs Nova on the phone itself, in English or Chinese: chat, dictation, realtime voice, offline on-device models, a built-in Linux and browser, tasks, memory and schedules. See the [mobile guide](iphone.md).
 - **Days and widgets.** The Days page gathers your timeline, to-dos and reminders by day; iOS and Android both have home-screen widgets. See [Days and widgets](days-and-widgets.md).
 - **Experience code.** Without your own model or voice service, an experience code still gets you chat, calls and dictation, plus avatar video calls. See [Experience code](experience-code.md).
-- **Headless server** on Ubuntu 22.04+ x64 and macOS (Apple silicon): npm package `nova-personal-agent-server`, command `nearside-server`. See [Remote server](deployment/remote-server.md).
+- **Headless server** on Ubuntu 22.04+ x64 and macOS (Apple silicon): npm package `nova-personal-agent-server`, command `nearside-server`. See [NearSide server](../../server-cli/README.md).
 
 ## Limits
 

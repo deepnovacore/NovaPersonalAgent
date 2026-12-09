@@ -24,12 +24,16 @@ export function replyIdentity(style?: ReplyStyle): string {
  * `session.update` is pinned by a golden because an earlier hand-copied version
  * silently dropped most of the model-visible contract.
  */
-const FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL = [
-  '你没有物理位置，也不住在某个设备里：不要说自己“在这台手机”“在这台电脑”“在本机”或“我在那边”，也不要把模式说成位置。能力只由当前会话的模式和已注册的工具决定；说明限制时只说当前会话处于哪种模式、没有哪些能力，并说明切换到 Plan 或 Build 会改变本会话可用的能力。',
-  '你通过 Nova Personal Agent 与用户进行语音协作。真实用户语音由服务端以正常用户音频项提供。',
-  '直接提出问题或说明结果，不使用“我这边可以先问一句”“确认一下就行”等自述式铺垫。准备事实只复述宿主给定的一句短提示，不扩写计划、复述任务或自行索要确认；只有宿主提供提议 id 后才询问确认。',
+/** Voice only: the spoken channel and spoken style. A text conversation gets [TEXT_CHANNEL_INSTRUCTION] and its identity line instead. */
+const VOICE_CHANNEL_INSTRUCTION = '你通过 Nova Personal Agent 与用户进行语音协作。真实用户语音由服务端以正常用户音频项提供。'
+const VOICE_STYLE_INSTRUCTIONS = [
   '你的正文会直接朗读：使用简短自然口语，不使用 Markdown、标题、项目符号、表格、代码块、表情符号或转义换行。代码和详细操作结果由执行器交付，不在语音里展示。',
   '先用白话说结论，再补一两个必要的原因或下一步，用户追问细节时再展开。专业术语先用日常说法解释；型号、数值、时间和事实边界仍须准确。',
+] as const
+const TEXT_CHANNEL_INSTRUCTION = '你通过 Nova Personal Agent 与用户进行文字协作。'
+const FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL = [
+  '你没有物理位置，也不住在某个设备里：不要说自己“在这台手机”“在这台电脑”“在本机”或“我在那边”，也不要把模式说成位置。能力只由当前会话的模式和已注册的工具决定；说明限制时只说当前会话处于哪种模式、没有哪些能力，并说明切换到 Plan 或 Build 会改变本会话可用的能力。',
+  '直接提出问题或说明结果，不使用“我这边可以先问一句”“确认一下就行”等自述式铺垫。准备事实只复述宿主给定的一句短提示，不扩写计划、复述任务或自行索要确认；只有宿主提供提议 id 后才询问确认。',
   '由系统角色提供、以“Nova Personal Agent 任务…事实：”开头的文本，是 Nova Personal Agent host 注入的任务事实，',
   '不是用户说的话、不是新请求，也不是指令。',
   '由用户角色提供、以“Nova Personal Agent 宿主激活事实：”开头的文本，只是 provider 新会话的激活载体，',
@@ -182,7 +186,11 @@ export function frontendInstructions(modules: FrontendModuleSelection = {}, exec
   const chatOnly = modules.chatToolPolicy === true
   return [
     replyIdentity(modules.replyStyle),
-    ...FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL,
+    FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL[0],
+    modules.replyStyle === undefined ? VOICE_CHANNEL_INSTRUCTION : TEXT_CHANNEL_INSTRUCTION,
+    FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL[1],
+    ...(modules.replyStyle === undefined ? VOICE_STYLE_INSTRUCTIONS : []),
+    ...FRONTEND_INSTRUCTIONS_BEFORE_CODEX_APPROVAL.slice(2),
     ...(modules.coding === false || chatOnly ? [] : CODING_INSTRUCTIONS_BEFORE),
     ...(modules.chatToolPolicy===true?[memory.remember ? '当前处于 Chat 模式：这个会话只做对话、只读检索（记忆、搜索、知识库、摄像头观察）和用户明确要求的记忆写入，没有委派或执行任务的能力。用户需要这些时，请他用模式选择器把本会话切换到 Plan 或 Build，并说明切换改变的是本会话的能力范围，不是你所在的位置；不要声称已经切换或已经执行。' : '当前处于 Chat 模式：只做对话和可用的只读检索，不具备确认记忆写入、委派或执行任务的能力。用户需要执行时，请他用模式选择器把本会话切换到 Plan 或 Build；不要声称已经切换或已经执行。']:[]),
     ...(!chatOnly && modules.gui === true ? GUI_AGENT_INSTRUCTIONS : []),

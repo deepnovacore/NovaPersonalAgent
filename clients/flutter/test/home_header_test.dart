@@ -189,4 +189,52 @@ void main() {
     await tester.pump();
     expect(find.text('正在用这台手机上的模型'), findsOneWidget);
   });
+
+  for (final width in [320.0, 375.0]) {
+    for (final speaker in [false, true]) {
+      testWidgets('the folded on-device pill fits at $width pt'
+          '${speaker ? ' beside the speaker key' : ''}', (tester) async {
+        tester.view.physicalSize = Size(width, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final avatar = PetAvatarStore();
+        addTearDown(avatar.dispose);
+        final folded = ValueNotifier(true), onDevice = ValueNotifier(true);
+        addTearDown(folded.dispose);
+        addTearDown(onDevice.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: novaTheme(),
+            home: Scaffold(
+              appBar: NovaHomeHeader(
+                avatar: avatar,
+                collapsed: folded,
+                onDevice: onDevice,
+                leading: SettingsKey(onPressed: () {}),
+                onCall: () {},
+                speaker: speaker
+                    ? HeaderKey(
+                        key: const ValueKey('home.speaker'),
+                        icon: Icons.volume_up,
+                        tooltip: 'Mute read-aloud',
+                        onPressed: () {},
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('home.pill')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        final pill = tester.getRect(find.byKey(const ValueKey('home.pill')));
+        final call = tester.getRect(find.byKey(const ValueKey('home.call')));
+        expect(pill.right, lessThanOrEqualTo(call.left + .5));
+        // With one key on the right there is room for the label.
+        if (!speaker) {
+          expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
+        }
+      });
+    }
+  }
 }
