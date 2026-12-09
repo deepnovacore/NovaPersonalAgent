@@ -312,6 +312,10 @@ class _PersonaPageState extends State<PersonaPage> {
     }
   }
 
+  /// A pick of the person's own is being read and checked; an import's
+  /// portrait shows its progress in the import row instead.
+  bool _picking = false;
+
   Future<void> _changePortrait() async {
     final avatar = widget.avatar;
     final choice = await showNovaActions(
@@ -320,7 +324,7 @@ class _PersonaPageState extends State<PersonaPage> {
       actions: [
         (
           value: 'pick',
-          label: t('从相册选择', 'Choose from photos'),
+          label: t('从相册选图片或待机视频', 'Choose an image or idle video (MP4)'),
           destructive: false,
         ),
         if (avatar.hasCustom)
@@ -331,7 +335,14 @@ class _PersonaPageState extends State<PersonaPage> {
           ),
       ],
     );
-    if (choice == 'pick') await avatar.pickCustomImage();
+    if (choice == 'pick') {
+      setState(() => _picking = true);
+      try {
+        await avatar.pickCustomImage();
+      } finally {
+        if (mounted) setState(() => _picking = false);
+      }
+    }
     if (choice == 'reset') await avatar.resetToDefault();
   }
 
@@ -541,6 +552,22 @@ class _PersonaPageState extends State<PersonaPage> {
       '无法读取这张图片，请换一张。',
       'Could not read this image. Try another one.',
     ),
+    'video_too_large' => t(
+      '视频超过 8 MB，请选小一点的。',
+      'The video is larger than 8 MB. Choose a smaller one.',
+    ),
+    'video_too_long' => t(
+      '待机视频最长 15 秒，请剪短一点再选。',
+      'Idle videos can be up to 15 seconds. Trim it and try again.',
+    ),
+    'video_too_small' => t(
+      '视频太小，短边至少 256 像素。',
+      'The video is too small. Its short side needs at least 256 pixels.',
+    ),
+    'video_decode_failed' => t(
+      '无法播放这段视频，请换一段。',
+      'Could not play this video. Try another one.',
+    ),
     _ => t('未能保存形象，请重试。', 'Could not save the portrait. Please retry.'),
   };
 
@@ -695,12 +722,28 @@ class _PersonaPageState extends State<PersonaPage> {
             children: [
               GestureDetector(
                 onTap: change,
-                child: PetAvatar(
-                  store: widget.avatar,
-                  size: 96,
-                  borderRadius: BorderRadius.circular(48),
+                // Board 12-09: while a pick is read and checked, the old
+                // portrait fades and a thin ring turns around it.
+                child: AnimatedOpacity(
+                  opacity: _picking && widget.avatar.busy ? .55 : 1,
+                  duration: const Duration(milliseconds: 150),
+                  child: PetAvatar(
+                    store: widget.avatar,
+                    size: 96,
+                    borderRadius: BorderRadius.circular(48),
+                  ),
                 ),
               ),
+              if (_picking && widget.avatar.busy)
+                SizedBox.square(
+                  key: const ValueKey('persona.portrait.busy'),
+                  dimension: 100,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    color: Nova.accent,
+                    backgroundColor: Nova.accent.withValues(alpha: .18),
+                  ),
+                ),
               PositionedDirectional(
                 end: 0,
                 bottom: 0,

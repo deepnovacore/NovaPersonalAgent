@@ -7,14 +7,19 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail_platform_interface.dart'
+    show FcVideoThumbnailTime, FcVideoThumbnailTimeUnit;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
 import '../persona/persona.dart';
 import '../space/space_identity.dart';
 import '../space/space_storage.dart';
+import 'pet_avatar_video.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy:
@@ -24,7 +29,8 @@ const petAvatarAsset = 'assets/pets/nova.png';
 /// The same Nova's idle loop, shown wherever the default avatar is drawn.
 const petAvatarAnimatedAsset = 'assets/pets/nova.webp';
 
-/// Preference key holding `{"mode":"default"|"custom","path":...}` as JSON.
+/// Preference key holding `{"mode":"default"|"custom","path":...,
+/// "kind":"image"|"video"}` as JSON.
 const petAvatarPreferenceKey = 'nova.petAvatar';
 
 /// Largest accepted gallery file; larger images are rejected before decode.
@@ -38,6 +44,19 @@ const petAvatarMaxDimension = 512;
 /// The byte limit matches the runtime's persona avatar limit.
 const petAvatarMaxAnimatedBytes = 1500000;
 const petAvatarMaxAnimatedDimension = 1024;
+
+/// An idle video (MP4, or the QuickTime MOV a phone's photo library hands
+/// over) is kept as it is within these bounds; a first-frame poster PNG
+/// stands in wherever the video does not play. A little over the 15 s
+/// allows for container rounding.
+const petAvatarMaxVideoDuration = Duration(milliseconds: 15500);
+const petAvatarMinVideoSide = 256;
+
+/// Suffix of a video portrait's poster, next to it under the same stem.
+const petAvatarPosterSuffix = '-poster.png';
+
+/// A video portrait's duration and frame size, as its player reads them.
+typedef PetAvatarVideoInfo = ({Duration duration, Size size});
 
 /// Versioned prefix written under the application-support directory. A new
 /// file name makes Flutter's FileImage cache see a new provider identity.
@@ -179,6 +198,88 @@ String _extensionOf(String path) {
   return dot < 0 ? 'png' : name.substring(dot + 1);
 }
 
+/// HEIF and AVIF stills share the video container's `ftyp` box.
+const _stillBrands = {
+  'heic',
+  'heix',
+  'heim',
+  'heis',
+  'hevc',
+  'hevx',
+  'mif1',
+  'mif2',
+  'miaf',
+  'msf1',
+  'avif',
+  'avis',
+  'avci',
+  'MiHA',
+  'MiHB',
+  'MiHE',
+  'jxl ',
+};
+
+/// `mp4` or `mov` when [bytes] start like an ISO media video, else null.
+String? petAvatarVideoExtension(Uint8List bytes) {
+  if (bytes.length < 12) return null;
+  if (ascii.decode(bytes.sublist(4, 8), allowInvalid: true) != 'ftyp') {
+    return null;
+  }
+  final brand = ascii.decode(bytes.sublist(8, 12), allowInvalid: true);
+  if (_stillBrands.contains(brand)) return null;
+  return brand == 'qt  ' ? 'mov' : 'mp4';
+}
+
+/// Whether [path] is a video portrait, by the extension it was saved with.
+bool petAvatarIsVideo(String path) {
+  final ext = _extensionOf(path).toLowerCase();
+  return ext == 'mp4' || ext == 'mov';
+}
+
+/// Where the poster of the video portrait at [video] is kept.
+String petAvatarPosterOf(String video) {
+  final dot = video.lastIndexOf('.');
+  final stem = dot > video.lastIndexOf(Platform.pathSeparator)
+      ? video.substring(0, dot)
+      : video;
+  return '$stem$petAvatarPosterSuffix';
+}
+
+Future<PetAvatarVideoInfo?> _probeWithPlayer(String path) async {
+  final controller = VideoPlayerController.file(
+    File(path),
+    videoPlayerOptions: petAvatarVideoOptions,
+  );
+  try {
+    await controller.initialize().timeout(const Duration(seconds: 10));
+    final value = controller.value;
+    if (value.hasError) return null;
+    return (duration: value.duration, size: value.size);
+  } catch (_) {
+    return null;
+  } finally {
+    unawaited(controller.dispose().catchError((_) {}));
+  }
+}
+
+/// Writes the first frame of [video] to [poster] through the platform's own
+/// frame reader.
+Future<bool> _posterWithThumbnail(String video, String poster) async {
+  try {
+    return await FcNativeVideoThumbnail().saveThumbnailToFile(
+      srcFile: video,
+      destFile: poster,
+      width: petAvatarMaxDimension,
+      height: petAvatarMaxDimension,
+      format: 'png',
+      // Without it Android picks a "representative" frame, not the first.
+      at: FcVideoThumbnailTime(0, FcVideoThumbnailTimeUnit.milliseconds),
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Owns the selected pet avatar, persisted locally as JSON in
 /// [shared_preferences] and as a resized PNG in the application-support
 /// directory. Nothing leaves this device.
@@ -194,6 +295,8 @@ class PetAvatarStore extends ChangeNotifier {
     Future<Directory> Function()? supportDirectory,
     Future<Uint8List?> Function()? pickImage,
     Future<bool> Function(String value)? writePreference,
+    Future<PetAvatarVideoInfo?> Function(String path)? probeVideo,
+    Future<bool> Function(String video, String poster)? writePoster,
   }) => PetAvatarStore._(
     space,
     persona,
@@ -203,6 +306,8 @@ class PetAvatarStore extends ChangeNotifier {
             : () => SpaceStorage.directory(space: space)),
     pickImage,
     writePreference,
+    probeVideo ?? _probeWithPlayer,
+    writePoster ?? _posterWithThumbnail,
   );
 
   PetAvatarStore._(
@@ -211,6 +316,8 @@ class PetAvatarStore extends ChangeNotifier {
     this._supportDirectory,
     this._pickImage,
     this._writePreference,
+    this._probeVideo,
+    this._writePoster,
   ) {
     _open.add(this);
     _defaultAsset = _presetAsset();
@@ -258,6 +365,8 @@ class PetAvatarStore extends ChangeNotifier {
   final Future<Directory> Function() _supportDirectory;
   final Future<Uint8List?> Function()? _pickImage;
   final Future<bool> Function(String value)? _writePreference;
+  final Future<PetAvatarVideoInfo?> Function(String path) _probeVideo;
+  final Future<bool> Function(String video, String poster) _writePoster;
 
   bool _loaded = false, _busy = false, _disposed = false;
 
@@ -272,8 +381,33 @@ class PetAvatarStore extends ChangeNotifier {
   /// Whether a pick/resize/write is in progress.
   bool get busy => _busy;
 
-  /// Absolute path of the resized custom PNG, or null for the default avatar.
+  /// Absolute path of the custom portrait (a resized PNG, an animated WebP
+  /// or GIF, or an idle video), or null for the default avatar.
   String? get customPath => _customPath;
+
+  /// Whether the custom portrait is an idle video.
+  bool get isVideo => _customPath != null && petAvatarIsVideo(_customPath!);
+
+  /// The poster of a video portrait, whether or not it is there yet.
+  String? get posterPath => isVideo ? petAvatarPosterOf(_customPath!) : null;
+
+  /// The custom portrait as an image file, for anything that cannot play a
+  /// video (small icons, native views, a call's placeholder): the poster of
+  /// a video, the file itself otherwise. Null for the default avatar or
+  /// when the file is missing.
+  String? get stillPath {
+    if (!customFileExists) return null;
+    final poster = posterPath;
+    if (poster == null) return _customPath;
+    if (poster != _checkedPoster) {
+      _checkedPoster = poster;
+      _posterExists = File(poster).existsSync();
+    }
+    return _posterExists ? poster : null;
+  }
+
+  String? _checkedPoster;
+  bool _posterExists = false;
 
   /// Last failure code (`image_too_large`, `image_decode_failed`, ...).
   String? get error => _error;
@@ -284,6 +418,7 @@ class PetAvatarStore extends ChangeNotifier {
 
   void _notify() {
     _checkedPath = null;
+    _checkedPoster = null;
     if (!_disposed) notifyListeners();
   }
 
@@ -362,12 +497,17 @@ class PetAvatarStore extends ChangeNotifier {
     try {
       final directory = await _supportDirectory();
       if (!await directory.exists()) return;
+      final keep = {
+        for (final path in [..._kept, ?_customPath]) ...[
+          path,
+          if (petAvatarIsVideo(path)) petAvatarPosterOf(path),
+        ],
+      };
       await for (final entry in directory.list()) {
         final name = entry.path.split(Platform.pathSeparator).last;
         if (entry is File &&
             name.startsWith(petAvatarUndoPrefix) &&
-            !_kept.contains(entry.path) &&
-            entry.path != _customPath) {
+            !keep.contains(entry.path)) {
           await _deleteAvatarFile(entry.path);
         }
       }
@@ -411,7 +551,11 @@ class PetAvatarStore extends ChangeNotifier {
   /// Callers must not delete the previous file until this returns true, or a
   /// restart would point preferences at a deleted image.
   Future<bool> _persist() async {
-    final value = jsonEncode({'mode': mode, 'path': _customPath});
+    final value = jsonEncode({
+      'mode': mode,
+      'path': _customPath,
+      if (hasCustom) 'kind': isVideo ? 'video' : 'image',
+    });
     final write = _writePreference;
     if (write != null) {
       try {
@@ -508,29 +652,31 @@ class PetAvatarStore extends ChangeNotifier {
     try {
       final bytes = await read();
       if (bytes == null) return false;
+      final video = petAvatarVideoExtension(bytes);
       if (bytes.length > petAvatarMaxInputBytes) {
-        _error = 'image_too_large';
+        _error = video == null ? 'image_too_large' : 'video_too_large';
         return false;
       }
-      // An animated portrait is kept byte for byte; everything else becomes
-      // a bounded still PNG.
-      final animated = await petAvatarAnimatedExtension(bytes);
-      final png = animated == null ? await scalePetAvatarPng(bytes) : bytes;
+      // An animated portrait or an idle video is kept byte for byte;
+      // everything else becomes a bounded still PNG.
+      final animated = video == null
+          ? await petAvatarAnimatedExtension(bytes)
+          : null;
+      final png = video == null && animated == null
+          ? await scalePetAvatarPng(bytes)
+          : bytes;
       final directory = await _supportDirectory();
       await directory.create(recursive: true);
       // Write a brand-new versioned file first: a failed write never truncates
       // the current avatar, and a successful one gives FileImage a new identity.
       final next = File(
-        '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${animated ?? 'png'}',
+        '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${video ?? animated ?? 'png'}',
       );
       try {
         await next.writeAsBytes(png, flush: true);
+        if (video != null) await _checkVideo(next.path);
       } catch (_) {
-        try {
-          await next.delete();
-        } catch (_) {
-          // A partial file is best-effort cleanup; the old avatar is untouched.
-        }
+        await _deleteFiles(next.path);
         rethrow;
       }
       final previous = _customPath;
@@ -544,7 +690,7 @@ class PetAvatarStore extends ChangeNotifier {
         _revision++;
         _error = 'image_failed';
         // A failed platform write may still change the preference cache.
-        if (await _persist()) await _deleteAvatarFile(next.path);
+        if (await _persist()) await _deleteFiles(next.path);
         return false;
       }
       _loaded = true;
@@ -570,6 +716,65 @@ class PetAvatarStore extends ChangeNotifier {
     }
   }
 
+  /// Throws unless the video at [path] plays, is short and large enough,
+  /// and its poster could be written.
+  Future<void> _checkVideo(String path) async {
+    final info = await _probeVideo(path);
+    if (info == null || info.size.isEmpty) {
+      throw const PetAvatarFailure('video_decode_failed');
+    }
+    if (info.duration > petAvatarMaxVideoDuration) {
+      throw const PetAvatarFailure('video_too_long');
+    }
+    if (info.size.shortestSide < petAvatarMinVideoSide) {
+      throw const PetAvatarFailure('video_too_small');
+    }
+    final poster = petAvatarPosterOf(path);
+    if (!await _writePoster(path, poster)) {
+      throw const PetAvatarFailure('video_decode_failed');
+    }
+    // Bounded and known to decode, like any still portrait.
+    final file = File(poster);
+    final Uint8List png;
+    try {
+      png = await scalePetAvatarPng(await file.readAsBytes());
+    } catch (_) {
+      throw const PetAvatarFailure('video_decode_failed');
+    }
+    await file.writeAsBytes(png, flush: true);
+  }
+
+  /// Removes a file this store wrote and failed to install, poster and all.
+  Future<void> _deleteFiles(String path) async {
+    for (final file in [
+      path,
+      if (petAvatarIsVideo(path)) petAvatarPosterOf(path),
+    ]) {
+      try {
+        await File(file).delete();
+      } catch (_) {
+        // A partial file is best-effort cleanup; the old avatar is untouched.
+      }
+    }
+  }
+
+  /// Renames [from] to [to], a video's poster along with it.
+  static Future<String> _move(String from, String to) async {
+    final moved = (await File(from).rename(to)).path;
+    if (petAvatarIsVideo(from)) {
+      try {
+        await File(petAvatarPosterOf(from)).rename(petAvatarPosterOf(moved));
+      } catch (_) {
+        // A poster that will not move goes: the video falls back to the
+        // default where it is drawn, and no file is left under the old stem.
+        try {
+          await File(petAvatarPosterOf(from)).delete();
+        } catch (_) {}
+      }
+    }
+    return moved;
+  }
+
   /// Moves [path] under the undo prefix. Only a file this store wrote in
   /// its own directory is moved; anything else, or a file that won't move,
   /// stays where it is.
@@ -585,9 +790,10 @@ class PetAvatarStore extends ChangeNotifier {
       return kept;
     }
     try {
-      kept = (await File(path).rename(
+      kept = await _move(
+        path,
         '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(path)}',
-      )).path;
+      );
     } catch (_) {}
     _kept.add(kept);
     return kept;
@@ -611,9 +817,10 @@ class PetAvatarStore extends ChangeNotifier {
       final name = kept?.split(Platform.pathSeparator).last ?? '';
       if (kept != null && name.startsWith(petAvatarUndoPrefix)) {
         final directory = await _supportDirectory();
-        path = (await File(kept).rename(
+        path = await _move(
+          kept,
           '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(kept)}',
-        )).path;
+        );
         _kept.remove(kept);
       }
       _customPath = path;
@@ -626,7 +833,7 @@ class PetAvatarStore extends ChangeNotifier {
         _error = 'image_failed';
         if (path != null) {
           try {
-            _kept.add((await File(path).rename(kept!)).path);
+            _kept.add(await _move(path, kept!));
           } catch (_) {
             _kept.add(path);
           }
@@ -655,11 +862,15 @@ class PetAvatarStore extends ChangeNotifier {
     await _deleteAvatarFile(kept);
   }
 
+  /// One library pick for a photo or an idle video.
   Future<Uint8List?> _pickFromGallery() async {
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    final picked = await ImagePicker().pickMedia();
     if (picked == null) return null;
     if (await picked.length() > petAvatarMaxInputBytes) {
-      throw const PetAvatarFailure('image_too_large');
+      final video =
+          (picked.mimeType?.startsWith('video/') ?? false) ||
+          petAvatarIsVideo(picked.path);
+      throw PetAvatarFailure(video ? 'video_too_large' : 'image_too_large');
     }
     return picked.readAsBytes();
   }
@@ -692,11 +903,16 @@ class PetAvatarStore extends ChangeNotifier {
         name != petAvatarLegacyFileName) {
       return;
     }
-    try {
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-    } catch (_) {
-      // The file may already be gone or on read-only storage.
+    for (final each in [
+      path,
+      if (petAvatarIsVideo(path)) petAvatarPosterOf(path),
+    ]) {
+      try {
+        final file = File(each);
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // The file may already be gone or on read-only storage.
+      }
     }
   }
 
@@ -745,7 +961,26 @@ class PetAvatar extends StatelessWidget {
       final Widget image;
       // A missing file falls back immediately; a corrupt file fails inside
       // Image.file and uses the same error builder.
-      if (path != null && store.customFileExists) {
+      if (path != null && store.customFileExists && store.isVideo) {
+        // The poster stands in for every case the video does not play.
+        final poster = store.stillPath;
+        final still = poster == null
+            ? fallback
+            : Image.file(
+                File(poster),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                cacheWidth: decodeWidth,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, _, _) => fallback,
+              );
+        final plays =
+            size >= petAvatarAnimatedMinSize &&
+            !MediaQuery.disableAnimationsOf(context);
+        image = plays ? PetAvatarVideo(path: path, placeholder: still) : still;
+      } else if (path != null && store.customFileExists) {
         // Image itself pauses on the first frame under reduced motion.
         image = TickerMode(
           enabled: size >= petAvatarAnimatedMinSize,

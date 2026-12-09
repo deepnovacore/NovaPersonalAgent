@@ -84,7 +84,8 @@ Future<void Function()> bindTaskAvatar(
   var disposed = false;
   Future<void> apply() async {
     final current = ++revision;
-    final path = store.customPath;
+    // The native view takes an image: a video portrait gives its poster.
+    final path = store.stillPath;
     // A missing or unreadable portrait shows the default, as in the App.
     if (path != null && await _decodes(path)) {
       if (disposed || current != revision) return;
