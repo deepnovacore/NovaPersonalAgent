@@ -67,18 +67,36 @@ const EXCLUDED = new Set(['DESKTOP_TOKEN', 'DESKTOP_READY_ENDPOINT', 'CODEX_RESO
 // Process plumbing of the app itself (Electron, macOS session, terminals, npm).
 const EXCLUDED_PREFIX = /^(?:ELECTRON_|XPC_|__CF|Apple_|SSH_|TERM_|npm_|VSCODE_|ITERM_|LC_|SECURITYSESSIONID|LaunchInstanceID|MallocNano)/u
 
+// Inherited from whatever started the app, and still meant for the runtime.
+const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']
+
 /**
- * Everything the desktop's runtime was launched with, the inherited values included (an isolated Space's
- * NOVA_SPACE_HOST_CONFIG or a proxy come from the parent), minus the app's own process plumbing and per-launch
- * endpoints. `base` is the launch environment before main attached in-process brokers (ChatGPT, local engine), which
- * stop with the app. Empty values stay: the service must not fall back to its server.env for a key the desktop cleared.
+ * The inherited names the service may receive: the runtime's declared variables (not the desktop-private ones), the
+ * proxy settings, and the variables the capability registry references as `${NAME}`.
  */
-export function handoffEnvironment(base, extra = {}) {
+export function inheritableNames(contract = [], capabilitiesDocument = null) {
+  const names = new Set(PROXY_NAMES)
+  for (const entry of contract) if (entry.owner !== 'host_private') names.add(entry.name)
+  for (const match of JSON.stringify(capabilitiesDocument ?? null).matchAll(/\$\{([A-Z_][A-Z0-9_]*)\}/gu)) names.add(match[1])
+  return names
+}
+
+/**
+ * What the desktop's runtime was launched with, minus the app's own process plumbing and per-launch endpoints.
+ * Values main set from the user's settings always go; a value only inherited unchanged from `inherited` (the app's own
+ * environment, which may hold unrelated secrets of the user's shell) goes only when `allow` names it, as an isolated
+ * Space's NOVA_SPACE_HOST_CONFIG or a proxy does. `base` is the launch environment before main attached in-process
+ * brokers (ChatGPT, local engine), which stop with the app. Empty values stay: the service must not fall back to its
+ * server.env for a key the desktop cleared.
+ */
+export function handoffEnvironment(base, extra = {}, {inherited = {}, allow = new Set()} = {}) {
   const out = {}
-  for (const [key, value] of Object.entries({...base, ...extra})) {
+  for (const [key, value] of Object.entries(base)) {
     if (typeof value !== 'string' || EXCLUDED.has(key) || EXCLUDED_PREFIX.test(key) || !/^[A-Z_][A-Z0-9_]*$/u.test(key)) continue
+    if (inherited[key] === value && !allow.has(key)) continue
     out[key] = value
   }
+  for (const [key, value] of Object.entries(extra)) if (typeof value === 'string') out[key] = value
   return out
 }
 

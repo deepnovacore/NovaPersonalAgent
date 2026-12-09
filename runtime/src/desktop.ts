@@ -36,6 +36,7 @@ export {
 export {describeMissingBlockingEnvironment, resolveModelRoute, type ResolvedModelRoute} from './config/config.js'
 export {describeHostBlockingEnvironment} from './data-space/config.js'
 export {stripLikePython} from './text/python-text.js'
+export {environmentContract} from './config/environment-contract.js'
 import {taskActionSchema} from './desktop/desktop-tasks.js'
 import { timingSafeEqual } from 'node:crypto'
 import { createConnection } from 'node:net'

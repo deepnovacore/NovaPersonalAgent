@@ -2,7 +2,7 @@ import {ClientPairing} from './server/client-pairing.js'
 import {SpaceAdmin} from './server/space-admin.js'
 /** Headless production service. No Electron, parent-port, or stdin lifecycle dependency. */
 import {fileURLToPath, pathToFileURL} from 'node:url'
-import {readFileSync, writeFileSync} from 'node:fs'
+import {readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {parseEnv} from 'node:util'
 import type {ChildProcess} from 'node:child_process'
 import type {OwnerLock} from './config/data-root.js'
@@ -213,7 +213,10 @@ async function runSharedSupervisor({environment, stop, onDiagnostic, spawnTurn, 
     try { last = (JSON.parse(readFileSync(statePath, 'utf8')) as {last_run?: unknown}).last_run ?? null } catch { /* first run */ }
     // A run counts from a turn process that actually started, never from a retry that only backed off.
     if (next === 'standby' && runningSince !== undefined) { last = {from: runningSince, to: now}; runningSince = undefined }
-    try { writeFileSync(statePath, JSON.stringify({state: next, since: now, last_run: last}), {mode: 0o600}) } catch { /* display only */ }
+    // Written aside and renamed, so the desktop reading it never sees half a file.
+    const temporary = `${statePath}.${process.pid}.tmp`
+    try { writeFileSync(temporary, JSON.stringify({state: next, since: now, last_run: last}), {mode: 0o600}); renameSync(temporary, statePath) }
+    catch { rmSync(temporary, {force: true}) /* display only */ }
   }
   return await runSharedHost({stop, onDiagnostic, onState, presenceHeld: held, ...(pollMs === undefined ? {} : {pollMs}),
     runOnce: turn => new Promise<number>(resolve => {

@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, statSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseEnv} from 'node:util'
-import {handoffEnvironment, handoffLocks, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
+import {handoffEnvironment, handoffLocks, inheritableNames, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
 
 test('handoff keeps the launch environment (inherited values too), drops process plumbing and per-launch values', () => {
   const base = {PATH: '/bin', HOME: '/h', XPC_SERVICE_NAME: 'x', ELECTRON_RUN_AS_NODE: '1', DESKTOP_TOKEN: 'a'.repeat(32),
@@ -13,6 +13,17 @@ test('handoff keeps the launch environment (inherited values too), drops process
   const env = handoffEnvironment(base, {NOVA_SPACE_CREDENTIALS_KEY: 'k'})
   assert.deepEqual(env, {NOVA_SPACE_HOST_CONFIG: '/space.json', HTTPS_PROXY: 'http://p', PIPELINE_MODE: 'cascaded',
     MODEL_ROUTES: '{"a":"b"}', DEEPSEEK_API_KEY: '', NOVA_SPACE_CREDENTIALS_KEY: 'k'})
+})
+
+test('an unrelated secret only inherited from the shell never reaches the handoff file', () => {
+  const inherited = {AWS_SECRET_ACCESS_KEY: 'aws', GITHUB_TOKEN: 'gh', HTTPS_PROXY: 'http://p', NOVA_SPACE_HOST_CONFIG: '/s.json',
+    MCP_TOKEN: 'mcp', DEEPSEEK_API_KEY: 'from-shell', LOCAL_ENGINE_BASE_URL: 'http://127.0.0.1:1'}
+  // Main set DEEPSEEK_API_KEY from the user's settings: a set value always goes, whatever the shell had.
+  const base = {...inherited, DEEPSEEK_API_KEY: 'from-settings', PIPELINE_MODE: 'cascaded'}
+  const allow = inheritableNames([{name: 'NOVA_SPACE_HOST_CONFIG', owner: 'core'}, {name: 'LOCAL_ENGINE_BASE_URL', owner: 'host_private'}],
+    {mcpServers: {x: {headers: {Authorization: 'Bearer ${MCP_TOKEN}'}}}})
+  const env = handoffEnvironment(base, {}, {inherited, allow})
+  assert.deepEqual(env, {HTTPS_PROXY: 'http://p', NOVA_SPACE_HOST_CONFIG: '/s.json', MCP_TOKEN: 'mcp', DEEPSEEK_API_KEY: 'from-settings', PIPELINE_MODE: 'cascaded'})
 })
 
 test('handoff text round-trips through parseEnv; unrepresentable values are skipped', () => {

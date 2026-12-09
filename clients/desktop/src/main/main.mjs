@@ -25,11 +25,11 @@ import {createBackendControl, classifyBackendFailure, configWarnings, startupErr
 import {codingBackendStatus, codingBlockedByCodex} from './coding-settings.mjs'
 import {ensureBuiltInSkills, listSkills} from './skills-dir.mjs'
 import {createLifecycleCoordinator, canonicalInstalledExecutable, canonicalInstalledInvocation, inspectCodexVersion, prepareDesktopStartup, reportStartupFailure, startupFailureCode, createConfigurationAttempt, runConfigurationStage, configurationTimeout} from './desktop-startup.mjs'
-import {FeishuConnector, MODEL_CATALOG, VISION_MODELS} from '@nova-personal-agent/runtime/desktop'
+import {FeishuConnector, MODEL_CATALOG, VISION_MODELS, environmentContract} from '@nova-personal-agent/runtime/desktop'
 import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './desktop-identity.mjs'
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
 import {createBackgroundService, serviceHomeFor} from './background-service.mjs'
-import {claimDesktopPresence, handoffEnvironment, handoffLocks, readPendingCredentialWrites, removeHandoff, waitForRuntimeRelease, writeHandoff, writePrivateFile} from './shared-host.mjs'
+import {claimDesktopPresence, handoffEnvironment, handoffLocks, inheritableNames, readPendingCredentialWrites, removeHandoff, waitForRuntimeRelease, writeHandoff, writePrivateFile} from './shared-host.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createTelemetry, telemetryCrash, telemetryOsMajor, telemetryPlatform, telemetryPost, TELEMETRY_DOCS_URL} from './telemetry.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
@@ -883,7 +883,8 @@ async function writeHandoffNow() {
     const launch = backendLaunchSpec({...handoffInputs, token: '0'.repeat(32), readyEndpoint: '127.0.0.1:9', parentEnv: process.env,
       settings, decryptedSecrets, capabilitiesDocument, resolvedConfig: desktopConfig})
     if (handoffInputs.codingUnavailable) launch.env.CODING_MODULE_ENABLED = 'false'
-    const env = handoffEnvironment(launch.env, handoffCredentialsKey ? {NOVA_SPACE_CREDENTIALS_KEY: handoffCredentialsKey} : {})
+    const env = handoffEnvironment(launch.env, handoffCredentialsKey ? {NOVA_SPACE_CREDENTIALS_KEY: handoffCredentialsKey} : {},
+      {inherited: process.env, allow: inheritableNames(environmentContract, capabilitiesDocument)})
     // A token borrowed from the gh CLI is promised to stay in memory; the service's own gh login is used instead.
     if (settings.githubAuth === 'gh') delete env.NOVA_GITHUB_TOKEN
     const credentials = handoffCredentialsKey && spaceCredentialsEnabled

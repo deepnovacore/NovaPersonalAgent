@@ -65,7 +65,8 @@ export function useBuildSteps(c:any,renderNarration:(text:string,first:boolean)=
    </React.Fragment>
   })
  }
- return {key:JSON.stringify([items,error,prefs]),hasNarration:(id:string)=>items.some(step=>step.message_id===id&&Boolean(step.narration)),forMessage:(id:string)=>withHandoff(items,items.filter(step=>step.message_id===id),c.selectedConversation?.build?.handoff,id,group),remaining:(ids:Set<string>)=>{const groups=new Map<string,any[]>();for(const step of items.filter(step=>!ids.has(step.message_id??''))){const key=step.message_id??'unlinked';groups.set(key,[...(groups.get(key)??[]),step])}return <>{[...groups].map(([key,steps])=>group(steps,key))}{error&&<div className="build-log-notice"><TriangleAlert size={16}/><span>{t('工具日志暂不可用。')} {error}</span><Action onClick={()=>setRetry(v=>v+1)}><RefreshCw size={14}/>{t('重试')}</Action></div>}</>}}
+ const handoff=c.selectedConversation?.build?.handoff
+ return {key:JSON.stringify([items,error,prefs,handoff??null]),hasNarration:(id:string)=>items.some(step=>step.message_id===id&&Boolean(step.narration)),forMessage:(id:string)=>withHandoff(items,items.filter(step=>step.message_id===id),handoff,id,group),remaining:(ids:Set<string>)=>{const groups=new Map<string,any[]>();for(const step of items.filter(step=>!ids.has(step.message_id??''))){const key=step.message_id??'unlinked';groups.set(key,[...(groups.get(key)??[]),step])}return <>{[...groups].map(([key,steps])=>withHandoff(items,steps,handoff,key,group))}{error&&<div className="build-log-notice"><TriangleAlert size={16}/><span>{t('工具日志暂不可用。')} {error}</span><Action onClick={()=>setRetry(v=>v+1)}><RefreshCw size={14}/>{t('重试')}</Action></div>}</>}}
 }
 /** Where the other side took over a Build (a desktop <-> background handoff): a divider between the steps before and after, never a message in the user's name. */
 const stepTime=(step:any)=>Date.parse(step.started_at??step.created_at??'')
