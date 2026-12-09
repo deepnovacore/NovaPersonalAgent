@@ -7,6 +7,7 @@ import {OpLog, type OpLogFile} from '../src/ledger-v2/op-log.js'
 import {WorkModel, taskKey} from '../src/ledger-v2/work-log.js'
 import {SpaceApprovals} from '../src/personal-agent/space-approvals.js'
 import {ApprovalReleased, SpaceTasks, TASK_EXPIRY_MS, TASK_RECONFIRM_MS, resultMessageId, type TaskExecutor, type TaskResultMessage, type TaskRunInput, type TaskRunResult} from '../src/personal-agent/space-tasks.js'
+import type {TaskMode} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 15 §P4 on the desktop runtime: delegated tasks between devices on the work log, over the in-process hub.
@@ -31,7 +32,7 @@ async function keepAlive<T>(wait: Promise<T>): Promise<T> {
   try { return await wait } finally { clearInterval(timer) }
 }
 
-function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, stepsFile?: string, parkedFile?: string} = {}) {
+function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: boolean, clock?: {now: number}, file?: OpLogFile, holdMs?: number, failDeliver?: number, stepsFile?: string, parkedFile?: string, mode?: {value: TaskMode}} = {}) {
   let model: WorkModel | null = new WorkModel(name, options.file?.model ?? null)
   const log = OpLog.open({name: 'work', space: hub.space, model, file: options.file ? {...options.file} : null, options: {identity: new FakeIdentity(name, keys), save: () => {}, maxEntryBytes: hub.maxEntryBytes}})
   const watchers = new Set<() => void>()
@@ -42,6 +43,7 @@ function device(hub: FakeHub, keys: Keyring, name: string, options: {executor?: 
   const delivered = new Set<string>(), messages: TaskResultMessage[] = []
   let canRun = true, failures = options.failDeliver ?? 0
   const tasks = new SpaceTasks({work: () => model, watch, approvals: () => approvals, ...(executor ? {executor} : {}), canRun: () => canRun, now, ...(options.stepsFile !== undefined ? {stepsFile: options.stepsFile} : {}), ...(options.parkedFile ? {parkedFile: options.parkedFile} : {}),
+    ...(options.mode ? {mode: () => options.mode!.value} : {}),
     deliver: m => { if (failures > 0) { failures--; throw new Error('disk_full') } messages.push(m) }, delivered: {has: t => delivered.has(t), add: t => { delivered.add(t) }}, name: d => names[d] ?? d})
   return {
     tasks, approvals, executor, messages, get model() { return model! }, get file() { return structuredClone(log.file) },
@@ -206,25 +208,20 @@ test('"换一台": a waiting task moves; a running one is cancelled and handed o
   assert.deepEqual(mac.executor!.runs.map(r => r.input.task), [moved])
 })
 
-test('approvals inside a task go to every device; "这个任务里都允许" covers the rest; a released one parks and reruns', async () => {
+test('a task never asks for an ordinary step; a critical one goes to every device; a released one parks and reruns', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, holdMs: 50})
-  const task = phone.tasks.create({...spec, executor: 'mac'})
+  phone.tasks.create({...spec, executor: 'mac'})
   await phone.round()
   await mac.round()
   await mac.round()
   const run = mac.executor!.runs[0]!
-  const first = run.input.approve({summary: '运行命令', detail: 'npm install -D vitest@3'}, false)
+  // Decided 12-09: ordinary steps (python -c included) just run, no card anywhere.
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'python3 -c "import json"'}, false), true)
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true)
   await mac.round()
   await phone.round()
-  const [card] = phone.approvals.cards()
-  assert.equal(card?.task, task)
-  assert.deepEqual(phone.approvals.answer(card!.approval, 'approve', {forTask: true}), {ok: true})
-  await phone.round()
-  await mac.round()
-  assert.equal(await first, true)
-  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true, 'no second card')
-  assert.equal(phone.approvals.cards().length, 1)
+  assert.equal(phone.approvals.cards().length, 0, 'no card for an ordinary step')
 
   // A critical one still asks, and nobody answers within the hold: the run lets go.
   const critical = run.input.approve({summary: '删除 12 个文件'}, true)
@@ -240,6 +237,43 @@ test('approvals inside a task go to every device; "这个任务里都允许" cov
   await phone.round()
   await mac.round()
   assert.equal(mac.executor!.runs.length, 2, 'approved later: the task runs again from the start')
+})
+
+test('task mode: auto asks for nothing ordinary; confirm asks and "这个任务里都允许" covers the rest; read_only refuses without a card', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring(), mode = {value: 'auto' as TaskMode}
+  const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, mode})
+  phone.tasks.create({...spec, executor: 'mac'})
+  await phone.round()
+  await mac.round()
+  await mac.round()
+  const run = mac.executor!.runs[0]!
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true)
+  await mac.round()
+  await phone.round()
+  assert.equal(phone.approvals.cards().length, 0, 'auto: no card')
+
+  // Changed mid-run: the next step reads it.
+  mode.value = 'confirm'
+  const first = run.input.approve({summary: '运行命令', detail: 'npm install -D vitest@3'}, false)
+  await mac.round()
+  await phone.round()
+  const [card] = phone.approvals.cards()
+  assert.equal(card?.critical, false)
+  assert.deepEqual(phone.approvals.answer(card!.approval, 'approve', {forTask: true}), {ok: true})
+  await phone.round()
+  await mac.round()
+  assert.equal(await first, true)
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), true, 'covered by forTask')
+  await mac.round()
+  await phone.round()
+  assert.equal(phone.approvals.cards().length, 1, 'no second card')
+
+  mode.value = 'read_only'
+  assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), false)
+  assert.equal(await run.input.approve({summary: '删除 12 个文件'}, true), false)
+  await mac.round()
+  await phone.round()
+  assert.equal(phone.approvals.cards().length, 1, 'read_only: no card')
 })
 
 test('an executor that restarted mid-run reports "result unknown" and never replays', async () => {
@@ -547,7 +581,7 @@ test('an answer given while the executor was away still reruns a parked task aft
     await phone.round()
     await mac.round()
     await mac.round()
-    void mac.executor!.runs[0]!.input.approve({summary: '写入文件'}, false).catch(() => {})
+    void mac.executor!.runs[0]!.input.approve({summary: '删除 12 个文件'}, true).catch(() => {})
     await mac.round()
     // Past the hold, restarted: parked.
     clock.now += 16 * 60_000

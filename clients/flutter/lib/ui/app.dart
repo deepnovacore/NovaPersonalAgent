@@ -113,6 +113,7 @@ import '../photos/photo_summary.dart';
 import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
 import 'device_menu.dart';
 import 'task_device_filter.dart';
+import 'task_mode_key.dart';
 import '../agent_core/model_settings.dart';
 import '../agent_core/chatgpt_accounts.dart';
 import 'dart:async';
@@ -209,6 +210,7 @@ import '../sync/background_owner.dart';
 import '../sync/device_mention.dart' show mentionReply;
 import '../sync/device_targets.dart';
 import '../sync/owner_prefs.dart';
+import '../sync/task_mode.dart';
 
 export 'home_tab_bar.dart' show BottomAppBarTabs;
 
@@ -2109,6 +2111,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     delivered: _taskDelivered,
     parked: _taskParked,
     name: (device) => _spaceLogs?.sync.deviceNames[device] ?? device,
+    mode: () => switch (_spaceLogs?.sync.directory) {
+      final directory? => TaskModeStore.of(directory).value,
+      null => TaskMode.auto,
+    },
   );
   late final _delegateTool = SpaceDelegateSource(
     tasks: _tasks,
@@ -2541,12 +2547,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         PersonaStore.shared,
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
+        TaskModeStore.of(sync.directory),
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
         PersonaStore.shared,
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
+        TaskModeStore.of(sync.directory),
       ]),
       self: SpaceLogs.thisDevice(),
       owners: OwnerPrefsStore.of(sync.directory),
@@ -4722,7 +4730,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return switch (_tab) {
       HomeTab.me => _homeBar(settings: true, speaker: speaker),
       HomeTab.tasks when host != null => _homeBar(
-        speaker: speaker,
+        // Board task-permission-1209: the task-mode shield where the speaker
+        // is on other tabs; this tab reads nothing aloud. Only in a Space,
+        // whose setting it is.
+        speaker: ListenableBuilder(
+          listenable: _scheduleSpaceChanges,
+          builder: (context, _) => switch (_spaceLogs?.sync.directory) {
+            final directory? => TaskModeKey(
+              store: TaskModeStore.of(directory),
+              language: language,
+            ),
+            null => const SizedBox.shrink(),
+          },
+        ),
         // Follows the Space: a device that joins, leaves or is renamed shows
         // here without leaving the tab.
         leading: ListenableBuilder(

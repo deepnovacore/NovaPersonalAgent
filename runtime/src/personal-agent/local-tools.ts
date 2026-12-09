@@ -38,8 +38,17 @@ export function localPath(project:string,path:string,platform:NodeJS.Platform=pr
 export async function localPathEscapesProject(project:string,path:string,platform:NodeJS.Platform=process.platform):Promise<boolean>{
  const target=localPath(project,path,platform),flavor=platform==='win32'?win32:posix
  const real=await realpath(target).catch(async()=>{
-  // A missing leaf cannot be a link; judge its nearest existing parent so `link/new.txt` is still seen through `link`.
-  const parent=flavor.dirname(target);return parent===target?target:flavor.join(await realpath(parent).catch(()=>parent),flavor.basename(target))
+  // Missing parts cannot be links: resolve the nearest existing ancestor, so `link/new/dir/file.txt` is still seen
+  // through `link`.
+  const rest:string[]=[];let at=target
+  for(;;){
+   const parent=flavor.dirname(at)
+   rest.unshift(flavor.basename(at))
+   if(parent===at)return target
+   const resolved=await realpath(parent).catch(()=>null)
+   if(resolved!==null)return flavor.join(resolved,...rest)
+   at=parent
+  }
  })
  const relative=flavor.relative(project,real)
  return relative===''?false:relative==='..'||relative.startsWith('..'+flavor.sep)||flavor.isAbsolute(relative)

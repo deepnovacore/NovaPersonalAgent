@@ -64,12 +64,13 @@ const SPACE_CRITICAL_COMMAND=new RegExp([
  String.raw`\bfind\s.*\s-delete\b`,
 ].join('|'),'iu')
 /**
- * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`
+ * Better to ask once too often (decided 12-09): a command that mentions git anywhere, together with `clean`, `reset … --hard`, `commit --amend`, a rebase
  * or `push` with a force flag or `+ref`, is critical, however it is quoted, nested or continued.
  */
 export function gitRewritesHistory(command:string):boolean{
  if(!/\bgit(\.exe)?\b/iu.test(command))return false
  return /\bclean\b/iu.test(command)||/\breset\b/iu.test(command)&&/--hard\b/iu.test(command)||
+  /\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b/iu.test(command)||
   /\bpush\b/iu.test(command)&&/(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])/iu.test(command)
 }
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
@@ -165,7 +166,8 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
    try{
     if(signal.aborted)return false
     // A file outside the project is critical too: an approval for the task covers the project only.
-    const outside=build&&typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)
+    const outside=build&&(typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)||
+     shown.name==='shell_execute'&&typeof args.cwd==='string'&&await localPathEscapesProject(conversation.build!.project,args.cwd).catch(()=>true))
     const answer=remote({summary:spaceAskSummary(shown.name),detail},outside||spaceCritical(shown.name,command,args))
     return await new Promise<boolean>((resolve,reject)=>{const abort=()=>resolve(false);signal.addEventListener('abort',abort,{once:true});answer.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort))})
    }finally{delete call.approval_id}
@@ -306,9 +308,10 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
           computer=create({
            signal,approve:async(action,params)=>{
             // 自动批准 (never) covers the connection consent too; ask mode keeps per-application consent.
-            if(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
+            // A Build delegated from another device decides every step in its Space task (mode, critical, read-only).
+            if(!spaceApproval()&&(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized)))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
             const app=action==='Connect'?computerApplicationSchema.safeParse((params as {application?:unknown})?.application):undefined
-            if(app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
+            if(!spaceApproval()&&app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
             const current=currentComputerCall!
             const preview={name:action==='Connect'?'computer_connect':current.name,arguments:{action,params:JSON.parse(JSON.stringify(params)) as JsonValue}},klass=app?.success?'computer:'+app.data.bundleId:'computer-input:'+(connectedApp??'')
              if(classDenied([klass],deniedClasses)&&!signal.aborted){deniedByUser.set(current,recordDenial(current,[klass],true,preview));return false}

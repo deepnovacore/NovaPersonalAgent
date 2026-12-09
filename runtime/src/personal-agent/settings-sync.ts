@@ -7,12 +7,19 @@ import {personaScopesSchema, personaStrengthSchema} from '../persona/persona.js'
 
 /** 14 §3.1. Everything else stays on the device (§3.2). */
 export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona', 'quiet_hours', 'briefing', 'proactive_daily_cap',
-  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction'])
+  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction', 'task.mode'])
 /** S7 owner chooser: `auto` or a member device id. This one covers the diary, schedules, news and profile. */
 export const BACKGROUND_OWNER_KEY = 'background.owner'
 /** The same for memory extraction alone. */
 export const EXTRACTION_OWNER_KEY = 'background.owner.extraction'
 const ownerKey = (key: unknown): boolean => key === BACKGROUND_OWNER_KEY || key === EXTRACTION_OWNER_KEY
+/**
+ * Board task-permission-1209: how the Space's delegated tasks treat a step, on every device. `auto` (null too): only a
+ * critical step asks; `confirm`: every step asks; `read_only`: every step is refused without asking.
+ */
+export const TASK_MODE_KEY = 'task.mode'
+export type TaskMode = 'auto' | 'confirm' | 'read_only'
+export const taskMode = (v: unknown): TaskMode | null => v === 'auto' || v === 'confirm' || v === 'read_only' ? v : null
 /** Per-device entries `device.<id>` = `{name, model, joinedAt}`, written only by that device (14 §3.1). */
 export const DEVICE_KEY_PREFIX = 'device.'
 /**
@@ -89,7 +96,8 @@ export const devicePushKey = (key: string): string | null => {
 }
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
-const pushedKey = (key: string): boolean => !ownerKey(key) && !key.startsWith(DEVICE_KEY_PREFIX)
+// The Space's own choices (owners, task mode) are not one device's settings: joining never pushes them.
+const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
 const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
 
 /** 14 §3.3: the persona's portable part, which both kinds of device keep. */
@@ -173,7 +181,8 @@ export class SettingsSyncModel implements LogModel {
     if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
-      (!ownerKey(op.key) || op.value === null || typeof op.value === 'string')
+      (!ownerKey(op.key) || op.value === null || typeof op.value === 'string') &&
+      (op.key !== TASK_MODE_KEY || op.value === null || taskMode(op.value) !== null)
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {
