@@ -2771,8 +2771,6 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "改回暂停": "Pause here",
   "在本机也更新": "Update here too",
   "需要你确认": "Needs your OK",
-  "{0} 条未读": "{0} unread",
-  "点击图标查看全部": "Click the icon to see all",
   "已在 {0} 上允许 · {1}": "Allowed on {0} · {1}",
   "已在 {0} 上允许 {1} 项 · {2}": "Allowed {1} on {0} · {2}",
   "已在 {0} 上拒绝 {1} 项 · {2}": "Declined {1} on {0} · {2}",
