@@ -676,6 +676,17 @@ class ConversationStore extends ChangeNotifier {
               ];
         item.remove('active_turn');
         item.remove('voice_deliveries');
+        // Only ids of messages still there stay hidden.
+        final left = {
+          for (final m in item['messages'] as List)
+            if (m is Map && m['id'] is String) m['id'] as String,
+        };
+        final hidden = hiddenMessageIdsOf(item).where(left.contains).toList();
+        if (hidden.isEmpty) {
+          item.remove('hidden_message_ids');
+        } else {
+          item['hidden_message_ids'] = hidden;
+        }
       });
 
   /// Nova's first message, once, while the main chat has nothing in it.
@@ -766,10 +777,8 @@ class ConversationStore extends ChangeNotifier {
 
   /// Ids of the messages of conversation [id] hidden on this device. The
   /// messages stay in the history the model reads; the field is not synced.
-  Set<String> hiddenMessageIds(String id) {
-    final hidden = conversation(id)['hidden_message_ids'];
-    return hidden is List ? hidden.whereType<String>().toSet() : const {};
-  }
+  Set<String> hiddenMessageIds(String id) =>
+      hiddenMessageIdsOf(conversation(id));
 
   /// Hides [messageIds] of conversation [id] from its chat, on this device.
   Future<void> hideMessage(String id, Iterable<String> messageIds) =>
@@ -1048,4 +1057,24 @@ List<String> hiddenWithReply(List<Map> messages, String id) {
     if (m['id'] case final String step) ids.add(step);
   }
   return ids;
+}
+
+/// Ids of the messages of conversation [row] hidden from its chat on this
+/// device.
+Set<String> hiddenMessageIdsOf(Map row) {
+  final hidden = row['hidden_message_ids'];
+  return hidden is List ? hidden.whereType<String>().toSet() : const {};
+}
+
+/// The messages of conversation [row] its chat shows: all but the hidden
+/// ones. The model still reads them all.
+List shownMessages(Map row) {
+  final messages = row['messages'] as List? ?? const [];
+  final hidden = hiddenMessageIdsOf(row);
+  return hidden.isEmpty
+      ? messages
+      : [
+          for (final m in messages)
+            if (m is! Map || !hidden.contains(m['id'])) m,
+        ];
 }

@@ -538,6 +538,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   @override
   void initState() {
     super.initState();
+    _deletes.addListener(_deletesChanged);
     _savedDrafts = {
       for (final row in widget.host.store.conversations)
         if (row['draft'] case final String text) row['id'] as String: text,
@@ -1173,7 +1174,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
-    _deletes.dispose();
+    _deletes
+      ..removeListener(_deletesChanged)
+      ..dispose();
     WidgetsBinding.instance.removeObserver(this);
     _inputFocus.removeListener(_settleComposer);
     _inputFocus.removeListener(_focusChanged);
@@ -3429,8 +3432,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// Deletes of messages from this chat, each undoable for a while.
   final _deletes = PendingDelete();
 
-  /// The message ids each [_deletes] key hides.
+  /// The message ids each [_deletes] key hides while it is pending: once
+  /// written the store hides them, once undone nothing does.
   final _deleting = <String, List<String>>{};
+
+  void _deletesChanged() =>
+      _deleting.removeWhere((key, _) => !_deletes.isHidden(key));
 
   /// Deletes [message] from the chat, while no reply is being written.
   VoidCallback? _onDelete(Map message) {
@@ -3462,6 +3469,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
         assistantNameIn(activeAssistantName, widget.language),
       ),
       language: widget.language,
+      // Once written the store hides them: the pending delete lets go.
+      reveal: true,
     );
   }
 
