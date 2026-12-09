@@ -2317,8 +2317,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _handingOff.add(conversation);
     try {
       // A schedule is set up here, as in the main chat, and runs on the
-      // device the schedule itself picks.
-      if (await _asksForSchedule(text)) return false;
+      // device the schedule itself picks. A device the task bar names was
+      // chosen on purpose: the task goes there without asking.
+      if (choice == 'auto' && await _asksForSchedule(text)) return false;
       // Gone while it was asked: nothing is handed over or answered here.
       if (!mounted) return true;
       await _handToDevice(text.trim(), target, conversation: conversation);
