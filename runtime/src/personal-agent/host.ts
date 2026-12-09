@@ -1884,15 +1884,23 @@ export class PersonalAgentHost {
             const item=this.#state.conversations.items.find(item=>item.id===build.id);
             return item?.kind==='build'&&item.build&&item.generation===build.generation&&item.build.status==='paused'&&['restart_requires_resume','stopped'].includes(item.build.reason??'')?item:undefined;
         };
-        for(const build of resume){
-            if(!this.#opened)return;
+        // Closed mid-way (the other side took the root back): the Builds not started yet go back into the record, so the
+        // next owner still resumes them.
+        const handBack=(from:number)=>{
+            const rest=resume.slice(from).filter(build=>eligible(build));
+            if(rest.length===0)return;
+            try{writeHandoffRecord(path,recordInterrupted(readHandoffRecord(path),rest,Date.now()))}catch{this.options.onDiagnostic?.('handoff_record_failed')}
+        };
+        for(const [index,build] of resume.entries()){
+            if(!this.#opened){handBack(index);return}
             if(!eligible(build))continue;
             const saved=await this.workbench.checkpoint(build.id,build.generation).catch(()=>null);
+            if(!this.#opened){handBack(index);return}
             // A call that was running when the other side stopped may or may not have happened: the user decides.
             if(!saved||saved.pending_calls.some(call=>call.state==='running'||(call.result as {status?:string}|undefined)?.status==='outcome_unknown')){this.options.onDiagnostic?.('handoff_resume_held_unknown');continue}
             // Checked again after the read: the user may have cleared or resumed it meanwhile.
             const item=eligible(build);
-            if(!item||!this.#opened)continue;
+            if(!item)continue;
             if(started||this.activeLocalBuild()){this.options.onDiagnostic?.('handoff_resume_held_busy');continue}
             this.#localBuildAuthority.add(item.id);
             // Marked before the request (so the divider precedes the first resumed step) and taken back if it is refused.

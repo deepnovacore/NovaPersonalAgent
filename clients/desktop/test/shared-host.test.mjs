@@ -26,6 +26,13 @@ test('an unrelated secret only inherited from the shell never reaches the handof
   assert.deepEqual(env, {HTTPS_PROXY: 'http://p', NOVA_SPACE_HOST_CONFIG: '/s.json', MCP_TOKEN: 'mcp', DEEPSEEK_API_KEY: 'from-settings', PIPELINE_MODE: 'cascaded'})
 })
 
+test('lowercase proxies and a search key named by apiKeyEnv go; a desktop-private name never does, even when referenced', () => {
+  const inherited = {https_proxy: 'http://p', no_proxy: 'localhost', MY_TAVILY: 'tv', NOVA_HUB_TOKEN: 'private'}
+  const allow = inheritableNames([{name: 'NOVA_HUB_TOKEN', owner: 'host_private'}],
+    {modules: {search: {tavily: {apiKeyEnv: 'MY_TAVILY'}}}, mcpServers: {off: {enabled: false, headers: {A: '${NOVA_HUB_TOKEN}'}}}})
+  assert.deepEqual(handoffEnvironment(inherited, {}, {inherited, allow}), {https_proxy: 'http://p', no_proxy: 'localhost', MY_TAVILY: 'tv'})
+})
+
 test('handoff text round-trips through parseEnv; unrepresentable values are skipped', () => {
   const env = {A: 'plain', B: '{"json": "x"}', C: "it's", D: 'line\nbreak', E: `'"\``}
   const {text, skipped} = handoffText(env)

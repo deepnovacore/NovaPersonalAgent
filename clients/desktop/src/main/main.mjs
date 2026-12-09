@@ -896,7 +896,10 @@ function stopBackgroundForQuit() {
     try { if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed') }
     catch { console.error('[desktop-diagnostic] background_service_remove_failed') }
     const home = serviceHome()
-    removeHandoff(nodePath.join(home, 'handoff.env')); removeHandoff(nodePath.join(home, 'handoff-credentials.json'))
+    // A file that will not go must not cost the quit its backend drain.
+    for (const name of ['handoff.env', 'handoff-credentials.json']) {
+      try { removeHandoff(nodePath.join(home, name)) } catch { console.error('[desktop-diagnostic] handoff_remove_failed') }
+    }
   })
   return handoffQueue
 }
@@ -1920,7 +1923,8 @@ async function launchBackend(smokeChannel, onExit) {
         console.error('[desktop-diagnostic] shared_host_handoff_timeout')
         throw classifyBackendFailure('backend_start_timeout')
       }
-      credentialsImported = await importHandoffCredentialWrites()
+      // Only a profile that hands off to the background reads its queue: two installed profiles share one service home.
+      if (currentSettings?.backgroundHandoff === true) credentialsImported = await importHandoffCredentialWrites()
     }
     await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})

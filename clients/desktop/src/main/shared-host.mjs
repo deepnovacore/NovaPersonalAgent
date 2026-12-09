@@ -68,16 +68,21 @@ const EXCLUDED = new Set(['DESKTOP_TOKEN', 'DESKTOP_READY_ENDPOINT', 'CODEX_RESO
 const EXCLUDED_PREFIX = /^(?:ELECTRON_|XPC_|__CF|Apple_|SSH_|TERM_|npm_|VSCODE_|ITERM_|LC_|SECURITYSESSIONID|LaunchInstanceID|MallocNano)/u
 
 // Inherited from whatever started the app, and still meant for the runtime.
-const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']
+const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']
 
 /**
  * The inherited names the service may receive: the runtime's declared variables (not the desktop-private ones), the
  * proxy settings, and the variables the capability registry references as `${NAME}`.
  */
 export function inheritableNames(contract = [], capabilitiesDocument = null) {
-  const names = new Set(PROXY_NAMES)
-  for (const entry of contract) if (entry.owner !== 'host_private') names.add(entry.name)
-  for (const match of JSON.stringify(capabilitiesDocument ?? null).matchAll(/\$\{([A-Z_][A-Z0-9_]*)\}/gu)) names.add(match[1])
+  const names = new Set(PROXY_NAMES), hostPrivate = new Set()
+  for (const entry of contract) (entry.owner === 'host_private' ? hostPrivate : names).add(entry.name)
+  const text = JSON.stringify(capabilitiesDocument ?? null)
+  for (const match of text.matchAll(/\$\{([A-Z_][A-Z0-9_]*)\}/gu)) names.add(match[1])
+  // A provider configured to read its key from a named variable (search's apiKeyEnv).
+  for (const match of text.matchAll(/"apiKeyEnv":"([A-Za-z_][A-Za-z0-9_]*)"/gu)) names.add(match[1])
+  // The desktop's own private variables never go, whatever an (even disabled) entry references.
+  for (const name of hostPrivate) names.delete(name)
   return names
 }
 
@@ -92,7 +97,7 @@ export function inheritableNames(contract = [], capabilitiesDocument = null) {
 export function handoffEnvironment(base, extra = {}, {inherited = {}, allow = new Set()} = {}) {
   const out = {}
   for (const [key, value] of Object.entries(base)) {
-    if (typeof value !== 'string' || EXCLUDED.has(key) || EXCLUDED_PREFIX.test(key) || !/^[A-Z_][A-Z0-9_]*$/u.test(key)) continue
+    if (typeof value !== 'string' || EXCLUDED.has(key) || EXCLUDED_PREFIX.test(key) || !(/^[A-Z_][A-Z0-9_]*$/u.test(key) || PROXY_NAMES.includes(key))) continue
     if (inherited[key] === value && !allow.has(key)) continue
     out[key] = value
   }
