@@ -364,11 +364,19 @@ test('an entry another process sent under this device id is put right even thoug
   }
   const desktop = await open('desktop', {name: 'mac', model: 'Mac'})
   const turn = await open('turn', {name: 'mac', model: 'Mac', extraction: false, extractionReason: 'no_memory_key'})
+  const phoneHost = new PersonalAgentHost({path: join(root, 'phone', 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+  await phoneHost.open()
+  const phoneLink: SpaceLogsLink = {hubSpace: 'space-1', device: 'phone', identity: new FakeIdentity('phone', keys), isOwner: false, log: log => hubs[log as keyof typeof hubs].as('phone')}
+  const phone = new SpaceLogs({directory: join(root, 'phone'), host: phoneHost, link: () => phoneLink, self: {name: 'phone', model: 'iPhone'}})
   try {
     await desktop.logs.round()
     await turn.logs.round()
     await desktop.logs.round()
     assert.deepEqual(desktop.logs.settings?.deviceNames.mac, {name: 'mac', model: 'Mac'}, 'the desktop said again what it is now')
+    // Another member reads the corrected entry from the hub, not just the writer's own model.
+    await phone.round()
+    assert.deepEqual(phone.settings?.deviceNames.mac, {name: 'mac', model: 'Mac'})
+    await phoneHost.close()
   } finally {
     await desktop.host.close(); await turn.host.close()
     await rm(root, {recursive: true, force: true})

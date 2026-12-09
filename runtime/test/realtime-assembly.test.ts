@@ -3837,6 +3837,8 @@ test('a desktop without memory models still runs its Space logs and ledger', asy
     assert.equal(extractionOffReason(memory,settings),'no_memory_key')
     assert.equal(extractionOffReason(full(true) as PersonalMemoryResource,settings),null)
     assert.equal(extractionOffReason(undefined,settingsSchema.parse({...settings,memory_connection:'disabled'})),'memory_off')
+    // A native realtime provider without a fast route misses MODEL_ROUTES: setup, not a key.
+    assert.equal(extractionOffReason(undefined,settingsSchema.parse({...settings,embedding_api_key:'e',pipeline_mode:'integrated',integrated_provider:'personaplex'})),'memory_config')
     const {spaceOnly:_spaceOnly,...otherBackend}=memory
     assert.equal(nonProductMemory(otherBackend),true,'any other backend without productSurfaces stays non_product')
     // Every answer that carries a status keeps saying it, or the notice vanishes after a change on the page.

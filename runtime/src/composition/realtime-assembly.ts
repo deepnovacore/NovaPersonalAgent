@@ -1888,7 +1888,8 @@ export const learnsMemory = (memory: PersonalMemoryResource | undefined): boolea
 export function extractionOffReason(memory: PersonalMemoryResource | undefined, settings: Settings): ExtractionOffReason | null {
   if (learnsMemory(memory)) return null
   const status = memoryStatus(settings)
-  if (!status.enabled) return status.reason === 'disabled' ? 'memory_off' : status.reason?.startsWith('missing_environment:') ? 'no_memory_key' : 'memory_config'
+  // Only a missing credential is a key the user can add; a missing route or endpoint (MODEL_ROUTES, *_BASE_URL) is setup.
+  if (!status.enabled) return status.reason === 'disabled' ? 'memory_off' : /^missing_environment:\w*_KEY$/u.test(status.reason ?? '') ? 'no_memory_key' : 'memory_config'
   return memory instanceof RemotePersonalMemoryResource ? 'memory_remote' : 'memory_unavailable'
 }
 
