@@ -119,7 +119,7 @@ import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './go
 import {TodoReminders} from './todo-reminders.js';
 import {goalTopicKey,groundGoalCandidates,type GoalProposer,type GoalProposerInput,type GoalProposerMemory,type GoalProposerMessage} from '../model/goal-writer.js';
 import {distinctNames,mentionGoal,mentionReply,parseDeviceMention,type DeviceMention} from './device-mention.js';
-import {handoffArmed,handoffSide,readHandoffRecord,recordInterrupted,takeResumable,writeHandoffRecord} from './handoff-resume.js';
+import {handoffArmed,handoffSide,readHandoffRecord,recordInterrupted,requeueUnstarted,takeResumable,writeHandoffRecord} from './handoff-resume.js';
 /** Supplied only by an authenticated transport, never command params. */
 export interface PersonalCommandContext {client_id:string;can_takeover?:boolean;presentation_mode?:'background'|'workbench'|'orb'}
 export interface Evidence {
@@ -1887,9 +1887,11 @@ export class PersonalAgentHost {
         // Closed mid-way (the other side took the root back): the Builds not started yet go back into the record, so the
         // next owner still resumes them.
         const handBack=(from:number)=>{
+            // Only a handoff passes them on; an ordinary stop leaves them paused, as any interrupted Build.
+            if(!handoffArmed())return;
             const rest=resume.slice(from).filter(build=>eligible(build));
             if(rest.length===0)return;
-            try{writeHandoffRecord(path,recordInterrupted(readHandoffRecord(path),rest,Date.now()))}catch{this.options.onDiagnostic?.('handoff_record_failed')}
+            try{writeHandoffRecord(path,requeueUnstarted(readHandoffRecord(path),rest))}catch{this.options.onDiagnostic?.('handoff_record_failed')}
         };
         for(const [index,build] of resume.entries()){
             if(!this.#opened){handBack(index);return}

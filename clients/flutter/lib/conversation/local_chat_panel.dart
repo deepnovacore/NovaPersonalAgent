@@ -711,6 +711,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   void _dictationChanged() {
+    // Dictation takes the audio: a reply being read aloud stops for good.
+    if (dictating) _stopAutoRead();
     _sendSpoken();
     if (mounted) setState(() {});
   }
@@ -1023,15 +1025,22 @@ class LocalChatPanelState extends State<LocalChatPanel>
     String id,
   ) async {
     final seq = ++_autoReadSeq;
+    // A call or dictation that took the audio between pieces keeps it.
+    bool wanted() =>
+        mounted &&
+        seq == _autoReadSeq &&
+        AutoRead.reading &&
+        !widget.voiceBusy &&
+        !dictating;
     for (final (i, piece) in pieces.indexed) {
-      if (seq != _autoReadSeq || !AutoRead.reading) return;
+      if (!wanted()) return;
       final result = await speech.speak(
         AutoRead.tag,
         piece,
         id: '$id#$i',
-        // Switched off, muted, or overtaken by a newer reply while this clip
-        // waited behind another: it never starts.
-        proceed: () => seq == _autoReadSeq && AutoRead.reading,
+        // Switched off, muted, overtaken by a newer reply or by a call or
+        // dictation while this clip waited behind another: it never starts.
+        proceed: wanted,
       );
       if (result.outcome == SpeechOutcome.completed) continue;
       // Stopped by the user or busy with a call: the rest stays unread,

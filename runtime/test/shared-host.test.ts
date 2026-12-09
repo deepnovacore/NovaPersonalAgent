@@ -280,3 +280,11 @@ test('handoff markers survive taking and recording, and are never part of the pe
   assert.deepEqual(takeResumable(record, 2000).next.markers, markers)
   assert.equal('handoff' in localBuildSchema.shape, false)
 })
+
+test('a Build taken for resuming but never started goes back without counting as another interruption', async () => {
+  const {recordInterrupted, requeueUnstarted, takeResumable} = await import('../src/personal-agent/handoff-resume.js')
+  const taken = takeResumable(recordInterrupted({pending: [], history: {}}, [{id: 'b1', generation: 2}], 1000), 2000)
+  const back = requeueUnstarted(taken.next, taken.resume)
+  assert.deepEqual(back.pending, [{id: 'b1', generation: 2}])
+  assert.deepEqual(back.history, taken.next.history)
+})

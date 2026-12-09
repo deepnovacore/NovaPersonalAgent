@@ -103,3 +103,10 @@ test('a handoff belongs to the profile that wrote it; with no owner yet, any pro
     assert.equal(handoffOwnedBy(home, 'ai.nearside.background.bbbb'), true)
   } finally { rmSync(home, {recursive: true, force: true}) }
 })
+
+test('a Codex key the user set and a mixed-case variable the registry references both reach the background', () => {
+  const inherited = {my_mcp_token: 'mcp'}
+  const base = {...inherited, CODEX_API_KEY: 'user-codex-key', NOVA_CODEX_RESPONSES_PROXY: 'http://127.0.0.1:1'}
+  const allow = inheritableNames([], {mcpServers: {x: {headers: {A: 'Bearer ${my_mcp_token}'}}}})
+  assert.deepEqual(handoffEnvironment(base, {}, {inherited, allow}), {my_mcp_token: 'mcp', CODEX_API_KEY: 'user-codex-key'})
+})

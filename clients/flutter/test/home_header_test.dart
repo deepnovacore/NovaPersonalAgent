@@ -237,4 +237,59 @@ void main() {
       });
     }
   }
+
+  for (final width in [320.0, 375.0, 396.0, 402.0]) {
+    for (final speaker in [false, true]) {
+      testWidgets('the folded English on-device pill fits at $width pt'
+          '${speaker ? ' beside the speaker key' : ''}', (tester) async {
+        tester.view.physicalSize = Size(width, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final avatar = PetAvatarStore();
+        addTearDown(avatar.dispose);
+        final folded = ValueNotifier(true), onDevice = ValueNotifier(true);
+        addTearDown(folded.dispose);
+        addTearDown(onDevice.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: novaTheme(),
+            home: Scaffold(
+              appBar: NovaHomeHeader(
+                avatar: avatar,
+                collapsed: folded,
+                onDevice: onDevice,
+                language: 'en',
+                leading: SettingsKey(onPressed: () {}, language: 'en'),
+                onCall: () {},
+                speaker: speaker
+                    ? HeaderKey(
+                        key: const ValueKey('home.speaker'),
+                        icon: Icons.volume_up,
+                        tooltip: 'Mute read-aloud',
+                        onPressed: () {},
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final pill = tester.getRect(find.byKey(const ValueKey('home.pill')));
+        final call = tester.getRect(find.byKey(const ValueKey('home.call')));
+        expect(pill.right, lessThanOrEqualTo(call.left + .5));
+        final dot = find.byKey(const ValueKey('home.onDevice'));
+        // The widest phone with one key on the right has room for the label.
+        if (width == 402 && !speaker) expect(dot, findsOneWidget);
+        if (dot.evaluate().isNotEmpty) {
+          final rect = tester.getRect(dot);
+          // Whole, not squashed into the pill's height.
+          expect(rect.height, 18);
+          expect(rect.top, greaterThanOrEqualTo(pill.top));
+          expect(rect.bottom, lessThanOrEqualTo(pill.bottom));
+          expect(rect.right, lessThanOrEqualTo(pill.right + .5));
+        }
+      });
+    }
+  }
 }

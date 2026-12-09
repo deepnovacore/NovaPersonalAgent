@@ -2800,7 +2800,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
     // The call holds the phone's audio: read-aloud stops, and neither it nor
     // dictation can take the session or the microphone while it lasts.
-    await speechPlayer.stop();
+    await SpeechPlayer.yieldAudio();
     try {
       await audioOwner.acquire(rtc, () async {});
     } on StateError {
@@ -3940,6 +3940,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         fallback = rtc.fallback;
       }
       if (!mounted || chatId != id) return;
+      // The waits above (settings, avatar lookup) leave read-aloud time to
+      // start again: take the audio back right before the call does.
+      await SpeechPlayer.yieldAudio();
+      if (!mounted || chatId != id) return;
       await call.start(
         provider: createVoiceProvider(voice, language: language),
         recordingCompatible: voice.recordingCompatible,
@@ -4683,12 +4687,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     speaker: _speakerKey(),
   );
 
-  /// Every other root tab: the pet held still, and only that page's action.
+  /// Every other root tab: the pet held still, that page's action and the
+  /// read-aloud mute, since a reply can still be read while it shows.
   PreferredSizeWidget _pageBar() {
-    final host = agentCore;
+    final host = agentCore, speaker = _speakerKey();
     return switch (_tab) {
-      HomeTab.me => _homeBar(settings: true),
+      HomeTab.me => _homeBar(settings: true, speaker: speaker),
       HomeTab.tasks when host != null => _homeBar(
+        speaker: speaker,
         // Follows the Space: a device that joins, leaves or is renamed shows
         // here without leaving the tab.
         leading: ListenableBuilder(
@@ -4719,6 +4725,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ),
       ),
       HomeTab.goals => _homeBar(
+        speaker: speaker,
         trailing: ListenableBuilder(
           listenable: lifeHost,
           builder: (context, _) {
@@ -4742,7 +4749,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           },
         ),
       ),
-      _ => _homeBar(),
+      _ => _homeBar(speaker: speaker),
     };
   }
 
@@ -5252,6 +5259,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                             ? _openExperienceCode
                                             : null,
                                         voiceBusy:
+                                            _phoneVoiceStarting ||
                                             _rtcCall != null ||
                                             phoneVoice?.active == true ||
                                             phoneVoice?.connecting == true,

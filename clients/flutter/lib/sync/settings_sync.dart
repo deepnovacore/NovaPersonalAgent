@@ -581,6 +581,8 @@ class PhoneSettingsBinding implements SettingsBinding {
       );
       return;
     }
+    // A name alone leaves strength and scopes as this device has them.
+    if (!values.containsKey('persona')) return;
     final strength = PersonaStrength.values
         .where((s) => s.name == shape?['strength'])
         .firstOrNull;

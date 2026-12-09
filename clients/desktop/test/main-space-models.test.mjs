@@ -25,7 +25,7 @@ function fixture({operator, disconnected = false, corrupt = false, providerUncon
     return {version: state.version, applies: 'restart'}
   }}
   const context = vm.createContext({process: {env: {NOVA_SPACE_HOST_CONFIG: configPath, ...(operator ? {MODEL_ROUTES: operator} : {})}},
-    currentSettings: {modelRoutes: {fast: {provider: 'qwen', model: 'old-global'}}}, spaceModelsCache: null, spaceModelsAppliedVersion: null,
+    currentSettings: {modelRoutes: {fast: {provider: 'qwen', model: 'old-global'}}}, spaceModelsCache: null, spaceModelsAppliedVersion: null, ownSpaceModelsVersion: null, settingsChangeWaiting() { context.waits = (context.waits ?? 0) + 1 },
     loadDataSpaceRuntime: async () => runtime, backendControl: disconnected ? null : control,
     normalizeSettings, invalidCommit, validatePreparedSettings, parseSettingsCommit,
     classifyBackendFailure: code => ({code}), t: text => text, settingsRestartPending: false,
@@ -79,6 +79,7 @@ test('PC sparse writes enter the Runtime CAS command and only mark restart pendi
   assert.deepEqual(f.calls.find(call => call.method === 'space.models.configure'), {
     method: 'space.models.configure', params: {expected_version: 4, routes: patch}})
   assert.equal(f.context.settingsRestartPending, true)
+  assert.equal(f.context.waits, 1, 'counted so it applies by itself')
   assert.equal(f.context.currentSettings.modelRoutes.fast.model, 'old-global')
   assert.equal(JSON.stringify(result).includes('must-not-project'), false)
   assert.equal(f.writes.length, 0)

@@ -61,7 +61,7 @@ export const handoffPath = (env = process.env, home = homedir()) => join(serverH
 
 // Valid only inside this app's process tree, or set again by the service itself.
 const EXCLUDED = new Set(['DESKTOP_TOKEN', 'DESKTOP_READY_ENDPOINT', 'CODEX_RESOURCES_PATH', 'LOCAL_ENGINE_BASE_URL',
-  'CONVERSATION_TOOL_PROFILE', 'CODEX_API_KEY', 'NOVA_CODEX_RESPONSES_PROXY', 'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL',
+  'CONVERSATION_TOOL_PROFILE', 'NOVA_CODEX_RESPONSES_PROXY', 'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL',
   'TMPDIR', 'PWD', 'OLDPWD', 'SHLVL', '_', 'TERM', 'COMMAND_MODE', 'NODE_OPTIONS', 'NEARSIDE_SERVER_HOME', 'NEARSIDE_SHARED_HOST',
   'NEARSIDE_SHARED_TURN', 'NEARSIDE_HANDOFF_FILE', 'SERVER_PORT', 'SERVER_TOKEN_FILE'])
 // Process plumbing of the app itself (Electron, macOS session, terminals, npm).
@@ -78,7 +78,7 @@ export function inheritableNames(contract = [], capabilitiesDocument = null) {
   const names = new Set(PROXY_NAMES), hostPrivate = new Set()
   for (const entry of contract) (entry.owner === 'host_private' ? hostPrivate : names).add(entry.name)
   const text = JSON.stringify(capabilitiesDocument ?? null)
-  for (const match of text.matchAll(/\$\{([A-Z_][A-Z0-9_]*)\}/gu)) names.add(match[1])
+  for (const match of text.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu)) names.add(match[1])
   // A provider configured to read its key from a named variable (search's apiKeyEnv).
   for (const match of text.matchAll(/"apiKeyEnv":"([A-Za-z_][A-Za-z0-9_]*)"/gu)) names.add(match[1])
   // The desktop's own private variables never go, whatever an (even disabled) entry references.

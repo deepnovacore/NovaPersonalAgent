@@ -55,7 +55,7 @@ function useReducedMotion(){
 /** First screen, as on the phone: meet the assistant, pick one of the four characters, rename it in place. */
 function MeetStep({view,onDone}:{view:any,onDone:(patch:any)=>Promise<void>}){
  const language=currentLanguage()==='en'?'en':'zh-CN'
- const [preset,setPreset]=useState<string>(view?.profile?.preset||'nova'),[name,setName]=useState<string>(()=>assistantNameIn(view?.profile?.assistantName,language)),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),before=useRef('')
+ const [preset,setPreset]=useState<string>(()=>PERSONA_PRESETS.some(p=>p.id===view?.profile?.preset)?view.profile.preset:'nova'),[name,setName]=useState<string>(()=>assistantNameIn(view?.profile?.assistantName,language)),[editing,setEditing]=useState(false),[busy,setBusy]=useState(false),before=useRef('')
  const portrait=usePortrait()
  const choose=(id:string)=>{const item=PERSONA_PRESETS.find(p=>p.id===id)??PERSONA_PRESETS[0];setPreset(id);setName(presetName(item,language))}
  const chosen=PERSONA_PRESETS.find(p=>p.id===preset)??PERSONA_PRESETS[0],shownName=name.trim()||presetName(chosen,language)

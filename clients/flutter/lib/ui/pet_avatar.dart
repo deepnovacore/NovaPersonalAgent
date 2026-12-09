@@ -459,6 +459,8 @@ class PetAvatarStore extends ChangeNotifier {
   /// Shows the default avatar, setting the custom file aside for [restore]
   /// until [discard]. Null on failure.
   Future<PetAvatarUndo?> installDefault() async {
+    // Not read yet, the portrait to set aside is not known.
+    if (!_loaded) await load();
     if (_busy || _disposed) return null;
     final previous = _customPath;
     if (previous == null) return (installed: null, kept: null);
@@ -470,13 +472,17 @@ class PetAvatarStore extends ChangeNotifier {
       // default persisted while reporting failure.
       final directory = await _supportDirectory();
       _customPath = null;
+      // Before the write: a load reading the old value meanwhile must not
+      // put it back over this one.
+      _revision++;
       if (!await _persist()) {
         _customPath = previous;
+        _revision++;
         _error = 'image_failed';
         await _persist();
         return null;
       }
-      _revision++;
+      _loaded = true;
       final kept = await _setAside(previous, directory);
       return (installed: null, kept: kept);
     } catch (_) {
@@ -492,6 +498,9 @@ class PetAvatarStore extends ChangeNotifier {
     Future<Uint8List?> Function() read, {
     void Function(PetAvatarUndo undo)? keep,
   }) async {
+    if (_busy || _disposed) return false;
+    // The stored portrait must be known first: it is the one a failed save goes back to.
+    if (!_loaded) await load();
     if (_busy || _disposed) return false;
     _busy = true;
     _error = null;
@@ -526,15 +535,19 @@ class PetAvatarStore extends ChangeNotifier {
       }
       final previous = _customPath;
       _customPath = next.path;
+      // Before the write: a load reading the old value meanwhile must not
+      // put it back over this one.
+      _revision++;
       final saved = await _persist();
       if (!saved) {
         _customPath = previous;
+        _revision++;
         _error = 'image_failed';
         // A failed platform write may still change the preference cache.
         if (await _persist()) await _deleteAvatarFile(next.path);
         return false;
       }
-      _revision++;
+      _loaded = true;
       String? kept;
       if (previous != null && previous != next.path) {
         if (keep != null) {
@@ -605,8 +618,11 @@ class PetAvatarStore extends ChangeNotifier {
       }
       _customPath = path;
       _error = null;
+      // Before the write, as in [resetToDefault].
+      _revision++;
       if (!await _persist()) {
         _customPath = undo.installed;
+        _revision++;
         _error = 'image_failed';
         if (path != null) {
           try {
@@ -618,7 +634,7 @@ class PetAvatarStore extends ChangeNotifier {
         return false;
       }
       if (kept != null) _kept.remove(kept);
-      _revision++;
+      _loaded = true;
       if (undo.installed case final installed?) {
         await _deleteAvatarFile(installed);
       }

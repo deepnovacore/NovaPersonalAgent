@@ -77,7 +77,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir, release as osRelease } from 'node:os'
 import path, { dirname, resolve } from 'node:path'
-import * as nodePath from 'node:path'
+const nodePath = path
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
 
@@ -288,6 +288,7 @@ function applyPendingSettingsWhenIdle() {
   }, 1500)
 }
 let spaceModelsCache = null
+let ownSpaceModelsVersion = null
 let spaceModelsAppliedVersion = null
 let settingsRecoveryAvailable = false
 let visor = null
@@ -589,6 +590,10 @@ async function applySpaceModelRoutes(commit) {
       }
       if (!Number.isSafeInteger(result?.version) || result.version <= hostModelRoutesVersion) throw new Error('invalid model settings reply')
       settingsRestartPending = true
+      // Counted before any view goes out, so the page says it will apply by itself; the backend's echo of this same
+      // version is not counted again.
+      ownSpaceModelsVersion = result.version
+      settingsChangeWaiting()
       publishSettingsApplyStatus('pending_restart')
       await refreshSpaceModels()
       sendToSettings('nova:settings:changed', settingsView())
@@ -900,7 +905,8 @@ function stopBackgroundForQuit() {
     const home = serviceHome()
     // A file that will not go must not cost the quit its backend drain; another profile's handoff is left alone.
     if (!handoffOwnedBy(home, handoffOwner())) return
-    for (const name of ['handoff.env', 'handoff-credentials.json', 'handoff.owner']) {
+    const queued = existsSync(nodePath.join(home, 'handoff-credentials.pending.json'))
+    for (const name of ['handoff.env', 'handoff-credentials.json', ...(queued ? [] : ['handoff.owner'])]) {
       try { removeHandoff(nodePath.join(home, name)) } catch { console.error('[desktop-diagnostic] handoff_remove_failed') }
     }
   })
@@ -953,7 +959,8 @@ async function writeHandoffNow() {
     const disabled = () => {
       if (currentSettings?.backgroundHandoff) return false
       // Off: the job goes first, then the secrets it would have read (only this profile's: another may hand off here).
-      if (handoffOwnedBy(home, handoffOwner())) { removeHandoff(path); removeHandoff(credentialsPath); removeHandoffOwner(home) }
+      // The owner mark stays while a queue this profile has not imported yet is still there, so the next start reads it.
+      if (handoffOwnedBy(home, handoffOwner())) { removeHandoff(path); removeHandoff(credentialsPath); if (!existsSync(nodePath.join(home, 'handoff-credentials.pending.json'))) removeHandoffOwner(home) }
       return true
     }
     // Off: the job goes as soon as nothing is left for it to read.
@@ -967,7 +974,8 @@ async function writeHandoffNow() {
     // (a tray quit, a token rotated in the background). The launch already passed the keychain, so nothing prompts here.
     const decryptedSecrets = decryptSecretsForSpawn(settings, secretCodec)
     let capabilitiesDocument
-    try { capabilitiesDocument = readCapabilityDocument(settings, process.env) } catch { return }
+    // A registry that cannot be read fails the handoff (below), so the switch turns back off instead of waiting forever.
+    capabilitiesDocument = readCapabilityDocument(settings, process.env)
     // Pure: the same launch environment, with placeholders for the per-launch handshake the service never uses.
     const launch = backendLaunchSpec({...handoffInputs, token: '0'.repeat(32), readyEndpoint: '127.0.0.1:9', parentEnv: process.env,
       settings, decryptedSecrets, capabilitiesDocument, resolvedConfig: desktopConfig})
@@ -2032,7 +2040,7 @@ async function launchBackend(smokeChannel, onExit) {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       settingsRestartPending = true
       publishSettingsApplyStatus('pending_restart')
-      void refreshSpaceModels().then(() => { sendToSettings('nova:settings:changed', settingsView()); settingsChangeWaiting() })
+      void refreshSpaceModels().then(() => { if (spaceModelsCache?.version !== ownSpaceModelsVersion) settingsChangeWaiting(); sendToSettings('nova:settings:changed', settingsView()) })
     }, onUsage: () => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
       refreshRuntimeUsage()
