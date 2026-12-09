@@ -32,8 +32,10 @@ export function withRuntimeNames(value,controller,portraits={}){
 export function createNameMirror({controller,save}){
  let busy=false,failed=null
  // Null outside the ordinary Space: an experience's names never reach the profile.
- const current=()=>controller.ordinarySpace&&controller.snapshot?.soul?.assistant_name?{assistantName:controller.snapshot.soul.assistant_name,userName:controller.snapshot.settings?.user_name??''}:null
- const same=(a,b)=>a.assistantName===b.assistantName&&a.userName===b.userName
+ // The character goes with the names, so the next start's portrait is the one this device (or another) chose last.
+ const presetOf=soul=>typeof soul?.preset==='string'&&/^[a-z0-9][a-z0-9-]{0,39}$/.test(soul.preset)?soul.preset:''
+ const current=()=>controller.ordinarySpace&&controller.snapshot?.soul?.assistant_name?{assistantName:controller.snapshot.soul.assistant_name,userName:controller.snapshot.settings?.user_name??'',preset:presetOf(controller.snapshot.soul)}:null
+ const same=(a,b)=>a.assistantName===b.assistantName&&a.userName===b.userName&&(a.preset??'')===(b.preset??'')
  return {
   reconnected(){failed=null},
   async sync(value){

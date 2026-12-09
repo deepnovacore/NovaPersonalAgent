@@ -66,6 +66,16 @@ test('merged React brief form refuses a brief inside quiet hours before saving',
  assert.equal(calls.includes('discovery.configure'),false);
 })
 test('capability edits use the separate revisioned capability document envelope',async()=>{const b=bridge(base({capabilitiesRevision:'rev-a',capabilitiesDocument:{version:1,modules:{knowledge:{enabled:false}}}}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));fireEvent.click(v.container.querySelector('#category-capabilities')!);fireEvent.click(v.getByLabelText('知识库'));await waitFor(()=>assert.equal(b.calls.length,1),SAVED);assert.deepEqual(b.calls[0],{settingsPatch:{},capabilitiesDocument:{version:1,modules:{knowledge:{enabled:true}}},capabilitiesBaseRevision:'rev-a'})})
+test('a removed MCP server is written only once its undo window closes, and undo writes nothing',async()=>{
+ const doc={version:1,mcpServers:{demo:{enabled:false,transport:'stdio',command:'tool',args:[],tools:{}}}};const b=bridge(base({capabilitiesRevision:'rev-a',capabilitiesDocument:doc}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));fireEvent.click(v.container.querySelector('#category-capabilities')!);
+ const server=()=>v.container.querySelector('[data-server="demo"]');await waitFor(()=>assert.ok(server()));
+ fireEvent.click(within(server() as HTMLElement).getByText('删除服务器'));assert.equal(server(),null,'the row leaves at once');
+ await settle(1200);assert.equal(b.calls.length,0,'nothing is written inside the undo window');
+ fireEvent.click(v.getByText('撤销'));await waitFor(()=>assert.ok(server()));await settle(900);assert.equal(b.calls.length,0,'undo writes nothing');
+ fireEvent.click(within(server() as HTMLElement).getByText('删除服务器'));
+ await waitFor(()=>assert.equal(b.calls.length,1),{timeout:9000});assert.deepEqual(b.calls[0].capabilitiesDocument.mcpServers,{})
+})
 test('the retired Space Host page is gone: its old deep links fall back and only the unified 设备 page remains',async()=>{const b=bridge(base({focusCategory:'hub'}));const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.ok(v.container.querySelector('#category-general')));assert.equal(v.container.querySelector('#category-general')?.getAttribute('aria-current'),'true');for(const id of ['space','phone','hub'])assert.equal(v.container.querySelector('#category-'+id),null,id);assert.equal(v.container.querySelector('#space-host-section'),null);assert.ok(v.container.querySelector('#category-devices'))})
 test('coding category is the coding sub-tab of 执行器 with an icon rescan and retains drafts while hidden',async()=>{const calls:string[]=[];const view=base({focusCategory:'codex',codexBinaryMode:'manual',codexStatus:{status:'ready',version:'codex-cli 0.165.0'}});const b=bridge(view);(b.api as any).rescanCodex=async()=>{calls.push('rescan');return view};const v=render(<SettingsApp bridge={b.bridge}/>);await waitFor(()=>assert.equal(v.container.querySelector('#codex-projects')?.tagName,'SECTION'));assert.equal(v.container.querySelector('#category-capabilities')?.getAttribute('aria-current'),'true');assert.equal(v.container.querySelector('#executor-tab-coding')?.getAttribute('aria-selected'),'true');assert.ok(v.getByRole('heading',{name:'编程'}));assert.ok(v.getByRole('heading',{name:'编程执行器'}));assert.ok(v.getByRole('heading',{name:'工作区'}));assert.ok(v.container.querySelector('#codex-rescan svg'),'rescan must carry a visible icon');const input=v.container.querySelector('#codexBinaryPath') as HTMLInputElement;assert.ok(input);fireEvent.change(input,{target:{value:'/opt/codex'}});fireEvent.click(v.container.querySelector('#category-general')!);assert.equal((v.container.querySelector('#codex-projects') as HTMLElement).hidden,true);fireEvent.click(v.container.querySelector('#category-capabilities')!);assert.equal((v.container.querySelector('#codexBinaryPath') as HTMLInputElement).value,'/opt/codex');fireEvent.click(v.container.querySelector('#codex-rescan')!);await waitFor(()=>assert.ok(calls.includes('rescan')));assert.equal(v.container.querySelector('#codex-status')?.getAttribute('data-ready'),'1')})
 test('an existing Volcano voice setup is kept: setup saves only its provider keys and preserves rejected input',async()=>{const calls:any[]=[];const api={status:async()=>({pipelineMode:'cascaded',secretsPresent:{doubaoBigmodelApiKey:true}}),onChanged:()=>()=>{},save:async(choice:any)=>{calls.push(structuredClone(choice));return {saved:false,rejectedSecrets:['arkApiKey']}}};const v=render(<SetupApp api={api} onClose={()=>{}}/>);await waitFor(()=>assert.equal((v.container.querySelector('#start') as HTMLButtonElement).disabled,false));assert.equal(v.container.querySelector('input[name="pipeline"]'),null,'no voice-path choice on first run');fireEvent.change(v.container.querySelector('#llm-provider')!,{target:{value:'ark'}});fireEvent.change(v.container.querySelector('#arkApiKey')!,{target:{value:'ark-key'}});fireEvent.change(v.container.querySelector('#doubaoBigmodelApiKey')!,{target:{value:'voice-key'}});fireEvent.click(v.container.querySelector('#start')!);await waitFor(()=>assert.ok(v.getByText('密钥未能保存，请检查后重试'),'rejected-key message should appear'));assert.deepEqual(calls[0],{pipelineMode:'cascaded',cascadedLlmProvider:'ark',secrets:{arkApiKey:'ark-key',doubaoBigmodelApiKey:'voice-key'}});assert.equal((v.container.querySelector('#arkApiKey') as HTMLInputElement).value,'ark-key')})
@@ -151,18 +161,17 @@ test('a key typed but not yet saved replaces the keyless conversation provider w
  // The typed key is the user's own edit, so it saves itself and carries the automatic pick with it.
  await waitFor(()=>assert.equal(b.calls.length,1),SAVED);
  const patch=b.calls[0].settingsPatch;assert.equal(patch.secrets.dashscopeApiKey,'dash-key');assert.deepEqual(patch.modelRoutes.conversationText,{provider:'qwen',model:'catalog-model'});assert.equal(patch.cascadedLlmProvider,'qwen');
- await waitFor(()=>assert.equal(v.container.querySelectorAll('#model-routes .model-route-autopick').length,0,'the save-to-apply note ends with the save'))
+ await settle();assert.match(v.container.querySelector('#model-routes .model-route-autopick')?.textContent??'',/Qwen/,'the note says what the system chose while the page is open')
 })
-test('an automatic pick drops its note once its own route is saved, even while another edit is pending',async()=>{
+test('an automatic pick saves itself and keeps its note; a later edit is saved without it',async()=>{
  let resolve:any;const b=bridge(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},focusCategory:'models'}),()=>new Promise(r=>{resolve=r})),v=render(<SettingsApp bridge={b.bridge}/>),notes=()=>v.container.querySelectorAll('#model-routes .model-route-autopick').length;
  await waitFor(()=>assert.equal(notes(),1));
- await settle();assert.equal(b.calls.length,0,'an automatic pick alone writes nothing');
- fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});await waitFor(()=>assert.equal(b.calls.length,1),SAVED);assert.ok(b.calls[0].settingsPatch.modelRoutes,'the pick rides along with the user\'s own edit');assert.equal(notes(),1,'kept until the save is confirmed');
+ await waitFor(()=>assert.equal(b.calls.length,1),SAVED);assert.ok(b.calls[0].settingsPatch.modelRoutes,'the pick writes like any other change');
  fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'last'}});
  await act(async()=>resolve(base({modelCatalog:routeCatalog,secretsPresent:{dashscopeApiKey:true},...b.calls[0].settingsPatch,saved:true,restarted:false})));
- assert.equal(notes(),0);await waitFor(()=>assert.equal(b.calls.length,2),SAVED);assert.deepEqual(b.calls[1].settingsPatch,{startupView:'last'},'the pending edit is still saved, without the pick')
+ assert.equal(notes(),1,'the note stays after the save');await waitFor(()=>assert.equal(b.calls.length,2),SAVED);assert.deepEqual(b.calls[1].settingsPatch,{startupView:'last'},'the later edit is saved without the pick')
 })
-test('an automatic pick in a Space drops its note once the Space choice is saved or reloaded',async()=>{
+test('an automatic pick in a Space saves itself, and a reload drops its note',async()=>{
  const initial=base({focusCategory:'models',modelCatalog:routeCatalog,hostModelRoutes:{version:1,applied_version:1,source:'space',locked:false},modelRoutes:{support:{provider:'deepseek',model:'gone'}}}),notes=(r:any)=>r.container.querySelectorAll('#model-routes .model-route-autopick').length;
  const b=bridge(initial,()=>({...initial,saved:true})),v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.equal(notes(v),1));
@@ -170,10 +179,9 @@ test('an automatic pick in a Space drops its note once the Space choice is saved
  v.unmount();
  const c=bridge(initial,()=>({...initial,saved:true})),w=render(<SettingsApp bridge={c.bridge}/>);
  await waitFor(()=>assert.equal(notes(w),1));
- await settle();assert.equal(c.calls.length,0,'an automatic pick alone writes nothing');
- fireEvent.change(w.container.querySelector('[data-lane-provider="fast"]')!,{target:{value:'qwen'}});await waitFor(()=>assert.equal(c.calls.length,1),SAVED);
- assert.ok(c.calls[0].settingsPatch.modelRoutes.support,'the pick is saved with the user\'s own Space choice');
- await waitFor(()=>assert.equal(notes(w),0))
+ await waitFor(()=>assert.equal(c.calls.length,1),SAVED);
+ assert.ok(c.calls[0].settingsPatch.modelRoutes.support,'the pick is saved to the Space by itself');
+ await settle();assert.equal(notes(w),1,'its note stays while the page is open');assert.equal(c.calls.length,1)
 })
 test('saving an unrelated setting never carries an unseen model switch',async()=>{
  const b=bridge(base({modelCatalog:routeCatalog}));const v=render(<SettingsApp bridge={b.bridge}/>);
@@ -335,10 +343,11 @@ test('display settings render one label, select and hint per row without nested 
  await waitFor(()=>assert.ok(v.container.querySelector('#display-section')))
  const section=v.container.querySelector('#display-section') as HTMLElement
  const rows=[...section.querySelectorAll(':scope > .field')]
- assert.equal(rows.length,2)
+ assert.equal(rows.length,3)
  assert.equal(section.querySelectorAll('.field .field').length,0,'no field nested inside a field')
  for(const row of rows){assert.equal(row.querySelectorAll('label').length,1);assert.equal(row.querySelectorAll('select').length,1);assert.equal(row.querySelectorAll('small').length,1)}
- assert.deepEqual(rows.map(r=>r.querySelector('label')!.textContent),['工作步骤展示','工作步骤收起时机'])
+ assert.deepEqual(rows.map(r=>r.querySelector('label')!.textContent),['消息显示','工作步骤展示','工作步骤收起时机'])
+ assert.deepEqual([...section.querySelectorAll('#display-process option')].map(o=>(o as HTMLOptionElement).value),['replies','all'])
  assert.deepEqual([...section.querySelectorAll('#display-steps option')].map(o=>(o as HTMLOptionElement).value),['compact','standard','detailed'])
 })
 
@@ -388,6 +397,15 @@ test('a refused save is sent once and not again until the user edits',async()=>{
  await waitFor(()=>assert.equal(b.calls.length,2),SAVED);assert.equal(b.calls[1].settingsPatch.startupView,'last');
 })
 
+test('a save refused while the lifecycle is busy is sent again once it is free',async()=>{
+ let n=0;const b=bridge(base(),(commit:any)=>++n===1?base({saved:false,restarted:false,operationStatus:'busy',managedWorkspaces:{lifecycleBusy:true}}):base({saved:true,restarted:false,startupView:'orb'}));const v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'workbench'));
+ fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}});
+ await waitFor(()=>assert.equal(b.calls.length,1),SAVED);
+ await act(async()=>b.push(base({managedWorkspaces:{lifecycleBusy:true}})));await settle(900);assert.equal(b.calls.length,1,'nothing is sent while the lifecycle is held');
+ await act(async()=>b.push(base({managedWorkspaces:{lifecycleBusy:false}})));
+ await waitFor(()=>assert.equal(b.calls.length,2),SAVED);assert.deepEqual(b.calls[1].settingsPatch,{startupView:'orb'});
+})
 test('changing a compatible endpoint away and back before leaving the field keeps its stored key',async()=>{
  const b=bridge(base({pipelineMode:'cascaded',cascadedLlmProvider:'openai-compatible',openaiCompatibleBaseUrl:'https://a.example/v1',secretsPresent:{openaiCompatibleApiKey:true}}));const v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.equal((v.container.querySelector('#openaiCompatibleBaseUrl') as HTMLInputElement)?.value,'https://a.example/v1'));

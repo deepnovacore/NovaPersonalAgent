@@ -91,7 +91,7 @@ A headless host (npm package `nova-personal-agent-server`, command `nearside-ser
 - `nearside-server space invite` shows the QR and asks whether the phone shows the same six digits.
 - `nearside-server space status` and `nearside-server space remove DEVICE`.
 
-A headless host only creates a Space and admits devices; it does not join another device’s Space. Its configuration lives in `~/.nearside-server`; see [Remote server](deployment/remote-server.md).
+A headless host only creates a Space and admits devices; it does not join another device’s Space. Its configuration lives in `~/.nearside-server`; see [NearSide server](../../server-cli/README.md).
 
 ## Isolated data space (optional)
 
