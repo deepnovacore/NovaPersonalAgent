@@ -3,7 +3,8 @@ import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
 import 'message_files.dart';
-import '../persona/persona.dart' show named;
+import '../persona/persona.dart'
+    show activeAssistantName, assistantNameIn, named;
 import '../persona/user_name.dart'
     show UserNameStore, askedForUserName, userNameFrom;
 import '../persona/user_name_editor.dart';
@@ -1172,6 +1173,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     dictation?.removeListener(_dictationChanged);
     dictation?.dispose();
     _mode.dispose();
+    _deletes.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _inputFocus.removeListener(_settleComposer);
     _inputFocus.removeListener(_focusChanged);
@@ -3387,6 +3389,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         : _proactive(message, envelope, body);
     final id = message['id'];
     final feedback = message['feedback'];
+    final onDelete = _onDelete(message);
     return Padding(
       // A message of the same group follows closer, like a process step.
       padding: EdgeInsets.only(
@@ -3395,7 +3398,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // No row of keys under each message: holding it offers copy,
       // regenerate on the latest reply and, on a proactive message, whether
       // it helped.
-      child: copyText.isEmpty
+      child: copyText.isEmpty && onDelete == null
           ? sourced
           : MessageHold(
               key: ValueKey('message:${message['time']}:${message['role']}'),
@@ -3414,6 +3417,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                           envelope['urgency'] == 'low')
                   ? (value) => _setFeedback(id, value)
                   : null,
+              onDelete: onDelete,
               child: sourced,
             ),
     );
@@ -3421,6 +3425,45 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   /// Proactive messages whose feedback is being written, by id.
   final _feedbackWriting = <String>{};
+
+  /// Deletes of messages from this chat, each undoable for a while.
+  final _deletes = PendingDelete();
+
+  /// The message ids each [_deletes] key hides.
+  final _deleting = <String, List<String>>{};
+
+  /// Deletes [message] from the chat, while no reply is being written.
+  VoidCallback? _onDelete(Map message) {
+    final id = message['id'];
+    final host = widget.host;
+    if (id is! String ||
+        host.busy && host.activeConversationId == widget.conversationId) {
+      return null;
+    }
+    return () => _hide(id);
+  }
+
+  void _hide(String id) {
+    final store = widget.host.store;
+    final conversationId = widget.conversationId;
+    final stored = (store.conversation(conversationId)['messages'] as List)
+        .cast<Map>();
+    final ids = [id, ...hiddenWithReply(stored, id)];
+    final key = 'message:$conversationId:$id';
+    _deleting[key] = ids;
+    _deletes.deleteWithUndo(
+      context,
+      key: key,
+      commit: () => store.hideMessage(conversationId, ids),
+      title: t('已删除这条消息', 'Message deleted'),
+      // Named as the user calls the assistant: 诺诺, not Nova, in Chinese.
+      detail: named(
+        t('只是不再显示，Nova 仍记得', 'Only hidden here; Nova still remembers it'),
+        assistantNameIn(activeAssistantName, widget.language),
+      ),
+      language: widget.language,
+    );
+  }
 
   void _setFeedback(String id, String? value) {
     // One write per message at a time: a choice made while it runs is
@@ -3792,6 +3835,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       ?widget.phoneRun,
       ?widget.calls,
       ?widget.clears,
+      _deletes,
       // Cards coming or going move the strip under the floating header,
       // an empty chat included.
       ?widget.topCards,
@@ -3809,13 +3853,25 @@ class LocalChatPanelState extends State<LocalChatPanel>
       final through = _clearing
           ? widget.clearedThrough?.call(widget.conversationId)
           : null;
-      final messages = !_clearing
+      final cleared = !_clearing
           ? stored
           : through == null
           ? const []
           : [
               for (final m in stored)
                 if (m is Map && keptAfterClear(m, through)) m,
+            ];
+      // Messages deleted from the chat stay in the history; on screen they
+      // are gone at once, before their undo window ends.
+      final hidden = {
+        ...host.store.hiddenMessageIds(widget.conversationId),
+        for (final key in _deletes.hidden) ...?_deleting[key],
+      };
+      final messages = hidden.isEmpty
+          ? cleared
+          : [
+              for (final m in cleared)
+                if (m is! Map || !hidden.contains(m['id'])) m,
             ];
       final weatherReplies = _weatherReplies(messages);
       final localHint = _localHintShown =
@@ -4075,13 +4131,22 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (call != null) {
             flushTools();
             final internal = messageWidgets.length == runInternalWidgets;
+            final card = CallCard(
+              key: ValueKey('call:${message['tool_call_id']}'),
+              state: call,
+              language: widget.language,
+              onSetUp: widget.onCallSettings,
+            );
+            final onDelete = _onDelete(message);
             messageWidgets.add(
-              CallCard(
-                key: ValueKey('call:${message['tool_call_id']}'),
-                state: call,
-                language: widget.language,
-                onSetUp: widget.onCallSettings,
-              ),
+              onDelete == null
+                  ? card
+                  : MessageHold(
+                      copy: '',
+                      language: widget.language,
+                      onDelete: onDelete,
+                      child: card,
+                    ),
             );
             if (internal) runInternalWidgets++;
             continue;

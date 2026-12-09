@@ -764,6 +764,46 @@ class ConversationStore extends ChangeNotifier {
         }
       });
 
+  /// Ids of the messages of conversation [id] hidden on this device. The
+  /// messages stay in the history the model reads; the field is not synced.
+  Set<String> hiddenMessageIds(String id) {
+    final hidden = conversation(id)['hidden_message_ids'];
+    return hidden is List ? hidden.whereType<String>().toSet() : const {};
+  }
+
+  /// Hides [messageIds] of conversation [id] from its chat, on this device.
+  Future<void> hideMessage(String id, Iterable<String> messageIds) =>
+      _write((data) {
+        final item = (data['conversations'] as List).firstWhere(
+          (e) => e['id'] == id,
+        );
+        final hidden = item['hidden_message_ids'];
+        item['hidden_message_ids'] = {
+          if (hidden is List) ...hidden.whereType<String>(),
+          ...messageIds,
+        }.toList();
+      });
+
+  /// Shows [messageIds] of conversation [id] again.
+  Future<void> unhideMessage(String id, Iterable<String> messageIds) =>
+      _write((data) {
+        final item = (data['conversations'] as List).firstWhere(
+          (e) => e['id'] == id,
+        );
+        final hidden = item['hidden_message_ids'];
+        if (hidden is! List) return;
+        final drop = messageIds.toSet();
+        final kept = [
+          for (final m in hidden.whereType<String>())
+            if (!drop.contains(m)) m,
+        ];
+        if (kept.isEmpty) {
+          item.remove('hidden_message_ids');
+        } else {
+          item['hidden_message_ids'] = kept;
+        }
+      });
+
   Future<void> truncateForRegeneration(String id, String replyTime) =>
       _write((data) {
         final item = (data['conversations'] as List).firstWhere(
@@ -981,4 +1021,31 @@ String? messageClearKey(Map m) {
 bool keptAfterClear(Map m, Set<String> taken) {
   final key = messageClearKey(m);
   return key != null && !taken.contains(key);
+}
+
+/// The ids deleting message [id] from the chat hides with it: for a reply,
+/// the tool steps of its turn that led to it. Calls and messages Nova sent
+/// on its own stand alone and stay.
+List<String> hiddenWithReply(List<Map> messages, String id) {
+  final at = messages.indexWhere((m) => m['id'] == id);
+  if (at < 0) return const [];
+  bool calls(Map m) =>
+      m['tool_calls'] is List && (m['tool_calls'] as List).isNotEmpty;
+  bool reply(Map m) =>
+      m['role'] == 'assistant' &&
+      !validProactiveEnvelope(m['proactive']) &&
+      !calls(m) &&
+      (m['content'] as String? ?? '').trim().isNotEmpty;
+  if (!reply(messages[at])) return const [];
+  final ids = <String>[];
+  for (var i = at - 1; i >= 0; i--) {
+    final m = messages[i];
+    if (m['role'] == 'user' || reply(m)) break;
+    if (validProactiveEnvelope(m['proactive']) ||
+        m['role'] == 'tool' && m['tool_name'] == 'phone_call') {
+      continue;
+    }
+    if (m['id'] case final String step) ids.add(step);
+  }
+  return ids;
 }
