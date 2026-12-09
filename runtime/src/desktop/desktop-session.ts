@@ -2250,11 +2250,11 @@ function desktopEntryFailureCode(error: unknown): string {
     if (value.code === 'frontbrain_tool_budget_exceeded') return 'configuration_required'
     if (value.code === 'credential_missing') return 'authentication_failed'
     if (new Set([
-      'binary_missing', 'spawn_failed', 'codex_host_unavailable',
+      'binary_missing', 'spawn_failed', 'codex_host_unavailable', 'codex_resource_failed',
       'codex_project_host_unsupported', 'backend_unavailable',
     ]).has(String(value.code))) return 'backend_unavailable'
     // Every configuration error class (core, camera, any executor's host config) ends in this suffix.
-    if (typeof value.name === 'string' && value.name.endsWith('ConfigurationError')) return 'configuration_required'
+    if (typeof value.name === 'string' && (value.name.endsWith('ConfigurationError') || value.name === 'MissingCredentialError')) return 'configuration_required'
   }
   return 'assembly_failed'
 }

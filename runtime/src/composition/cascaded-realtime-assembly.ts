@@ -11,7 +11,8 @@ import {createGeminiAsrFactory,createGeminiTtsFactory} from '../realtime/cascade
 import type {GeminiSpeechConfig} from '../config/cascaded-realtime-config.js'
 import {createOpenAIWireProfile} from '../realtime/openai-wire-profile.js'
 import {GeminiLiveAdapter} from '../realtime/gemini.js'
-import {cascadedAuxiliaryModels} from '../config/config.js'
+import {cascadedAuxiliaryModels, resolveToleratingMissingCredentials} from '../config/config.js'
+import {credentialMissingProvider} from '../realtime/credential-missing-provider.js'
 import type {CommittedConversationPair} from '../realtime/history.js'
 import {transcribeDraft} from '../realtime/cascaded/transcribe.js'
 import type {PromptLanguage} from '../realtime/prompt-language.js'
@@ -267,7 +268,9 @@ export function buildTextRealtimeAssembly(
   options=filterDisabledCoding(options)
   const localModel=usesLocalToolProfile(options.settings,'text',false)
   validateCodingResource(options)
-  const selected=requireSelectedCascadedLlmConfig(options.settings)
+  // An unconfigured LLM key leaves text unavailable (realtime_credential_missing), never the graph unbuilt.
+  const {value:selected,missing:missingCredentials}=resolveToleratingMissingCredentials(()=>requireSelectedCascadedLlmConfig(options.settings))
+  const credentialMissing=missingCredentials.length>0
   const clock=options.clock??new RealClock(),ids=options.ids??new MonotonicIdFactory()
   const capabilities=options.capabilities??capabilitiesFromSettings(options.settings)
   const configuredMemory = options.createPersonalMemory || options.memoryComposition ? undefined : personalMemoryFactory(options.settings)
@@ -277,21 +280,23 @@ export function buildTextRealtimeAssembly(
   const memoryTools=options.memoryTools??plannedMemoryTools({...options,...(createPersonalMemory?{createPersonalMemory}:{})})
   const instructions=frontendInstructions({memoryTools:localModel?localMemoryTools(memoryTools):memoryTools,localModel,search:capabilities.modules.search.enabled,camera:false,coding:capabilities.modules.coding.enabled,gui:!localModel&&options.settings.executors.some(name=>['browser','computer','mobile'].includes(name)),knowledge:capabilities.modules.knowledge.enabled},(options.executorApproval??options.codexResource?.approvalController)!=null)
   const common={clock,ids,instructions,...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,selected.config.baseUrl)!})}
-  const llmFactory=selected.provider!=='ark'
-    ?registry.llm.qwen({...common,config:selected.config,...(options.qwenLlmFactory===undefined?{}:{factory:options.qwenLlmFactory})})
-    :registry.llm.ark({...common,config:selected.config,...(options.arkLlmFactory===undefined?{}:{factory:options.arkLlmFactory})})
-  const support=supportComposition(options,selected.provider,selected.config.model,selected.config.apiKey,selected.config.baseUrl,clock)
+  const support=supportComposition(options,selected.provider,selected.config.model,selected.config.apiKey,selected.config.baseUrl,clock,credentialMissing)
   const core=buildAssembly({...options,memoryTools,settings:support.settings,clock,ids,gateway:support.gateway,...((options.executors===undefined&&options.codexResource===undefined)?{}:{executors:[...(options.executors??[]),...(options.codexResource===undefined?[]:[options.codexResource.adapter])]})})
-  const provider=Object.assign(new CascadedRealtimeAdapter({language:options.settings.language,textOnly:true,llm:llmFactory.open(),llmFactory,idFactory:()=>ids.next('text'),
-    ...(options.telemetry===undefined?{}:{telemetry:options.telemetry}),
-  }),{
-    transcribeDraft:(pcm:Uint8Array,signal:AbortSignal)=>{
-      signal.throwIfAborted()
-      const config=requireSelectedCascadedAsrConfig(options.settings)
-      const factory=selectedAsrFactory(registry,{config,ids,...(options.asrClient===undefined?{}:{clientFactory:options.asrClient}),...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,config.endpoint)!})})
-      return transcribeDraft(factory.openClient(),pcm,signal)
-    },
-  })
+  // Dictation has its own ASR credential, resolved per draft, so it stays available whatever the LLM key.
+  const draft=(pcm:Uint8Array,signal:AbortSignal)=>{
+    signal.throwIfAborted()
+    const config=requireSelectedCascadedAsrConfig(options.settings)
+    const factory=selectedAsrFactory(registry,{config,ids,...(options.asrClient===undefined?{}:{clientFactory:options.asrClient}),...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,config.endpoint)!})})
+    return transcribeDraft(factory.openClient(),pcm,signal)
+  }
+  const provider=credentialMissing?credentialMissingProvider({textInput:true,transcribeDraft:draft}):(()=>{
+    const llmFactory=selected.provider!=='ark'
+      ?registry.llm.qwen({...common,config:selected.config,...(options.qwenLlmFactory===undefined?{}:{factory:options.qwenLlmFactory})})
+      :registry.llm.ark({...common,config:selected.config,...(options.arkLlmFactory===undefined?{}:{factory:options.arkLlmFactory})})
+    return Object.assign(new CascadedRealtimeAdapter({language:options.settings.language,textOnly:true,llm:llmFactory.open(),llmFactory,idFactory:()=>ids.next('text'),
+      ...(options.telemetry===undefined?{}:{telemetry:options.telemetry}),
+    }),{transcribeDraft:draft})
+  })()
   const intake=options.intake??defaultIntake(core,core.gateway,core.settings)
   const composition=composeRealtime(core,provider,{...options,...(localModel?LOCAL_TOOL_SCOPE:{}),memoryReadMode:'text',...(createPersonalMemory===undefined?{}:{createPersonalMemory}),...(intake===undefined?{}:{intake}),idFactory:()=>ids.next('realtime')},{controlledPreemptiveAlertReconnect:false,preemptiveAlertHistoryRecovery:'none',preemptiveAlertHistoryPairs:4})
   return composition
@@ -303,7 +308,9 @@ export function buildCascadedRealtimeAssembly(
 ): RealtimeAssembly {
   options = filterDisabledCoding(options)
   const localModel = usesLocalToolProfile(options.settings, 'voice', false)
-  const selected = requireSelectedCascadedRealtimeConfig(options.settings)
+  // An unconfigured ASR/LLM/TTS key leaves voice unavailable (realtime_credential_missing); malformed settings still throw.
+  const {value: selected, missing: missingCredentials} = resolveToleratingMissingCredentials(() => requireSelectedCascadedRealtimeConfig(options.settings))
+  const credentialMissing = missingCredentials.length > 0
   const selection = selected.selection
   validateCodingResource(options)
   const configuredMemory = options.createPersonalMemory || options.memoryComposition ? undefined : personalMemoryFactory(options.settings)
@@ -324,50 +331,54 @@ export function buildCascadedRealtimeAssembly(
     knowledge: capabilities.modules.knowledge.enabled,
   }, (options.executorApproval ?? options.codexResource?.approvalController) != null)
 
-  const endpointingFactory = registry.endpointing[selection.endpointingProvider]({
-    config: selected.endpointing,
-    clock,
-    ...(options.endpointingCapability === undefined
-      ? {}
-      : {capability: options.endpointingCapability}),
-    ...(options.liveKitExecutor === undefined ? {} : {liveKitExecutor: options.liveKitExecutor}),
-  })
-  const asrFactory = selectedAsrFactory(registry,{
-    ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.asr.endpoint)!}),
-    config: selected.asr,
-    ids,
-    ...(options.asrClient === undefined ? {} : {clientFactory: options.asrClient}),
-  })
-  let instructions = currentInstructions()
-  const createLlmFactory = () => selected.llm.provider !== 'ark'
-    ? registry.llm.qwen({
-      ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.llm.config.baseUrl)!}),
-      config: selected.llm.config,
+  // Speech and LLM clients exist only when every credential they need is configured.
+  const speech = credentialMissing ? undefined : (() => {
+    const endpointingFactory = registry.endpointing[selection.endpointingProvider]({
+      config: selected.endpointing,
       clock,
-      ids,
-      instructions,
-      ...(options.qwenLlmFactory === undefined ? {} : {factory: options.qwenLlmFactory}),
+      ...(options.endpointingCapability === undefined
+        ? {}
+        : {capability: options.endpointingCapability}),
+      ...(options.liveKitExecutor === undefined ? {} : {liveKitExecutor: options.liveKitExecutor}),
     })
-    : registry.llm.ark({
-      ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.llm.config.baseUrl)!}),
-      config: selected.llm.config,
-      clock,
+    const asrFactory = selectedAsrFactory(registry,{
+      ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.asr.endpoint)!}),
+      config: selected.asr,
       ids,
-      instructions,
-      ...(options.arkLlmFactory === undefined ? {} : {factory: options.arkLlmFactory}),
-  })
-  let selectedLlmFactory = createLlmFactory()
-  const llmFactory: CascadedLlmFactory = {open: () => {
-    const next = currentInstructions()
-    if (next !== instructions) { instructions = next; selectedLlmFactory = createLlmFactory() }
-    return selectedLlmFactory.open()
-  }}
-  const ttsFactory = selectedTtsFactory(registry,{
-    ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.tts.endpoint)!}),
-    config: selected.tts,
-    ids,
-    ...(options.ttsClient === undefined ? {} : {clientFactory: options.ttsClient}),
-  })
+      ...(options.asrClient === undefined ? {} : {clientFactory: options.asrClient}),
+    })
+    let instructions = currentInstructions()
+    const createLlmFactory = () => selected.llm.provider !== 'ark'
+      ? registry.llm.qwen({
+        ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.llm.config.baseUrl)!}),
+        config: selected.llm.config,
+        clock,
+        ids,
+        instructions,
+        ...(options.qwenLlmFactory === undefined ? {} : {factory: options.qwenLlmFactory}),
+      })
+      : registry.llm.ark({
+        ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.llm.config.baseUrl)!}),
+        config: selected.llm.config,
+        clock,
+        ids,
+        instructions,
+        ...(options.arkLlmFactory === undefined ? {} : {factory: options.arkLlmFactory}),
+    })
+    let selectedLlmFactory = createLlmFactory()
+    const llmFactory: CascadedLlmFactory = {open: () => {
+      const next = currentInstructions()
+      if (next !== instructions) { instructions = next; selectedLlmFactory = createLlmFactory() }
+      return selectedLlmFactory.open()
+    }}
+    const ttsFactory = selectedTtsFactory(registry,{
+      ...(options.onUsage === undefined ? {} : {onUsage: usageReporterForEndpoint(options.onUsage, selected.tts.endpoint)!}),
+      config: selected.tts,
+      ids,
+      ...(options.ttsClient === undefined ? {} : {clientFactory: options.ttsClient}),
+    })
+    return {endpointingFactory, asrFactory, llmFactory, ttsFactory}
+  })()
 
   const support = supportComposition(
     options,
@@ -376,6 +387,7 @@ export function buildCascadedRealtimeAssembly(
     selected.llm.config.apiKey,
     selected.llm.config.baseUrl,
     clock,
+    credentialMissing,
   )
   const core = buildAssembly({
     ...options,
@@ -390,14 +402,11 @@ export function buildCascadedRealtimeAssembly(
   })
   let graphRef: RealtimeAssembly | undefined = undefined
   const consumer = configuredMemoryConsumer(options.settings, 'voice') ?? ''
-  const provider = new CascadedRealtimeProvider({
+  const provider: RealtimeProvider = speech === undefined ? credentialMissingProvider() : new CascadedRealtimeProvider({
     ...(options.settings.memory_prerecall_enabled ? {prerecall: retrievalPrerecall(() => graphRef?.retrieval, () => graphRef?.memoryConsumerFingerprint ?? consumer), prerecallMeta: configuredPrerecallMeta(options.settings)} : {}),
     ...(options.prerecallPolicy ? {prerecallPolicy: options.prerecallPolicy} : {}),
     language: options.settings.language,
-    endpointingFactory,
-    asrFactory,
-    llmFactory,
-    ttsFactory,
+    ...speech,
     ...(options.telemetry === undefined ? {} : {telemetry: options.telemetry}),
     idFactory: () => ids.next('cascaded'),
   })
@@ -424,12 +433,15 @@ function supportComposition(
   llmApiKey: string,
   selectedBaseUrl: string,
   clock: Clock,
+  credentialMissing = false,
 ): {readonly settings: Settings; readonly gateway: ModelGateway} {
   if (options.supportGateway !== undefined) {
     return {settings: options.settings, gateway: options.supportGateway}
   }
   const connection = {baseUrl: selectedBaseUrl, apiKey: llmApiKey}
-  const gateway = provider === 'openai-compatible' && options.settings.openai_compatible_protocol === 'responses'
+  // Without the selected provider's key, support work fails per call; the graph still builds.
+  const gateway = credentialMissing && llmApiKey === '' && provider !== 'self-hosted' ? unconfiguredModelGateway
+    : provider === 'openai-compatible' && options.settings.openai_compatible_protocol === 'responses'
     ? new ResponsesModelGateway({...connection,...(options.onUsage?{onUsage:options.onUsage}:{})})
     : new OpenAIModelGateway({
     ...(options.onUsage?{onUsage:options.onUsage}:{}),
@@ -583,7 +595,10 @@ export function buildQwenRealtimeAssembly(
   }
   options = filterDisabledCoding(options)
   validateCodingResource(options)
-  const qwen = options.qwenConfig ?? requireQwenRealtime(options.settings)
+  const qwenSettings = options.settings
+  const resolved = options.qwenConfig === undefined ? resolveToleratingMissingCredentials(() => requireQwenRealtime(qwenSettings)) : undefined
+  const qwen = options.qwenConfig ?? resolved!.value
+  const credentialMissing = (resolved?.missing.length ?? 0) > 0
   const integratedProvider = options.settings.integrated_provider
   const nativeProvider = integratedProvider === 'personaplex'
   const supportConnection = nativeProvider ? null : resolveProviderModelConnection(options.settings, integratedProvider)
@@ -595,7 +610,7 @@ export function buildQwenRealtimeAssembly(
   const ids = options.ids ?? new MonotonicIdFactory()
   // The support gateway stays on the selected provider: its own model URL and the credential the
   // host resolved for that same provider. A local serving key never becomes a cloud key.
-  const gateway = nativeProvider || supportConnection === null ? unconfiguredModelGateway : new OpenAIModelGateway({
+  const gateway = nativeProvider || supportConnection === null || qwen.apiKey === '' ? unconfiguredModelGateway : new OpenAIModelGateway({
     ...(options.onUsage?{onUsage:options.onUsage}:{}),
     baseUrl: supportConnection.baseUrl,
     apiKey: qwen.apiKey,
@@ -614,7 +629,7 @@ export function buildQwenRealtimeAssembly(
       ? {}
       : {executors: [...(options.executors ?? []), ...(options.codexResource === undefined ? [] : [options.codexResource.adapter])]}),
   })
-  const provider = options.qwenProvider ?? buildQwenRealtimeAssembly({
+  const provider = options.qwenProvider ?? (credentialMissing ? credentialMissingProvider() : buildQwenRealtimeAssembly({
     language: options.settings.language,
     ...(options.onUsage === undefined ? {} : {onUsage: options.onUsage}),
     config: qwen,
@@ -630,7 +645,7 @@ export function buildQwenRealtimeAssembly(
       knowledge: core.capabilities.modules.knowledge.enabled,
     },
     executorApproval: (options.executorApproval ?? options.codexResource?.approvalController) != null,
-  })
+  }))
   const intake = options.intake ?? defaultIntake(core, core.gateway, core.settings)
   return composeRealtime(core, provider, {
     ...options,
@@ -676,7 +691,9 @@ export function buildIntegratedRealtimeAssembly(
   if (factory === undefined) {
     throw new ConfigurationError('INTEGRATED_PROVIDER 无效')
   }
-  const config = Object.freeze({...requireIntegratedRealtime(options.settings)})
+  // An unconfigured provider key leaves voice unavailable (realtime_credential_missing); malformed settings still throw.
+  const resolved = resolveToleratingMissingCredentials(() => requireIntegratedRealtime(options.settings))
+  const config = Object.freeze({...resolved.value})
   const clock = options.clock ?? new RealClock()
   const ids = options.ids ?? new MonotonicIdFactory()
   const capabilities = options.capabilities ?? capabilitiesFromSettings(options.settings)
@@ -685,7 +702,7 @@ export function buildIntegratedRealtimeAssembly(
   const memoryComposition = options.memoryComposition ?? configuredMemory?.composition
   options = {...options, ...(memoryComposition ? {memoryComposition} : {})}
   const memoryTools = options.memoryTools ?? plannedMemoryTools({...options, ...(createPersonalMemory ? {createPersonalMemory} : {})})
-  const qwenProvider = factory({
+  const qwenProvider = resolved.missing.length > 0 ? credentialMissingProvider() : factory({
     language: options.settings.language,
     ...(options.onUsage === undefined ? {} : {onUsage: options.onUsage}),
     config,

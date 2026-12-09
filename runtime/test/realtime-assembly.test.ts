@@ -4483,14 +4483,14 @@ test('Qwen websocket and support gateway share DASHSCOPE_API_KEY and never borro
   } finally {
     restoreFetch()
   }
-  assert.throws(() => buildQwenRealtimeAssembly(qwenOptions(
-    settings({DEEPSEEK_API_KEY: 'foreign-key'}),
-    recordingConnector().connector,
-  )), /DASHSCOPE_API_KEY/u)
-  assert.throws(() => buildQwenRealtimeAssembly(qwenOptions(
-    settings({DASHSCOPE_API_KEY: '\u001c\u0085'}),
-    recordingConnector().connector,
-  )), /DASHSCOPE_API_KEY/u)
+  // Without its own key the graph still builds: voice and support fail per call and never borrow another key.
+  for (const environment of [{DEEPSEEK_API_KEY: 'foreign-key'}, {DASHSCOPE_API_KEY: '\u001c\u0085'}]) {
+    const unconfigured = recordingConnector()
+    const missing = buildQwenRealtimeAssembly(qwenOptions(settings(environment), unconfigured.connector))
+    await assert.rejects(missing.provider.connect({tools: [], signal: new AbortController().signal}), /^Error: realtime_credential_missing$/u)
+    await assert.rejects(exerciseGateway(missing.core.gateway), /support_model_unconfigured/u)
+    assert.equal(unconfigured.calls.length, 0)
+  }
 })
 
 test('integrated Qwen support requests use only DashScope URL and credential',
