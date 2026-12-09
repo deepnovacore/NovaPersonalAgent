@@ -79,9 +79,11 @@ test('the footer asks for a restart only while saved settings wait for one',asyn
   assert.equal(v.container.textContent?.includes('服务配置保存后'),false)
   assert.equal(v.container.querySelector('#settings-restart'),null,'there is no manual restart button any more')
   assert.equal(v.container.querySelector('#settings-restart-now'),null,'nothing to apply, nothing to offer')
+  assert.equal(v.container.querySelector('footer')?.hidden,true,'with nothing to say the footer is not an empty bar')
   const restarts:any[]=[];(b.api as any).restart=async()=>{restarts.push(true);return base({settingsApplyStatus:'applied',settingsRestartPending:false,operationStatus:'applied'})}
   act(()=>b.push(base({settingsApplyStatus:'pending_restart',settingsRestartPending:true,activeTasks:2})))
   await waitFor(()=>assert.ok(v.container.querySelector('#restart-pending')?.textContent?.includes('有 2 个任务在跑，跑完自动生效')))
+  assert.equal(v.container.querySelector('footer')?.hidden,false,'a pending restart brings the footer back')
   act(()=>b.push(base({settingsApplyStatus:'pending_restart',settingsRestartPending:true,activeTasks:0,settingsAutoApply:'tried'})))
   await waitFor(()=>assert.ok(v.container.querySelector('#restart-pending')?.textContent?.includes('还没生效')))
   act(()=>b.push(base({settingsApplyStatus:'pending_restart',settingsRestartPending:true,activeTasks:0,settingsAutoApply:'waiting'})))
