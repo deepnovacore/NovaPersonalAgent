@@ -33,7 +33,8 @@ export interface McpServerConfig {
   readonly tools: Readonly<Record<string, McpToolConfig>>
   readonly computerUse?: {readonly resource:string|null}
   /** `codex` is the legacy Codex grant; `backends` grants are per backend and default off. */
-  readonly exposeTo: {readonly frontbrain: boolean; readonly codex: boolean; readonly backends?: BackendGrants}
+  /** `scheduled` opens this server's read-only tools to scheduled tasks; it needs `frontbrain` (discovery) and defaults off. */
+  readonly exposeTo: {readonly frontbrain: boolean; readonly codex: boolean; readonly scheduled?: boolean; readonly backends?: BackendGrants}
 }
 export interface SearchMcpConfig {
   readonly url: string
@@ -262,11 +263,12 @@ function parseServer(value: unknown, environment: Environment): McpServerConfig 
   const enabled = bool(config.enabled, true, 'server.enabled')
   const transport = config.transport
   if (transport !== 'streamable-http' && transport !== 'stdio') invalid('server.transport')
-  const exposure = object(omittedDefault(config.exposeTo, {}), 'server.exposeTo', ['frontbrain', 'codex', 'backends'])
+  const exposure = object(omittedDefault(config.exposeTo, {}), 'server.exposeTo', ['frontbrain', 'codex', 'scheduled', 'backends'])
   const grants = backendGrants(exposure.backends, 'server.exposeTo.backends')
   const legacyCodexGrant = bool(exposure.codex, true, 'server.exposeTo.codex')
   const exposeTo = {frontbrain: bool(exposure.frontbrain, false, 'server.exposeTo.frontbrain'),
     codex: grants?.codex ?? legacyCodexGrant,
+    ...(exposure.scheduled === undefined ? {} : {scheduled: bool(exposure.scheduled, false, 'server.exposeTo.scheduled')}),
     ...(grants === undefined ? {} : {backends: grants})}
   const rawTools = object(omittedDefault(config.tools, {}), 'server.tools')
   if (Object.keys(rawTools).length > 32) invalid('server.tools:max_32')

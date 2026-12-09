@@ -28,15 +28,19 @@ export function runPolicy(input:{mode:'text'|'voice';chatMode:boolean;scheduleMo
  }
 }
 const toolName=(schema:CompiledTools['schemas'][number])=>{const fn=schema.function;return fn&&typeof fn==='object'&&!Array.isArray(fn)&&typeof fn.name==='string'?fn.name:undefined}
+/** Whether a scheduled run may call this delegate binding: read-only search when its rule allows search, and read-only tools of MCP servers the user opened to scheduled tasks. */
+export function scheduledDelegateAdmitted(binding:{kind?:string;executor?:string|null;op?:string|null}|undefined,context:ScheduleContext,readonlyOperation:(executor:string,op:string)=>boolean,scheduledMcp:ReadonlySet<string>):boolean{
+ if(binding?.kind!=='delegate'||!binding.executor||!binding.op)return false
+ return (binding.executor==='search'?context.search:scheduledMcp.has(binding.executor))&&readonlyOperation(binding.executor,binding.op)
+}
 /**
  * The tools a scheduled run or a workbench voice session may be shown. A scheduled run sees App context, memory and
- * read-only search only as its rule allows; workbench voice sees none.
+ * read-only search only as its rule allows, plus the read-only tools of MCP servers opened to scheduled tasks; workbench voice sees none.
  */
-export function restrictedToolView(kind:'scheduled'|'workbench_voice',tools:CompiledTools,context:ScheduleContext|undefined,readonlySearch:(op:string|null)=>boolean):CompiledTools{
+export function restrictedToolView(kind:'scheduled'|'workbench_voice',tools:CompiledTools,context:ScheduleContext|undefined,readonlyOperation:(executor:string,op:string)=>boolean,scheduledMcp:ReadonlySet<string>=new Set()):CompiledTools{
  if(kind==='workbench_voice')return {...tools,schemas:[]}
  return {...tools,schemas:tools.schemas.filter(schema=>{
   const name=toolName(schema);if(!name||!context)return false
-  const binding=tools.bindings.get(name)
-  return name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(name)||context.search&&binding?.executor==='search'&&readonlySearch(binding.op)
+  return name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(name)||scheduledDelegateAdmitted(tools.bindings.get(name),context,readonlyOperation,scheduledMcp)
  })}
 }

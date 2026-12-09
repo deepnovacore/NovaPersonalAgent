@@ -51,3 +51,25 @@ test('scheduled recall never asks for the user preferred name',async()=>{
   assert.equal(result.accepted,true,JSON.stringify(result.host_item));assert.deepEqual(asked,[true])
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('scheduled runs call read-only tools of MCP servers opened to scheduled tasks and nothing else from MCP',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-mcp-')),host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ try{await host.open();const input=schedulePresets('Asia/Shanghai')[0]!.input,s=await host.schedules.create('s',input,{user_scope:'test',source:'ui',origin_ref:'ui:s',source_refs:[],allowed_context:input.context}),run=await host.schedules.runNow('r',s.id,1),task=await host.tasks.delegate('t',run.input)
+  await host.schedules.bindTask(run.run_id,task.id)
+  const grant=host.scheduledRunGrant(run.run_id,new AbortController().signal),scope=new ScheduledResponseScope(host.scheduledAuthority,grant)
+  scope.bind(1,'response',['root'],[],new Set(['root']))
+  const base=compileToolSchema([],{includeSchedules:true,includeAppContext:true,includeMemoryRecall:true}),params={type:'object',properties:{symbols:{type:'array',items:{type:'string'}}},required:['symbols'],additionalProperties:false}
+  const mcp=[['mcp__quotes__get','mcp__quotes','get'],['mcp__quotes__set','mcp__quotes','set'],['mcp__other__get','mcp__other','get']] as const
+  const compiled={...base,schemas:[...base.schemas,...mcp.map(([name])=>({type:'function',function:{name,parameters:params}}))],bindings:new Map([...base.bindings,...mcp.map(([name,executor,op])=>[name,{kind:'delegate',logical_name:name,executor,op,sync_result:true}] as const)])} as unknown as typeof base
+  const dispatched:string[]=[]
+  const tools=new ScheduledToolRuntime({host,grant,scope,tools:compiled,retrieval:new UnifiedRetrieval({memory:()=>undefined}),session:()=>({sessionEpoch:1,activeProviderResponseId:'response',providerTurnPhase:()=>'active',providerTurnWasFenced:()=>false}),readonlyOperation:(_executor,op)=>op==='get',scheduledMcp:new Set(['mcp__quotes']),dispatch:binding=>{dispatched.push(binding.executor+'.'+binding.op);return Promise.resolve({accepted:true,delegate_id:'d'+dispatched.length})}})
+  let seq=0
+  const call=(name:string,args:Record<string,unknown>)=>tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c'+(++seq),item_id:'i'+seq,response_id:'response',name,arguments:args as Record<string,JsonValue>})
+  const quote=await call('mcp__quotes__get',{symbols:['sh600519']})
+  assert.equal(quote.accepted,true);assert.equal(quote.delegate_id,'d1');assert.equal(quote.executor,'mcp__quotes')
+  assert.equal((await call('mcp__quotes__get',{symbols:'sh600519'})).code,'invalid_params')
+  assert.equal((await call('mcp__quotes__set',{symbols:['x']})).code,'scheduled_tool_readonly')
+  assert.equal((await call('mcp__other__get',{symbols:['x']})).code,'scheduled_tool_readonly')
+  assert.deepEqual(dispatched,['mcp__quotes.get'])
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})

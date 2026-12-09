@@ -235,11 +235,12 @@ function parseServer(value, environment) {
     const transport = config.transport;
     if (transport !== 'streamable-http' && transport !== 'stdio')
         invalid('server.transport');
-    const exposure = object(omittedDefault(config.exposeTo, {}), 'server.exposeTo', ['frontbrain', 'codex', 'backends']);
+    const exposure = object(omittedDefault(config.exposeTo, {}), 'server.exposeTo', ['frontbrain', 'codex', 'scheduled', 'backends']);
     const grants = backendGrants(exposure.backends, 'server.exposeTo.backends');
     const legacyCodexGrant = bool(exposure.codex, true, 'server.exposeTo.codex');
     const exposeTo = { frontbrain: bool(exposure.frontbrain, false, 'server.exposeTo.frontbrain'),
         codex: grants?.codex ?? legacyCodexGrant,
+        ...(exposure.scheduled === undefined ? {} : { scheduled: bool(exposure.scheduled, false, 'server.exposeTo.scheduled') }),
         ...(grants === undefined ? {} : { backends: grants }) };
     const rawTools = object(omittedDefault(config.tools, {}), 'server.tools');
     if (Object.keys(rawTools).length > 32)
