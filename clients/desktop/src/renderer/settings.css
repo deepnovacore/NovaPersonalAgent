@@ -1799,3 +1799,24 @@ label.toggle-row:last-child,
 .footer-copy .restart-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--ink-dim); font-size: 11px; }
 .footer-copy .restart-pending button { min-height: 24px; padding: 0 10px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; }
 .footer-copy .restart-pending button:disabled { cursor: default; opacity: .55; }
+
+/* 启动与后台: the background handoff switch (react/settings/background.tsx). */
+.background-handoff { display: flex; align-items: flex-start; gap: 12px; margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--surface); }
+.background-handoff > input[role="switch"] { margin-top: 2px; }
+.background-handoff-copy { flex: 1; min-width: 0; }
+.background-handoff-copy > b { display: block; font-weight: 550; font-size: 13px; }
+.background-handoff-copy > span { display: block; margin-top: 2px; color: var(--ink-dim); font-size: 11px; }
+.background-handoff-status { margin: 10px 0 0; color: var(--ink-dim); font-size: 11.5px; line-height: 1.55; }
+.background-handoff-status > i { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.background-handoff-status[data-tone="ok"] { color: var(--ok); }
+.background-handoff-status[data-tone="warning"] { color: var(--nova-amber, #884d07); }
+.background-handoff-status .link-button { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-strong); font: inherit; font-weight: 550; cursor: pointer; }
+.background-handoff-spinner { display: inline-block; width: 11px; height: 11px; margin-right: 7px; border: 2px solid var(--accent-wash); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: background-handoff-spin .8s linear infinite; }
+@keyframes background-handoff-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .background-handoff-spinner { animation: none; } }
+.background-handoff-details { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.background-handoff-details > summary { color: var(--ink-dim); font-size: 11.5px; cursor: pointer; }
+.background-handoff-details dl { margin: 6px 0 2px; font-size: 11.5px; }
+.background-handoff-details dt { margin-top: 6px; color: var(--ink-faint); font-size: 10.5px; }
+.background-handoff-details dd { margin: 0; color: var(--ink-dim); overflow-wrap: anywhere; }
+.background-handoff-details code { padding: 0 4px; border-radius: 4px; background: var(--surface-raised); font-family: var(--font-mono); font-size: 11px; }

@@ -1,8 +1,9 @@
+import {spawn as spawnProcess} from 'node:child_process'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {
-  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, updateEnvFile, userHome, validKey,
+  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, sharedHost, updateEnvFile, userHome, validKey,
 } from './home.mjs'
 
 export const HELP = `Usage: nearside-server [--home DIR] <command>
@@ -24,9 +25,12 @@ export const HELP = `Usage: nearside-server [--home DIR] <command>
   space remove DEVICE        Remove a device from the Space
 
 Home: --home, NEARSIDE_SERVER_HOME, or ~/.nearside-server (server.env, token, data/, logs/).
+Shared desktop data: \`config set NEARSIDE_SHARED_HOST 1\` runs on the desktop app's data whenever the app is closed
+(settings come from handoff.env, which the app writes), then \`gateway install\`.
 `
 const modules = {
   entry: '../runtime/dist/src/server-entry.js',
+  dataRoot: '../runtime/dist/src/config/data-root.js',
   config: '../runtime/dist/src/server/server-config.js',
   space: '../runtime/scripts/space-device.mjs',
 }
@@ -74,7 +78,7 @@ export async function main(argv, {
   const home = resolveHome(parsed.home, environment)
   const paths = homePaths(home)
   const target = TARGETS[`${platform}-${arch}`]
-  const service = () => createService({platform, home, bin: BIN})
+  const service = () => createService({platform, home, bin: BIN, shared: sharedHost(home, environment)})
 
   if (command === 'config') {
     if (sub === 'path') { write(`${paths.env}\n`); return 0 }
@@ -97,7 +101,22 @@ export async function main(argv, {
     return 0
   }
 
+  // Before composition mutates `environment`: a shared host's turn processes compose again from this, so a newer
+  // handoff.env (or a removed value) takes effect on the next turn without restarting the service.
+  const original = {...environment}
+  const shared = sharedHost(home, environment)
   const composed = () => composeEnvironment(home, environment)
+  /** Shared host: who holds the desktop's data root now. */
+  const sharedState = async () => {
+    const roots = await load('dataRoot')
+    let root
+    try { root = roots.resolveDataRoot(userHome(environment)).root } catch { return 'migration' }
+    if (roots.ownerLockHeld(roots.sharedHostTurnPath(root))) return 'running'
+    if (roots.ownerLockHeld(roots.desktopPresencePath(root))) return 'desktop'
+    return 'idle'
+  }
+  const SHARED_STATE = {running: '后台服务持有桌面数据（桌面 App 已关闭）', desktop: '待机：桌面 App 正在使用数据',
+    idle: '无人持有（服务未运行，或正在接管）', migration: '数据迁移未完成，两边都不会启动'}
   // Everything a configured home still needs before the gateway can start.
   const ensureToken = async env => {
     ensureHome(home)
@@ -116,6 +135,12 @@ export async function main(argv, {
       service: target === undefined ? undefined : await service(), ensureToken, waitForPort, space,
     })
   }
+  if (shared && (command === 'doctor' || command === 'space')) {
+    if (command === 'space') { write('共享桌面数据模式下 Space 由桌面 App 管理：在桌面 App 的设置里操作。\n'); return 2 }
+    write(`共享桌面数据模式：${SHARED_STATE[await sharedState()]}\n`)
+    write(`交接配置：${existsSync(paths.handoff) ? paths.handoff : '缺少 handoff.env（在桌面 App 打开「退出后由后台服务接管」）'}\n`)
+    return existsSync(paths.handoff) ? 0 : 1
+  }
   if (command === 'doctor') {
     const config = await load('config')
     return await runDoctor({home, environment: composed(), service: await service(), probe, target, write,
@@ -127,11 +152,18 @@ export async function main(argv, {
     if (target === undefined) { write('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
     if (!existsSync(paths.env)) { write(`尚未配置：先运行 \`nearside-server onboard\`（将创建 ${paths.env}）。\n`); return 2 }
     const env = composed()
+    if (env.NEARSIDE_SHARED_HOST === '1' && env.NEARSIDE_SHARED_TURN !== '1' && !existsSync(paths.handoff)) {
+      write(`共享桌面数据模式：还没有 ${paths.handoff}。在桌面 App 设置里打开「退出后由后台服务接管」后退出一次桌面即可生成。\n`)
+    }
     ensureHome(home)
     await ensureToken(env)
     // One package carries each supported target's native resources (scripts/pack-server.mjs).
     env.CODEX_RESOURCES_PATH ??= fileURLToPath(new URL(`../resources/${target}`, import.meta.url))
-    return (await load('entry')).runServerEntry({environment: env})
+    const spawnTurn = env.NEARSIDE_SHARED_HOST === '1' && env.NEARSIDE_SHARED_TURN !== '1'
+      ? () => spawnProcess(process.execPath, [BIN, '--home', home, 'gateway', 'run'],
+        {env: {...original, NEARSIDE_SHARED_TURN: '1'}, stdio: ['ignore', 'inherit', 'inherit']})
+      : undefined
+    return (await load('entry')).runServerEntry({environment: env, ...(spawnTurn ? {spawnTurn} : {})})
   }
 
   const manager = await service()
@@ -141,6 +173,13 @@ export async function main(argv, {
     const env = composed()
     const installed = manager.installed()
     const state = installed ? manager.state() : {running: false}
+    if (shared) {
+      const held = await sharedState()
+      write(`服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`)
+      write(`数据：${SHARED_STATE[held]}\n`)
+      if (installed) write(`单元：${manager.file}\n`)
+      return state.running ? 0 : 1
+    }
     const reachable = await probe(env.SERVER_PORT)
     write(`服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`)
     write(`端口：127.0.0.1:${env.SERVER_PORT} ${reachable ? '可连接' : '无响应'}\n`)

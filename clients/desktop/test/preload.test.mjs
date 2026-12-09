@@ -97,7 +97,7 @@ test('preload exposes the settings bridge as invoke/invoke/removable listener', 
   const { exposed, ipcRenderer, invokes } = await loadPreload()
 
   assert.deepEqual(Object.keys(exposed.settings).sort(), [
-    'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setDirty', 'setSystemNotifications', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
+    'backgroundStatus', 'cancelPreviewVoice', 'chooseDirectory', 'clearAllManagedWorkspaces', 'clearCurrentManagedWorkspace', 'feishuCommand', 'get', 'knowledgeAction', 'localModels', 'nativeVoiceCapabilities', 'onChanged', 'onLocalModelEvent', 'onSaveRequest', 'openConnectorAuthorization', 'openCurrentManagedWorkspace', 'openFeishuVerification', 'openNotificationSettings', 'personalCommand', 'previewVoice', 'probeCapabilities', 'repairProjects', 'rescanCodex', 'restart', 'retryBackend', 'retryMicrophone', 'saveResult', 'set', 'setBackground', 'setDirty', 'setSystemNotifications', 'systemNotifications', 'testKey', 'voicePreset', 'voiceprint',
   ])
   assert.ok(Object.isFrozen(exposed.settings))
 

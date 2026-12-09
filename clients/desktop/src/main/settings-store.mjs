@@ -85,6 +85,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 'gh' reads the local GitHub CLI login at launch; its token is never stored.
   githubAuth: 'token',
   startupView: 'workbench',
+  // Off by default: on, each launch writes the runtime environment (with secrets) to nearside-server's handoff.env.
+  backgroundHandoff: false,
   lastPresentation: 'workbench',
   // Written by main when the user maximizes or restores the workbench; true means expanding fills the work area.
   workbenchMaximized: true,
@@ -360,6 +362,7 @@ export function normalizeSettings(raw, base = DEFAULT_SETTINGS) {
     codexApprovalMode: pick(acceptsV4Fields ? source.codexApprovalMode : undefined, acceptsV4Fields ? fallback.codexApprovalMode : undefined, DEFAULT_SETTINGS.codexApprovalMode, validCodexApprovalMode),
     localToolApproval: pick(source.localToolApproval,fallback.localToolApproval,DEFAULT_SETTINGS.localToolApproval,enumValidator(new Set(['ask','never']))),
     systemNotifications: pick(source.systemNotifications, fallback.systemNotifications, DEFAULT_SETTINGS.systemNotifications, validBoolean),
+    backgroundHandoff: pick(source.backgroundHandoff, fallback.backgroundHandoff, DEFAULT_SETTINGS.backgroundHandoff, validBoolean),
     clarificationDepth: pick(acceptsV4Fields ? source.clarificationDepth : undefined, acceptsV4Fields ? fallback.clarificationDepth : undefined, DEFAULT_SETTINGS.clarificationDepth, validClarificationDepth),
     generatePlan: pick(source.generatePlan, fallback.generatePlan, DEFAULT_SETTINGS.generatePlan, validBoolean),
     buildReasoning: pick(source.buildReasoning, fallback.buildReasoning, DEFAULT_SETTINGS.buildReasoning, validBoolean),
@@ -384,7 +387,7 @@ export function startupPresentation(settings, argv = []) {
 }
 
 export function backendSettings(settings) {
-  const {skinId, importedSkins, companionForm, startupView, lastPresentation, workbenchMaximized, palette, wakeWordEnabled, autoHideSeconds, codingProgressNarration, codingBackend, localToolApproval, systemNotifications, ...backend} = normalizeSettings(settings)
+  const {skinId, importedSkins, companionForm, startupView, lastPresentation, workbenchMaximized, palette, wakeWordEnabled, autoHideSeconds, codingProgressNarration, codingBackend, localToolApproval, systemNotifications, backgroundHandoff, ...backend} = normalizeSettings(settings)
   return backend
 }
 
@@ -440,6 +443,7 @@ export function publicSettings(settings) {
     codexApprovalMode: normalized.codexApprovalMode,
     localToolApproval: normalized.localToolApproval,
     systemNotifications: normalized.systemNotifications,
+    backgroundHandoff: normalized.backgroundHandoff,
     clarificationDepth: normalized.clarificationDepth,
     planReadback: normalized.planReadback,
     githubAuth: normalized.githubAuth,

@@ -119,6 +119,7 @@ import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './go
 import {TodoReminders} from './todo-reminders.js';
 import {goalTopicKey,groundGoalCandidates,type GoalProposer,type GoalProposerInput,type GoalProposerMemory,type GoalProposerMessage} from '../model/goal-writer.js';
 import {distinctNames,mentionGoal,mentionReply,parseDeviceMention,type DeviceMention} from './device-mention.js';
+import {handoffArmed,handoffSide,readHandoffRecord,recordInterrupted,takeResumable,writeHandoffRecord} from './handoff-resume.js';
 /** Supplied only by an authenticated transport, never command params. */
 export interface PersonalCommandContext {client_id:string;can_takeover?:boolean;presentation_mode?:'background'|'workbench'|'orb'}
 export interface Evidence {
@@ -1192,7 +1193,7 @@ export class PersonalAgentHost {
     conversationSnapshot(maxHomeBytes=256*1024){
         const c=this.#state.conversations,selected=c.items.find(item=>item.id===c.selected_id),home=c.items.find(item=>item.id==='chat:main')?.messages??[];
         const receipts=this.#state.feed.filter(feed=>feed.task_ref&&!home.some(message=>isMessageOfFeed(message.id,feed)||message.turn_id==='task:'+feed.task_ref!.work_id)).map(feed=>({id:'feed:'+feed.id,conversation_id:c.work_owners[feed.task_ref!.work_id]??'chat:main',role:'assistant' as const,text:feed.title,created_at:feed.updated_at}));
-        const result={selected_id:c.selected_id,voice_id:c.voice_id,...(this.#stateNotice?{state_notice:{...this.#stateNotice}}:{}),...(c.voice_id&&this.#conversationPool?.capabilities(c.voice_id)?{voice_capabilities:this.#conversationPool.capabilities(c.voice_id)}:{}),unread_count:c.items.reduce((count,item)=>count+conversationUnreadCount(item),0),items:c.items.filter(item=>item.kind!=='schedule').map(item=>({id:item.id,kind:item.kind,unread_count:conversationUnreadCount(item),title:item.title,last_message:item.messages.at(-1)?.text.slice(0,160)??'',generation_status:item.messages.findLast(message=>message.role==='user')?.generation_status,mode:item.mode??'chat',plan:item.plan,build:item.build?{...item.build,computer_use:this.computerUseState(item.id)}:undefined,coding_target:item.coding_target,subject_key:item.subject_key,created_at:item.created_at,updated_at:item.updated_at,generation:item.generation})),messages:structuredClone(selected?.messages??[]),home_messages:[] as typeof home,home_truncated:false};
+        const result={selected_id:c.selected_id,voice_id:c.voice_id,...(this.#stateNotice?{state_notice:{...this.#stateNotice}}:{}),...(c.voice_id&&this.#conversationPool?.capabilities(c.voice_id)?{voice_capabilities:this.#conversationPool.capabilities(c.voice_id)}:{}),unread_count:c.items.reduce((count,item)=>count+conversationUnreadCount(item),0),items:c.items.filter(item=>item.kind!=='schedule').map(item=>({id:item.id,kind:item.kind,unread_count:conversationUnreadCount(item),title:item.title,last_message:item.messages.at(-1)?.text.slice(0,160)??'',generation_status:item.messages.findLast(message=>message.role==='user')?.generation_status,mode:item.mode??'chat',plan:item.plan,build:item.build?{...item.build,computer_use:this.computerUseState(item.id),...(this.#handoffMarkers[item.id]?.generation===item.generation?{handoff:{side:this.#handoffMarkers[item.id]!.side,at:this.#handoffMarkers[item.id]!.at}}:{})}:undefined,coding_target:item.coding_target,subject_key:item.subject_key,created_at:item.created_at,updated_at:item.updated_at,generation:item.generation})),messages:structuredClone(selected?.messages??[]),home_messages:[] as typeof home,home_truncated:false};
         // Schedule cleanup can remove a conversation while its work-owner mapping remains.
         const visibleIds=new Set(c.items.filter(item=>item.kind!=='schedule').map(item=>item.id));
         const selectedIds=new Set(result.messages.map(message=>message.id)),candidates=[...home,...receipts].filter(message=>visibleIds.has(message.conversation_id)&&!selectedIds.has(message.id)).sort((a,b)=>a.created_at.localeCompare(b.created_at));
@@ -1798,6 +1799,7 @@ export class PersonalAgentHost {
             if(!deferBackground){await (this.#connectorsOpening=this.#openConnectors());await this.refreshMemory();}
             else this.#sourcePending.legacy=true;
             await this.revalidate();
+            void this.#resumeHandoffBuilds().catch(()=>this.options.onDiagnostic?.('handoff_resume_failed'));
             for (const item of this.#state.feed) {
                 if (item.lifecycle === 'active' && item.user_state !== 'dismissed' && (!item.snooze_until || Date.parse(item.snooze_until) <= this.#now().getTime()) && this.#proactiveAdmitted(item)) await this.#pool(item);
             }
@@ -1852,7 +1854,65 @@ export class PersonalAgentHost {
         this.#lifecycle=run.catch(()=>{ /* callers receive shutdown failures */ });
         return run;
     }
+    /** Where the other side took over, per Build; shown in the conversation view only, never persisted in the state. */
+    #handoffMarkers:Record<string,{generation:number;side:'desktop'|'background';at:string}>={};
+    #writeHandoffMarker(id:string,marker:{generation:number;side:'desktop'|'background';at:string}|null):void{
+        const path=this.options.path+'.handoff.json',record=readHandoffRecord(path),markers={...record.markers};
+        if(marker)markers[id]=marker;else delete markers[id];
+        try{writeHandoffRecord(path,{...record,markers})}catch{/* display only */}
+        this.#handoffMarkers=markers;
+        this.#notify();
+    }
+    #recordHandoffBuilds():void{
+        // A Build another device delegated answers to that device's approvals, which live only in this process: not resumed elsewhere.
+        const builds=this.#state.conversations.items.filter(item=>item.kind==='build'&&item.build&&!this.#spaceBuilds.has(item.id)&&['running','awaiting_approval'].includes(item.build.status)).map(item=>({id:item.id,generation:item.generation}));
+        if(builds.length===0)return;
+        const path=this.options.path+'.handoff.json';
+        try{writeHandoffRecord(path,recordInterrupted(readHandoffRecord(path),builds,Date.now()))}catch{this.options.onDiagnostic?.('handoff_record_failed')}
+    }
+    /** A Build a handoff interrupted goes on here, unless a tool call's outcome is unknown or it keeps being interrupted. */
+    async #resumeHandoffBuilds():Promise<void>{
+        const path=this.options.path+'.handoff.json',record=readHandoffRecord(path);
+        this.#handoffMarkers={...record.markers};
+        if(record.pending.length===0)return;
+        const {resume,held,next}=takeResumable(record,Date.now());
+        writeHandoffRecord(path,next);
+        if(held.length>0)this.options.onDiagnostic?.('handoff_resume_held_repeated');
+        let started=false;
+        // Paused by the drain itself (stopped while waiting on the model) or by this open's recovery: both are the handoff's.
+        const eligible=(build:{id:string;generation:number})=>{
+            const item=this.#state.conversations.items.find(item=>item.id===build.id);
+            return item?.kind==='build'&&item.build&&item.generation===build.generation&&item.build.status==='paused'&&['restart_requires_resume','stopped'].includes(item.build.reason??'')?item:undefined;
+        };
+        // Closed mid-way (the other side took the root back): the Builds not started yet go back into the record, so the
+        // next owner still resumes them.
+        const handBack=(from:number)=>{
+            const rest=resume.slice(from).filter(build=>eligible(build));
+            if(rest.length===0)return;
+            try{writeHandoffRecord(path,recordInterrupted(readHandoffRecord(path),rest,Date.now()))}catch{this.options.onDiagnostic?.('handoff_record_failed')}
+        };
+        for(const [index,build] of resume.entries()){
+            if(!this.#opened){handBack(index);return}
+            if(!eligible(build))continue;
+            const saved=await this.workbench.checkpoint(build.id,build.generation).catch(()=>null);
+            if(!this.#opened){handBack(index);return}
+            // A call that was running when the other side stopped may or may not have happened: the user decides.
+            if(!saved||saved.pending_calls.some(call=>call.state==='running'||(call.result as {status?:string}|undefined)?.status==='outcome_unknown')){this.options.onDiagnostic?.('handoff_resume_held_unknown');continue}
+            // Checked again after the read: the user may have cleared or resumed it meanwhile.
+            const item=eligible(build);
+            if(!item)continue;
+            if(started||this.activeLocalBuild()){this.options.onDiagnostic?.('handoff_resume_held_busy');continue}
+            this.#localBuildAuthority.add(item.id);
+            // Marked before the request (so the divider precedes the first resumed step) and taken back if it is refused.
+            const marker={generation:item.generation,side:handoffSide(),at:this.#now().toISOString()};
+            this.#writeHandoffMarker(item.id,marker);
+            try{await this.submitConversationText(item.id,'Resume',undefined,undefined,{resume:true,local_desktop:true});started=true;this.options.onDiagnostic?.('handoff_resumed')}
+            catch{this.#localBuildAuthority.delete(item.id);this.#writeHandoffMarker(item.id,null);this.options.onDiagnostic?.('handoff_resume_rejected')}
+        }
+    }
     async #close(): Promise<void> {
+        // Before anything stops: which Builds this handoff interrupts, for the side that takes over the data root.
+        if(this.#loaded&&handoffArmed())this.#recordHandoffBuilds();
         await this.#orchestration?.close();this.#orchestration=undefined;
         this.#opened = false;
         this.#sourceReady = false;

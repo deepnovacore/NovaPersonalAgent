@@ -298,6 +298,8 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
   settings: Object.freeze({
     systemNotifications: () => ipcRenderer.invoke('nova:personal:notifications-status'),
     setSystemNotifications: value => ipcRenderer.invoke('nova:personal:notifications-enabled', value),
+    backgroundStatus: () => ipcRenderer.invoke('nova:settings:background-status'),
+    setBackground: value => ipcRenderer.invoke('nova:settings:background-enabled', value),
     openNotificationSettings: () => ipcRenderer.invoke('nova:personal:notifications-settings'),
     voicePreset: (action, settings) => ipcRenderer.invoke('nova:settings:voice-preset', action, settings),
     nativeVoiceCapabilities: provider => ipcRenderer.invoke('nova:settings:native-voice', provider),

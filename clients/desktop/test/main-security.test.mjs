@@ -133,6 +133,8 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:personal:wake',
     'nova:projects:repair',
     'nova:release-camera:result',
+    'nova:settings:background-enabled',
+    'nova:settings:background-status',
     'nova:settings:cancel-preview-voice',
     'nova:settings:changed',
     'nova:settings:dirty',
@@ -830,7 +832,7 @@ for (const hasBackend of [true, false]) test(`quit drains once before normal win
     settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: null,
     backendSupervisor: hasBackend ? {stop: () => { backendStops++; return new Promise(resolve => { releaseBackend = resolve }) }} : null, backend: null,
-    managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false,
+    managedWorkspaceMaintenance: {close: () => new Promise(() => {})}, quitDrain: null, quitDrained: false, armHandoffForQuit: () => null, stopBackgroundOnQuit: false,
     wait: milliseconds => { timeout = milliseconds; return new Promise(resolve => { releaseMaintenanceDeadline = resolve }) },
   })
   vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)
@@ -897,7 +899,7 @@ test('quit kills a local engine that does not stop before its deadline', async (
     app: {on: (name, handler) => { if (name === 'before-quit') beforeQuit = handler }, quit() { quits++ }},
     settingsGuard: {blocks: () => false}, chatGptAccounts: null, chatGptBroker: null, visor: null, wakeWord: null, releaseSmokeChannel: null, globalShortcut: {unregisterAll() {}}, nativeAudio: null,
     localModelService: {stop: () => new Promise(() => {}), killNow: () => { kills++ }}, ENGINE_STOP_DEADLINE_MS: deadline,
-    backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false,
+    backendSupervisor: null, backend: null, managedWorkspaceMaintenance: null, quitDrain: null, quitDrained: false, armHandoffForQuit: () => null, stopBackgroundOnQuit: false,
     wait: milliseconds => new Promise(resolve => { if (milliseconds === deadline) releaseDeadline = resolve }),
   })
   vm.runInContext(source.slice(source.indexOf("app.on('before-quit'")), context)

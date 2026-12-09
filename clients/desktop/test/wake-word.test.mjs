@@ -340,7 +340,7 @@ test('tray and shortcut request workbench on explicit return', () => {
   const handlers=[],requests=[];let menu,visible=true,hidden=0
   class Tray{setToolTip(){}setContextMenu(value){menu=value}on(event,callback){if(event==='click')handlers.push(callback)}}
   const window={isVisible:()=>visible}
-  new Function('choosePresentation','presentationItems','presentationMode','Tray','trayImage','Menu','app','mainWindow','requestPresentation','hideOrb','t','backendStatus','trayUnread','trayClickAction','DESKTOP_PRODUCT_NAME',trayBody)(mode=>requests.push(mode),presentationItems,'workbench',Tray,()=>null,{buildFromTemplate:value=>value},{},window,mode=>requests.push(mode),()=>hidden++,value=>value,{state:'connected'},0,trayClickAction,'NPA')
+  new Function('choosePresentation','presentationItems','presentationMode','Tray','trayImage','Menu','app','mainWindow','requestPresentation','hideOrb','t','backendStatus','trayUnread','trayClickAction','DESKTOP_PRODUCT_NAME','currentSettings',trayBody)(mode=>requests.push(mode),presentationItems,'workbench',Tray,()=>null,{buildFromTemplate:value=>value},{},window,mode=>requests.push(mode),()=>hidden++,value=>value,{state:'connected'},0,trayClickAction,'NPA',{})
   for(const item of menu.filter(item=>item.label&&item.label!=='退出'))item.click()
   assert.deepEqual(requests,['workbench','orb','background']);requests.length=0
   const shortcut=source.match(/globalShortcut\.register\('CommandOrControl\+Shift\+Space', \(\) => \{([\s\S]*?)\n  \}\)/)[1]

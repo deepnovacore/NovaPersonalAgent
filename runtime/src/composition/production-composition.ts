@@ -56,7 +56,7 @@ export function notificationReadinessEdges(sync:()=>void):(ready:boolean)=>void{
   return ready=>{const initial=previous===undefined;if(ready!==previous&&!initial)sync();previous=ready}
 }
 
-export async function buildProductionComposition({token, stop, ownership, onDiagnostic, remote = false, createServer, integratedProviders, onKnowledge, onCoding, onUsage: publishUsage, environment: operatorEnvironment = process.env, deviceRuntimeEnabled = false}: {
+export async function buildProductionComposition({token, stop, ownership, onDiagnostic, remote = false, headless = false, createServer, integratedProviders, onKnowledge, onCoding, onUsage: publishUsage, environment: operatorEnvironment = process.env, deviceRuntimeEnabled = false}: {
   /** Receives the live coding resource so the desktop host can change the new-session default. */
   readonly onCoding?: (coding: {updateDefaultBackend?(backend: CodingBackendId): void}) => void
   /** Programmatic opt-in only; no device storage or imports when disabled. */
@@ -68,6 +68,8 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   readonly onDiagnostic: (line: string) => void
   readonly onKnowledge?: (knowledge: NonNullable<Awaited<ReturnType<typeof prepareKnowledge>>>) => void
   readonly remote?: boolean
+  /** The desktop's settings without a desktop: no camera, no phone endpoint (shared-root `nearside-server`). */
+  readonly headless?: boolean
   readonly environment?: NodeJS.ProcessEnv
   readonly integratedProviders?: IntegratedProviderRegistry
   readonly createServer?: (options: Parameters<NonNullable<DesktopRealtimeOptions['createServer']>>[0], media?: ClientMedia) => ReturnType<NonNullable<DesktopRealtimeOptions['createServer']>>
@@ -84,7 +86,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const usage=new UsageLedger(resolve(loadedSettings.blackboard_path.replace(/^~(?=\/)/u,homedir())+'.usage.sqlite'))
   ownership.own(()=>usage.close())
   const onUsage:UsageReporter=report=>{usage.add(report);reportUsage(publishUsage,report)}
-  const configuredCapabilities=loadCapabilityRegistry({environment:remote?{...environment,CAMERA_MODULE_ENABLED:'false'}:environment})
+  const configuredCapabilities=loadCapabilityRegistry({environment:remote||headless?{...environment,CAMERA_MODULE_ENABLED:'false'}:environment})
   const acceptanceCapabilities=acceptanceCapabilityRegistry(configuredCapabilities)
   const externalMcp = await prepareExternalMcp(withoutUncredentialedModules(acceptanceCapabilities, loadedSettings), stop.signal)
   const releaseExternal = ownership.own(() => externalMcp.close())
@@ -201,7 +203,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const releaseCodex = codexResource === null ? undefined : ownership.own(() => codexResource.close())
   if (codexResource !== null) onCoding?.(codexResource)
   const conversationOwner:{host?:PersonalAgentHost}={}
-  const camera = remote ? null : selectDesktopCameraSource(environment)
+  const camera = remote || headless ? null : selectDesktopCameraSource(environment)
   let playbackEpoch=0
   const nextPlaybackGeneration=()=>++playbackEpoch
   const composition = buildDesktopRealtimeComposition({
@@ -379,7 +381,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   stop.signal.addEventListener('abort',()=>{void phoneQueue.then(closePhone).catch(()=>{ /* shutdown close is best effort */ })},{once:true})
   const phoneControl = (method:string, params:unknown):Promise<unknown> => {
     const operation=phoneQueue.then(async()=>{
-      if(process.platform!=='darwin'||remote)throw Error('unsupported')
+      if(process.platform!=='darwin'||remote||headless)throw Error('unsupported')
       if(method==='phone.start'){
         const input=z.object({port:z.number().int().min(1).max(65535),tokenFile:z.string().min(1)}).strict().parse(params)
         if(stop.signal.aborted)throw Error('stopped')

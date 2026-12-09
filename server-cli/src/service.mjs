@@ -25,7 +25,7 @@ const unitWord = (value, {exec = true} = {}) => {
   return `"${exec ? escaped.replace(/\$/gu, '$$$$') : escaped}"`
 }
 
-export function launchdPlist({node, bin, home, path, label = serviceNames(home).label}) {
+export function launchdPlist({node, bin, home, path, label = serviceNames(home).label, shared = false}) {
   const args = [node, bin, '--home', home, 'gateway', 'run'].map(arg => `    <string>${xml(arg)}</string>`).join('\n')
   const log = xml(join(homePaths(home).logs, 'gateway.log'))
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -46,10 +46,12 @@ ${args}
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <dict>
+${shared ? `  <true/>
+  <key>ExitTimeOut</key>
+  <integer>45</integer>` : `  <dict>
     <key>SuccessfulExit</key>
     <false/>
-  </dict>
+  </dict>`}
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardOutPath</key>
@@ -61,7 +63,7 @@ ${args}
 `
 }
 
-export function systemdUnit({node, bin, home, path}) {
+export function systemdUnit({node, bin, home, path, shared = false}) {
   return `[Unit]
 Description=NearSide gateway
 After=network-online.target
@@ -69,9 +71,9 @@ After=network-online.target
 [Service]
 ExecStart=${[node, bin, '--home', home, 'gateway', 'run'].map(unitWord).join(' ')}
 Environment=${unitWord(`PATH=${path}`, {exec: false})}
-Restart=on-failure
+Restart=${shared ? 'always' : 'on-failure'}
 RestartSec=5
-
+${shared ? 'TimeoutStopSec=45\n' : ''}
 [Install]
 WantedBy=default.target
 `
@@ -92,7 +94,7 @@ export function defaultRun(command, args, {inherit = false} = {}) {
 
 export function createService({
   platform = process.platform, home, node = process.execPath, bin, path = process.env.PATH ?? '/usr/bin:/bin',
-  userHome = accountHome(), uid = process.getuid?.() ?? 0, run = defaultRun,
+  userHome = accountHome(), uid = process.getuid?.() ?? 0, run = defaultRun, shared = false,
   sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 } = {}) {
   if (platform !== 'darwin' && platform !== 'linux') return undefined
@@ -125,7 +127,7 @@ export function createService({
         mkdirSync(dirname(file), {recursive: true})
         mkdirSync(homePaths(home).logs, {recursive: true, mode: 0o700})
         if (loaded()) bootout()
-        writeFileSync(file, launchdPlist({node, bin, home, path, label}), {mode: 0o644})
+        writeFileSync(file, launchdPlist({node, bin, home, path, label, shared}), {mode: 0o644})
         return load()
       },
       uninstall() { if (loaded()) bootout(); rmSync(file, {force: true}); return true },
@@ -153,7 +155,7 @@ export function createService({
       installed: () => existsSync(file),
       install() {
         let text
-        try { text = systemdUnit({node, bin, home, path}) } catch (error) { if (error?.code === 'ERR_UNIT_VALUE') return false; throw error }
+        try { text = systemdUnit({node, bin, home, path, shared}) } catch (error) { if (error?.code === 'ERR_UNIT_VALUE') return false; throw error }
         mkdirSync(dirname(file), {recursive: true})
         writeFileSync(file, text, {mode: 0o644})
         // `restart` also starts a stopped unit, and a re-run picks up the new configuration.
