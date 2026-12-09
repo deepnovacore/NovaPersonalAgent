@@ -385,7 +385,11 @@ test('the desktop persona travels as style, template, strength and scopes, keepi
   assert.deepEqual(personalSettingsView(settings).persona, {style: 'warm', preset: 'calm'})
   const next = applyPersonalSettings(settings, {persona: {style: 'plain', strength: 'standard', scopes: ['chat']}})
   assert.deepEqual(next.persona, {avatar: settings.persona.avatar, strength: 'standard', scopes: ['chat'], style: 'plain', version: 5})
-  assert.equal(applyPersonalSettings(settings, {persona: null}).persona, undefined)
+  // Unset elsewhere: the portable part goes, the local avatar stays, and that reads as unset again (no echo).
+  const unset = applyPersonalSettings(settings, {persona: null})
+  assert.deepEqual(unset.persona, {avatar: settings.persona.avatar, style: '', version: 5})
+  assert.equal(personalSettingsView(unset).persona, null)
+  assert.equal(applyPersonalSettings({...settings, persona: {style: 'x', version: 1}}, {persona: null}).persona, undefined)
 })
 
 test('a malformed snapshot is refused before anything is restored', async () => {

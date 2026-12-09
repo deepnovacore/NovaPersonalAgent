@@ -29,8 +29,8 @@ import {createLifecycleCoordinator, canonicalInstalledExecutable, canonicalInsta
 import {FeishuConnector, MODEL_CATALOG, VISION_MODELS, environmentContract} from '@nova-personal-agent/runtime/desktop'
 import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './desktop-identity.mjs'
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
-import {createBackgroundService, serviceHomeFor} from './background-service.mjs'
-import {claimDesktopPresence, handoffEnvironment, handoffLocks, inheritableNames, readPendingCredentialWrites, removeHandoff, waitForRuntimeRelease, writeHandoff, writePrivateFile} from './shared-host.mjs'
+import {backgroundLabel, createBackgroundService, serviceHomeFor} from './background-service.mjs'
+import {claimDesktopPresence, handoffEnvironment, handoffLocks, handoffOwnedBy, inheritableNames, removeHandoffOwner, writeHandoffOwner, readPendingCredentialWrites, removeHandoff, waitForRuntimeRelease, writeHandoff, writePrivateFile} from './shared-host.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createTelemetry, telemetryCrash, telemetryOsMajor, telemetryPlatform, telemetryPost, TELEMETRY_DOCS_URL} from './telemetry.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
@@ -890,14 +890,17 @@ function quitStoppingBackground() {
  * In the quit's drain, in the handoff queue so no registration can land after it: the job goes, and so does the
  * handoff it would run on, so even a job launchd will not unload stays on standby.
  */
+/** This profile's name on the shared service home's handoff files. */
+const handoffOwner = () => backgroundLabel(app.getPath('userData'))
 function stopBackgroundForQuit() {
   backgroundStoppedForQuit = true
   handoffQueue = handoffQueue.catch(() => {}).then(async () => {
     try { if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed') }
     catch { console.error('[desktop-diagnostic] background_service_remove_failed') }
     const home = serviceHome()
-    // A file that will not go must not cost the quit its backend drain.
-    for (const name of ['handoff.env', 'handoff-credentials.json']) {
+    // A file that will not go must not cost the quit its backend drain; another profile's handoff is left alone.
+    if (!handoffOwnedBy(home, handoffOwner())) return
+    for (const name of ['handoff.env', 'handoff-credentials.json', 'handoff.owner']) {
       try { removeHandoff(nodePath.join(home, name)) } catch { console.error('[desktop-diagnostic] handoff_remove_failed') }
     }
   })
@@ -949,8 +952,8 @@ async function writeHandoffNow() {
     const home = serviceHome(), path = nodePath.join(home, 'handoff.env'), credentialsPath = nodePath.join(home, 'handoff-credentials.json')
     const disabled = () => {
       if (currentSettings?.backgroundHandoff) return false
-      // Off: the job goes first, then the secrets it would have read.
-      removeHandoff(path); removeHandoff(credentialsPath)
+      // Off: the job goes first, then the secrets it would have read (only this profile's: another may hand off here).
+      if (handoffOwnedBy(home, handoffOwner())) { removeHandoff(path); removeHandoff(credentialsPath); removeHandoffOwner(home) }
       return true
     }
     // Off: the job goes as soon as nothing is left for it to read.
@@ -980,7 +983,13 @@ async function writeHandoffNow() {
       if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed')
       return
     }
+    // Taking the service home over (from another profile, or an unmarked one): its queue and its credential snapshot are
+    // never this profile's, and they go before this profile's environment is written beside them.
+    if (!handoffOwnedBy(home, handoffOwner(), {strict: true})) {
+      removeHandoff(nodePath.join(home, 'handoff-credentials.pending.json')); removeHandoff(credentialsPath)
+    }
     const {skipped} = writeHandoff(path, env)
+    writeHandoffOwner(home, handoffOwner())
     if (credentials) writePrivateFile(credentialsPath, JSON.stringify(credentials))
     else removeHandoff(credentialsPath)
     // After the handoff exists, so the job never starts without one; unchanged and loaded, it is left running.
@@ -1924,7 +1933,7 @@ async function launchBackend(smokeChannel, onExit) {
         throw classifyBackendFailure('backend_start_timeout')
       }
       // Only a profile that hands off to the background reads its queue: two installed profiles share one service home.
-      if (currentSettings?.backgroundHandoff === true) credentialsImported = await importHandoffCredentialWrites()
+      if (currentSettings?.backgroundHandoff === true && handoffOwnedBy(serviceHome(), handoffOwner(), {strict: true})) credentialsImported = await importHandoffCredentialWrites()
     }
     await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})

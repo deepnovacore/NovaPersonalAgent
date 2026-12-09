@@ -19,6 +19,24 @@ test('desktop text graph connects without speech credentials or initializing aud
  await assembly.stop()
 })
 
+test('dictation reaches the ASR client while the text key is missing and the stand-in provider is in use',async()=>{
+ const settings=loadSettings({PIPELINE_MODE:'cascaded',CASCADE_LLM_PROVIDER:'qwen',DOUBAO_BIGMODEL_API_KEY:'synthetic-asr-key'},true)
+ let opened=0
+ const volcengine=()=>({openClient:()=>({open:()=>{opened++;return Promise.resolve({
+  append:()=>Promise.resolve(),finish:()=>Promise.resolve(),close:()=>Promise.resolve(),
+  events:async function*(){await Promise.resolve();yield {text:'草稿',final:true}},
+ })}})})
+ const assembly=buildProductionRealtimeAssembly({settings,textOnly:true,registries:{...cascadedProviderRegistries,asr:{...cascadedProviderRegistries.asr,volcengine}}})
+ try{
+  const signal=new AbortController().signal
+  await assert.rejects(assembly.provider.connect({tools:[],signal}),/realtime_credential_missing/u)
+  const pcm=new Uint8Array(6400),view=new DataView(pcm.buffer)
+  for(let index=0;index<pcm.length/2;index++)view.setInt16(index*2,index%2?4000:-4000,true)
+  assert.equal(await assembly.provider.transcribeDraft!(pcm,signal),'草稿')
+  assert.equal(opened,1)
+ }finally{await assembly.stop()}
+})
+
 test('actual desktop production composition starts with text credentials only and canonical private storage',async()=>{
  const {mkdtemp,realpath,writeFile,rm}=await import('node:fs/promises')
  const os=await import('node:os')

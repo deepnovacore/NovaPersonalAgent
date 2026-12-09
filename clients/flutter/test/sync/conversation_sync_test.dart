@@ -935,6 +935,23 @@ void main() {
     },
   );
 
+  test('a strength change on the default persona reaches the Space, and an '
+      'unset persona resets it', () async {
+    SharedPreferences.setMockInitialValues({});
+    final names = UserNameStore();
+    await names.load();
+    final persona = PersonaStore();
+    await persona.load();
+    final binding = PhoneSettingsBinding(names, persona);
+    expect(binding.read()['persona'], isNull);
+    await persona.updateStrength(strength: PersonaStrength.off);
+    expect(binding.read()['persona'], containsPair('strength', 'off'));
+    expect(binding.read()['persona'], containsPair('style', ''));
+    await binding.write({'persona': null});
+    expect(persona.persona.strength, const Persona().strength);
+    expect(binding.read()['persona'], isNull);
+  });
+
   test('the phone tolerates what a desktop allows and keeps what it is '
       'not sent', () async {
     SharedPreferences.setMockInitialValues({});

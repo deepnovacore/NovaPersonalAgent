@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, statSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {parseEnv} from 'node:util'
-import {handoffEnvironment, handoffLocks, inheritableNames, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
+import {handoffEnvironment, handoffLocks, handoffOwnedBy, inheritableNames, removeHandoffOwner, writeHandoffOwner, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
 
 test('handoff keeps the launch environment (inherited values too), drops process plumbing and per-launch values', () => {
   const base = {PATH: '/bin', HOME: '/h', XPC_SERVICE_NAME: 'x', ELECTRON_RUN_AS_NODE: '1', DESKTOP_TOKEN: 'a'.repeat(32),
@@ -89,4 +89,17 @@ test('a pending credential queue that cannot be read is not an empty queue', asy
     writeFileSync(path, '{"writes": [{"connector.github": null}, 3]}')
     assert.deepEqual(readPendingCredentialWrites(path), [{'connector.github': null}])
   } finally { rmSync(dir, {recursive: true, force: true}) }
+})
+
+test('a handoff belongs to the profile that wrote it; with no owner yet, any profile may take it', () => {
+  const home = mkdtempSync(join(tmpdir(), 'nova-handoff-owner-'))
+  try {
+    assert.equal(handoffOwnedBy(home, 'ai.nearside.background.aaaa'), true)
+    assert.equal(handoffOwnedBy(home, 'ai.nearside.background.aaaa', {strict: true}), false, 'nothing is imported from an unmarked handoff')
+    writeHandoffOwner(home, 'ai.nearside.background.aaaa')
+    assert.equal(handoffOwnedBy(home, 'ai.nearside.background.aaaa'), true)
+    assert.equal(handoffOwnedBy(home, 'ai.nearside.background.bbbb'), false)
+    removeHandoffOwner(home)
+    assert.equal(handoffOwnedBy(home, 'ai.nearside.background.bbbb'), true)
+  } finally { rmSync(home, {recursive: true, force: true}) }
 })

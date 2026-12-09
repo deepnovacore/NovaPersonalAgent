@@ -477,7 +477,14 @@ class PhoneSettingsBinding implements SettingsBinding {
         },
       if (persona.loaded) ...{
         'assistant_name': p.name == defaultAssistantName ? null : p.name,
-        'persona': p.style.isEmpty && p.preset == null
+        // The untouched default stays null; a strength or scope change alone
+        // still travels (with no style), so every device learns it.
+        'persona':
+            p.style.isEmpty &&
+                p.preset == null &&
+                p.strength == const Persona().strength &&
+                p.scopes.length == defaultPersonaScopes.length &&
+                p.scopes.containsAll(defaultPersonaScopes)
             ? null
             : {
                 'style': p.style,
@@ -563,6 +570,15 @@ class PhoneSettingsBinding implements SettingsBinding {
           preset: current.preset,
         );
       }
+      return;
+    }
+    // An unset persona is the default one, strength and scopes included, so a
+    // reset on another device reaches this one too.
+    if (values.containsKey('persona') && next == null) {
+      await persona.updateStrength(
+        strength: const Persona().strength,
+        scopes: defaultPersonaScopes,
+      );
       return;
     }
     final strength = PersonaStrength.values

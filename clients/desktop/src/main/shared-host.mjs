@@ -167,3 +167,15 @@ export function writePrivateFile(path, text, {fs = nodeFs} = {}) {
 export function removeHandoff(path, {fs = nodeFs} = {}) {
   fs.rmSync(path, {force: true})
 }
+
+/**
+ * Which app profile wrote the service home's handoff. Installed profiles share one service home with nearside-server,
+ * so a profile reads (imports the pending credentials) or clears the handoff only when it is the one that wrote it.
+ */
+const ownerPath = home => join(home, 'handoff.owner')
+export function writeHandoffOwner(home, owner, {fs = nodeFs} = {}) { writePrivateFile(ownerPath(home), owner, {fs}) }
+/** `strict`: an unmarked handoff (written before owners were recorded) is nobody's, so nothing is imported from it. */
+export function handoffOwnedBy(home, owner, {fs = nodeFs, strict = false} = {}) {
+  try { return fs.readFileSync(ownerPath(home), 'utf8').trim() === owner } catch (error) { return !strict && error?.code === 'ENOENT' }
+}
+export function removeHandoffOwner(home, {fs = nodeFs} = {}) { fs.rmSync(ownerPath(home), {force: true}) }

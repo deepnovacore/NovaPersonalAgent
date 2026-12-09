@@ -92,6 +92,38 @@ test('a missing Codex CLI leaves coding unavailable instead of failing startup',
   assert.equal(composition.realtime.core.runtime.executors.has('codex'), false)
 })
 
+test('an explicit Codex CLI that cannot be used, or a present CLI without its sandbox probe, still fails startup', async t => {
+  const coding = {DASHSCOPE_API_KEY: 'synthetic', CASCADE_LLM_PROVIDER: 'qwen', EXECUTOR: 'codex', CODING_BACKEND: 'codex', CODEX_PREWARM: 'false'}
+  const empty = await mkdtemp(join(await realpath(tmpdir()), 'nova-codex-resources-'))
+  t.after(() => rm(empty, {recursive: true, force: true}))
+  // A configured CODEX_BIN that is not an executable is a configuration error, not an absent CLI.
+  const diagnostics: string[] = []
+  await assert.rejects(compose(t, {...coding, CODEX_BIN: join(empty, 'not-codex')}, {coding: true})
+    .then(result => { diagnostics.push(...result.diagnostics) }), /codex_host_unavailable/u)
+  // A usable CLI whose packaged sandbox probe is missing is a packaging error.
+  await assert.rejects(compose(t, {...coding, CODEX_BIN: await realpath(process.execPath), CODEX_RESOURCES_PATH: empty}, {coding: true}),
+    /codex_host_unavailable/u)
+  assert.equal(diagnostics.some(line => line.includes('coding_unavailable')), false)
+})
+
+test('a GUI executor without its model connection still fails startup on a malformed value', async t => {
+  await assert.rejects(compose(t, {DASHSCOPE_API_KEY: 'synthetic', CASCADE_LLM_PROVIDER: 'qwen', EXECUTOR: 'browser',
+    BROWSER_URL: 'not a url', EXECUTOR_BASE_URL: 'https://model.example/v1', EXECUTOR_MODEL: 'gui-model',
+    EXECUTOR_MODEL_FAMILY: 'qwen3-vl'}), /invalid_browser_configuration/u)
+  await assert.rejects(compose(t, {DASHSCOPE_API_KEY: 'synthetic', CASCADE_LLM_PROVIDER: 'qwen', EXECUTOR: 'computer',
+    EXECUTOR_MAX_STEPS: '0'}), /invalid_computer_configuration/u)
+  await assert.rejects(compose(t, {DASHSCOPE_API_KEY: 'synthetic', CASCADE_LLM_PROVIDER: 'qwen', EXECUTOR: 'mobile',
+    MOBILE_DEVICE_ID: 'device', MOBILE_WDA_URL: 'http://remote.example:8100'}), /invalid_mobile_/u)
+})
+
+test('a GUI executor with no key and no target yet only leaves that executor out', async t => {
+  for (const executor of ['browser', 'mobile']) {
+    const {composition, diagnostics} = await compose(t, {DASHSCOPE_API_KEY: 'synthetic', CASCADE_LLM_PROVIDER: 'qwen', EXECUTOR: executor})
+    assert.ok(composition)
+    assert.ok(diagnostics.includes(`[runtime-diagnostic] executor_unavailable name=${executor} code=credential_missing`), diagnostics.join('\n'))
+  }
+})
+
 test('malformed configuration still fails startup', async t => {
   await assert.rejects(compose(t, {CASCADE_LLM_PROVIDER: 'openai-compatible', OPENAI_COMPATIBLE_BASE_URL: 'https://model.example/v1',
     OPENAI_COMPATIBLE_API_KEY: 'synthetic'}), /CASCADE_LLM_MODEL/u)

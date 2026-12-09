@@ -249,7 +249,8 @@ export function personalSettingsView(settings: PersonalSettings): Record<string,
     user_name: pick(settings.user_name), assistant_name: pick(settings.assistant_name),
     // The portable part only: the avatar is a local file and the version a local counter. Strength and scopes travel as
     // the phone writes them (`{style, preset?, strength, scopes}`); a value this device never set is left out, so the other keeps its own.
-    persona: settings.persona ? {style: settings.persona.style, ...(settings.persona.preset ? {preset: settings.persona.preset} : {}),
+    // A persona with nothing portable left (only a local avatar) reads as unset, the way the phone writes it.
+    persona: settings.persona && (settings.persona.style || settings.persona.preset || settings.persona.strength || settings.persona.scopes) ? {style: settings.persona.style, ...(settings.persona.preset ? {preset: settings.persona.preset} : {}),
       ...(settings.persona.strength ? {strength: settings.persona.strength} : {}), ...(settings.persona.scopes ? {scopes: [...settings.persona.scopes]} : {})} : null,
     quiet_hours: settings.quiet_start || settings.quiet_end ? {start: pick(settings.quiet_start), end: pick(settings.quiet_end)} : null,
     // Unset is null, not a group of nulls: "use this device's settings" must not clear the Space's briefing.
@@ -269,8 +270,13 @@ export function applyPersonalSettings(settings: PersonalSettings, values: Record
     const group = (value ?? {}) as Record<string, unknown>
     switch (key) {
       case 'persona': {
-        if (value === null || value === undefined) { delete next.persona; break }
         const current = settings.persona
+        // Unset elsewhere: the portable part goes, the avatar (a local file) stays.
+        if (value === null || value === undefined) {
+          if (current?.avatar) next.persona = {avatar: current.avatar, style: '', version: (current.version ?? 0) + 1}
+          else delete next.persona
+          break
+        }
         // A strength or scope list the value carries wins; one it leaves out (or one this runtime cannot read) keeps this device's.
         const strength = personaStrengthSchema.safeParse(group.strength), scopes = personaScopesSchema.safeParse(group.scopes)
         const keptStrength = strength.success ? strength.data : current?.strength, keptScopes = scopes.success ? scopes.data : current?.scopes
