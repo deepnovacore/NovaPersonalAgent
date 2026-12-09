@@ -268,7 +268,10 @@ test('task mode: auto asks for nothing ordinary; confirm asks and "这个任务�
   await phone.round()
   assert.equal(phone.approvals.cards().length, 1, 'no second card')
 
+  assert.equal(run.input.readOnly?.(), false)
   mode.value = 'read_only'
+  // The runner learns it per step, so a shell can run in a read-only sandbox instead of being refused.
+  assert.equal(run.input.readOnly?.(), true)
   assert.equal(await run.input.approve({summary: '运行命令', detail: 'npm test'}, false), false)
   assert.equal(await run.input.approve({summary: '删除 12 个文件'}, true), false)
   await mac.round()

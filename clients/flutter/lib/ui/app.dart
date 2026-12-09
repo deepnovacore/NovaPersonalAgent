@@ -208,6 +208,7 @@ import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
 import 'space_approval_cards.dart';
 import '../sync/background_owner.dart';
+import '../dev/dev_proactive.dart' show DevProactiveOwner;
 import '../sync/device_mention.dart' show mentionReply;
 import '../sync/device_targets.dart';
 import '../sync/owner_prefs.dart';
@@ -2317,8 +2318,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _handingOff.add(conversation);
     try {
       // A schedule is set up here, as in the main chat, and runs on the
-      // device the schedule itself picks.
-      if (await _asksForSchedule(text)) return false;
+      // device the schedule itself picks. A device the task bar names was
+      // chosen on purpose: the task goes there without asking.
+      if (choice == 'auto' && await _asksForSchedule(text)) return false;
       // Gone while it was asked: nothing is handed over or answered here.
       if (!mounted) return true;
       await _handToDevice(text.trim(), target, conversation: conversation);

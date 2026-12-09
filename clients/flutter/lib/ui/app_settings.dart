@@ -2,6 +2,22 @@ part of 'app.dart';
 
 /// Settings sections of the standalone shell and where each row leads.
 extension _SettingsRoutes on _WorkbenchShellState {
+  /// The other device that owns the Space's background work, for the
+  /// developer page's proactive section; null when this phone is unsynced or
+  /// owns it.
+  DevProactiveOwner? _devProactiveOwner() {
+    final sync = lifeHost.sync;
+    final owner = sync?.ownerOf(BackgroundWork.all);
+    if (sync == null || owner == null || owner == sync.device) return null;
+    return DevProactiveOwner(
+      name:
+          sync.deviceNames[owner] ??
+          owner.substring(0, owner.length < 8 ? owner.length : 8),
+      call: (method, params, {required timeout}) =>
+          sync.callDevice(owner, method, params, timeout: timeout),
+    );
+  }
+
   Future<void> _settings() async {
     if (!mounted) return;
     // Read before the push, so the model line is there on the first frame.
@@ -245,6 +261,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             builder: (_) => DevTestCasesPage(
               language: language,
               seeds: DemoSeedScope.read(context),
+              proactive: _devProactiveOwner(),
               onRun: (prompt) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
                 unawaited(_newChat(send: prompt));

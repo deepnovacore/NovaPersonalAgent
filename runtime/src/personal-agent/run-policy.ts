@@ -1,5 +1,6 @@
 import type {CompiledTools} from '../core/tool-schema.js'
 import type {ScheduleContext} from './scheduled-tasks.js'
+import {isLocalTool} from './local-tools.js'
 
 /**
  * What a conversation runtime is running, decided once when the runtime is built. Everything that differs between an
@@ -30,13 +31,15 @@ export function runPolicy(input:{mode:'text'|'voice';chatMode:boolean;scheduleMo
 const toolName=(schema:CompiledTools['schemas'][number])=>{const fn=schema.function;return fn&&typeof fn==='object'&&!Array.isArray(fn)&&typeof fn.name==='string'?fn.name:undefined}
 /**
  * The tools a scheduled run or a workbench voice session may be shown. A scheduled run sees App context, memory and
- * read-only search only as its rule allows; workbench voice sees none.
+ * read-only search only as its rule allows, plus file tools and a sandboxed shell in its own folder; workbench voice sees none.
  */
 export function restrictedToolView(kind:'scheduled'|'workbench_voice',tools:CompiledTools,context:ScheduleContext|undefined,readonlySearch:(op:string|null)=>boolean):CompiledTools{
  if(kind==='workbench_voice')return {...tools,schemas:[]}
  return {...tools,schemas:tools.schemas.filter(schema=>{
   const name=toolName(schema);if(!name||!context)return false
   const binding=tools.bindings.get(name)
+  // Its own folder's file tools and sandboxed shell (space-task-sandbox.md), compiled only for a scheduled run.
+  if(isLocalTool(name))return binding?.logical_name===`schedule.local.${name}`
   return name==='app__context'||(context.memory||context.knowledge)&&['memory__recall','memory__evidence'].includes(name)||context.search&&binding?.executor==='search'&&readonlySearch(binding.op)
  })}
 }

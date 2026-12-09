@@ -6,7 +6,7 @@ import {ApprovalReleased, type TaskExecutor, type TaskRunInput, type TaskRunResu
 
 /** What the executor needs from the host (PersonalAgentHost implements it). */
 export interface SpaceBuildHost {
-  beginSpaceBuild(input: {id: string, title: string, text: string, workspace?: string | undefined, approve: (ask: {summary: string, detail?: string}, critical: boolean) => Promise<boolean>, progress?: ((step: string) => void) | undefined}): Promise<void>
+  beginSpaceBuild(input: {id: string, title: string, text: string, workspace?: string | undefined, approve: (ask: {summary: string, detail?: string}, critical: boolean) => Promise<boolean>, progress?: ((step: string) => void) | undefined, readOnly?: (() => boolean) | undefined}): Promise<void>
   spaceBuildView(id: string): {active: boolean, status: string, reason: string | null, reply: string} | null
   endSpaceBuild(id: string): void
   stopLocalBuild(id: string): Promise<void>
@@ -26,7 +26,7 @@ export class BuildTaskExecutor implements TaskExecutor {
   /** One Build at a time on this desktop: a task waits (unclaimed) while one runs. */
   canRun(): boolean { return this.host.activeLocalBuild() === undefined }
 
-  async run({spec, signal, approve, progress}: TaskRunInput): Promise<TaskRunResult> {
+  async run({spec, signal, approve, progress, readOnly}: TaskRunInput): Promise<TaskRunResult> {
     const id = randomUUID()
     let released: ApprovalReleased | undefined
     // Before admission there is no Build to stop; the check after admission stops it then.
@@ -42,7 +42,7 @@ export class BuildTaskExecutor implements TaskExecutor {
     signal.addEventListener('abort', stop, {once: true})
     try {
       await this.host.beginSpaceBuild({
-        id, title: spec.title, text: buildPrompt(spec), workspace: spec.workspace?.name, progress,
+        id, title: spec.title, text: buildPrompt(spec), workspace: spec.workspace?.name, progress, readOnly,
         approve: async (ask, critical) => {
           try {
             return await approve(ask, critical)

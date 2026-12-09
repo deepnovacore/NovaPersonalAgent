@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import 'package:flutter/material.dart' show ScaffoldMessenger, SnackBar;
 
 import '../dev/demo_seed.dart';
+import '../dev/dev_proactive.dart';
 import '../experience/get_started.dart';
 import 'nova_notice.dart';
 import 'components.dart';
@@ -239,9 +240,14 @@ class DevTestCasesPage extends StatelessWidget {
     super.key,
     required this.onRun,
     this.seeds,
+    this.proactive,
     this.language = 'zh',
   });
   final void Function(String prompt) onRun;
+
+  /// The device asked to write proactive messages now; null when none is
+  /// (the section then says why). Absent in tests and unsynced Spaces.
+  final DevProactiveOwner? proactive;
 
   /// Opens a seeded demo Space; absent where Spaces cannot be switched.
   final DemoSeedScope? seeds;
@@ -296,6 +302,7 @@ class DevTestCasesPage extends StatelessWidget {
               ),
             ],
           ),
+          DevProactiveSection(owner: proactive, t: t),
           for (final MapEntry(key: category, value: label)
               in devCaseCategories.entries)
             if (cases.any((c) => c.category == category))
