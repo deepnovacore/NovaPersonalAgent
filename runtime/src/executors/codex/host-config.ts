@@ -35,6 +35,7 @@ export type CodexHostConfigurationCode =
   | 'codex_project_host_unsupported'
   | 'codex_project_state_invalid'
   | 'codex_managed_root_invalid'
+  | 'codex_resource_failed'
 
 export class CodexHostConfigurationError extends Error {
   constructor(readonly code: CodexHostConfigurationCode) {
@@ -89,10 +90,9 @@ export function resolveCodexHostConfig(
 ): ResolvedCodexHostConfig | null {
   if (!settings.executors.includes('codex')) return null
   const {safeCatalog, workspacePath} = resolveCatalogWorkspace(settings, catalog)
-  if (
-    safeCatalog.canonicalBinaries.length === 0
-    || safeCatalog.canonicalWorkspaces.length === 0
-  ) throw new CodexHostConfigurationError('codex_host_unavailable')
+  // No Codex CLI is "unavailable" (the host degrades coding); an unusable workspace is configuration and stays fatal.
+  if (safeCatalog.canonicalBinaries.length === 0) throw new CodexHostConfigurationError('codex_host_unavailable')
+  if (safeCatalog.canonicalWorkspaces.length === 0) throw new CodexHostConfigurationError('codex_workspace_invalid')
   const workspace = resolveWorkspace(workspacePath, safeCatalog)
   const launch = resolveCodexLaunch(settings, safeCatalog)
   const roots = resolveProjectRoots(settings, safeCatalog)

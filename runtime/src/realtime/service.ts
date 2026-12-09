@@ -47,6 +47,7 @@ import type { Suggestion } from '../core/suggestions.js'
 import type { CompiledTools } from '../core/tool-schema.js'
 import type { RealtimeRuntimeBridge,ToolCallReady } from './bridge.js'
 import { type CodingChannel } from './evidence.js'
+import { REALTIME_CREDENTIAL_MISSING } from './credential-missing-provider.js'
 import { packRecoveryTurns,projectRecoveryTurns,type RecoveryTurn } from './history.js'
 import type {
 HostContextItem,
@@ -93,6 +94,15 @@ function sameAgentDescriptors(
  * this is stuck rather than slow, and waiting longer would only delay the diagnostic.
  */
 const SHUTDOWN_GRACE_MS = 250
+/** Background reconnect delays for an unavailable provider; the last one repeats. */
+const VOICE_RETRY_MS = [5_000, 15_000, 60_000, 300_000] as const
+/** A voice request may trigger an immediate reconnect at most this often. */
+const VOICE_NUDGE_MS = 10_000
+
+/** A secret-free reason for an unavailable provider: a sanitized realtime code, else the error class. */
+function voiceFailureCode(cause: unknown): string {
+  return cause instanceof Error && /^realtime_[a-z_]{1,64}$/u.test(cause.message) ? cause.message : diagnosticName(cause)
+}
 
 export class RealtimeService {
   invokeConversationTool(event:ToolCallReady,turn:StandaloneToolTurn):Promise<ToolAcceptance>{return this.#continuations.invokeStandalone(event,turn)}
@@ -234,6 +244,19 @@ export class RealtimeService {
    * Replaced on each `start()` rather than reset, because an `AbortController` cannot be un-aborted.
    */
   #stop = new AbortController()
+  /**
+   * The service's own lifetime: runtime serving. Aborted only by `close` or a runtime failure, never by the provider,
+   * so a provider that is in arrears or unreachable leaves tools, executors and memory running.
+   */
+  #lifetime = new AbortController()
+  #serveTask: Promise<void> | null = null
+  readonly #providerRecovery: 'retry' | 'stop'
+  /** Why voice is unavailable, or null while the provider is connected (or not yet tried). */
+  #voiceUnavailable: string | null = null
+  #voiceRetryAttempt = 0
+  #voiceRetryTimer: ReturnType<typeof setTimeout> | null = null
+  #voiceRecovery: Promise<void> | null = null
+  #voiceLastAttemptAt = 0
 
   #unsubscribe: (() => void) | null = null
   #tasks: Promise<void>[] = []
@@ -298,6 +321,7 @@ export class RealtimeService {
       console.log(line)
     })
     this.#controlledPreemptiveAlertReconnect = options.controlledPreemptiveAlertReconnect ?? false
+    this.#providerRecovery = options.providerRecovery ?? 'retry'
     this.#preemptiveAlertHistoryRecovery = recovery
     this.#preemptiveAlertHistoryPairs = pairs
     const projectConfirmation = options.projectConfirmation
@@ -599,10 +623,20 @@ export class RealtimeService {
     }
     this.#confirmation.syncProjectConfirmationIsolation()
     this.#approvalHost.sync()
+    this.#observeRuntime()
+    this.#connected = true
+  }
+
+  #observeRuntime(): void {
+    if (this.#unsubscribe !== null) return
     this.#unsubscribe = this.#runtime.observe((event, currentConversation = true) => {
       this.projectRuntimeEvent(event, currentConversation)
     })
-    this.#connected = true
+  }
+
+  /** Why voice is unavailable (a secret-free code), or null when it is not known to be. */
+  get voiceUnavailable(): string | null {
+    return this.#voiceUnavailable
   }
 
   /**
@@ -612,10 +646,39 @@ export class RealtimeService {
    * set of loops would consume the same provider stream twice.
    */
   async start(): Promise<void> {
-    await this.connect()
-    if (this.#tasks.length > 0) return
+    if (this.#providerRecovery === 'stop') {
+      await this.connect()
+      this.#startServing()
+      if (this.#tasks.length === 0) this.#startProviderLoops()
+      return
+    }
+    // The runtime does not wait for the provider: projection is observed first so no early event is missed, then
+    // serving starts, then the provider is tried. A provider that cannot connect makes voice unavailable, not the app.
+    this.#subscribeCodingProgress()
+    this.#observeRuntime()
+    this.#startServing()
+    if (this.#tasks.length > 0 || this.#voiceUnavailable !== null) return
+    try {
+      await this.connect()
+    } catch (cause) {
+      if (this.#lifetime.signal.aborted) throw cause
+      this.#providerDown(voiceFailureCode(cause))
+      return
+    }
+    if (this.#lifetime.signal.aborted) return
+    this.#startProviderLoops()
+  }
+
+  #startServing(): void {
+    if (this.#serveTask !== null) return
     // A fresh controller: an aborted one cannot be reused, and `start` after `close` has to work.
-    // Each guard is handed the controller it belongs to, so a task abandoned by an earlier close
+    if (this.#lifetime.signal.aborted) this.#lifetime = new AbortController()
+    const lifetime = this.#lifetime
+    this.#serveTask = this.#guardServe(this.#runtime.serve(lifetime.signal), lifetime)
+  }
+
+  #startProviderLoops(): void {
+    // Each guard is handed the controller it belongs to, so a task abandoned by an earlier close or provider failure
     // cannot report a failure against the run that replaced it.
     const run = new AbortController()
     this.#stop = run
@@ -623,8 +686,130 @@ export class RealtimeService {
     this.#tasks = [
       this.#guardTask(this.#receiveLoop(signal), run),
       this.#guardTask(this.#deliveryLoop(signal), run),
-      this.#guardTask(this.#runtime.serve(signal), run),
     ]
+  }
+
+  /**
+   * The provider is gone. Under 'stop' that ends the service, as it always did; under 'retry' only voice stops: the
+   * provider loops end, the reason is recorded, and a background reconnect is scheduled.
+   */
+  #providerDown(code: string): void {
+    this.#providerFailed = true
+    this.#stop.abort()
+    this.#deliveryReady.set()
+    if (this.#providerRecovery === 'stop') {
+      this.#lifetime.abort()
+      return
+    }
+    if (this.#lifetime.signal.aborted) return
+    if (this.#voiceUnavailable !== code) this.#onDiagnostic(`[realtime-diagnostic] voice_unavailable code=${code}`)
+    this.#voiceUnavailable = code
+    this.#scheduleVoiceRecovery()
+  }
+
+  #scheduleVoiceRecovery(): void {
+    if (this.#voiceRetryTimer !== null || this.#voiceRecovery !== null || this.#lifetime.signal.aborted) return
+    // A key that is not configured cannot appear on a timer: a settings change restarts the service, and a user's
+    // retry or voice request still tries at once.
+    if (this.#voiceUnavailable === REALTIME_CREDENTIAL_MISSING) return
+    const delay = VOICE_RETRY_MS[Math.min(this.#voiceRetryAttempt, VOICE_RETRY_MS.length - 1)] ?? 300_000
+    this.#voiceRetryAttempt += 1
+    this.#voiceRetryTimer = setTimeout(() => {
+      this.#voiceRetryTimer = null
+      void this.#recoverVoice()
+    }, delay)
+    this.#voiceRetryTimer.unref?.()
+  }
+
+  /** Try the provider again now (a user's retry); resolves once that attempt is over, whatever its outcome. */
+  retryVoiceNow(): Promise<void> {
+    if (this.#voiceUnavailable === null || this.#lifetime.signal.aborted) return this.#voiceRecovery ?? Promise.resolve()
+    if (this.#voiceRetryTimer !== null) clearTimeout(this.#voiceRetryTimer)
+    this.#voiceRetryTimer = null
+    return this.#recoverVoice()
+  }
+
+  /** A voice request while voice is unavailable tries again now (rate-limited) instead of waiting for the timer. */
+  #nudgeVoiceRecovery(): void {
+    if (this.#voiceRecovery !== null || this.#lifetime.signal.aborted) return
+    if (Date.now() - this.#voiceLastAttemptAt < VOICE_NUDGE_MS) return
+    if (this.#voiceRetryTimer !== null) clearTimeout(this.#voiceRetryTimer)
+    this.#voiceRetryTimer = null
+    void this.#recoverVoice()
+  }
+
+  #recoverVoice(): Promise<void> {
+    if (this.#voiceRecovery !== null) return this.#voiceRecovery
+    const operation = this.#attemptVoiceRecovery().finally(() => {
+      if (this.#voiceRecovery !== operation) return
+      this.#voiceRecovery = null
+      // Scheduled only once this attempt is over: from inside it the in-flight guard would drop the next try.
+      if (this.#voiceUnavailable !== null) this.#scheduleVoiceRecovery()
+    })
+    this.#voiceRecovery = operation
+    return operation
+  }
+
+  async #attemptVoiceRecovery(): Promise<void> {
+    this.#voiceLastAttemptAt = Date.now()
+    // The previous provider loops must be over before a new run starts beside them.
+    await Promise.allSettled(this.#tasks)
+    if (this.#lifetime.signal.aborted) return
+    const wasConnected = this.#connected
+    // Delivery and reconnect bookkeeping read these; the new run has to look live while it connects.
+    const run = new AbortController()
+    this.#stop = run
+    this.#providerFailed = false
+    try {
+      if (wasConnected) {
+        if (!await this.#reconnectProviderSession({reason: 'provider_recovery'})) throw new Error('provider_recovery_superseded')
+      } else {
+        await this.connect()
+      }
+    } catch (cause) {
+      if (this.#lifetime.signal.aborted) return
+      this.#providerFailed = true
+      run.abort()
+      const code = voiceFailureCode(cause)
+      if (this.#voiceUnavailable !== code) this.#onDiagnostic(`[realtime-diagnostic] voice_unavailable code=${code}`)
+      this.#voiceUnavailable = code
+      return
+    }
+    if (this.#lifetime.signal.aborted) return
+    this.#voiceUnavailable = null
+    this.#voiceRetryAttempt = 0
+    this.#onDiagnostic('[realtime-diagnostic] voice_recovered')
+    this.#startProviderLoops()
+    if (!wasConnected) this.#notifyProviderEvent({kind: 'provider_reconnected', session_epoch: this.session.sessionEpoch})
+  }
+
+  /** Runtime serving ending on its own is a real failure: it stops the whole service, provider included. */
+  async #guardServe(task: Promise<void>, lifetime: AbortController): Promise<void> {
+    try {
+      await task
+      if (lifetime.signal.aborted) return
+    } catch (cause) {
+      this.#onDiagnostic(`[realtime-diagnostic] task_failure type=${diagnosticName(cause)}`)
+    }
+    if (lifetime !== this.#lifetime) {
+      this.#onDiagnostic('[realtime-diagnostic] task_failure_from_previous_run')
+      return
+    }
+    const alreadyFailed = this.#providerFailed
+    this.#providerFailed = true
+    if (!alreadyFailed) {
+      this.#notifyProviderEvent({
+        kind: 'provider_error',
+        session_epoch: this.session.sessionEpoch,
+        code: 'service_task_failed',
+        recoverable: false,
+      })
+    }
+    this.#approvalHost.invalidateExecutorApproval('task_failed')
+    this.#host.releaseFailedDelivery()
+    lifetime.abort()
+    this.#stop.abort()
+    this.#deliveryReady.set()
   }
 
   /**
@@ -638,7 +823,10 @@ export class RealtimeService {
   async close(): Promise<void> {
     this.#unsubscribeCodingProgress?.()
     this.#unsubscribeCodingProgress = null
+    this.#lifetime.abort()
     this.#stop.abort()
+    if (this.#voiceRetryTimer !== null) clearTimeout(this.#voiceRetryTimer)
+    this.#voiceRetryTimer = null
     this.#confirmation.invalidateProjectConfirmation('service_closed')
     this.#approvalHost.invalidateExecutorApproval('service_closed')
     this.#confirmation.unsubscribeExpiry()
@@ -672,6 +860,8 @@ export class RealtimeService {
     }
     const backgroundTasks = [
       ...this.#tasks,
+      ...(this.#serveTask === null ? [] : [this.#serveTask]),
+      ...(this.#voiceRecovery === null ? [] : [this.#voiceRecovery]),
       ...this.#host.retirementTasks(),
       ...this.#approvalHost.pendingTasks,
       ...this.#host.acknowledgementReleaseTasks(),
@@ -679,6 +869,9 @@ export class RealtimeService {
     ]
     const tasks = draining === null ? backgroundTasks : [...backgroundTasks, draining]
     this.#tasks = []
+    this.#serveTask = null
+    this.#voiceUnavailable = null
+    this.#voiceRetryAttempt = 0
     // Bounded. A promise cannot be cancelled from outside the way an asyncio task can, so a loop that
     // ignores the abort would make `close` wait forever -- and a service that never finishes closing
     // is worse than one that reports a task it could not stop. The loops all observe the signal, so
@@ -691,6 +884,13 @@ export class RealtimeService {
       )
     }
     if (closeFailure !== null) throw asError(closeFailure.cause)
+  }
+
+  /** Input while voice is unavailable is refused with the product's `voice_unavailable`, and nudges a reconnect. */
+  #assertVoiceAvailable(): void {
+    if (this.#voiceUnavailable === null) return
+    this.#nudgeVoiceRecovery()
+    throw new Error('voice_unavailable')
   }
 
   #inputController = new AbortController()
@@ -737,6 +937,7 @@ export class RealtimeService {
   }
 
   async submitText(text: string): Promise<void> {
+    this.#assertVoiceAvailable()
     const controller = this.#inputController
     if (this.#inputReady !== null) await this.#inputReady
     if (controller.signal.aborted || !this.#provider.submitText) throw new Error('text input unavailable')
@@ -745,6 +946,7 @@ export class RealtimeService {
 
   async sendAudio(pcm: Uint8Array): Promise<void> {
     if (this.#clearingConversation) return
+    this.#assertVoiceAvailable()
     const controller = this.#inputController
     if (this.#inputReady !== null) await this.#inputReady
     if (controller.signal.aborted || this.#clearingConversation) return
@@ -779,7 +981,9 @@ export class RealtimeService {
     return this.#approvalHost.executorApprovalDecision(approvalId, approved, scope)
   }
 
+  /** Settles when the service stops: on `close`, a runtime failure, or (under 'stop') a provider failure. */
   async waitStopped(): Promise<void> {
+    if (this.#serveTask !== null) await Promise.allSettled([this.#serveTask])
     await Promise.allSettled(this.#tasks)
   }
 
@@ -849,8 +1053,7 @@ export class RealtimeService {
       })
     }
     this.#host.releaseFailedDelivery()
-    this.#stop.abort()
-    this.#deliveryReady.set()
+    this.#providerDown('uncertain_delivery_failed')
   }
 
   /**
@@ -1174,7 +1377,7 @@ export class RealtimeService {
         this.#approvalHost.invalidateExecutorApproval('provider_failed')
         this.#host.releaseUrgentOwner()
         this.#host.releasePreemptionAfterFailure()
-        this.#stop.abort()
+        this.#providerDown(event.code)
       }
       return
     }
@@ -1533,7 +1736,7 @@ export class RealtimeService {
     const alreadyFailed = this.#providerFailed
     this.#providerFailed = true
     // Owners were told "recovered" or "connected" earlier; without a terminal notice they would keep
-    // showing a live voice session after the service has stopped.
+    // showing a live voice session after the provider loops have stopped.
     if (!alreadyFailed) {
       this.#notifyProviderEvent({
         kind: 'provider_error',
@@ -1544,8 +1747,7 @@ export class RealtimeService {
     }
     this.#approvalHost.invalidateExecutorApproval('task_failed')
     this.#host.releaseFailedDelivery()
-    this.#stop.abort()
-    this.#deliveryReady.set()
+    this.#providerDown('service_task_failed')
   }
 
   #reportDeliveryFailure(failure: RealtimeDeliveryError): void {
@@ -1770,11 +1972,9 @@ export class RealtimeService {
           this.#onDiagnostic(
             `[realtime-diagnostic] preemptive_alert_reconnect_failure type=${diagnosticName(failure)}`,
           )
-          // A failed reconnect leaves no working provider and no way to speak the alert. Stopping is
-          // the only honest outcome.
-          this.#providerFailed = true
-          this.#stop.abort()
-          this.#deliveryReady.set()
+          // A failed reconnect leaves no working provider and no way to speak the alert. Voice stops
+          // (the whole service under 'stop') until the provider can be reached again.
+          this.#providerDown('preemptive_alert_reconnect_failed')
         }
       })
     })

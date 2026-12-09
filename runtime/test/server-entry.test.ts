@@ -139,7 +139,8 @@ test('remote ready audio contract rejects incompatible provider or sample rate b
   })))
 })
 
-for (const invalid of ['credential', 'endpoint', 'cascaded-credential'] as const) test(`invalid selected provider ${invalid} starts no external MCP resources`, async t => {
+// A missing credential only makes voice unavailable (credential-missing-startup.test.ts); a malformed endpoint stays fatal.
+for (const invalid of ['endpoint'] as const) test(`invalid selected provider ${invalid} starts no external MCP resources`, async t => {
   const {McpConnection} = await import('../src/executors/mcp-client.js')
   const {buildProductionComposition} = await import('../src/composition/production-composition.js')
   const discover = t.mock.method(McpConnection.prototype, 'discover', () => Promise.reject(new Error('unexpected discovery')))
@@ -152,15 +153,13 @@ for (const invalid of ['credential', 'endpoint', 'cascaded-credential'] as const
   const previous = process.env
   const cleanups: (() => void | Promise<void>)[] = []
   process.env = {CAPABILITIES_CONFIG: config, REALTIME_TELEMETRY: '',
-    PIPELINE_MODE: invalid === 'cascaded-credential' ? 'cascaded' : 'integrated',
-    ...(invalid === 'cascaded-credential' ? {CASCADE_LLM_PROVIDER: 'qwen'} : {}),
-    ...(invalid === 'endpoint' ? {DASHSCOPE_API_KEY: 'test-only', QWEN_REALTIME_URL: 'http://invalid.example'} : {}),
+    PIPELINE_MODE: 'integrated', DASHSCOPE_API_KEY: 'test-only', QWEN_REALTIME_URL: 'http://invalid.example',
   }
   try {
     await assert.rejects(buildProductionComposition({token: 'a'.repeat(32), stop: new AbortController(), remote: true,
       ownership: {own: cleanup => { cleanups.push(cleanup); return () => { /* Failed construction is cleaned below. */ } }},
       onDiagnostic: () => { /* No raw diagnostic text is retained. */ },
-    }), invalid === 'endpoint' ? /QWEN_REALTIME_URL/u : /DASHSCOPE_API_KEY/u)
+    }), /QWEN_REALTIME_URL/u)
     assert.equal(discover.mock.callCount(), 0, 'provider validation must precede MCP discovery')
     assert.equal(cleanups.length, 0, 'configuration failure must not allocate owned resources')
   } finally {

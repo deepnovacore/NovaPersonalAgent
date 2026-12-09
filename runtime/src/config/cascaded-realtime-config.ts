@@ -3,6 +3,7 @@ import {selfHostedEndpoint} from './self-hosted.js'
 
 import {
   ConfigurationError, cascadedCredentialField,
+  requiredCredential,
   resolveProviderModelConnection,
   requireCascadedCredentials,
   requiredSetting,
@@ -119,11 +120,11 @@ function isLocalEngine(settings: Settings, baseUrl: string): boolean {
 export function requireSelectedCascadedLlmConfig(settings:Settings):SelectedCascadedLlmConfig {
   const selection=resolveCascadedSelection(settings)
   const field = cascadedCredentialField(selection.llmProvider)
-  const apiKey=stripLikePython(settings[field]??'')
-  if(!apiKey && selection.llmProvider !== 'self-hosted')throw new ConfigurationError(`缺少 ${field.toUpperCase()}`)
   const connection=resolveProviderModelConnection(settings, selection.llmProvider)
   if(connection===null)throw new ConfigurationError('invalid configuration: CASCADE_LLM_PROVIDER')
+  // A missing endpoint is configuration, not a credential: it stays fatal.
   if(connection.baseUrl==='')throw new ConfigurationError(`缺少 ${connection.missing??field.toUpperCase()}`)
+  const apiKey=selection.llmProvider === 'self-hosted' ? stripLikePython(settings[field]??'') : requiredCredential(settings[field], field.toUpperCase())
   return selection.llmProvider !== 'ark'
     ? Object.freeze({
       provider: selection.llmProvider,
@@ -174,26 +175,22 @@ function resolveEndpointingConfig(settings: Settings): AutoEndpointingConfig {
 }
 
 export function requireSelectedCascadedAsrConfig(settings:Settings):VolcengineAsrConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
-  if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', stripLikePython(settings.compatible_asr_api_key ?? ''))
+  if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', requiredCredential(settings.compatible_asr_api_key, 'COMPATIBLE_ASR_API_KEY'))
   if(settings.cascade_asr_provider === 'self-hosted')return resolveAsrConfig(settings, stripLikePython(settings.self_hosted_asr_api_key ?? ''))
-  if(settings.cascade_asr_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'asr', stripLikePython(settings.gemini_api_key??''))
-  const key=stripLikePython(settings.doubao_bigmodel_api_key??'')
-  if(!key)throw new ConfigurationError('缺少 DOUBAO_BIGMODEL_API_KEY')
-  return resolveAsrConfig(settings,key)
+  if(settings.cascade_asr_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'asr', requiredCredential(settings.gemini_api_key, 'GEMINI_API_KEY'))
+  return resolveAsrConfig(settings,requiredCredential(settings.doubao_bigmodel_api_key,'DOUBAO_BIGMODEL_API_KEY'))
 }
 
 /** The selected TTS alone, independent of pipeline mode, ASR and LLM; proactive voice messages and previews resolve through it. */
 export function requireSelectedTtsConfig(settings:Settings):VolcengineTtsConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
-  if(settings.cascade_tts_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'tts', stripLikePython(settings.compatible_tts_api_key ?? ''))
+  if(settings.cascade_tts_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'tts', requiredCredential(settings.compatible_tts_api_key, 'COMPATIBLE_TTS_API_KEY'))
   if(settings.cascade_tts_provider === 'self-hosted')return resolveTtsConfig(settings, stripLikePython(settings.self_hosted_tts_api_key ?? ''))
-  if(settings.cascade_tts_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'tts', stripLikePython(settings.gemini_api_key ?? ''))
-  const key=stripLikePython(settings.doubao_bigmodel_api_key ?? '')
-  if(!key)throw new ConfigurationError('缺少 DOUBAO_BIGMODEL_API_KEY')
-  return resolveTtsConfig(settings, key)
+  if(settings.cascade_tts_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'tts', requiredCredential(settings.gemini_api_key, 'GEMINI_API_KEY'))
+  return resolveTtsConfig(settings, requiredCredential(settings.doubao_bigmodel_api_key, 'DOUBAO_BIGMODEL_API_KEY'))
 }
 
 function resolveAsrConfig(settings: Settings, apiKey: string): VolcengineAsrConfig | GeminiSpeechConfig | SelfHostedSpeechConfig | CompatibleSpeechConfig {
-  if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', stripLikePython(settings.compatible_asr_api_key ?? ''))
+  if(settings.cascade_asr_provider === 'openai-compatible')return resolveCompatibleSpeechConfig(settings, 'asr', requiredCredential(settings.compatible_asr_api_key, 'COMPATIBLE_ASR_API_KEY'))
   if(settings.cascade_asr_provider === 'self-hosted')return {provider:'self-hosted', endpoint:selfHostedEndpoint(settings.self_hosted_asr_url, 'ws', 'SELF_HOSTED_ASR_URL'), apiKey}
   if(settings.cascade_asr_provider === 'gemini')return resolveGeminiSpeechConfig(settings, 'asr', apiKey)
   if (settings.doubao_asr_chunk_ms <= 0) {
@@ -263,14 +260,12 @@ function secureEndpoint(value: string, scheme: 'https' | 'wss', name: string): s
 }
 
 function resolveGeminiSpeechConfig(settings: Settings, service: 'asr' | 'tts', apiKey: string): GeminiSpeechConfig {
-  if(!apiKey)throw new ConfigurationError('缺少 GEMINI_API_KEY')
   return {provider:'gemini', endpoint:'https://generativelanguage.googleapis.com/v1beta', apiKey,
     model:requiredSetting(settings[service === 'asr' ? 'gemini_asr_model' : 'gemini_tts_model'], `GEMINI_${service.toUpperCase()}_MODEL`),
     voice:service === 'tts' ? requiredSetting(settings.gemini_tts_voice, 'GEMINI_TTS_VOICE') : settings.gemini_tts_voice}
 }
 
 function resolveCompatibleSpeechConfig(settings:Settings, service:'asr'|'tts', apiKey:string):CompatibleSpeechConfig {
-  if(!apiKey)throw new ConfigurationError(`缺少 COMPATIBLE_${service.toUpperCase()}_API_KEY`)
   return {provider:'openai-compatible',...(service==='asr'?{omitResponseFormat:settings.compatible_asr_omit_response_format}:{}),...(service==='tts'&&settings.compatible_tts_send_sample_rate?{sampleRate:24000 as const}:{}),endpoint:selfHostedEndpoint(settings[`compatible_${service}_base_url`], 'http', `COMPATIBLE_${service.toUpperCase()}_BASE_URL`),apiKey,
     model:requiredSetting(settings[`compatible_${service}_model`], `COMPATIBLE_${service.toUpperCase()}_MODEL`),
     voice:service==='tts'?requiredSetting(settings.compatible_tts_voice,'COMPATIBLE_TTS_VOICE'):''}

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { canonicalJson } from '../src/text/canonical-json.js'
 import {
   ConfigurationError,
+  MissingCredentialError,
   loadSettings,
   requireVolcengineRealtime,
   type Settings,
@@ -142,7 +143,8 @@ function safeConfig(case_: FixtureCase): unknown {
             : field),
       }
     }
-    return {ok: false, error: error instanceof Error ? error.name : 'Error',
+    // The Python golden has one configuration error class; a missing key is its TypeScript subclass.
+    return {ok: false, error: error instanceof MissingCredentialError ? 'ConfigurationError' : error instanceof Error ? error.name : 'Error',
       message: error instanceof Error ? error.message : String(error)}
   }
 }

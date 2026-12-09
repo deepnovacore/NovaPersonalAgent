@@ -102,6 +102,9 @@ test('camera watch without its model credential is reported off instead of faili
   assert.equal(missingWatchModelCredential(loadSettings({PIPELINE_MODE:'cascaded',CASCADE_LLM_PROVIDER:'deepseek',DEEPSEEK_API_KEY:'k'})), null)
   assert.equal(missingWatchModelCredential(loadSettings({...vision, DASHSCOPE_API_KEY: 'k'})), null)
   assert.equal(missingWatchModelCredential(loadSettings(vision)), 'DASHSCOPE_API_KEY')
+  // A StepFun vision watch is reported like the others, not as needing no key.
+  assert.equal(missingWatchModelCredential(loadSettings({WATCH_MODEL: 'step-3.7-flash'})), 'STEPFUN_API_KEY')
+  assert.equal(missingWatchModelCredential(loadSettings({WATCH_MODEL: 'step-3.7-flash', STEPFUN_API_KEY: 'k'})), null)
   assert.deepEqual(withoutUncredentialedModules(registry, loadSettings(vision)).modules.camera, {enabled: false, reason: 'missing_environment:DASHSCOPE_API_KEY'})
   assert.equal(withoutUncredentialedModules(registry, loadSettings({...vision, DASHSCOPE_API_KEY: 'k'})), registry)
   const disabled = parseCapabilityRegistry({version: 1, modules: {camera: {enabled: false}}}, {})
