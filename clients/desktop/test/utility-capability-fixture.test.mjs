@@ -31,7 +31,7 @@ test('capability smoke provides the globals used by its real supervisor callback
     launchBackend: () => {},
     createBackendSupervisor: options => options,
     backendStatus: {state: 'stopped', connection: null},
-    resetTrayUnreadForBackend: () => {},
+    resetTrayUnreadForBackend: () => {}, clearTrayPreviews: () => {},
     sendToSettings: () => {}, settingsView: () => ({}), sendToOrb: () => {},
   })
   runInContext(supervisor, context)

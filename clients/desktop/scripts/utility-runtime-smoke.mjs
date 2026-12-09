@@ -284,7 +284,7 @@ async function runCapabilityStatus() {
         // Cloud-only launch: no GitHub login, no local model engine, no quit in progress.
         githubAuth: {refresh: async () => {}, draft: async () => undefined}, quitDrain: null, localModels: () => ({llmEndpoint: async () => null}),
         configureLocalEnvironment: async () => {}, loadDataSpaceRuntime: async () => ({}), loadModelRuntime: async () => ({}),
-        tray: null, resetTrayUnreadForBackend, backendEverConnected: false, publishStartup: () => {}, startup: null,
+        tray: null, resetTrayUnreadForBackend, clearTrayPreviews: () => {}, backendEverConnected: false, publishStartup: () => {}, startup: null,
         frontendUsage: {add: () => false}, settingsWindow: null,
         process: {env: environment, cwd: () => root}, app: {isPackaged: false, getAppPath: () => packageRoot, getPreferredSystemLanguages: () => ['en']}, packageRoot,
         currentSettings: {capabilitiesConfigPath: path, pipelineMode: 'integrated', cascadedLlmProvider: 'qwen'}, desktopConfig: {workspace: root}, codexStatus: {status: 'ready'},
