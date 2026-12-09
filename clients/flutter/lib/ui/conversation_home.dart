@@ -123,14 +123,15 @@ class _ConversationHomeState extends State<ConversationHome> {
   }
 
   static String _title(Map<String, dynamic> row, String fallback) {
-    final user = (row['messages'] as List? ?? [])
-        .where((m) => m['role'] == 'user')
-        .firstOrNull;
+    // Messages deleted from the chat name and preview nothing.
+    final user = shownMessages(
+      row,
+    ).where((m) => m['role'] == 'user').firstOrNull;
     return row['title'] as String? ?? user?['content'] as String? ?? fallback;
   }
 
   static String _preview(Map<String, dynamic> row, String fallback) {
-    final message = (row['messages'] as List? ?? [])
+    final message = shownMessages(row)
         .where(
           (m) =>
               m['role'] != 'tool' && (m['content'] as String).trim().isNotEmpty,

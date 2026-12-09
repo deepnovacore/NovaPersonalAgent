@@ -1313,7 +1313,10 @@ class MessageHold extends StatelessWidget {
     this.onRegenerate,
     this.feedback,
     this.onFeedback,
+    this.onDelete,
   });
+
+  /// The text 「复制」 copies; empty offers no copy.
   final String copy;
   final String language;
   final VoidCallback? onRegenerate;
@@ -1324,6 +1327,9 @@ class MessageHold extends StatelessWidget {
   /// Offers 「有用 / 没用」 when set, and gets the value to store: the item
   /// chosen, or null when it is the one shown as chosen.
   final ValueChanged<String?>? onFeedback;
+
+  /// Offers 「删除」 when set: hides the message from this chat.
+  final VoidCallback? onDelete;
   final Widget child;
 
   String _t(String zh, String en) => language == 'zh' ? zh : en;
@@ -1332,13 +1338,21 @@ class MessageHold extends StatelessWidget {
     unawaited(HapticFeedback.mediumImpact());
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
-    Widget row(IconData icon, String label, {bool chosen = false}) => Semantics(
+    Widget row(
+      IconData icon,
+      String label, {
+      bool chosen = false,
+      Color? color,
+    }) => Semantics(
       selected: chosen,
       child: Row(
         children: [
-          Icon(icon, size: 18, color: Nova.secondary),
+          Icon(icon, size: 18, color: color ?? Nova.secondary),
           const SizedBox(width: 12),
-          Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
+          Text(
+            label,
+            style: TextStyle(color: color ?? Nova.text, fontSize: 15),
+          ),
           if (chosen) ...[
             const Spacer(),
             const SizedBox(width: 16),
@@ -1356,11 +1370,12 @@ class MessageHold extends StatelessWidget {
       color: Nova.sheetCell,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       items: [
-        PopupMenuItem(
-          key: const ValueKey('message.copy'),
-          value: 'copy',
-          child: row(LucideIcons.copy, _t('复制', 'Copy')),
-        ),
+        if (copy.isNotEmpty)
+          PopupMenuItem(
+            key: const ValueKey('message.copy'),
+            value: 'copy',
+            child: row(LucideIcons.copy, _t('复制', 'Copy')),
+          ),
         if (onRegenerate != null)
           PopupMenuItem(
             key: const ValueKey('message.regenerate'),
@@ -1387,6 +1402,16 @@ class MessageHold extends StatelessWidget {
             ),
           ),
         ],
+        if (onDelete != null) ...[
+          // Set apart from the rest: the one item that takes something away.
+          if (copy.isNotEmpty || onRegenerate != null || onFeedback != null)
+            const PopupMenuDivider(height: 1),
+          PopupMenuItem(
+            key: const ValueKey('message.delete'),
+            value: 'delete',
+            child: row(LucideIcons.trash2, _t('删除', 'Delete'), color: Nova.red),
+          ),
+        ],
       ],
     );
     if (!context.mounted) return;
@@ -1405,6 +1430,8 @@ class MessageHold extends StatelessWidget {
       case 'like' || 'dislike':
         // Decided by what the menu showed: the chosen one is taken back.
         onFeedback?.call(choice == feedback ? null : choice);
+      case 'delete':
+        onDelete?.call();
     }
   }
 
@@ -1432,9 +1459,10 @@ class MessageHold extends StatelessWidget {
     },
     child: Semantics(
       onLongPressHint: [
-        _t('复制', 'Copy'),
+        if (copy.isNotEmpty) _t('复制', 'Copy'),
         if (onRegenerate != null) _t('重新生成', 'regenerate'),
         if (onFeedback != null) _t('评价是否有用', 'say if it helped'),
+        if (onDelete != null) _t('删除', copy.isEmpty ? 'Delete' : 'delete'),
       ].join(_t('或', ' or ')),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
