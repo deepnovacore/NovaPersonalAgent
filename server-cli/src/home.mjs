@@ -19,12 +19,21 @@ export const userHome = (environment = process.env) => environment.HOME || homed
 export const defaultHome = (environment = process.env) => join(userHome(environment), '.nearside-server')
 
 export function homePaths(home) {
-  return {home, env: join(home, 'server.env'), token: join(home, 'token'), data: join(home, 'data'), logs: join(home, 'logs')}
+  return {home, env: join(home, 'server.env'), handoff: join(home, 'handoff.env'), token: join(home, 'token'), data: join(home, 'data'), logs: join(home, 'logs')}
 }
 
+/**
+ * `NEARSIDE_SHARED_HOST=1` (process env or server.env): run on the desktop's own data root whenever the desktop app is
+ * closed. The data paths are then left to the runtime defaults, the same ones the desktop resolves.
+ */
+export const SHARED_HOST_KEY = 'NEARSIDE_SHARED_HOST'
+export const sharedHost = (home, environment = process.env) =>
+  (environment[SHARED_HOST_KEY] || readEnvFile(homePaths(home).env)[SHARED_HOST_KEY]) === '1'
+
 /** Values the service needs that a fresh home can always supply; set ones always win. */
-export function derivedDefaults(home) {
+export function derivedDefaults(home, {shared = false} = {}) {
   const {token, data} = homePaths(home)
+  if (shared) return {SERVER_PORT: DEFAULT_PORT, SERVER_TOKEN_FILE: token}
   return {
     SERVER_PORT: DEFAULT_PORT,
     SERVER_TOKEN_FILE: token,
@@ -60,12 +69,21 @@ export function readEnvFile(path) {
   return parseEnv(readEnvText(path))
 }
 
-/** Process environment > server.env > derived defaults. Mutates and returns `environment`. */
+/**
+ * Process environment > handoff.env (shared host only: the desktop's effective settings, written by the desktop app)
+ * > server.env > derived defaults. Mutates and returns `environment`.
+ */
 export function composeEnvironment(home, environment = process.env) {
-  const file = readEnvFile(homePaths(home).env), derived = derivedDefaults(home)
-  // An empty value counts as unset at every level (`SERVER_PORT=` falls back to the default port).
-  for (const key of new Set([...Object.keys(derived), ...Object.keys(file)])) {
-    if (environment[key] === undefined || environment[key] === '') environment[key] = file[key] || derived[key] || file[key]
+  const paths = homePaths(home), file = readEnvFile(paths.env)
+  const shared = (environment[SHARED_HOST_KEY] || file[SHARED_HOST_KEY]) === '1'
+  const handoff = shared ? readEnvFile(paths.handoff) : {}
+  const derived = derivedDefaults(home, {shared})
+  if (shared) derived.NEARSIDE_HANDOFF_FILE = paths.handoff
+  // An empty value counts as unset at every level (`SERVER_PORT=` falls back to the default port), except in the
+  // handoff: an empty value there is one the desktop cleared on purpose and must not come back from server.env.
+  for (const key of new Set([...Object.keys(derived), ...Object.keys(file), ...Object.keys(handoff)])) {
+    if (environment[key] !== undefined && environment[key] !== '') continue
+    environment[key] = Object.hasOwn(handoff, key) ? handoff[key] : file[key] || derived[key] || file[key]
   }
   return environment
 }

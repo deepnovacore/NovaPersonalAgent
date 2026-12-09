@@ -22,7 +22,7 @@ test('orb restart applies saved settings through the shared transaction and repo
     const context = {
       t: value => value,
       Menu: {buildFromTemplate: value => { rows = value; return {popup() {}} }},
-      mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: coordinator,
+      mainWindow: {}, presentationMode: 'orb', settingsReady: true, process: {platform: 'darwin'}, currentSettings: {}, lifecycleCoordinator: coordinator,
       activeMcpSubmenu: () => [],
       toggleVisor: () => {},
       applyDesktopSettings: async (patch, restart) => {
@@ -55,7 +55,7 @@ test('the orb menu offers all presentation modes through the shared transition',
   const context = {
     t: value => value,
     Menu: {buildFromTemplate: value => { rows = value; return {popup() {}} }},
-    mainWindow: {}, presentationMode: 'orb', settingsReady: true, lifecycleCoordinator: {busy: false},
+    mainWindow: {}, presentationMode: 'orb', settingsReady: true, process: {platform: 'darwin'}, currentSettings: {}, lifecycleCoordinator: {busy: false},
     activeMcpSubmenu: () => [],
     requestPresentation: mode => requested.push(mode),
     toggleVisor() {},

@@ -2058,3 +2058,52 @@ test('a delegated Build asks the Space before a conversation-tool write and neve
   assert.equal(f.invocations.some(call=>call.name==='feishu_send'||call.name==='memory__remember'),false)
  }finally{f.host.endSpaceBuild('space-task-gate');await f.close()}
 })
+
+test('a handoff records the running Build and the side taking over resumes it once',{skip:!supported},async()=>{
+ const {setHandoffProbe,readHandoffRecord}=await import('../src/personal-agent/handoff-resume.js')
+ const f=await fixture(()=>({text:'done'}))
+ try{
+  const id=await f.build();await f.host.waitConversation(id)
+  await f.host.updateLocalBuild(id,0,{status:'running',reason:null,approval:null})
+  setHandoffProbe(()=>true)
+  try{await f.host.close()}finally{setHandoffProbe(undefined)}
+  const path=join(f.root,'personal.json.handoff.json')
+  assert.deepEqual(readHandoffRecord(path).pending,[{id,generation:0}])
+  const diagnostics:string[]=[],resumed:string[]=[]
+  const reopened=new PersonalAgentHost({path:join(f.root,'personal.json'),userScope:'local-test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,onDiagnostic:code=>diagnostics.push(code)})
+  reopened.setConversationRuntime(conversation=>Promise.resolve({runTurn:()=>{resumed.push(conversation.id);return Promise.resolve({assistant:'resumed'})},close:()=>Promise.resolve()}),()=>{ /* no renderer */ })
+  try{
+   await reopened.open()
+   await until(()=>diagnostics.find(code=>code.startsWith('handoff_resume')),value=>!!value)
+   assert.ok(diagnostics.includes('handoff_resumed'),diagnostics.join(','))
+   await until(()=>resumed.length,value=>value>0)
+   assert.deepEqual(readHandoffRecord(path).pending,[])
+  }finally{await reopened.close()}
+  // Closed without a handoff: nothing new is recorded, nothing resumes on the next open.
+  assert.deepEqual(readHandoffRecord(path).pending,[])
+ }finally{await f.close()}
+})
+
+test('a Build the drain paused as stopped resumes; one with an unknown tool outcome waits for the user',{skip:!supported},async()=>{
+ const {readHandoffRecord,writeHandoffRecord}=await import('../src/personal-agent/handoff-resume.js')
+ for(const unknown of [false,true]){
+  const f=await fixture(()=>({text:'done'}))
+  try{
+   const id=await f.build();await f.host.waitConversation(id)
+   await f.host.updateLocalBuild(id,0,{status:'paused',reason:'stopped',approval:null})
+   if(unknown){const store=new WorkbenchStore(join(f.root,'personal.json.workbench-agent'));const saved=await store.checkpoint(id,0);saved.pending_calls=[{id:'c1',name:'shell_execute',arguments:{command:'x'},state:'completed',result:{status:'outcome_unknown'}} as never];saved.calls=[...saved.calls,saved.pending_calls[0]!];await store.saveCheckpoint(saved)}
+   await f.host.close()
+   const path=join(f.root,'personal.json.handoff.json')
+   writeHandoffRecord(path,{pending:[{id,generation:0}],history:{}})
+   const diagnostics:string[]=[]
+   const reopened=new PersonalAgentHost({path:join(f.root,'personal.json'),userScope:'local-test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,onDiagnostic:code=>diagnostics.push(code)})
+   reopened.setConversationRuntime(()=>Promise.resolve({runTurn:()=>Promise.resolve({assistant:'resumed'}),close:()=>Promise.resolve()}),()=>{ /* no renderer */ })
+   try{
+    await reopened.open()
+    const code=await until(()=>diagnostics.find(code=>code.startsWith('handoff_resume')),value=>!!value)
+    assert.equal(code,unknown?'handoff_resume_held_unknown':'handoff_resumed')
+    assert.deepEqual(readHandoffRecord(path).pending,[])
+   }finally{await reopened.close()}
+  }finally{await f.close()}
+ }
+})

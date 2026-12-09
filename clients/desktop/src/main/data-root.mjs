@@ -692,6 +692,63 @@ export function nativeLockHeld(path, options = {}) {
     // Cannot prove the lock is free.
     return true;
 }
+/**
+ * Held for the whole life of the desktop app (main process), apart from the runtime's own ownership lock: while it is
+ * held a headless `nearside-server` sharing this root stays on standby or drains and hands the root back.
+ * Ends in `.owner.sqlite`, so `dataRootLocksHeld` (and `nearside migrate-data`) count an open desktop as a writer.
+ */
+export const DESKTOP_PRESENCE_LOCK = 'desktop-presence.owner.sqlite';
+export const desktopPresencePath = (root) => join(root, DESKTOP_PRESENCE_LOCK);
+/**
+ * Held by a shared-root `nearside-server` runtime process from before its first store opens until it exits, so every
+ * write it makes (including late flushes and in-flight sync rounds) is fenced. The desktop waits for it before starting.
+ */
+export const SHARED_HOST_TURN_LOCK = 'shared-host.owner.sqlite';
+export const sharedHostTurnPath = (root) => join(root, SHARED_HOST_TURN_LOCK);
+/**
+ * True while another process holds the SQLite ownership lock at `path`. A missing file is free (nothing ever took it);
+ * the probe itself holds the lock for a moment, so takers wait briefly (`holdOwnerLock` busyMs) instead of failing.
+ */
+export function ownerLockHeld(path, fs = nodeFs) {
+    if (!exists(fs, path))
+        return false;
+    return sqliteLockHeld(path);
+}
+/**
+ * Takes the SQLite ownership lock at `path` on the calling thread and keeps it until `release()` or process death
+ * (the OS drops the lock). Null when another process holds it past `busyMs`.
+ */
+export function holdOwnerLock(path, options = {}) {
+    const sqlite = process.getBuiltinModule('node:sqlite');
+    if (sqlite === undefined)
+        return null;
+    const fs = options.fs ?? nodeFs;
+    const busyMs = Math.max(0, Math.floor(options.busyMs ?? 0));
+    let database = null;
+    try {
+        fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        // Private before SQLite opens it; the file never holds content.
+        fs.closeSync(fs.openSync(path, 'a', 0o600));
+        database = new sqlite.DatabaseSync(path);
+        database.exec(`PRAGMA busy_timeout=${busyMs}; BEGIN EXCLUSIVE`);
+    }
+    catch {
+        database?.close();
+        return null;
+    }
+    const held = database;
+    let released = false;
+    return { release: () => {
+            if (released)
+                return;
+            released = true;
+            try {
+                held.exec('ROLLBACK');
+            }
+            catch { /* closing drops the lock either way */ }
+            held.close();
+        } };
+}
 function sqliteLockHeld(path) {
     const sqlite = process.getBuiltinModule('node:sqlite');
     if (sqlite === undefined)

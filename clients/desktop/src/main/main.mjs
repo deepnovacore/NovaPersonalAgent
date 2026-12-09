@@ -28,6 +28,8 @@ import {createLifecycleCoordinator, canonicalInstalledExecutable, canonicalInsta
 import {FeishuConnector, MODEL_CATALOG, VISION_MODELS} from '@nova-personal-agent/runtime/desktop'
 import {configureDesktopIdentity, DESKTOP_APP_ID, DESKTOP_PRODUCT_NAME} from './desktop-identity.mjs'
 import {checkDataRootStartup, legacyDataRootNotice} from './local-data.mjs'
+import {createBackgroundService, serviceHomeFor} from './background-service.mjs'
+import {claimDesktopPresence, handoffEnvironment, handoffLocks, readPendingCredentialWrites, removeHandoff, waitForRuntimeRelease, writeHandoff, writePrivateFile} from './shared-host.mjs'
 import {createFrontendUsage} from './frontend-usage.mjs'
 import {createTelemetry, telemetryCrash, telemetryOsMajor, telemetryPlatform, telemetryPost, TELEMETRY_DOCS_URL} from './telemetry.mjs'
 import {createKnowledgeActions} from './knowledge-actions.mjs'
@@ -74,6 +76,7 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs'
 import { homedir, release as osRelease } from 'node:os'
 import path, { dirname, resolve } from 'node:path'
+import * as nodePath from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
 
@@ -786,6 +789,154 @@ async function rollbackLiveSettings(previousSettings, secretPlan) {
 async function completeSettings() {
   await clearSettingsRecovery(settingsFile())
   settingsRecoveryAvailable = false
+  void refreshHandoff()
+}
+
+// nearside-server sharing this data root (NEARSIDE_SHARED_HOST=1) runs with what the last launch handed it.
+let localDataRoot = null
+let handoffInputs = null
+let handoffCredentialsKey = null
+// 'ready' once this launch registered the job; 'failed' when launchd refused it. Read by the settings page.
+let backgroundRegistration = null
+// 退出并停止后台: asked for here, done only once the quit really proceeds (an unsaved-settings prompt may cancel it).
+let stopBackgroundOnQuit = false
+// Set once that quit is under way: nothing may register the job again in this process.
+let backgroundStoppedForQuit = false
+function quitStoppingBackground() {
+  stopBackgroundOnQuit = true
+  app.quit()
+}
+/**
+ * In the quit's drain, in the handoff queue so no registration can land after it: the job goes, and so does the
+ * handoff it would run on, so even a job launchd will not unload stays on standby.
+ */
+function stopBackgroundForQuit() {
+  backgroundStoppedForQuit = true
+  handoffQueue = handoffQueue.catch(() => {}).then(async () => {
+    try { if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed') }
+    catch { console.error('[desktop-diagnostic] background_service_remove_failed') }
+    const home = serviceHome()
+    removeHandoff(nodePath.join(home, 'handoff.env')); removeHandoff(nodePath.join(home, 'handoff-credentials.json'))
+  })
+  return handoffQueue
+}
+/** The settings page's view of the handoff; never carries secrets. */
+async function backgroundStatus() {
+  const supported = process.platform === 'darwin', enabled = supported && currentSettings?.backgroundHandoff === true
+  let limitation = null
+  // The conversation model, not any local lane: a local support model with a cloud task model still works in the background.
+  if (enabled && currentSettings?.modelService === 'local' && currentSettings?.localModels?.stages?.task === 'local') limitation = 'local'
+  else if (enabled && existsSync(chatGptFile())) {
+    try { if ((await getChatGptAccounts()).view().useModels) limitation = 'chatgpt' } catch { /* unknown: say nothing */ }
+  }
+  let lastRun = null
+  try {
+    const value = JSON.parse(readFileSync(nodePath.join(serviceHome(), 'background-state.json'), 'utf8'))?.last_run
+    if (typeof value?.from === 'string' && typeof value?.to === 'string') lastRun = {from: value.from, to: value.to}
+  } catch { /* never ran */ }
+  // 'waiting': nothing to hand over until Nova has started once (for example while no model is set up).
+  return {supported, enabled, state: !enabled ? 'off' : backgroundRegistration ?? (handoffInputs ? 'preparing' : 'waiting'), limitation, lastRun,
+    dataRoot: localDataRoot, serviceHome: serviceHome()}
+}
+// This profile's service home: the handoff, its credential snapshot and the queue live there, never shared across profiles.
+const serviceHome = () => serviceHomeFor({packaged: app.isPackaged, userData: app.getPath('userData')})
+// The LaunchAgent this app registers for the handoff (macOS; nearside-server remains the headless-only option).
+let backgroundServiceHandle
+function backgroundService() {
+  if (backgroundServiceHandle !== undefined) return backgroundServiceHandle
+  try {
+    backgroundServiceHandle = createBackgroundService({userData: app.getPath('userData'), home: homedir(), serviceHome: serviceHome(),
+      executable: process.execPath, desktopEntry: nodeRuntimeEntry({isPackaged: app.isPackaged, appPath: app.getAppPath(), packageRoot}),
+      resourcesPath: app.isPackaged ? process.resourcesPath : realpathSync(resolve(packageRoot, 'build')), path: process.env.PATH})
+  } catch { backgroundServiceHandle = null }
+  return backgroundServiceHandle
+}
+// Serialized: an older refresh must never land after a newer one (or after the user turned the handoff off).
+let handoffQueue = Promise.resolve()
+function refreshHandoff() {
+  handoffQueue = handoffQueue.then(writeHandoffNow, writeHandoffNow)
+  return handoffQueue
+}
+async function writeHandoffNow() {
+  try {
+    if (acceptance) return
+    const home = serviceHome(), path = nodePath.join(home, 'handoff.env'), credentialsPath = nodePath.join(home, 'handoff-credentials.json')
+    const disabled = () => {
+      if (currentSettings?.backgroundHandoff) return false
+      // Off: the job goes first, then the secrets it would have read.
+      removeHandoff(path); removeHandoff(credentialsPath)
+      return true
+    }
+    // Off: the job goes as soon as nothing is left for it to read.
+    if (disabled()) {
+      if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed')
+      return
+    }
+    if (!handoffInputs) return
+    const settings = currentSettings
+    // Directly, not through accessCredentials: that one needs a painted window, and this also runs when the app is hidden
+    // (a tray quit, a token rotated in the background). The launch already passed the keychain, so nothing prompts here.
+    const decryptedSecrets = decryptSecretsForSpawn(settings, secretCodec)
+    let capabilitiesDocument
+    try { capabilitiesDocument = readCapabilityDocument(settings, process.env) } catch { return }
+    // Pure: the same launch environment, with placeholders for the per-launch handshake the service never uses.
+    const launch = backendLaunchSpec({...handoffInputs, token: '0'.repeat(32), readyEndpoint: '127.0.0.1:9', parentEnv: process.env,
+      settings, decryptedSecrets, capabilitiesDocument, resolvedConfig: desktopConfig})
+    if (handoffInputs.codingUnavailable) launch.env.CODING_MODULE_ENABLED = 'false'
+    const env = handoffEnvironment(launch.env, handoffCredentialsKey ? {NOVA_SPACE_CREDENTIALS_KEY: handoffCredentialsKey} : {})
+    // A token borrowed from the gh CLI is promised to stay in memory; the service's own gh login is used instead.
+    if (settings.githubAuth === 'gh') delete env.NOVA_GITHUB_TOKEN
+    const credentials = handoffCredentialsKey && spaceCredentialsEnabled
+      ? {values: await localSpaceCredentials({direct: true}), unmanaged: unmanagedCredentials({githubAuth: settings.githubAuth})} : null
+    // Checked again after the awaits: the user may have turned the handoff off meanwhile.
+    if (disabled()) {
+      if (await backgroundService()?.sync(false) === false) console.error('[desktop-diagnostic] background_service_remove_failed')
+      return
+    }
+    const {skipped} = writeHandoff(path, env)
+    if (credentials) writePrivateFile(credentialsPath, JSON.stringify(credentials))
+    else removeHandoff(credentialsPath)
+    // After the handoff exists, so the job never starts without one; unchanged and loaded, it is left running.
+    if (backgroundStoppedForQuit) return
+    const service = backgroundService()
+    const registered = service ? await service.sync(true) : false
+    backgroundRegistration = registered ? 'ready' : 'failed'
+    if (!registered) console.error('[desktop-diagnostic] background_service_register_failed')
+    if (skipped.length > 0) console.error(`[desktop-diagnostic] handoff_skipped count=${skipped.length}`)
+  } catch {
+    if (currentSettings?.backgroundHandoff) backgroundRegistration = 'failed'
+    console.error('[desktop-diagnostic] handoff_write_failed')
+  }
+}
+
+/** Stores what the Space wrote while the service held the root (sealed, in settings), then drops the queue. */
+async function importHandoffCredentialWrites() {
+  const pending = nodePath.join(serviceHome(), 'handoff-credentials.pending.json')
+  const writes = readPendingCredentialWrites(pending)
+  if (writes === null) { console.error('[desktop-diagnostic] handoff_credentials_unreadable'); return false }
+  if (writes.length === 0) return true
+  try {
+    for (const values of writes) await applySpaceCredentialWrite(values)
+    removeHandoff(pending)
+    return true
+  } catch {
+    // Kept for the next start; meanwhile this launch does not sync credentials (17 §5) rather than publish older ones.
+    console.error('[desktop-diagnostic] handoff_credentials_import_failed')
+    return false
+  }
+}
+
+/**
+ * Before the runtime drains for an app quit with the handoff on: a last export (a token may have rotated since the
+ * previous one), then the Builds the drain stops are marked for the service to resume. Null when there is nothing to do,
+ * so an ordinary quit starts draining at once.
+ */
+function armHandoffForQuit() {
+  if (acceptance || !currentSettings?.backgroundHandoff) return null
+  const control = backendControl
+  return Promise.race([refreshHandoff(), wait(5000)])
+    .then(() => control?.request('handoff.arm', {}, {timeoutMs: 2000}))
+    .catch(() => {})
 }
 
 async function restartSettingsBackend(committedConfiguration) {
@@ -1167,7 +1318,8 @@ function showOrbMenu(launchId) {
       }
     } },
     { type: 'separator' },
-    { label: t("退出 NearSide"), click: () => app.quit() },
+    { label: t("退出 NearSide"), ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? {sublabel: t("后台会接着做")} : {}), click: () => app.quit() },
+    ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? [{ label: t("退出并停止后台"), click: () => { void quitStoppingBackground() } }] : []),
   ]).popup({ window: mainWindow })
 }
 
@@ -1250,7 +1402,8 @@ function trayMenu() {
   return Menu.buildFromTemplate([
     ...[['workbench','工作台'],['orb','悬浮球'],['background','隐藏']].map(([mode,label]) => ({label:t(label),click:()=>requestPresentation(mode)})),
     { type: 'separator' },
-    { label: t("退出"), click: () => app.quit() },
+    { label: t("退出"), ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? {sublabel: t("后台会接着做")} : {}), click: () => app.quit() },
+    ...(process.platform === 'darwin' && currentSettings?.backgroundHandoff === true ? [{ label: t("退出并停止后台"), click: () => { void quitStoppingBackground() } }] : []),
   ])
 }
 
@@ -1299,9 +1452,9 @@ let chatGptAccounts, chatGptBroker
 const chatGptFile = () => resolve(app.getPath('userData'), 'chatgpt-accounts.enc')
 // 17 §5: the Space's credentials log runs in the runtime; main owns what it syncs (saved keys, ChatGPT accounts).
 const spaceCredentialsKeyFile = () => path.join(app.getPath('userData'), 'space-credentials.key')
-async function localSpaceCredentials() {
+async function localSpaceCredentials({direct = false} = {}) {
   // 17 §2: what this desktop saved, not keys it only finds in its shell environment.
-  const secrets = await accessCredentials(() => decryptSavedSecrets(currentSettings, secretCodec))
+  const secrets = direct ? decryptSavedSecrets(currentSettings, secretCodec) : await accessCredentials(() => decryptSavedSecrets(currentSettings, secretCodec))
   const chatgpt = existsSync(chatGptFile()) ? (await getChatGptAccounts()).syncRecords() : []
   return localCredentials({secrets, githubAuth: currentSettings.githubAuth, chatgpt})
 }
@@ -1311,19 +1464,24 @@ async function pushSpaceCredentials(answer = {}) {
   if (!control || !spaceCredentialsEnabled) return
   try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), unmanaged: unmanagedCredentials({githubAuth: currentSettings.githubAuth}), ...answer}) }
   catch { console.error('[desktop-diagnostic] space_credentials_push_failed') }
+  // A rotated token or a sign-out must reach the service's snapshot too, or a takeover would publish the old one.
+  if (currentSettings?.backgroundHandoff) void refreshHandoff()
+}
+async function applySpaceCredentialWrite(values) {
+  // Synced keys are only ever stored sealed: with the keychain gone, no answer, and the write is tried again.
+  if (!secretCodec.available()) throw Error('secure_storage_unavailable')
+  const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
+  const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
+  const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
+  if (Object.keys(plan.secrets).length > 0) {
+    const result = await applyDesktopSettings({settingsPatch: {secrets: plan.secrets}})
+    if (result?.saved === false) throw Error('space_credentials_save_failed')
+  }
+  if (accounts && (plan.upsert.length > 0 || plan.remove.length > 0)) await accounts.applySynced(plan.upsert, plan.remove)
 }
 async function writeSpaceCredentials({id, values}) {
   try {
-    // Synced keys are only ever stored sealed: with the keychain gone, no answer, and the write is tried again.
-    if (!secretCodec.available()) throw Error('secure_storage_unavailable')
-    const accounts = existsSync(chatGptFile()) || Object.keys(values).some(key => key.startsWith('chatgpt.')) ? await getChatGptAccounts() : null
-    const current = Object.fromEntries((accounts?.syncRecords() ?? []).map(account => [account.subject, account]))
-    const plan = planCredentialWrites(values, {githubAuth: currentSettings.githubAuth, current})
-    if (Object.keys(plan.secrets).length > 0) {
-      const result = await applyDesktopSettings({settingsPatch: {secrets: plan.secrets}})
-      if (result?.saved === false) throw Error('space_credentials_save_failed')
-    }
-    if (accounts && (plan.upsert.length > 0 || plan.remove.length > 0)) await accounts.applySynced(plan.upsert, plan.remove)
+    await applySpaceCredentialWrite(values)
     sendToSettings('nova:settings:changed', settingsView())
     await pushSpaceCredentials({ack: id})
   } catch {
@@ -1619,6 +1777,20 @@ async function launchBackend(smokeChannel, onExit) {
   let ready
   const diagnostic = createBackendDiagnosticCollector()
   try {
+    // First, before any secret is read for this launch: a nearside-server sharing this root must have drained, and what
+    // the Space wrote while it held the root must be stored, so this launch starts from the newest values.
+    let credentialsImported = true
+    if (localDataRoot && !acceptance) {
+      // Never start without exclusive ownership: another desktop holds the root, or the service has not drained yet.
+      if (!claimDesktopPresence(localDataRoot)) throw classifyBackendFailure('personal_store_locked')
+      const released = await waitForRuntimeRelease(handoffLocks(localDataRoot, process.env), {
+        onWaiting: () => { console.error('[desktop-diagnostic] waiting_for_shared_host_handoff'); publishStartup('backend', 'handoff') }})
+      if (!released) {
+        console.error('[desktop-diagnostic] shared_host_handoff_timeout')
+        throw classifyBackendFailure('backend_start_timeout')
+      }
+      credentialsImported = await importHandoffCredentialWrites()
+    }
     await githubAuth.refresh(currentSettings)
     const decryptedSecrets = await accessCredentials(() => decryptSecretsForSpawn(currentSettings, secretCodec), {startupAttempt: true})
     refreshCapabilityEditor(decryptedSecrets)
@@ -1666,8 +1838,14 @@ async function launchBackend(smokeChannel, onExit) {
     // 17 §5: sealed by the keychain here, handed to the runtime only; without a keychain credentials do not sync.
     // Under accessCredentials, so a keychain prompt shows the credentials stage instead of looking stuck on configuration.
     delete spec.env.NOVA_SPACE_CREDENTIALS_KEY
-    const credentialsKey = acceptance ? null : await accessCredentials(() => spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec), {startupAttempt: true}).catch(() => null)
+    // Not after a failed import: this device would publish values older than what the Space already has.
+    const credentialsKey = acceptance || !credentialsImported ? null : await accessCredentials(() => spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec), {startupAttempt: true}).catch(() => null)
     if (credentialsKey) spec.env.NOVA_SPACE_CREDENTIALS_KEY = credentialsKey
+    handoffCredentialsKey = credentialsKey
+    handoffInputs = {newsLanguage: preferredLanguage(app.getPreferredSystemLanguages()),
+      nodeEntry: spec.entry, nodeResourcesPath: spec.env.CODEX_RESOURCES_PATH, workspace, searchProxyUrl, codingUnavailable}
+    // After the import, so the snapshot carries what the service received while the desktop was closed.
+    void refreshHandoff()
     spaceCredentialsEnabled = credentialsKey !== null
     let credentialsAnnounced = false
     // The tool profile and engine address follow the local-model settings only, never an inherited environment.
@@ -1694,6 +1872,7 @@ async function launchBackend(smokeChannel, onExit) {
     }
     await feishuSetupOwner.release()
     if(acceptance&&(spec.env.NOVA_WORKBENCH_ACCEPTANCE_MANIFEST!==process.env.NOVA_WORKBENCH_ACCEPTANCE_MANIFEST||spec.env.NOVA_WORKBENCH_ACCEPTANCE_REPORT!==process.env.NOVA_WORKBENCH_ACCEPTANCE_REPORT))throw Error('acceptance_child_environment_missing')
+    // A nearside-server sharing this root drains once it sees the presence lock; its runtime lock goes last.
     // OS authorization and configuration work must not consume the child startup budget.
     listener.startTimeout()
     spawnedBackend = utilityProcess.fork(spec.entry, acceptance?[...spec.argv,'--nova-workbench-acceptance-required']:spec.argv, {
@@ -1819,6 +1998,9 @@ function prepareLocalData() {
     return false
   }
   dataRootNotice = legacyDataRootNotice({home: homedir()})
+  localDataRoot = gate.root
+  // Held until the app exits: a nearside-server sharing this root stays on standby (or hands the root back) meanwhile.
+  if (!claimDesktopPresence(gate.root)) console.error('[desktop-diagnostic] desktop_presence_unavailable')
   return true
 }
 
@@ -1952,6 +2134,34 @@ async function startSelectedCamera(camera, smokeChannel) {
   ipcMain.handle('nova:personal:remind', (event, payload) => {
     if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('remind request rejected')
     return systemNotifier.remind(payload)
+  })
+  const settingsSender = event => (event.sender === mainWindow?.webContents || event.sender === settingsWindow?.webContents) && event.senderFrame === event.sender.mainFrame
+  ipcMain.handle('nova:settings:background-status', event => {
+    if (!settingsSender(event)) throw new Error('background status rejected')
+    return backgroundStatus()
+  })
+  // Applies at once, like the notification switch: on registers the job, off removes it and the files it would read.
+  // One change at a time, in the order asked: a disable can never be overtaken by an enable still writing.
+  let backgroundToggles = Promise.resolve()
+  ipcMain.handle('nova:settings:background-enabled', (event, value) => {
+    if (!settingsSender(event)) throw new Error('background setting rejected')
+    if (typeof value !== 'boolean' || process.platform !== 'darwin') throw new Error('invalid background setting')
+    const run = backgroundToggles.catch(() => {}).then(async () => {
+      if ((currentSettings.backgroundHandoff === true) !== value) await accessCredentials(() => settingsWriter({backgroundHandoff: value}, undefined, {preserveSecrets: true}))
+      backgroundRegistration = null
+      await refreshHandoff()
+      let failure
+      if (value && backgroundRegistration === 'failed') {
+        // Back to off, so the switch never claims a background that is not there.
+        await accessCredentials(() => settingsWriter({backgroundHandoff: false}, undefined, {preserveSecrets: true}))
+        await refreshHandoff()
+        failure = 'register_failed'
+      }
+      tray?.setContextMenu(trayMenu())
+      return {...await backgroundStatus(), ...(failure ? {failure} : {})}
+    })
+    backgroundToggles = run
+    return run
   })
   ipcMain.handle('nova:personal:notifications-status', event => {
     if ((event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) || event.senderFrame !== event.sender.mainFrame) throw new Error('notifications status rejected')
@@ -3086,7 +3296,7 @@ app.on('before-quit', event => {
     // Joins a question already open for closing the window; one quit follows it however often quit was pressed.
     if (!quitAfterSettings) void (quitAfterSettings = settingsGuard.confirm()).then(proceed => {
       quitAfterSettings = null
-      if (!proceed) return
+      if (!proceed) { stopBackgroundOnQuit = false; return }
       if (asked && !asked.isDestroyed()) asked.destroy()
       app.quit()
     })
@@ -3110,9 +3320,11 @@ app.on('before-quit', event => {
   // graceful signal at all. Resume normal window shutdown after the drain;
   // app.exit bypasses that ordering and can hang in Windows native teardown.
   event.preventDefault()
-  const backendDrain = backendSupervisor
+  const stopBackend = () => backendSupervisor
     ? backendSupervisor.stop()
     : backend ? shutdownBackendBestEffort(backend) : Promise.resolve()
+  const handoffArm = stopBackgroundOnQuit ? stopBackgroundForQuit() : armHandoffForQuit()
+  const backendDrain = handoffArm ? handoffArm.then(stopBackend) : stopBackend()
   const maintenance = managedWorkspaceMaintenance
   managedWorkspaceMaintenance = null
   const maintenanceDrain = Promise.race([Promise.resolve().then(async () => {

@@ -87,6 +87,7 @@ test('the default settings are the documented schema', () => {
     skinId: 'nova', importedSkins: [],
     companionForm: 'pet',
     startupView: 'workbench',
+    backgroundHandoff: false,
     lastPresentation: 'workbench',
     workbenchMaximized: true,
     language: 'zh-CN',
@@ -276,6 +277,7 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
     skinId: 'nova', importedSkins: [],
     companionForm: 'pet',
     startupView: 'workbench',
+    backgroundHandoff: false,
     lastPresentation: 'workbench',
     workbenchMaximized: true,
     language: 'zh-CN',
@@ -371,6 +373,7 @@ test('normalizeSettings drops unknown keys instead of carrying them forward', ()
 
   assert.deepEqual(Object.keys(normalized).sort(), [
     'autoHideSeconds',
+    'backgroundHandoff',
     'buildReasoning',
     'capabilitiesConfigPath',
     'cascadedAsrProvider',
@@ -590,6 +593,7 @@ test('publicSettings never carries the secrets object', () => {
 
   assert.deepEqual(Object.keys(view).sort(), [
     'autoHideSeconds',
+    'backgroundHandoff',
     'buildReasoning',
     'capabilitiesConfigPath',
     'cascadedAsrProvider',

@@ -23,6 +23,7 @@ export function startupMessage(value) {
   if (value?.stage === 'configuration' && value.code) {
     return t('正在准备{0}…', configurationStageLabel(value.code))
   }
+  if (value?.stage === 'backend' && value.code === 'handoff') return t('正在从后台接回…')
   if (value?.stage === 'backend' && value.code) return t('后台启动尚未完成，正在自动重试。')
   if (value?.stage === 'reconnecting') return t('后台连接已断开，正在自动重连。')
   if (value?.stage !== 'failed') return ''

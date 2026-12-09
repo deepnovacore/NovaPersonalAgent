@@ -14,6 +14,7 @@ import { useVoicePreview } from './settings/voice-preview';
 import { startupMessage } from '../startup-notice.mjs';
 import { settingsLayout, LayoutNode } from './settings/layout';
 import { Action, Field } from './settings/controls';
+import { BackgroundHandoffPanel } from './settings/background';
 import { SkinPanel, VisorPanel, PermissionsPanel, UsagePanel, SkillsPanel, KnowledgePanel, DisplayPanel } from './settings/panels';
 import { ProactivityPanel, ChatGptPanel, submitBriefing } from './settings/live';
 import { CapabilitiesPanel, ModuleToggle } from './settings/capabilities';
@@ -249,6 +250,8 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
                 </div>
             </section>;
         }
+        if (id === 'background-handoff-panel')
+            return category === 'general' ? <BackgroundHandoffPanel key={key} api={api} onNavigate={setCategory}/> : null;
         if (id === 'desktop-permissions-panel')
             return category === 'permissions' ? <PermissionsPanel key={key} api={bridge?.welcome}/> : null;
         if (id === 'connections-panel')

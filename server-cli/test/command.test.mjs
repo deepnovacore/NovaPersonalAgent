@@ -435,3 +435,32 @@ test('CLI failures do not expose private file paths', () => {
   assert.equal(result.status, 2)
   assert.ok(!result.stderr.includes(privatePath))
 })
+
+test('shared host: runtime default data paths, handoff.env between process env and server.env', () => {
+  const home = scratch()
+  writeFileSync(join(home, 'server.env'), 'NEARSIDE_SHARED_HOST=1\nDEEPSEEK_API_KEY=file\nPROMPT_LANGUAGE=en\n')
+  writeFileSync(join(home, 'handoff.env'), 'DEEPSEEK_API_KEY=handoff\nPIPELINE_MODE=cascaded\nDASHSCOPE_API_KEY=\n')
+  writeFileSync(join(home, 'server.env'), 'NEARSIDE_SHARED_HOST=1\nDEEPSEEK_API_KEY=file\nPROMPT_LANGUAGE=en\nDASHSCOPE_API_KEY=file\n')
+  const env = composeEnvironment(home, {PIPELINE_MODE: 'integrated'})
+  assert.equal(env.DEEPSEEK_API_KEY, 'handoff')
+  assert.equal(env.PIPELINE_MODE, 'integrated')
+  assert.equal(env.PROMPT_LANGUAGE, 'en')
+  assert.equal(env.SERVER_TOKEN_FILE, join(home, 'token'))
+  // Cleared on the desktop on purpose: server.env must not bring it back.
+  assert.equal(env.DASHSCOPE_API_KEY, '')
+  assert.equal(env.NEARSIDE_HANDOFF_FILE, join(home, 'handoff.env'))
+  for (const key of ['MEMORY_PATH', 'BLACKBOARD_PATH', 'MEMORY_LEDGER_PATH', 'KNOWLEDGE_PATH', 'CAPABILITIES_CONFIG', 'CODEX_PROJECT_STATE_ROOT']) assert.equal(env[key], undefined, key)
+  // Without shared mode handoff.env is ignored.
+  const plain = scratch()
+  writeFileSync(join(plain, 'server.env'), 'DEEPSEEK_API_KEY=file\n')
+  writeFileSync(join(plain, 'handoff.env'), 'DEEPSEEK_API_KEY=handoff\n')
+  assert.equal(composeEnvironment(plain, {}).DEEPSEEK_API_KEY, 'file')
+})
+
+test('shared host service keeps the process alive and gives the drain time', () => {
+  const input = {node: '/n', bin: '/b', home: '/h', path: '/bin'}
+  assert.match(launchdPlist({...input, shared: true}), /<key>KeepAlive<\/key>\n {2}<true\/>\n {2}<key>ExitTimeOut<\/key>\n {2}<integer>45<\/integer>/u)
+  assert.match(launchdPlist(input), /<key>SuccessfulExit<\/key>/u)
+  assert.match(systemdUnit({...input, shared: true}), /Restart=always\nRestartSec=5\nTimeoutStopSec=45\n/u)
+  assert.match(systemdUnit(input), /Restart=on-failure\nRestartSec=5\n\n/u)
+})

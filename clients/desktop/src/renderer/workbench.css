@@ -1248,3 +1248,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 /* The row already names the field; the input keeps its accessible name (aria-label), so the visible label text goes. */
 .persona-row-panel>label,.persona-row-edit>label,.persona-idea>label{display:grid;font-size:0;gap:0}
 .persona-row-panel>label :is(textarea,input),.persona-row-edit>label :is(textarea,input),.persona-idea>label :is(textarea,input){font-size:13px}
+
+/* A Build the other side took over (react/chat/build.tsx withHandoff). */
+.workbench .handoff-divider{display:flex;align-items:center;gap:8px;margin:10px var(--assistant-gutter,0);color:var(--nova-ink-faint);font-size:11px}
+.workbench .handoff-divider::before,.workbench .handoff-divider::after{content:"";flex:1;height:1px;background:var(--nova-line)}

@@ -10,6 +10,7 @@ import {handleSpace, handleSpaceApproval, handleSpaceTask, SPACE_APPROVAL_METHOD
 import {thisDesktop} from './personal-agent/space-logs.js'
 import {CREDENTIALS_CLAIM_METHOD, CREDENTIALS_KEY_ENV, CREDENTIALS_LOCAL_METHOD, DesktopCredentialBridge, credentialsKeyFromEnvironment, installDesktopCredentials} from './desktop/space-credentials.js'
 import {buildProductionComposition} from './composition/production-composition.js'
+import {setHandoffProbe} from './personal-agent/handoff-resume.js'
 import {renamedEnvironmentWarnings} from './config/config.js'
 import type {CodingBackendId} from './config/coding-backends.js'
 
@@ -34,6 +35,8 @@ let phoneHandle: ((method:string,params:unknown)=>Promise<unknown>) | undefined
 let spaceControl: SpaceControl | undefined
 let clearConversation: (() => Promise<void>) | undefined
 let updateCodingBackend: ((backend: CodingBackendId) => void) | undefined
+let handoffArmedByMain = false
+setHandoffProbe(() => handoffArmedByMain)
 let claimCredentialRefresh: ((credential: string) => Promise<'refresh' | 'updated'>) | undefined
 // 17 §5: the key the credentials engine file is sealed with; nothing this runtime starts inherits it.
 const credentialsKey = credentialsKeyFromEnvironment(process.env)
@@ -47,6 +50,8 @@ const control = installDesktopControl({...(parentPort === undefined ? {} : {pare
   },
   status: () => capabilityView(), handle: async (method, params) => {
     if(method==='usage.snapshot')return usageSnapshot?.()
+    // Main is quitting with the background handoff on: the Builds this drain stops are resumed by nearside-server.
+    if (method === 'handoff.arm') { handoffArmedByMain = true; return {ok: true} }
     if (method === SPACE_METHOD) return handleSpace(spaceControl, params)
     if (method === SPACE_APPROVAL_METHOD) return handleSpaceApproval(spaceControl, params)
     if (method === CREDENTIALS_LOCAL_METHOD) return credentialBridge?.receive(params) ?? {error: 'unavailable'}

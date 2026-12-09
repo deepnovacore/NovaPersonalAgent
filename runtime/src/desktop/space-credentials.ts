@@ -79,10 +79,13 @@ export class DesktopCredentialBridge implements SpaceCredentials {
   }
 }
 
-let bridge: DesktopCredentialBridge | undefined
-/** Set once by the desktop entry when main handed over a key; read by the assembly that opens the Space's logs. */
-export function installDesktopCredentials(value: DesktopCredentialBridge): void { bridge = value }
-export function desktopCredentials(): DesktopCredentialBridge | undefined { return bridge }
+let bridge: SpaceCredentials | undefined
+/**
+ * Set once by the desktop entry when main handed over a key (or by a shared-root `nearside-server` turn from the
+ * desktop's handoff); read by the assembly that opens the Space's logs.
+ */
+export function installDesktopCredentials(value: SpaceCredentials): void { bridge = value }
+export function desktopCredentials(): SpaceCredentials | undefined { return bridge }
 
 /** The sealing key main passes at spawn (17 §5), or undefined when it gave none. */
 export function credentialsKeyFromEnvironment(environment: NodeJS.ProcessEnv): Buffer | undefined {

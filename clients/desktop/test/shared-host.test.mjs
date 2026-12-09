@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {mkdtempSync, readFileSync, rmSync, statSync, existsSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {parseEnv} from 'node:util'
+import {handoffEnvironment, handoffLocks, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
+
+test('handoff keeps the launch environment (inherited values too), drops process plumbing and per-launch values', () => {
+  const base = {PATH: '/bin', HOME: '/h', XPC_SERVICE_NAME: 'x', ELECTRON_RUN_AS_NODE: '1', DESKTOP_TOKEN: 'a'.repeat(32),
+    DESKTOP_READY_ENDPOINT: '127.0.0.1:1', CODEX_RESOURCES_PATH: '/app', NOVA_SPACE_HOST_CONFIG: '/space.json', HTTPS_PROXY: 'http://p',
+    PIPELINE_MODE: 'cascaded', MODEL_ROUTES: '{"a":"b"}', DEEPSEEK_API_KEY: '', lower: 'x'}
+  const env = handoffEnvironment(base, {NOVA_SPACE_CREDENTIALS_KEY: 'k'})
+  assert.deepEqual(env, {NOVA_SPACE_HOST_CONFIG: '/space.json', HTTPS_PROXY: 'http://p', PIPELINE_MODE: 'cascaded',
+    MODEL_ROUTES: '{"a":"b"}', DEEPSEEK_API_KEY: '', NOVA_SPACE_CREDENTIALS_KEY: 'k'})
+})
+
+test('handoff text round-trips through parseEnv; unrepresentable values are skipped', () => {
+  const env = {A: 'plain', B: '{"json": "x"}', C: "it's", D: 'line\nbreak', E: `'"\``}
+  const {text, skipped} = handoffText(env)
+  assert.deepEqual(skipped.sort(), ['D', 'E'])
+  assert.deepEqual({...parseEnv(text)}, {A: 'plain', B: '{"json": "x"}', C: "it's"})
+})
+
+test('handoff file is private, atomic, and removable', () => {
+  const home = mkdtempSync(join(tmpdir(), 'nova-handoff-'))
+  try {
+    const path = handoffPath({}, home)
+    assert.equal(path, join(home, '.nearside-server', 'handoff.env'))
+    assert.equal(handoffPath({NEARSIDE_SERVER_HOME: join(home, 'x')}, home), join(home, 'x', 'handoff.env'))
+    writeHandoff(path, {K: 'v'})
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.equal(statSync(join(home, '.nearside-server')).mode & 0o777, 0o700)
+    assert.equal(parseEnv(readFileSync(path, 'utf8')).K, 'v')
+    removeHandoff(path); removeHandoff(path)
+    assert.equal(existsSync(path), false)
+  } finally { rmSync(home, {recursive: true, force: true}) }
+})
+
+test('runtime lock path follows BLACKBOARD_PATH, default under the root', () => {
+  assert.equal(runtimeLockPath('/r', {}, '/h'), '/r/blackboard.sqlite.personal.json.owner.sqlite')
+  assert.equal(runtimeLockPath('/r', {BLACKBOARD_PATH: '~/x/b.sqlite'}, '/h'), '/h/x/b.sqlite.personal.json.owner.sqlite')
+  assert.deepEqual(handoffLocks('/r', {}, '/h'), ['/r/shared-host.owner.sqlite', '/r/blackboard.sqlite.personal.json.owner.sqlite'])
+})
+
+test('wait for runtime release: immediate when free, polls while draining, gives up at the deadline', async () => {
+  let waited = 0
+  assert.equal(await waitForRuntimeRelease('/p', {held: () => false, onWaiting: () => waited++}), true)
+  assert.equal(waited, 0)
+  let polls = 0
+  assert.equal(await waitForRuntimeRelease('/p', {held: () => polls++ < 3, sleep: () => Promise.resolve(), onWaiting: () => waited++}), true)
+  assert.equal(waited, 1)
+  const seen = new Set()
+  assert.equal(await waitForRuntimeRelease(['/a', '/b'], {held: path => { seen.add(path); return false }}), true)
+  assert.deepEqual([...seen], ['/a', '/b'])
+  let clock = 0
+  assert.equal(await waitForRuntimeRelease('/p', {held: () => true, timeoutMs: 100, pollMs: 30, now: () => clock, sleep: ms => { clock += ms; return Promise.resolve() }}), false)
+})
+
+test('a pending credential queue that cannot be read is not an empty queue', async () => {
+  const {readPendingCredentialWrites} = await import('../src/main/shared-host.mjs')
+  const {writeFileSync} = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'nova-pending-'))
+  try {
+    const path = join(dir, 'p.json')
+    assert.deepEqual(readPendingCredentialWrites(path), [])
+    writeFileSync(path, '{not json')
+    assert.equal(readPendingCredentialWrites(path), null)
+    writeFileSync(path, '{"other": 1}')
+    assert.equal(readPendingCredentialWrites(path), null)
+    writeFileSync(path, '{"writes": [{"connector.github": null}, 3]}')
+    assert.deepEqual(readPendingCredentialWrites(path), [{'connector.github': null}])
+  } finally { rmSync(dir, {recursive: true, force: true}) }
+})
