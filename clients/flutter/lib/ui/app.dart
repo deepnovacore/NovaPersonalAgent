@@ -196,6 +196,8 @@ import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
 import '../sync/space_sync.dart' show SpaceSync;
+import '../sync/hub_client.dart' show HubFailure;
+import '../ledger/ledger.dart' show LedgerFailure;
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
 import 'space_task_cards.dart';
@@ -1048,13 +1050,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           .resolve(McpHub.bailianEndpoint)
           .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
     );
-    _credentialChanges = ProviderCredentials.changes.listen(
-      (_) {
-        unawaited(_mcpKeyChanged().catchError((Object _) {}));
-        // A removed key can take the read-aloud voice with it.
-        _readSpeechUsable();
-      },
-    );
+    _credentialChanges = ProviderCredentials.changes.listen((_) {
+      unawaited(_mcpKeyChanged().catchError((Object _) {}));
+      // A removed key can take the read-aloud voice with it.
+      _readSpeechUsable();
+    });
     // So does an offline voice pack being installed or removed.
     unawaited(
       LocalRuntime.instance.manager().then((manager) {
@@ -1316,7 +1316,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// Standalone Space chat owns local execution.
-  Future<void> _openAgentCore() async {
+  Future<void> _openAgentCore({bool again = false}) async {
     if (_agentCoreOpening || agentCore != null) return;
     _agentCoreOpening = true;
     LocalMemoryStore? localMemory;
@@ -1683,15 +1683,34 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }
       _agentCoreOpening = false;
     }
-    if (startupFailure != null && mounted) {
-      setState(
-        () => startupError = _t(
-          '对话没打开，再试一次？',
-          'The chat didn’t open. Try again?',
-        ),
-      );
+    if (startupFailure == null || !mounted) return;
+    final reason = _startupReason(startupFailure);
+    debugPrint('chat_start_failed reason=$reason again=$again');
+    // Right after a join the first start can trip over the Space still being
+    // set up, and a manual Retry then works: try once more on our own before
+    // asking the person.
+    if (!again) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (mounted) return _openAgentCore(again: true);
+      return;
     }
+    setState(
+      () => startupError = _t(
+        '对话没打开（$reason），再试一次？',
+        'The chat didn’t open ($reason). Try again?',
+      ),
+    );
   }
+
+  /// A short code for a start that failed, shown beside Retry so a report
+  /// says which step it was.
+  static String _startupReason(Object error) => switch (error) {
+    LedgerFailure(:final code) => code,
+    HubFailure(:final code) => code,
+    StateError(:final message) when RegExp(r'^[a-z_]+$').hasMatch(message) =>
+      message,
+    _ => error.runtimeType.toString(),
+  };
 
   /// A failed start stays retryable instead of caching its error forever.
   Future<void> _openProfileGeneration() async {
@@ -2534,12 +2553,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // a card is open; this phone answers for the tasks it runs.
     sync.progressHandler = _tasks.progressOf;
     _tasks.askProgress = (executor, task) async => readTaskSteps(
-      await sync.callDevice(
-        executor,
-        'task.progress',
-        {'task': task},
-        timeout: const Duration(seconds: 5),
-      ),
+      await sync.callDevice(executor, 'task.progress', {
+        'task': task,
+      }, timeout: const Duration(seconds: 5)),
     );
     _approvals.bind(_spaceLogs?.work);
     // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.

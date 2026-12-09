@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'hub_failure_text.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -125,12 +126,16 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
         busy = false;
         error = failure.unreachable
             ? t('连不上，联网后再扫', 'Can’t connect. Scan again when online.')
-            : failure.code == 'invalid_invitation'
-            ? t(
-                '这个码已过期，请在那台设备上重新添加',
-                'This code has expired. Add the device again on the other device.',
-              )
-            : t('没能加入（${failure.code}）', 'Couldn’t join (${failure.code})');
+            : hubWaitText(failure, widget.language) ??
+                  (failure.code == 'invalid_invitation'
+                      ? t(
+                          '这个码已过期，请在那台设备上重新添加',
+                          'This code has expired. Add the device again on the other device.',
+                        )
+                      : t(
+                          '没能加入（${failure.code}）',
+                          'Couldn’t join (${failure.code})',
+                        ));
       });
     } catch (_) {
       // A code that decodes but names no usable hub.

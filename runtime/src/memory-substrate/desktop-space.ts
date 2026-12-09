@@ -305,7 +305,8 @@ export class DesktopSpace {
     try {
       return await this.run(parsed.data)
     } catch (error) {
-      if (error instanceof HubFailure || error instanceof ChainFailure) return {error: error.code}
+      if (error instanceof HubFailure) return {error: error.code, ...(error.retryAfter === undefined ? {} : {retryAfter: error.retryAfter})}
+      if (error instanceof ChainFailure) return {error: error.code}
       return {error: error instanceof Error && /^[a-z_]+$/u.test(error.message) ? error.message : 'space_action_failed'}
     }
   }

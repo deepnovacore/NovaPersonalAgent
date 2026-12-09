@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/preferences.dart';
 import 'telemetry/telemetry.dart';
+import 'sync/device_label.dart';
 import 'ui/app.dart';
 import 'ui/appearance.dart';
 import 'ui/document_font_license.dart';
@@ -29,6 +30,11 @@ Future<void> main() async {
     // Unreadable preferences fall back to following the system.
   }
   _countCrashes();
+  // The devices page name; a missing bridge leaves the model fallback.
+  await DeviceLabel.load().timeout(
+    const Duration(seconds: 1),
+    onTimeout: () {},
+  );
   unawaited(_openTelemetry());
   runApp(const NovaApp());
 }

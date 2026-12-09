@@ -83,6 +83,7 @@ object NovaScheduleBridge {
         // (MainActivity never destroys it), so the reference needs no clearing.
         if (host is Activity) appMessenger = engine.dartExecutor.binaryMessenger
         NovaSpaceScope.install(engine.dartExecutor.binaryMessenger)
+        NovaDeviceIdentity.install(engine.dartExecutor.binaryMessenger, app)
         val candidate = MethodChannel(engine.dartExecutor.binaryMessenger, "nova/schedule/v1")
         candidate.setMethodCallHandler { call, result ->
             try {

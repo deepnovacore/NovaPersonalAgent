@@ -225,6 +225,18 @@ test('a synced Add device skips the server and the recovery code; Not the same s
  assert.equal(s.calls.some(c=>c.action==='admit'),false)
 })
 
+test('a rate-limited invitation says how long to wait, not the code',async()=>{
+ for(const [answer,text] of [[{error:'rate_limited',retryAfter:150},'操作太频繁，请 3 分钟后再试'],[{error:'rate_limited',retryAfter:20},'操作太频繁，请 20 秒后再试'],[{error:'rate_limited'},'操作太频繁，请 1 分钟后再试']] as const){
+  const s=space({status:synced(),invite:answer})
+  const v=mount(s.api)
+  await waitFor(()=>ok(v.container.querySelector('.device-row')))
+  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
+  await waitFor(()=>ok(screen.queryByText(text),text))
+  assert.equal(screen.queryByText(/rate_limited/),null)
+  cleanup()
+ }
+})
+
 test('a check still out when the default is picked again keeps the default',async()=>{
  let answer:(value:any)=>void=()=>{}
  const s=space({status:SOLO,probe:()=>new Promise(resolve=>{answer=resolve})});const v=mount(s.api)
