@@ -59,7 +59,6 @@ class ConversationHome extends StatefulWidget {
     this.scheduleSpaceChanges,
     this.permissions,
     this.workspace,
-    this.onCreateArtifact,
     this.segment,
     this.deviceOf,
     this.deviceName,
@@ -87,10 +86,6 @@ class ConversationHome extends StatefulWidget {
 
   /// The phone agent's files; null until its tools have opened.
   final AgentWorkspace? workspace;
-
-  /// Starts a task with a draft the user still has to send: a schedule said
-  /// in words from Schedules.
-  final ValueChanged<String>? onCreateArtifact;
 
   /// The section, when the shell shows [homeSegments] on its page bar;
   /// otherwise the page shows its own control.
@@ -175,14 +170,23 @@ class _ConversationHomeState extends State<ConversationHome> {
       ?widget.host?.store,
       ?widget.changes,
       ?widget.deviceChanges,
+      // A schedule made or deleted moves its setup chat.
+      ?widget.schedules?.repository,
     ]),
     builder: (context, _) {
+      // A schedule's setup chat lives on the schedule's page, unless it is
+      // the one open now.
+      final setups = {
+        for (final item in widget.schedules?.repository.items ?? const [])
+          if (item['setup_conversation'] is String) item['setup_conversation'],
+      }..remove(widget.activeConversationId);
       // Opening a composer is not yet a conversation in the history.
       // Keep empty records intact, including any active in-memory draft.
       final rows = (widget.host?.store.conversations ?? widget.conversations!())
           .where(
             (row) =>
                 row['id'] != ConversationStore.mainId &&
+                !setups.contains(row['id']) &&
                 ((row['messages'] as List? ?? []).isNotEmpty ||
                     row['preview'] != null ||
                     row['source_todo'] != null ||
@@ -264,7 +268,12 @@ class _ConversationHomeState extends State<ConversationHome> {
       child: LocalSchedulesPage(
         runner: runner,
         embedded: true,
-        onAsk: widget.onCreateArtifact,
+        conversationOf: (id) {
+          final rows =
+              widget.host?.store.conversations ?? widget.conversations!();
+          return rows.where((row) => row['id'] == id).firstOrNull;
+        },
+        onOpenConversation: widget.onOpen,
         language: widget.language,
         space: widget.scheduleSpace,
         spaceChanges: widget.scheduleSpaceChanges,

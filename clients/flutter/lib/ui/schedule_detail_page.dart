@@ -12,8 +12,9 @@ import 'scheduled_tasks_page.dart' show scheduleRuleText;
 import 'theme.dart';
 import 'motion.dart';
 
-// Board B ④ 改后 · 详情: time, what it does each time, permission, which
-// device (only with more than one), and the latest runs.
+// Board B ④ 改后 · 详情, with schedule-detail-1209 C: time, what it does
+// each time, permission, which device (only with more than one), the chat it
+// was set up in, and each run with its result.
 
 /// "完成", "补做", … for one line of "最近".
 String scheduleEntryStatus(
@@ -91,6 +92,8 @@ class ScheduleDetailPage extends StatefulWidget {
     required this.onEdit,
     required this.onResult,
     this.changes,
+    this.conversationOf,
+    this.onOpenConversation,
     this.language = 'zh',
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
@@ -105,6 +108,10 @@ class ScheduleDetailPage extends StatefulWidget {
 
   /// The Space's changes (the work log, members), besides the runner's.
   final Listenable? changes;
+
+  /// The stored conversation the schedule was set up in, and how to open it.
+  final Map<String, dynamic>? Function(String id)? conversationOf;
+  final ValueChanged<String>? onOpenConversation;
   final String language;
   final DateTime Function() now;
 
@@ -116,6 +123,112 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   bool busy = false;
   String? error;
+
+  /// Results of this phone's own runs, read once each; and the runs whose
+  /// result is shown in full.
+  final _texts = <String, String?>{};
+  final _open = <String>{};
+
+  String? _localText(Map<String, dynamic>? run) {
+    if (run == null) return null;
+    final id = run['run_id'] as String;
+    if (!_texts.containsKey(id)) {
+      _texts[id] = null;
+      widget.runner
+          .storedResult(id)
+          .then((text) {
+            if (mounted && text != null) setState(() => _texts[id] = text);
+          })
+          .catchError((_) {});
+    }
+    return _texts[id];
+  }
+
+  /// The setup chat's row: its first words and when it began.
+  Widget? _setup(Map<String, dynamic> item) {
+    final id = item['setup_conversation'];
+    final open = widget.onOpenConversation;
+    final row = id is String ? widget.conversationOf?.call(id) : null;
+    if (row == null || open == null) return null;
+    final messages = (row['messages'] as List? ?? const []).whereType<Map>();
+    final first = messages
+        .where((m) => m['role'] == 'user' && m['content'] is String)
+        .map((m) => (m['content'] as String).trim())
+        .firstOrNull;
+    final started = DateTime.tryParse('${messages.firstOrNull?['time']}');
+    return NovaSection(
+      header: t('怎么定的', 'How it was set up'),
+      surface: Nova.sheetCell,
+      children: [
+        NovaTile(
+          key: const ValueKey('schedule.setup'),
+          surface: Nova.sheetCell,
+          leading: Icon(
+            Icons.chat_bubble_outline,
+            size: 20,
+            color: Nova.accent,
+          ),
+          title: first ?? '${row['title'] ?? t('设置对话', 'Setup chat')}',
+          titleLines: 1,
+          subtitle: Text(
+            [
+              if (started != null)
+                scheduleWhen(started, widget.now(), widget.language),
+              t('${messages.length} 条消息', '${messages.length} messages'),
+            ].join(' · '),
+          ),
+          trailing: Icon(Icons.chevron_right, size: 18, color: Nova.tertiary),
+          onTap: () {
+            Navigator.of(context).pop();
+            open(id as String);
+          },
+        ),
+      ],
+    );
+  }
+
+  /// One run in "每次结果": when, where and how, then its result.
+  Widget _entry(
+    Map<String, dynamic> item,
+    ScheduleEntry entry,
+    ScheduleSpaceView space,
+    DateTime now,
+  ) {
+    final text = entry.text ?? _localText(entry.run);
+    final key = entry.at.toIso8601String();
+    final full = _open.contains(key);
+    final status = [
+      if (entry.device != null && space.shared)
+        space.name(entry.device!, widget.language),
+      scheduleEntryStatus(item, entry, space, widget.language),
+    ].join(' · ');
+    final good = entry.status == 'completed';
+    return NovaTile(
+      key: ValueKey('schedule.run:$key'),
+      surface: Nova.sheetCell,
+      title: scheduleWhen(entry.at, now, widget.language),
+      titleDetail: status,
+      titleLines: 1,
+      subtitle: text == null
+          ? null
+          : Text(
+              text,
+              maxLines: full ? null : 3,
+              overflow: full ? null : TextOverflow.ellipsis,
+              style: TextStyle(
+                color: good ? Nova.text : Nova.secondary,
+                fontSize: 14.5,
+                height: 1.45,
+              ),
+            ),
+      onTap: text == null
+          ? (entry.run == null
+                ? null
+                : () => _run(() => widget.onResult(entry.run!)))
+          : () => setState(() => full ? _open.remove(key) : _open.add(key)),
+      trailing: _cancel(entry.run),
+    );
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (busy) return;
@@ -315,50 +428,31 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                     key: const ValueKey('schedule.executor'),
                     surface: Nova.sheetCell,
                     title: t('在哪台做', 'Runs on'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: _value(_executorText(executor, space))),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right,
-                          size: 18,
-                          color: Nova.tertiary,
-                        ),
-                      ],
+                    // Capped, so a long device name cannot push the title
+                    // off the row.
+                    trailing: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * 0.55,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: _value(_executorText(executor, space)),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 18,
+                            color: Nova.tertiary,
+                          ),
+                        ],
+                      ),
                     ),
                     onTap: busy ? null : () => _pickExecutor(item, space),
                   ),
               ],
             ),
-            if (recent.isNotEmpty)
-              NovaSection(
-                header: t('最近', 'Recent'),
-                surface: Nova.sheetCell,
-                children: [
-                  for (final entry in recent)
-                    NovaTile(
-                      surface: Nova.sheetCell,
-                      title: scheduleWhen(entry.at, now, widget.language),
-                      subtitle: Text(
-                        [
-                          if (entry.device != null && space.shared)
-                            space.name(entry.device!, widget.language),
-                          scheduleEntryStatus(
-                            item,
-                            entry,
-                            space,
-                            widget.language,
-                          ),
-                        ].join(' · '),
-                      ),
-                      onTap: entry.run == null
-                          ? null
-                          : () => _run(() => widget.onResult(entry.run!)),
-                      trailing: _cancel(entry.run),
-                    ),
-                ],
-              ),
             NovaSection(
               surface: Nova.sheetCell,
               children: [
@@ -377,6 +471,26 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                           ),
                         ),
                 ),
+              ],
+            ),
+            ?_setup(item),
+            NovaSection(
+              key: const ValueKey('schedule.results'),
+              header: t('每次结果', 'Each run'),
+              surface: Nova.sheetCell,
+              children: [
+                for (final entry in recent) _entry(item, entry, space, now),
+                if (recent.isEmpty)
+                  NovaTile(
+                    surface: Nova.sheetCell,
+                    title: scheduleNext(item, now, widget.language),
+                    subtitle: Text(
+                      t(
+                        '到点后结果会出现在这里，也会提醒你。',
+                        'Results show up here when it runs, and you are notified.',
+                      ),
+                    ),
+                  ),
               ],
             ),
             Center(
