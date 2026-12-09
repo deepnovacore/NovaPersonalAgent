@@ -76,8 +76,8 @@ class TaskModeKey extends StatelessWidget {
       width: 296,
       title: t('任务怎么做', 'How tasks run'),
       footer: t(
-        '删除文件、sudo、改写 git 历史，以及发消息、写 Notion 这类对外操作，任何模式下都会先问你。对这个空间里的所有设备生效。',
-        'Deleting files, sudo, rewriting git history, and anything that reaches out, like sending messages or writing to Notion, always asks you first. Applies to every device in this Space.',
+        '删除文件、sudo、改写 git 历史，以及发消息、写 Notion 这类对外操作，总会先问你；只看不改时一律不做。对这个空间里的所有设备生效。',
+        'Deleting files, sudo, rewriting git history, and anything that reaches out, like sending messages or writing to Notion, always asks you first; in Look, don\'t change, none of it happens. Applies to every device in this Space.',
       ),
     );
     if (TaskMode.parse(picked) case final mode?) unawaited(store.set(mode));

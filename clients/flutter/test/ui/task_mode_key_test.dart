@@ -64,7 +64,7 @@ void main() {
     expect(find.text('改动前问我'), findsOneWidget);
     expect(find.text('只看不改'), findsOneWidget);
     expect(find.byKey(const ValueKey('tasks.mode.footer')), findsOneWidget);
-    expect(find.textContaining('任何模式下都会先问你'), findsOneWidget);
+    expect(find.textContaining('总会先问你'), findsOneWidget);
     // The current one carries the check.
     expect(
       find.descendant(

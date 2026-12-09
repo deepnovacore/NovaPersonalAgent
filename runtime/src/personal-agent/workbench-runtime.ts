@@ -308,9 +308,10 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
           computer=create({
            signal,approve:async(action,params)=>{
             // 自动批准 (never) covers the connection consent too; ask mode keeps per-application consent.
-            if(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
+            // A Build delegated from another device decides every step in its Space task (mode, critical, read-only).
+            if(!spaceApproval()&&(approvalMode()==='never'||(action!=='Connect'&&applicationAuthorized)))return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)
             const app=action==='Connect'?computerApplicationSchema.safeParse((params as {application?:unknown})?.application):undefined
-            if(app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
+            if(!spaceApproval()&&app?.success&&await store.computerApplicationAllowed(app.data)){applicationAuthorized=true;connectedApp=app.data.bundleId;return !signal.aborted&&computerState().enabled&&host.localBuildAuthorized(conversation.id)}
             const current=currentComputerCall!
             const preview={name:action==='Connect'?'computer_connect':current.name,arguments:{action,params:JSON.parse(JSON.stringify(params)) as JsonValue}},klass=app?.success?'computer:'+app.data.bundleId:'computer-input:'+(connectedApp??'')
              if(classDenied([klass],deniedClasses)&&!signal.aborted){deniedByUser.set(current,recordDenial(current,[klass],true,preview));return false}

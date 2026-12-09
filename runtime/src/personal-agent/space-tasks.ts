@@ -563,6 +563,8 @@ export class SpaceTasks {
         throw new ApprovalReleased(approval)
       }
       if (answer.decision === 'approve' && answer.forTask) running.allowAll = true
+      // Switched to read-only while the card waited: the old card no longer lets anything change.
+      if ((this.#options.mode?.() ?? 'auto') === 'read_only') return false
       return answer.decision === 'approve'
     }
     const progress = (text: string) => {

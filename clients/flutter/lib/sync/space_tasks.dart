@@ -870,6 +870,9 @@ class SpaceTasks extends ChangeNotifier {
       if (answer.decision == 'approve' && answer.forTask) {
         running.allowAll = true;
       }
+      // Switched to read-only while the card waited: the old card no longer
+      // lets anything change.
+      if (this.mode?.call() == TaskMode.readOnly) return false;
       return answer.decision == 'approve';
     }
 
