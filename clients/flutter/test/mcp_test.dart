@@ -558,6 +558,11 @@ void main() {
       expect(amap.status, McpStatus.unauthorized);
       fake.callFails = false;
 
+      // The key never reaches the cache file, only a hash of the query.
+      final cached = await File('${temp.path}/amap.json').readAsString();
+      expect(cached, isNot(contains(key)));
+      expect(cached, contains('https://mcp.amap.com/mcp#'));
+
       await hub.clearAmapKey();
       expect(hub.hasOwnAmapKey, isFalse);
       expect(
@@ -570,6 +575,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'a check call that fails for an unknown reason does not save the key',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => null,
+        connect: (server) => McpClient(fake.endpoint, headers: server.headers),
+      );
+      addTearDown(hub.dispose);
+      fake.callFails = true;
+      fake.callText = 'API 调用失败：SOMETHING_NEW';
+      addTearDown(() => fake.callFails = false);
+      await expectLater(
+        hub.setAmapKey('0123456789abcdef0123456789abcdef'),
+        throwsA(isA<McpFailure>().having((f) => f.code, 'code', 'mcp_error')),
+      );
+      expect(hub.hasOwnAmapKey, isFalse);
+    },
+  );
+
+  test('an older cache that wrote a key into its address is deleted', () async {
+    final source = McpToolSource(
+      McpHub.ownAmap('0123456789abcdef0123456789abcdef'),
+      File('${temp.path}/amap.json'),
+    );
+    final file = File('${temp.path}/amap.json');
+    await file.writeAsString(
+      jsonEncode({
+        'endpoint':
+            'https://mcp.amap.com/mcp?key=0123456789abcdef0123456789abcdef',
+        'pinned': [],
+      }),
+    );
+    await source.open();
+    expect(file.existsSync(), isFalse);
+    expect(source.cacheIdentity, isNot(contains('key=')));
+    source.close();
+  });
 
   test(
     'Bailian search answers web.search and is not shown as a second tool',

@@ -90,7 +90,10 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       final check = await probe.callTool('maps_ip_location', {
         'ip': '114.114.114.114',
       });
-      final failure = check.failed ? amapKeyFailure(check.text) : null;
+      // An unrecognised failure is still no proof the key works.
+      final failure = check.failed
+          ? amapKeyFailure(check.text) ?? 'mcp_error'
+          : null;
       if (failure != null) throw McpFailure(failure);
     } finally {
       probe.close();
