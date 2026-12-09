@@ -3814,6 +3814,7 @@ test('a desktop without memory models still runs its Space logs and ledger', asy
     assert.equal(status.error,undefined,'the devices page can manage the Space')
     assert.equal(status.mode,'local')
     assert.equal(status.memoryLearning,false,'the devices page can say this computer learns no memories')
+    assert.equal(status.memoryReason,'no_memory_key','and why, in words the page can show')
     // The ledger the Space syncs is open (its file is written when the store opens with the Space directory).
     await stat(join(directory,'memory.sqlite.space','ledger.json'))
     const memory=realtime.personalMemory
@@ -3831,6 +3832,13 @@ test('a desktop without memory models still runs its Space logs and ledger', asy
     const full=(enabled:boolean)=>Object.assign(Object.create(SubstrateMemoryResource.prototype),{options:{personalMemoryEnabled:enabled}})
     assert.equal(learnsMemory(full(false)),false)
     assert.equal(learnsMemory(full(true)),true)
+    // The device entry's reason code names the gap: keys missing, memory off, or a remote service.
+    const {extractionOffReason}=await import('../src/composition/realtime-assembly.js')
+    assert.equal(extractionOffReason(memory,settings),'no_memory_key')
+    assert.equal(extractionOffReason(full(true) as PersonalMemoryResource,settings),null)
+    assert.equal(extractionOffReason(undefined,settingsSchema.parse({...settings,memory_connection:'disabled'})),'memory_off')
+    // A native realtime provider without a fast route misses MODEL_ROUTES: setup, not a key.
+    assert.equal(extractionOffReason(undefined,settingsSchema.parse({...settings,embedding_api_key:'e',pipeline_mode:'integrated',integrated_provider:'personaplex'})),'memory_config')
     const {spaceOnly:_spaceOnly,...otherBackend}=memory
     assert.equal(nonProductMemory(otherBackend),true,'any other backend without productSurfaces stays non_product')
     // Every answer that carries a status keeps saying it, or the notice vanishes after a change on the page.

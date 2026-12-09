@@ -83,14 +83,12 @@ test('settings notification controls invoke the same bounded channels as the mai
 
 test('preload exposes the Space action channel and the approval card answer', async () => {
   const {exposed, invokes} = await loadPreload()
-  assert.deepEqual(Object.keys(exposed.space), ['action', 'answerApproval', 'task', 'touchId'])
+  assert.deepEqual(Object.keys(exposed.space), ['action', 'answerApproval', 'task'])
   await exposed.space.action({action: 'status'})
   await exposed.space.answerApproval({approval: 'a1', decision: 'approve'})
   await exposed.space.task({action: 'cancel', task: 't1'})
-  await exposed.space.touchId()
   assert.deepEqual(invokes, [{channel: 'nova:space:action', payload: {action: 'status'}},
-    {channel: 'nova:space:approval', payload: {approval: 'a1', decision: 'approve'}}, {channel: 'nova:space:task', payload: {action: 'cancel', task: 't1'}},
-    {channel: 'nova:space:local-auth', payload: undefined}])
+    {channel: 'nova:space:approval', payload: {approval: 'a1', decision: 'approve'}}, {channel: 'nova:space:task', payload: {action: 'cancel', task: 't1'}}])
 })
 
 test('preload exposes the settings bridge as invoke/invoke/removable listener', async () => {

@@ -10,6 +10,7 @@ final class NovaScheduleBridge {
   private static var owner: String?
   private static var channel: FlutterMethodChannel?
   private static var channels: [String: FlutterMethodChannel] = [:]
+  private static var deviceChannels: [FlutterMethodChannel] = []
   private static var headless: FlutterEngine?
   private static var workspace: NovaWorkspaceBridge?
   private static var artifactHost: ArtifactWebHost?
@@ -58,6 +59,19 @@ final class NovaScheduleBridge {
   }
   static func install(messenger: FlutterBinaryMessenger) {
     NovaSpaceScope.install(messenger: messenger)
+    // What this phone is called, for the Space's devices page; Dart picks the label.
+    let device = FlutterMethodChannel(name: "nova/device/v1", binaryMessenger: messenger)
+    deviceChannels.append(device)
+    device.setMethodCallHandler { call, reply in
+      guard call.method == "identity" else { reply(FlutterMethodNotImplemented); return }
+      var machine = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+      if machine.isEmpty {
+        var info = utsname()
+        uname(&info)
+        machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+      }
+      reply(["name": UIDevice.current.name, "machine": machine])
+    }
     let id = UUID().uuidString
     let candidate = FlutterMethodChannel(name: "nova/schedule/v1", binaryMessenger: messenger)
     channels[id] = candidate

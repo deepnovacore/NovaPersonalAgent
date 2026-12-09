@@ -137,11 +137,14 @@ Map<String, dynamic> scheduleInputFromTool(
 
 /// Runs one `schedule.*` tool against [runner]; null while the phone's
 /// scheduler is not open. Refusals come back as data the model explains.
+/// [conversation] is the task chat it was asked in, if any (not the main
+/// one): a schedule created there keeps it as its setup chat.
 Future<Map<String, dynamic>> runScheduleTool(
   ScheduledAgentRunner? runner,
   String tool,
-  Map<String, dynamic> args,
-) async {
+  Map<String, dynamic> args, {
+  String? conversation,
+}) async {
   if (runner == null) {
     return {'available': false, 'reason': 'schedules_unavailable'};
   }
@@ -182,7 +185,10 @@ Future<Map<String, dynamic>> runScheduleTool(
           await repository.clock.localTimezone(),
         );
         input['provider'] = '${model.endpoint}|${model.model}';
-        final created = await repository.create(input);
+        final created = await repository.create(
+          input,
+          setupConversation: conversation,
+        );
         return {
           'status': 'created',
           'id': created['id'],

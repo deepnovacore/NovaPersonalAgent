@@ -2011,6 +2011,10 @@ export class PersonalAgentHost {
     }
     async scheduledTick():Promise<void>{
         if(!this.#opened)return;
+        // Proactive work belongs to the Space's background owner: settings and the main conversation are synced, so another member's host would
+        // say the same slots, briefs and discoveries again. Deliveries already queued here still settle; a local-only Space or a sole member owns it all.
+        if(!this.#ownsBackground()){await this.#settleDeliveries();return}
+        await this.#adoptSyncedSlots();
         if(this.#now().getTime()>=this.#nextDiscovery){this.#nextDiscovery=this.#now().getTime()+this.#state.settings.discovery_interval_minutes*60000;void this.discover().catch(()=>{/* optional discovery */})}
         void this.runGoalProposer().catch(()=>{/* the next local date retries */});
         void this.runGoalCheckins().catch(()=>{/* the next tick retries */});
@@ -2034,9 +2038,24 @@ export class PersonalAgentHost {
         }else if(own)await sources;
         await this.#briefsFor(dueDigestSlots(this.#state.settings,this.#now(),[]).filter(slot=>this.#state.dedupe.includes(slot.dedupe_key)));
     }
+    /** Whether this host does the Space's proactive work now; asked again before each step, since a tick can outlast a change of owner. */
+    #ownsBackground():boolean{return this.options.backgroundAllowed?.('all')!==false}
+    /**
+     * Slots still due that another member already released (their messages synced into the main conversation) count as claimed here, and a brief
+     * among them as written, so a desktop that takes background work over within a slot's window does not say the slot again.
+     */
+    async #adoptSyncedSlots():Promise<void>{
+        const messages=this.#state.conversations.items.find(c=>c.id==='chat:main')?.messages??[],add:string[]=[]
+        for(const slot of dueDigestSlots(this.#state.settings,this.#now(),[])){
+            const released=messages.filter(m=>m.proactive?.group===slot.dedupe_key),brief=briefKeyOf(slot)
+            if(released.length&&!this.#state.dedupe.includes(slot.dedupe_key))add.push(slot.dedupe_key)
+            if(brief&&released.some(m=>m.proactive?.kind==='brief')&&!this.#state.dedupe.includes(brief))add.push(brief)
+        }
+        if(add.length)await this.#serial(async()=>{const next=structuredClone(this.#state);next.dedupe.push(...add.filter(key=>!next.dedupe.includes(key)));await this.#commit(next)})
+    }
     /** One brief run at a time: a caller waits for the one running (at most its 30-second model call), then runs its own; `brief_runs` keeps a second attempt from starting within five minutes. */
     async #briefsFor(slots:readonly DigestSlot[]):Promise<void>{
-        if(!slots.length)return;
+        if(!slots.length||!this.#ownsBackground())return;
         while(this.#briefing)await this.#briefing.catch(()=>{/* its own slots record the failure */});
         const run=this.#runBriefs(slots);this.#briefing=run;
         try{await run}catch{/* a failed brief is recorded in brief_runs and retried */}finally{if(this.#briefing===run)this.#briefing=undefined}
@@ -2430,7 +2449,7 @@ export class PersonalAgentHost {
         let sent=false;
         for(const read of slots)await this.#serial(async()=>{
             // A slot no longer due under the settings in the queue (a brief time changed since the tick read them) is left alone.
-            const slot=this.#opened&&!this.#state.dedupe.includes(read.dedupe_key)?this.#dueSlots(this.#state.settings,this.#now(),[]).find(s=>s.dedupe_key===read.dedupe_key):undefined;if(!slot)return;
+            const slot=this.#opened&&this.#ownsBackground()&&!this.#state.dedupe.includes(read.dedupe_key)?this.#dueSlots(this.#state.settings,this.#now(),[]).find(s=>s.dedupe_key===read.dedupe_key):undefined;if(!slot)return;
             const now=this.#now(),next=structuredClone(this.#state),group=slot.dedupe_key;next.dedupe=pruneDigestClaims(next.dedupe,now);next.dedupe.push(group);
             // What another channel delivered counts as said; members covered by an item said, or never to be said, are settled before choosing.
             this.#releaseCovered(next);
@@ -2977,7 +2996,7 @@ export class PersonalAgentHost {
         await this.discover()
     }
     discover(): Promise<void> { if (this.#discovery)
-        return this.#discovery; if (acceptanceEnabled() || !this.#opened || !this.#state.settings.discovery_enabled || !this.options.discover)
+        return this.#discovery; if (acceptanceEnabled() || !this.#opened || !this.#state.settings.discovery_enabled || !this.options.discover || !this.#ownsBackground())
         return Promise.resolve(); const controller=this.#abort; const run = (async () => { await this.revalidate(); const snapshot = await this.discoverySnapshot(); if(snapshot.memory.length===0&&snapshot.evidence_refs.length===0)return; const found = await this.options.discover!(snapshot, AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])); const proposals: Proposal[] = found === null ? [] : Array.isArray(found) ? (found as readonly Proposal[]).slice(0, MAX_PROPOSALS_PER_DISCOVERY) : [found as Proposal]; const matters = new Set<string>(); for (const proposal of proposals) { if (controller.signal.aborted || !this.#opened || !this.#state.settings.discovery_enabled) break;
         // Concrete evidence identifies the matter; a shared background memory must not merge separate tasks.
         const resolved=(await Promise.all(proposal.evidence_refs.map(ref=>this.#evidence(ref,true)))).filter((e):e is Evidence=>e!==null),entities=resolved.filter(e=>e.task_ref!==undefined||e.source.type!=='conversation');

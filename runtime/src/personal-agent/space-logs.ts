@@ -13,7 +13,7 @@ import {sealNotice, type Notice} from '../ledger-v2/push-notice.js'
 import {FileBindingStore, SpaceSync} from '../ledger-v2/space-sync.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
-import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, TASK_MODE_KEY, taskMode, type TaskMode, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
 import {joinPending} from '../ledger-v2/join-merge.js'
 import {initialState} from './store.js'
 
@@ -93,22 +93,37 @@ function pushedKeys(directory: string): string[] | null {
 /** What this desktop says about itself on the devices page. */
 export const thisDesktop = (): DeviceInfo => ({name: hostname(), model: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows PC' : 'Linux PC'})
 
-/** The S7 owner choices kept in the Space directory: the `background.owner*` settings' place on the desktop. */
+/** Where a desktop keeps the Space's task mode (the `task.mode` setting); the Space's tasks read it at every step. */
+export const TASK_MODE_FILE = 'task-mode.json'
+export function readTaskMode(directory: string): TaskMode {
+  try {
+    return taskMode((JSON.parse(readFileSync(join(directory, TASK_MODE_FILE), 'utf8')) as {mode?: unknown}).mode) ?? 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+/**
+ * The S7 owner choices and the task mode kept in the Space directory: the Space-wide settings' place on the desktop.
+ * `auto` reads as null, so an untouched desktop sends nothing.
+ */
 function ownerBinding(directory: string, inner: SettingsBinding): SettingsBinding {
   const choice = (v: unknown): string => typeof v === 'string' ? v : 'auto'
   return {
     read: () => {
-      const values = inner.read(), owners = readOwnerPreferences(directory)
+      const values = inner.read(), owners = readOwnerPreferences(directory), mode = readTaskMode(directory)
       values[BACKGROUND_OWNER_KEY] = owners.all
       values[EXTRACTION_OWNER_KEY] = owners.extraction
+      values[TASK_MODE_KEY] = mode === 'auto' ? null : mode
       return values
     },
     write: async values => {
-      const {[BACKGROUND_OWNER_KEY]: all, [EXTRACTION_OWNER_KEY]: extraction, ...rest} = values
+      const {[BACKGROUND_OWNER_KEY]: all, [EXTRACTION_OWNER_KEY]: extraction, [TASK_MODE_KEY]: mode, ...rest} = values
       if (BACKGROUND_OWNER_KEY in values || EXTRACTION_OWNER_KEY in values) {
         const owners = readOwnerPreferences(directory)
         writeOwnerPreferences(directory, {all: BACKGROUND_OWNER_KEY in values ? choice(all) : owners.all, extraction: EXTRACTION_OWNER_KEY in values ? choice(extraction) : owners.extraction})
       }
+      if (TASK_MODE_KEY in values) writeFileAtomic(join(directory, TASK_MODE_FILE), JSON.stringify({mode: taskMode(mode) ?? 'auto'}))
       if (Object.keys(rest).length > 0) await inner.write(rest)
     },
   }
@@ -222,6 +237,18 @@ export class SpaceLogs {
 
   get settings(): SettingsSyncModel | null {
     return (this.#logs?.settings.model as SettingsSyncModel | undefined) ?? null
+  }
+
+  /**
+   * What this desktop now says about itself (`device.<id>`), e.g. once its memory opened or changed: whether it learns
+   * memories. A changed entry goes out with a round right away while the logs run, else with the next one.
+   */
+  setSelf(self: DeviceInfo): void {
+    const before = JSON.stringify(this.options.self ?? null)
+    this.options.self = self
+    const model = this.settings
+    if (model !== null) model.self = self
+    if (before !== JSON.stringify(self) && this.running) void this.round()
   }
 
   start(): void {

@@ -231,6 +231,12 @@ class _SyncServerPageState extends State<SyncServerPage> {
       children: [
         NovaTile(
           key: const ValueKey('server.erase'),
+          // Dangerous: a red trash can and a red title while it can be done.
+          leading: NovaIconTile(
+            LucideIcons.trash2,
+            color: link.chain.members.length == 1 ? Nova.red : Nova.tertiary,
+          ),
+          destructive: link.chain.members.length == 1,
           title: erasing
               ? t('正在删除…', 'Deleting…')
               : t('删除服务器上的数据', 'Delete data on the server'),

@@ -157,7 +157,6 @@ test('preload exposes only bounded bootstrap native-audio menu and board channel
     'nova:setup:test-key',
     'nova:space:action',
     'nova:space:approval',
-    'nova:space:local-auth',
     'nova:space:task',
     'nova:telemetry:changed',
     'nova:telemetry:docs',

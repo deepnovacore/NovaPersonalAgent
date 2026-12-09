@@ -68,7 +68,8 @@ export interface SpaceLogAuthority {
 }
 
 export class RelayError extends Error {
-  constructor(readonly code: string) {
+  /** `retryAfterSeconds`: when a `rate_limited` caller may try again, sent as Retry-After. */
+  constructor(readonly code: string, readonly retryAfterSeconds?: number) {
     super(code);
     this.name = 'RelayError';
   }

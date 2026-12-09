@@ -20,6 +20,7 @@ class DeviceMenuItem {
     this.detail,
     this.online,
     this.divider = false,
+    this.color,
   });
 
   /// What the menu returns when this row is chosen.
@@ -36,6 +37,9 @@ class DeviceMenuItem {
 
   /// A hairline under this row, after the special first row.
   final bool divider;
+
+  /// The icon's tint; the text colour without one.
+  final Color? color;
 }
 
 /// The row for another device of the Space, with its presence.
@@ -48,13 +52,17 @@ DeviceMenuItem deviceMenuItem(SpaceDevice d, String language) => DeviceMenuItem(
 );
 
 /// Opens the menu under the widget of [anchor]; the chosen value, or null
-/// when dismissed.
+/// when dismissed. [title] heads the rows and [footer] notes something
+/// under them, as in an iOS pull-down.
 Future<String?> showDeviceMenu(
   BuildContext anchor, {
   required List<DeviceMenuItem> items,
   required String current,
   String keyPrefix = 'device-menu',
   bool alignEnd = false,
+  String? title,
+  String? footer,
+  double width = 248,
 }) {
   final box = anchor.findRenderObject() as RenderBox?;
   final overlay =
@@ -71,6 +79,9 @@ Future<String?> showDeviceMenu(
       current: current,
       keyPrefix: keyPrefix,
       alignEnd: alignEnd,
+      title: title,
+      footer: footer,
+      width: width,
       reduce: MediaQuery.disableAnimationsOf(anchor),
       barrierLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
     ),
@@ -86,11 +97,16 @@ class _DeviceMenuRoute extends PopupRoute<String> {
     required this.alignEnd,
     required this.reduce,
     required this.barrierLabel,
+    this.title,
+    this.footer,
+    this.width = 248,
   });
   final Rect anchor;
   final List<DeviceMenuItem> items;
   final String current, keyPrefix;
   final bool alignEnd, reduce;
+  final String? title, footer;
+  final double width;
 
   @override
   final String barrierLabel;
@@ -116,7 +132,7 @@ class _DeviceMenuRoute extends PopupRoute<String> {
     Animation<double> secondaryAnimation,
   ) {
     final size = MediaQuery.sizeOf(context);
-    final width = (size.width - 24).clamp(0.0, 248.0);
+    final width = (size.width - 24).clamp(0.0, this.width);
     final maxLeft = (size.width - width - 12).clamp(12.0, double.infinity);
     final left = alignEnd
         ? (anchor.right - width).clamp(12.0, maxLeft)
@@ -162,6 +178,8 @@ class _DeviceMenuRoute extends PopupRoute<String> {
                 current: current,
                 keyPrefix: keyPrefix,
                 maxHeight: maxHeight,
+                title: title,
+                footer: footer,
               ),
             ),
           ),
@@ -177,10 +195,13 @@ class _DeviceMenuPanel extends StatelessWidget {
     required this.current,
     required this.keyPrefix,
     required this.maxHeight,
+    this.title,
+    this.footer,
   });
   final List<DeviceMenuItem> items;
   final String current, keyPrefix;
   final double maxHeight;
+  final String? title, footer;
 
   @override
   Widget build(BuildContext context) {
@@ -208,6 +229,18 @@ class _DeviceMenuPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (title case final title?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Nova.tertiary,
+                      ),
+                    ),
+                  ),
                 for (final item in items) ...[
                   _row(context, item),
                   if (item.divider)
@@ -222,6 +255,31 @@ class _DeviceMenuPanel extends StatelessWidget {
                         color: Nova.separator,
                       ),
                     ),
+                ],
+                if (footer case final footer?) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: Divider(
+                      height: .6,
+                      thickness: .6,
+                      color: Nova.separator,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                    child: Text(
+                      footer,
+                      key: ValueKey('$keyPrefix.footer'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: Nova.tertiary,
+                      ),
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -252,7 +310,7 @@ class _DeviceMenuPanel extends StatelessWidget {
               : null,
           child: Row(
             children: [
-              Icon(item.icon, size: 18, color: Nova.text),
+              Icon(item.icon, size: 18, color: item.color ?? Nova.text),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -284,7 +342,7 @@ class _DeviceMenuPanel extends StatelessWidget {
                     if (item.detail case final detail?)
                       Text(
                         detail,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: Nova.tertiary),
                       ),

@@ -32,6 +32,33 @@ test('HTTP limits reject oversized bodies and cap bootstrap abuse',async()=> {
   } finally {await service.close();}
 });
 
+test('rate-limited answers say when to come back',async()=> {
+  const service=new RelayServer({...base,bootstrapPerMinute:1});const url=await service.listen();
+  try {
+    const challenge=()=>fetch(`${url}/v1/auth/challenge`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({space:'space',device:'device'})});
+    assert.notEqual((await challenge()).status,429);
+    const limited=await challenge();
+    assert.equal(limited.status,429);
+    assert.deepEqual(await limited.json(),{error:'rate_limited'});
+    const wait=Number(limited.headers.get('retry-after'));
+    assert.ok(Number.isInteger(wait) && wait>=1 && wait<=60,`retry-after ${wait}`);
+    // Other refusals carry no Retry-After.
+    assert.equal((await fetch(`${url}${guarded}`)).headers.get('retry-after'),null);
+  } finally {await service.close();}
+});
+
+test('default bootstrap budget lets a household add several devices and retry',async()=> {
+  // One home address: a desktop, a headless server and two phones log in (two requests each), two pairing
+  // requests, two admissions, then every step tried again once after a failure: 2×(8+2+2) = 24, with headroom.
+  const service=new RelayServer(base);const url=await service.listen();
+  try {
+    for(let i=0;i<100;i++) {
+      const response=await fetch(`${url}/v1/auth/challenge`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({space:'space',device:`device-${i}`})});
+      assert.notEqual(response.status,429,`request ${i+1}`);
+    }
+  } finally {await service.close();}
+});
+
 test('global request budget applies independently of source and service closes before listening',async()=> {
   const service=new RelayServer({...base,globalRequestsPerMinute:1});const url=await service.listen();
   try {assert.equal((await fetch(`${url}${guarded}`)).status,401);assert.equal((await fetch(`${url}${guarded}`)).status,429);}

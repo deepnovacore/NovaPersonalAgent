@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {approvalKey, TASK_STEP_MAX, taskKey, type WorkItem, type WorkModel} from '../ledger-v2/work-log.js'
+import type {TaskMode} from './settings-sync.js'
 import {APPROVAL_HOLD_MS, readAsk, type ApprovalAsk, type ApprovalOutcome, type SpaceApprovals} from './space-approvals.js'
 
 // 15 §P4: tasks delegated between the Space's devices on the `work` log (16). The creator writes `task.create` naming
@@ -158,6 +159,8 @@ export interface SpaceTasksOptions {
   /** A device's display name, for result messages. */
   name?: (device: string) => string
   now?: () => number
+  /** The Space's task mode (`task.mode`), read at every step; `auto` without one. */
+  mode?: () => TaskMode
 }
 
 interface Running {
@@ -544,7 +547,12 @@ export class SpaceTasks {
     this.#running.set(task, running)
     if (item.cancelRequested) controller.abort()
     const approve = async (ask: ApprovalAsk, critical: boolean): Promise<boolean> => {
-      if (!critical && running.allowAll) return true
+      // Board task-permission-1209, read per step so a change reaches a running task. `auto`: only a critical step
+      // asks (deleting, sudo, rewriting git history, a write that always confirms). `confirm`: every step asks, and
+      // "这个任务里都允许" covers the later ordinary ones. `read_only`: nothing changes, so nothing is asked.
+      const mode = this.#options.mode?.() ?? 'auto'
+      if (mode === 'read_only') return false
+      if (!critical && (mode === 'auto' || running.allowAll)) return true
       const approvals = this.#options.approvals()
       if (approvals === undefined) throw new ApprovalReleased('')
       const {approval, outcome} = approvals.request({task, critical, ask})
@@ -555,6 +563,8 @@ export class SpaceTasks {
         throw new ApprovalReleased(approval)
       }
       if (answer.decision === 'approve' && answer.forTask) running.allowAll = true
+      // Switched to read-only while the card waited: the old card no longer lets anything change.
+      if ((this.#options.mode?.() ?? 'auto') === 'read_only') return false
       return answer.decision === 'approve'
     }
     const progress = (text: string) => {

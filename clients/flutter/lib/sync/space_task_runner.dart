@@ -367,9 +367,11 @@ class PhoneTaskExecutor implements TaskExecutor {
 
   /// Q16 critical operations, which an approval for the whole task never
   /// covers: deleting, forgetting and paying, calling someone or handing
-  /// work to another device, and shell commands that delete, escalate,
-  /// move or run code fetched or given inline (as on the computer).
-  /// Connector writes that always confirm are added by the caller.
+  /// work to another device, and shell commands that delete files, escalate
+  /// privileges or rewrite git history (as on the computer). Everything
+  /// else a command does, inline code and pipes included, is covered once
+  /// the user allows the whole task. Connector writes that always confirm
+  /// are added by the caller.
   @visibleForTesting
   static bool critical(String tool, Map<String, dynamic> args) =>
       _critical(tool, args);
@@ -380,16 +382,36 @@ class PhoneTaskExecutor implements TaskExecutor {
       tool.contains('pay') ||
       tool.contains('purchase') ||
       const {'phone.call', 'device.run_task'}.contains(tool) ||
+      // Resuming a rule wakes whatever permission it was saved with.
+      tool == 'schedule.set_enabled' && args['enabled'] != false ||
       tool == 'shell.execute' &&
           (args['command'] is! String ||
-              _destructive.hasMatch(args['command'] as String));
+              _destructive.hasMatch(args['command'] as String) ||
+              gitRewritesHistory(args['command'] as String));
 
+  /// Better to ask once too often (decided 12-09): a command that mentions
+  /// git anywhere, together with `clean`, `reset … --hard`, `commit --amend`, a rebase or `push` with a
+  /// force flag or `+ref`, is critical, however it is quoted, nested or
+  /// continued. Mirrors the runtime's `gitRewritesHistory`.
+  @visibleForTesting
+  static bool gitRewritesHistory(String command) {
+    bool has(String pattern) =>
+        RegExp(pattern, caseSensitive: false).hasMatch(command);
+    if (!has(r'\bgit(\.exe)?\b')) return false;
+    return has(r'\bclean\b') ||
+        has(r'\breset\b') && has(r'--hard\b') ||
+        has(
+          r'\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b',
+        ) ||
+        has(r'\bpush\b') &&
+            has(r'''(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])''');
+  }
+
+  // A quote before a name still counts (`bash -c "rm -rf x"`, `'rm' x`), so
+  // a quoted word in plain text can ask once too: safer than missing one.
   static final _destructive = RegExp(
-    r'(^|[\s;&|(/`])(rm|rmdir|unlink|sudo|su|doas|shred|mkfs|dd|mv|chmod|chown|chflags|ln|curl|wget|eval|exec|source|xargs|osascript)(\s|$)'
-    r'|(^|[\s;&|(/`])(python[0-9.]*|node|deno|bun|perl|ruby|php|bash|sh|zsh|fish|dash|ksh)\s+(-[A-Za-z]*[ce]\b|-\s*$|-\s*[;&|])'
-    r'|\|\s*(sudo\s+)?(python[0-9.]*|node|perl|ruby|bash|sh|zsh|fish|dash|ksh)\b'
-    r'|(^|[;&|(]\s*)\.\s|\$\(|`'
-    r'|\bfind\s.*\s-(delete|exec)\b|git\s+push\b[^\n]*(\s-f\b|--force)|git\s+reset\s+--hard|git\s+clean\b',
+    r'''(^|[\s;&|(/`"'])(rm|rmdir|unlink|shred|mkfs|dd|sudo|su|doas)["']?(\s|$)'''
+    r'|\bfind\s.*\s-delete\b',
     caseSensitive: false,
   );
 }

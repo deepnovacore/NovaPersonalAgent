@@ -21,7 +21,7 @@ description is in [PRIVACY.md](../PRIVACY.md#匿名统计).
   `--dart-define=NOVA_TELEMETRY_URL=…` (Flutter) or from `NOVA_TELEMETRY_URL` when the
   desktop renderer is built (written to `build-config.json` beside it). Without it
   there is no request and no question.
-- **Server side**: no IP addresses are stored; data is dated to the day.
+- **Server side** ([telemetry-server/](../telemetry-server/README.md)): no IP addresses are stored; data is dated to the day and kept as daily aggregates for 400 days.
 
 ## Requests
 
